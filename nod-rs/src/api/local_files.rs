@@ -373,9 +373,10 @@ fn inside(child: &Path, parent: &Path) -> bool {
 }
 
 fn expand_home(home: &Path, requested: &str) -> PathBuf {
-    let rest = requested
-        .trim_start_matches('~')
-        .trim_start_matches(std::path::is_separator);
+    let Some(rest) = requested.strip_prefix('~') else {
+        return PathBuf::from(requested);
+    };
+    let rest = rest.trim_start_matches(std::path::is_separator);
     if rest.is_empty() {
         home.to_path_buf()
     } else {
@@ -6446,5 +6447,23 @@ mod tests {
         assert!(scheduled.content.contains("Only work the owner started"));
 
         drop(restore);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod expand_home_tests {
+    use super::expand_home;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn absolute_paths_keep_their_root() {
+        assert_eq!(
+            expand_home(Path::new("/home/owner"), "/tmp/report.txt"),
+            PathBuf::from("/tmp/report.txt"),
+        );
+        assert_eq!(
+            expand_home(Path::new("/home/owner"), "~/Downloads"),
+            PathBuf::from("/home/owner/Downloads"),
+        );
     }
 }
