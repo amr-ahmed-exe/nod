@@ -1,20 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import {
-  agentColors,
-  agentEmoji,
-  agentPictureTypes,
-  isAgentEmoji,
-  type Agent,
-  type AgentColor,
-} from '../../shared/agents';
+import { agentColors, agentPictureTypes, type Agent, type AgentColor } from '../../shared/agents';
 import type { Artifact } from '../../shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Bot, FileImage, Pencil } from './icons';
-import { Button, Input, Notice } from './ui';
+import { Button, Notice } from './ui';
 
-export type BotLook = Pick<Agent, 'emoji' | 'color' | 'imageId'>;
+export type BotLook = Pick<Agent, 'color' | 'imageId'> & { name?: string };
 
 const colorNames: Record<AgentColor, string> = {
   blush: 'Blush',
@@ -29,6 +22,14 @@ const colorNames: Record<AgentColor, string> = {
 
 const sourceBytes = 20 * 1024 * 1024;
 
+export function botInitials(name?: string) {
+  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '';
+  const first = Array.from(words[0]!)[0] ?? '';
+  const second = Array.from(words[1] ?? '')[0] ?? '';
+  return (first + second).toLocaleUpperCase();
+}
+
 export function BotPicture({
   bot,
   size = 'sm',
@@ -40,6 +41,7 @@ export function BotPicture({
 }) {
   const [broken, setBroken] = useState<string | null>(null);
   const image = bot.imageId && bot.imageId !== broken ? bot.imageId : null;
+  const initials = botInitials(bot.name);
   return (
     <span
       className={cn('bot-picture', className)}
@@ -54,8 +56,10 @@ export function BotPicture({
           draggable={false}
           onError={() => setBroken(image)}
         />
+      ) : initials ? (
+        <span className="bot-initials">{initials}</span>
       ) : (
-        bot.emoji
+        <Bot size={14} />
       )}
     </span>
   );
@@ -140,7 +144,6 @@ export function PictureEditor({
   onChange(value: BotLook): void;
 }) {
   const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const file = useRef<HTMLInputElement>(null);
@@ -172,30 +175,6 @@ export function PictureEditor({
           sideOffset={8}
           collisionPadding={12}
         >
-          <div className="bot-emoji-grid" role="group" aria-label="Emoji">
-            {agentEmoji.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                className="bot-emoji"
-                aria-pressed={!value.imageId && value.emoji === emoji}
-                onClick={() => onChange({ ...value, emoji, imageId: null })}
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-          <Input
-            aria-label="Any emoji"
-            placeholder="Or type any emoji"
-            value={typed}
-            maxLength={16}
-            onChange={(event) => {
-              setTyped(event.target.value);
-              const emoji = event.target.value.trim();
-              if (isAgentEmoji(emoji)) onChange({ ...value, emoji, imageId: null });
-            }}
-          />
           <div className="bot-color-row" role="radiogroup" aria-label="Background">
             {agentColors.map((color) => (
               <button
@@ -220,7 +199,7 @@ export function PictureEditor({
               onClick={() => file.current?.click()}
             >
               <FileImage size={16} aria-hidden="true" />
-              {busy ? 'Uploading…' : value.imageId ? 'Replace image' : 'Upload image'}
+              {busy ? 'Uploading...' : value.imageId ? 'Replace image' : 'Upload image'}
             </Button>
             {value.imageId && (
               <Button
@@ -230,7 +209,7 @@ export function PictureEditor({
                 disabled={busy}
                 onClick={() => onChange({ ...value, imageId: null })}
               >
-                Use the emoji
+                Remove image
               </Button>
             )}
             <input
@@ -245,7 +224,10 @@ export function PictureEditor({
               }}
             />
           </div>
-          <p className="field-hint">PNG, JPEG, WebP or GIF. Nod crops it to a square.</p>
+          <p className="field-hint">
+            PNG, JPEG, WebP or GIF. Nod crops it to a square. Without an image, the name shows as
+            initials on the background color.
+          </p>
           {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
         </Popover.Content>
       </Popover.Portal>

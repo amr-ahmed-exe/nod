@@ -245,7 +245,7 @@ export function Bots({
           <Loading label="Loading bots…" />
         ) : !agents.length ? (
           <div className="bots-empty">
-            <BotPicture bot={{ emoji: '🤖', color: 'blush', imageId: null }} size="xl" />
+            <BotPicture bot={{ name: 'New bot', color: 'blush', imageId: null }} size="xl" />
             <h2>No bots yet</h2>
             <p>
               A bot is a chat with its own name, picture, instructions and memory. It stays when you
