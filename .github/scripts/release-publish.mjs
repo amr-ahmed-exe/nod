@@ -224,6 +224,15 @@ export async function waitForDigests(root, repo, plan, timeoutMs = 300000) {
   fail('GitHub did not report matching digests within five minutes: ' + last);
 }
 
+async function waitForRelease(repo, tag) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const release = getRelease(repo, tag);
+    if (release) return release;
+  }
+  return null;
+}
+
 export async function draftRelease(root, env = process.env) {
   const plan = readPlan(root, env);
   verifyPlan(root, plan);
@@ -242,6 +251,7 @@ export async function draftRelease(root, env = process.env) {
   }
   if (!release) createDraft(plan.repository, plan, notes);
   release = getRelease(plan.repository, plan.tag);
+  if (!release) release = await waitForRelease(plan.repository, plan.tag);
   if (!release || !release.draft) fail('Release ' + plan.tag + ' was not created as a draft.');
   uploadMissing(root, plan.repository, plan, release);
   await waitForDigests(root, plan.repository, plan);
