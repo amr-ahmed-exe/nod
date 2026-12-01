@@ -19,25 +19,25 @@ A model discovery failure shows the service name, HTTP status and service reason
 
 Select **Add connection** (or **Add** when you already have a connection), then search for a service. Regional and token-plan entries use the key issued for that particular service.
 
-| Connection                         | Setup                                                     | Initial choice                           |
-| ---------------------------------- | --------------------------------------------------------- | ---------------------------------------- |
-| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort            |
-| OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, high effort                 |
-| Anthropic                          | API key                                                   | Claude Opus 5.5, high effort             |
-| OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, high effort                 |
-| Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort     |
-| Google Vertex AI                   | Vertex API key                                            | Gemini 4 Argon, medium effort            |
-| Amazon Bedrock                     | API key and Region                                        | You choose the model and routing profile |
-| Azure OpenAI                       | Endpoint, deployment, model, and API key                  | The deployment's model                   |
-| Cloudflare Workers AI / AI Gateway | Token, account ID, and gateway ID for AI Gateway          | Kimi K2.7 Code / GPT-6.1 Sol             |
-| Other named providers              | Service-specific API key                                  | A capable model from that connection     |
-| OpenAI-compatible                  | Server address and optional key                           | A model offered by the server            |
+| Connection                         | Setup                                                     | Initial choice                       |
+| ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
+| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
+| OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, high effort             |
+| Anthropic                          | API key                                                   | Claude Opus 5.5, high effort         |
+| OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, high effort             |
+| Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
+| Azure OpenAI                       | Endpoint, deployment, model, and API key                  | The deployment's model               |
+| Cloudflare Workers AI / AI Gateway | Token, account ID, and gateway ID for AI Gateway          | Kimi K2.7 Code / GPT-6.1 Sol         |
+| Other named providers              | Service-specific API key                                  | A capable model from that connection |
+| OpenAI-compatible                  | Server address and optional key                           | A model offered by the server        |
+
+**Google Vertex AI** and **Amazon Bedrock** appear in the picker but cannot connect in this build. Their tabs below give the exact message and the alternative.
 
 Other providers include Ant Ling, Baseten, Cerebras, DeepSeek, Fireworks AI, Groq, Hugging Face, Kimi Coding China, Meta, MiniMax, Mistral, Moonshot AI, NVIDIA, OpenCode Zen and Go, Qwen Token Plan, Radius, Together AI, Vercel AI Gateway, xAI, Xiaomi MiMo and token plans, and Z.AI. The picker includes their supported regional variants.
 
 When an account model list is available, Nod loads it. For services with only a bundled catalog, Nod saves the key and checks access on first use. Neither a catalog nor a saved key proves that your account has credit or permission to run every listed model.
 
-You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Argon is unavailable. When Bedrock offers several models or profiles, you must also choose because profiles can change where requests are processed.
+You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Argon is unavailable.
 
 New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for your account. Otherwise, OpenAI API connections prefer GPT-6.1 Sol, and ChatGPT connections prefer GPT-6 Sol. Other supported models remain available in the picker.
 
@@ -183,34 +183,12 @@ Kimi Coding China uses Kimi's China endpoint. Its key must be valid for that reg
 </TabItem>
 <TabItem label="Amazon Bedrock">
 
-<Steps>
-
-1. In the Amazon Bedrock console, create a long-term key under **API keys**. Short-term keys expire within hours.
-2. In Nod, choose **Amazon Bedrock** from the provider list.
-3. Enter the **Region** your models run in, such as `us-east-1`, and paste the key into **API key**.
-4. Select **Save key** or **Connect**, then choose a model.
-
-</Steps>
-
-Nod lists the models and inference profiles Bedrock offers in that Region, such as `eu.anthropic.claude-opus-5-5`. The key still needs permission to call the one you choose. A profile that starts with `global.` can send requests to any commercial AWS Region. A geographic profile such as `eu.` or `us.` stays in that geography, and each model's page in the AWS docs lists the Regions it can use. That's why Nod doesn't choose a Bedrock model for you.
-
-The key needs to list models (`bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`) and call them. Keys made in the Bedrock console get the `AmazonBedrockLimitedAccess` policy, which allows both. Nod doesn't use AWS access keys or profiles.
-
-In the Windows desktop app, run `setx AWS_BEDROCK_FORCE_HTTP1 1` and sign out and back in so Nod starts with it. On a self-hosted server, set it in the server `.env` and apply the configuration.
+This build lists **Amazon Bedrock** in the picker, but it cannot connect yet. Saving a key returns `Amazon Bedrock needs request signing, which the native build does not include yet.` Use an OpenAI-compatible gateway in front of Bedrock, or connect OpenAI or Anthropic directly.
 
 </TabItem>
 <TabItem label="Google Vertex AI">
 
-<Steps>
-
-1. In the Google Cloud console, create an API key for Vertex AI: an express mode key, or a standard key bound to a service account with Vertex AI access in a project with billing.
-2. In Nod, choose **Google Vertex AI** from the provider list.
-3. Paste the key into **API key**, then select **Save key** or **Connect**.
-4. Choose a model.
-
-</Steps>
-
-Nod checks the key with a free token count and lists the Gemini models on Vertex AI. Requests go to Vertex AI's global endpoint. Google recommends service accounts over API keys for production, but Nod doesn't support service account key files yet.
+This build lists **Google Vertex AI** in the picker, but it cannot connect yet. Saving a key returns `Google Vertex needs a service-account token. Use a Gemini API key instead.` Connect **Google Gemini** with a Gemini API key to run the same models.
 
 </TabItem>
 <TabItem label="Azure OpenAI">
@@ -331,48 +309,48 @@ Removing an API key removes its server-managed connection. For an OpenAI-compati
 
 Every service below supports environment setup. You can add several provider keys at once. Set `LLM_PROVIDER` to the provider ID for your initial model choice. Leave `LLM_MODEL` empty for the [provider's default](#supported-connections), or set an exact model ID from its list. A model you choose in the app takes priority. ChatGPT subscriptions still need browser sign-in in **Models**.
 
-| Provider ID                  | Service                     | Key variable                         |
-| ---------------------------- | --------------------------- | ------------------------------------ |
-| `openai`                     | OpenAI                      | `OPENAI_API_KEY`                     |
-| `anthropic`                  | Anthropic                   | `ANTHROPIC_API_KEY`                  |
-| `google`                     | Google Gemini               | `GEMINI_API_KEY`                     |
-| `openrouter`                 | OpenRouter                  | `OPENROUTER_API_KEY`                 |
-| `hostinger`                  | Hostinger AI Router         | `HOSTINGER_AI_ROUTER_API_KEY`        |
-| `amazon-bedrock`             | Amazon Bedrock              | `AWS_BEARER_TOKEN_BEDROCK`           |
-| `google-vertex`              | Google Vertex AI            | `GOOGLE_CLOUD_API_KEY`               |
-| `azure`                      | Azure OpenAI                | `AZURE_OPENAI_API_KEY`               |
-| `ant-ling`                   | Ant Ling                    | `ANT_LING_API_KEY`                   |
-| `baseten`                    | Baseten                     | `BASETEN_API_KEY`                    |
-| `cerebras`                   | Cerebras                    | `CEREBRAS_API_KEY`                   |
-| `cloudflare-workers-ai`      | Cloudflare Workers AI       | `CLOUDFLARE_WORKERS_AI_API_KEY`      |
-| `cloudflare-ai-gateway`      | Cloudflare AI Gateway       | `CLOUDFLARE_AI_GATEWAY_API_KEY`      |
-| `deepseek`                   | DeepSeek                    | `DEEPSEEK_API_KEY`                   |
-| `fireworks`                  | Fireworks AI                | `FIREWORKS_API_KEY`                  |
-| `groq`                       | Groq                        | `GROQ_API_KEY`                       |
-| `huggingface`                | Hugging Face                | `HF_TOKEN`                           |
-| `kimi-coding`                | Kimi Coding China           | `KIMI_API_KEY`                       |
-| `meta`                       | Meta                        | `META_API_KEY`                       |
-| `minimax`                    | MiniMax                     | `MINIMAX_API_KEY`                    |
-| `minimax-cn`                 | MiniMax China               | `MINIMAX_CN_API_KEY`                 |
-| `mistral`                    | Mistral                     | `MISTRAL_API_KEY`                    |
-| `moonshotai`                 | Moonshot AI                 | `MOONSHOT_API_KEY`                   |
-| `moonshotai-cn`              | Moonshot AI China           | `MOONSHOT_CN_API_KEY`                |
-| `nvidia`                     | NVIDIA                      | `NVIDIA_API_KEY`                     |
-| `opencode`                   | OpenCode Zen                | `OPENCODE_API_KEY`                   |
-| `opencode-go`                | OpenCode Go                 | `OPENCODE_GO_API_KEY`                |
-| `qwen-token-plan`            | Qwen Token Plan             | `QWEN_TOKEN_PLAN_API_KEY`            |
-| `qwen-token-plan-cn`         | Qwen Token Plan China       | `QWEN_TOKEN_PLAN_CN_API_KEY`         |
-| `qwen-token-plan-individual` | Qwen Token Plan Individual  | `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY` |
-| `radius`                     | Radius                      | `RADIUS_API_KEY`                     |
-| `together`                   | Together AI                 | `TOGETHER_API_KEY`                   |
-| `vercel-ai-gateway`          | Vercel AI Gateway           | `AI_GATEWAY_API_KEY`                 |
-| `xai`                        | xAI                         | `XAI_API_KEY`                        |
-| `xiaomi`                     | Xiaomi MiMo                 | `XIAOMI_API_KEY`                     |
-| `xiaomi-token-plan-ams`      | Xiaomi Token Plan Amsterdam | `XIAOMI_TOKEN_PLAN_AMS_API_KEY`      |
-| `xiaomi-token-plan-cn`       | Xiaomi Token Plan China     | `XIAOMI_TOKEN_PLAN_CN_API_KEY`       |
-| `xiaomi-token-plan-sgp`      | Xiaomi Token Plan Singapore | `XIAOMI_TOKEN_PLAN_SGP_API_KEY`      |
-| `zai`                        | Z.AI                        | `ZAI_API_KEY`                        |
-| `zai-coding-cn`              | Z.AI Coding China           | `ZAI_CODING_CN_API_KEY`              |
+| Provider ID                  | Service                                | Key variable                         |
+| ---------------------------- | -------------------------------------- | ------------------------------------ |
+| `openai`                     | OpenAI                                 | `OPENAI_API_KEY`                     |
+| `anthropic`                  | Anthropic                              | `ANTHROPIC_API_KEY`                  |
+| `google`                     | Google Gemini                          | `GEMINI_API_KEY`                     |
+| `openrouter`                 | OpenRouter                             | `OPENROUTER_API_KEY`                 |
+| `hostinger`                  | Hostinger AI Router                    | `HOSTINGER_AI_ROUTER_API_KEY`        |
+| `amazon-bedrock`             | Amazon Bedrock (not connectable yet)   | `AWS_BEARER_TOKEN_BEDROCK`           |
+| `google-vertex`              | Google Vertex AI (not connectable yet) | `GOOGLE_CLOUD_API_KEY`               |
+| `azure`                      | Azure OpenAI                           | `AZURE_OPENAI_API_KEY`               |
+| `ant-ling`                   | Ant Ling                               | `ANT_LING_API_KEY`                   |
+| `baseten`                    | Baseten                                | `BASETEN_API_KEY`                    |
+| `cerebras`                   | Cerebras                               | `CEREBRAS_API_KEY`                   |
+| `cloudflare-workers-ai`      | Cloudflare Workers AI                  | `CLOUDFLARE_WORKERS_AI_API_KEY`      |
+| `cloudflare-ai-gateway`      | Cloudflare AI Gateway                  | `CLOUDFLARE_AI_GATEWAY_API_KEY`      |
+| `deepseek`                   | DeepSeek                               | `DEEPSEEK_API_KEY`                   |
+| `fireworks`                  | Fireworks AI                           | `FIREWORKS_API_KEY`                  |
+| `groq`                       | Groq                                   | `GROQ_API_KEY`                       |
+| `huggingface`                | Hugging Face                           | `HF_TOKEN`                           |
+| `kimi-coding`                | Kimi Coding China                      | `KIMI_API_KEY`                       |
+| `meta`                       | Meta                                   | `META_API_KEY`                       |
+| `minimax`                    | MiniMax                                | `MINIMAX_API_KEY`                    |
+| `minimax-cn`                 | MiniMax China                          | `MINIMAX_CN_API_KEY`                 |
+| `mistral`                    | Mistral                                | `MISTRAL_API_KEY`                    |
+| `moonshotai`                 | Moonshot AI                            | `MOONSHOT_API_KEY`                   |
+| `moonshotai-cn`              | Moonshot AI China                      | `MOONSHOT_CN_API_KEY`                |
+| `nvidia`                     | NVIDIA                                 | `NVIDIA_API_KEY`                     |
+| `opencode`                   | OpenCode Zen                           | `OPENCODE_API_KEY`                   |
+| `opencode-go`                | OpenCode Go                            | `OPENCODE_GO_API_KEY`                |
+| `qwen-token-plan`            | Qwen Token Plan                        | `QWEN_TOKEN_PLAN_API_KEY`            |
+| `qwen-token-plan-cn`         | Qwen Token Plan China                  | `QWEN_TOKEN_PLAN_CN_API_KEY`         |
+| `qwen-token-plan-individual` | Qwen Token Plan Individual             | `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY` |
+| `radius`                     | Radius                                 | `RADIUS_API_KEY`                     |
+| `together`                   | Together AI                            | `TOGETHER_API_KEY`                   |
+| `vercel-ai-gateway`          | Vercel AI Gateway                      | `AI_GATEWAY_API_KEY`                 |
+| `xai`                        | xAI                                    | `XAI_API_KEY`                        |
+| `xiaomi`                     | Xiaomi MiMo                            | `XIAOMI_API_KEY`                     |
+| `xiaomi-token-plan-ams`      | Xiaomi Token Plan Amsterdam            | `XIAOMI_TOKEN_PLAN_AMS_API_KEY`      |
+| `xiaomi-token-plan-cn`       | Xiaomi Token Plan China                | `XIAOMI_TOKEN_PLAN_CN_API_KEY`       |
+| `xiaomi-token-plan-sgp`      | Xiaomi Token Plan Singapore            | `XIAOMI_TOKEN_PLAN_SGP_API_KEY`      |
+| `zai`                        | Z.AI                                   | `ZAI_API_KEY`                        |
+| `zai-coding-cn`              | Z.AI Coding China                      | `ZAI_CODING_CN_API_KEY`              |
 
 Additional settings:
 
@@ -380,7 +358,6 @@ Additional settings:
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenAI            | `OPENAI_API_REGION`: `global` by default. Use `eu` for Europe or `us` for the United States. Other regions: `au`, `ca`, `in`, `jp`, `sg`, `kr`, `ae`, and `gb`. |
 | Anthropic         | `ANTHROPIC_WORKSPACE_ID`, required for organization keys that aren't limited to one workspace. Leave empty for keys limited to one workspace.                   |
-| Amazon Bedrock    | `AWS_REGION`, such as `us-east-1`. Set `LLM_MODEL` to select a model or inference profile when several are available.                                           |
 | Azure OpenAI      | `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_MODEL`, the model ID your deployment runs. Set `AZURE_OPENAI_DEPLOYMENT` if the deployment has a different name.      |
 | Cloudflare        | `CLOUDFLARE_ACCOUNT_ID`, the 32-character hexadecimal account ID. AI Gateway also requires `CLOUDFLARE_GATEWAY_ID`.                                             |
 | OpenAI-compatible | `OPENAI_COMPATIBLE_BASE_URL` and optional `OPENAI_COMPATIBLE_API_KEY`. Use `LLM_PROVIDER=compatible` for the initial choice.                                    |
@@ -415,7 +392,7 @@ Saved keys, logins and cards stay in Nod's SQLite database. The Windows app encr
 
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
 - Keys from `.env` stay in server memory and aren't copied into the database.
-- Each key goes only to its own service: Amazon Bedrock in the Region you entered, Google Vertex AI, the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.
+- Each key goes only to its own service: the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.
 - Your browser doesn't store the key, and Nod removes it from provider errors.
 - Requests to model, speech and decision services identify the app as `nod`. OpenRouter and Vercel AI Gateway show Nod's usage under that name.
 

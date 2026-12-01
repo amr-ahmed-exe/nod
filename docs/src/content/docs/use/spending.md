@@ -49,7 +49,7 @@ How Nod counts usage depends on how you pay for the model.
 
 | You use                                                                                                            | Pricing                                      | Monthly limit | Task check-ins       |
 | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------- | -------------------- |
-| A paid model through an API key or a cloud account, such as OpenAI, Anthropic, OpenRouter or Amazon Bedrock        | Estimated API cost                           | Counts        | Counts               |
+| A paid model through an API key or a cloud account, such as OpenAI, Anthropic, OpenRouter or Azure OpenAI          | Estimated API cost                           | Counts        | Counts               |
 | A ChatGPT plan                                                                                                     | API-price estimate of what your plan covered | Doesn't count | Counts at API prices |
 | A model with no price, such as an [OpenAI-compatible server](/connect/local-models/), a free model or a token plan | **No price**                                 | Doesn't count | Doesn't count        |
 
