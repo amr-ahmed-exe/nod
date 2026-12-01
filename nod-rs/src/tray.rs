@@ -362,10 +362,6 @@ mod platform {
 mod platform {
     use super::TrayAction;
 
-    pub fn request_quit() -> bool {
-        false
-    }
-
     pub struct TrayController;
 
     impl TrayController {
@@ -384,4 +380,6 @@ mod platform {
     }
 }
 
-pub use platform::{TrayController, request_quit};
+pub use platform::TrayController;
+#[cfg(windows)]
+pub use platform::request_quit;

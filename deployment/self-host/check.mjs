@@ -379,7 +379,21 @@ try {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ threadId: id, action: 'click', selector: 'button' }),
   });
-  assert.equal(click.status, 200);
+  assert.equal(click.status, 403, await click.clone().text());
+  const blocked = await click.json();
+  assert.equal(blocked.status, 'approval_required');
+  assert.ok(blocked.approvalId, 'The click should require an approval.');
+  const decision = await browser(
+    `/api/approvals/${encodeURIComponent(blocked.approvalId)}/decision`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'allow' }),
+    },
+  );
+  assert.equal(decision.status, 200, await decision.clone().text());
+  const outcome = await decision.json();
+  assert.equal(outcome.status, 'done', JSON.stringify(outcome));
   assert.ok(
     (
       await (
