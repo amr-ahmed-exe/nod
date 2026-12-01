@@ -12,7 +12,15 @@ dist/
 /src/web/prototypes/
 /nod-rs/target/
 /nod-rs/target-verify/
+/out/
 .DS_Store
 *.log
+*.bak
+*.orig
+*.rej
 coverage/
 .astro/
+/.claude/
+/.agents/
+/nod-mohammed/
+/nod-original/
