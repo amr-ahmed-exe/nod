@@ -229,7 +229,7 @@ function buildLinux(options) {
   });
   const binary = join(root, 'nod-rs', 'target', 'release', 'nod');
   assertFile(binary, 'Linux binary');
-  const app = join(out, 'nod');
+  const app = join(out, 'nod-linux-x86_64');
   copyFileSync(binary, app);
   run('chmod', ['0755', app]);
   const packageDir = join(out, 'package');
