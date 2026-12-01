@@ -24,9 +24,9 @@ revision=$(cat source-revision)
 [ "${#revision}" -eq 40 ] || { echo 'Invalid source revision.' >&2; exit 1; }
 case "$revision" in *[!a-f0-9]*) echo 'Invalid source revision.' >&2; exit 1 ;; esac
 architecture=$(cat architecture)
-case "$architecture" in amd64|arm64) ;; *) echo 'Unsupported bundle architecture.' >&2; exit 1 ;; esac
+case "$architecture" in amd64) ;; *) echo 'Unsupported bundle architecture.' >&2; exit 1 ;; esac
 platform=$(docker info --format '{{.OSType}}/{{.Architecture}}')
-case "$platform" in linux/x86_64|linux/amd64) native=amd64 ;; linux/aarch64|linux/arm64) native=arm64 ;; *) echo 'Use a Linux Docker Engine on AMD64 or ARM64.' >&2; exit 1 ;; esac
+case "$platform" in linux/x86_64|linux/amd64) native=amd64 ;; *) echo 'Use a Linux Docker Engine on AMD64.' >&2; exit 1 ;; esac
 [ "$architecture" = "$native" ] || { echo "This bundle is $architecture; Docker requires $native." >&2; exit 1; }
 sh setup.sh >/dev/null
 docker image load --input images.tar.gz >/dev/null

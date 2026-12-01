@@ -30,7 +30,7 @@ const images = await Promise.all(
       throw new Error(
         `${service} was not built from the current source revision. Build with NOD_SOURCE_REVISION=${revision}.`,
       );
-    if (image.Os !== 'linux' || !['amd64', 'arm64'].includes(image.Architecture))
+    if (image.Os !== 'linux' || image.Architecture !== 'amd64')
       throw new Error(`Unsupported ${service} image platform.`);
     if (!/^sha256:[a-f0-9]{64}$/.test(image.Id)) throw new Error('Invalid image identity.');
     return {

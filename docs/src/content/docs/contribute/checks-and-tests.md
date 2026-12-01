@@ -92,7 +92,7 @@ Secret scanning skips its generic keyword check in tests and fixtures. Known key
 | `deployment/self-host/`                 | The source check, then the bundle check in [Self-host bundle](https://github.com/amr-ahmed-exe/nod/blob/main/.github/workflows/self-host-bundle.yml) |
 | Docs site pages, configuration, or code | `pnpm --dir docs build`                                                                                                                              |
 
-The **Self-host bundle** workflow builds and checks Linux AMD64 and ARM64 on `main` when package, container, deployment, or bundled documentation inputs change. Pull requests do not export these release bundles. It also runs each Sunday and on request. To get a bundle for a specific revision, run that workflow on the revision.
+The **Self-host bundle** workflow builds and checks the Linux AMD64 bundle on `main` when package, container, deployment, or bundled documentation inputs change. Pull requests do not export these release bundles. It also runs each Sunday and on request. To get a bundle for a specific revision, run that workflow on the revision.
 
 The **CI** workflow runs the web type check, Oxlint and build, then Clippy and the Rust tests on Windows and Linux. It also builds the headless Linux crate with no default features. The **Build desktop release** workflow repeats the Rust checks on the release commit before packaging.
 

@@ -1,7 +1,7 @@
 FROM alpine:3.21 AS rtk
 RUN apk add --no-cache curl tar ca-certificates
 COPY src/providers/docker/install-rtk.sh /tmp/install-rtk.sh
-RUN if [ "$(uname -m)" = "x86_64" ]; then sh /tmp/install-rtk.sh prebuilt; else apk add --no-cache cargo rust && sh /tmp/install-rtk.sh; fi
+RUN sh /tmp/install-rtk.sh
 
 FROM alpine:3.21
 ARG NOD_SOURCE_REVISION=""

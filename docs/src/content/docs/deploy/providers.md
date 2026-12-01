@@ -23,7 +23,7 @@ If you need a free-only test, confirm the credit before starting and delete reso
 
 ## Hetzner Cloud
 
-1. Create a project and add your SSH public key. Choose Ubuntu 24.04 on an AMD64 or ARM64 server with at least 8 GB RAM and 50 GB of disk.
+1. Create a project and add your SSH public key. Choose Ubuntu 24.04 x64 with at least 8 GB RAM and 50 GB of disk.
 2. Check the price before creating it. [Hetzner bills allocated servers even when powered off](https://docs.hetzner.com/cloud/billing/faq/); removing a server and any separately allocated resources ends their charges.
 3. Add a cloud firewall allowing SSH from your address. For public HTTPS, also allow inbound TCP 80 and 443.
 4. Connect through SSH and [install Docker Engine with Compose](https://docs.docker.com/engine/install/ubuntu/).
