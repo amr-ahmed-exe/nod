@@ -356,8 +356,28 @@ try {
     body: JSON.stringify({ threadId: id, action: 'open', url: 'https://example.com/' }),
   });
   assert.equal(openResponse.status, 200, await openResponse.clone().text());
+
+  const approve = async (path, init) => {
+    const refused = await browser(path, init);
+    assert.equal(refused.status, 403, await refused.clone().text());
+    const card = await refused.json();
+    assert.equal(card.status, 'approval_required');
+    assert.ok(card.approvalId, 'A mutating browser step should ask for an approval.');
+    const decision = await browser(
+      `/api/approvals/${encodeURIComponent(card.approvalId)}/decision`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'allow' }),
+      },
+    );
+    assert.equal(decision.status, 200, await decision.clone().text());
+    const outcome = await decision.json();
+    assert.equal(outcome.status, 'done', JSON.stringify(outcome));
+  };
+
   const marker = `nod-browser-${id}`;
-  const evaluateResponse = await browser('/api/browser/action', {
+  await approve('/api/browser/action', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -366,7 +386,6 @@ try {
       script: `(() => { const heading=document.createElement('h1'); heading.textContent=${JSON.stringify(marker)}; const button=document.createElement('button'); button.textContent='Complete synthetic check'; button.onclick=() => { heading.textContent+=' complete'; }; document.body.replaceChildren(heading,button); })()`,
     }),
   });
-  assert.equal(evaluateResponse.status, 200);
   const snapshot = await browser('/api/browser/action', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -374,26 +393,11 @@ try {
   });
   assert.equal(snapshot.status, 200);
   assert.ok((await snapshot.text()).includes(marker));
-  const click = await browser('/api/browser/action', {
+  await approve('/api/browser/action', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ threadId: id, action: 'click', selector: 'button' }),
   });
-  assert.equal(click.status, 403, await click.clone().text());
-  const blocked = await click.json();
-  assert.equal(blocked.status, 'approval_required');
-  assert.ok(blocked.approvalId, 'The click should require an approval.');
-  const decision = await browser(
-    `/api/approvals/${encodeURIComponent(blocked.approvalId)}/decision`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ decision: 'allow' }),
-    },
-  );
-  assert.equal(decision.status, 200, await decision.clone().text());
-  const outcome = await decision.json();
-  assert.equal(outcome.status, 'done', JSON.stringify(outcome));
   assert.ok(
     (
       await (
