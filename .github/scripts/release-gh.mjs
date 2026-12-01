@@ -27,8 +27,13 @@ export function getRelease(repo, tag) {
   const result = ghStatus(['api', 'repos/' + repo + '/releases/tags/' + tag]);
   if (result.status === 0) return JSON.parse(result.stdout);
   const text = (result.stderr + ' ' + result.stdout).toLowerCase();
-  if (text.indexOf('404') !== -1 || text.indexOf('not found') !== -1) return null;
-  fail('Could not read release ' + tag + ': ' + (result.stderr || result.stdout).trim());
+  if (text.indexOf('404') === -1 && text.indexOf('not found') === -1)
+    fail('Could not read release ' + tag + ': ' + (result.stderr || result.stdout).trim());
+  const list = ghStatus(['api', '--paginate', 'repos/' + repo + '/releases?per_page=100']);
+  if (list.status !== 0) fail('Could not list releases: ' + (list.stderr || list.stdout).trim());
+  const releases = JSON.parse(list.stdout);
+  if (!Array.isArray(releases)) return null;
+  return releases.find((release) => release.tag_name === tag) || null;
 }
 
 export function getLatest(repo) {
