@@ -146,6 +146,7 @@ fn select(store: &Store, owner: &str, id: &str, body: &Value) -> Result<Value,(u
     store
         .put(COLLECTION, id, &record)
         .map_err(|error| failure(500, "interaction_failed", &error))?;
+    sync(store, &record);
     Ok(json!({
         "ok": true,
         "alreadySelected": false,
@@ -191,11 +192,27 @@ fn dismiss(store: &Store, owner: &str, id: &str) -> Result<Value, (u16, Value)> 
     store
         .put(COLLECTION, id, &record)
         .map_err(|error| failure(500, "interaction_failed", &error))?;
+    sync(store, &record);
     Ok(json!({
         "ok": true,
         "alreadyCancelled": false,
         "interaction": view(&record),
     }))
+}
+
+fn sync(store: &Store, record: &Value) {
+    let message_id = text_of(record, "messageId");
+    let Some(mut message) = store.get("messages", &message_id) else {
+        return;
+    };
+    message["interaction"] = view(record);
+    if text_of(record, "status") == "selected" {
+        message["choiceAnswer"] = json!({
+            "choiceIds": record.get("selectedOptionIds").cloned().unwrap_or_else(|| json!([])),
+        });
+        message["answerChoicesPending"] = json!(false);
+    }
+    let _ = store.put("messages", &message_id, &message);
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
