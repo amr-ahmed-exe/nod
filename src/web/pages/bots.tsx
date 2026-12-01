@@ -313,7 +313,9 @@ export function Bots({
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => (agent.chatId ? onOpen(agent.id) : onStart(agent.id, null))}
+                        onClick={() =>
+                          agent.chatId ? onOpen(agent.chatId) : onStart(agent.id, null)
+                        }
                       >
                         <MessageCircle size={16} aria-hidden="true" />
                         Chat

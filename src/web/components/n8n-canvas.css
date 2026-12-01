@@ -8,9 +8,7 @@
   background: var(--artifact-stage);
 }
 
-:root[data-theme='dark'] .n8n-canvas,
-:root[data-theme='amoled'] .n8n-canvas,
-:root[data-theme='catppuccin-mocha'] .n8n-canvas {
+:root[data-theme='dark'] .n8n-canvas {
   --n8n-http: oklch(0.8 0.1 250);
 }
 

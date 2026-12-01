@@ -32,7 +32,7 @@ function validSession(value: unknown): value is SessionResponse {
     (user.email === null || typeof user.email === 'string') &&
     (user.avatarUrl === null || typeof user.avatarUrl === 'string') &&
     !!session.settings &&
-    ['system', 'light', 'dark', 'amoled', 'catppuccin-mocha'].includes(session.settings.theme) &&
+    ['system', 'light', 'dark'].includes(session.settings.theme) &&
     typeof session.settings.onboardingCompleted === 'boolean' &&
     typeof session.settings.usageData === 'boolean' &&
     typeof session.settings.traces === 'boolean'
@@ -73,16 +73,6 @@ function createSessionStore(
         }),
       };
     const changed = snapshot.session?.user?.id !== session.user?.id;
-    if (
-      !changed &&
-      snapshot.session &&
-      !snapshot.loading &&
-      !snapshot.locked &&
-      !snapshot.error &&
-      snapshot.mutating === Boolean(mutation) &&
-      JSON.stringify(snapshot.session) === JSON.stringify(session)
-    )
-      return;
     if (changed) {
       mutation?.abort();
       mutation = undefined;
@@ -110,7 +100,7 @@ function createSessionStore(
           ...snapshot.session,
           user: null,
           settings: null,
-          capabilities: { developer: false, traces: false, updatesEmail: false },
+          capabilities: { developer: false, turnTraces: false, traces: false, updatesEmail: false },
         }
       : null;
     applyTheme(null);

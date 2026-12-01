@@ -61,10 +61,6 @@
 .credential-embedded .credential-card:focus {
   outline: none;
 }
-.credential-method-back {
-  margin: 0 0 16px -8px;
-}
-
 .credential-payment {
   display: grid;
   gap: 20px;
@@ -89,10 +85,22 @@
 
 :root[data-desktop='true'] .private-entry-toolbar {
   height: var(--desktop-titlebar-height);
-  padding: 9px 12px 0 12px;
+  padding: 9px calc(12px + var(--window-controls-width, 0px)) 0 12px;
+  -webkit-app-region: drag;
 }
 :root[data-desktop='true'] .private-entry-toolbar button {
   -webkit-app-region: no-drag;
+}
+:root[data-desktop='true']
+  .app-shell:has(.chat-route:not([hidden]) .private-entry-panel)
+  .desktop-toolbar {
+  right: calc(var(--private-entry-space, 0px) + var(--artifact-drawer-space, 0px));
+  padding-right: 16px;
+}
+:root[data-desktop='true']
+  .app-shell:has(.private-entry-workspace.is-narrow .private-entry-panel)
+  .desktop-toolbar {
+  visibility: hidden;
 }
 
 .private-entry-card .vault-hero {

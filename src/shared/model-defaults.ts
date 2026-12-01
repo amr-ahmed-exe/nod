@@ -7,7 +7,7 @@ export const agentModels: Partial<Record<ModelProvider, string>> = {
   baseten: 'moonshotai/Kimi-K3',
   cerebras: 'qwen-3.8-27b',
   'cloudflare-ai-gateway': 'gpt-6.1-sol',
-  'cloudflare-workers-ai': '@cf/moonshotai/kimi-k2.7-code',
+  'cloudflare-workers-ai': '@cf/zai-org/glm-5.3',
   deepseek: 'deepseek-flash',
   fireworks: 'accounts/fireworks/models/kimi-k3',
   google: 'gemini-4-argon',
@@ -65,10 +65,9 @@ export function defaultModel(provider: ModelProvider, models: ModelChoice[], met
   return models[0];
 }
 
-export function defaultEffort(provider: ModelProvider, model: ModelChoice): ModelEffort {
-  const preferred =
-    provider === 'google' || provider === 'google-vertex' || provider === 'ant-ling'
-      ? 'medium'
-      : 'high';
-  return model.efforts.includes(preferred) ? preferred : model.efforts[0];
+export function defaultEffort(model: ModelChoice): ModelEffort {
+  return (
+    (['medium', 'high'] as const).find((effort) => model.efforts.includes(effort)) ??
+    model.efforts[0]
+  );
 }

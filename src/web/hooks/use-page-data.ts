@@ -15,12 +15,12 @@ export function usePageData<T>(path: string) {
   );
   useEffect(() => {
     void pageDataCache.refresh(path);
-    const focus = () => pageDataCache.revalidate(path);
+    const focus = () => void refresh();
     window.addEventListener('focus', focus);
     return () => {
       window.removeEventListener('focus', focus);
     };
-  }, [path]);
+  }, [path, refresh]);
   return { ...data, refresh, update };
 }
 

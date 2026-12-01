@@ -14,9 +14,7 @@
   animation: artifact-drawer-open 260ms var(--ease-reveal);
 }
 
-:root[data-theme='dark'] .artifact-drawer,
-:root[data-theme='amoled'] .artifact-drawer,
-:root[data-theme='catppuccin-mocha'] .artifact-drawer {
+:root[data-theme='dark'] .artifact-drawer {
   --artifact-stage: var(--background);
 }
 
@@ -127,8 +125,9 @@
 
 :root[data-desktop='true'] .artifact-drawer-header {
   height: auto;
-  min-height: 48px;
-  padding-right: 8px;
+  min-height: var(--desktop-titlebar-height);
+  padding-right: calc(8px + var(--window-controls-width, 0px));
+  -webkit-app-region: drag;
 }
 
 :root[data-desktop='true']
@@ -448,9 +447,7 @@
   color: var(--shiki-light);
 }
 
-:root[data-theme='dark'] .artifact-code-line span,
-:root[data-theme='amoled'] .artifact-code-line span,
-:root[data-theme='catppuccin-mocha'] .artifact-code-line span {
+:root[data-theme='dark'] .artifact-code-line span {
   color: var(--shiki-dark);
 }
 
@@ -881,6 +878,14 @@
   height: 20px;
   margin: 0 4px;
   background: var(--border);
+}
+
+.app-shell:has(.chat-route:not([hidden]) .artifact-drawer) .desktop-toolbar {
+  right: var(--artifact-drawer-space, 0px);
+}
+
+.app-shell:has(.chat-route:not([hidden]) .artifact-drawer:not([hidden])) .desktop-toolbar {
+  padding-right: 16px;
 }
 
 @media (max-width: 640px) {

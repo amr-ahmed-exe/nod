@@ -42,8 +42,10 @@ export const apiKeyModelProviders = [
 ] as const;
 
 export const apiKeyConnectionProviders = [...apiKeyModelProviders, 'elevenlabs'] as const;
-export const modelProviders = [...apiKeyModelProviders, 'compatible'] as const;
-export type ModelProvider = (typeof apiKeyConnectionProviders)[number] | 'compatible';
+export const modelProviders = [...apiKeyModelProviders, 'bifrost', 'compatible'] as const;
+export type ModelProvider = (typeof apiKeyConnectionProviders)[number] | 'bifrost' | 'compatible';
+export const usesServerAddress = (provider: ModelProvider) =>
+  provider === 'compatible' || provider === 'bifrost';
 export type ModelMethod = 'api_key' | 'subscription' | 'oauth';
 export type ModelEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -65,6 +67,22 @@ export type OpenAIRegion = keyof typeof openAIRegions;
 
 export function lightestEffort(efforts: ModelEffort[]) {
   return efforts.find((level) => ['off', 'minimal', 'low', 'medium'].includes(level)) ?? efforts[0];
+}
+
+export function checkEffort(efforts: ModelEffort[]) {
+  return efforts.includes('medium') ? 'medium' : efforts[0];
+}
+
+export function lighterEffort(efforts: ModelEffort[], current: ModelEffort): ModelEffort {
+  const rank = (level: ModelEffort) =>
+    ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].indexOf(level);
+  const chosen = rank(current);
+  const target =
+    efforts.find((level) => level === 'low') ??
+    efforts.find((level) => level === 'medium') ??
+    efforts.find((level) => level === 'minimal');
+  if (target && (chosen < 0 || rank(target) < chosen)) return target;
+  return efforts.includes(current) ? current : efforts[0];
 }
 
 export interface ModelChoice {
@@ -307,6 +325,7 @@ export const modelProviderNames = {
   'xiaomi-token-plan-sgp': 'Xiaomi Token Plan Singapore',
   zai: 'Z.AI',
   'zai-coding-cn': 'Z.AI Coding China',
+  bifrost: 'Bifrost',
   compatible: 'OpenAI-compatible',
 } as const satisfies Record<ModelProvider, string>;
 
@@ -459,6 +478,7 @@ export const modelProviderInfo: Record<
   },
   zai: { keyUrl: 'z.ai/manage-apikey/apikey-list', env: 'ZAI_API_KEY', catalog: 'bundled' },
   'zai-coding-cn': { keyUrl: 'open.bigmodel.cn', env: 'ZAI_CODING_CN_API_KEY', catalog: 'bundled' },
+  bifrost: { keyUrl: '', env: 'BIFROST_API_KEY', catalog: 'account' },
   compatible: { keyUrl: '', env: 'OPENAI_COMPATIBLE_API_KEY', catalog: 'account' },
 };
 

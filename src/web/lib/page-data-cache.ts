@@ -21,17 +21,6 @@ type Entry = {
   fetchedAt?: number;
 };
 
-const focusRevalidateMs = 10_000;
-
-function sameData(a: unknown, b: unknown) {
-  if (a === b) return true;
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
-  }
-}
-
 function createPageDataCache(
   fetcher: (path: string, signal: AbortSignal) => Promise<unknown>,
   refreshIntervalMs = 2000,
@@ -66,7 +55,7 @@ function createPageDataCache(
       Math.max(0, value.lastStarted + refreshIntervalMs - Date.now()),
     );
   }
-  function refresh(path: string, replace = false, quiet = false): Promise<void> {
+  function refresh(path: string, replace = false): Promise<void> {
     const value = entry(path);
     if (value.pending && !replace) return value.pending;
     clearTimeout(value.timer);
@@ -77,27 +66,17 @@ function createPageDataCache(
     value.controller = controller;
     const generation = ++value.generation;
     value.lastStarted = Date.now();
-    const silent = quiet && value.snapshot.data !== null && !value.snapshot.error;
-    if (!silent)
-      publish(value, {
-        ...value.snapshot,
-        loading: value.snapshot.data === null,
-        refreshing: true,
-      });
+    publish(value, {
+      ...value.snapshot,
+      loading: value.snapshot.data === null,
+      refreshing: true,
+    });
     const pending = Promise.resolve()
       .then(() => fetcher(path, controller.signal))
       .then((data) => {
         if (generation !== value.generation || controller.signal.aborted) return;
         value.fetchedAt = Date.now();
-        const previous = value.snapshot;
-        const same = previous.data !== null && sameData(previous.data, data);
-        if (same && silent) return;
-        publish(value, {
-          data: same ? previous.data : data,
-          error: '',
-          loading: false,
-          refreshing: false,
-        });
+        publish(value, { data, error: '', loading: false, refreshing: false });
       })
       .catch((cause) => {
         if (generation !== value.generation || controller.signal.aborted) return;
@@ -144,11 +123,6 @@ function createPageDataCache(
       };
     },
     refresh,
-    revalidate(path: string) {
-      const value = entry(path);
-      if (value.pending || Date.now() - value.lastStarted < focusRevalidateMs) return;
-      void refresh(path, false, true);
-    },
     clear() {
       for (const value of entries.values()) {
         value.generation++;

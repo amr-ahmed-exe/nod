@@ -2,8 +2,8 @@ import type { ChatReadCursor } from './chat-unread';
 import type { StartupStage } from '../../shared/desktop-startup';
 
 export type DesktopPreferences = {
-  theme: 'system' | 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
-  resolvedTheme: 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
+  theme: 'system' | 'light' | 'dark';
+  resolvedTheme: 'light' | 'dark';
   notifications: boolean;
   notificationSound: boolean;
   launchAtLogin: boolean;
@@ -12,12 +12,15 @@ export type DesktopPreferences = {
 
 export type DesktopSettings = DesktopPreferences;
 
-type LocalSetup = { preferenceStep: 'launchAtLogin' | 'complete' };
+type LocalSetup = { preferenceStep: 'launchAtLogin' | 'complete'; launchAtLogin?: boolean };
 
 type LocalRuntime = {
   status(): Promise<DesktopStatus>;
   subscribeStatus(listener: (status: DesktopStatus) => void): () => void;
   prepare(options?: { retry: boolean }): Promise<DesktopStatus>;
+  installWsl?(): Promise<DesktopStatus>;
+  importRuntime?(): Promise<DesktopStatus>;
+  chooseComputerDirectory?(): Promise<DesktopStatus>;
   setup(): Promise<LocalSetup>;
   completePreferences(): Promise<LocalSetup>;
   reconcileSetup(): Promise<void>;
@@ -42,6 +45,9 @@ export type DesktopStatus = {
     error?: string;
     progress?: number;
     secondsLeft?: number;
+    needsWsl?: boolean;
+    needsStorage?: boolean;
+    needsRuntimeArchive?: boolean;
   };
 };
 
@@ -77,17 +83,13 @@ type DesktopFeedbackContext = {
   platform: string | null;
 };
 
-export type DesktopResizeDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
-
-export type DesktopWindowState = {
-  maximized: boolean;
-};
-
 type DesktopAppOpening = {
   openedAt: number;
   uuid: string;
   entry: 'native_setup' | 'app_ui';
   serverConnectionTelemetryAvailable?: true;
+  loginItem?: 'registered' | 'not_registered' | 'unknown';
+  sinceBoot?: 'under_5m' | 'under_1h' | 'over_1h';
 };
 
 type DesktopWindow = Window & {
@@ -97,14 +99,6 @@ type DesktopWindow = Window & {
     localRuntime?: LocalRuntime;
     remote?: boolean;
     ready?(): Promise<void>;
-    windowControlsAvailable?: boolean;
-    minimizeWindow?(): Promise<unknown>;
-    toggleMaximizeWindow?(): Promise<unknown>;
-    closeWindow?(): Promise<unknown>;
-    dragWindow?(): Promise<unknown>;
-    dragResizeWindow?(direction: DesktopResizeDirection): Promise<unknown>;
-    getWindowState?(): Promise<DesktopWindowState>;
-    onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
     getSettings(): Promise<
       DesktopSettings & { onboardingPreferenceStep?: LocalSetup['preferenceStep'] }
     >;
@@ -117,6 +111,9 @@ type DesktopWindow = Window & {
     downloadUpdate?(): Promise<void>;
     restartUpdate?(): Promise<void>;
     prepare?(options?: { retry: boolean }): Promise<DesktopStatus>;
+    installWsl?(): Promise<DesktopStatus>;
+    importRuntime?(): Promise<DesktopStatus>;
+    chooseComputerDirectory?(): Promise<DesktopStatus>;
     savePreferences?(input: DesktopSettingsChange): Promise<DesktopSettings>;
     saveSettings(
       input:
@@ -177,6 +174,9 @@ export function clientPlatform(): ClientPlatform {
         if (!bridge.prepare) throw new Error('Restart Nod to try setting up your workspace again.');
         return bridge.prepare(options);
       },
+      installWsl: bridge.installWsl,
+      importRuntime: bridge.importRuntime,
+      chooseComputerDirectory: bridge.chooseComputerDirectory,
       setup: async () => ({
         preferenceStep: (await bridge.getSettings()).onboardingPreferenceStep ?? 'launchAtLogin',
       }),
@@ -187,7 +187,7 @@ export function clientPlatform(): ClientPlatform {
         });
         if (saved.onboardingPreferenceStep !== 'complete')
           throw new Error('Nod could not finish device setup. Try again.');
-        return { preferenceStep: 'complete' };
+        return { preferenceStep: 'complete', launchAtLogin: saved.launchAtLogin };
       },
       reconcileSetup: async () => {
         await bridge.saveSettings({ onboardingCompleted: true });
@@ -204,10 +204,6 @@ function localRuntime() {
 
 export function desktopRuntimeAvailable() {
   return clientPlatform().kind === 'desktop-local';
-}
-
-export function desktopKeepAwakeAvailable() {
-  return desktopRuntimeAvailable() && /Windows/i.test(navigator.userAgent);
 }
 
 export function desktopSetup() {
@@ -382,16 +378,25 @@ export function restartDesktopUpdate() {
   return restart();
 }
 
-export async function retryDesktopRuntime() {
-  const status = await localRuntime().prepare({ retry: true });
-  const failure =
-    status.error ||
-    (status.phase === 'error' ? status.message : undefined) ||
-    status.runtime?.error ||
-    (status.runtime?.phase === 'error' ? status.runtime.message : undefined);
-  if (failure || status.phase !== 'ready' || status.runtime?.phase !== 'ready')
-    throw new Error(failure || 'Your workspace is not ready yet. Try again.');
+export function retryDesktopComputer() {
+  return localRuntime().prepare({ retry: true });
 }
+
+const runtimeActions = {
+  installWsl: 'install WSL',
+  importRuntime: 'choose a Runtime pack',
+  chooseComputerDirectory: 'choose a folder for the private computer',
+};
+
+function runtimeAction(name: keyof typeof runtimeActions) {
+  const action = localRuntime()[name];
+  if (!action) return Promise.reject(new Error(`Update Nod to ${runtimeActions[name]} from here.`));
+  return action();
+}
+
+export const installDesktopWsl = () => runtimeAction('installWsl');
+export const importDesktopRuntime = () => runtimeAction('importRuntime');
+export const chooseDesktopComputerFolder = () => runtimeAction('chooseComputerDirectory');
 
 export function desktopFilesAvailable() {
   return (
@@ -420,37 +425,65 @@ export function nativeFileMenu(id: string, image: boolean): Promise<string | nul
   ).nodDesktop.fileMenu(id, image);
 }
 
+export type DesktopResizeDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+
+export type DesktopWindowState = {
+  maximized: boolean;
+};
+
+type DesktopWindowControls = {
+  windowControlsAvailable?: boolean;
+  getWindowState?(): Promise<DesktopWindowState>;
+  onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
+  dragWindow?(): Promise<unknown>;
+  dragResizeWindow?(direction: DesktopResizeDirection): Promise<unknown>;
+  minimizeWindow?(): Promise<unknown>;
+  toggleMaximizeWindow?(): Promise<unknown>;
+  closeWindow?(): Promise<unknown>;
+};
+
+function desktopWindowControls(): DesktopWindowControls | undefined {
+  return (window as unknown as { nodDesktop?: DesktopWindowControls }).nodDesktop;
+}
+
 export function desktopWindowControlsAvailable(): boolean {
-  return Boolean((window as DesktopWindow).nodDesktop?.windowControlsAvailable);
+  return Boolean(desktopWindowControls()?.windowControlsAvailable);
 }
 
 export function getDesktopWindowState(): Promise<DesktopWindowState> {
-  return (
-    (window as DesktopWindow).nodDesktop?.getWindowState?.() ??
-    Promise.resolve({ maximized: false })
-  );
+  return desktopWindowControls()?.getWindowState?.() ?? Promise.resolve({ maximized: false });
 }
 
 export function subscribeDesktopWindowState(listener: (state: DesktopWindowState) => void) {
-  return (window as DesktopWindow).nodDesktop?.onWindowState?.(listener) ?? (() => {});
+  return desktopWindowControls()?.onWindowState?.(listener) ?? (() => {});
 }
 
 export function dragDesktopWindow() {
-  void (window as DesktopWindow).nodDesktop?.dragWindow?.().catch(() => {});
+  void desktopWindowControls()
+    ?.dragWindow?.()
+    .catch(() => {});
 }
 
 export function dragResizeDesktopWindow(direction: DesktopResizeDirection) {
-  void (window as DesktopWindow).nodDesktop?.dragResizeWindow?.(direction).catch(() => {});
+  void desktopWindowControls()
+    ?.dragResizeWindow?.(direction)
+    .catch(() => {});
 }
 
 export function minimizeDesktopWindow() {
-  void (window as DesktopWindow).nodDesktop?.minimizeWindow?.().catch(() => {});
+  void desktopWindowControls()
+    ?.minimizeWindow?.()
+    .catch(() => {});
 }
 
 export function toggleMaximizeDesktopWindow() {
-  void (window as DesktopWindow).nodDesktop?.toggleMaximizeWindow?.().catch(() => {});
+  void desktopWindowControls()
+    ?.toggleMaximizeWindow?.()
+    .catch(() => {});
 }
 
 export function closeDesktopWindow() {
-  void (window as DesktopWindow).nodDesktop?.closeWindow?.().catch(() => {});
+  void desktopWindowControls()
+    ?.closeWindow?.()
+    .catch(() => {});
 }

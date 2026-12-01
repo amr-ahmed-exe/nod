@@ -30,24 +30,20 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
   }
   return (
     <Dialog open={open} onOpenChange={(value) => !busy && setOpen(value)}>
-      <Tooltip content="Start a new chat">
+      <Tooltip content="Reset chat">
         <DialogTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Start a new chat"
-            onClick={() => setError('')}
-          >
+          <Button variant="ghost" size="icon" aria-label="Reset chat" onClick={() => setError('')}>
             <RotateCcw size={16} />
           </Button>
         </DialogTrigger>
       </Tooltip>
       <DialogContent className="delete-plan-dialog">
-        <DialogTitle>Start a new chat?</DialogTitle>
+        <DialogTitle>Reset chat?</DialogTitle>
         <DialogDescription>
-          This conversation stays in your history.
+          Starts an empty chat and forgets every memory note and learned skill.
           <span>
-            Running work stops. Tasks, files, connected accounts, schedules and settings stay.
+            Running work stops. Past tasks, files, connected accounts, schedules and settings stay.
+            Dev mode only.
           </span>
         </DialogDescription>
         {error && <Notice kind="error">{error}</Notice>}
@@ -56,7 +52,7 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
             Cancel
           </Button>
           <Button variant="destructive" disabled={busy} onClick={() => void reset()}>
-            {busy ? 'Starting…' : 'Start new chat'}
+            {busy ? 'Resetting…' : 'Reset chat'}
           </Button>
         </div>
       </DialogContent>

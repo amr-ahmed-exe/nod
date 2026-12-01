@@ -35,6 +35,7 @@ const providers = [
   'google-vertex',
   'azure',
   'compatible',
+  'bifrost',
   'other',
 ];
 const methods = ['managed_app', 'browser', 'http', 'mcp', 'cli'];
@@ -51,7 +52,6 @@ const fields: Record<string, Record<string, readonly unknown[] | number>> = {
       '/vault',
       '/settings',
       '/browser',
-      '/credentials',
       '/payments',
       '/not-found',
     ],

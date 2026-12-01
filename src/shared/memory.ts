@@ -44,7 +44,6 @@ export interface MemoryNote {
   text: string;
   status: MemoryStatus;
   updated: string;
-  botId?: string;
   edited: string | null;
   expires: string | null;
   learnedFrom: 'email' | null;
@@ -63,6 +62,13 @@ export interface MemoryArchived {
   fact?: MemoryFact;
 }
 
+export interface LearnedSkillVersion {
+  version: number;
+  description: string;
+  body: string;
+  updated: string;
+}
+
 export interface LearnedSkill {
   name: string;
   description: string;
@@ -71,25 +77,16 @@ export interface LearnedSkill {
   updated: string;
   edited: string | null;
   task: string | null;
+  overlayFor?: string | null;
+  version?: number;
+  stale?: boolean;
+  history?: LearnedSkillVersion[];
 }
 
 export interface MemoryView {
-  botId?: string;
   saving: boolean;
   sensitive: boolean;
   notes: MemoryNote[];
-  visibleBotsMemories?: Array<{
-    id: string;
-    name: string;
-    handle: string;
-    description: string;
-    memories: Array<{
-      path?: string;
-      area?: string;
-      text?: string;
-      updated?: string;
-    }>;
-  }>;
   archive: MemoryArchived[];
   skills: LearnedSkill[];
 }

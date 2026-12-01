@@ -47,7 +47,7 @@ import {
   Switch,
 } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { useBotsData } from '../components/bot-workspace';
+import { useMemoryDocument } from '../components/memory-documents';
 import { api, errorMessage } from '../lib/api';
 import { downloadExport } from '../lib/download';
 import { Tooltip } from '../components/tooltip';
@@ -732,6 +732,7 @@ function ArchivedDetail({
 function SkillDetail({
   skill,
   onChange,
+  onRestore,
   onForget,
   onBack,
   onDirtyChange,
@@ -739,6 +740,7 @@ function SkillDetail({
 }: {
   skill: LearnedSkill;
   onChange(body: { description: string; body: string }): Promise<void>;
+  onRestore(version: number): Promise<void>;
   onForget(): Promise<void>;
   onBack?: () => void;
   onDirtyChange?(dirty: boolean): void;
@@ -817,7 +819,9 @@ function SkillDetail({
       <Back onBack={onBack} disabled={dirty || busy} />
       <p className="memory-status">
         <MemoryMark stage="skills" />
-        Skill
+        {skill.overlayFor ? `Overlay for ${skill.overlayFor}` : 'Skill'}
+        {skill.version ? ` · v${skill.version}` : ''}
+        {skill.stale ? ' · Needs review' : ''}
       </p>
       {mode === 'edit' ? (
         <form
@@ -923,6 +927,17 @@ function SkillDetail({
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setMode('forget')}>
               Forget skill
             </Button>
+            {skill.history && skill.history.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void run(() => onRestore(skill.history!.at(-1)!.version))}
+              >
+                <Undo2 size={15} aria-hidden="true" />
+                Restore v{skill.history.at(-1)!.version}
+              </Button>
+            )}
           </div>
         )
       )}
@@ -1212,14 +1227,6 @@ function ImportNotes({
   );
 }
 
-let requestedMemoryBotId: string | null = null;
-if (typeof window !== 'undefined') {
-  window.addEventListener('nod:select-memory-bot', (event) => {
-    const botId = (event as CustomEvent<{ botId?: string }>).detail?.botId;
-    if (botId) requestedMemoryBotId = botId;
-  });
-}
-
 export function Memory({
   onDone,
   onDirtyChange,
@@ -1231,19 +1238,12 @@ export function Memory({
   onOpenSource?(messageId: string, view: MemoryNavigationState): void;
   initialView?: MemoryNavigationState;
 }) {
-  const { data: botsState } = useBotsData();
-  const [selectedBotId, setSelectedBotId] = useState(() => requestedMemoryBotId ?? 'main');
-  useEffect(() => {
-    requestedMemoryBotId = null;
-    const onSelect = (event: Event) => {
-      const botId = (event as CustomEvent<{ botId?: string }>).detail?.botId;
-      if (botId) setSelectedBotId(botId);
-    };
-    window.addEventListener('nod:select-memory-bot', onSelect);
-    return () => window.removeEventListener('nod:select-memory-bot', onSelect);
-  }, []);
-  const memoryPath = `/api/memory?botId=${encodeURIComponent(selectedBotId)}`;
-  const { data: view, error: loadError, loading, update } = usePageData<MemoryView>(memoryPath);
+  const memoryDocument = useMemoryDocument(() => {
+    setStage(null);
+    setChosen(undefined);
+  });
+  const base = memoryDocument.base;
+  const { data: view, error: loadError, loading, update } = usePageData<MemoryView>(base);
   const format = useDateFormat();
   const [compact, panelRef, panel] = useCompact();
   const [restoredView] = useState(initialView);
@@ -1293,14 +1293,11 @@ export function Memory({
     const request = new AbortController();
     requests.current.add(request);
     setSaving((count) => count + 1);
-    const scopedPath = path.includes('?')
-      ? `${path}&botId=${encodeURIComponent(selectedBotId)}`
-      : `${path}?botId=${encodeURIComponent(selectedBotId)}`;
     try {
-      const next = await api<MemoryUpdate>(scopedPath, {
+      const next = await api<MemoryUpdate>(path, {
         method,
         signal: request.signal,
-        ...(body ? { body: JSON.stringify({ ...body, botId: selectedBotId }) } : {}),
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
       if (!mounted.current || request.signal.aborted)
         throw new DOMException('Request cancelled.', 'AbortError');
@@ -1313,7 +1310,7 @@ export function Memory({
   }
   async function setting(body: { saving?: boolean; sensitive?: boolean }) {
     setSettingError('');
-    await send('/api/memory', 'PATCH', body).catch((cause) => setSettingError(errorMessage(cause)));
+    await send(base, 'PATCH', body).catch((cause) => setSettingError(errorMessage(cause)));
   }
   function filter(next: Stage | null) {
     setStage(next);
@@ -1498,27 +1495,27 @@ export function Memory({
       )}
       onBack={back}
       onChange={async (body) => {
-        await send(`/api/memory/notes/${note.path}`, 'PATCH', body);
+        await send(`${base}/notes/${note.path}`, 'PATCH', body);
       }}
       onArchive={async () => {
-        await send(`/api/memory/notes/${note.path}/archive`, 'POST');
+        await send(`${base}/notes/${note.path}/archive`, 'POST');
+        setChosen(undefined);
+        focusList();
+      }}
+      onForget={async () => {
+        await send(`${base}/notes/${note.path}`, 'DELETE');
         setChosen(undefined);
         focusList();
       }}
       onShare={
-        selectedBotId !== 'main'
+        memoryDocument.agent
           ? async () => {
-              await send(`/api/memory/notes/${note.path}/share`, 'POST');
+              await send(`${base}/notes/${note.path}/share`, 'POST');
               setChosen(undefined);
               focusList();
             }
           : undefined
       }
-      onForget={async () => {
-        await send(`/api/memory/notes/${note.path}`, 'DELETE');
-        setChosen(undefined);
-        focusList();
-      }}
     />
   ) : archived ? (
     <ArchivedDetail
@@ -1533,7 +1530,7 @@ export function Memory({
       )}
       onBack={back}
       onRestore={async () => {
-        const next = await send('/api/memory/archive/restore', 'POST', {
+        const next = await send(`${base}/archive/restore`, 'POST', {
           path: archived.path,
           archived: archived.archived,
         });
@@ -1542,7 +1539,7 @@ export function Memory({
         focusList();
       }}
       onForget={async () => {
-        await send('/api/memory/archive/forget', 'POST', {
+        await send(`${base}/archive/forget`, 'POST', {
           path: archived.path,
           archived: archived.archived,
         });
@@ -1560,6 +1557,9 @@ export function Memory({
       onChange={async (body) => {
         await send(`/api/memory/skills/${skill.name}`, 'PATCH', body);
       }}
+      onRestore={async (version) => {
+        await send(`/api/memory/skills/${skill.name}/restore`, 'POST', { version });
+      }}
       onForget={async () => {
         await send(`/api/memory/skills/${skill.name}`, 'DELETE');
         setChosen(undefined);
@@ -1568,31 +1568,9 @@ export function Memory({
     />
   ) : null;
 
-  const selectedBot =
-    botsState?.bots.find((b) => b.id === selectedBotId) ?? botsState?.bots[0] ?? null;
-
   return (
     <div className="memory-panel" ref={panelRef} data-analytics-private>
-      {botsState && botsState.bots.length > 0 && (
-        <div className="memory-bot-bar" role="tablist" aria-label="Bot memory selector">
-          {botsState.bots.map((bot) => (
-            <Button
-              key={bot.id}
-              type="button"
-              size="sm"
-              variant={selectedBotId === bot.id ? 'default' : 'outline'}
-              onClick={() => {
-                setSelectedBotId(bot.id);
-                setStage(null);
-                setChosen(undefined);
-              }}
-            >
-              <span>{bot.name}</span>
-              <span style={{ opacity: 0.75, fontSize: 11 }}>· @{bot.handle}</span>
-            </Button>
-          ))}
-        </div>
-      )}
+      {memoryDocument.picker(locked)}
       {view && (
         <div className="memory-settings">
           <label className="memory-setting">
@@ -1603,21 +1581,23 @@ export function Memory({
             />
             Save new notes
           </label>
-          <label className="memory-setting">
-            <Switch
-              checked={view.sensitive}
-              disabled={saving > 0}
-              onCheckedChange={(sensitive) => void setting({ sensitive })}
-            />
-            <span className="memory-setting-copy">
-              <span>Include sensitive details</span>
-              <span className="memory-setting-hint">Such as health, religion and politics</span>
-            </span>
-          </label>
+          {!memoryDocument.agent && (
+            <label className="memory-setting">
+              <Switch
+                checked={view.sensitive}
+                disabled={saving > 0}
+                onCheckedChange={(sensitive) => void setting({ sensitive })}
+              />
+              <span className="memory-setting-copy">
+                <span>Include sensitive details</span>
+                <span className="memory-setting-hint">Such as health, religion and politics</span>
+              </span>
+            </label>
+          )}
         </div>
       )}
       {settingError && <Notice>{settingError}</Notice>}
-      {loadError && !view && <Notice>Could not load your memory.</Notice>}
+      {loadError && !view && <Notice>Could not load your memory. {loadError}</Notice>}
       {!view ? (
         loading && <Loading label="Loading memory…" />
       ) : pageMode ? (
@@ -1655,10 +1635,7 @@ export function Memory({
               onClick={() => {
                 setExporting(true);
                 setSettingError('');
-                downloadExport(
-                  `/api/memory/export?botId=${encodeURIComponent(selectedBotId)}`,
-                  `nod-memory-${selectedBotId}.md`,
-                )
+                downloadExport(`${base}/export`, 'nod-memory.md')
                   .catch((cause) => setSettingError(errorMessage(cause)))
                   .finally(() => setExporting(false));
               }}
@@ -1677,41 +1654,13 @@ export function Memory({
             <div className="memory-list">{list}</div>
             {!compact && detail && <div className="memory-detail-column">{detail}</div>}
           </div>
-          {selectedBot?.role === 'main' &&
-            view.visibleBotsMemories &&
-            view.visibleBotsMemories.length > 0 && (
-              <div className="memory-visible-bots">
-                <strong>Secondary Bots&apos; Memories (Visible to Main Bot Only)</strong>
-                {view.visibleBotsMemories.map((sec) => (
-                  <div className="memory-visible-bot-card" key={sec.id}>
-                    <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                      {sec.name} (@{sec.handle})
-                    </div>
-                    {sec.memories.length === 0 ? (
-                      <div style={{ color: 'var(--muted-foreground)', fontSize: 12 }}>
-                        No saved memories yet.
-                      </div>
-                    ) : (
-                      <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                        {sec.memories.map((m, idx) => (
-                          <li key={m.path ?? idx}>
-                            {m.area ? `[${m.area}] ` : ''}
-                            {m.text}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
         </>
       )}
       {adding && (
         <AddNote
           onClose={() => setAdding(false)}
           onAdd={async (body) => {
-            const next = await send('/api/memory/notes', 'POST', body);
+            const next = await send(`${base}/notes`, 'POST', body);
             setStage(null);
             setQuery('');
             setChosen(next.path ? { note: next.path } : undefined);
@@ -1729,7 +1678,7 @@ export function Memory({
             onDone();
           }}
           onImport={async (notes) => {
-            const next = await send('/api/memory/import', 'POST', { notes });
+            const next = await send(`${base}/import`, 'POST', { notes });
             setStage(null);
             setQuery('');
             setChosen(undefined);

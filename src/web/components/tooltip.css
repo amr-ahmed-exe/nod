@@ -48,9 +48,7 @@
   }
 }
 
-:root[data-theme='dark'] .tooltip-surface,
-:root[data-theme='amoled'] .tooltip-surface,
-:root[data-theme='catppuccin-mocha'] .tooltip-surface {
+:root[data-theme='dark'] .tooltip-surface {
   background: var(--surface-overlay);
 }
 .tooltip-disabled-trigger {

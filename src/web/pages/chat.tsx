@@ -1,4 +1,5 @@
 import { Tooltip } from '../components/tooltip';
+import { ResetChat } from '../components/reset-chat';
 import {
   Fragment,
   useEffect,
@@ -6,10 +7,12 @@ import {
   useMemo,
   useRef,
   useState,
-  type SetStateAction,
+  type ComponentProps,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { ArrowDown, Check, CornerUpLeft, LoaderCircle, Repeat } from '../components/icons';
+import { ArrowDown, Check, CornerUpLeft, LoaderCircle, Repeat, Route } from '../components/icons';
+import { TraceDrawer } from '../components/trace-drawer';
+import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 import type {
   Activity,
   AppState,
@@ -21,29 +24,32 @@ import type {
 } from '../../shared/contracts';
 import type { SuggestedTask, TaskSuggestions } from '../../shared/onboarding';
 import type { TrustView } from '../../shared/trust';
+import { describeModelFailure } from '../../shared/model-quota';
 import { appPages } from '../../shared/app-links';
-import type { QuestionAnswer } from '../../shared/answer-choices';
+import { choiceAnswerText, type QuestionAnswer } from '../../shared/answer-choices';
 import { integrationMetadata, integrationServices } from '../../shared/integrations';
-import { moreIdeasLine } from '../../shared/sender-apps';
-import { presentationText } from '../../shared/presentation';
+import { moreIdeasLead, senderApps, senderOfferClose } from '../../shared/sender-apps';
+import { reconnectable } from '../../shared/onboarding';
+import { SignInActions, signInIssue } from '../components/connect-row';
+import { useAppSignIn } from '../hooks/use-app-sign-in';
+import { navigate } from '../lib/navigation';
+import { presentationChoices, presentationPick, presentationText } from '../../shared/presentation';
 import { classifyVerificationReply, securityCodeIn } from '../../shared/verification-code';
 import { ChatTools } from '../components/chat-tools';
-import { ResetChat } from '../components/reset-chat';
 import { ServiceLogo } from '../components/service-logo';
 import { Composer, type ComposerHandle, type ComposerSendResult } from '../components/composer';
-import { useBotsData } from '../components/bot-workspace';
 import { MessageBubble, WorkLabel, type MessageWork } from '../components/message';
 import { conversationFiles } from '../components/attachment-card';
 import { ArtifactWorkspace } from '../components/artifact-drawer';
 import { PrivateEntryWorkspace } from '../components/private-entry';
-import { ChatNotifications } from '../components/chat-notifications';
+import { PhoneOfferCard } from '../components/phone-offer';
 import { BrandMark } from '../components/brand';
 import { FeedbackLauncher } from '../components/feedback-discovery';
 import { Button, Notice } from '../components/ui';
 import type { ModelSelection } from '../../shared/models';
 import { desktopSettingsAvailable } from '../lib/desktop';
 import { usePageData } from '../hooks/use-page-data';
-import { api, apiResponse, ApiError, errorMessage, post } from '../lib/api';
+import { api, apiResponse, ApiError, errorMessage, post, responseError } from '../lib/api';
 import { analyticsForCurrentSession, captureAnalytics } from '../lib/analytics';
 import {
   collapseScreenshotMessages,
@@ -55,8 +61,10 @@ import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { NodGlyph, Rise, prefersReducedMotion } from '../components/motion';
 import { LiveLine } from '../components/live-line';
 import { TaskChip, TaskLine, TaskStackCard } from '../components/task-stack';
-import { PendingApprovals } from '../components/approvals';
-import { TraceDrawer } from '../components/trace-drawer';
+import { TaskCard } from './tasks';
+import { MainChatModel, NewChatModel, TaskChatModel } from '../components/chat-model';
+import { BotWelcome, TaskChatAgent } from '../components/chat-agent';
+import { RoomHeader } from '../components/chat-room';
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
 import type { ImagePreview } from '../components/attachment-images';
@@ -85,10 +93,10 @@ function verificationFailure(
   ambiguous: boolean,
 ) {
   if (ambiguous)
-    return 'More than one sign-in needs a code. Reply to the verification request you want to complete.';
+    return 'More than one payment needs a security code. Reply to the payment request you want to complete.';
   if (status === 'unavailable')
-    return 'The result could not be confirmed. Check the sign-in or payment before trying again.';
-  return 'The verification code could not be confirmed. Check the sign-in request and try again.';
+    return 'The result could not be confirmed. Check the payment before trying again.';
+  return 'The security code could not be confirmed. Check the payment request and try again.';
 }
 function scrollBehavior(): ScrollBehavior {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
@@ -130,12 +138,15 @@ function Welcome() {
     </div>
   );
 }
+const chatActivity = (taskId?: string) => (item: Activity) =>
+  taskId ? item.taskId === taskId : !item.background && !item.taskId;
 function Working({
   items = [],
   label,
   sending = false,
   writing = false,
   quiet = true,
+  taskId,
   routed,
 }: {
   items?: Activity[];
@@ -143,12 +154,14 @@ function Working({
   sending?: boolean;
   writing?: boolean;
   quiet?: boolean;
+  taskId?: string;
   routed?: MessageWork;
 }) {
-  const found = items.find((item) => !item.background && !item.taskId);
+  const own = chatActivity(taskId);
+  const found = items.find(own);
   const chat = found?.doing === 'queued' ? undefined : found;
   const thinking = !writing && (Boolean(found) || sending);
-  const receipt = items.some((item) => !item.background && item.received)
+  const receipt = items.some((item) => own(item) && item.received)
     ? 'Got your message. I’ll read it after this step.'
     : null;
   if (!thinking && !label && !receipt && routed)
@@ -156,7 +169,7 @@ function Working({
       <div className="thinking">
         <NodGlyph size={28} mode="thinking" />
         <div className="working-details">
-          <WorkLabel work={routed} />
+          <WorkLabel work={routed} mark={false} />
         </div>
       </div>
     );
@@ -185,6 +198,80 @@ function Working({
   );
 }
 
+function SenderOffer({ apps, standalone }: { apps: string[]; standalone?: boolean }) {
+  const connections = usePageData<Connection[]>('/api/apps');
+  const catalog = usePageData<Connection[]>('/api/apps/catalog');
+  const signIn = useAppSignIn({
+    entry: 'suggestions',
+    name: (slug) => senderApps[slug]?.name ?? slug,
+    onSettled: () => void connections.refresh(),
+    onSetup: (url) => navigate(url),
+  });
+  const offered = connections.data
+    ? apps
+        .filter(
+          (slug) =>
+            Object.hasOwn(senderApps, slug) &&
+            catalog.data?.some((entry) => entry.slug === slug) &&
+            !connections.data!.some(
+              (entry) =>
+                entry.slug === slug && entry.status === 'connected' && !entry.reconnectRequired,
+            ),
+        )
+        .slice(0, 3)
+    : [];
+  if (!offered.length) return standalone ? null : <p className="task-bubble">{moreIdeasLead}</p>;
+  const start = (slug: string) =>
+    void signIn.connect({
+      service: slug,
+      connectionId: connections.data?.find((item) => item.slug === slug && reconnectable(item))
+        ?.connectionId,
+    });
+  const issue = signInIssue(signIn) || signIn.error;
+  const content = (
+    <>
+      <p className="task-bubble">
+        {!standalone && `${moreIdeasLead} `}You also get email from{' '}
+        {offered.map((slug, index) => (
+          <Fragment key={slug}>
+            {index > 0 && (index === offered.length - 1 ? ' and ' : ', ')}
+            <button
+              type="button"
+              className="sender-app"
+              aria-label={`Connect ${senderApps[slug]!.name}`}
+              disabled={Boolean(signIn.pending)}
+              onClick={() => start(slug)}
+            >
+              <ServiceLogo
+                slug={slug}
+                logoUrl={catalog.data?.find((entry) => entry.slug === slug)?.logoUrl}
+                size={14}
+              />
+              {senderApps[slug]!.name}
+            </button>
+          </Fragment>
+        ))}
+        . {senderOfferClose(offered.length)}
+      </p>
+      {signIn.pending && signIn.service && (
+        <SignInActions signIn={signIn} onRestart={() => start(signIn.service!)} />
+      )}
+      {issue && (
+        <p className="sender-offer-issue" role="alert">
+          {issue}
+        </p>
+      )}
+    </>
+  );
+  return standalone ? (
+    <article className="message message-assistant message-grouped" aria-label="Nod">
+      <div className="task-suggestions">{content}</div>
+    </article>
+  ) : (
+    content
+  );
+}
+
 function TaskCards({
   id,
   grouped,
@@ -207,11 +294,6 @@ function TaskCards({
     const frame = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(frame);
   }, []);
-  const learned = suggestions.tasks.filter((task) => task.origin !== 'common');
-  const common = suggestions.tasks.filter((task) => task.origin === 'common');
-  const seen = (suggestions.apps ?? []).filter(
-    (slug) => !connections.some((entry) => entry.slug === slug && entry.status === 'connected'),
-  );
   const card = (task: SuggestedTask, index: number) => {
     const state = status(task);
     const connection = connections.find((entry) => entry.slug === task.source);
@@ -306,19 +388,41 @@ function TaskCards({
     >
       <div className="task-suggestions">
         <p className="task-bubble">{suggestions.intro}</p>
-        <div className="task-cards">{learned.map(card)}</div>
-        {common.length > 0 && (
-          <div className="task-cards task-cards-common">
-            {common.map((task, index) => card(task, learned.length + index))}
-          </div>
-        )}
+        <div className="task-cards">{suggestions.tasks.map(card)}</div>
         <Rise show={shown} index={suggestions.tasks.length} className="task-follow-up">
-          <p className="task-bubble">{moreIdeasLine(seen)}</p>
+          {suggestions.apps?.length ? (
+            <SenderOffer apps={suggestions.apps} />
+          ) : (
+            <p className="task-bubble">{moreIdeasLead}</p>
+          )}
         </Rise>
       </div>
     </article>
   );
 }
+function ChatComposer({
+  ready,
+  modelReady,
+  onEdit,
+  ...props
+}: Omit<ComponentProps<typeof Composer>, 'text' | 'setText'> & {
+  modelReady: boolean;
+  onEdit?(): void;
+}) {
+  const [text, setText] = useState('');
+  return (
+    <Composer
+      {...props}
+      ready={ready && (modelReady || text.trim().toLowerCase() === '/clear')}
+      text={text}
+      setText={(value) => {
+        setText(value);
+        onEdit?.();
+      }}
+    />
+  );
+}
+
 export function Chat({
   ownerId,
   state,
@@ -336,11 +440,20 @@ export function Chat({
   onFeedback,
   onDismissFeedbackDiscovery,
   onReturnToMemory,
+  chatId,
+  startsChat = false,
+  chatAgent,
+  chatModel,
+  browserLink = false,
+  onOpenChat,
+  turnTraces = false,
   onReset,
 }: {
+  turnTraces?: boolean;
+  onReset?(threadId: string): Promise<unknown>;
   ownerId: string;
   state: AppState;
-  streams: Record<string, string>;
+  streams: Record<string, { text: string; taskId?: string }>;
   connected?: boolean;
   refresh(): Promise<void>;
   initialFocusMessageId?: string;
@@ -354,14 +467,37 @@ export function Chat({
   onFeedback?(): void;
   onDismissFeedbackDiscovery?(): void;
   onReturnToMemory?(): void;
-  onReset?(threadId: string): Promise<unknown>;
+  chatId?: string;
+  startsChat?: boolean;
+  chatAgent?: string;
+  chatModel?: ModelSelection;
+  browserLink?: boolean;
+  onOpenChat?(id?: string, focus?: string): void;
 }) {
-  const { data: botsState } = useBotsData();
-  const activeBot =
-    botsState?.bots.find((b) => b.id === (state.botId || botsState.activeBotId)) ??
-    botsState?.bots[0];
-  const isGroupRoom = state.room === 'group';
   const dateFormat = useDateFormat();
+  const chatTask = chatId ? state.tasks?.find((task) => task.id === chatId) : undefined;
+  const chatRoom = chatId ? state.rooms?.find((room) => room.id === chatId) : undefined;
+  const inChat = (message: Message) =>
+    !startsChat &&
+    (chatId ? message.taskId === chatId || message.id === chatTask?.messageId : !message.taskId);
+  const chatRoute = useRef({ inChat, onOpenChat });
+  chatRoute.current = { inChat, onOpenChat };
+  const chatQuery: Record<string, string> = chatId
+    ? { task: chatId }
+    : startsChat
+      ? {}
+      : { task: 'main' };
+  const [startedChat, setStartedChat] = useState<string>();
+  const freshAgent = startsChat ? state.agents?.find((agent) => agent.id === chatAgent) : undefined;
+  const [newChatModel, setNewChatModel] = useState<ModelSelection | null>(
+    () => chatModel ?? freshAgent?.model ?? null,
+  );
+  const [traceOpen, setTraceOpen] = useState(() => readUiPreference('nod.trace-open') === 'true');
+  const tracing = turnTraces && traceOpen;
+  function toggleTrace(open: boolean) {
+    setTraceOpen(open);
+    writeUiPreference('nod.trace-open', String(open));
+  }
   const { data: connections } = usePageData<Connection[]>('/api/apps');
   const { data: trust, refresh: refreshTrust } = usePageData<TrustView>('/api/trust');
   const trustRefreshKey = state.turns.map((turn) => `${turn.id}:${turn.status}`).join(',');
@@ -396,11 +532,6 @@ export function Chat({
       ),
     [connections],
   );
-  const [text, setDraftText] = useState('');
-  function setText(value: SetStateAction<string>) {
-    setDraftText(value);
-    setReplyNotice('');
-  }
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [recovering, setRecovering] = useState(false);
@@ -412,7 +543,6 @@ export function Chat({
   const [replyTo, setReplyTo] = useState<ComposerReply | null | undefined>(null);
   const [replyNotice, setReplyNotice] = useState('');
   const [unavailableQuestions, setUnavailableQuestions] = useState<ReadonlySet<string>>(new Set());
-  const taskReply = useRef<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
     id: string;
     pages: number;
@@ -423,7 +553,6 @@ export function Chat({
   >([]);
   const audioPreviews = useRef(new Map<string, string>());
   const [stopping, setStopping] = useState(false);
-  const [traceTurn, setTraceTurn] = useState<string>();
   const composer = useRef<ComposerHandle>(null);
   const sendQueue = useRef(Promise.resolve(true));
   const sendCount = useRef(0);
@@ -452,7 +581,6 @@ export function Chat({
   const activeReplySends = useRef(new Map<string, Set<{ retired: boolean }>>());
   function retireReplyTarget(id: string) {
     for (const send of activeReplySends.current.get(id) ?? []) send.retired = true;
-    if (taskReply.current === id) taskReply.current = null;
     if (retry.current?.replyId === id)
       retry.current = {
         ...retry.current,
@@ -474,7 +602,6 @@ export function Chat({
     const hidden = hiddenMessageIds.current;
     const targets = new Set([
       replyTo?.id,
-      taskReply.current,
       retry.current?.replyId,
       ...optimistic
         .filter((item) => item.threadId === threadId)
@@ -523,7 +650,7 @@ export function Chat({
           threadId,
           hiddenCount,
           cursor: readCursor,
-          messages: state.messages,
+          messages: state.messages.filter(inChat),
           hasEarlier: state.hasEarlierMessages === true,
         }
       : null;
@@ -570,7 +697,12 @@ export function Chat({
     epoch: 0,
     messages: [],
   });
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [firstPage] = useState(
+    () =>
+      !startsChat &&
+      (Boolean(chatId) || (state.hasEarlierMessages === true && !state.messages.some(inChat))),
+  );
+  const [loadingHistory, setLoadingHistory] = useState(firstPage);
   const [historyError, setHistoryError] = useState('');
   const historyRequest = useRef<{
     version: number;
@@ -605,11 +737,12 @@ export function Chat({
     epoch: number;
     oldest: Pick<Message, 'id' | 'createdAt'> | null;
   }>({ threadId, count: hiddenCount, epoch: 0, oldest: null });
-  const clearedHistory = useRef({ threadId, at: state.chatClearedAt });
+  const chatClearedAt = chatId || startsChat ? undefined : state.chatClearedAt;
+  const clearedHistory = useRef({ threadId, at: chatClearedAt });
   if (clearedHistory.current.threadId !== threadId)
-    clearedHistory.current = { threadId, at: state.chatClearedAt };
-  else if (clearedHistory.current.at !== state.chatClearedAt) {
-    clearedHistory.current = { threadId, at: state.chatClearedAt };
+    clearedHistory.current = { threadId, at: chatClearedAt };
+  else if (clearedHistory.current.at !== chatClearedAt) {
+    clearedHistory.current = { threadId, at: chatClearedAt };
     hiddenHistory.current = {
       threadId,
       count: hiddenCount,
@@ -619,7 +752,7 @@ export function Chat({
     known.current = { threadId, messages: [] };
   }
   useEffect(() => {
-    if (!state.chatClearedAt) return;
+    if (!chatClearedAt) return;
     cancelFocusedMessage();
     setReplyTo(null);
     setOptimistic((current) => current.filter((item) => item.threadId !== threadId));
@@ -628,7 +761,7 @@ export function Chat({
       if (previous.recording) recordingIds.current.delete(recordingSource(previous.recording));
       retry.current = null;
     } else if (previous) retry.current = { ...previous, warned: true };
-  }, [threadId, state.chatClearedAt]);
+  }, [threadId, chatClearedAt]);
   if (hiddenHistory.current.threadId !== threadId)
     hiddenHistory.current = { threadId, count: hiddenCount, epoch: 0, oldest: null };
   else if (hiddenHistory.current.count !== hiddenCount) {
@@ -670,11 +803,12 @@ export function Chat({
       : new Set<string>();
   const activeHistoryPage =
     historyPage.threadId === threadId && historyPage.epoch === historyEpoch ? historyPage : null;
-  const hasEarlier = activeHistoryPage?.hasMore ?? state.hasEarlierMessages === true;
+  const hasEarlier =
+    activeHistoryPage?.hasMore ?? (!chatId && !startsChat && state.hasEarlierMessages === true);
   const persistedMessages = useMemo(() => {
     const merged = mergeMessages(
       known.current.threadId === threadId ? known.current.messages : [],
-      [...(activeHistoryPage?.messages ?? []), ...state.messages],
+      [...(activeHistoryPage?.messages ?? []), ...state.messages].filter(inChat),
       hiddenIds,
     );
     const pending = state.pendingAnswerChoiceMessageIds
@@ -700,6 +834,7 @@ export function Chat({
     hiddenIds,
     state.pendingAnswerChoiceMessageIds,
     unavailableQuestions,
+    chatTask?.messageId,
   ]);
   const persistedIds = new Set(persistedMessages.map((message) => message.id));
   const targetValidation = useRef({
@@ -724,7 +859,6 @@ export function Chat({
     confirmedTargetIds.add(id);
     const active = new Set([
       replyTo?.id,
-      taskReply.current,
       retry.current?.replyId,
       focusTarget?.id,
       ...optimistic
@@ -766,7 +900,12 @@ export function Chat({
       ),
   ];
   const live = state.activity ?? [];
-  const working = live.some((item) => !item.background);
+  const own = chatActivity(chatId);
+  const working = startsChat
+    ? false
+    : chatId
+      ? live.some(own)
+      : live.some((item) => !item.background);
   const lastMessage = allMessages.at(-1);
   const beforeLast = allMessages.at(-2);
   const failureKind = lastMessage?.streamId?.split(':')[0];
@@ -786,11 +925,11 @@ export function Chat({
     !beforeLast.cardAnswer
       ? beforeLast.text
       : undefined;
-  const chatWork = connected
-    ? live.find((item) => !item.background && !item.taskId && !item.runId)
-    : undefined;
+  const chatWork =
+    connected && !startsChat ? live.find((item) => own(item) && !item.runId) : undefined;
   const lastOwner = allMessages.findLast((message) => message.role === 'user');
-  const routedWork = !chatWork && lastOwner?.work?.kind === 'task' ? lastOwner.work : undefined;
+  const routedWork =
+    !chatId && !chatWork && lastOwner?.work?.kind === 'task' ? lastOwner.work : undefined;
   const routedItem = routedWork
     ? live.find(
         (entry) =>
@@ -902,22 +1041,29 @@ export function Chat({
     return () => window.clearTimeout(timer);
   }, [holding, finishing?.turnId]);
   const [welcoming, setWelcoming] = useState(
-    () => allMessages.length === 0 && !working && state.configuration.llmReady,
+    () =>
+      !chatId &&
+      !startsChat &&
+      state.messages.length === 0 &&
+      !working &&
+      state.configuration.llmReady,
   );
-  const introduction = usePageData<{ messageId: string | null }>('/api/onboarding/introduction');
+  useEffect(() => {
+    const task = startedChat && state.messages.find((item) => item.id === startedChat)?.taskId;
+    if (task) onOpenChat?.(task);
+  }, [startedChat, state.messages]);
   useEffect(() => {
     if (!welcoming) return;
     void post('/api/account/welcome', {})
-      .then(() => {
-        void introduction.refresh();
-        return refresh();
-      })
+      .then(() => refresh())
       .catch((cause) => setError(errorMessage(cause)))
       .finally(() => setWelcoming(false));
   }, []);
   const persistedStreams = new Set(allMessages.map((message) => message.streamId).filter(Boolean));
-  const streamEntries = Object.entries(streams).filter(
-    ([id, value]) => value && !persistedStreams.has(id),
+  const streamEntries = Object.entries(startsChat ? {} : streams).flatMap(([id, stream]) =>
+    stream.text && stream.taskId === chatId && !persistedStreams.has(id)
+      ? [[id, stream.text] as const]
+      : [],
   );
   const streamIds = new Set(streamEntries.map(([id]) => id));
   const arrivals = useRef({ threadId, keys: new Set<string>() });
@@ -936,12 +1082,12 @@ export function Chat({
   };
   for (const id of streamTimes.current.keys())
     if (!streamIds.has(id)) streamTimes.current.delete(id);
-  const codeRequests = new Map(
+  const codeRequests = new Set(
     (state.verificationRequests ?? []).flatMap((request) => {
       const target = allMessages.findLast(
         (message) => message.role === 'assistant' && message.turnId === request.turnId,
       );
-      return target ? [[target.id, request.kind] as const] : [];
+      return target ? [target.id] : [];
     }),
   );
   const displayMessages: Message[] = [
@@ -952,11 +1098,6 @@ export function Chat({
         id,
         streamId: id,
         role: 'assistant',
-        botId: activeBot?.id,
-        botName: chatWork?.title ?? activeBot?.name,
-        botRole: activeBot?.role,
-        thinkingText: chatWork?.thinking ?? undefined,
-        processSteps: chatWork?.recent,
         text: value,
         turnId: null,
         attachments: [],
@@ -972,6 +1113,66 @@ export function Chat({
           ...collapseScreenshotMessages(displayMessages.slice(unreadIndex)),
         ]
       : collapseScreenshotMessages(displayMessages);
+  const phoneOffer = state.phoneOffer;
+  const phoneOfferTurn = phoneOffer?.turnId;
+  const phoneOfferMessageId =
+    phoneOffer?.messageId ??
+    (phoneOfferTurn &&
+    !state.turns.some(
+      (turn) => turn.id === phoneOfferTurn && ['queued', 'running'].includes(turn.status),
+    )
+      ? visibleMessages.findLast(
+          (message) => message.role === 'assistant' && message.turnId === phoneOfferTurn,
+        )?.id
+      : undefined);
+  const cardQuestions = new Map<string, Message>();
+  const questionsOnCard = new Set<string>();
+  visibleMessages.forEach((question, index) => {
+    const options = question.answerChoices?.options;
+    if (question.role !== 'assistant' || !options) return;
+    for (const card of visibleMessages.slice(Math.max(0, index - 3), index).reverse()) {
+      if (card.role !== 'assistant') return;
+      const pick = card.presentation && presentationPick(card.presentation);
+      if (!pick) continue;
+      if (
+        card.turnId === question.turnId &&
+        pick.choices.length === options.length &&
+        pick.choices.every((choice, at) => choice.label === options[at]!.label)
+      ) {
+        cardQuestions.set(card.id, question);
+        questionsOnCard.add(question.id);
+      }
+      return;
+    }
+  });
+  const cardOptionTexts = new Map<string, Set<string>>();
+  for (const message of visibleMessages) {
+    if (
+      message.role !== 'assistant' ||
+      !message.presentation ||
+      presentationPick(message.presentation)
+    )
+      continue;
+    const choices = presentationChoices(message.presentation);
+    if (choices.length)
+      cardOptionTexts.set(
+        message.id,
+        new Set(
+          choices.map((choice, index) => choiceAnswerText([{ ...choice, id: String(index) }])),
+        ),
+      );
+  }
+  const cardChoices = new Map<string, string>();
+  for (const message of visibleMessages)
+    if (
+      message.role === 'user' &&
+      message.replyTo?.role === 'assistant' &&
+      !cardChoices.has(message.replyTo.id) &&
+      cardOptionTexts.has(message.replyTo.id) &&
+      (message.cardChoice || cardOptionTexts.get(message.replyTo.id)!.has(message.text))
+    )
+      cardChoices.set(message.replyTo.id, message.text);
+  const lastOwnerIndex = visibleMessages.findLastIndex((message) => message.role === 'user');
   const fileKey = visibleMessages
     .map(
       (message) =>
@@ -980,7 +1181,10 @@ export function Chat({
     .join(';');
   const files = useMemo(() => conversationFiles(visibleMessages), [fileKey]);
   const planning =
-    state.planningTasks === true && !allMessages.some((message) => message.suggestions);
+    !chatId &&
+    !startsChat &&
+    state.planningTasks === true &&
+    !allMessages.some((message) => message.suggestions);
   const unseen = away
     ? persistedMessages.filter(
         (message) => message.role === 'assistant' && Date.parse(message.createdAt) > away.since,
@@ -1133,7 +1337,7 @@ export function Chat({
     pendingSends.current = 0;
     retry.current = null;
     requestedSends.current = [];
-    setText('');
+    setReplyNotice('');
     setSending(false);
     setError('');
     setStopping(false);
@@ -1200,6 +1404,14 @@ export function Chat({
             )
               return;
             focusLoading.current = false;
+            const found = messages.find((message) => message.id === id);
+            const route = chatRoute.current;
+            if (found && !route.inChat(found) && route.onOpenChat) {
+              setCanReturn(false);
+              returnPosition.current = null;
+              route.onOpenChat(found.taskId ?? undefined, id);
+              return;
+            }
             setHistoryPage((current) => ({
               threadId: expectedThread,
               epoch: expectedEpoch,
@@ -1271,8 +1483,16 @@ export function Chat({
       void history();
       return;
     }
+    const missing = focusTarget.id;
     setFocusTarget(null);
-    setError('Could not find that message in this chat.');
+    const notFound = () => setError('Could not find that message in this chat.');
+    void api<Message[]>(`/api/messages/around/${encodeURIComponent(missing)}`)
+      .then((messages) => {
+        const found = messages.find((message) => message.id === missing);
+        if (found && !inChat(found) && onOpenChat) onOpenChat(found.taskId ?? undefined, missing);
+        else notFound();
+      })
+      .catch(notFound);
   }, [focusTarget, loadingHistory, historyPage, hasEarlier, historyError, visible]);
   async function recover(selection?: ModelSelection) {
     setRecovering(true);
@@ -1305,16 +1525,32 @@ export function Chat({
       | 'ask_nod'
       | 'task_reply'
       | 'answer_choice'
-      | 'approval_card' = reply && reply.id === taskReply.current ? 'task_reply' : 'composer',
+      | 'approval_card' = chatId ? 'task_reply' : 'composer',
     recording?: File,
     questionAnswer?: QuestionAnswer,
     displayText?: string,
     approvalAnswer?: { approvalId: string; approved: boolean },
   ): Promise<ComposerSendResult & { error?: string; questionUnavailable?: true }> {
-    if (welcoming) return { sent: false, restoreText: true };
+    if (welcoming || startedChat) return { sent: false, restoreText: true };
     if (value.trim().toLowerCase() === '/clear' && (attachments.length || recording)) {
       setError('Send /clear as a text message without attachments or a recording.');
       return { sent: false, restoreText: true, restoreRecording: true };
+    }
+    if (value.trim().toLowerCase() === '/clear' && (chatId || startsChat)) {
+      setError('Send /clear in Main. It starts a fresh main chat; task chats keep their history.');
+      return { sent: false, restoreText: true, restoreRecording: true };
+    }
+    const implicitReply = Boolean(chatId && !reply);
+    if (chatId && !reply) {
+      const target =
+        persistedMessages.findLast((message) => message.role === 'assistant') ??
+        persistedMessages.at(-1);
+      if (!target) {
+        const error = 'This chat has nothing to reply to yet. Start a new chat instead.';
+        setError(error);
+        return { sent: false, restoreText: true, restoreRecording: true, error };
+      }
+      reply = { id: target.id, role: target.role, text: target.text };
     }
     unreadPositioned.current = currentUnreadVisit.current;
     const replyId = reply?.id;
@@ -1327,10 +1563,12 @@ export function Chat({
         state.pendingAnswerChoiceMessageIds?.includes(reply.id))
         ? { custom: true }
         : undefined;
+    const cardChoice =
+      source === 'answer_choice' && !questionAnswer && !approvalAnswer && Boolean(replyId);
     const directAnswer = source === 'answer_choice' || source === 'approval_card';
     const captureAnalytics = analyticsForCurrentSession();
     const sentThread = threadId;
-    const sentChatClearedAt = state.chatClearedAt ?? null;
+    const sentChatClearedAt = chatId || startsChat ? undefined : (state.chatClearedAt ?? null);
     const activeReply = { retired: false };
     const replyRetired = () => activeReply.retired;
     const verificationRequests = (
@@ -1343,19 +1581,13 @@ export function Chat({
     );
     const explicitVerification =
       classifyVerificationReply(value).kind !== 'ordinary' || Boolean(securityCodeIn(value));
-    let privateVerification =
-      (classifyVerificationReply(value).kind !== 'ordinary' &&
-        verificationRequests.some((request) => request.kind === 'otp')) ||
-      (Boolean(securityCodeIn(value)) &&
-        verificationRequests.some((request) => request.kind === 'payment'));
+    let privateVerification = Boolean(securityCodeIn(value)) && verificationRequests.length > 0;
     const verificationRequestId =
       privateVerification && verificationRequests.length === 1
         ? verificationRequests[0].id
         : undefined;
     let verificationStatus: SubmitMessageResponse['verificationStatus'];
-    const masked = verificationRequests.every((request) => request.kind === 'payment')
-      ? 'Security code sent securely.'
-      : 'Verification code sent securely.';
+    const masked = 'Security code sent securely.';
     const recordingKey = recording && recordingSource(recording);
     if (recordingKey && !recordingIds.current.has(recordingKey))
       recordingIds.current.set(recordingKey, crypto.randomUUID());
@@ -1432,10 +1664,7 @@ export function Chat({
     let replyUnavailable = false;
     let responseConflict = false;
     let submittedBody = previousAttempt?.body;
-    if (reply && !directAnswer) {
-      taskReply.current = null;
-      setReplyTo(null);
-    }
+    if (reply && !directAnswer) setReplyTo(null);
     const message: Message = {
       id,
       role: 'user',
@@ -1447,6 +1676,7 @@ export function Chat({
       ...((questionAnswer || approvalAnswer) && value.trim() && !attachments.length && !recording
         ? { cardAnswer: true as const }
         : {}),
+      ...(cardChoice ? { cardChoice: true as const } : {}),
       ...(reply
         ? {
             replyToMessageId: reply.id,
@@ -1479,7 +1709,11 @@ export function Chat({
           restoreRecording: !privateVerification,
         };
       }
-      if (!replyId && (clearedHistory.current.at ?? null) !== sentChatClearedAt) {
+      if (
+        !replyId &&
+        sentChatClearedAt !== undefined &&
+        (clearedHistory.current.at ?? null) !== sentChatClearedAt
+      ) {
         failed = true;
         retry.current = null;
         if (recordingKey) recordingIds.current.delete(recordingKey);
@@ -1554,7 +1788,11 @@ export function Chat({
           ...(seenMessageId ? { seenMessageId } : {}),
           ...(verificationRequestId ? { verificationRequestId } : {}),
           ...(questionAnswer ? { questionAnswer } : {}),
+          ...(cardChoice ? { cardChoice: true } : {}),
           ...(approvalAnswer ? { approvalAnswer } : {}),
+          ...(startsChat ? { newChat: true } : {}),
+          ...(startsChat && newChatModel ? { chatModel: newChatModel } : {}),
+          ...(startsChat && chatAgent ? { chatAgent } : {}),
         });
       submittedBody = messageBody;
       let body: string | FormData = messageBody;
@@ -1569,7 +1807,10 @@ export function Chat({
         headers: recording ? undefined : { 'Content-Type': 'application/json' },
         body,
       });
-      const result = (await response.json()) as Partial<SubmitMessageResponse> & {
+      const result = (await response
+        .clone()
+        .json()
+        .catch(() => ({}))) as Partial<SubmitMessageResponse> & {
         error?: string;
         attachments?: Artifact[];
         retryable?: boolean;
@@ -1592,7 +1833,7 @@ export function Chat({
           !privateVerification;
         if (response.status === 409 && verificationStatus === undefined)
           void refresh().catch(() => {});
-        throw new Error(result.error || 'The message could not be sent.');
+        throw await responseError(response);
       }
       if (threadRef.current !== sentThread) return { sent: true };
       if (result.messageId !== id || typeof result.turnId !== 'string')
@@ -1642,6 +1883,10 @@ export function Chat({
       );
       if (verificationStatus === 'unavailable')
         setError(verificationFailure(verificationStatus, false));
+      if (startsChat && !privateVerification) {
+        captureAnalytics('task_action', { action: 'new_chat' });
+        setStartedChat(id);
+      }
       await refresh().catch(() => {});
       return { sent: true };
     } catch (cause) {
@@ -1710,7 +1955,7 @@ export function Chat({
       setOptimistic((current) => current.filter((item) => item.message.id !== id));
       const failure = privateVerification
         ? attachments.length
-          ? 'Send the verification code by itself, without attachments.'
+          ? 'Send the security code by itself, without attachments.'
           : verificationFailure(verificationStatus, verificationRequests.length > 1)
         : errorMessage(cause);
       if (!directAnswer) setError(failure);
@@ -1732,6 +1977,7 @@ export function Chat({
       if (
         failed &&
         reply &&
+        !implicitReply &&
         !directAnswer &&
         !replyUnavailable &&
         !hiddenMessageIds.current.has(reply.id) &&
@@ -1764,11 +2010,7 @@ export function Chat({
         .filter((item) => item.result && !item.result.sent && item.result.restoreText)
         .map((item) => item.text);
       requestedSends.current = [];
-      if (unsent.length) {
-        const restored = unsent.join('\n\n');
-        if (!composer.current?.prependText(restored))
-          setText((current) => [restored, current].filter(Boolean).join('\n\n'));
-      }
+      if (unsent.length) composer.current?.prependText(unsent.join('\n\n'));
       composer.current?.focus();
     });
   }, [requestedMessage, state.configuration.llmReady, welcoming]);
@@ -1808,6 +2050,7 @@ export function Chat({
           threadId,
           before: before.createdAt,
           beforeId: before.id,
+          ...chatQuery,
         });
         const result = await api<MessageHistoryPage>(`/api/messages?${query}`, {
           signal: controller.signal,
@@ -1843,10 +2086,41 @@ export function Chat({
     return () => controller.abort();
   }, [historyEpoch, threadId]);
   useEffect(() => {
+    if (!firstPage) return;
+    const controller = new AbortController();
+    const epoch = historyEpoch;
+    setLoadingHistory(true);
+    void api<MessageHistoryPage>(
+      `/api/messages?${new URLSearchParams({ threadId, ...chatQuery })}`,
+      {
+        signal: controller.signal,
+      },
+    )
+      .then((result) => {
+        if (controller.signal.aborted || hiddenHistory.current.epoch !== epoch) return;
+        setHistoryPage((current) => ({
+          threadId,
+          epoch,
+          messages: mergeMessages(
+            current.threadId === threadId && current.epoch === epoch ? current.messages : [],
+            result.messages,
+            hiddenMessageIds.current,
+          ),
+          hasMore: result.hasMore,
+        }));
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(errorMessage(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingHistory(false);
+      });
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
     if (hiddenCount <= (state.hiddenMessageIds?.length ?? 0)) return;
     const targets = new Set([
       replyTo?.id,
-      taskReply.current,
       retry.current?.replyId,
       focusTarget?.id,
       ...optimistic
@@ -1943,6 +2217,7 @@ export function Chat({
           threadId,
           before: before.createdAt,
           beforeId: before.id,
+          ...chatQuery,
         });
         return api<MessageHistoryPage>(`/api/messages?${query}`, { signal });
       },
@@ -2044,7 +2319,12 @@ export function Chat({
     setLoadingHistory(true);
     setHistoryError('');
     try {
-      const query = new URLSearchParams({ threadId, before: first.createdAt, beforeId: first.id });
+      const query = new URLSearchParams({
+        threadId,
+        before: first.createdAt,
+        beforeId: first.id,
+        ...chatQuery,
+      });
       const result = await api<MessageHistoryPage>(`/api/messages?${query}`, {
         signal: request.controller.signal,
       });
@@ -2200,8 +2480,13 @@ export function Chat({
     setStopping(true);
     setError('');
     try {
-      await post('/api/thread/stop');
-      captureAnalytics('chat_stop_requested');
+      if (chatId) {
+        await post(`/api/tasks/${chatId}/stop`);
+        captureAnalytics('task_action', { action: 'stop' });
+      } else {
+        await post('/api/thread/stop');
+        captureAnalytics('chat_stop_requested');
+      }
       await refresh();
     } catch (cause) {
       if (threadRef.current === stoppedThread) setError(errorMessage(cause));
@@ -2213,14 +2498,20 @@ export function Chat({
   const chatActions = (
     <>
       <ChatTools files={files} tasks={state.tasks} />
-      {onReset && (
-        <ResetChat
-          onReset={async () => {
-            await post('/api/thread/stop').catch(() => {});
-            return onReset(threadId);
-          }}
-        />
+      {turnTraces && (
+        <Tooltip content={tracing ? 'Hide trace' : 'Show trace'}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={tracing ? 'Hide trace' : 'Show trace'}
+            aria-pressed={tracing}
+            onClick={() => toggleTrace(!tracing)}
+          >
+            <Route size={16} />
+          </Button>
+        </Tooltip>
       )}
+      {onReset && <ResetChat onReset={() => onReset(threadId)} />}
       {onFeedback && (
         <FeedbackLauncher
           onFeedback={onFeedback}
@@ -2231,7 +2522,11 @@ export function Chat({
   );
   return (
     <PrivateEntryWorkspace key={`${ownerId}.${threadId}`} active={visible}>
-      <ArtifactWorkspace className="chat-page" files={files}>
+      <ArtifactWorkspace
+        className="chat-page"
+        files={files}
+        aside={tracing && <TraceDrawer changed={state.turns} onClose={() => toggleTrace(false)} />}
+      >
         {toolbarActions || desktopSettingsAvailable() ? (
           <>
             <h1 className="sr-only">Chat</h1>
@@ -2285,6 +2580,43 @@ export function Chat({
           onKeyDown={cancelReturn}
         >
           <div className="conversation-column">
+            {chatTask && (
+              <div className="chat-task-header">
+                <TaskCard
+                  task={chatTask}
+                  live={live.find((item) => item.taskId === chatTask.id)}
+                  pinned
+                />
+                {chatRoom ? (
+                  <RoomHeader room={chatRoom} agents={state.agents ?? []} refresh={refresh} />
+                ) : (
+                  <>
+                    <TaskChatAgent
+                      task={chatTask}
+                      agent={state.agents?.find((agent) => agent.chatId === chatTask.id)}
+                      refresh={refresh}
+                    />
+                    <TaskChatModel task={chatTask} />
+                  </>
+                )}
+                {browserLink && (
+                  <a
+                    href={`/browser?task=${encodeURIComponent(chatTask.id)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open the live browser
+                  </a>
+                )}
+              </div>
+            )}
+            {startsChat ? (
+              <>
+                <NewChatModel value={newChatModel} onChange={setNewChatModel} />
+              </>
+            ) : (
+              !chatId && <MainChatModel />
+            )}
             {unreadError && (
               <div className="history-control">
                 <Tooltip content={unreadError}>
@@ -2332,10 +2664,20 @@ export function Chat({
               </div>
             )}
             {visibleMessages.length === 0 &&
+              !chatId &&
+              !loadingHistory &&
               !welcoming &&
               !working &&
               !sending &&
-              (state.configuration.llmReady ? <Welcome /> : modelSetup)}
+              (state.configuration.llmReady ? (
+                freshAgent ? (
+                  <BotWelcome agent={freshAgent} />
+                ) : (
+                  <Welcome />
+                )
+              ) : (
+                modelSetup
+              ))}
             <div
               className="messages"
               role="log"
@@ -2351,11 +2693,18 @@ export function Chat({
                       message.createdAt,
                       dateFormat,
                     )) && (
-                    <div className="day-divider">
+                    <div
+                      className="day-divider"
+                      ref={
+                        !index && !hasEarlier && message.id === unreadBoundary
+                          ? unreadDivider
+                          : undefined
+                      }
+                    >
                       <span>{formatDayLabel(message.createdAt, dateFormat)}</span>
                     </div>
                   )}
-                  {message.id === unreadBoundary && (
+                  {message.id === unreadBoundary && (index > 0 || hasEarlier) && (
                     <div
                       className="unread-divider"
                       ref={unreadDivider}
@@ -2365,7 +2714,7 @@ export function Chat({
                       <span aria-hidden="true">New messages</span>
                     </div>
                   )}
-                  {message.suggestions ? (
+                  {message.suggestions && !message.suggestions.offer ? (
                     <TaskCards
                       id={message.id}
                       grouped={
@@ -2396,11 +2745,13 @@ export function Chat({
                     />
                   ) : (
                     <MessageBubble
-                      message={message}
-                      traces={state.traces === true}
-                      onTrace={setTraceTurn}
-                      work={startedTask(message) ? undefined : workOf(message)}
-                      task={chipOf(message)}
+                      message={
+                        chatId && !message.replyTo?.isQuote
+                          ? { ...message, replyTo: undefined }
+                          : message
+                      }
+                      work={chatId || startedTask(message) ? undefined : workOf(message)}
+                      task={chatId ? undefined : chipOf(message)}
                       onStopTask={
                         approvalTask(message)
                           ? async () => {
@@ -2411,30 +2762,150 @@ export function Chat({
                       }
                       taskStopped={approvalTask(message)?.status === 'cancelled'}
                       answersDisabled={sending || !state.configuration.llmReady || welcoming}
+                      onRetry={
+                        message.role === 'assistant' &&
+                        message.retryable &&
+                        index === visibleMessages.length - 1 &&
+                        !sending &&
+                        !state.turns.some(
+                          (turn) => turn.status === 'running' || turn.status === 'queued',
+                        ) &&
+                        state.configuration.llmReady
+                          ? () => {
+                              void send(
+                                'Continue',
+                                [],
+                                { id: message.id, role: 'assistant', text: message.text },
+                                'composer',
+                              );
+                            }
+                          : undefined
+                      }
+                      pickQuestion={cardQuestions.get(message.id)}
+                      choicesOnCard={questionsOnCard.has(message.id)}
+                      chosenText={cardChoices.get(message.id)}
+                      onChoose={
+                        message.presentation?.type !== 'draft' ||
+                        index > lastOwnerIndex ||
+                        cardChoices.has(message.id)
+                          ? async (value) => {
+                              const replying = (id?: string) => id === message.id;
+                              if (replying(replyTo?.id) && composer.current?.hasDraft()) {
+                                composer.current.focus();
+                                throw new Error(
+                                  'Send your answer from the composer to include your edits.',
+                                );
+                              }
+                              const result = await send(
+                                value,
+                                [],
+                                { id: message.id, role: 'assistant', text: message.text },
+                                'answer_choice',
+                              );
+                              if (!result.sent && result.error) throw new Error(result.error);
+                              if (
+                                result.sent &&
+                                replying(replyTo?.id) &&
+                                !composer.current?.hasDraft()
+                              )
+                                setReplyTo((current) => (replying(current?.id) ? null : current));
+                              return result.sent;
+                            }
+                          : undefined
+                      }
                       onAnswer={async (value, answer) => {
-                        if (replyTo?.id === message.id && composer.current?.hasDraft()) {
+                        const target = cardQuestions.get(message.id) ?? message;
+                        const replying = (id?: string) => id === message.id || id === target.id;
+                        if (replying(replyTo?.id) && composer.current?.hasDraft()) {
                           composer.current.focus();
                           throw new Error(
                             'Send your answer from the composer to include your edits.',
                           );
                         }
+                        if (
+                          target.interaction?.id &&
+                          target.interaction.status === 'open' &&
+                          'choiceIds' in answer &&
+                          !answer.custom
+                        ) {
+                          try {
+                            await post(`/api/interactions/${target.interaction.id}/select`, {
+                              optionIds: answer.choiceIds,
+                            });
+                            if (replying(replyTo?.id) && !composer.current?.hasDraft())
+                              setReplyTo((current) => (replying(current?.id) ? null : current));
+                            return true;
+                          } catch (caught) {
+                            const code = (caught as { code?: string })?.code;
+                            if (code === 'interaction_closed' || code === 'interaction_expired')
+                              return 'unavailable';
+                            throw caught;
+                          }
+                        }
                         const result = await send(
                           value,
                           [],
-                          { id: message.id, role: 'assistant', text: message.text },
+                          { id: target.id, role: 'assistant', text: target.text },
                           'answer_choice',
                           undefined,
                           answer,
                         );
                         if (result.questionUnavailable) return 'unavailable';
                         if (!result.sent && result.error) throw new Error(result.error);
-                        if (
-                          result.sent &&
-                          replyTo?.id === message.id &&
-                          !composer.current?.hasDraft()
-                        )
-                          setReplyTo((current) => (current?.id === message.id ? null : current));
+                        if (result.sent && replying(replyTo?.id) && !composer.current?.hasDraft())
+                          setReplyTo((current) => (replying(current?.id) ? null : current));
                         return result.sent;
+                      }}
+                      onDismiss={async () => {
+                        const target = cardQuestions.get(message.id) ?? message;
+                        const replying = (id?: string) => id === message.id || id === target.id;
+                        const clearReply = () => {
+                          setUnavailableQuestions(
+                            (current) => new Set([...current, message.id, target.id]),
+                          );
+                          setReplyTo((current) => {
+                            if (!replying(current?.id)) return current;
+                            if (!composer.current?.hasDraft()) return null;
+                            if (!current?.answerQuestion) return current;
+                            const { answerQuestion: _, ...rest } = current;
+                            return rest;
+                          });
+                        };
+                        const interactionId = target.interaction?.id;
+                        if (interactionId) {
+                          if (target.interaction?.status !== 'open') {
+                            clearReply();
+                            return true;
+                          }
+                          try {
+                            await post(`/api/interactions/${interactionId}/dismiss`, {});
+                            clearReply();
+                            return true;
+                          } catch (caught) {
+                            const code = (caught as { code?: string })?.code;
+                            if (code === 'interaction_closed' || code === 'interaction_not_found') {
+                              clearReply();
+                              return true;
+                            }
+                            throw caught;
+                          }
+                        }
+                        if (!target.answerChoicesPending) {
+                          clearReply();
+                          return true;
+                        }
+                        try {
+                          await post(`/api/messages/${target.id}/dismiss`, {});
+                          clearReply();
+                          return true;
+                        } catch (caught) {
+                          const code = (caught as { code?: string })?.code;
+                          if (code === 'question_not_found' || code === 'question_unavailable') {
+                            clearReply();
+                            return true;
+                          }
+                          throw caught;
+                        }
                       }}
                       onApprove={
                         message.approval
@@ -2455,7 +2926,7 @@ export function Chat({
                             }
                           : undefined
                       }
-                      codeRequest={codeRequests.get(message.id)}
+                      codeRequest={codeRequests.has(message.id)}
                       pendingAudio={
                         optimistic.find((item) => item.message.id === message.id)?.audio
                       }
@@ -2475,7 +2946,6 @@ export function Chat({
                       onReply={
                         message.turnId || persistedIds.has(message.id)
                           ? (quote?: string) => {
-                              taskReply.current = null;
                               const preview =
                                 (message.role === 'user' ? message.displayText : undefined) ??
                                 message.audioCaption ??
@@ -2498,8 +2968,16 @@ export function Chat({
                       }
                     />
                   )}
-                  {message.id === introduction.data?.messageId && (
-                    <ChatNotifications ownerId={ownerId} messageId={message.id} />
+                  {message.suggestions?.offer && message.suggestions.apps?.length ? (
+                    <SenderOffer apps={message.suggestions.apps} standalone />
+                  ) : null}
+                  {message.id === phoneOfferMessageId && phoneOffer && (
+                    <PhoneOfferCard
+                      offer={phoneOffer}
+                      path="chat"
+                      viewKey={message.id}
+                      onAnswered={() => void refresh().catch(() => {})}
+                    />
                   )}
                 </Fragment>
               ))}
@@ -2513,10 +2991,17 @@ export function Chat({
                 />
               ) : (
                 <Working
-                  items={connected ? (holding && finishing ? [finishing, ...live] : live) : []}
+                  items={
+                    connected && !startsChat
+                      ? holding && finishing
+                        ? [finishing, ...live]
+                        : live
+                      : []
+                  }
                   sending={sending}
                   writing={Boolean(streamEntries.length) && finishing?.doing !== 'tool'}
                   quiet={!streamEntries.length}
+                  taskId={chatId}
                   routed={connected ? routed : undefined}
                 />
               )}
@@ -2524,29 +3009,21 @@ export function Chat({
                 <TaskLine
                   tasks={state.tasks ?? []}
                   live={live}
-                  card={(task, close, back) => {
-                    const target =
-                      allMessages.find((item) => item.id === task.questionMessageId) ??
-                      allMessages.find((item) => item.id === task.messageId);
-                    return (
-                      <TaskStackCard
-                        key={task.id}
-                        task={task}
-                        live={live.find((item) => item.taskId === task.id)}
-                        onClose={close}
-                        onBack={back}
-                        onReply={
-                          target &&
-                          (() => {
-                            taskReply.current = target.id;
-                            setReplyTo(target);
-                            close();
-                            composer.current?.focus();
-                          })
-                        }
-                      />
-                    );
-                  }}
+                  card={(task, close, back) => (
+                    <TaskStackCard
+                      key={task.id}
+                      task={task}
+                      live={live.find((item) => item.taskId === task.id)}
+                      onClose={close}
+                      onBack={back}
+                      onReply={() => {
+                        close();
+                        window.dispatchEvent(
+                          new CustomEvent('nod:open-chat', { detail: { taskId: task.id } }),
+                        );
+                      }}
+                    />
+                  )}
                 />
               )}
             </div>
@@ -2623,7 +3100,7 @@ export function Chat({
               {replyNotice}
             </Notice>
           )}
-          {state.chatRecovery && (
+          {!chatId && !startsChat && state.chatRecovery && (
             <Notice kind="info">
               <div className="chat-recovery">
                 <span>This chat needs a restart. Your messages, files and tasks stay.</span>
@@ -2676,95 +3153,70 @@ export function Chat({
             !state.chatRecovery &&
             (state.configuration.modelIssue ||
               (modelFailed &&
-                (failedRequest || (modelAdvice && state.configuration.modelAlternative)))) && (
-              <Notice kind="info">
-                {state.configuration.modelIssue
-                  ? `Your model connection needs attention: ${state.configuration.modelIssue.reason.replace(/(?<![.!?])$/, '.')}`
-                  : 'Your model’s last request failed.'}
-                <span className="notice-actions">
-                  {modelAdvice && state.configuration.modelAlternative && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={recovering || working || sending}
-                      onClick={() => void recover(state.configuration.modelAlternative)}
-                    >
-                      Use {state.configuration.modelAlternative.label}
-                    </Button>
-                  )}
-                  {failedRequest && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={recovering || working || sending}
-                      onClick={() => void recover()}
-                    >
-                      Try again
-                    </Button>
-                  )}
-                  {modelAdvice && <a href="/settings/models">{appPages['/settings/models']}</a>}
-                </span>
-              </Notice>
-            )}
+                (failedRequest || (modelAdvice && state.configuration.modelAlternative)))) &&
+            (() => {
+              const issueSummary = state.configuration.modelIssue
+                ? describeModelFailure(state.configuration.modelIssue.reason)
+                : undefined;
+              return (
+                <Notice kind="info">
+                  {state.configuration.modelIssue
+                    ? issueSummary
+                      ? `Your model connection needs attention: ${issueSummary.title}.`
+                      : `Your model connection needs attention: ${state.configuration.modelIssue.reason.replace(/(?<![.!?])$/, '.')}`
+                    : 'Your model’s last request failed.'}
+                  <span className="notice-actions">
+                    {modelAdvice && state.configuration.modelAlternative && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={recovering || working || sending}
+                        onClick={() => void recover(state.configuration.modelAlternative)}
+                      >
+                        Use {state.configuration.modelAlternative.label}
+                      </Button>
+                    )}
+                    {failedRequest && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={recovering || working || sending}
+                        onClick={() => void recover()}
+                      >
+                        Try again
+                      </Button>
+                    )}
+                    {modelAdvice && <a href="/settings/models">{appPages['/settings/models']}</a>}
+                  </span>
+                </Notice>
+              );
+            })()}
           {spendingPaused && trust?.limit && (
             <Notice kind="info">
               You reached your {money(trust.limit.monthlyUsd)} monthly spending limit. Raise or
               remove it in <a href="/usage">Usage</a>, or ask Nod here.
             </Notice>
           )}
-          {botsState && isGroupRoom && botsState.bots.length > 0 && (
-            <div className="bot-group-strip">
-              <div className="bot-group-chips">
-                <span className="bot-privacy-hint">Mention:</span>
-                {botsState.bots.map((bot) => (
-                  <button
-                    key={bot.id}
-                    type="button"
-                    className="bot-mention-chip"
-                    onClick={() => {
-                      const mention = `@${bot.handle} `;
-                      setText((prev) =>
-                        prev.trim().toLowerCase().includes(`@${bot.handle.toLowerCase()}`)
-                          ? prev
-                          : prev
-                            ? `${mention}${prev}`
-                            : mention,
-                      );
-                      composer.current?.focus();
-                    }}
-                  >
-                    @{bot.handle}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <PendingApprovals threadId={state.threadId} visible={visible} refresh={refresh} />
           <div
             onInputCapture={() => {
               unreadPositioned.current = currentUnreadVisit.current;
             }}
           >
-            <Composer
+            <ChatComposer
               key={`${ownerId}.${threadId}`}
               active={visible}
               ref={composer}
-              draftKey={`nod.chat-draft.${ownerId}.${threadId}`}
-              placeholderName={isGroupRoom ? 'Group' : (activeBot?.name ?? 'Nod')}
+              draftKey={`nod.chat-draft.${ownerId}.${threadId}${chatId ? `.${chatId}` : startsChat ? '.new' : ''}`}
               privateReply={Boolean(state.verificationRequests?.length)}
               restoreReply={(saved) => {
                 if (!saved || !hiddenMessageIds.current.has(saved.id)) setReplyTo(saved);
               }}
-              ready={
-                (state.configuration.llmReady || text.trim().toLowerCase() === '/clear') &&
-                !welcoming &&
-                !recovering
-              }
+              ready={!welcoming && !recovering && !startedChat}
+              modelReady={state.configuration.llmReady}
               busy={connected && working}
-              text={text}
-              setText={setText}
+              onEdit={replyNotice ? () => setReplyNotice('') : undefined}
               replyTo={replyTo}
               replyPreviewPending={Boolean(
                 replyTo && replyNeedsValidation(replyTo.id) && !replyValidationFailed(replyTo.id),
@@ -2774,17 +3226,19 @@ export function Chat({
                   ? () => setFailedReplyValidation(null)
                   : undefined
               }
-              clearReply={() => {
-                taskReply.current = null;
-                setReplyTo(null);
-              }}
+              clearReply={() => setReplyTo(null)}
               onSend={(value, attachments, recording, displayText) =>
                 send(value, attachments, replyTo, undefined, recording, undefined, displayText)
               }
               onStop={
-                working ||
-                state.tasks?.some((task) =>
-                  ['queued', 'working', 'needs_you'].includes(task.status),
+                (
+                  chatId
+                    ? chatTask && !['done', 'cancelled'].includes(chatTask.status)
+                    : !startsChat &&
+                      (working ||
+                        state.tasks?.some((task) =>
+                          ['queued', 'working', 'needs_you'].includes(task.status),
+                        ))
                 )
                   ? () => void stop()
                   : undefined
@@ -2799,7 +3253,6 @@ export function Chat({
             modelSetup}
         </div>
       </ArtifactWorkspace>
-      {traceTurn && <TraceDrawer turnId={traceTurn} onClose={() => setTraceTurn(undefined)} />}
     </PrivateEntryWorkspace>
   );
 }

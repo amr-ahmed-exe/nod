@@ -7,12 +7,8 @@ import {
 } from './desktop';
 import { analyticsForCurrentSession } from './analytics';
 
-export type Theme = 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
-export type ThemePreference = Theme | 'system';
-
-const THEME_VALUES: readonly Theme[] = ['light', 'dark', 'amoled', 'catppuccin-mocha'];
-const isTheme = (value: unknown): value is Theme =>
-  typeof value === 'string' && (THEME_VALUES as readonly string[]).includes(value);
+type Theme = 'light' | 'dark';
+type ThemePreference = Theme | 'system';
 
 const storageKey = 'nod.theme';
 const changeEvent = 'nod:theme';
@@ -26,37 +22,29 @@ function resolvedTheme(): Theme {
   const preference = desktopSettingsAvailable()
     ? (desktopTheme ?? chosenTheme)
     : (accountTheme ?? chosenTheme);
-  if (isTheme(preference)) return preference;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return preference === 'light' || preference === 'dark'
+    ? preference
+    : window.matchMedia?.('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light';
 }
 
 function savedTheme(): Theme | undefined {
   try {
     const value = window.localStorage.getItem(storageKey);
-    return isTheme(value) ? value : undefined;
+    return value === 'light' || value === 'dark' ? value : undefined;
   } catch {
     return undefined;
   }
 }
 
 export function currentTheme(): Theme {
-  const active = document.documentElement.dataset.theme;
-  return isTheme(active) ? active : 'light';
-}
-
-export function isDarkAppearance(theme: string = currentTheme()): boolean {
-  return theme !== 'light';
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 }
 
 function applyTheme(theme: Theme) {
-  const scheme = theme === 'light' ? 'light' : 'dark';
-  if (
-    document.documentElement.dataset.theme === theme &&
-    document.documentElement.style.colorScheme === scheme
-  )
-    return;
   document.documentElement.dataset.theme = theme;
-  document.documentElement.style.colorScheme = scheme;
+  document.documentElement.style.colorScheme = theme;
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', window.getComputedStyle(document.documentElement).backgroundColor);
@@ -65,8 +53,8 @@ function applyTheme(theme: Theme) {
 
 function applyDesktopPreferences(preferences: DesktopPreferences) {
   desktopPreference = preferences.theme;
-  desktopTheme = isTheme(preferences.resolvedTheme) ? preferences.resolvedTheme : undefined;
-  chosenTheme = preferences.theme === 'system' ? undefined : (isTheme(preferences.theme) ? preferences.theme : undefined);
+  desktopTheme = preferences.resolvedTheme;
+  chosenTheme = preferences.theme === 'system' ? undefined : preferences.theme;
   try {
     window.localStorage.setItem(storageKey, preferences.theme);
   } catch {}

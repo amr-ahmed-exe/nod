@@ -66,10 +66,9 @@ export function Sidebar({
   const mobileTrigger = useRef<HTMLButtonElement>(null);
   const mobileSheet = useRef<HTMLDialogElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light');
-  const darkActive = theme !== 'light';
-  const ThemeIcon = darkActive ? Sun : Moon;
-  const themeLabel = darkActive ? 'Switch to light theme' : 'Switch to dark theme';
-  const toggleTheme = () => setTheme(darkActive ? 'light' : 'dark');
+  const ThemeIcon = theme === 'dark' ? Sun : Moon;
+  const themeLabel = theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+  const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const desktop = desktopSettingsAvailable();
   const navigate = useRef(onNavigate);
@@ -387,7 +386,7 @@ export function Sidebar({
               onClick={toggleTheme}
             >
               <ThemeIcon size={20} aria-hidden="true" />
-              <span className="nav-label">{theme !== 'light' ? 'Light theme' : 'Dark theme'}</span>
+              <span className="nav-label">{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
             </button>
           </Tooltip>
         )}

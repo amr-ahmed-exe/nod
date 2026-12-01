@@ -155,7 +155,7 @@ export function BotDialog({
         },
   );
   const [started, setStarted] = useState(starter?.name);
-  const [model, setModel] = useState<ModelSelection | null>(agent?.model ?? null);
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const [memoryMode, setMemoryMode] = useState<AgentMemoryMode>(agent?.memoryMode ?? 'shared');
   const [apps, setApps] = useState(agent?.apps ?? []);
   const [skills, setSkills] = useState(agent?.skills ?? []);
@@ -192,7 +192,6 @@ export function BotDialog({
     description: description.trim(),
     instructions,
     memoryMode,
-    model,
     emoji: look.emoji,
     color: look.color,
     ...(look.imageId !== (agent?.imageId ?? null) ? { imageId: look.imageId } : {}),
@@ -276,7 +275,7 @@ export function BotDialog({
             onChange={(event) => setInstructions(event.target.value)}
           />
         </Field>
-        <NewChatModel value={model} onChange={setModel} />
+        {creating && <NewChatModel value={model} onChange={setModel} />}
         <Field label="Memory" hint={mode?.hint}>
           <select
             className="input"
@@ -330,6 +329,7 @@ export function BotDialog({
             }))}
           />
         </details>
+        {!creating && <p className="field-hint">Its model is under Model in its chat.</p>}
         {schedules.length > 0 && (
           <p className="field-hint">
             Schedules that run as this bot: {schedules.map(({ title }) => title).join(', ')}. Change

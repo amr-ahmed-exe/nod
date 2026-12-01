@@ -186,9 +186,7 @@ export function RoomHeader({
           ))}
         </select>
       )}
-      {room.costUsd !== null && (
-        <span className="field-hint">Cost so far: {money(room.costUsd)}</span>
-      )}{' '}
+      <span className="field-hint">Cost so far: {money(room.costUsd ?? 0)}</span>
       {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
     </div>
   );

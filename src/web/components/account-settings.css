@@ -291,9 +291,9 @@
 }
 .account-theme-previews {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  max-width: 780px;
+  max-width: 620px;
 }
 .account-font-size {
   margin-top: 16px;
@@ -439,41 +439,6 @@
 }
 .account-theme-scene.dark > span > em {
   border-color: #666;
-}
-.account-theme-scene.amoled {
-  background: #000000;
-}
-.account-theme-scene.amoled > i {
-  background: #09090b;
-}
-.account-theme-scene.amoled > i em,
-.account-theme-scene.amoled b {
-  background: #27272f;
-}
-.account-theme-scene.amoled b:first-child {
-  background: #681434;
-}
-.account-theme-scene.amoled > span > em {
-  border-color: #27272f;
-}
-.account-theme-scene.catppuccin-mocha {
-  background: #1e1e2e;
-}
-.account-theme-scene.catppuccin-mocha > i {
-  background: #181825;
-}
-.account-theme-scene.catppuccin-mocha > i em:first-child {
-  border-color: #cba6f7;
-}
-.account-theme-scene.catppuccin-mocha > i em,
-.account-theme-scene.catppuccin-mocha b {
-  background: #45475a;
-}
-.account-theme-scene.catppuccin-mocha b:first-child {
-  background: #cba6f7;
-}
-.account-theme-scene.catppuccin-mocha > span > em {
-  border-color: #45475a;
 }
 .account-theme-sample.system .account-theme-scene.dark {
   clip-path: polygon(55% 0, 100% 0, 100% 100%, 40% 100%);
@@ -1019,42 +984,4 @@
 .local-files-keep-out {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.local-files-keep-out-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.local-files-keep-out-add > :first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.local-files-trash-row {
-  align-items: center;
-  gap: 16px;
-}
-
-.local-files-trash-row .local-files-trash-file {
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-
-.local-files-trash-file .field-hint {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.local-files-trash-row .local-files-trash-actions {
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
 }

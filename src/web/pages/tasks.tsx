@@ -53,10 +53,12 @@ const icons = {
 const closed = (task: Task) => task.status === 'done' || task.status === 'cancelled';
 const showMessage = (messageId: string) =>
   window.dispatchEvent(new window.CustomEvent('nod:focus-message', { detail: { messageId } }));
+const openChat = (taskId: string) =>
+  window.dispatchEvent(new window.CustomEvent('nod:open-chat', { detail: { taskId } }));
 
 function TaskActivity({ id }: { id: string }) {
   const data = usePageData<TaskDetail>(`/api/tasks/${id}`);
-  if (data.error) return <Notice>Could not load activity.</Notice>;
+  if (data.error) return <Notice>Could not load activity. {data.error}</Notice>;
   const rows: Array<TaskDetail['events'][number] & { count: number }> = [];
   for (const event of data.data?.events ?? []) {
     const last = rows.at(-1);
@@ -139,7 +141,15 @@ function TaskCommands({ id }: { id: string }) {
   );
 }
 
-export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
+export function TaskCard({
+  task,
+  live,
+  pinned = false,
+}: {
+  task: Task;
+  live?: Activity;
+  pinned?: boolean;
+}) {
   const headingId = useId();
   const [expanded, setExpanded] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
@@ -160,12 +170,12 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
         : 'todo';
   const chevron = <ChevronDown size={16} aria-hidden="true" className="task-preview-chevron" />;
   const handoffMessage = task.browserHandoff ? task.questionMessageId : null;
-  const startMessage = task.questionMessageId ?? task.messageId;
   const line =
-    expanded && task.status === 'needs_you'
+    !pinned && expanded && task.status === 'needs_you'
       ? task.now || 'Waiting for your answer'
       : taskHeadline(task);
   const showLive = live && (task.status === 'working' || task.status === 'queued') ? live : null;
+  const shownInChat = pinned && ['needs_you', 'done', 'cancelled'].includes(task.status);
   return (
     <article className="task-preview" data-status={task.status} aria-labelledby={headingId}>
       <h2 className="task-preview-heading">
@@ -193,7 +203,7 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
             </span>
             {chevron}
           </span>
-          {!showLive && (
+          {!showLive && !shownInChat && (
             <span className="task-preview-line">
               <Markdown allowedElements={[]} unwrapDisallowed>
                 {line}
@@ -227,7 +237,7 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
                 await pageDataCache.refresh('/api/tasks', true);
               }}
             />
-            {task.status === 'needs_you' && task.question && (
+            {!pinned && task.status === 'needs_you' && task.question && (
               <div className="task-preview-question">
                 <MessageText text={task.question} />
               </div>
@@ -292,7 +302,7 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
                 )}
               </ul>
             )}
-            {!closed(task) && task.work && <WorkModel task={task} />}
+            {!pinned && !closed(task) && task.work && <WorkModel task={task} />}
             {(task.revision ?? 0) > (task.appliedRevision ?? 0) && !closed(task) && (
               <p className="task-preview-meta">Owner update queued</p>
             )}
@@ -310,17 +320,17 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
                   Open browser
                 </Button>
               ) : (
-                startMessage && (
+                !pinned && (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      captureAnalytics('task_action', { action: 'show_in_chat' });
-                      showMessage(startMessage);
+                      captureAnalytics('task_action', { action: 'open_chat' });
+                      openChat(task.id);
                     }}
                   >
                     <MessageSquare size={16} aria-hidden="true" />
-                    Show in chat
+                    Open chat
                   </Button>
                 )
               )}
@@ -381,16 +391,18 @@ export function TaskCard({ task, live }: { task: Task; live?: Activity }) {
 
 function LoadError({
   what,
+  error,
   refreshing,
   retry,
 }: {
   what: string;
+  error: string;
   refreshing: boolean;
   retry(): Promise<unknown>;
 }) {
   return (
     <Notice>
-      Could not load {what}.{' '}
+      Could not load {what}. {error}{' '}
       <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void retry()}>
         {refreshing ? 'Retrying…' : 'Try again'}
       </Button>
@@ -443,10 +455,20 @@ export function Scheduled({
         </div>
       </header>
       {schedules.error && (
-        <LoadError what="schedules" refreshing={schedules.refreshing} retry={schedules.refresh} />
+        <LoadError
+          what="schedules"
+          error={schedules.error}
+          refreshing={schedules.refreshing}
+          retry={schedules.refresh}
+        />
       )}
       {tasks.error && (
-        <LoadError what="tasks" refreshing={tasks.refreshing} retry={tasks.refresh} />
+        <LoadError
+          what="tasks"
+          error={tasks.error}
+          refreshing={tasks.refreshing}
+          retry={tasks.refresh}
+        />
       )}
       {open.length > 0 && (
         <div className="saved-plan-list open-task-list">

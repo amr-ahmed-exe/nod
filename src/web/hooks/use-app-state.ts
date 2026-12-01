@@ -107,13 +107,14 @@ export function useAppState(accountId?: string) {
   }, [advanceThread]);
 
   const resetConversation = useCallback(
-    (expectedThreadId: string) => {
+    (expectedThreadId: string, forget = false) => {
       if (resetRequest.current) return resetRequest.current;
       const request = (async () => {
         requestVersion.current++;
         cancelStateRead();
         const result = await post<{ ok: true; threadId: string }>('/api/conversation/reset', {
           threadId: expectedThreadId,
+          ...(forget ? { forget } : {}),
         });
         if (typeof result.threadId !== 'string' || !result.threadId)
           throw new Error('The conversation could not be restarted. Try again.');
@@ -157,6 +158,7 @@ export function useAppState(accountId?: string) {
             turnId?: string;
             text?: string;
             streamId?: string;
+            taskId?: string;
             done?: boolean;
             items?: Activity[];
           };
@@ -172,6 +174,8 @@ export function useAppState(accountId?: string) {
               pageDataCache.revalidateActive('/api/tasks');
             }
           }
+          if (data.type === 'trace' && typeof data.turnId === 'string')
+            window.dispatchEvent(new CustomEvent('nod:trace', { detail: { turnId: data.turnId } }));
           if (data.type === 'refresh') {
             pageDataCache.revalidateActive();
             void refresh();
@@ -192,6 +196,7 @@ export function useAppState(accountId?: string) {
               turnId: data.turnId,
               text: typeof data.text === 'string' ? data.text : '',
               ...(typeof data.streamId === 'string' ? { streamId: data.streamId } : {}),
+              ...(typeof data.taskId === 'string' ? { taskId: data.taskId } : {}),
               done: data.done === true,
             });
           }
@@ -222,7 +227,7 @@ export function useAppState(accountId?: string) {
   }, [state]);
 
   const streams = Object.fromEntries(
-    Object.entries(streamState.active).map(([id, stream]) => [id, stream.text]),
+    Object.entries(streamState.active).map(([id, { text, taskId }]) => [id, { text, taskId }]),
   );
   return { state, streams, error, connected, refresh, resetConversation };
 }

@@ -8,7 +8,6 @@ export const statusLabels: Record<TurnStatus, string> = {
   succeeded: 'Done',
   failed: 'Could not finish',
   cancelled: 'Stopped',
-  skipped: 'Skipped',
 };
 
 export function StatusIcon({ status }: { status: TurnStatus }) {

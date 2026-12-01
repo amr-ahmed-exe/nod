@@ -14,12 +14,14 @@ import {
   LoaderCircle,
 } from '../../../components/icons';
 import type { ModelConnection, ModelProvider, ModelsResponse } from '../../../../shared/models';
+import { describeModelFailure } from '../../../../shared/model-quota';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
   modelProviderInfo,
   modelProviderNames,
   modelProviders,
   modelSource,
+  usesServerAddress,
 } from '../../../../shared/models';
 import { Button, Input, Notice, SearchField } from '../../../components/ui';
 import {
@@ -77,7 +79,10 @@ function signsIn(provider: ModelProvider): provider is SignInProvider {
 }
 
 function ownerChooses(source: ModelConnection) {
-  return ['amazon-bedrock', 'compatible'].includes(source.provider) && source.models.length > 1;
+  return (
+    ['amazon-bedrock', 'compatible', 'bifrost'].includes(source.provider) &&
+    source.models.length > 1
+  );
 }
 
 function recommended(source: ModelConnection) {
@@ -126,7 +131,7 @@ function useConnect() {
   async function save(provider: ModelProvider, key: string, settings = noKeySettings, url = '') {
     if (submitting.current) return false;
     const value = key.trim();
-    const endpoint = provider === 'compatible';
+    const endpoint = usesServerAddress(provider);
     if (endpoint && !url.trim()) return (setKeyError('Enter the server address first.'), false);
     if (!keySettingsReady(provider, settings))
       return (setKeyError('Fill in every field first.'), false);
@@ -142,7 +147,9 @@ function useConnect() {
         {
           method: 'POST',
           body: JSON.stringify(
-            endpoint ? { url: url.trim(), key: value } : keyConnection(provider, value, settings),
+            endpoint
+              ? { url: url.trim(), key: value, provider }
+              : keyConnection(provider, value, settings),
           ),
         },
       );
@@ -383,8 +390,8 @@ function KeyForm({
   );
 }
 
-function ServerForm({ c }: { c: Connect }) {
-  const [url, setUrl] = useState(localServerAddress);
+function ServerForm({ c, provider }: { c: Connect; provider: 'compatible' | 'bifrost' }) {
+  const [url, setUrl] = useState(provider === 'compatible' ? localServerAddress : '');
   const [key, setKey] = useState('');
   return (
     <form
@@ -392,7 +399,7 @@ function ServerForm({ c }: { c: Connect }) {
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void c.save('compatible', key, noKeySettings, url).then((saved) => saved && setKey(''));
+        void c.save(provider, key, noKeySettings, url).then((saved) => saved && setKey(''));
       }}
     >
       <label className="ob-brain-label" htmlFor="ob-brain-url">
@@ -404,7 +411,7 @@ function ServerForm({ c }: { c: Connect }) {
         autoComplete="off"
         spellCheck={false}
         maxLength={2000}
-        placeholder={localServerAddress}
+        placeholder={provider === 'compatible' ? localServerAddress : 'http://localhost:8080'}
         autoFocus
         value={url}
         disabled={c.checking}
@@ -417,7 +424,9 @@ function ServerForm({ c }: { c: Connect }) {
         }}
       />
       <p className="ob-brain-note ob-brain-server-hint" id="ob-brain-url-hint">
-        Ollama, LM Studio, vLLM or any OpenAI-compatible server.
+        {provider === 'compatible'
+          ? 'Ollama, LM Studio, vLLM or any OpenAI-compatible server.'
+          : 'The address of your Bifrost gateway. I use its public price list to track spending.'}
       </p>
       <label className="ob-brain-label" htmlFor="ob-brain-server-key">
         API key <span className="ob-brain-optional">optional</span>
@@ -485,7 +494,8 @@ function SignInFirst({ c, provider }: { c: Connect; provider: SignInProvider }) 
 
 function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
   if (c.signingIn) return <Waiting c={c} />;
-  if (provider === 'compatible') return <ServerForm c={c} />;
+  if (provider === 'compatible' || provider === 'bifrost')
+    return <ServerForm c={c} provider={provider} />;
   if (signsIn(provider)) return <SignInFirst c={c} provider={provider} />;
   return <KeyForm c={c} provider={provider} autoFocus />;
 }
@@ -509,7 +519,7 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
           <p className="ob-brain-title">
             {saved ? 'Key saved for ' : 'Connected to '}
             <span data-analytics-private>
-              {source.provider === 'compatible' ? source.label : modelSource(source)}
+              {usesServerAddress(source.provider) ? source.label : modelSource(source)}
             </span>
           </p>
           <p className="ob-brain-note">
@@ -531,6 +541,10 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
         <div className="ob-brain-model" data-analytics-private>
           <span className="ob-brain-model-label">{choosing ? 'Model' : 'Using'}</span>
           <ModelPicker manageConnections={false} surface="onboarding" />
+          {c.data?.selection?.connectionId === source.id &&
+            c.data.selection.modelId === c.recommendation?.id && (
+              <span className="model-option-recommended">Recommended</span>
+            )}
         </div>
       )}
       {(source.status === 'loading' || missing || c.models.error) && (
@@ -547,22 +561,32 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
       )}
       {(source.status === 'loading' || missing) && (
         <Button variant="ghost" disabled={c.locked} onClick={onReconnect}>
-          {source.provider === 'compatible'
+          {usesServerAddress(source.provider)
             ? 'Change server'
             : source.method === 'api_key'
               ? 'Use another API key'
               : 'Use another account'}
         </Button>
       )}
-      <Problem>
-        {c.models.error || (issue && 'This model could not complete its last request.')}
-      </Problem>
-      {issue && !c.models.error && (
-        <details className="setup-progress-details" data-analytics-private>
-          <summary>Details</summary>
-          <pre>{issue.reason}</pre>
-        </details>
-      )}
+      {(() => {
+        const failure = issue ? describeModelFailure(issue.reason) : undefined;
+        return (
+          <>
+            <Problem>
+              {c.models.error ||
+                (failure
+                  ? `${failure.title}. ${failure.guidance}`
+                  : issue && 'This model could not complete its last request.')}
+            </Problem>
+            {issue && !c.models.error && (
+              <details className="setup-progress-details" data-analytics-private>
+                <summary>Provider details</summary>
+                <pre>{failure ? failure.details : issue.reason}</pre>
+              </details>
+            )}
+          </>
+        );
+      })()}
       <button type="button" className="ob-link ob-brain-another" onClick={c.addAnother}>
         Use a different provider
       </button>

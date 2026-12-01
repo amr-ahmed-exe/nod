@@ -13,7 +13,7 @@ import { useSettingsDraft } from './settings-drafts';
 import { usePageData } from '../hooks/use-page-data';
 import { errorMessage } from '../lib/api';
 import {
-  desktopKeepAwakeAvailable,
+  desktopRuntimeAvailable,
   desktopZoomAvailable,
   getDesktopZoomFactor,
   setDesktopZoomFactor,
@@ -258,15 +258,9 @@ export function GeneralPreferences({
       <section className="account-region" aria-labelledby={`${id}-appearance`}>
         <h3 id={`${id}-appearance`}>Appearance</h3>
         <div className="account-theme-previews" role="group" aria-label="Theme">
-          {(
-            [
-              { value: 'system', label: 'System', icon: Monitor },
-              { value: 'light', label: 'Light', icon: Sun },
-              { value: 'dark', label: 'Dark', icon: Moon },
-              { value: 'amoled', label: 'AMOLED', icon: Moon },
-              { value: 'catppuccin-mocha', label: 'Catppuccin Mocha', icon: Moon },
-            ] as Array<{ value: AccountTheme; label: string; icon: typeof Monitor }>
-          ).map(({ value, label, icon: Icon }) => {
+          {(['system', 'light', 'dark'] as AccountTheme[]).map((value) => {
+            const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
+            const label = value[0].toUpperCase() + value.slice(1);
             return (
               <button
                 key={value}
@@ -387,7 +381,7 @@ export function GeneralPreferences({
             />
           </div>
           <p className="field-hint">Starts Nod in the background when you sign in.</p>
-          {desktopKeepAwakeAvailable() && (
+          {desktopRuntimeAvailable() && (
             <>
               <div className="account-preference-row">
                 <span>Keep this computer awake when plugged in</span>
