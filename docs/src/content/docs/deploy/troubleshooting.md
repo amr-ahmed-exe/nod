@@ -9,155 +9,140 @@ This page lists common problems, why they happen and how to fix them. Headings m
 
 If your problem isn't here, [report a bug with a diagnostic report](#report-a-bug-with-a-diagnostic-report).
 
-## Install from source
+## Build from source
 
 ### Use Node.js 24.21.0 or newer.
 
-`pnpm start` checks your Node.js version first. Install Node.js 24.21.0 or newer, then run `pnpm start` again.
+The web build needs Node.js 24.21.0 or newer. Install it, then run `pnpm install --frozen-lockfile` again.
+
+### Use Rust 1.85 or newer.
+
+The Rust crate uses the 2024 edition and needs a stable toolchain. Install Rust from [rustup.rs](https://rustup.rs/), then run `cargo --version` and `rustup update stable`.
+
+### pnpm is not found
+
+Enable Corepack with `corepack enable`, then run `pnpm install --frozen-lockfile`. This repository pins pnpm 10.34.5 in `package.json`.
 
 ### Docker errors on start
 
-Docker isn't running, or Compose is too old. Start Docker (on a Mac, open Docker Desktop) and check that `docker compose version` reports v2.
+Docker isn't running, or Compose is too old. Start Docker Engine (on Windows, start Docker Desktop or the Docker engine in WSL) and check that `docker compose version` reports v2. The self-hosted stack needs Docker Engine 25 or newer.
 
 ### the --chmod option requires BuildKit
 
-Docker cannot build the workspace and browser images when BuildKit is unavailable or disabled. A missing Buildx plugin can cause this error. Docker Desktop includes it. Other setups, such as Colima with a Homebrew Docker CLI or a Linux package without `docker-buildx-plugin`, need it installed separately. [Install Buildx](https://github.com/docker/buildx#installing) and check that `docker buildx version` prints a version.
+Docker cannot build the workspace and browser images when BuildKit is unavailable or disabled. A missing Buildx plugin can cause this error. Docker Desktop includes it. A Linux package without `docker-buildx-plugin` needs it installed separately. [Install Buildx](https://github.com/docker/buildx#installing) and check that `docker buildx version` prints a version.
 
-If `DOCKER_BUILDKIT=0` is set in your environment, remove it or set it to `1` to enable BuildKit. Then run `pnpm start` again.
+If `DOCKER_BUILDKIT=0` is set in your environment, remove it or set it to `1`, then build again.
 
-### NOD_POSTGRES_PASSWORD is missing a value
+### A saved Vault item can't be opened
 
-You ran `docker compose` yourself before Nod created the database password. Run `pnpm start` from the repository root. It generates `NOD_POSTGRES_PASSWORD`, starts the containers, and starts Nod.
+On Windows, DPAPI is tied to the Windows account that saved the value. Sign in to that account and retry; another account or computer can't decrypt it.
 
-### Configure NOD_VAULT_KEY in server settings before saving a connection.
-
-Nod has no key to encrypt saved credentials. Local macOS and Linux web installs normally create a protected key automatically. Other server configurations need an explicit key. If saved encrypted data exists, restore its original key instead of generating a new one. For a fresh server only, add a key to `.env`, then [apply the configuration](/deploy/configuration/#apply-configuration-changes).
-
-```sh title="Terminal"
-sed -i.bak "s|^NOD_VAULT_KEY=.*|NOD_VAULT_KEY=$(openssl rand -base64 32)|" .env && rm .env.bak
-```
-
-Keep a copy of the key somewhere safe. Saved credentials can't be read without it.
+On a Linux source or self-hosted server, check that the server user owns and can read `NOD_DATA_DIR/nod.sqlite3` or the `server-data` volume. This build doesn't use a separate Vault key, and `NOD_VAULT_KEY` is reserved but not read.
 
 ### The port is in use
 
-Another program uses port `4310`. Set another `PORT` in `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes). Update your browser address and any SSH tunnel to match. A direct source install also needs database port `54329` on `127.0.0.1`; the self-hosting stack keeps its database port private.
+Another program uses port `4310`. Set another `PORT` in `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes). Update the browser address and any SSH tunnel to match.
 
 ### This host is not permitted.
 
-When `NOD_PUBLIC_URL` is set, Nod answers only at that address. The Docker setup always sets it (by default to `http://localhost:4310`). A request for any other host gets this error. That includes `127.0.0.1`, `localhost` after you set an HTTPS address, and a reverse proxy that changes the `Host` header. Without `NOD_PUBLIC_URL`, Nod answers only at `localhost`, `127.0.0.1` and `[::1]` on its own port.
+When `NOD_PUBLIC_URL` is set, Nod answers only at that address. The Docker setup always sets it (by default to `http://localhost:4310`). A request for any other host gets this error. That includes `127.0.0.1`, `localhost` after you set an HTTPS address, and a reverse proxy that changes the `Host` header.
 
 Open Nod at that exact address, and make sure a reverse proxy passes the public `Host` header through unchanged. To use another address, change `NOD_PUBLIC_URL` and [apply the configuration](/deploy/configuration/#apply-configuration-changes). Nod accepts one address at a time.
 
-### You lost the access link
+### Nod doesn't accept the server token
 
-For a local source install without `NOD_AUTH_TOKEN`, Nod prints a link with `#access=` when it starts, and your browser keeps the cookie. To get a new link, delete `access-key` in your data folder (`.local/` by default) and restart. A server configured with `NOD_AUTH_TOKEN` prints its address without that link; use its configured token, or follow [Rotate access](/deploy/server-operations/#rotate-access).
+Use `NOD_AUTH_TOKEN` from the server's private `.env`, without surrounding quotes or spaces. After you change the token on the server, recreate the `server` container. The old token stops working. To issue a new one, follow [Rotate access](/deploy/server-operations/#rotate-access).
 
 ## Desktop app
 
-### Linux cannot start its private computer
+### Windows blocks the first launch
 
-A local Linux desktop assistant requires hardware virtualization and access to `/dev/kvm`. Check that virtualization is enabled in your firmware and that your Linux account can use KVM. On distributions with a `kvm` group, your account must belong to it. Sign out and back in after a group change, then reopen Nod. Nod does not use software emulation as a fallback.
+The release is signed by the publisher chosen for the release, but SmartScreen can still warn about a new version. Select **More info → Run anyway** only when the file came from the official Nod releases page.
 
-If an older build reported `copy_file_range failed: invalid argument`, install the latest Nod bundle and retry. Nod now uses normal reads and writes to copy its first guest image. It verifies the complete copy before Lima can use it. An older empty disk is replaced only after Nod checks that every byte is zero and stops the computer. Disks with other data are kept.
-
-### Linux cannot save or unlock keys
-
-Start and unlock your desktop's secret store, such as GNOME Keyring or KWallet, then reopen Nod. The Flatpak uses Secret Service for saved keys and server tokens. Nod refuses plain-text storage. Keep your existing profile and secret store entries.
-
-### Linux cannot move a file to the Trash
-
-The Flatpak uses `xdg-desktop-portal` for Trash. Check that your desktop's portal service is installed and running. Headless sessions can lack it. Nod keeps the original file when Trash fails.
-
-### Linux does not find an app update
-
-Nod's update checks are off on Linux. Download and install the next bundle with the [Linux install procedure](/get-started/install-desktop/#linux). The published bundles have no Nod update repository, so `flatpak update` alone does not update Nod.
-
-### macOS blocks the first launch
-
-Every release is notarized by Apple. If macOS still blocks it, open **System Settings → Privacy & Security** and select **Open Anyway**. A managed Mac may need approval from your IT team.
-
-### macOS asks for Keychain access after an update
-
-macOS can ask again after Nod is re-signed. Approve it in the macOS dialog. Never type your Mac password into the Nod chat.
-
-While the keychain unlocks, Nod keeps the startup screen and **Connect to a server** available. If it keeps waiting, check for a macOS prompt, unlock your keychain, then quit and reopen Nod.
-
-### macOS opens the old version after an update
-
-After **Restart to update**, macOS needs a minute or two to install the new app before it opens. Nod 0.8.4 and earlier cancel the update if you open them during that time. Select **Restart to update** again and wait until Nod opens by itself. If it still opens on the old version, quit Nod and run the [Terminal installer](/get-started/install-desktop/#install-nod). It keeps your profile, keys and data.
+A managed PC may need approval from your IT team before it runs an unrecognized app.
 
 ### Nod could not unlock your saved server token
 
-Select **Reconnect to server** and enter the same server address and `NOD_AUTH_TOKEN`. The app checks the connection before saving the token again in your computer's secure storage. If macOS asks for Keychain access, allow it there.
+Select **Reconnect to server** and enter the same server address and `NOD_AUTH_TOKEN`. The app checks the connection before saving the token again with Windows DPAPI.
 
-Your assistant, chats, files and connected accounts are on the server. Reconnecting keeps them and your separate local assistant. Do not delete your local profile or reset the server to fix this error.
-
-On macOS, unlock your Mac keychain, then quit and reopen Nod. On Windows, sign in to the same Windows account that saved the token and retry. Your saved token stays in place.
+Sign in to the same Windows account that saved the token and retry. Windows DPAPI doesn't let another account or another computer read it. Your assistant, chats, files and connected accounts are on the server. Reconnecting keeps them and your separate local assistant. Don't delete the local profile or reset the server to fix this error.
 
 ### Not enough free space to install the runtime
 
-On a Mac, the message says how much free space Nod needs and how much more to free. Nod needs room for the extracted runtime plus 512 MiB. Free that space, then retry. Your conversations and settings are kept.
-
-On Windows, the message reads "Nod needs more free disk space to prepare its private computer." Allow at least 20 GB, then select **Try again**.
+Setup needs room for the private computer's disk and for the files it downloads and unpacks. On Windows, allow at least 20 GB. If the system drive is too full, select **Choose folder** and pick a folder on another drive. Nod keeps the private computer there and tries again. The download and unpacked files still use system-drive space, so if the same message returns, free space there and select **Try again**. Your profile, keys and settings stay where they are.
 
 ### Setup fails or stops partway
 
-Retry first. Do not delete the profile, VM, database, or runtime cache by hand to fix it. If it still fails, [report a bug](#report-a-bug-with-a-diagnostic-report). If the chat cannot open, select **Show startup log** on the error screen. Send that log with a screenshot of the error. When a setup command fails, the message includes the last lines of its output.
+Retry first. Don't delete the profile, the WSL distribution, the virtual disk or the runtime cache by hand to fix it. If it still fails, [report a bug](#report-a-bug-with-a-diagnostic-report). If the chat can't open, select **Show startup log** on the error screen. Send that log with a screenshot of the error. When a setup command fails, the message includes the last lines of its output.
 
-On Mac and Linux, Nod records new first setups and marks them complete after the computer passes its startup checks. If a recorded setup fails or is interrupted, the next attempt replaces the unfinished computer. A failed replacement reports its own error and stops the attempt. Computers that completed setup are kept. Missing configuration for an existing computer also stops setup and keeps its files.
+Nod records an unfinished import. **Try again** removes only that recorded registration and imports the verified archive into a new, empty disk folder. A failed setup keeps its verified download. A completed computer is kept.
 
-An interrupted Mac setup from an older version can lack that record. If retry still fails, keep its files and [report a bug with the startup log](#report-a-bug-with-a-diagnostic-report).
+If the saved configuration is missing or invalid, setup stops and keeps the existing computer. Restore the configuration from your backup. Without a backup, keep the files and report the failure with the startup log.
 
-The background service reports each startup step, and the startup log records each step with the time since the service started. Loading its code can take up to ten minutes on a slow or busy computer. Each later step can take two minutes. If a step takes longer, Nod stops waiting, and the log records the elapsed wait, the last health check failure, the last startup step and whether the service reported its port. An unexpected service exit has a separate log entry.
+If Windows loses the registration or WSL doesn't report the distribution as ready, restart Windows and try again. Conflicting WSL status reads also stop startup without changing files. If the problem continues, keep the files and report it. Don't run `wsl --unregister` on `nod-<id>`; that deletes the private computer's disk.
 
-On Windows, Nod replaces only a recorded, unfinished import. The next attempt removes that unfinished registration and imports the computer into a new, empty disk folder. This avoids a location conflict with an older disk or another WSL registration. A failed setup keeps its verified download, so **Try again** does not download it again.
+### The runtime download fails
 
-Before another import, Nod removes a partial disk only from a generated folder named in its valid unfinished-import record. Older and unknown folders are kept.
+Nod shows the failed step and its reason. **Try again** resumes a partial download and reuses files that already passed their size and SHA-256 checks.
 
-If the saved configuration is missing or invalid, setup stops and keeps the existing computer. Restore a missing configuration from your backup. If there is no backup or the configuration is invalid, keep the files and report the failure with the startup log.
+If GitHub is blocked, download `nod-Runtime-win32-x64.tar.gz` and `runtime-win32-x64.json` from the same release on another computer, put both next to `nod-Setup-x64.exe`, and run the installer again. You can also select **Choose runtime file** and pick the archive. Nod still verifies the archive, its expanded size and every image identity; a file from another release is refused.
 
-If a completed computer loses its registration or WSL does not report it as ready, restart Windows, then try again. Conflicting WSL status reads also stop startup without changing files. If the problem continues, keep the files and report the failure. An older unfinished import can need recovery because it has no setup record.
-
-If setup needs more disk space, select a folder on another drive or free space. A different folder on the same drive still needs space for both the setup files and the private computer. Nod keeps a verified download for the next attempt.
-
-On a Mac, setup keeps runtime files that passed their checks, even if a later download fails. **Try again** checks and reuses those files. It does not remove a verified image while the private computer loads it.
-
-On Windows, database errors show whether PostgreSQL stopped, reached a memory limit, or failed its TCP check inside WSL. If PostgreSQL answers inside WSL, the error names the Windows connection that failed. Open **Technical details** to read the original error, its code, its stack, and available native command output. These details also appear in the startup log. Saved secrets are removed.
-
-During use, Nod waits up to 30 seconds for each query reply after it gets a database connection. The wait for a connection has a separate timeout. If the connection stops returning data, Nod closes it and reports the failure. Nod does not repeat the failed work. After the connection is restored, a new request can use a new connection. Check the result of an action before you ask Nod to do it again.
-
-On a Mac, **Technical details** and the startup log also show the cause of a runtime download failure. This includes a connection error inside `fetch failed` or a damaged archive error. Select **Try again** after you restore the connection. If Nod can keep the saved part, an interrupted download resumes. Otherwise it starts again.
-
-Quit Nod and open it again. If the error continues, restart Windows. Keep your app data. WSL setup errors also include the original Windows error.
-
-To start over, select **Remove all data…** in the **Nod** menu. Nod deletes your profile and private computer, then restarts and opens setup. See [Remove Nod](/get-started/install-desktop/#remove-nod) for what it keeps.
-
-On Windows, removal stops if WSL cannot list or remove the private computer. Nod keeps the profile so you can restore WSL and retry.
-
-### Windows setup says Nod needs more free disk space
-
-Setup needs room for the private computer's disk and for the files it downloads and unpacks. If your system drive is too full for the private computer during first setup, select **Choose folder** and pick a folder on another drive. Nod keeps the private computer there and tries again. The download and unpacked files still use the system drive, so if the same message returns, free space there and select **Try again**. Your profile, keys and settings stay where they are. **Remove all data…** removes the private computer from that folder too.
-
-### Windows keeps offering the same update
-
-Nod versions before 0.7.0 on Windows can't install their own updates. Quit Nod from the tray icon, then run the latest installer as described in [Update Nod](/get-started/install-desktop/#update-nod). It keeps your profile, keys and data. Don't uninstall Nod or delete its folders first.
+Five minutes without data stops the download. A corrupt file is removed so the next attempt starts that file again.
 
 ### Windows says WSL is missing
 
 Nod says it could not start WSL 2 when WSL is missing, when Windows has not turned on its virtual machine feature, or when WSL needs an update. The message ends with the error from Windows, in your language.
 
-Select **Install WSL** in Nod, approve the administrator request, restart the PC and open Nod again. This installs or updates WSL and turns on the features it needs. A device policy can block WSL installation. If the Windows error says virtualization is turned off, turn it on in your PC's firmware settings first.
+Select **Install WSL** in Nod, approve the administrator request, restart the PC and open Nod again. This runs the Windows WSL installer with `--no-distribution --web-download`. It does not install a Store distribution. A device policy can block WSL installation. If the Windows error says virtualization is turned off, turn it on in your PC's firmware settings first.
 
-A recognized WSL location conflict, access error, or import error keeps its specific cause. These errors do not offer **Install WSL**.
+A recognized WSL location conflict, access error or import error keeps its specific cause. These errors do not offer **Install WSL**.
 
-### PostgreSQL fails after a Mac VM kernel update
+### The private computer is stopped or unavailable
 
-Ubuntu kernels `7.0.0-42` and `7.0.0-43` can block signals inside containers. The PostgreSQL user-switch process then waits forever, and Nod reports `NOD_DATABASE_CONNECTION_FAILED`.
+Open Nod. It starts its own WSL distribution. If setup says the computer is stopped, select **Try again**. If WSL itself is stopped, open PowerShell and run:
 
-Install a Nod build with the container profile repair, then quit and reopen Nod. The repair keeps AppArmor active and preserves the database volume. It also prevents further automatic kernel changes and VM restarts. A restart alone does not repair the old profile. Do not delete the VM or database to fix this failure.
+```powershell title="PowerShell"
+wsl --list --verbose
+```
 
-If setup still fails, select **Show startup log** and [report a bug](#report-a-bug-with-a-diagnostic-report). This error alone does not show whether the database files are damaged.
+A `nod-<id>` entry should exist. Don't start or stop it with another distribution's commands, and don't change your default WSL distribution: Nod addresses its distribution by name. If the entry is missing, reopen Nod and let setup import the runtime again.
+
+### Windows keeps offering the same update
+
+Quit Nod from the tray, then download and run the newest installer over the existing app. Don't uninstall or delete your data first. If Windows blocks the installer, check the publisher and the file's signature before allowing it.
+
+## Server
+
+### The server container is unhealthy
+
+Check the four services and their logs:
+
+```sh title="Server"
+docker compose --file compose.yaml --env-file .env ps
+docker compose --file compose.yaml --env-file .env logs --tail=100 server runtime browser workspace
+```
+
+The server needs `runtime`, `browser` and `workspace` healthy or running. `runtime` is the restricted Docker proxy. If it is missing, the server cannot reach either container.
+
+### The server can't reach its private computer
+
+The container names in `.env` must match the Compose project. Use the generated `.env`; don't rename `COMPOSE_PROJECT_NAME` after the first start. If you moved the installation, start it with the same project name and volumes. The server reports a refused Docker operation when the proxy does not allow a container, rather than retrying it.
+
+### The server data volume is not writable
+
+The server runs as an unprivileged user and writes SQLite, profiles, logs and workspace files to `/var/lib/nod`. Keep the `server-data` and `workspace-data` volumes from this stack. Don't replace them with a host folder owned by another user. If you restored a copy by hand, preserve ownership and permissions.
+
+### The database or a saved credential is missing
+
+The SQLite database and saved Vault values are in `server-data`. Restore that volume with the same owner and permissions it had. On Linux the values are not re-encrypted with a separate key, so a database copy is as sensitive as the live server.
+
+There's no tested downgrade. Keep the source revision with the data and [back up both](/deploy/server-operations/#back-up) before updating.
+
+### A backup or restore command fails
+
+Backups use the v2 format and copy four volumes: `server-data`, `workspace-data`, `workspace-tools` and `browser-data`. The restore command needs the recorded `source-commit`, a fresh checkout with no `.env`, and a Compose project name with no existing containers or volumes. A v1 backup with `postgres.dump` is not supported. See [Back up and update a server](/deploy/server-operations/).
+
+## Models and apps
 
 ## Models and apps
 
@@ -215,13 +200,13 @@ The bot was set up with a webhook elsewhere. Remove that webhook to use local po
 
 ### A scheduled task didn't run
 
-For a local desktop assistant, scheduled tasks run only while Nod is open and your computer is awake. Closing the window keeps Nod running in the menu bar or tray, but **Quit Nod** stops it. **Open at login** is on after setup; keep it on in **Settings → General** if you rely on schedules. After a restart or power cut, Nod starts only once you sign in to your computer, and a Mac with FileVault turned on never signs in automatically. For a remote assistant, check that the server is running; closing a desktop client does not stop its schedules.
+For a local desktop assistant, scheduled tasks run only while Nod is open and your computer is awake. Closing the window keeps Nod running in the notification area, but **Quit Nod** stops it. **Open at login** is on after setup; keep it on in **Settings → General** if you rely on schedules. After a restart or power cut, Nod starts only once you sign in to your computer. For a remote assistant, check that the server is running; closing a desktop client does not stop its schedules.
 
 A run that starts while the computer has no internet connection, such as right after it wakes, fails with "Nod couldn't reach Anthropic because this computer had no internet connection", naming your model provider, with the code (such as `ENOTFOUND`) beside it. The chat shows when the run was due, which runs were skipped and when Nod tried. OpenAI-compatible, Azure OpenAI and Amazon Bedrock connections keep their usual error, because their address or Region may be wrong, and so do providers that report no network code, such as Google. Nod doesn't run it again on its own; select **Run now** once you're online, or wait for the next run. To keep schedules running while your computer sleeps, [run Nod on a server](/deploy/self-host/).
 
 ### An action shows as uncertain
 
-An action Nod started failed or was interrupted, so Nod can't tell whether it ran. Nod never runs it again on its own. For a sign-in or payment, **Usage** shows "Result unknown".
+An action Nod started failed or was interrupted, so Nod can't tell whether it ran. Nod never runs it again on its own. For a browser step or local file write, **Usage** keeps the uncertain result.
 
 ```mermaid
 stateDiagram-v2
@@ -238,11 +223,11 @@ Ask Nod to check the result in the app or website before you try again. See [One
 
 ### Report a bug with a diagnostic report
 
-Select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**, or by replying "send" in Telegram or WhatsApp. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the menu bar menu. The dialog names the recipient before you send: the Nod team at n8n by default, or your operator's configured collector.
+Select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**, or by replying "send" in Telegram or WhatsApp. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the tray menu. The dialog names the recipient before you send: the Nod team at n8n by default, or your operator's configured collector.
 
 If the workspace crashes, use **Report bug** on the error screen before **Reload Nod** to include the captured error.
 
-In the desktop app, if Nod's background service or its window stops, Nod shows its error screen. Select **Report bug** there. A separate report form opens without restarting the failed service. The menu bar **Report bug…** entry opens the same form while startup has failed.
+In the desktop app, if Nod's background service or its window stops, Nod shows its error screen. Select **Report bug** there. A separate report form opens without restarting the failed service. The tray **Report bug…** entry opens the same form while startup has failed.
 
 Describe the failure, then select **Review**. The startup report contains only fixed startup states and steps, error classes and codes, exit codes, versions, counts and event ages. Nod omits startup prose, log text, paths, URLs, account details and message content. It keeps up to 100 technical events and 48 KB in memory. It does not read a log file or earlier disk history for the report. Unknown fields are omitted. The report reads error codes only from structured fields. The Windows runtime puts WSL error codes in a separate field. The report keeps the step that failed, the exit code, and values shaped like error codes or class names, such as `ENOSPC`, `NOD_WSL_REQUIRED`, `ERROR_FILE_EXISTS` or `TimeoutError`. It drops values with spaces, lowercase text, paths or other characters. A runtime command that runs out of time is marked as a timeout. Your description stays exactly as you wrote it. Review the exact attachment, then select **Send report**. You can untick **Include startup report** to send only your description. Keep the form open until you send it; the startup form does not save an unsent draft.
 
@@ -264,22 +249,22 @@ To report a bug, use the [bug report form](https://github.com/n8n-io/nod/issues/
 
 The `nod-feedback-report-v3` JSON attachment connects the steps before a failure with the affected chat, agent work, app usage, and connections. It helps with support, debugging, and product improvement. It combines technical metadata with recent content after best-effort redaction.
 
-| Section                 | What it shows                                                                                                                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runtime                 | App version, release, platform, known model provider, model family, selected model ID, reasoning effort, model routes, and the trust check mode.                                                         |
-| System                  | The report time, time zone, operating system, CPU count, memory, Node.js, Electron and database versions, runtime uptime, container state, and database connection counts (limit, total, idle, waiting). |
-| Settings                | Locale, time zone, quiet hours, whether automatic preparation, local files, a notification rule or rules are set, spending limits, and each chat app's mode and link state. Rule text isn't included.    |
-| Chat                    | Recent user and assistant message text, roles, character and attachment counts, and reply metadata.                                                                                                      |
-| Turns and agent work    | Request source, channel, outcome, waiting state, queue and run duration, tool category, parent-child relationships, and whether a background check stopped at screening (its outcome shows the rest).    |
-| Model usage             | Request outcomes, duration, token counts, recorded cost and estimates, model IDs, known model categories and operations, and a 24-hour summary by model and operation.                                   |
-| Tasks and schedules     | State, progress counts, enabled state, overdue work, and recent run and failure counts.                                                                                                                  |
-| Connections             | Managed app, browser, direct connection, and model connection state, plus reconnect and event-delivery health.                                                                                           |
-| Channels                | Receiving and delivery states, with a permitted failure reason.                                                                                                                                          |
-| Runtime logs            | Recent tool inputs and results, and connection activity.                                                                                                                                                 |
-| Failures                | Application and background failures with error class, message, stack with source file names, status, exit code and process output. A repeated failure appears once with a count.                         |
-| Startup log             | Desktop startup, runtime preparation and update steps: versions, update check, download, install and restart results, and exit codes.                                                                    |
-| App activity and errors | Recent screen categories, API failure categories and status codes, UI errors, failed requests with the server's reason, live update disconnects, and captured app error messages and stacks.             |
-| App window              | Whether the window was online and visible, the live update connection state, the age of the last update, saved and displayed message counts, window size, locale, and clock difference to the runtime.   |
+| Section                 | What it shows                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Runtime                 | App version, release, platform, known model provider, model family, selected model ID, reasoning effort, model routes, and the trust check mode.                                                       |
+| System                  | The report time, time zone, operating system, CPU count, memory, Nod version, WSL and Alpine versions, runtime uptime, container state, and SQLite database size.                                      |
+| Settings                | Locale, time zone, quiet hours, whether automatic preparation, local files, a notification rule or rules are set, spending limits, and each chat app's mode and link state. Rule text isn't included.  |
+| Chat                    | Recent user and assistant message text, roles, character and attachment counts, and reply metadata.                                                                                                    |
+| Turns and agent work    | Request source, channel, outcome, waiting state, queue and run duration, tool category, parent-child relationships, and whether a background check stopped at screening (its outcome shows the rest).  |
+| Model usage             | Request outcomes, duration, token counts, recorded cost and estimates, model IDs, known model categories and operations, and a 24-hour summary by model and operation.                                 |
+| Tasks and schedules     | State, progress counts, enabled state, overdue work, and recent run and failure counts.                                                                                                                |
+| Connections             | Managed app, browser, direct connection, and model connection state, plus reconnect and event-delivery health.                                                                                         |
+| Channels                | Receiving and delivery states, with a permitted failure reason.                                                                                                                                        |
+| Runtime logs            | Recent tool inputs and results, and connection activity.                                                                                                                                               |
+| Failures                | Application and background failures with error class, message, stack with source file names, status, exit code and process output. A repeated failure appears once with a count.                       |
+| Startup log             | Desktop startup, runtime preparation and update steps: versions, update check, download, install and restart results, and exit codes.                                                                  |
+| App activity and errors | Recent screen categories, API failure categories and status codes, UI errors, failed requests with the server's reason, live update disconnects, and captured app error messages and stacks.           |
+| App window              | Whether the window was online and visible, the live update connection state, the age of the last update, saved and displayed message counts, window size, locale, and clock difference to the runtime. |
 
 Database activity covers the latest 24 hours for your account across its conversations and background work. Each database section includes at most 200 entries, or 400 for agent execution events. Connection and schedule sections show current state. Report-local labels preserve execution relationships without exporting their original IDs. Activity uses relative ages and durations. The report carries one absolute time: when it was prepared.
 

@@ -25,15 +25,18 @@ COPY --from=ui-build /app/dist/desktop-ui/Geist-Variable.woff2 ./nod-rs/web/Geis
 RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates libstdc++ sqlite-libs tzdata curl
+ARG NOD_SOURCE_REVISION=""
+LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
+RUN apk add --no-cache ca-certificates libstdc++ sqlite-libs tzdata curl docker-cli
 WORKDIR /app
 COPY --from=rs-build /app/nod-rs/target/release/nod /usr/local/bin/nod
 RUN addgroup -S nod && adduser -S -G nod nod && mkdir -p /var/lib/nod && chown -R nod:nod /var/lib/nod
 USER nod
 ENV NOD_DATA_DIR=/var/lib/nod
 ENV NOD_HEADLESS=1
+ENV NOD_SERVER=1
 ENV NOD_HOST=0.0.0.0
 ENV NOD_PORT=4310
 EXPOSE 4310
-HEALTHCHECK --interval=15s --timeout=5s --retries=10 CMD curl -fsS http://127.0.0.1:${NOD_PORT}/api/health || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --retries=10 CMD curl -fsS -H "Authorization: Bearer $NOD_AUTH_TOKEN" "http://127.0.0.1:${NOD_PORT:-4310}/api/health" | grep -Fq '"runtimeReady":true' || exit 1
 CMD ["/usr/local/bin/nod", "--headless"]

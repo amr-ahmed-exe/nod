@@ -1,14 +1,10 @@
-name: Release
+name: Legacy desktop release
 
 on:
-  push:
-    tags:
-      - 'v*'
-      - 'nod-v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.1.0)'
+        description: 'Legacy release tag name. Use Build desktop release for new releases.'
         required: true
         default: 'v0.1.0'
 
@@ -209,7 +205,6 @@ jobs:
 
       - name: Build workload container images
         run: |
-          docker pull --platform linux/amd64 postgres:17-alpine
           docker build --platform linux/amd64 -f Dockerfile.workspace -t nod-workspace:local .
           docker build --platform linux/amd64 -f Dockerfile.browser -t nod-browser:local .
 
@@ -246,7 +241,6 @@ jobs:
           await mkdir(outDir, { recursive: true });
 
           const specs = [
-            { name: 'postgres', ref: 'postgres:17-alpine' },
             { name: 'workspace', ref: 'nod-workspace:local' },
             { name: 'browser', ref: 'nod-browser:local' },
           ];

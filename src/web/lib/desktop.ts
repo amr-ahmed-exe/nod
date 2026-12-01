@@ -5,7 +5,9 @@ export type DesktopPreferences = {
   theme: 'system' | 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
   resolvedTheme: 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
   notifications: boolean;
+  notificationSound: boolean;
   launchAtLogin: boolean;
+  keepAwake: boolean;
 };
 
 export type DesktopSettings = DesktopPreferences;
@@ -58,7 +60,10 @@ export type DesktopUpdateStatus = {
 };
 
 export type DesktopSettingsChange = Partial<
-  Pick<DesktopPreferences, 'theme' | 'notifications' | 'launchAtLogin'>
+  Pick<
+    DesktopPreferences,
+    'theme' | 'notifications' | 'notificationSound' | 'launchAtLogin' | 'keepAwake'
+  >
 >;
 
 type DesktopSettingsSection = 'general' | 'models' | 'preferences';
@@ -199,6 +204,10 @@ function localRuntime() {
 
 export function desktopRuntimeAvailable() {
   return clientPlatform().kind === 'desktop-local';
+}
+
+export function desktopKeepAwakeAvailable() {
+  return desktopRuntimeAvailable() && /Windows/i.test(navigator.userAgent);
 }
 
 export function desktopSetup() {

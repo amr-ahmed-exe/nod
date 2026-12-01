@@ -1,4 +1,4 @@
-use crate::runtime::errors::{human_bytes, RuntimeError, NOD_COMPUTER_STORAGE_FULL};
+use crate::runtime::errors::{RuntimeError, human_bytes};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -53,18 +53,30 @@ impl RuntimePaths {
         let mut candidates: Vec<PathBuf> = Vec::new();
         for variable in ["NOD_RUNTIME_ASSETS", "NOD_WINDOWS_RUNTIME"] {
             if let Ok(value) = std::env::var(variable)
-                && !value.trim().is_empty() {
-                    candidates.push(PathBuf::from(value));
-                }
+                && !value.trim().is_empty()
+            {
+                candidates.push(PathBuf::from(value));
+            }
         }
         if let Ok(executable) = std::env::current_exe()
-            && let Some(directory) = executable.parent() {
-                candidates.push(directory.join("windows-runtime"));
-                candidates.push(directory.join("resources").join("engine").join("windows-runtime"));
-                if let Some(parent) = directory.parent() {
-                    candidates.push(parent.join("resources").join("engine").join("windows-runtime"));
-                }
+            && let Some(directory) = executable.parent()
+        {
+            candidates.push(directory.join("windows-runtime"));
+            candidates.push(
+                directory
+                    .join("resources")
+                    .join("engine")
+                    .join("windows-runtime"),
+            );
+            if let Some(parent) = directory.parent() {
+                candidates.push(
+                    parent
+                        .join("resources")
+                        .join("engine")
+                        .join("windows-runtime"),
+                );
             }
+        }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             candidates.push(
                 PathBuf::from(local)
@@ -77,7 +89,9 @@ impl RuntimePaths {
         }
         candidates.push(self.control_root.join("runtime-assets"));
         candidates.push(self.data_dir.join("windows-runtime"));
-        candidates.into_iter().find(|candidate| candidate.join("manifest.json").is_file())
+        candidates
+            .into_iter()
+            .find(|candidate| candidate.join("manifest.json").is_file())
     }
 
     pub fn import_assets_root(&self) -> PathBuf {
@@ -93,9 +107,10 @@ impl RuntimePaths {
 
 pub fn runtime_root_for(data_dir: &Path) -> PathBuf {
     if let Ok(custom) = std::env::var("NOD_RUNTIME_ROOT")
-        && !custom.trim().is_empty() {
-            return PathBuf::from(custom);
-        }
+        && !custom.trim().is_empty()
+    {
+        return PathBuf::from(custom);
+    }
     let legacy = data_dir.join("profiles").join("local");
     if legacy.join("desktop-runtime").join("state.json").is_file()
         || legacy.join("desktop-runtime").join("wsl").is_dir()
@@ -211,18 +226,9 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
         let mut total = 0u64;
         let mut total_free = 0u64;
         let success = unsafe {
-            GetDiskFreeSpaceExW(
-                wide.as_ptr(),
-                &mut available,
-                &mut total,
-                &mut total_free,
-            )
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut total_free)
         };
-        if success != 0 {
-            Some(available)
-        } else {
-            None
-        }
+        if success != 0 { Some(available) } else { None }
     }
     #[cfg(not(windows))]
     {
@@ -259,7 +265,10 @@ pub fn check_space(path: &Path, required: u64) -> Result<u64, RuntimeError> {
 
 #[allow(dead_code)]
 pub fn storage_summary(required: u64) -> String {
-    format!("about {}", human_bytes(required.saturating_add(SPACE_MARGIN)))
+    format!(
+        "about {}",
+        human_bytes(required.saturating_add(SPACE_MARGIN))
+    )
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -303,7 +312,7 @@ pub fn write_json(path: &Path, value: &serde_json::Value) -> std::io::Result<()>
 pub fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
     let source_wide: Vec<u16> = source
         .as_os_str()
@@ -334,33 +343,12 @@ pub fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
     fs::rename(source, target)
 }
 
-pub fn available_port() -> Result<u16, RuntimeError> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| {
-        RuntimeError::new(
-            NOD_COMPUTER_STORAGE_FULL,
-            format!("Nod could not allocate a local runtime port: {error}"),
-        )
-        .step("storage")
-    })?;
-    let port = listener
-        .local_addr()
-        .map_err(|error| {
-            RuntimeError::new(
-                NOD_COMPUTER_STORAGE_FULL,
-                format!("Nod could not inspect its local runtime port: {error}"),
-            )
-            .step("storage")
-        })?
-        .port();
-    Ok(port)
-}
-
 pub fn append_log_line(path: &Path, line: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "[{}] {}", now_iso(), line);
+        let _ = file.write_all(format!("[{}] {}\n", now_iso(), line).as_bytes());
     }
 }
 

@@ -1,7 +1,7 @@
-use super::{text, Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::util::{iso_now, uuid};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -38,7 +38,13 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 fn normalize_title(raw: &str) -> String {
     let collapsed: String = raw
         .chars()
-        .map(|c| if c.is_control() || c.is_whitespace() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || c.is_whitespace() {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     collapsed
         .split_whitespace()
@@ -135,7 +141,11 @@ fn notify_pages(ctx: &Ctx) {
 
 fn sanitize_html_filename(raw: &str, fallback_title: &str) -> String {
     let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or("");
-    let stem = if base.is_empty() { fallback_title } else { base };
+    let stem = if base.is_empty() {
+        fallback_title
+    } else {
+        base
+    };
     let clean: String = stem
         .trim()
         .chars()
@@ -240,7 +250,10 @@ pub fn save_generated_page(
             "createdAt": now,
         });
         store.put("page_versions", &ver_key, &ver_doc)?;
-        for old in page_versions_for(store, &page_id).into_iter().skip(KEPT_VERSIONS) {
+        for old in page_versions_for(store, &page_id)
+            .into_iter()
+            .skip(KEPT_VERSIONS)
+        {
             let key = text(&old, "id");
             if !key.is_empty() {
                 let _ = store.delete("page_versions", &key);
@@ -305,7 +318,10 @@ pub fn parse_tag_attr(attrs: &str, name: &str) -> String {
 fn unwrap_html_fence(body: &str) -> &str {
     let trimmed = body.trim();
     if let Some(after_open) = trimmed.strip_prefix("```") {
-        let inner = after_open.split_once('\n').map(|(_, rest)| rest).unwrap_or(after_open);
+        let inner = after_open
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .unwrap_or(after_open);
         if let Some(stripped) = inner.trim_end().strip_suffix("```") {
             return stripped.trim();
         }
@@ -351,9 +367,15 @@ pub fn extract_and_save_pages(
         let title = parse_tag_attr(attrs, "title");
         let filename = parse_tag_attr(attrs, "filename");
         let html = unwrap_html_fence(inner);
-        if let Ok((artifact, page)) =
-            save_generated_page(store, live, &title, &filename, html, from_schedule, schedule_id)
-        {
+        if let Ok((artifact, page)) = save_generated_page(
+            store,
+            live,
+            &title,
+            &filename,
+            html,
+            from_schedule,
+            schedule_id,
+        ) {
             artifacts.push(artifact);
             pages.push(page);
         }
@@ -365,7 +387,10 @@ pub fn extract_and_save_pages(
 fn list_pages(ctx: &Ctx) -> Reply {
     let mut rows = ctx.store.all("pages");
     sort_pages(&mut rows);
-    let views: Vec<Value> = rows.iter().map(|row| page_view(ctx.store.as_ref(), row)).collect();
+    let views: Vec<Value> = rows
+        .iter()
+        .map(|row| page_view(ctx.store.as_ref(), row))
+        .collect();
     Reply::ok(Value::Array(views))
 }
 
@@ -402,7 +427,10 @@ fn create_page(ctx: &Ctx) -> Reply {
     }) {
         return Reply::error(
             409,
-            format!("This HTML file is already kept in Pages as “{}”.", text(&existing, "title")),
+            format!(
+                "This HTML file is already kept in Pages as “{}”.",
+                text(&existing, "title")
+            ),
         );
     }
 
@@ -566,7 +594,9 @@ fn rename_page(ctx: &Ctx, id: &str) -> Reply {
     if !current.is_empty() && existing_title != current {
         return Reply::error(
             409,
-            format!("This page was renamed to “{existing_title}” while you were renaming it. Rename it again."),
+            format!(
+                "This page was renamed to “{existing_title}” while you were renaming it. Rename it again."
+            ),
         );
     }
     if existing_title != title
@@ -677,13 +707,27 @@ mod tests {
             )
             .expect("artifact");
 
-        let created = call(&store, &live, &runtime, "POST", "/api/pages", json!({ "artifactId": aid }));
+        let created = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/pages",
+            json!({ "artifactId": aid }),
+        );
         assert_eq!(created.status, 200);
         assert_eq!(created.body["title"], "Revenue Report");
         let page_id = created.body["id"].as_str().unwrap().to_string();
 
         // Duplicate digest rejected with 409
-        let dup = call(&store, &live, &runtime, "POST", "/api/pages", json!({ "artifactId": aid }));
+        let dup = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/pages",
+            json!({ "artifactId": aid }),
+        );
         assert_eq!(dup.status, 409);
 
         // Rename works, and stale `current` returns 409
@@ -709,7 +753,14 @@ mod tests {
         assert_eq!(conflict.status, 409);
 
         // Archive and restore version 1
-        let archived = call(&store, &live, &runtime, "POST", &format!("/api/pages/{page_id}/archive"), json!({}));
+        let archived = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/pages/{page_id}/archive"),
+            json!({}),
+        );
         assert_eq!(archived.status, 200);
         assert!(archived.body["archivedAt"].as_str().is_some());
 
@@ -724,15 +775,47 @@ mod tests {
         assert_eq!(restored.status, 200);
         assert_eq!(restored.body["revision"], 2);
 
-        let versions = call(&store, &live, &runtime, "GET", &format!("/api/pages/{page_id}/versions"), Value::Null);
+        let versions = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            &format!("/api/pages/{page_id}/versions"),
+            Value::Null,
+        );
         assert_eq!(versions.body.as_array().unwrap().len(), 2);
 
-        let deleted = call(&store, &live, &runtime, "DELETE", &format!("/api/pages/{page_id}"), Value::Null);
+        let deleted = call(
+            &store,
+            &live,
+            &runtime,
+            "DELETE",
+            &format!("/api/pages/{page_id}"),
+            Value::Null,
+        );
         assert_eq!(deleted.status, 200);
         assert!(store.get("pages", &page_id).is_none());
 
-        let (art1, pg1) = save_generated_page(&store, &live, "Dashboard", "dash.html", "<!doctype html><html><body>v1</body></html>", false, None).expect("save 1");
-        let (art2, pg2) = save_generated_page(&store, &live, "Dashboard", "dash.html", "<!doctype html><html><body>v1</body></html>", false, None).expect("save 2");
+        let (art1, pg1) = save_generated_page(
+            &store,
+            &live,
+            "Dashboard",
+            "dash.html",
+            "<!doctype html><html><body>v1</body></html>",
+            false,
+            None,
+        )
+        .expect("save 1");
+        let (art2, pg2) = save_generated_page(
+            &store,
+            &live,
+            "Dashboard",
+            "dash.html",
+            "<!doctype html><html><body>v1</body></html>",
+            false,
+            None,
+        )
+        .expect("save 2");
         assert_eq!(art1["id"], art2["id"]);
         assert_eq!(pg1["id"], pg2["id"]);
         assert_eq!(pg2["file"]["id"], art2["id"]);

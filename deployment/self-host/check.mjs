@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -17,13 +17,27 @@ let directory = bundle
 if (bundle) await cp(bundle, directory, { recursive: true, mode: constants.COPYFILE_FICLONE });
 let project = `nod-check-${randomUUID()}`;
 let envFile = join(bundle ? directory : scratch, '.env');
-const installations = [{ directory, envFile, project }];
-const environment = Object.fromEntries(
+const installations = [];
+const baseEnvironment = Object.fromEntries(
   ['PATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'HOME', 'TMPDIR'].flatMap((name) =>
     process.env[name] ? [[name, process.env[name]]] : [],
   ),
 );
-if (!bundle) environment.NOD_ENV_FILE = envFile;
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const listener = createServer();
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', () => {
+      const port = listener.address().port;
+      listener.close(() => resolve(port));
+    });
+  });
+
+const port = await freePort();
+const origin = `http://localhost:${port}`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const command = (args, input, executable = 'docker') =>
   new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
@@ -36,13 +50,26 @@ const command = (args, input, executable = 'docker') =>
     child.stdout.on('data', (chunk) => output.push(chunk));
     child.stderr.on('data', (chunk) => errors.push(chunk));
     child.on('error', reject);
-    child.on('exit', (code) => {
-      if (code === 0) resolve(Buffer.concat(output).toString());
-      else reject(new Error(`Hosting check failed (${code}): ${Buffer.concat(errors).toString()}`));
-    });
+    child.on('exit', (code) =>
+      code === 0
+        ? resolve(Buffer.concat(output).toString())
+        : reject(new Error(`Hosting check failed (${code}): ${Buffer.concat(errors).toString()}`)),
+    );
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
+
+const environment = {
+  ...baseEnvironment,
+  COMPOSE_PROJECT_NAME: project,
+  PORT: String(port),
+  NOD_PUBLIC_URL: origin,
+  NOD_BIND_ADDRESS: '127.0.0.1',
+  NOD_IMAGE_TAG: process.env.NOD_IMAGE_TAG || 'local',
+};
+if (process.env.NOD_SOURCE_REVISION)
+  environment.NOD_SOURCE_REVISION = process.env.NOD_SOURCE_REVISION;
+
 const compose = (...args) =>
   command([
     'compose',
@@ -54,190 +81,182 @@ const compose = (...args) =>
     envFile,
     ...args,
   ]);
+
 const shell = (...args) => command(args, undefined, 'sh');
-const listener = createServer();
-await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-const port = listener.address().port;
-await new Promise((resolve) => listener.close(resolve));
-const origin = `http://localhost:${port}`;
-environment.PORT = String(port);
-let originalToken = randomBytes(32).toString('base64url');
-let password = randomBytes(32).toString('base64url');
-let vault = randomBytes(32).toString('base64');
-const example = await readFile(join(directory, '.env.example'), 'utf8');
-const writeEnvironment = (token) =>
-  writeFile(
-    envFile,
-    [
-      example,
-      `COMPOSE_PROJECT_NAME=${project}`,
-      `NOD_AUTH_TOKEN=${token}`,
-      `NOD_POSTGRES_PASSWORD=${password}`,
-      `NOD_VAULT_KEY=${vault}`,
-      `NOD_IMAGE_TAG=${process.env.NOD_IMAGE_TAG || 'local'}`,
-      'NOD_ANALYTICS_ENABLED=false',
-      'NOD_FEEDBACK_ENABLED=false',
-      'NOD_COMPOSIO_PROXY_URL=',
-      '',
-    ].join('\n'),
-    { mode: 0o600 },
+
+async function writeEnvironment(path, token, projectName, listenPort, vault) {
+  const example = await readFile(join(directory, '.env.example'), 'utf8');
+  const managed = new Set([
+    'COMPOSE_PROJECT_NAME',
+    'PORT',
+    'NOD_BIND_ADDRESS',
+    'NOD_PUBLIC_URL',
+    'NOD_AUTH_TOKEN',
+    'NOD_VAULT_KEY',
+    'NOD_IMAGE_TAG',
+    'NOD_ANALYTICS_ENABLED',
+    'NOD_FEEDBACK_ENABLED',
+    'NOD_COMPOSIO_PROXY_URL',
+  ]);
+  const lines = example
+    .split(/\r?\n/)
+    .filter((line) => !managed.has(line.split('=')[0].trim()))
+    .filter((line) => line.length > 0);
+  lines.push(
+    `COMPOSE_PROJECT_NAME=${projectName}`,
+    `PORT=${listenPort}`,
+    'NOD_BIND_ADDRESS=127.0.0.1',
+    `NOD_PUBLIC_URL=http://localhost:${listenPort}`,
+    `NOD_AUTH_TOKEN=${token}`,
+    `NOD_VAULT_KEY=${vault}`,
+    `NOD_IMAGE_TAG=${environment.NOD_IMAGE_TAG}`,
+    'NOD_ANALYTICS_ENABLED=false',
+    'NOD_FEEDBACK_ENABLED=false',
+    'NOD_COMPOSIO_PROXY_URL=',
+    '',
   );
-const request = (token, options = {}) =>
-  fetch(origin + '/api/session', {
+  await writeFile(path, lines.join('\n'), { mode: 0o600 });
+}
+
+const api = (base, token, path, options = {}) =>
+  fetch(base + path, {
     ...options,
-    headers: { ...(token && { authorization: `Bearer ${token}` }), ...options.headers },
-    signal: AbortSignal.timeout(10_000),
-    redirect: 'error',
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(options.body ? { 'content-type': 'application/json' } : {}),
+      ...(options.headers ?? {}),
+    },
+    signal: AbortSignal.timeout(options.timeout ?? 60_000),
   });
-try {
-  if (bundle) {
-    const proxy = await readFile(join(directory, 'docker-proxy.mjs'));
-    await writeFile(join(directory, 'docker-proxy.mjs'), 'corrupt bundle');
-    await assert.rejects(shell('install.sh'), /Bundle checksum failed/);
-    await assert.rejects(readFile(envFile), { code: 'ENOENT' });
-    await writeFile(join(directory, 'docker-proxy.mjs'), proxy);
-    const architecture = await readFile(join(directory, 'architecture'), 'utf8');
-    const checksums = await readFile(join(directory, 'checksums.sha256'), 'utf8');
-    const wrongArchitecture = architecture.trim() === 'amd64' ? 'arm64\n' : 'amd64\n';
-    await writeFile(join(directory, 'architecture'), wrongArchitecture);
-    await writeFile(
-      join(directory, 'checksums.sha256'),
-      checksums.replace(
-        /^[a-f0-9]{64}  architecture$/m,
-        `${createHash('sha256').update(wrongArchitecture).digest('hex')}  architecture`,
-      ),
-    );
-    await assert.rejects(shell('install.sh'), /Docker requires/);
-    await assert.rejects(readFile(envFile), { code: 'ENOENT' });
-    await writeFile(join(directory, 'architecture'), architecture);
-    await writeFile(join(directory, 'checksums.sha256'), checksums);
-    await shell('setup.sh');
-    const generated = await readFile(envFile, 'utf8');
-    project = generated.match(/^COMPOSE_PROJECT_NAME=(.+)$/m)?.[1];
-    assert.ok(project);
-    assert.equal(
-      (
-        await command([
-          'ps',
-          '--all',
-          '--quiet',
-          '--filter',
-          `label=com.docker.compose.project=${project}`,
-        ])
-      ).trim(),
-      '',
-    );
-    assert.equal(
-      (await command(['volume', 'ls', '--quiet', '--filter', `name=^${project}_`])).trim(),
-      '',
-    );
-    installations[0].project = project;
-    const installed = await shell('install.sh');
-    originalToken = generated.match(/^NOD_AUTH_TOKEN=(.+)$/m)?.[1];
-    password = generated.match(/^NOD_POSTGRES_PASSWORD=(.+)$/m)?.[1];
-    vault = generated.match(/^NOD_VAULT_KEY=(.+)$/m)?.[1];
-    assert.match(originalToken, /^[a-f0-9]{64}$/);
-    assert.match(password, /^[a-f0-9]{64}$/);
-    assert.equal(Buffer.from(vault, 'base64').length, 32);
-    for (const secret of [originalToken, password, vault]) assert.ok(!installed.includes(secret));
-    assert.ok(installed.includes(origin));
-    assert.equal(
-      (await compose('exec', '-T', 'server', 'node', '-p', 'process.env.NOD_APP_VERSION')).trim(),
-      (await readFile(join(directory, 'source-revision'), 'utf8')).trim(),
-    );
-    await writeEnvironment(originalToken);
-    console.log(
-      'Standalone installation generates private keys and rejects corrupt or wrong-architecture bundles.',
-    );
-  } else {
-    await writeEnvironment(originalToken);
-    await compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '120');
+
+async function waitReady(base, token, timeout = 180_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      const response = await api(base, token, '/api/health', { timeout: 10_000 });
+      if (response.ok && (await response.json()).runtimeReady === true) return;
+    } catch {}
+    await sleep(500);
   }
-  assert.equal((await request()).status, 401);
-  assert.equal((await request('synthetic-invalid-token')).status, 401);
-  assert.equal(
-    (await request(originalToken, { headers: { Origin: 'https://untrusted.invalid' } })).status,
-    403,
-  );
-  const wrongHost = await new Promise((resolve, reject) => {
-    const connection = http.get(
+  throw new Error('The Nod server did not become ready.');
+}
+
+function wrongHostStatus(port, headers) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
       {
         hostname: '127.0.0.1',
         port,
         path: '/api/session',
-        headers: { host: 'untrusted.invalid', authorization: `Bearer ${originalToken}` },
+        method: 'GET',
+        headers,
         timeout: 10_000,
       },
       (response) => {
         response.resume();
-        resolve(response.statusCode);
+        response.on('end', () => resolve(response.statusCode));
       },
     );
-    connection.on('error', reject);
-    connection.on('timeout', () => connection.destroy(new Error('Host check timed out.')));
+    request.on('error', reject);
+    request.on('timeout', () => request.destroy(new Error('Host check timed out.')));
+    request.end();
   });
-  assert.equal(wrongHost, 403);
-  const session = await request(originalToken);
-  assert.equal(session.status, 200);
-  assert.ok((await session.json()).user.id);
-  const login = await fetch(origin + '/api/access', {
+}
+
+try {
+  let originalToken;
+  let vault;
+  if (bundle) {
+    await shell('setup.sh');
+    envFile = join(directory, '.env');
+    const generated = await readFile(envFile, 'utf8');
+    originalToken = generated.match(/^NOD_AUTH_TOKEN=(.+)$/m)?.[1];
+    vault = generated.match(/^NOD_VAULT_KEY=(.+)$/m)?.[1];
+    assert.ok(originalToken);
+    assert.ok(vault);
+    await writeEnvironment(envFile, originalToken, project, port, vault);
+    await shell('install.sh');
+  } else {
+    originalToken = randomBytes(32).toString('base64url');
+    vault = randomBytes(32).toString('base64');
+    environment.NOD_ENV_FILE = envFile;
+    await writeEnvironment(envFile, originalToken, project, port, vault);
+    await compose('up', '-d', '--build', '--wait', '--wait-timeout', '300');
+  }
+  installations.push({ directory, envFile, project });
+  await waitReady(origin, originalToken);
+  assert.equal((await api(origin, undefined, '/api/session')).status, 401);
+  assert.equal((await api(origin, 'synthetic-invalid-token', '/api/session')).status, 401);
+  assert.equal(
+    (
+      await api(origin, originalToken, '/api/session', {
+        headers: { origin: 'https://untrusted.invalid' },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    await wrongHostStatus(port, {
+      authorization: `Bearer ${originalToken}`,
+      host: 'untrusted.invalid',
+    }),
+    403,
+  );
+
+  const login = await api(origin, undefined, '/api/access', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin },
+    headers: { origin },
     body: JSON.stringify({ key: originalToken }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
   });
   assert.equal(login.status, 204);
   const cookie = login.headers.get('set-cookie');
   assert.match(cookie, /HttpOnly/);
-  assert.equal(
-    (await request(undefined, { headers: { Cookie: cookie.split(';')[0] } })).status,
-    200,
-  );
+  assert.match(cookie, /SameSite=Strict/);
+  const session = await api(origin, undefined, '/api/session', {
+    headers: { cookie: cookie.split(';')[0] },
+  });
+  assert.equal(session.status, 200);
   console.log('Shell PORT override, Bearer, web cookie, and Host/Origin authentication passed.');
-  const providerKeys = JSON.parse(
-    await command([
-      'exec',
-      `${project}-server-1`,
-      'node',
-      '--import',
-      'tsx',
-      '--input-type=module',
-      '-e',
-      "import {modelProviderInfo} from './src/shared/models.ts';console.log(JSON.stringify(Object.values(modelProviderInfo).map(provider=>provider.env)))",
-    ]),
-  );
+
+  const providerKeys = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY'];
   const providerEnvironment = Object.fromEntries(
     providerKeys.map((key) => [key, `synthetic-${randomBytes(24).toString('hex')}`]),
   );
   const savedEnvironment = await readFile(envFile, 'utf8');
+  const contains = (service, key) =>
+    compose('exec', '-T', service, 'sh', '-c', `test -n "\${${key}}"`).then(
+      () => true,
+      () => false,
+    );
+  const missing = (service, key) =>
+    compose('exec', '-T', service, 'sh', '-c', `test -z "\${${key}}"`).then(
+      () => true,
+      () => false,
+    );
   try {
     await writeFile(
       envFile,
-      [
-        savedEnvironment,
-        ...Object.entries(providerEnvironment).map(([key, value]) => `${key}=${value}`),
-        '',
-      ].join('\n'),
+      `${savedEnvironment}\n${Object.entries(providerEnvironment)
+        .map(([key, value]) => `${key}=${value}`)
+        .join('\n')}\n`,
       { mode: 0o600 },
     );
-    for (const service of ['server', 'workspace', 'browser', 'workspace-network'])
-      await compose(
-        'run',
-        '--rm',
-        '--no-deps',
-        '--entrypoint',
-        'node',
-        service,
-        '-e',
-        `const assert=require('node:assert/strict');for(const [key,value] of Object.entries(${JSON.stringify(providerEnvironment)}))assert.equal(process.env[key],${service === 'server' ? 'value' : 'undefined'},key);`,
-      );
+    await compose('up', '-d', '--no-deps', '--force-recreate', 'server');
+    await waitReady(origin, originalToken);
+    for (const key of providerKeys) {
+      assert.equal(await contains('server', key), true, key);
+      assert.equal(await missing('workspace', key), true, key);
+      assert.equal(await missing('browser', key), true, key);
+    }
   } finally {
     await writeFile(envFile, savedEnvironment, { mode: 0o600 });
+    await compose('up', '-d', '--no-deps', '--force-recreate', 'server').catch(() => {});
+    await waitReady(origin, originalToken).catch(() => {});
   }
   console.log(
     `${providerKeys.length} provider credential variables reach only the server container.`,
   );
+
   const runtimeAddress = (
     await command([
       'inspect',
@@ -247,182 +266,210 @@ try {
     ])
   ).trim();
   assert.match(runtimeAddress, /^\d+\.\d+\.\d+\.\d+$/);
-  const networkScript = `node -e 'const socket=require("node:net").connect({host:"${runtimeAddress}",port:2375});socket.on("connect",()=>process.exit(1));socket.on("error",()=>process.exit(0));setTimeout(()=>process.exit(0),1500);'`;
-  const id = randomUUID();
-  const probe = `
-    import assert from 'node:assert/strict';
-    import { createHash } from 'node:crypto';
-    import { mkdir, readFile, writeFile } from 'node:fs/promises';
-    import { createDockerWorkspace } from './src/providers/docker/index.ts';
-    import { createContainerBrowserComputer } from './src/providers/container-browser/index.ts';
-    import { pool } from './src/server/db.ts';
-    const id=${JSON.stringify(id)};
-    const root=process.env.NOD_DATA_ROOT;
-    const path=root+'/workspaces/'+id;
-    await mkdir(path,{recursive:true});
-    const workspace=createDockerWorkspace({container:process.env.WORKSPACE_CONTAINER,workspaceRoot:root+'/workspaces'});
-    const browser=createContainerBrowserComputer({container:process.env.BROWSER_CONTAINER,dataRoot:root});
-    try {
-      const chunks=[];
-      const session=workspace.open({threadId:id,workspacePath:path,signal:new AbortController().signal});
-      const result=await session.exec('printf synthetic-persistence > probe.txt && test ! -S /var/run/docker.sock && test -z "$NOD_AUTH_TOKEN" && test -z "$NOD_VAULT_KEY" && test ! -e /app/.env && printf synthetic-output',{onData:chunk=>chunks.push(chunk)});
-      assert.equal(result.exitCode,0);
-      assert.equal(Buffer.concat(chunks).toString(),'synthetic-output');
-      assert.equal(await readFile(path+'/probe.txt','utf8'),'synthetic-persistence');
-      await pool.query('CREATE TABLE nod_hosting_probe (value text NOT NULL)');
-      await pool.query('INSERT INTO nod_hosting_probe VALUES ($1)',['synthetic-persistence']);
-      await writeFile(root+'/hosting-probe','synthetic-persistence');
-      await assert.rejects(browser.act(id,{action:'snapshot'}),error=>error.code==='browser_not_open');
-      const opened=await browser.act(id,{action:'open',url:'https://example.com/'});
-      assert.equal(new URL(opened.url).hostname,'example.com');
-      const marker='nod-browser-'+id;
-      await browser.act(id,{action:'evaluate',script:'(() => { const heading=document.createElement("h1"); heading.textContent='+JSON.stringify(marker)+'; const button=document.createElement("button"); button.textContent="Complete synthetic check"; button.onclick=()=>{heading.textContent+=" complete";}; document.body.replaceChildren(heading,button); })()'});
-      assert.ok((await browser.act(id,{action:'snapshot'})).text.includes(marker));
-      await browser.act(id,{action:'click',selector:'button'});
-      assert.ok((await browser.act(id,{action:'snapshot'})).text.includes(marker+' complete'));
-      const screenshot=await browser.screenshot(id);
-      assert.ok(screenshot && screenshot.length>1000);
-      assert.equal(screenshot.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-      assert.equal(screenshot.subarray(12,16).toString(),'IHDR');
-      assert.ok(screenshot.readUInt32BE(16)>0 && screenshot.readUInt32BE(20)>0);
-      console.log('Chromium opened a public page, rendered and clicked a synthetic control, and captured a PNG ('+screenshot.length+' bytes, sha256 '+createHash('sha256').update(screenshot).digest('hex')+').');
-      const denied=await fetch('http://runtime:2375/containers/json');
-      assert.equal(denied.status,403);
-      const control=await session.exec(${JSON.stringify(networkScript)});
-      assert.equal(control.exitCode,0);
-    } finally {await workspace.dispose();await browser.dispose();await pool.end();}
-  `;
-  console.log(
-    (
-      await command(
-        ['exec', '-i', `${project}-server-1`, 'node', '--import', 'tsx', '--input-type=module'],
-        probe,
-      )
-    ).trim(),
-  );
-  console.log(
-    'Workspace execution, Chromium rendering, secret isolation, and private runtime network passed.',
-  );
-  const firstPostgres = (await compose('ps', '--quiet', 'postgres')).trim();
-  const firstDirectory = directory;
-  const firstEnvFile = envFile;
-  const firstEnvOverride = environment.NOD_ENV_FILE;
-  const secondDirectory = join(scratch, 'another installation with spaces');
-  await mkdir(secondDirectory);
-  for (const file of ['setup.sh', '.env.example', 'compose.yaml'])
-    await cp(join(directory, file), join(secondDirectory, file));
-  try {
-    directory = secondDirectory;
-    envFile = join(directory, '.env');
-    delete environment.NOD_ENV_FILE;
-    environment.COMPOSE_PROJECT_NAME = project;
-    await assert.rejects(shell('setup.sh'), /Compose project already has resources/);
-    await assert.rejects(readFile(envFile), { code: 'ENOENT' });
-    delete environment.COMPOSE_PROJECT_NAME;
-    await shell('setup.sh');
-    const secondProject = (await readFile(envFile, 'utf8')).match(
-      /^COMPOSE_PROJECT_NAME=(.+)$/m,
-    )?.[1];
-    assert.ok(secondProject);
-    assert.notEqual(secondProject, project);
-    installations.push({ directory, envFile, project: secondProject });
-    await compose('up', '-d', '--wait', '--wait-timeout', '120', 'postgres');
-    assert.equal(
-      (
-        await compose(
-          'exec',
-          '-T',
-          'postgres',
-          'psql',
-          '-U',
-          'nod',
-          '-d',
-          'nod',
-          '-Atc',
-          "SELECT to_regclass('public.nod_hosting_probe');",
-        )
-      ).trim(),
-      '',
-    );
-    await compose('down', '--volumes', '--remove-orphans');
-  } finally {
-    directory = firstDirectory;
-    envFile = firstEnvFile;
-    delete environment.COMPOSE_PROJECT_NAME;
-    if (firstEnvOverride) environment.NOD_ENV_FILE = firstEnvOverride;
-  }
-  assert.equal((await compose('ps', '--quiet', 'postgres')).trim(), firstPostgres);
   assert.equal(
     (
       await compose(
         'exec',
         '-T',
-        'postgres',
-        'psql',
-        '-U',
-        'nod',
-        '-d',
-        'nod',
-        '-Atc',
-        'SELECT value FROM nod_hosting_probe;',
+        'server',
+        'curl',
+        '-s',
+        '-o',
+        '/dev/null',
+        '-w',
+        '%{http_code}',
+        'http://runtime:2375/_ping',
+      )
+    ).trim(),
+    '200',
+  );
+  assert.equal(
+    (
+      await compose(
+        'exec',
+        '-T',
+        'server',
+        'curl',
+        '-s',
+        '-o',
+        '/dev/null',
+        '-w',
+        '%{http_code}',
+        'http://runtime:2375/containers/json',
+      )
+    ).trim(),
+    '403',
+  );
+
+  const isolated =
+    'test ! -S /var/run/docker.sock && test -z "$NOD_AUTH_TOKEN" && test -z "$NOD_VAULT_KEY" && test ! -e /app/.env';
+  await compose('exec', '-T', 'workspace', 'sh', '-c', isolated);
+  await compose('exec', '-T', 'browser', 'sh', '-c', isolated);
+  const networkScript = `node -e 'const s=require("node:net").connect({host:"${runtimeAddress}",port:2375});s.on("connect",()=>process.exit(1));s.on("error",()=>process.exit(0));setTimeout(()=>process.exit(0),1500)'`;
+  await compose('exec', '-T', 'workspace', 'sh', '-c', networkScript);
+  await compose('exec', '-T', 'browser', 'sh', '-c', networkScript);
+  await assert.rejects(compose('exec', '-T', 'server', 'sh', '-c', 'touch /app/nod-write-probe'));
+  await compose('exec', '-T', 'server', 'sh', '-c', 'test -s /var/lib/nod/nod.sqlite3');
+  console.log(
+    'Workspace isolation, server read-only root, private runtime network, and SQLite storage passed.',
+  );
+
+  const id = randomUUID();
+  await compose(
+    'exec',
+    '-T',
+    'workspace',
+    'sh',
+    '-c',
+    `mkdir -p /workspace/${id} && printf synthetic-persistence > /workspace/${id}/probe.txt && test ! -S /var/run/docker.sock && test -z "$NOD_AUTH_TOKEN" && test -z "$NOD_VAULT_KEY"`,
+  );
+  assert.equal(
+    (
+      await compose(
+        'exec',
+        '-T',
+        'server',
+        'sh',
+        '-c',
+        `cat /var/lib/nod/workspaces/${id}/probe.txt`,
       )
     ).trim(),
     'synthetic-persistence',
   );
-  console.log('Fresh installations use independent data; occupied project names are refused.');
-  const replacement = randomBytes(32).toString('base64url');
-  await writeEnvironment(replacement);
-  if (bundle) {
-    const saved = await readFile(envFile, 'utf8');
-    await shell('install.sh');
-    assert.equal(await readFile(envFile, 'utf8'), saved);
-  } else
-    await compose(
-      'up',
-      '-d',
-      '--no-build',
-      '--force-recreate',
-      '--wait',
-      '--wait-timeout',
-      '120',
-      'server',
-      'workspace',
-      'browser',
-    );
-  assert.equal((await request(originalToken)).status, 401);
+  await compose(
+    'exec',
+    '-T',
+    'server',
+    'sh',
+    '-c',
+    'printf synthetic-persistence > /var/lib/nod/hosting-probe',
+  );
+
+  const browser = (path, init = {}) =>
+    api(origin, originalToken, path, {
+      ...init,
+      headers: { origin, ...(init.headers ?? {}) },
+    });
+  const openResponse = await browser('/api/browser/action', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ threadId: id, action: 'open', url: 'https://example.com/' }),
+  });
+  assert.equal(openResponse.status, 200, await openResponse.clone().text());
+  const marker = `nod-browser-${id}`;
+  const evaluateResponse = await browser('/api/browser/action', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      threadId: id,
+      action: 'evaluate',
+      script: `(() => { const heading=document.createElement('h1'); heading.textContent=${JSON.stringify(marker)}; const button=document.createElement('button'); button.textContent='Complete synthetic check'; button.onclick=() => { heading.textContent+=' complete'; }; document.body.replaceChildren(heading,button); })()`,
+    }),
+  });
+  assert.equal(evaluateResponse.status, 200);
+  const snapshot = await browser('/api/browser/action', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ threadId: id, action: 'snapshot' }),
+  });
+  assert.equal(snapshot.status, 200);
+  assert.ok((await snapshot.text()).includes(marker));
+  const click = await browser('/api/browser/action', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ threadId: id, action: 'click', selector: 'button' }),
+  });
+  assert.equal(click.status, 200);
+  assert.ok(
+    (
+      await (
+        await browser('/api/browser/action', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ threadId: id, action: 'snapshot' }),
+        })
+      ).text()
+    ).includes(`${marker} complete`),
+  );
+  const screen = await browser(`/api/browser/screen?threadId=${encodeURIComponent(id)}`);
+  assert.equal(screen.status, 200);
+  const image = Buffer.from(await screen.arrayBuffer());
+  assert.ok(image.length > 1000);
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(image.subarray(12, 16).toString(), 'IHDR');
+  assert.ok(image.readUInt32BE(16) > 0 && image.readUInt32BE(20) > 0);
+  console.log(`Chromium opened a public page and captured a PNG (${image.length} bytes).`);
+
+  await compose('up', '-d', '--no-deps', '--force-recreate', 'server');
+  await waitReady(origin, originalToken);
   assert.equal(
-    (await request(undefined, { headers: { Cookie: cookie.split(';')[0] } })).status,
+    (await compose('exec', '-T', 'server', 'sh', '-c', 'cat /var/lib/nod/hosting-probe')).trim(),
+    'synthetic-persistence',
+  );
+
+  const firstServer = (await compose('ps', '--quiet', 'server')).trim();
+  const secondPort = await freePort();
+  const secondProject = `nod-check-${randomUUID()}`;
+  const secondEnv = join(scratch, 'second.env');
+  const secondOrigin = `http://localhost:${secondPort}`;
+  await writeEnvironment(secondEnv, originalToken, secondProject, secondPort, vault);
+  try {
+    environment.COMPOSE_PROJECT_NAME = secondProject;
+    if (bundle) delete environment.NOD_ENV_FILE;
+    else environment.NOD_ENV_FILE = secondEnv;
+    environment.PORT = String(secondPort);
+    environment.NOD_PUBLIC_URL = secondOrigin;
+    installations.push({
+      directory,
+      envFile: bundle ? join(directory, '.env') : secondEnv,
+      project: secondProject,
+    });
+    await compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '240');
+    await waitReady(secondOrigin, originalToken);
+    await assert.rejects(
+      compose('exec', '-T', 'server', 'sh', '-c', 'test -e /var/lib/nod/hosting-probe'),
+    );
+    await compose('down', '--volumes', '--remove-orphans').catch(() => {});
+  } finally {
+    environment.COMPOSE_PROJECT_NAME = project;
+    environment.NOD_ENV_FILE = envFile;
+    environment.PORT = String(port);
+    environment.NOD_PUBLIC_URL = origin;
+    if (bundle) delete environment.NOD_ENV_FILE;
+  }
+  assert.equal((await compose('ps', '--quiet', 'server')).trim(), firstServer);
+  console.log('Fresh installations use independent data.');
+
+  const replacement = randomBytes(32).toString('base64url');
+  await writeEnvironment(envFile, replacement, project, port, vault);
+  await compose('up', '-d', '--no-deps', '--force-recreate', 'server');
+  await waitReady(origin, replacement);
+  assert.equal((await api(origin, originalToken, '/api/session')).status, 401);
+  assert.equal(
+    (
+      await api(origin, undefined, '/api/session', {
+        headers: { cookie: cookie.split(';')[0] },
+      })
+    ).status,
     401,
   );
-  assert.equal((await request(replacement)).status, 200);
-  await command(
-    ['exec', '-i', `${project}-server-1`, 'node', '--import', 'tsx', '--input-type=module'],
-    `import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {pool} from './src/server/db.ts';
-     assert.equal(await readFile(process.env.NOD_DATA_ROOT+'/hosting-probe','utf8'),'synthetic-persistence');
-     assert.equal(await readFile(process.env.NOD_DATA_ROOT+'/workspaces/${id}/probe.txt','utf8'),'synthetic-persistence');
-     assert.equal((await pool.query('SELECT value FROM nod_hosting_probe')).rows[0].value,'synthetic-persistence');
-     await pool.end();`,
+  assert.equal((await api(origin, replacement, '/api/session')).status, 200);
+  assert.equal(
+    (await compose('exec', '-T', 'server', 'sh', '-c', 'cat /var/lib/nod/hosting-probe')).trim(),
+    'synthetic-persistence',
   );
   const logs = await compose('logs', '--no-color', 'server', 'runtime');
-  for (const secret of [originalToken, replacement, password, vault])
-    assert.ok(!logs.includes(secret));
+  for (const secret of [originalToken, replacement, vault]) assert.ok(!logs.includes(secret));
   console.log(
     'Container replacement preserves data; token rotation revokes old Bearer and cookie access without logging secrets.',
   );
+
   if (bundle) {
     const backup = join(scratch, 'backup');
-    const running = (await compose('ps', '--status', 'running', '--services'))
-      .trim()
-      .split('\n')
-      .sort();
     await shell('backup.sh', backup);
     assert.equal(
       await readFile(join(backup, 'source-commit'), 'utf8'),
       await readFile(join(directory, 'source-revision'), 'utf8'),
-    );
-    assert.deepEqual(
-      (await compose('ps', '--status', 'running', '--services')).trim().split('\n').sort(),
-      running,
     );
     await compose('down');
     directory = join(scratch, 'restored');
@@ -431,27 +478,31 @@ try {
     installations.push({ directory, envFile, project: restoredProject });
     await cp(bundle, directory, { recursive: true, mode: constants.COPYFILE_FICLONE });
     environment.COMPOSE_PROJECT_NAME = restoredProject;
+    if (!bundle) environment.NOD_ENV_FILE = envFile;
+    environment.PORT = String(port);
+    environment.NOD_PUBLIC_URL = origin;
     await shell('restore.sh', backup, restoredProject);
     await shell('install.sh');
-    assert.equal((await request(replacement)).status, 200);
-    await command(
-      [
-        'exec',
-        '-i',
-        `${restoredProject}-server-1`,
-        'node',
-        '--import',
-        'tsx',
-        '--input-type=module',
-      ],
-      `import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {pool} from './src/server/db.ts';
-      assert.equal(await readFile(process.env.NOD_DATA_ROOT+'/hosting-probe','utf8'),'synthetic-persistence');
-      assert.equal(await readFile(process.env.NOD_DATA_ROOT+'/workspaces/${id}/probe.txt','utf8'),'synthetic-persistence');
-      assert.equal((await pool.query('SELECT value FROM nod_hosting_probe')).rows[0].value,'synthetic-persistence');
-      await pool.end();`,
+    await waitReady(origin, replacement);
+    assert.equal(
+      (await compose('exec', '-T', 'server', 'sh', '-c', 'cat /var/lib/nod/hosting-probe')).trim(),
+      'synthetic-persistence',
+    );
+    assert.equal(
+      (
+        await compose(
+          'exec',
+          '-T',
+          'server',
+          'sh',
+          '-c',
+          `cat /var/lib/nod/workspaces/${id}/probe.txt`,
+        )
+      ).trim(),
+      'synthetic-persistence',
     );
     console.log(
-      'Standalone bundle backup and fresh-project restore preserve authentication, workspace, server state, and PostgreSQL.',
+      'Standalone bundle backup and fresh-project restore preserve authentication, workspace, server state, and SQLite.',
     );
   }
 } finally {

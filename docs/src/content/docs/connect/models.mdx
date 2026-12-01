@@ -53,7 +53,7 @@ Select **Settings** at the bottom of the sidebar, then **Models**. Select **Add 
 
 If a key has a recognizable format for a different provider, Nod shows the mismatch beside the key field before sending or saving it. Choose the matching provider or paste that provider's key. Unfamiliar formats still use the provider's normal connection checks; a matching format alone does not prove a key works.
 
-In **Settings > Models**, select the model in **When you talk to Nod, it uses …** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image, audio and thinking icons identify each model’s capabilities; hover over an icon for its label. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
+In **Settings > Models**, select the model in **When you talk to Nod, it uses ΓÇª** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image, audio and thinking icons identify each modelΓÇÖs capabilities; hover over an icon for its label. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
 
 Select **Manage** beside a provider to see its accounts, add another connection or remove one. If a connection stops working, **Reconnect** restores a sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
 
@@ -86,7 +86,7 @@ To change to an available model, you can also tell Nod which model and service t
 
 </Steps>
 
-For a project with EU data residency, choose **Europe (EEA + Switzerland)**. Nod uses `eu.api.openai.com` for that connection's model requests, speech, and OpenAI decision checks. It keeps the native OpenAI models and their settings.
+For a project with EU data residency, choose **Europe (EEA + Switzerland)**. Nod uses `eu.api.openai.com` for that connection's model requests and speech. It keeps the native OpenAI models and their settings.
 
 Each connection keeps its own region. Nod does not switch regions after a failed request. Regional model and feature availability depends on your OpenAI project. See [OpenAI data residency](https://developers.openai.com/api/docs/guides/your-data#data-residency-controls).
 
@@ -103,7 +103,7 @@ For GPT-6.2 Sol and Astra, Nod's estimates include OpenAI's [10% surcharge for r
 
 </Steps>
 
-Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source and locally hosted apps. Requests go to the OpenAI API and use your plan's included usage. ChatGPT lists Nod under [Settings → Usage](https://chatgpt.com/settings/usage), where you can see and limit its usage or disconnect it. It needs ChatGPT Plus or Pro. On other plans, OpenAI's consent page says a required permission isn't available, and the sign-in fails. In a workspace your organization manages, an admin has to allow third-party apps first, or OpenAI says your organization hasn't enabled access for this app. Otherwise, connect an OpenAI API key instead.
+Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source and locally hosted apps. Requests go to the OpenAI API and use your plan's included usage. ChatGPT lists Nod under [Settings ΓåÆ Usage](https://chatgpt.com/settings/usage), where you can see and limit its usage or disconnect it. It needs ChatGPT Plus or Pro. On other plans, OpenAI's consent page says a required permission isn't available, and the sign-in fails. In a workspace your organization manages, an admin has to allow third-party apps first, or OpenAI says your organization hasn't enabled access for this app. Otherwise, connect an OpenAI API key instead.
 
 ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another free port when `1455` is in use or reserved. When connecting to a remote server, the final browser address may not load on your device. Copy that full address into **Callback URL** in Nod and select **Complete sign-in**. The server checks the sign-in and stores the connection; you do not need to expose that port publicly.
 
@@ -196,7 +196,7 @@ Nod lists the models and inference profiles Bedrock offers in that Region, such 
 
 The key needs to list models (`bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`) and call them. Keys made in the Bedrock console get the `AmazonBedrockLimitedAccess` policy, which allows both. Nod doesn't use AWS access keys or profiles.
 
-If the model list loads but every chat fails with `http2 request did not get a response`, your network, such as a VPN or a TLS-inspecting proxy, may be blocking HTTP/2. Set `AWS_BEDROCK_FORCE_HTTP1=1` in the environment Nod starts from to send Bedrock requests over HTTP/1.1 instead. For the desktop app on macOS, run `launchctl setenv AWS_BEDROCK_FORCE_HTTP1 1`, then quit and reopen Nod. The setting lasts until you restart the Mac. On Windows, run `setx AWS_BEDROCK_FORCE_HTTP1 1`, then sign out and back in so Nod starts with it.
+In the Windows desktop app, run `setx AWS_BEDROCK_FORCE_HTTP1 1` and sign out and back in so Nod starts with it. On a self-hosted server, set it in the server `.env` and apply the configuration.
 
 </TabItem>
 <TabItem label="Google Vertex AI">
@@ -256,7 +256,7 @@ If your selected connection is removed or needs reconnecting, the next connectio
 
 | To                        | Do this                                                                                                      |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Switch model              | Open **Settings → Models**, then pick a model for chat, schedules or work Nod starts on its own.             |
+| Switch model              | Open **Settings ΓåÆ Models**, then pick a model for chat, schedules or work Nod starts on its own.           |
 | Load a missing model list | Select **Manage** beside the provider, then **Load models** or **Try again**.                                |
 | Fix a broken connection   | Open **Manage** and **Reconnect** a sign-in, or add the key or server details again.                         |
 | Remove a connection       | Open **Manage** and select **Remove connection** beside the account. If it was selected, choose a new model. |
@@ -283,7 +283,7 @@ Background work, such as memory upkeep, uses a smaller model from the same conne
 
 ## Backup models
 
-Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries …** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
+Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries ΓÇª** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
 
 When a request fails before the model starts answering, it continues on the next backup. An error Nod retries on its own, such as an overload, a rate limit or a timeout, moves on after one retry. An error the provider returns before it starts answering, such as a used-up quota or an invalid request, moves on at once. A refusal from the model and a conversation too long for your model, which Nod compacts as usual, don't move, and your **Stop** ends the turn. A backup that can't read the conversation's images or hold all of it is skipped, and so is a paused one in automatic work. When your model's connection needs attention, for example after a rejected key, Nod asks you to fix it rather than switching.
 
@@ -299,83 +299,29 @@ Nod limits reply size and asks Pi to start history compaction earlier. Pi handle
 
 Pi also manages saved context when you switch models. The full chat stays saved, and Nod can search earlier details. If the request or its summary cannot fit the new model, choose a model with more context or shorten the request.
 
-The same server checks still decide app actions, sign-ins and payments. A smaller context window does not change those checks. Model ability still affects whether Nod can complete a task.
+The same server rules still decide app reads and browser steps. A smaller context window does not change those rules. Model ability still affects whether Nod can complete a task.
 
-To compare what each model declares with how it scores on computer use, tool selection and coding, see [Measure model capabilities](/contribute/evals/#measure-model-capabilities).
+To compare what each model declares with how it scores, see your own review cases. This build has no published model benchmark.
 
 ## Decision checks
 
-Nod can use a decision model to check action permission, read confirmation replies, and check emails that give account access. Your selected text model writes most confirmation questions and button labels in your conversation language. For permanent Gmail deletion, Nod writes a fixed question and button label from verified target details in English, regardless of your conversation language, without a wording-model request. You can answer in any language. Nod selects each checker before its request. A failed check never switches models.
+This Rust build does not run a separate decision model. The server applies fixed tool rules:
+
+- A browser mutation waits for your approval of its exact arguments, and a scheduled or background run cannot approve one.
+- The browser refuses a selector that looks like a password, one-time code, card number or security code.
+- A connected app tool runs only when it declares itself read-only.
+- `workspace_bash` runs only a command your latest message names, and never in a schedule.
+- A local file write, edit, move, trash or save needs your words or a card in the desktop app.
+
+A fixed rule can be wrong about a page, but it does not mistake one approval for another. See [Approvals and browser steps](/trust/approvals/).
 
 ### Select the action checker
 
-Set `NOD_TRUST_MODEL` in the server configuration, then [apply the change](/deploy/configuration/#how-settings-work).
-
-| Value      | Action permission, strict app reads, and confirmation replies             |
-| ---------- | ------------------------------------------------------------------------- |
-| `selected` | Your selected model at its lowest reasoning setting. This is the default. |
-| `llm`      | A small LLM.                                                              |
-| `decision` | The first available decision model, or a small LLM.                       |
-
-For an audio model, `selected` uses the same-connection text companion shown under **Text support**. The small LLM comes from your selected connection when it offers a known small model. Otherwise, Nod chooses a known small model from another connected service. It chooses before making a request. If no small model is available, the check cannot authorize an action. It never replaces the small checker with your larger chat model.
-
-The small checker can have API costs. A free OpenRouter selection does not start a paid small checker. If no checker is available, Nod cannot approve an action. Check model charges in Usage.
-
-Decision mode selects the first available option in this order:
-
-1. Direct TypeSafe Jev 1.14 with `TYPESAFE_API_KEY`.
-2. Jev 1.14 through OpenRouter.
-3. Perplexity Decider 1.2 through OpenRouter.
-4. OpenAI Decisions with an OpenAI API key, or through OpenRouter.
-5. The same small LLM as `llm` mode, when none of these decision models is available.
-
-These keys can come from a connection other than your chat model. ChatGPT subscription credentials never go to a decision service. Nod uses OpenRouter's decision-model list for your key, which applies your provider, privacy and access settings. This list is cached for five minutes. A failed lookup blocks the check. Nod keeps one provider for all steps of each check. A failed or uncertain decision never switches the checker to an LLM.
-
-```sh title=".env"
-NOD_TRUST_MODEL=decision
-```
-
-There is no separate decision-model setting. Nod selects the model. The confirmation writer and wording check receive the proposed action and arguments, available target details and task or schedule context, and page-visible text for browser confirmations. Nod redacts known secrets and private links first. The action and reply classifiers still use the selected trust mode.
-
-The gate receives the complete action, owner messages and rules. It receives no tool results or page text. It must preserve exact targets and terms. The server obtains a permission quote from the selected owner source and checks it against the original words. Choosing a source cannot authorize an action by itself.
-
-Jev classifies the full action, then checks the selected owner words in a separate request without action data. A fixed local classifier combines those probabilities. This uses no LLM in decision mode. Reads and private work get a separate effect check, including each declared nested operation.
-
-The server adds calendar facts for month ends, leap days, time zones, and local scheduled-run times. Jev selects the relevant time fields and owner constraints. It also reads calendar dates inside scheduled messages. Code compares explicit clocks, weekdays and elapsed event lengths. These facts grant no permission. The original input stays unchanged. An action that changes Nod settings, signs in, opens a saved session, or uploads a file cannot use the private-preparation path.
-
-A time zone in your words controls conversion. Otherwise, Nod uses your configured time zone, or UTC when none is set. An unresolved relative date requires confirmation.
-
-Before code corrects a time comparison, Jev checks all your instructions for other time conditions. A deadline warning still blocks the action.
-
-A decision request must return every requested answer in a valid form. Missing answers, invalid probabilities and failures cannot authorize an action. A request that exceeds the provider limit fails the check. Nod never cuts your instructions to fit.
-
-Strict app reads and confirmation replies use their own checks. A Jev strict read needs both its read-only check and a separate effect check. Both must reach the Jev threshold of 0.8. The effect check rejects private drafts and each nested write. Other decision models use a read threshold of 0.99. These thresholds are model settings, not measured error rates. An uncertain strict read is skipped. An uncertain reply stays undecided. The reply check sees only your reply, never the action, question or conversation.
-
-:::caution[Measured limits]
-These checks decide action permission. They are not a general content safety filter. A model probability does not prove safety. Use the [decision evaluations](/contribute/evals/#compare-decision-checks) to measure changes.
-:::
+There is no action checker to select. `NOD_TRUST_MODEL` and `TYPESAFE_API_KEY` are not read by this build, and the server makes no decision-model request.
 
 ### Account-access email checks
 
-Account-access email checks have separate connection rules in every mode. Without a decision service, email checks use the connection's smaller background model.
-
-Pick a capable checker if Nod acts for you. See the [trust check](/trust/approvals/) and [decision evals](/contribute/evals/#compare-decision-checks).
-
-| Current connection     | Account-access email checks                            |
-| ---------------------- | ------------------------------------------------------ |
-| OpenAI API key         | GPT Decisions (`gpt-6-luna`) with the same key         |
-| OpenRouter             | Jev (`typesafe/jev-1.13`) with the same OpenRouter key |
-| Every other connection | Your connection's smaller background model             |
-
-These calls are billed through the connection that runs them. GPT Decisions is paid API use, separate from a ChatGPT subscription. OpenRouter sends the checks to TypeSafe, even when you selected a chat model from another provider. See [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) and [Jev on OpenRouter](https://openrouter.ai/blog/insights/what-is-jev/).
-
-In a source install or self-hosted server, set `TYPESAFE_API_KEY` in `.env` to use Jev directly (`jev-1.13.0`) for these checks. The key selects TypeSafe regardless of your chat connection. Remove it to use the connection rules above, then [apply the configuration change](/deploy/configuration/#how-settings-work). The key stays on the server and is not added to **Models**.
-
-If an email check fails, Nod keeps its subject and content private. The reason can say that the connection failed or the service returned an error. It can also say that Nod could not read or check the answer. It includes the HTTP status when one is available. If no specific cause is available, Nod says that the check failed. These details contain no email content or provider error body. A failed check cannot approve an action or use another provider. See [Approvals and the trust check](/trust/approvals/).
-
-:::note[Voice without another account]
-Open **Settings → Voice & audio**. Open **Voice** to compare samples, or choose **Automatic** to match voices to the conversation language. Provider connections and free voice downloads are in the same chooser. Use [free local voices, OpenRouter sign-in, or an ElevenLabs or OpenAI API key](/use/chat/#send-an-audio-message) without changing your connected chat model. OpenAI speech requires API access, separate from a ChatGPT plan.
-:::
+There is no automatic email scan and no account-access classifier. When you ask Nod to read email through a connected app, the app tool returns the content it is allowed to return, and Nod passes that result to the model as untrusted data. This build has no app write tool, so a page or email cannot make Nod send, delete or alter mail through a connected app.
 
 ## Set connections in server settings
 
@@ -465,7 +411,8 @@ flowchart LR
   server -. no key .-> sandbox
 ```
 
-- Nod encrypts saved keys and sign-ins with the Vault key. macOS uses Keychain, the Windows app uses Windows DPAPI, and the Linux Flatpak uses Secret Service. Linux source installs use a private file. The self-hosting stack generates `NOD_VAULT_KEY` in its private `.env`. See [Vault configuration](/deploy/configuration/#vault).
+Saved keys, logins and cards stay in Nod's SQLite database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict their data folder or `server-data` volume to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
+
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
 - Keys from `.env` stay in server memory and aren't copied into the database.
 - Each key goes only to its own service: Amazon Bedrock in the Region you entered, Google Vertex AI, the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.

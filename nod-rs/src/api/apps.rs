@@ -1,4 +1,4 @@
-use super::{preferences_state, text, vault, Ctx, Reply};
+use super::{Ctx, Reply, preferences_state, text, vault};
 use crate::db::Store;
 use crate::util::{
     base64url_encode, iso, iso_now, parse_iso, random_base64url, sha256_hex, url_encode_component,
@@ -6,7 +6,7 @@ use crate::util::{
 };
 use chrono::Duration as ChronoDuration;
 use ed25519_compact::{KeyPair, Seed};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
@@ -15,7 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LINEAR_PLUGIN_JSON: &str = include_str!("../../../src/apps/linear/plugin.json");
 const LINEAR_APP_JSON: &str = include_str!("../../../src/apps/linear/io.n8n.nod/app.json");
-const LINEAR_CONTRACT_JSON: &str = include_str!("../../../src/apps/linear/io.n8n.nod/contract.json");
+const LINEAR_CONTRACT_JSON: &str =
+    include_str!("../../../src/apps/linear/io.n8n.nod/contract.json");
 const LINEAR_MCP_JSON: &str = include_str!("../../../src/apps/linear/mcp.json");
 const LINEAR_ICON_SVG: &str = include_str!("../../../src/apps/linear/io.n8n.nod/icon.svg");
 
@@ -26,7 +27,8 @@ const N8N_ICON_SVG: &str = include_str!("../../../src/apps/n8n/io.n8n.nod/icon.s
 
 const NOTION_PLUGIN_JSON: &str = include_str!("../../../src/apps/notion/plugin.json");
 const NOTION_APP_JSON: &str = include_str!("../../../src/apps/notion/io.n8n.nod/app.json");
-const NOTION_CONTRACT_JSON: &str = include_str!("../../../src/apps/notion/io.n8n.nod/contract.json");
+const NOTION_CONTRACT_JSON: &str =
+    include_str!("../../../src/apps/notion/io.n8n.nod/contract.json");
 const NOTION_MCP_JSON: &str = include_str!("../../../src/apps/notion/mcp.json");
 const NOTION_ICON_SVG: &str = include_str!("../../../src/apps/notion/io.n8n.nod/icon.svg");
 
@@ -163,11 +165,14 @@ fn load_or_create_proxy_identity(store: &Store) -> Result<ProxyIdentity, String>
         let enc = saved
             .get("seedEnc")
             .and_then(Value::as_str)
-            .ok_or_else(|| "The app connection identity is incomplete and was left unchanged.".to_string())?;
+            .ok_or_else(|| {
+                "The app connection identity is incomplete and was left unchanged.".to_string()
+            })?;
         let plain = vault::decrypt_secret(enc)
             .map_err(|e| format!("Could not unlock the app connection identity: {e}"))?;
-        let seed_bytes = decode_hex_32(plain.trim())
-            .ok_or_else(|| "The app connection identity is damaged and was left unchanged.".to_string())?;
+        let seed_bytes = decode_hex_32(plain.trim()).ok_or_else(|| {
+            "The app connection identity is damaged and was left unchanged.".to_string()
+        })?;
         let keypair = KeyPair::from_seed(Seed::new(seed_bytes));
         let pk_bytes = keypair.pk.as_ref();
         let public_key = base64url_encode(pk_bytes);
@@ -180,7 +185,8 @@ fn load_or_create_proxy_identity(store: &Store) -> Result<ProxyIdentity, String>
     }
 
     let mut seed_bytes = [0u8; 32];
-    getrandom::fill(&mut seed_bytes).map_err(|e| format!("Could not generate app identity: {e}"))?;
+    getrandom::fill(&mut seed_bytes)
+        .map_err(|e| format!("Could not generate app identity: {e}"))?;
     let keypair = KeyPair::from_seed(Seed::new(seed_bytes));
     let pk_bytes = keypair.pk.as_ref();
     let public_key = base64url_encode(pk_bytes);
@@ -245,7 +251,9 @@ fn proxy_request_once(
         Ok(r) => {
             let status = r.status();
             let date_hdr = r.header("date").map(str::to_string);
-            let txt = r.into_string().map_err(|e| format!("Could not read proxy response: {e}"))?;
+            let txt = r
+                .into_string()
+                .map_err(|e| format!("Could not read proxy response: {e}"))?;
             Ok((status, date_hdr, txt))
         }
         Err(ureq::Error::Status(status, r)) => {
@@ -253,7 +261,9 @@ fn proxy_request_once(
             let txt = r.into_string().unwrap_or_default();
             Ok((status, date_hdr, txt))
         }
-        Err(ureq::Error::Transport(t)) => Err(format!("Could not reach app connection service: {t}")),
+        Err(ureq::Error::Transport(t)) => {
+            Err(format!("Could not reach app connection service: {t}"))
+        }
     }
 }
 
@@ -283,7 +293,13 @@ fn proxy_signed_request(
             .map(|g| g.contains(&enrollment_key))
             .unwrap_or(false);
         if !already {
-            let enrolled = proxy_signed_request(store, &origin, "POST", "/v2/access/enroll", Some(&json!({})))?;
+            let enrolled = proxy_signed_request(
+                store,
+                &origin,
+                "POST",
+                "/v2/access/enroll",
+                Some(&json!({})),
+            )?;
             if enrolled.get("state").and_then(Value::as_str) != Some("enabled")
                 || enrolled.get("userId").and_then(Value::as_str) != Some(identity.user_id.as_str())
             {
@@ -295,8 +311,14 @@ fn proxy_signed_request(
         }
     }
 
-    let (mut status, mut date_hdr, mut text_body) =
-        proxy_request_once(&agent, &identity, &origin, method, path_and_query, &payload_bytes)?;
+    let (mut status, mut date_hdr, mut text_body) = proxy_request_once(
+        &agent,
+        &identity,
+        &origin,
+        method,
+        path_and_query,
+        &payload_bytes,
+    )?;
     if status == 401
         && let Ok(parsed) = serde_json::from_str::<Value>(&text_body)
         && parsed.get("error").and_then(Value::as_str) == Some("expired_authentication")
@@ -310,8 +332,14 @@ fn proxy_signed_request(
         if let Ok(mut g) = proxy_clock_offset().lock() {
             *g = dt.timestamp() - local_secs;
         }
-        (status, date_hdr, text_body) =
-            proxy_request_once(&agent, &identity, &origin, method, path_and_query, &payload_bytes)?;
+        (status, date_hdr, text_body) = proxy_request_once(
+            &agent,
+            &identity,
+            &origin,
+            method,
+            path_and_query,
+            &payload_bytes,
+        )?;
     }
     let _ = date_hdr;
 
@@ -325,7 +353,9 @@ fn proxy_signed_request(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| text_body.chars().take(240).collect());
-        return Err(format!("App connection service returned HTTP {status}: {detail}"));
+        return Err(format!(
+            "App connection service returned HTTP {status}: {detail}"
+        ));
     }
 
     serde_json::from_str(&text_body)
@@ -386,7 +416,10 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
         let ip_part = &inner[..end];
         let after = &inner[end + 1..];
         let port = if let Some(p) = after.strip_prefix(':') {
-            Some(p.parse::<u16>().map_err(|_| "Invalid URL port.".to_string())?)
+            Some(
+                p.parse::<u16>()
+                    .map_err(|_| "Invalid URL port.".to_string())?,
+            )
         } else if after.is_empty() {
             None
         } else {
@@ -394,7 +427,9 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
         };
         (format!("[{ip_part}]"), port)
     } else if let Some((h, p)) = authority_clean.rsplit_once(':') {
-        let port_num = p.parse::<u16>().map_err(|_| "Invalid URL port.".to_string())?;
+        let port_num = p
+            .parse::<u16>()
+            .map_err(|_| "Invalid URL port.".to_string())?;
         (h.to_ascii_lowercase(), Some(port_num))
     } else {
         (authority_clean.to_ascii_lowercase(), None)
@@ -412,9 +447,7 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
         format!("/{tail}")
     };
     let authority_norm = match port {
-        Some(p)
-            if !((scheme == "https" && p == 443) || (scheme == "http" && p == 80)) =>
-        {
+        Some(p) if !((scheme == "https" && p == 443) || (scheme == "http" && p == 80)) => {
             format!("{host}:{p}")
         }
         _ => host.clone(),
@@ -467,7 +500,9 @@ fn is_disallowed_ip(ip: IpAddr) -> bool {
 }
 
 fn is_loopback_hostname(host: &str) -> bool {
-    let bare = host.trim_matches(|c| c == '[' || c == ']').trim_end_matches('.');
+    let bare = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.');
     if bare.eq_ignore_ascii_case("localhost") {
         return true;
     }
@@ -496,7 +531,11 @@ fn is_reserved_hostname(host: &str) -> bool {
         || clean.ends_with(".example.net")
 }
 
-fn check_public_https_url(raw: &str, allow_query: bool, allow_local_loopback: bool) -> Result<(ParsedUrl, bool), String> {
+fn check_public_https_url(
+    raw: &str,
+    allow_query: bool,
+    allow_local_loopback: bool,
+) -> Result<(ParsedUrl, bool), String> {
     let parsed = parse_url(raw)?;
     if parsed.has_userinfo || parsed.has_fragment {
         return Err("Remove credentials or fragments from the server address.".to_string());
@@ -518,7 +557,10 @@ fn check_public_https_url(raw: &str, allow_query: bool, allow_local_loopback: bo
     }
     let bare_host = parsed.host.trim_matches(|c| c == '[' || c == ']');
     if bare_host.parse::<IpAddr>().is_ok() || is_reserved_hostname(bare_host) {
-        return Err("Use a fixed public HTTPS address rather than an IP or local/example domain.".to_string());
+        return Err(
+            "Use a fixed public HTTPS address rather than an IP or local/example domain."
+                .to_string(),
+        );
     }
     if let Ok(addrs) = (bare_host, 443_u16).to_socket_addrs() {
         for addr in addrs {
@@ -553,7 +595,9 @@ fn check_manifest_app(
     if app.get("$schema")?.as_str()? != "https://nod.n8n.io/docs/schemas/apps/v1/app.schema.json" {
         return None;
     }
-    if contract.get("$schema")?.as_str()? != "https://nod.n8n.io/docs/schemas/apps/v1/contract.schema.json" {
+    if contract.get("$schema")?.as_str()?
+        != "https://nod.n8n.io/docs/schemas/apps/v1/contract.schema.json"
+    {
         return None;
     }
     let name = app.get("displayName")?.as_str()?.trim().to_string();
@@ -596,7 +640,11 @@ fn check_manifest_app(
         }
         let raw_url = server_cfg.get("url")?.as_str()?;
         let parsed = parse_url(raw_url).ok()?;
-        if parsed.scheme != "https" || parsed.has_query || parsed.has_fragment || parsed.has_userinfo {
+        if parsed.scheme != "https"
+            || parsed.has_query
+            || parsed.has_fragment
+            || parsed.has_userinfo
+        {
             return None;
         }
         (Some(parsed.normalized), None)
@@ -677,9 +725,7 @@ fn is_valid_slug(slug: &str) -> bool {
 
 fn is_valid_app_name(name: &str) -> bool {
     let trimmed = name.trim();
-    !trimmed.is_empty()
-        && trimmed.chars().count() <= 80
-        && !trimmed.chars().any(char::is_control)
+    !trimmed.is_empty() && trimmed.chars().count() <= 80 && !trimmed.chars().any(char::is_control)
 }
 
 fn is_manual_mcp_service(service: &str) -> bool {
@@ -877,9 +923,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("POST", "/api/apps/setup-cancel") => Some(setup_cancel(ctx)),
         ("GET", "/api/apps/callback") => Some(oauth_callback(ctx)),
         ("POST", "/api/apps/provider") => Some(save_composio_key(ctx)),
-        ("GET", "/api/speech") | ("POST", "/api/speech/prepare") | ("POST", "/api/speech/voices/refresh") => {
-            Some(speech(ctx))
-        }
+        ("GET", "/api/speech")
+        | ("POST", "/api/speech/prepare")
+        | ("POST", "/api/speech/voices/refresh") => Some(speech(ctx)),
         ("POST", "/api/speech/preview") => Some(Reply::error(
             501,
             "Voice preview is not available in the native build.",
@@ -966,7 +1012,11 @@ fn list_connected(ctx: &Ctx) -> Reply {
 
 fn catalog_icon(slug: &str) -> Reply {
     if let Some(app) = bundled_app(slug) {
-        return Reply::bytes(200, app.icon_svg.as_bytes().to_vec(), "image/svg+xml".to_string());
+        return Reply::bytes(
+            200,
+            app.icon_svg.as_bytes().to_vec(),
+            "image/svg+xml".to_string(),
+        );
     }
     Reply::error(404, "The app icon is unavailable.")
 }
@@ -975,7 +1025,11 @@ fn app_icon(ctx: &Ctx, id: &str) -> Reply {
     if let Some(conn) = ctx.store.get("apps", id) {
         let slug = text(&conn, "slug");
         if let Some(app) = bundled_app(&slug) {
-            return Reply::bytes(200, app.icon_svg.as_bytes().to_vec(), "image/svg+xml".to_string());
+            return Reply::bytes(
+                200,
+                app.icon_svg.as_bytes().to_vec(),
+                "image/svg+xml".to_string(),
+            );
         }
     }
     Reply::error(404, "The app icon is unavailable.")
@@ -995,7 +1049,8 @@ fn save_composio_key(ctx: &Ctx) -> Reply {
         Ok(v) => v,
         Err(err) => return Reply::error(500, err),
     };
-    ctx.store.set_setting("composio_key", &json!({ "keyEnc": enc }));
+    ctx.store
+        .set_setting("composio_key", &json!({ "keyEnc": enc }));
     if let Ok(mut guard) = composio_cache().lock() {
         *guard = None;
     }
@@ -1137,7 +1192,10 @@ fn setup_status(ctx: &Ctx) -> Reply {
     for conn in ctx.store.all("apps") {
         let id = text(&conn, "id");
         let link_hash = text(&conn, "setupLinkHash");
-        if !link_hash.is_empty() && hashes.contains(&link_hash) && text(&conn, "status") == "connected" {
+        if !link_hash.is_empty()
+            && hashes.contains(&link_hash)
+            && text(&conn, "status") == "connected"
+        {
             completed.push(json!(link_hash));
         } else if conn_ids.contains(&id) {
             apps_out.push(public_connection(&conn));
@@ -1351,11 +1409,19 @@ fn catalog_metadata_for_slug(slug: &str) -> (String, Option<String>, Vec<String>
         && let Some(item) = cached.items.iter().find(|i| text(i, "slug") == slug)
     {
         let name = text(item, "name");
-        let logo = item.get("logoUrl").and_then(Value::as_str).map(str::to_string);
+        let logo = item
+            .get("logoUrl")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let cats = item
             .get("categories")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         if !name.is_empty() {
             return (name, logo, cats);
@@ -1475,8 +1541,16 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         return Reply::error(405, "Method not allowed.");
     }
 
-    let header_bridge = ctx.query.get("__x_nod_bridge").map(String::as_str).unwrap_or("");
-    let req_origin = ctx.query.get("__req_origin").map(String::as_str).unwrap_or("");
+    let header_bridge = ctx
+        .query
+        .get("__x_nod_bridge")
+        .map(String::as_str)
+        .unwrap_or("");
+    let req_origin = ctx
+        .query
+        .get("__req_origin")
+        .map(String::as_str)
+        .unwrap_or("");
     let attempt_info = {
         let Ok(mut guard) = proxy_attempts().lock() else {
             return Reply::error(500, "Connection state unavailable.");
@@ -1541,7 +1615,8 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
             if let Ok(mut guard) = proxy_attempts().lock() {
                 guard.remove(&attempt_info.capability);
             }
-            ctx.store.delete("app_discoveries", &attempt_info.discovery_id);
+            ctx.store
+                .delete("app_discoveries", &attempt_info.discovery_id);
             return Reply::error(400, err);
         }
     };
@@ -1652,7 +1727,12 @@ fn create_mcp_discovery(ctx: &Ctx) -> Reply {
                 format!("https://{t}")
             }
         }
-        _ => return Reply::error(400, "Enter a valid server URL, such as https://example.com/mcp."),
+        _ => {
+            return Reply::error(
+                400,
+                "Enter a valid server URL, such as https://example.com/mcp.",
+            );
+        }
     };
     let auth = match ctx.body.get("auth").and_then(Value::as_str) {
         Some(a @ ("oauth" | "bearer" | "x-api-key")) => a.to_string(),
@@ -1857,7 +1937,12 @@ fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
 
     match start_mcp_oauth(ctx, id, &disc, None, Some(return_to)) {
         Ok(res) => Reply::ok(res),
-        Err(err) => Reply::error(409, format!("{err} If this instance uses an access token, expand \"Use an access token instead\".")),
+        Err(err) => Reply::error(
+            409,
+            format!(
+                "{err} If this instance uses an access token, expand \"Use an access token instead\"."
+            ),
+        ),
     }
 }
 
@@ -1896,7 +1981,11 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
     let prm_path_specific = format!(
         "{}/.well-known/oauth-protected-resource{}",
         parsed.origin,
-        if parsed.path == "/" { "" } else { parsed.path.as_str() }
+        if parsed.path == "/" {
+            ""
+        } else {
+            parsed.path.as_str()
+        }
     );
     let prm_root = format!("{}/.well-known/oauth-protected-resource", parsed.origin);
 
@@ -1904,7 +1993,10 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
         if check_public_https_url(candidate, false, allow_local).is_err() {
             continue;
         }
-        if let Ok(resp) = agent.get(candidate).set("Accept", "application/json").call()
+        if let Ok(resp) = agent
+            .get(candidate)
+            .set("Accept", "application/json")
+            .call()
             && let Ok(body) = resp.into_string()
             && let Ok(json_val) = serde_json::from_str::<Value>(&body)
             && let Some(first_as) = json_val
@@ -1925,7 +2017,10 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
         if let Ok(resp) = agent.get(url).set("Accept", "application/json").call()
             && let Ok(body) = resp.into_string()
             && let Ok(meta) = serde_json::from_str::<Value>(&body)
-            && meta.get("authorization_endpoint").and_then(Value::as_str).is_some()
+            && meta
+                .get("authorization_endpoint")
+                .and_then(Value::as_str)
+                .is_some()
             && meta.get("token_endpoint").and_then(Value::as_str).is_some()
         {
             return Ok(meta);
@@ -1964,8 +2059,8 @@ fn dynamic_client_register(
     let txt = resp
         .into_string()
         .map_err(|e| format!("Invalid client registration response: {e}"))?;
-    let parsed: Value =
-        serde_json::from_str(&txt).map_err(|_| "Invalid JSON from client registration.".to_string())?;
+    let parsed: Value = serde_json::from_str(&txt)
+        .map_err(|_| "Invalid JSON from client registration.".to_string())?;
     parsed
         .get("client_id")
         .and_then(Value::as_str)
@@ -1984,10 +2079,11 @@ fn start_mcp_oauth(
         .pointer("/paths/0")
         .ok_or_else(|| "Missing connection path.".to_string())?;
     let endpoint = text(path_obj, "endpoint");
-    let allow_local = path_obj.get("local").and_then(Value::as_bool).unwrap_or(false)
-        || is_loopback_hostname(
-            &parse_url(&endpoint).map(|p| p.host).unwrap_or_default(),
-        );
+    let allow_local = path_obj
+        .get("local")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || is_loopback_hostname(&parse_url(&endpoint).map(|p| p.host).unwrap_or_default());
     check_public_https_url(&endpoint, false, allow_local)?;
 
     let meta = discover_oauth_metadata(&endpoint, allow_local)?;
@@ -2028,7 +2124,11 @@ fn start_mcp_oauth(
     };
     let scope = path_obj.get("scope").and_then(Value::as_str);
 
-    let sep = if auth_endpoint.contains('?') { '&' } else { '?' };
+    let sep = if auth_endpoint.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
     let mut auth_url = format!(
         "{auth_endpoint}{sep}response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}",
         url_encode_component(&client_id),
@@ -2193,7 +2293,14 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
         "method": "tools/list",
         "params": {}
     });
-    let (_, list_resp) = mcp_post(&agent, endpoint, auth, token, session_id.as_deref(), &list_req)?;
+    let (_, list_resp) = mcp_post(
+        &agent,
+        endpoint,
+        auth,
+        token,
+        session_id.as_deref(),
+        &list_req,
+    )?;
     let tools = list_resp
         .pointer("/result/tools")
         .and_then(Value::as_array)
@@ -2253,7 +2360,12 @@ fn save_mcp_connection(
         format!(
             "MCP server ({} tools): {}",
             tool_names.len(),
-            tool_names.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
+            tool_names
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     };
     let categories = bundled_meta
@@ -2317,7 +2429,10 @@ fn complete_discovery(ctx: &Ctx, id: &str) -> Reply {
         Err(err) => {
             return Reply::error(
                 409,
-                format!("The connection could not be verified: {}", redact_secret(&err, &token_raw)),
+                format!(
+                    "The connection could not be verified: {}",
+                    redact_secret(&err, &token_raw)
+                ),
             );
         }
     };
@@ -2349,11 +2464,10 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
     let iss = ctx.param("iss").unwrap_or_default();
     let state_hash = sha256_hex(state.as_bytes());
 
-    let Some(mut disc) = ctx
-        .store
-        .all("app_discoveries")
-        .into_iter()
-        .find(|d| text(d, "oauthStateHash") == state_hash && text(d, "oauthStatus") == "pending")
+    let Some(mut disc) =
+        ctx.store.all("app_discoveries").into_iter().find(|d| {
+            text(d, "oauthStateHash") == state_hash && text(d, "oauthStatus") == "pending"
+        })
     else {
         return Reply::redirect("/connected.html?connection=expired&desktop=1");
     };
@@ -2458,7 +2572,10 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
             Ok(_) | Err(_) => {
                 if let Some(obj) = disc.as_object_mut() {
                     obj.insert("oauthStatus".to_string(), json!("failed"));
-                    obj.insert("oauthError".to_string(), json!("The connected app could not be verified."));
+                    obj.insert(
+                        "oauthError".to_string(),
+                        json!("The connected app could not be verified."),
+                    );
                     obj.insert("oauthStateHash".to_string(), Value::Null);
                 }
                 let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
@@ -2548,7 +2665,10 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
         let client_id = text(&grant, "clientId");
         let callback_url = text(&grant, "callbackUrl");
         let verifier = text(&grant, "verifier");
-        let allow_local = grant.get("allowLocal").and_then(Value::as_bool).unwrap_or(false);
+        let allow_local = grant
+            .get("allowLocal")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         check_public_https_url(&token_endpoint, true, allow_local)?;
 
         let agent = ureq::AgentBuilder::new()
@@ -2603,7 +2723,16 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
         })
         .to_string();
         let is_manual = disc.get("isMcp").and_then(Value::as_bool).unwrap_or(false);
-        save_mcp_connection(ctx, &slug, &name, &name, &path_obj, &secret_json, &tools, is_manual)?;
+        save_mcp_connection(
+            ctx,
+            &slug,
+            &name,
+            &name,
+            &path_obj,
+            &secret_json,
+            &tools,
+            is_manual,
+        )?;
         Ok(())
     })();
 
@@ -2625,7 +2754,10 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
         Err(err) => {
             if let Some(obj) = disc.as_object_mut() {
                 obj.insert("oauthStatus".to_string(), json!("failed"));
-                obj.insert("oauthError".to_string(), json!(err.chars().take(500).collect::<String>()));
+                obj.insert(
+                    "oauthError".to_string(),
+                    json!(err.chars().take(500).collect::<String>()),
+                );
                 obj.insert("oauthStateHash".to_string(), Value::Null);
             }
             let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
@@ -2651,7 +2783,10 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
         .map(|s| s.trim().to_string())
         .filter(|s| is_valid_app_name(s))
     else {
-        return Reply::error(400, "To rename this server, enter a name of 1 to 80 characters.");
+        return Reply::error(
+            400,
+            "To rename this server, enter a name of 1 to 80 characters.",
+        );
     };
 
     let mut updated = 0;
@@ -2758,7 +2893,10 @@ fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, S
     let refresh_token = text(&parsed, "refreshToken");
     let token_endpoint = text(&parsed, "tokenEndpoint");
     let client_id = text(&parsed, "clientId");
-    let allow_local = parsed.get("allowLocal").and_then(Value::as_bool).unwrap_or(false);
+    let allow_local = parsed
+        .get("allowLocal")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if refresh_token.is_empty() || token_endpoint.is_empty() {
         return Err("Reconnect this account in Apps to refresh its sign-in.".to_string());
     }
@@ -2852,7 +2990,11 @@ fn ensure_composio_proxy_session(
         .all("apps")
         .into_iter()
         .filter(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy")
-        .filter(|a| connection_filter.map(|cid| text(a, "id") == cid).unwrap_or(true))
+        .filter(|a| {
+            connection_filter
+                .map(|cid| text(a, "id") == cid)
+                .unwrap_or(true)
+        })
         .collect();
     if proxy_apps.is_empty() {
         return Err("No Composio apps are connected.".to_string());
@@ -2971,8 +3113,15 @@ pub fn call_connected_mcp_tool(
             "arguments": input
         }
     });
-    let (_, resp) = mcp_post(&agent, &endpoint, &auth, &token, session_id.as_deref(), &call_req)
-        .map_err(|e| redact_secret(&e, &token))?;
+    let (_, resp) = mcp_post(
+        &agent,
+        &endpoint,
+        &auth,
+        &token,
+        session_id.as_deref(),
+        &call_req,
+    )
+    .map_err(|e| redact_secret(&e, &token))?;
     let result = resp.get("result").cloned().unwrap_or(resp);
     let safe_str = redact_secret(&result.to_string(), &token);
     Ok(match serde_json::from_str::<Value>(&safe_str) {
@@ -2981,14 +3130,25 @@ pub fn call_connected_mcp_tool(
     })
 }
 
-pub fn search_connected_tools(store: &Store, query: &str, connection_filter: Option<&str>) -> Value {
+pub fn search_connected_tools(
+    store: &Store,
+    query: &str,
+    connection_filter: Option<&str>,
+) -> Value {
     let q = query.trim().to_ascii_lowercase();
-    let terms: Vec<&str> = q.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect();
+    let terms: Vec<&str> = q
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .collect();
     let accounts: Vec<Value> = store
         .all("apps")
         .into_iter()
         .filter(|a| text(a, "status") == "connected")
-        .filter(|a| connection_filter.map(|cid| text(a, "id") == cid).unwrap_or(true))
+        .filter(|a| {
+            connection_filter
+                .map(|cid| text(a, "id") == cid)
+                .unwrap_or(true)
+        })
         .map(|a| {
             json!({
                 "connectionId": text(&a, "id"),
@@ -3040,8 +3200,14 @@ pub fn search_connected_tools(store: &Store, query: &str, connection_filter: Opt
                 let toolkits: Vec<String> = store
                     .all("apps")
                     .into_iter()
-                    .filter(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy")
-                    .filter(|a| connection_filter.map(|cid| text(a, "id") == cid).unwrap_or(true))
+                    .filter(|a| {
+                        text(a, "status") == "connected" && text(a, "kind") == "composio_proxy"
+                    })
+                    .filter(|a| {
+                        connection_filter
+                            .map(|cid| text(a, "id") == cid)
+                            .unwrap_or(true)
+                    })
                     .map(|a| text(&a, "slug"))
                     .filter(|s| !s.is_empty())
                     .collect();
@@ -3099,7 +3265,8 @@ pub fn search_connected_tools(store: &Store, query: &str, connection_filter: Opt
                                 }
                             } else {
                                 search_error = Some(
-                                    "The app tool search returned an unexpected response.".to_string(),
+                                    "The app tool search returned an unexpected response."
+                                        .to_string(),
                                 );
                             }
                         }
@@ -3223,7 +3390,9 @@ pub fn fetch_public_url_text(raw_url: &str, max_chars: usize) -> Result<(String,
                     && !ctype.contains("xml")
                     && !ctype.contains("javascript")
                 {
-                    return Err(format!("Unsupported content type from remote host: {ctype}"));
+                    return Err(format!(
+                        "Unsupported content type from remote host: {ctype}"
+                    ));
                 }
                 let mut buf = Vec::new();
                 r.into_reader()
@@ -3248,7 +3417,12 @@ pub fn fetch_public_url_text(raw_url: &str, max_chars: usize) -> Result<(String,
                 return Ok((current_url.normalized, out));
             }
             Err(ureq::Error::Status(code, r)) => {
-                let snippet: String = r.into_string().unwrap_or_default().chars().take(240).collect();
+                let snippet: String = r
+                    .into_string()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(240)
+                    .collect();
                 return Err(format!("Remote host returned HTTP {code}: {snippet}"));
             }
             Err(ureq::Error::Transport(t)) => {
@@ -3290,7 +3464,10 @@ pub fn connected_apps_summary(store: &Store) -> String {
     if lines.is_empty() {
         String::new()
     } else {
-        format!("Connected external apps / MCP servers:\n{}", lines.join("\n"))
+        format!(
+            "Connected external apps / MCP servers:\n{}",
+            lines.join("\n")
+        )
     }
 }
 
@@ -3362,7 +3539,10 @@ mod tests {
 
     #[test]
     fn apps_bundled_catalog_ssrf_and_live_mcp_verification_work() {
-        let _env_guard = PROXY_TEST_ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
         if let Ok(mut g) = composio_cache().lock() {
             *g = None;
         }
@@ -3370,7 +3550,14 @@ mod tests {
         let live = Arc::new(Live::default());
         let runtime = RuntimeManager::new(Arc::clone(&live));
 
-        let cat = call(&store, &live, &runtime, "GET", "/api/apps/catalog", Value::Null);
+        let cat = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/apps/catalog",
+            Value::Null,
+        );
         assert_eq!(cat.status, 200);
         let items = cat.body.as_array().unwrap();
         let slugs: Vec<&str> = items.iter().filter_map(|i| i["slug"].as_str()).collect();
@@ -3379,7 +3566,14 @@ mod tests {
         assert!(slugs.contains(&"n8n"));
         assert!(slugs.contains(&"notion"));
 
-        let icon = call(&store, &live, &runtime, "GET", "/api/apps/catalog/linear/icon", Value::Null);
+        let icon = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/apps/catalog/linear/icon",
+            Value::Null,
+        );
         assert_eq!(icon.status, 200);
         let (bytes, mime) = icon.raw.unwrap();
         assert_eq!(mime, "image/svg+xml");
@@ -3406,16 +3600,24 @@ mod tests {
                 let auth_hdr = req
                     .headers()
                     .iter()
-                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("Authorization"))
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("Authorization")
+                    })
                     .map(|h| h.value.as_str().to_string())
                     .unwrap_or_default();
                 if auth_hdr != "Bearer valid-secret-123" {
-                    let resp = tiny_http::Response::from_string("unauthorized").with_status_code(401);
+                    let resp =
+                        tiny_http::Response::from_string("unauthorized").with_status_code(401);
                     let _ = req.respond(resp);
                     continue;
                 }
                 let reply_json = match method {
-                    "initialize" => json!({ "jsonrpc": "2.0", "id": parsed["id"], "result": { "protocolVersion": "2024-11-05" } }),
+                    "initialize" => {
+                        json!({ "jsonrpc": "2.0", "id": parsed["id"], "result": { "protocolVersion": "2024-11-05" } })
+                    }
                     "tools/list" => json!({
                         "jsonrpc": "2.0",
                         "id": parsed["id"],
@@ -3428,8 +3630,10 @@ mod tests {
                     }),
                     _ => json!({ "jsonrpc": "2.0", "id": parsed["id"], "result": {} }),
                 };
-                let hdr = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-                let resp = tiny_http::Response::from_string(reply_json.to_string()).with_header(hdr);
+                let hdr =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let resp =
+                    tiny_http::Response::from_string(reply_json.to_string()).with_header(hdr);
                 let _ = req.respond(resp);
             }
         });
@@ -3472,7 +3676,8 @@ mod tests {
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].tool_name, "ping_tool");
 
-        let out = call_connected_mcp_tool(store.as_ref(), conn_id, "ping_tool", json!({})).expect("mcp call");
+        let out = call_connected_mcp_tool(store.as_ref(), conn_id, "ping_tool", json!({}))
+            .expect("mcp call");
         assert!(!out.to_string().contains("valid-secret-123"));
         assert!(out.to_string().contains("[redacted]"));
 
@@ -3481,7 +3686,10 @@ mod tests {
 
     #[test]
     fn composio_proxy_catalog_connect_and_tool_call_work() {
-        let _env_guard = PROXY_TEST_ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
         struct EnvReset(Option<String>);
         impl Drop for EnvReset {
             fn drop(&mut self) {
@@ -3531,13 +3739,23 @@ mod tests {
                 let pk_hdr = req
                     .headers()
                     .iter()
-                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("x-nod-public-key"))
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("x-nod-public-key")
+                    })
                     .map(|h| h.value.as_str().to_string())
                     .unwrap_or_default();
                 let sig_hdr = req
                     .headers()
                     .iter()
-                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("x-nod-signature"))
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("x-nod-signature")
+                    })
                     .map(|h| h.value.as_str().to_string())
                     .unwrap_or_default();
                 assert_eq!(pk_hdr, expected_pk);
@@ -3592,13 +3810,21 @@ mod tests {
                 } else {
                     json!({})
                 };
-                let hdr = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let hdr =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
                 let resp = tiny_http::Response::from_string(resp_val.to_string()).with_header(hdr);
                 let _ = req.respond(resp);
             }
         });
 
-        let cat = call(&store, &live, &runtime, "GET", "/api/apps/catalog", Value::Null);
+        let cat = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/apps/catalog",
+            Value::Null,
+        );
         assert_eq!(cat.status, 200);
         let items = cat.body.as_array().unwrap();
         assert!(items.iter().any(|i| i["slug"].as_str() == Some("gmail")));
@@ -3648,10 +3874,12 @@ mod tests {
         };
         let bridge_post = handle(&start_ctx).expect("bridge post");
         assert_eq!(bridge_post.status, 200);
-        assert!(bridge_post.body["url"]
-            .as_str()
-            .unwrap()
-            .starts_with(&format!("{proxy_url}/v2/connect/pair?ticket=")));
+        assert!(
+            bridge_post.body["url"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{proxy_url}/v2/connect/pair?ticket="))
+        );
 
         let mut cb_query = HashMap::new();
         cb_query.insert("state".to_string(), attempt);
@@ -3673,7 +3901,11 @@ mod tests {
 
         let searched = search_connected_tools(store.as_ref(), "emails", None);
         let tools = searched["tools"].as_array().unwrap();
-        assert!(tools.iter().any(|t| t["tool"].as_str() == Some("GMAIL_FETCH_EMAILS")));
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["tool"].as_str() == Some("GMAIL_FETCH_EMAILS"))
+        );
         let conn_id = tools
             .iter()
             .find(|t| t["tool"].as_str() == Some("GMAIL_FETCH_EMAILS"))

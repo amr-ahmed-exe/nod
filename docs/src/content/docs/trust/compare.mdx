@@ -40,11 +40,11 @@ An assistant that reads your email, calendar and documents holds a copy of your 
 
 ### A check the agent can't skip
 
-Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's trust check runs in the server, on the action as it will be sent. A separate review compares it with your own words. It doesn't read the page or email itself, only what Nod puts into the action. The review is a model too, so it can be wrong, but injected text has to get past it rather than simply tell Nod what to do. [See how approvals work](/trust/approvals/).
+Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's Rust server does not ask a model to judge permission. A browser mutation becomes a card for the exact page and arguments, and runs only when you allow that card. A scheduled run can't allow one. A connected app tool must declare itself read-only, and workspace_bash runs only a command your latest message names. That keeps injected text out of the permission decision; it does not make the model immune to being fooled about what to propose. [See how approvals work](/trust/approvals/).
 
 ### Checkable, not just promised
 
-Every Nod user gets the full record: each use of a saved login, each held action, each app action and its cost. And because the code is open, a security team can read the exact rule behind every decision. [Read the principles](/trust/principles/).
+Every Nod user gets the same record: each held action and its reason, each browser step, each workspace command and its output, and each model request's cost. And because the code is open, a security team can read the exact rule behind every decision. [Read the principles](/trust/principles/).
 
 ## Where others are ahead
 

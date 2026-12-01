@@ -9,6 +9,7 @@ import {
   Ellipsis,
   FileArchive,
   Import,
+  Merge,
   MessageCircle,
   PenLine,
   Plus,
@@ -299,6 +300,7 @@ function NoteDetail({
   onChange,
   onArchive,
   onForget,
+  onShare,
   onBack,
   onDirtyChange,
   onOpenSource,
@@ -309,6 +311,7 @@ function NoteDetail({
   onChange(body: { text?: string; expires?: string | null; confirm?: true }): Promise<void>;
   onArchive(): Promise<void>;
   onForget(): Promise<void>;
+  onShare?: () => Promise<void>;
   onBack?: () => void;
   onDirtyChange?(dirty: boolean): void;
   onOpenSource(messageId: string): void;
@@ -455,6 +458,17 @@ function NoteDetail({
                   >
                     <Check size={16} aria-hidden="true" />
                     Confirm note
+                  </ActionMenuItem>
+                )}
+                {onShare && (
+                  <ActionMenuItem
+                    onClick={() => {
+                      close();
+                      void run(onShare);
+                    }}
+                  >
+                    <Merge size={16} aria-hidden="true" />
+                    Move to shared
                   </ActionMenuItem>
                 )}
                 <div className="memory-menu-separator" role="separator" />
@@ -1491,6 +1505,15 @@ export function Memory({
         setChosen(undefined);
         focusList();
       }}
+      onShare={
+        selectedBotId !== 'main'
+          ? async () => {
+              await send(`/api/memory/notes/${note.path}/share`, 'POST');
+              setChosen(undefined);
+              focusList();
+            }
+          : undefined
+      }
       onForget={async () => {
         await send(`/api/memory/notes/${note.path}`, 'DELETE');
         setChosen(undefined);
@@ -1565,9 +1588,7 @@ export function Memory({
               }}
             >
               <span>{bot.name}</span>
-              <span style={{ opacity: 0.75, fontSize: 11 }}>
-                · @{bot.handle}
-              </span>
+              <span style={{ opacity: 0.75, fontSize: 11 }}>· @{bot.handle}</span>
             </Button>
           ))}
         </div>

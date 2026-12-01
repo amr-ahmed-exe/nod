@@ -1,0 +1,511 @@
+name: Build desktop release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/release.json
+  workflow_dispatch:
+    inputs:
+      automatic:
+        description: Select the next patch from tested main without a release metadata PR
+        type: boolean
+        default: false
+      publish:
+        description: Publish the checked Nod release
+        type: boolean
+        default: false
+      highlights:
+        description: Public Markdown highlights for automatic releases only
+        type: string
+        required: false
+      video:
+        description: Optional JSON video metadata for automatic releases only
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+env:
+  NOD_RELEASE_SOURCE: ${{ github.sha }}
+  NOD_RELEASE_TARGETS: all
+  NOD_SIGNING_MODE: ${{ vars.NOD_SIGNING_MODE || 'self-signed' }}
+
+concurrency:
+  group: desktop-build-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    name: Check release prerequisites
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    outputs:
+      release_needed: ${{ steps.plan.outputs.release_needed }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      source: ${{ steps.plan.outputs.source }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
+      metadata_sha256: ${{ steps.plan.outputs.metadata_sha256 }}
+      runtime_refresh: ${{ steps.plan.outputs.runtime_refresh }}
+      signing_mode: ${{ steps.plan.outputs.signing_mode }}
+    steps:
+      - name: Check out the requested main revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NOD_RELEASE_SOURCE }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Wait for CI on the release commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=""
+          for attempt in $(seq 1 60); do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -c "$NOD_RELEASE_SOURCE" -L 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run" ]; then break; fi
+            sleep 10
+          done
+          if [ -z "$run" ]; then echo "CI did not start for $NOD_RELEASE_SOURCE within ten minutes." >&2; exit 1; fi
+          gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null
+
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOD_AUTOMATIC_RELEASE: ${{ inputs.automatic && 'true' || 'false' }}
+          NOD_RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
+          NOD_RELEASE_VIDEO: ${{ inputs.video }}
+        run: node .github/scripts/desktop-release.mjs plan
+
+      - name: Save the release plan
+        if: steps.plan.outputs.release_needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-plan
+          path: |
+            .local/desktop-release-plan.json
+            .local/desktop-release-context.json
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  windows:
+    name: Build and check the Windows installer
+    needs: plan
+    if: needs.plan.outputs.release_needed == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    environment: release
+    env:
+      NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
+      NOD_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+      NOD_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: pnpm
+
+      - name: Install dependencies and build the UI
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nod-rs
+
+      - name: Verify the release build
+        run: |
+          cargo clippy --manifest-path nod-rs/Cargo.toml --all-targets -- -D clippy::all -D warnings
+          cargo test --manifest-path nod-rs/Cargo.toml
+
+      - name: Install NSIS
+        run: choco install nsis --yes --no-progress
+
+      - name: Package the Windows app
+        env:
+          NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
+          NOD_SIGNING_MODE: ${{ needs.plan.outputs.signing_mode }}
+        run: node desktop/scripts/build-release.mjs windows --version "$env:NOD_DESKTOP_VERSION" --out dist/windows
+
+      - name: Save the Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: dist/windows/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  linux:
+    name: Build and check the Linux app
+    needs: plan
+    if: needs.plan.outputs.release_needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    env:
+      NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: pnpm
+
+      - name: Install dependencies and build the UI
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            pkg-config \
+            dpkg-dev
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nod-rs
+
+      - name: Verify the release build
+        run: |
+          cargo clippy --manifest-path nod-rs/Cargo.toml --all-targets -- -D clippy::all -D warnings
+          cargo test --manifest-path nod-rs/Cargo.toml
+
+      - name: Package the Linux app
+        env:
+          NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
+        run: node desktop/scripts/build-release.mjs linux --version "$NOD_DESKTOP_VERSION" --out dist/linux
+
+      - name: Save the Linux assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: dist/linux/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  windows-runtime:
+    name: Build the Windows runtime
+    needs: plan
+    if: needs.plan.outputs.release_needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Require the Alpine WSL guest
+        run: |
+          grep -Eq '^FROM alpine:[0-9]+' desktop/runtime/Dockerfile.windows
+          grep -Eq '^FROM alpine:[0-9]+' Dockerfile.workspace
+
+      - name: Set up Docker build cache
+        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d
+        with:
+          cache-key: n8n-io/nod/desktop-images-win32-x64
+
+      - name: Install zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+      - name: Build the workspace image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: Dockerfile.workspace
+          platforms: linux/amd64
+          load: true
+          build-args: NOD_RUNTIME_REFRESH=${{ needs.plan.outputs.runtime_refresh }}
+          tags: nod-desktop-workspace:experiment
+
+      - name: Build the browser image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: Dockerfile.browser
+          platforms: linux/amd64
+          load: true
+          build-args: NOD_RUNTIME_REFRESH=${{ needs.plan.outputs.runtime_refresh }}
+          tags: nod-desktop-browser:experiment
+
+      - name: Verify and pack the Windows runtime
+        run: |
+          mkdir -p runtime-out
+          node --input-type=module << 'EOF'
+          import { execFileSync, spawn } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { createReadStream, createWriteStream } from 'node:fs';
+          import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+          import { dirname, join } from 'node:path';
+          import { Readable } from 'node:stream';
+          import { pipeline } from 'node:stream/promises';
+          import { createGzip } from 'node:zlib';
+
+          async function sha256File(path) {
+            const hash = createHash('sha256');
+            await pipeline(createReadStream(path), hash);
+            return hash.digest('hex');
+          }
+
+          async function downloadVerified(url, expectedSha, destination) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status}`);
+            await pipeline(Readable.fromWeb(response.body), createWriteStream(`${destination}.tmp`));
+            const actual = await sha256File(`${destination}.tmp`);
+            if (actual !== expectedSha) throw new Error(`Checksum mismatch for ${url}`);
+            await rename(`${destination}.tmp`, destination);
+          }
+
+          const outDir = 'runtime-out';
+          const contextDir = 'runtime-context';
+          await mkdir(join(contextDir, 'images'), { recursive: true });
+          await mkdir(outDir, { recursive: true });
+
+          const specs = [
+            { name: 'workspace', reference: 'nod-desktop-workspace:experiment' },
+            { name: 'browser', reference: 'nod-desktop-browser:experiment' },
+          ];
+          const images = [];
+          for (const spec of specs) {
+            const id = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', spec.reference], { encoding: 'utf8' }).trim();
+            const size = Number(execFileSync('docker', ['image', 'inspect', '--format', '{{.Size}}', spec.reference], { encoding: 'utf8' }).trim());
+            const tarPath = join(contextDir, 'images', `${spec.name}.tar`);
+            const zstPath = join(contextDir, 'images', `${spec.name}.tar.zst`);
+            execFileSync('docker', ['save', '-o', tarPath, spec.reference], { stdio: 'inherit' });
+            execFileSync('zstd', ['-T0', '-6', '--rm', tarPath, '-o', zstPath], { stdio: 'inherit' });
+            images.push({
+              name: spec.name,
+              reference: spec.reference,
+              id,
+              file: `images/${spec.name}.tar.zst`,
+              bytes: (await stat(zstPath)).size,
+              size,
+              sha256: await sha256File(zstPath),
+            });
+          }
+
+          const manifest = { version: 1, platform: 'win32-x64', images };
+          await writeFile(join(contextDir, 'manifest.json'), JSON.stringify(manifest));
+          await copyFile('desktop/runtime/Dockerfile.windows', join(contextDir, 'Dockerfile'));
+          await copyFile('desktop/runtime/windows-guest.py', join(contextDir, 'windows-guest.py'));
+
+          await downloadVerified(
+            'https://download.docker.com/linux/static/stable/x86_64/docker-28.5.1.tgz',
+            '5c0d19f31fece1accd0358bb8cff591fe25d7b6cba19f0fd412cbfdc07f75ff6',
+            join(contextDir, 'docker.tgz'),
+          );
+
+          const notices = [
+            { file: 'licenses/docker-cli/LICENSE', url: 'https://raw.githubusercontent.com/docker/cli/e180ab8ab82d22b7895a3e6e110cf6dd5c45f1d7/LICENSE', sha256: '2d81ea060825006fc8f3fe28aa5dc0ffeb80faf325b612c955229157b8c10dc0' },
+            { file: 'licenses/docker-cli/NOTICE', url: 'https://raw.githubusercontent.com/docker/cli/e180ab8ab82d22b7895a3e6e110cf6dd5c45f1d7/NOTICE', sha256: 'a8c869fbda819afb8d80e0ac19bac52e766bc6c19cb38cf94f52d64c4be2aab6' },
+            { file: 'licenses/docker-engine/LICENSE', url: 'https://raw.githubusercontent.com/moby/moby/f8215cc266744ef195a50a70d427c345da2acdbb/LICENSE', sha256: '7c87873291f289713ac5df48b1f2010eb6963752bbd6b530416ab99fc37914a8' },
+            { file: 'licenses/docker-engine/NOTICE', url: 'https://raw.githubusercontent.com/moby/moby/f8215cc266744ef195a50a70d427c345da2acdbb/NOTICE', sha256: 'b40ec5b16182103ef1cd69d42a21c98369e35bd483b3973902da4807c0755446' },
+          ];
+          for (const notice of notices) {
+            await mkdir(dirname(join(contextDir, notice.file)), { recursive: true });
+            await downloadVerified(notice.url, notice.sha256, join(contextDir, notice.file));
+          }
+
+          execFileSync('docker', ['build', '--platform', 'linux/amd64', '-t', 'nod-windows-rootfs:local', contextDir], { stdio: 'inherit' });
+          const container = execFileSync('docker', ['create', '--platform', 'linux/amd64', 'nod-windows-rootfs:local', '/bin/true'], { encoding: 'utf8' }).trim();
+          const guestArchive = join(outDir, 'nod-Runtime-win32-x64.tar.gz');
+          let expandedBytes = 0;
+          try {
+            const child = spawn('docker', ['export', container], { stdio: ['ignore', 'pipe', 'inherit'] });
+            child.stdout.on('data', (chunk) => { expandedBytes += chunk.length; });
+            const done = new Promise((resolve, reject) => {
+              child.once('error', reject);
+              child.once('close', (code) => (code === 0 ? resolve() : reject(new Error('docker export failed'))));
+            });
+            await Promise.all([
+              pipeline(child.stdout, createGzip({ level: 6 }), createWriteStream(`${guestArchive}.tmp`)),
+              done,
+            ]);
+            await rename(`${guestArchive}.tmp`, guestArchive);
+          } finally {
+            execFileSync('docker', ['rm', '-f', container]);
+          }
+
+          const guestSha = await sha256File(guestArchive);
+          manifest.guest = {
+            file: 'guest.tar.gz',
+            bytes: (await stat(guestArchive)).size,
+            expandedBytes,
+            sha256: guestSha,
+          };
+          const fingerprint = createHash('sha256').update(JSON.stringify(manifest)).digest('hex').slice(0, 12);
+          manifest.fingerprint = fingerprint;
+          const descriptor = JSON.stringify(manifest, null, 2) + '\n';
+          await writeFile(join(outDir, `runtime-win32-x64-${fingerprint}.json`), descriptor);
+          await writeFile(join(outDir, 'runtime-win32-x64.json'), descriptor);
+          await writeFile(join(outDir, 'manifest.json'), descriptor);
+          await rm(contextDir, { recursive: true, force: true });
+          EOF
+
+      - name: Save the Windows runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-runtime
+          path: runtime-out/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  release:
+    name: Verify the assets and prepare the release
+    needs: [plan, windows, linux, windows-runtime]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release_needed == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.windows-runtime.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NOD_RELEASE_PLAN: .local/desktop-release-plan.json
+      NOD_RELEASE_PLAN_SHA256: ${{ needs.plan.outputs.metadata_sha256 }}
+      NOD_PUBLISH_RELEASE: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || 'false' }}
+      NOD_PRIVATE_REPO: ${{ github.event.repository.private && 'true' || 'false' }}
+      NOD_PRIVATE_ATTESTATIONS: ${{ vars.NOD_PRIVATE_ATTESTATIONS || 'false' }}
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Download the release plan
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-release-plan
+          path: .local
+
+      - name: Download the Windows assets
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: .local/artifacts/windows
+
+      - name: Download the Linux assets
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: .local/artifacts/linux
+
+      - name: Download the Windows runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-runtime
+          path: .local/artifacts/runtime
+
+      - name: Stage the release files
+        env:
+          NOD_WINDOWS_DIR: .local/artifacts/windows
+          NOD_LINUX_DIR: .local/artifacts/linux
+          NOD_RUNTIME_DIR: .local/artifacts/runtime
+        run: node .github/scripts/desktop-release.mjs stage-all
+
+      - name: Sign release provenance
+        id: provenance
+        if: ${{ !github.event.repository.private || vars.NOD_PRIVATE_ATTESTATIONS == 'true' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: .local/release-SHA256SUMS
+
+      - name: Preserve the provenance bundle
+        if: steps.provenance.outputs.bundle-path != ''
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$PROVENANCE" .local/nod-release-provenance.sigstore.json
+
+      - name: Save provenance for recovery
+        if: steps.provenance.outputs.bundle-path != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-provenance
+          path: .local/nod-release-provenance.sigstore.json
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Publish or stage the GitHub release
+        env:
+          NOD_RELEASE_ATTESTATION: ${{ steps.provenance.outputs.bundle-path }}
+        run: node .github/scripts/desktop-release.mjs draft-all

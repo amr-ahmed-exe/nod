@@ -1,0 +1,67 @@
+name: Self-host bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/self-host-bundle.yml
+      - Dockerfile.browser
+      - Dockerfile.workspace
+      - deployment/self-host/**
+      - desktop/ui/**
+      - docs/src/content/docs/**
+      - nod-rs/**
+      - package.json
+      - patches/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - public/**
+      - src/**
+      - tsconfig.json
+      - vite.config.ts
+  schedule:
+    - cron: '47 4 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Linux ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      NOD_SOURCE_REVISION: ${{ github.sha }}
+      NOD_IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and check the source stack
+        run: node deployment/self-host/check.mjs
+      - name: Assemble the private bundle
+        run: node deployment/self-host/bundle.mjs .local/server-bundles
+      - name: Check the standalone bundle
+        run: node deployment/self-host/check.mjs .local/server-bundles/nod-server-linux-${{ matrix.architecture }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nod-server-linux-${{ matrix.architecture }}-${{ github.sha }}
+          path: |
+            .local/server-bundles/nod-server-linux-${{ matrix.architecture }}-*.tar.gz
+            .local/server-bundles/nod-server-linux-${{ matrix.architecture }}-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14

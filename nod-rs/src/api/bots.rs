@@ -1,7 +1,7 @@
-use super::{flag, text, Ctx, Reply};
+use super::{Ctx, Reply, flag, text};
 use crate::db::Store;
 use crate::util::{iso_now, uuid};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const MAIN_BOT_ID: &str = "main";
@@ -13,6 +13,8 @@ pub struct ActiveRoom {
     pub is_group: bool,
     pub bot_id: String,
     pub thread_id: String,
+    pub room_id: Option<String>,
+    pub member_ids: Vec<String>,
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -91,7 +93,10 @@ pub fn ensure_seeded(store: &Store) -> Value {
     }
 
     if let Some(existing) = store.setting("bots_meta")
-        && existing.get("groupThreadId").and_then(Value::as_str).is_some()
+        && existing
+            .get("groupThreadId")
+            .and_then(Value::as_str)
+            .is_some()
     {
         return existing;
     }
@@ -133,26 +138,66 @@ pub fn active_room_context(
     let group_thread = text(&m, "groupThreadId");
     let active_id = text(&m, "activeBotId");
     let active_room = text(&m, "activeRoom");
+    let active_room_id = text(&m, "activeRoomId");
+    let requested_room_id = req_room
+        .filter(|value| !value.is_empty() && *value != "group")
+        .map(String::from);
+    let room_id = requested_room_id.or_else(|| {
+        if active_room == "room" && !active_room_id.is_empty() {
+            Some(active_room_id)
+        } else {
+            None
+        }
+    });
+    let room = room_id.as_deref().and_then(|id| store.get("rooms", id));
 
     let wants_group = match req_room {
         Some("group") => true,
-        Some(_) => false,
+        Some(_) => room.is_some(),
         None => match req_bot {
             Some(GROUP_ROOM_ID) => true,
             Some(_) => false,
-            None => active_room == "group" || active_id == GROUP_ROOM_ID,
+            None => active_room == "group" || active_room == "room" || active_id == GROUP_ROOM_ID,
         },
     };
 
     if wants_group {
+        let (thread_id, room_id, member_ids) = match room {
+            Some(room) => {
+                let thread = text(&room, "threadId");
+                let members = room
+                    .get("members")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if thread.is_empty() {
+                    (uuid(), Some(text(&room, "id")), members)
+                } else {
+                    (thread, Some(text(&room, "id")), members)
+                }
+            }
+            None => (
+                if group_thread.is_empty() {
+                    uuid()
+                } else {
+                    group_thread
+                },
+                None,
+                Vec::new(),
+            ),
+        };
         return ActiveRoom {
             is_group: true,
             bot_id: MAIN_BOT_ID.to_string(),
-            thread_id: if group_thread.is_empty() {
-                uuid()
-            } else {
-                group_thread
-            },
+            thread_id,
+            room_id,
+            member_ids,
         };
     }
 
@@ -183,6 +228,8 @@ pub fn active_room_context(
             is_group: false,
             bot_id: id,
             thread_id: resolved_thread,
+            room_id: None,
+            member_ids: Vec::new(),
         };
     }
 
@@ -190,6 +237,8 @@ pub fn active_room_context(
         is_group: false,
         bot_id: MAIN_BOT_ID.to_string(),
         thread_id: super::chat::current_thread(store),
+        room_id: None,
+        member_ids: Vec::new(),
     }
 }
 
@@ -221,13 +270,15 @@ pub fn bot_memory_settings(store: &Store, bot_id: &str) -> (bool, bool) {
         && let Some(ms) = bot.get("memorySettings")
         && ms.is_object()
     {
-        return (
-            flag(ms, "saving", true),
-            flag(ms, "sensitive", false),
-        );
+        return (flag(ms, "saving", true), flag(ms, "sensitive", false));
     }
-    let saved = store.setting("memory_settings").unwrap_or_else(|| json!({}));
-    (flag(&saved, "saving", true), flag(&saved, "sensitive", false))
+    let saved = store
+        .setting("memory_settings")
+        .unwrap_or_else(|| json!({}));
+    (
+        flag(&saved, "saving", true),
+        flag(&saved, "sensitive", false),
+    )
 }
 
 /// Returns `true` strictly when the memory belongs to `bot_id` (legacy untagged notes belong to Main Bot only).
@@ -243,6 +294,13 @@ pub fn note_belongs_to_bot(note: &Value, bot_id: &str) -> bool {
 /// Returns `true` when `viewer_bot_id` is permitted to read/mutate a single memory document.
 pub fn is_note_accessible_to_bot(note: &Value, viewer_bot_id: &str) -> bool {
     note_belongs_to_bot(note, viewer_bot_id)
+}
+
+/// Returns `true` when a note's `expires` date (`YYYY-MM-DD`) is before `today`.
+pub fn note_expired(note: &Value, today: &str) -> bool {
+    let expires = text(note, "expires");
+    let expires = expires.trim();
+    expires.len() >= 10 && expires.is_char_boundary(10) && &expires[..10] < today
 }
 
 /// Resolves the target bot for a Group Chat message based on explicit target or `@handle` / `@name`.
@@ -264,7 +322,122 @@ pub fn resolve_group_target_bot(
 
     bots.into_iter()
         .find(|b| text(b, "id") == MAIN_BOT_ID)
-        .unwrap_or_else(|| json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }))
+        .unwrap_or_else(
+            || json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }),
+        )
+}
+
+pub(crate) fn agent_is_mentioned(message_text: &str, bot: &Value) -> bool {
+    agent_mentioned(message_text, bot)
+}
+
+fn agent_mentioned(message_text: &str, bot: &Value) -> bool {
+    let lower = message_text.to_lowercase();
+    [text(bot, "handle"), text(bot, "name")]
+        .into_iter()
+        .filter(|needle| !needle.is_empty())
+        .any(|needle| lower.contains(&format!("@{}", needle.to_lowercase())))
+}
+
+pub fn room_target_bots(
+    store: &Store,
+    message_text: &str,
+    explicit_target: Option<&str>,
+    members: &[String],
+) -> Vec<Value> {
+    let candidates: Vec<Value> = list_all_bots(store)
+        .into_iter()
+        .filter(|bot| members.contains(&text(bot, "id")))
+        .collect();
+    if let Some(target_id) = explicit_target.filter(|id| !id.is_empty())
+        && let Some(found) = candidates.iter().find(|bot| text(bot, "id") == target_id)
+    {
+        return vec![found.clone()];
+    }
+    let mentioned: Vec<Value> = candidates
+        .iter()
+        .filter(|bot| agent_mentioned(message_text, bot))
+        .cloned()
+        .collect();
+    if mentioned.is_empty() {
+        candidates
+    } else {
+        mentioned
+    }
+}
+
+pub fn visible_room_history(
+    store: &Store,
+    thread_id: &str,
+    members: &[String],
+) -> Vec<(String, String)> {
+    let mut history: Vec<(String, String)> = Vec::new();
+    let mut rows = super::chat::messages(store, thread_id);
+    if rows.len() > 20 {
+        rows.drain(0..rows.len() - 20);
+    }
+    for message in rows {
+        if !members.contains(&text(&message, "botId")) && text(&message, "role") != "user" {
+            continue;
+        }
+        let role = text(&message, "role");
+        let body = text(&message, "text");
+        if body.trim().is_empty() {
+            continue;
+        }
+        if role == "assistant" {
+            history.push((
+                "assistant".to_string(),
+                format!("[{}]: {body}", text(&message, "botName")),
+            ));
+        } else if role == "user" {
+            history.push(("user".to_string(), body));
+        }
+    }
+    history
+}
+
+pub fn agent_turns_last_hour(store: &Store, thread_id: &str) -> usize {
+    let cutoff = crate::util::iso(crate::util::now() - chrono::Duration::hours(1));
+    super::chat::messages(store, thread_id)
+        .iter()
+        .filter(|message| {
+            text(message, "role") == "assistant"
+                && !text(message, "botId").is_empty()
+                && text(message, "createdAt") >= cutoff
+        })
+        .count()
+}
+
+pub fn resolve_member_target_bot(
+    store: &Store,
+    message_text: &str,
+    explicit_target: Option<&str>,
+    members: &[String],
+) -> Value {
+    if members.is_empty() {
+        return resolve_group_target_bot(store, message_text, explicit_target);
+    }
+    let candidates: Vec<Value> = list_all_bots(store)
+        .into_iter()
+        .filter(|bot| members.contains(&text(bot, "id")))
+        .collect();
+    if let Some(target_id) = explicit_target.filter(|id| !id.is_empty())
+        && let Some(found) = candidates.iter().find(|bot| text(bot, "id") == target_id)
+    {
+        return found.clone();
+    }
+    if let Some(found) = parse_leading_or_inline_mention(message_text, &candidates) {
+        return found;
+    }
+    candidates
+        .iter()
+        .find(|bot| text(bot, "id") == MAIN_BOT_ID)
+        .or_else(|| candidates.first())
+        .cloned()
+        .unwrap_or_else(
+            || json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }),
+        )
 }
 
 fn parse_leading_or_inline_mention(message: &str, bots: &[Value]) -> Option<Value> {
@@ -281,7 +454,9 @@ fn parse_leading_or_inline_mention(message: &str, bots: &[Value]) -> Option<Valu
             if let Some(pos) = find_mention_pos(&lower_msg, &pattern) {
                 let len = needle.len();
                 let replace = match &best {
-                    Some((best_pos, best_len, _)) => pos < *best_pos || (pos == *best_pos && len > *best_len),
+                    Some((best_pos, best_len, _)) => {
+                        pos < *best_pos || (pos == *best_pos && len > *best_len)
+                    }
                     None => true,
                 };
                 if replace {
@@ -375,7 +550,9 @@ pub fn visible_group_history(
 
 /// Builds the system prompt for `bot_id`, enforcing asymmetric read-only visibility for Main Bot only.
 pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> String {
-    let bot = get_bot(store, bot_id).unwrap_or_else(|| json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }));
+    let bot = get_bot(store, bot_id).unwrap_or_else(
+        || json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }),
+    );
     let name = text(&bot, "name");
     let handle = text(&bot, "handle");
     let role = text(&bot, "role");
@@ -389,7 +566,8 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
         header.push_str(&desc);
     }
     if is_group {
-        header.push_str(" You are participating in a multi-bot group chat when addressed directly.");
+        header
+            .push_str(" You are participating in a multi-bot group chat when addressed directly.");
     }
     sections.push(header);
 
@@ -397,9 +575,52 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
         sections.push(format!("[YOUR INSTRUCTIONS]\n{instructions}"));
     }
 
-    let own_notes = bot_memory_lines(store, &text(&bot, "id"));
+    let memory_mode = {
+        let saved = text(&bot, "memoryMode");
+        if saved.is_empty() {
+            if role == "main" {
+                "shared".to_string()
+            } else {
+                "own".to_string()
+            }
+        } else {
+            saved
+        }
+    };
+    let bot_id = text(&bot, "id");
+    let memory_owner = if memory_mode == "shared" {
+        MAIN_BOT_ID
+    } else {
+        bot_id.as_str()
+    };
+    let own_notes = bot_memory_lines(store, memory_owner);
     if !own_notes.is_empty() {
         sections.push(format!("[YOUR MEMORY]\n{}", own_notes.join("\n")));
+    }
+    if memory_mode == "own_and_shared" && bot_id != MAIN_BOT_ID {
+        let shared_notes = bot_memory_lines(store, MAIN_BOT_ID);
+        if !shared_notes.is_empty() {
+            sections.push(format!(
+                "[SHARED MEMORY, READ ONLY]\n{}",
+                shared_notes.join("\n")
+            ));
+        }
+    }
+    let apps = bot.get("apps").and_then(Value::as_array);
+    if let Some(apps) = apps.filter(|items| !items.is_empty()) {
+        let names: Vec<&str> = apps.iter().filter_map(Value::as_str).collect();
+        sections.push(format!(
+            "[APPS YOU MAY USE]\nOnly these connected apps: {}. Refuse another app action and ask the owner to change this bot's apps.",
+            names.join(", ")
+        ));
+    }
+    let skills = bot.get("skills").and_then(Value::as_array);
+    if let Some(skills) = skills.filter(|items| !items.is_empty()) {
+        let names: Vec<&str> = skills.iter().filter_map(Value::as_str).collect();
+        sections.push(format!(
+            "[SKILLS YOU MAY USE]\nOnly these skills: {}.",
+            names.join(", ")
+        ));
     }
 
     // ONLY the Main Bot can inspect Secondary Bots' memories and recent summaries.
@@ -463,7 +684,12 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
     sections.join("\n\n")
 }
 
-pub fn search_accessible_memories(store: &Store, viewer_bot_id: &str, query: &str, limit: usize) -> Vec<Value> {
+pub fn search_accessible_memories(
+    store: &Store,
+    viewer_bot_id: &str,
+    query: &str,
+    limit: usize,
+) -> Vec<Value> {
     let q = query.trim().to_ascii_lowercase();
     let terms: Vec<&str> = q.split_whitespace().filter(|t| !t.is_empty()).collect();
     let cap = limit.clamp(1, 50);
@@ -472,6 +698,11 @@ pub fn search_accessible_memories(store: &Store, viewer_bot_id: &str, query: &st
         .as_ref()
         .map(|b| text(b, "role") == "main")
         .unwrap_or(viewer_bot_id == MAIN_BOT_ID);
+    let reads_shared = viewer_is_main
+        || viewer
+            .as_ref()
+            .map(|b| text(b, "memoryMode") == "own_and_shared")
+            .unwrap_or(false);
 
     let bot_names: std::collections::HashMap<String, String> = list_all_bots(store)
         .into_iter()
@@ -488,14 +719,21 @@ pub fn search_accessible_memories(store: &Store, viewer_bot_id: &str, query: &st
                 raw
             }
         };
-        if !viewer_is_main && owner_id != viewer_bot_id {
+        if !viewer_is_main
+            && owner_id != viewer_bot_id
+            && !(reads_shared && owner_id == MAIN_BOT_ID)
+        {
             continue;
         }
         let area = text(&note, "area");
         let path = text(&note, "path");
         let body = {
             let t = text(&note, "text");
-            if t.is_empty() { text(&note, "content") } else { t }
+            if t.is_empty() {
+                text(&note, "content")
+            } else {
+                t
+            }
         };
         if body.trim().is_empty() {
             continue;
@@ -530,11 +768,23 @@ pub fn bot_model_override(bot: &Value) -> (Option<Value>, Option<Vec<Value>>) {
         .get("model")
         .filter(|v| {
             v.is_object()
-                && !v.get("connectionId").and_then(Value::as_str).unwrap_or("").is_empty()
-                && !v.get("modelId").and_then(Value::as_str).unwrap_or("").is_empty()
+                && !v
+                    .get("connectionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
+                && !v
+                    .get("modelId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
         })
         .cloned();
-    let backups = bot.get("backups").and_then(Value::as_array).cloned().filter(|arr| !arr.is_empty());
+    let backups = bot
+        .get("backups")
+        .and_then(Value::as_array)
+        .cloned()
+        .filter(|arr| !arr.is_empty());
     (model, backups)
 }
 
@@ -627,23 +877,40 @@ pub fn context_snapshot(store: &Store, bot_id: &str) -> Option<Value> {
     }))
 }
 
+const MEMORY_PROMPT_CHARS: usize = 12_000;
+
 fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
-    store
+    let today = crate::util::today();
+    let mut notes: Vec<Value> = store
         .all("memories")
         .into_iter()
         .filter(|note| note_belongs_to_bot(note, bot_id))
-        .filter_map(|note| {
-            let area = text(&note, "area");
-            let body = text(&note, "text");
-            if body.trim().is_empty() {
-                None
-            } else if area.is_empty() {
-                Some(body)
-            } else {
-                Some(format!("[{area}] {body}"))
-            }
-        })
-        .collect()
+        .filter(|note| !note_expired(note, &today))
+        .filter(|note| !text(note, "text").trim().is_empty())
+        .collect();
+    notes.sort_by(|left, right| {
+        text(right, "updated")
+            .cmp(&text(left, "updated"))
+            .then_with(|| text(left, "path").cmp(&text(right, "path")))
+    });
+    let mut total = 0;
+    let mut lines = Vec::new();
+    for note in notes {
+        let area = text(&note, "area");
+        let body = text(&note, "text");
+        let line = if area.is_empty() {
+            body
+        } else {
+            format!("[{area}] {body}")
+        };
+        let size = line.chars().count();
+        if total > 0 && total + size > MEMORY_PROMPT_CHARS {
+            break;
+        }
+        total += size;
+        lines.push(line);
+    }
+    lines
 }
 
 fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> {
@@ -672,7 +939,7 @@ fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> 
         .collect()
 }
 
-fn list_all_bots(store: &Store) -> Vec<Value> {
+pub fn list_all_bots(store: &Store) -> Vec<Value> {
     ensure_seeded(store);
     let mut bots = store.all("bots");
     bots.sort_by_key(|b| {
@@ -760,15 +1027,12 @@ fn create_bot(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Give the new bot a name.");
     }
     let id = uuid();
-    let handle = unique_handle(
-        ctx.store,
-        &text(&ctx.body, "handle"),
-        &name,
-        None,
-    );
+    let handle = unique_handle(ctx.store, &text(&ctx.body, "handle"), &name, None);
     let now = iso_now();
     let thread_id = uuid();
-    let colors = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777"];
+    let colors = [
+        "#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777",
+    ];
     let default_color = colors[ctx.store.count("bots") % colors.len()];
     let mut bot = json!({
         "id": id,
@@ -819,13 +1083,14 @@ fn update_bot(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(payload)
 }
 
-fn select_bot(ctx: &Ctx, id: &str) -> Reply {
+pub(crate) fn select_bot(ctx: &Ctx, id: &str) -> Reply {
     let mut m = ensure_seeded(ctx.store);
     if id == GROUP_ROOM_ID {
         let group_thread = text(&m, "groupThreadId");
         if let Some(obj) = m.as_object_mut() {
             obj.insert("activeBotId".to_string(), json!(GROUP_ROOM_ID));
             obj.insert("activeRoom".to_string(), json!("group"));
+            obj.insert("activeRoomId".to_string(), json!(""));
         }
         ctx.store.set_setting("bots_meta", &m);
         if !group_thread.is_empty() {
@@ -845,6 +1110,7 @@ fn select_bot(ctx: &Ctx, id: &str) -> Reply {
     if let Some(obj) = m.as_object_mut() {
         obj.insert("activeBotId".to_string(), json!(id));
         obj.insert("activeRoom".to_string(), json!("1on1"));
+        obj.insert("activeRoomId".to_string(), json!(""));
     }
     ctx.store.set_setting("bots_meta", &m);
     if !bot_thread.is_empty() {
@@ -857,12 +1123,13 @@ fn select_bot(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(list_bots_payload(ctx.store))
 }
 
-fn new_bot_chat(ctx: &Ctx, id: &str) -> Reply {
+pub(crate) fn new_bot_chat(ctx: &Ctx, id: &str) -> Reply {
     ensure_seeded(ctx.store);
     if id == GROUP_ROOM_ID {
         let fresh = uuid();
         set_group_thread(ctx.store, &fresh);
-        ctx.store.set_setting("thread", &json!({ "id": fresh, "createdAt": iso_now() }));
+        ctx.store
+            .set_setting("thread", &json!({ "id": fresh, "createdAt": iso_now() }));
         ctx.refresh();
         return Reply::ok(json!({ "threadId": fresh, "bots": list_bots_payload(ctx.store) }));
     }
@@ -873,7 +1140,8 @@ fn new_bot_chat(ctx: &Ctx, id: &str) -> Reply {
     set_bot_thread(ctx.store, id, &fresh);
     let m = meta(ctx.store);
     if text(&m, "activeBotId") == id && text(&m, "activeRoom") != "group" {
-        ctx.store.set_setting("thread", &json!({ "id": fresh, "createdAt": iso_now() }));
+        ctx.store
+            .set_setting("thread", &json!({ "id": fresh, "createdAt": iso_now() }));
     }
     ctx.refresh();
     Reply::ok(json!({ "threadId": fresh, "bots": list_bots_payload(ctx.store) }))
@@ -893,12 +1161,14 @@ fn delete_bot(ctx: &Ctx, id: &str) -> Reply {
         if let Some(obj) = m.as_object_mut() {
             obj.insert("activeBotId".to_string(), json!(MAIN_BOT_ID));
             obj.insert("activeRoom".to_string(), json!("1on1"));
+            obj.insert("activeRoomId".to_string(), json!(""));
         }
         ctx.store.set_setting("bots_meta", &m);
         if let Some(main_bot) = ctx.store.get("bots", MAIN_BOT_ID) {
             let tid = text(&main_bot, "threadId");
             if !tid.is_empty() {
-                ctx.store.set_setting("thread", &json!({ "id": tid, "createdAt": iso_now() }));
+                ctx.store
+                    .set_setting("thread", &json!({ "id": tid, "createdAt": iso_now() }));
             }
         }
     }
@@ -906,20 +1176,14 @@ fn delete_bot(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(list_bots_payload(ctx.store))
 }
 
-fn bot_context(ctx: &Ctx, id: &str) -> Reply {
+pub(crate) fn bot_context(ctx: &Ctx, id: &str) -> Reply {
     match context_snapshot(ctx.store, id) {
         Some(snap) => Reply::ok(snap),
         None => Reply::error(404, "Bot not found."),
     }
 }
 
-fn apply_bot_fields(
-    store: &Store,
-    bot: &mut Value,
-    body: &Value,
-    is_main: bool,
-    now: &str,
-) {
+fn apply_bot_fields(store: &Store, bot: &mut Value, body: &Value, is_main: bool, now: &str) {
     let self_id = text(bot, "id");
     let Some(obj) = bot.as_object_mut() else {
         return;
@@ -929,7 +1193,11 @@ fn apply_bot_fields(
     {
         obj.insert("name".to_string(), json!(name));
         if !is_main && body.get("handle").is_none() {
-            let cur_handle = obj.get("handle").and_then(Value::as_str).unwrap_or("").to_string();
+            let cur_handle = obj
+                .get("handle")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if cur_handle.is_empty() {
                 obj.insert(
                     "handle".to_string(),
@@ -938,9 +1206,7 @@ fn apply_bot_fields(
             }
         }
     }
-    if !is_main
-        && let Some(raw_handle) = body.get("handle").and_then(Value::as_str)
-    {
+    if !is_main && let Some(raw_handle) = body.get("handle").and_then(Value::as_str) {
         let fallback_name = obj.get("name").and_then(Value::as_str).unwrap_or("bot");
         let slug = unique_handle(store, raw_handle, fallback_name, Some(&self_id));
         obj.insert("handle".to_string(), json!(slug));
@@ -979,8 +1245,16 @@ fn apply_bot_fields(
 }
 
 fn sanitize_model_sel(val: &Value) -> Value {
-    let conn = val.get("connectionId").and_then(Value::as_str).unwrap_or("").trim();
-    let model = val.get("modelId").and_then(Value::as_str).unwrap_or("").trim();
+    let conn = val
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let model = val
+        .get("modelId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     if conn.is_empty() || model.is_empty() {
         return Value::Null;
     }
@@ -996,13 +1270,14 @@ fn sanitize_model_sel(val: &Value) -> Value {
     })
 }
 
-fn unique_handle(store: &Store, raw: &str, name: &str, self_id: Option<&str>) -> String {
+pub fn unique_handle(store: &Store, raw: &str, name: &str, self_id: Option<&str>) -> String {
     let base_src = if raw.trim().is_empty() { name } else { raw };
     let mut slug = String::new();
     for ch in base_src.to_lowercase().chars() {
         if ch.is_ascii_alphanumeric() {
             slug.push(ch);
-        } else if (ch == '-' || ch == '_' || ch == ' ') && !slug.ends_with('-') && !slug.is_empty() {
+        } else if (ch == '-' || ch == '_' || ch == ' ') && !slug.ends_with('-') && !slug.is_empty()
+        {
             slug.push('-');
         }
     }
@@ -1033,7 +1308,7 @@ fn unique_handle(store: &Store, raw: &str, name: &str, self_id: Option<&str>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{dispatch, seed as seed_all, Ctx};
+    use crate::api::{Ctx, dispatch, seed as seed_all};
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
     use std::collections::HashMap;
@@ -1060,6 +1335,57 @@ mod tests {
             runtime,
             owner: "owner-test",
         }
+    }
+
+    #[test]
+    fn room_mentions_select_members_and_room_history_labels_speakers() {
+        let store = Store::open_in_memory().unwrap();
+        seed_all(&store);
+        let writer = json!({
+            "id": "w1111111-1111-4111-8111-111111111111",
+            "name": "Writer",
+            "handle": "writer",
+            "role": "secondary",
+            "description": "",
+            "instructions": "",
+            "avatarColor": "#2563eb",
+            "model": Value::Null,
+            "backups": [],
+            "memorySettings": { "saving": true, "sensitive": false },
+            "threadId": "t1111111-1111-4111-8111-111111111111",
+            "createdAt": iso_now(),
+            "updatedAt": iso_now()
+        });
+        store
+            .put("bots", "w1111111-1111-4111-8111-111111111111", &writer)
+            .unwrap();
+        let members = vec![MAIN_BOT_ID.to_string(), text(&writer, "id")];
+        let all = room_target_bots(&store, "Find a role", None, &members);
+        assert_eq!(all.len(), 2);
+        let named = room_target_bots(&store, "@Writer find a role", None, &members);
+        assert_eq!(named.len(), 1);
+        assert_eq!(text(&named[0], "id"), text(&writer, "id"));
+        let explicit = room_target_bots(&store, "find a role", Some(MAIN_BOT_ID), &members);
+        assert_eq!(explicit.len(), 1);
+        assert_eq!(text(&explicit[0], "id"), MAIN_BOT_ID);
+        store
+            .put(
+                "messages",
+                "u1",
+                &json!({ "id": "u1", "threadId": "room", "role": "user", "text": "Find a role" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "a1",
+                &json!({ "id": "a1", "threadId": "room", "role": "assistant", "botId": text(&writer, "id"), "botName": "Writer", "text": "Here" }),
+            )
+            .unwrap();
+        let history = visible_room_history(&store, "room", &members);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].1, "Find a role");
+        assert!(history[1].1.starts_with("[Writer]"));
     }
 
     #[test]
@@ -1311,5 +1637,71 @@ mod tests {
         assert_eq!(sel_coder.status, 200);
         assert_eq!(sel_coder.body["activeBotId"], coder_id);
         assert_eq!(sel_coder.body["activeRoom"], "1on1");
+    }
+
+    #[test]
+    fn system_prompt_carries_active_memory_within_a_budget() {
+        let store = Store::open_in_memory().unwrap();
+        seed_all(&store);
+        let stamp = "2026-01-01T00:00:00.000Z";
+        for index in 0..10 {
+            let body = format!("NOTE{index}_START{}", "x".repeat(3_990));
+            store
+                .put(
+                    "memories",
+                    &format!("m{index}"),
+                    &json!({
+                        "id": format!("m{index}"),
+                        "botId": MAIN_BOT_ID,
+                        "path": format!("about/m{index}"),
+                        "area": "about",
+                        "text": body,
+                        "status": "stated",
+                        "updated": stamp,
+                        "sources": []
+                    }),
+                )
+                .unwrap();
+        }
+        store
+            .put(
+                "memories",
+                "expired",
+                &json!({
+                    "id": "expired",
+                    "botId": MAIN_BOT_ID,
+                    "path": "about/expired",
+                    "area": "about",
+                    "text": "EXPIRED_SECRET",
+                    "expires": "2000-01-01",
+                    "status": "stated",
+                    "updated": stamp,
+                    "sources": []
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "memories",
+                "other",
+                &json!({
+                    "id": "other",
+                    "botId": "bot-other",
+                    "path": "about/other",
+                    "area": "about",
+                    "text": "OTHER_SECRET",
+                    "status": "stated",
+                    "updated": stamp,
+                    "sources": []
+                }),
+            )
+            .unwrap();
+
+        let prompt = build_system_prompt(&store, MAIN_BOT_ID, false);
+        assert!(prompt.contains("NOTE0_START"));
+        assert!(!prompt.contains("NOTE9_START"));
+        assert!(!prompt.contains("EXPIRED_SECRET"));
+        assert!(!prompt.contains("OTHER_SECRET"));
+        assert!(prompt.chars().count() < 25_000);
     }
 }

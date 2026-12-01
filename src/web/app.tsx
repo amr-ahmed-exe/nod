@@ -7,6 +7,7 @@ import { Apps } from './pages/apps';
 import { Channels } from './pages/channels';
 import { Jobs } from './pages/jobs';
 import { Pages } from './pages/pages';
+import { Bots } from './pages/bots';
 import { Credentials, Payment } from './pages/credentials';
 import { Scheduled } from './pages/tasks';
 import { PreparedWork } from './pages/prepared';
@@ -19,16 +20,15 @@ import { ChatSkeleton } from './components/startup';
 import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
 import { Sidebar } from './components/sidebar';
-import {
-  DesktopResizeEdges,
-  DesktopTitlebar,
-  DesktopToolbar,
-} from './components/desktop-toolbar';
+import { DesktopResizeEdges, DesktopTitlebar, DesktopToolbar } from './components/desktop-toolbar';
 import { DesktopUpdateToast } from './components/desktop-update-toast';
 import { SidebarToggle } from './components/sidebar-toggle';
 import { FeedbackDialog } from './components/feedback';
 import { BotEditorDialog, BotSidebar, useBotsData } from './components/bot-workspace';
 import type { BotInfo } from '../shared/bots';
+import type { Room } from '../shared/rooms';
+import type { Agent } from '../shared/agents';
+import { RoomHeader } from './components/chat-room';
 import { post } from './lib/api';
 import { createFeedbackCapture } from './lib/feedback-capture';
 import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
@@ -117,8 +117,14 @@ function Workspace({
   settings: ReactNode;
   onReturnToMemory?(): void;
 }) {
-  const { state, streams, error, connected, refresh } = useAppState(session.user!.id);
+  const { state, streams, error, connected, refresh, resetConversation } = useAppState(
+    session.user!.id,
+  );
   const { data: botsState, refresh: refreshBots } = useBotsData();
+  const { data: agentsState, refresh: refreshAgents } = usePageData<{
+    agents: Agent[];
+    rooms: Room[];
+  }>('/api/agents');
   const [botBusy, setBotBusy] = useState(false);
   const [setupDismissed, setSetupDismissed] = useState(false);
   const [botDialog, setBotDialog] = useState<{
@@ -126,6 +132,9 @@ function Workspace({
     bot: BotInfo | null;
   } | null>(null);
   const mainBot = botsState?.bots.find((b) => b.role === 'main') ?? botsState?.bots[0] ?? null;
+  const activeRoom = state?.roomId
+    ? agentsState?.rooms.find((room) => room.id === state.roomId)
+    : undefined;
 
   useEffect(() => {
     if (
@@ -143,7 +152,7 @@ function Workspace({
     setBotBusy(true);
     try {
       await post(`/api/bots/${encodeURIComponent(id)}/select`, {});
-      await Promise.all([refreshBots(), refresh()]);
+      await Promise.all([refreshBots(), refreshAgents(), refresh()]);
     } finally {
       setBotBusy(false);
     }
@@ -154,7 +163,28 @@ function Workspace({
     try {
       await post(`/api/bots/${encodeURIComponent(id)}/select`, {});
       await post(`/api/bots/${encodeURIComponent(id)}/chat/new`, {});
-      await Promise.all([refreshBots(), refresh()]);
+      await Promise.all([refreshBots(), refreshAgents(), refresh()]);
+    } finally {
+      setBotBusy(false);
+    }
+  }
+
+  async function selectChatRoom(id: string) {
+    setBotBusy(true);
+    try {
+      await post(`/api/rooms/${encodeURIComponent(id)}/select`, {});
+      await Promise.all([refreshBots(), refreshAgents(), refresh()]);
+    } finally {
+      setBotBusy(false);
+    }
+  }
+
+  async function newChatRoom(id: string) {
+    setBotBusy(true);
+    try {
+      await post(`/api/rooms/${encodeURIComponent(id)}/select`, {});
+      await post(`/api/rooms/${encodeURIComponent(id)}/chat/new`, {});
+      await Promise.all([refreshBots(), refreshAgents(), refresh()]);
     } finally {
       setBotBusy(false);
     }
@@ -278,14 +308,26 @@ function Workspace({
               <div className="bot-chat-split">
                 <BotSidebar
                   botsState={botsState}
+                  rooms={agentsState?.rooms ?? []}
                   busy={botBusy}
                   onSelectRoom={(id) => void selectBotRoom(id)}
                   onNewChat={(id) => void newBotChat(id)}
+                  onSelectChatRoom={(id) => void selectChatRoom(id)}
+                  onNewRoomChat={(id) => void newChatRoom(id)}
                   onOpenSetup={() => setBotDialog({ mode: 'setup-main', bot: mainBot })}
                   onOpenCreate={() => setBotDialog({ mode: 'create', bot: null })}
                   onEditBot={(bot) => setBotDialog({ mode: 'edit', bot })}
                 />
                 <div className="bot-chat-main">
+                  {activeRoom && (
+                    <RoomHeader
+                      room={activeRoom}
+                      agents={agentsState?.agents ?? []}
+                      refresh={async () => {
+                        await Promise.all([refreshAgents(), refreshBots(), refresh()]);
+                      }}
+                    />
+                  )}
                   {state ? (
                     <Chat
                       ownerId={session.user!.id}
@@ -295,6 +337,7 @@ function Workspace({
                       refresh={refresh}
                       initialFocusMessageId={pendingMessageFocus}
                       onReturnToMemory={onReturnToMemory}
+                      onReset={resetConversation}
                       toolbarActions={
                         path === '/'
                           ? !desktopSettingsAvailable() && mobileHeader
@@ -338,6 +381,24 @@ function Workspace({
             {path === '/channels' && <Channels />}
             {path === '/jobs' && <Jobs />}
             {path === '/pages' && <Pages />}
+            {path === '/bots' && (
+              <Bots
+                agents={state?.agents}
+                rooms={state?.rooms ?? []}
+                refresh={refresh}
+                onOpen={(id) => {
+                  void post(`/api/rooms/${encodeURIComponent(id)}/select`, {})
+                    .catch(() => post(`/api/bots/${encodeURIComponent(id)}/select`, {}))
+                    .then(() => refresh())
+                    .then(() => navigate('/'));
+                }}
+                onStart={(id) => {
+                  void post(`/api/bots/${encodeURIComponent(id)}/select`, {})
+                    .then(() => refresh())
+                    .then(() => navigate('/'));
+                }}
+              />
+            )}
             {path === '/tasks' && (
               <Scheduled onAsk={askInChat} activity={connected ? state?.activity : undefined} />
             )}

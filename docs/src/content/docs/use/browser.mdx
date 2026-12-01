@@ -1,105 +1,63 @@
 ---
 title: Nod's browser
-description: What Nod can do in its own browser, how to take over when it needs you, and how it handles CAPTCHAs, passkeys and downloads.
+description: What Nod can read and do in its private browser, and when it asks you before a step.
 sidebar:
   order: 5
 ---
 
-import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+Nod has its own browser for websites. It runs on Nod's computer, separate from your browser. It does not share your tabs, cookies or saved passwords.
 
-Nod has its own browser, so it can use websites the way you would.
+## Read a page
 
-The browser runs on Nod's computer, separate from your own browser. It doesn't share your tabs, cookies or saved passwords.
+These steps run directly:
 
-## What Nod can do
+- Open one public HTTP or HTTPS address.
+- Read the page as text and inspect its controls.
+- Scroll, wait for text or a page state, and go back, forward or reload.
+- List open tabs and switch between them.
+- Attach a PNG screenshot of the page to the chat.
 
-- Open pages, click, type, fill forms and pick options.
-- Read the page and look at screenshots, including canvas and visual controls.
-- Run JavaScript on the page.
-- Download files and upload files from its [workspace](/use/workspace/).
-- Sign in with logins you saved in [Vault](/trust/vault/), without seeing the password.
+Ask for a snapshot when you want Nod to go back over the whole page. A ref such as `@e5` belongs to the snapshot that produced it; after the page changes, Nod takes a fresh snapshot before using a ref.
 
-Steps on the way to what you asked for just run, such as a cookie banner, adding to a basket or choosing delivery, unless you asked Nod to check with you first. Before a step that could send, submit, pay or change something you didn't ask for, Nod asks you. Paying with a card saved in Nod always needs your approval. See [Browser steps](/trust/approvals/#browser-steps) and [Payments](/trust/payments/).
+## Change a page
 
-## Take over the browser
+A step that could send, submit, save or change something always asks you first:
 
-When Nod needs you on a page, it pauses the task and opens its live browser in chat.
+- Click or hover a control.
+- Fill or type into a field.
+- Press a key or key combination.
+- Choose an option, tick a box or clear a box.
+- Drag something on the page.
+- Run a script on the page.
+- Accept or dismiss a page dialog.
 
-<Steps>
+The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
 
-1. Open Nod on the desktop or the web. The live page appears in a **Browser** panel under Nod's message, and the chat scrolls to it. The panel says **You have control** when it is ready.
-2. Click, type and scroll on the page. Use **Back** and **Reload** if you need them, or **Enlarge browser** for a bigger view.
-3. When you're finished, select **Return to Nod**. Nod looks at the page to see what you did and carries on. Returning control does not post a message for you.
+Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
-</Steps>
+## What this build doesn't do
 
-Select text in the **Browser** panel, then press `Command+C` on macOS or `Ctrl+C` on Windows or Linux to copy it to your computer's clipboard.
+- It doesn't download or upload files.
+- It doesn't sign in, use or save a login, reuse a saved browser session, or handle a passkey.
+- It asks you before entering text into a field. Nod's browser rules forbid passwords, one-time codes, card numbers and other secrets, and it refuses a selector that looks like one. The card shows the exact text, so deny a step that contains a secret, and never paste a secret into chat.
+- It doesn't take over a page for you to click and type in. You can do that step in your own browser.
+- It doesn't change a page from a scheduled or background run. Those runs can open and read public pages, wait and take screenshots; a change waits for you in chat.
+- It doesn't reach localhost, private networks, link-local addresses, cloud metadata services, or an address with embedded credentials.
+- Up to four pages can be open at once. Starting another can close the least recently used page.
 
-A task that is waiting for you in its browser shows **Open browser** on its card. If you can't find the panel, ask Nod in chat. A reply to the task closes the panel, and the task continues from what you wrote.
+## Screenshots
 
-Nod doesn't watch or act while you have the browser. If you started on Telegram or WhatsApp, open Nod to take over, because chat apps can't show the page.
+A screenshot shows the page as it was at that moment, not a live view. Nod can't read a screenshot as text, so ask for a snapshot when you need the details.
 
-If the view disconnects, Nod keeps the task waiting. Select **Reconnect view** to try again. The browser stays held for up to 30 minutes. After that, Nod can close it to make room for other work, and the page can be lost. Reconnecting does not repeat your last input.
+## Privacy
 
-Pointer input follows the page’s zoom level in both the chat and enlarged views and keeps working while the next frame loads.
+The browser keeps its own cookies and local storage on Nod's computer. They are not your browser's cookies. Clearing this browser's data does not clear your browser, and signing in on your browser does not sign in Nod.
 
-Changing the view or selecting **Return to Nod** waits for pending input to reach the browser. If input fails, Nod shows an error and doesn't repeat it. Check the page before trying again.
-
-## CAPTCHAs and human checks
-
-Nod tries a challenge first. It reads the instructions, looks at fresh screenshots and makes up to three informed attempts. It stops at a block, rate limit or lockout. Then it hands the browser to you and says what it tried.
-
-:::caution
-Solving a challenge is up to the model. Some challenges block automated browsers, and Nod won't always succeed.
-:::
-
-## Passkeys and sign-in on another device
-
-- **Passkeys.** Your passkeys live on your own devices, so Nod's browser can't use them. A passkey request there fails right away instead of opening a prompt you can't see. Use another sign-in method, such as a password saved in Vault.
-- **Approval on your phone.** When a site asks you to approve on another device, Nod tells you what the page says. Then it checks the page every 15 seconds, up to eight times, and continues once the page confirms. It stops if the request is denied or expires, and asks you if the result stays unclear.
-
-## A browser for each job
-
-The chat, every scheduled or background run and every subagent have their own browser. Each opens one only when it needs it.
-
-```mermaid
-flowchart LR
-  chat[Chat]:::accent --> b1[Chat browser]
-  sub[Subagents] --> b2[A browser each]
-  run[Scheduled run] --> b3[Its own browser]
-  b1 -- Hands over --> you([You]):::accent
-```
-
-When you ask for several independent things, such as prices from three shops, Nod can split the work between subagents that browse at the same time, then combine what they found.
-
-The chat or a background task can hand its browser to you. Each view belongs to that specific question. **Return to Nod** continues that task in its original channel. Subagents return blockers to the parent. Other browsers are deleted when their work ends.
-
-Up to four browsers run at once. Other work waits when all four are busy. Nod never closes a browser used in the last five minutes for another job. One idle for longer can be closed, even in the middle of a task, but one waiting for you stays open for 30 minutes.
-
-## Downloads
-
-Nod downloads files into its workspace, up to 90 MB each, and uploads workspace files of the same size. In a conversation it also sends them to you, when your chat app takes files of that size. Downloads from background work stay private until Nod shares them.
-
-## Sign in to websites
-
-<CardGrid>
-  <LinkCard
-    title="Vault and saved logins"
-    href="/trust/vault/"
-    description="Save a login once. Nod signs in without seeing it."
-  />
-  <LinkCard
-    title="Saved browser sessions"
-    href="/trust/browser-sessions/"
-    description="Reuse a signed-in browser on websites you allow."
-  />
-</CardGrid>
-
-After you sign in by hand, Nod may offer **Save login in Vault** for next time.
+A page can see the address Nod opened and anything Nod types there. Nod types only what you approve in a browser card.
 
 ## Related resources
 
 - [Chat with Nod](/use/chat/)
 - [Workspace and files](/use/workspace/)
-- [Payments](/trust/payments/)
+- [Approvals](/trust/approvals/)
 - [Sandbox and browser](/how-it-works/sandbox-and-browser/)

@@ -1,56 +1,55 @@
 ---
 title: One use, one result
-description: Why Nod never runs approved or private work twice, and what to do when a result is uncertain.
+description: Why Nod never runs an approved app action or browser step twice, and what to do when a result is uncertain.
 sidebar:
   order: 10
 ---
 
-Nod never runs an approved action or a private entry twice. If it can't tell whether something happened, it says so, and you check before anyone tries again.
+Nod never runs an approved action or browser step twice. If it can't tell whether something happened, it says so, and you check before anyone tries again.
 
-## A claim before every private step
+## A claim before a confirmed action
 
-Before the server enters a saved login, a code or a card, it saves a claim in its database. Each operation can be claimed once. Two open tabs, two replies or a lost response can't run it a second time.
+When you approve an app action, the server saves the exact action and arguments with a claim. The claim can be used once. A second reply, a reload or a retried request can't run it again.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> Running: claim saved
-  Running --> Submitted: entry finished
-  Running --> Uncertain: interrupted or failed
-  Submitted --> [*]
+  Running --> Done: result recorded
+  Running --> Uncertain: interrupted or no result
+  Done --> [*]
   Uncertain --> [*]
 ```
 
-| State     | What it means                                                         | What happens next                       |
-| --------- | --------------------------------------------------------------------- | --------------------------------------- |
-| Running   | The server is entering and submitting the values                      | Nod waits                               |
-| Submitted | The values were entered, and any chosen submit button was pressed     | Nod reads the page to see if it worked  |
-| Uncertain | The step may have reached the website, but the result wasn't recorded | Check the result before another attempt |
+| State     | What it means                                            | What happens next                    |
+| --------- | -------------------------------------------------------- | ------------------------------------ |
+| Running   | The server is running the exact approved action          | Nod waits                            |
+| Done      | The action returned a result                             | The task continues from that result  |
+| Uncertain | The action may have run, but the result was not recorded | Check the app before another attempt |
 
-**Submitted** doesn't mean the sign-in or payment succeeded. Only the website knows that, so Nod checks the page.
+**Done** doesn't prove the outside service did what you wanted. The service's result is the result. Nod reports it and continues.
 
-**Uncertain** means the step may have reached the website. Nod keeps the claim and never replays it. Ask Nod to look at the page, the order or the account first. A new attempt is a new, explicit request.
+**Uncertain** means the action may have reached the app. Nod keeps the claim and never replays it. Check the app, the order or the account first. A new attempt is a new, explicit request.
 
-## Confirmed app actions work the same way
+## Browser steps
 
-When you say yes to an app action, the server runs that saved action once, and the task continues from the result. If the action can no longer run, for example because the account was disconnected after Nod asked, nothing is sent and the task continues knowing that. If it fails or is interrupted, it becomes uncertain, and Nod asks you to check the app before trying again. It never runs again on its own.
+A browser mutation has the same rule. **Allow once** is bound to the page, control and exact arguments shown on the card. It runs once. If the page or control changed, or the bridge answer is missing, Nod refuses the step and does not retry. Inspect the page and ask again.
 
 ## Tasks and actions aren't retried
 
-| What                                   | If it fails                                                                                                                                            |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A task                                 | It ends with a message asking you to check what happened, or say continue                                                                              |
-| A tool call                            | It isn't repeated                                                                                                                                      |
-| A confirmed app action                 | It becomes uncertain                                                                                                                                   |
-| A private entry or payment             | It becomes uncertain                                                                                                                                   |
-| A saved login that doesn't get through | Nod checks the page and doesn't enter that login again in the task. The next try opens the private form, where you pick a login or type a new password |
-| A model request                        | A temporary provider error is retried up to three times                                                                                                |
+| What                   | If it fails                                                               |
+| ---------------------- | ------------------------------------------------------------------------- |
+| A task                 | It ends with a message asking you to check what happened, or say continue |
+| A tool call            | It isn't repeated                                                         |
+| A confirmed app action | It becomes uncertain                                                      |
+| A browser mutation     | It refuses or becomes uncertain; it is never repeated                     |
+| A model request        | A temporary provider error can be retried for that request                |
 
 ## Stop and restarts
 
-**Stop** cancels running, queued and waiting tasks. A form or code you submit late can't restart them. Stop can't undo anything that already reached a website or app. If you stop just after approving an app action, Nod still learns whether it ran, or that its result is uncertain, the next time you write in that conversation or task.
+**Stop** cancels the running turn and its queued tools. A late approval can't restart them. Stop can't undo anything that already reached an app or website.
 
-After Nod restarts, any claim or confirmed action that was still running becomes uncertain. Nothing that was in progress runs again.
+After Nod restarts, a confirmed action that was still running becomes uncertain. Nothing that was in progress runs again.
 
 :::tip
 When Nod says a result is uncertain, ask it to check: "Did the order go through?" It reads the page or app without submitting again.
@@ -58,7 +57,7 @@ When Nod says a result is uncertain, ask it to check: "Did the order go through?
 
 ## Where this is enforced
 
-[`src/server/vault-use.ts`](https://github.com/n8n-io/nod/blob/main/src/server/vault-use.ts) (claims and states) · [`src/server/approvals.ts`](https://github.com/n8n-io/nod/blob/main/src/server/approvals.ts) (confirmed actions) · [`src/server/payments.ts`](https://github.com/n8n-io/nod/blob/main/src/server/payments.ts) (payment outcomes)
+[`nod-rs/src/api/approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs) (claims and confirmed actions) - [`nod-rs/src/api/computer_use.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/computer_use.rs) (exact action arguments) - [`nod-rs/src/api/browser.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/browser.rs) (browser steps)
 
 ## Related resources
 

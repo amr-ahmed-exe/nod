@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const NOD_WSL_REQUIRED: &str = "NOD_WSL_REQUIRED";
 pub const RUNTIME_ARCHIVE_REQUIRED: &str = "RUNTIME_ARCHIVE_REQUIRED";
@@ -19,6 +19,8 @@ pub const NOD_COMPUTER_IDENTITY_CHANGED: &str = "NOD_COMPUTER_IDENTITY_CHANGED";
 pub const NOD_RUNTIME_BUSY: &str = "NOD_RUNTIME_BUSY";
 #[allow(dead_code)]
 pub const NOD_RUNTIME_UNSUPPORTED: &str = "NOD_RUNTIME_UNSUPPORTED";
+pub const NOD_SERVER_UNAVAILABLE: &str = "NOD_SERVER_UNAVAILABLE";
+pub const NOD_SERVER_MANAGED: &str = "NOD_SERVER_MANAGED";
 
 const MESSAGE_LIMIT: usize = 2_000;
 const DETAILS_LIMIT: usize = 256 * 1024;
@@ -65,6 +67,8 @@ pub struct RuntimeError {
     pub exit_code: Option<i64>,
     pub wsl_code: Option<String>,
     pub restart_required: bool,
+    pub unsupported: bool,
+    pub needs_server_connection: bool,
     pub actions: Vec<Value>,
 }
 
@@ -82,6 +86,8 @@ impl RuntimeError {
             exit_code: None,
             wsl_code: None,
             restart_required: false,
+            unsupported: false,
+            needs_server_connection: false,
             actions: Vec::new(),
         }
     }
@@ -132,6 +138,8 @@ impl RuntimeError {
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
             "restartRequired": self.restart_required,
+            "unsupported": self.unsupported,
+            "needsServerConnection": self.needs_server_connection,
             "actions": self.actions
         });
         if !self.details.is_empty() {
@@ -232,6 +240,28 @@ impl RuntimeError {
         .action("import-runtime", "Choose runtime file")
     }
 
+    pub fn unsupported_platform(message: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::new(NOD_RUNTIME_UNSUPPORTED, message)
+            .step("platform")
+            .retryable(false)
+            .unsupported()
+            .needs_server_connection()
+            .reason(detail)
+    }
+
+    pub fn server_unavailable(
+        message: impl Into<String>,
+        detail: impl AsRef<str>,
+        redactor: &Redactor,
+    ) -> Self {
+        let mut error = Self::new(NOD_SERVER_UNAVAILABLE, message)
+            .step("docker")
+            .retryable(true)
+            .action("retry", "Try again");
+        error.details = redactor.redact(detail.as_ref(), DETAILS_LIMIT);
+        error
+    }
+
     pub fn import_failed(detail: impl AsRef<str>, redactor: &Redactor) -> Self {
         let mut error = Self::new(
             NOD_WSL_IMPORT_FAILED,
@@ -307,6 +337,16 @@ impl RuntimeError {
         self.needs_storage = true;
         self
     }
+
+    pub fn unsupported(mut self) -> Self {
+        self.unsupported = true;
+        self
+    }
+
+    pub fn needs_server_connection(mut self) -> Self {
+        self.needs_server_connection = true;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -328,11 +368,18 @@ impl Redactor {
         if !path.is_empty() {
             let alternate = path.replace('\\', "/");
             self.masks.push((path, label.to_string()));
-            if alternate != self.masks.last().map(|item| item.0.clone()).unwrap_or_default() {
+            if alternate
+                != self
+                    .masks
+                    .last()
+                    .map(|item| item.0.clone())
+                    .unwrap_or_default()
+            {
                 self.masks.push((alternate, label.to_string()));
             }
         }
-        self.masks.sort_by_key(|left| std::cmp::Reverse(left.0.len()));
+        self.masks
+            .sort_by_key(|left| std::cmp::Reverse(left.0.len()));
         self
     }
 
@@ -341,7 +388,8 @@ impl Redactor {
         if value.len() >= 8 {
             self.masks.push((value, "[redacted]".to_string()));
         }
-        self.masks.sort_by_key(|left| std::cmp::Reverse(left.0.len()));
+        self.masks
+            .sort_by_key(|left| std::cmp::Reverse(left.0.len()));
         self
     }
 
@@ -444,7 +492,11 @@ fn mask_bearer(value: &str) -> String {
         output.push_str("Bearer [redacted]");
         rest = &rest[index + 7..];
         while let Some(character) = rest.chars().next() {
-            if character.is_ascii_alphanumeric() || character == '.' || character == '_' || character == '-' {
+            if character.is_ascii_alphanumeric()
+                || character == '.'
+                || character == '_'
+                || character == '-'
+            {
                 rest = &rest[character.len_utf8()..];
             } else {
                 break;
@@ -473,7 +525,9 @@ fn mask_postgres_urls(value: &str) -> String {
         output.push_str("postgresql://[redacted]");
         let after = &rest[index..];
         let end = after
-            .find(|character: char| character.is_whitespace() || character == '"' || character == '\'')
+            .find(|character: char| {
+                character.is_whitespace() || character == '"' || character == '\''
+            })
             .unwrap_or(after.len());
         rest = &after[end..];
     }
@@ -489,17 +543,19 @@ pub fn parse_wsl_code(value: &str) -> Option<String> {
         return Some(known);
     }
     for segment in value.split_whitespace() {
-        let trimmed = segment.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '/' && ch != '_');
+        let trimmed =
+            segment.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '/' && ch != '_');
         if let Some(rest) = trimmed.strip_prefix("Wsl/")
-            && let Some(last) = rest.split('/').rfind(|part| !part.is_empty()) {
-                let code: String = last
-                    .chars()
-                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-                    .collect();
-                if !code.is_empty() {
-                    return Some(code);
-                }
+            && let Some(last) = rest.split('/').rfind(|part| !part.is_empty())
+        {
+            let code: String = last
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            if !code.is_empty() {
+                return Some(code);
             }
+        }
     }
     None
 }
@@ -509,7 +565,9 @@ pub fn is_missing_wsl_exit(code: Option<i32>) -> bool {
 }
 
 pub fn is_unrepairable_wsl_code(value: &str) -> bool {
-    UNREPAIRABLE_WSL_CODES.iter().any(|code| value.contains(*code))
+    UNREPAIRABLE_WSL_CODES
+        .iter()
+        .any(|code| value.contains(*code))
 }
 
 pub fn bounded_message(value: impl Into<String>) -> String {
@@ -542,7 +600,10 @@ pub fn human_bytes(bytes: u64) -> String {
 }
 
 pub fn is_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 pub fn is_safe_relative_path(value: &str) -> bool {

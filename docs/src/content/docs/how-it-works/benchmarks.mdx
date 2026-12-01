@@ -7,6 +7,13 @@ sidebar:
 ---
 
 import '../../../styles/benchmarks.css';
+import { Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Upstream results">
+  These results describe upstream Nod's TypeScript evaluation harness. This Rust fork does not
+  include that harness, the scenario runners or the measured runs, so you can't reproduce or extend
+  them from this checkout.
+</Aside>
 
 <div class="benchmark-report">
 

@@ -9,10 +9,10 @@ Configure a source install or self-hosted server through environment variables. 
 
 ## How settings work
 
-- A source install reads `.env` in the repository folder. Git ignores it. `pnpm start` creates it from `.env.example`, readable only by you.
+- A source install reads `.env` in the repository folder. Git ignores it. Create it from `.env.example` and keep it readable only by you.
 - The [self-hosting stack](/deploy/self-host/) has its own `.env` in `deployment/self-host/`. Keep it private and include it in your backup.
 - For a direct source install, a variable set in your shell wins over the same variable in the repository `.env`.
-- For the self-hosting stack, put application settings in its private `.env`. Compose passes all supported model variables from this file through `env_file`; no edits to `compose.yaml` are needed. It does not forward arbitrary variables from your host shell. Keep `NOD_AUTH_TOKEN`, `NOD_VAULT_KEY`, and `NOD_POSTGRES_PASSWORD` in `.env` and unset shell overrides before setup or Compose.
+- For the self-hosting stack, put application settings in its private `.env`. Compose passes all supported model variables from this file through `env_file`; no edits to `compose.yaml` are needed. It does not forward arbitrary variables from your host shell. Keep `NOD_AUTH_TOKEN` and the reserved `NOD_VAULT_KEY` value in `.env` and unset shell overrides before setup or Compose.
 - Nod reads settings when it starts. After editing `.env`, [apply the configuration changes](#apply-configuration-changes).
 - Most things don't need a variable. You connect models, apps and channels in the app, and Nod saves them encrypted.
 - The desktop app doesn't read `.env`. When connected to a server, it uses that server's configuration. Its server address and token are client settings.
@@ -45,10 +45,7 @@ For a direct source install, stop and start the Nod process. The desktop app doe
 | `PORT`                    | The local port for the app and API.                                                                                                                                  | `4310`                                              |
 | `NOD_HOST`                | The address the server listens on. Use `0.0.0.0` inside the self-hosting container. A non-loopback address requires `NOD_AUTH_TOKEN`.                                | `127.0.0.1`                                         |
 | `NOD_AUTH_TOKEN`          | The access token for the web and desktop clients: at least 43 letters, digits, `_`, or `-`. Required for a remote bind or public URL. Never printed in startup logs. | Unset; local installs generate a private access key |
-| `NOD_DATA_ROOT`           | The folder for local data: sessions, workspace files and the access key.                                                                                             | `.local`                                            |
-| `NOD_POSTGRES_PASSWORD`   | The password of the local PostgreSQL container. `pnpm start` generates one and saves it. A value you set needs at least 43 letters, digits, `_` or `-`.              | Generated                                           |
-| `DATABASE_URL`            | The PostgreSQL connection. `pnpm start` fills it in for the local container on `127.0.0.1:54329`. Set another URL to use your own database.                          | Local container                                     |
-| `DATABASE_POOL_MAX`       | The most database connections the server opens.                                                                                                                      | `12`                                                |
+| `NOD_DATA_DIR`            | The folder for local data: SQLite, profiles and workspace files.                                                                                                     | OS app data folder                                  |
 | `NOD_PUBLIC_URL`          | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.   | `http://localhost:<PORT>`                           |
 | `NOD_PRIVACY_NOTICE_FILE` | A Markdown privacy notice served at `/privacy`.                                                                                                                      | No notice                                           |
 
@@ -114,13 +111,13 @@ The service operator configures the Composio project and app authorization setti
 
 ## Vault
 
-| Variable        | What it does                                                                                                                                         | Default                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `NOD_VAULT_KEY` | A base64 32-byte key that encrypts saved credentials. Overrides automatic source-install key storage. The self-hosting stack generates it in `.env`. | Unset for source installs |
+| Variable        | What it does                                                                                                 | Default                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| `NOD_VAULT_KEY` | Reserved for a future Vault key. The self-hosting stack generates one, but this Rust build does not read it. | Unset for source installs |
 
-For an explicitly managed server key, create it with `openssl rand -base64 32`. Without it, macOS source installs use Keychain, and Linux source installs use `NOD_DATA_ROOT/vault/master-key`, outside the sandbox. Other source platforms require `NOD_VAULT_KEY`. The Linux key directory and file must be owned by the server user and private. Desktop uses its OS-protected key.
+The Windows app protects saved values with Windows DPAPI for the current Windows user. A Linux desktop or headless server has no OS key store in this build: its saved values rely on the permissions of `NOD_DATA_DIR/nod.sqlite3` and of the `server-data` volume. Run the server as a dedicated account and restrict that folder and its backups. To generate the reserved value, use `openssl rand -base64 32`.
 
-Nod never generates a replacement when encrypted data already exists. Restore the original key if it is missing. Back up the private key separately alongside the encrypted database; a database backup alone cannot recover saved credentials.
+Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup includes the saved values in plaintext inside the database file; protect the backup as carefully as the server.
 
 :::danger[Back up the Vault key]
 Saved credentials can't be read without it. Keep a copy somewhere safe, outside the repository.
@@ -173,9 +170,9 @@ To switch to polling, remove the webhook with Telegram's [deleteWebhook method](
 
 | Variable                          | What it does                                                                                                                                                                    | Default                                                                                                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NOD_ANALYTICS_ENABLED`           | `false` turns off usage data for everyone. `true` turns them on in development too. Each owner can still turn it off.                                                           | On with `pnpm start`, off with `pnpm run dev`                                                                                               |
+| `NOD_ANALYTICS_ENABLED`           | `false` turns off usage data for everyone. `true` turns them on in development too. Each owner can still turn it off.                                                           | Off; each owner can turn it on                                                                                                              |     |
 | `NOD_ANALYTICS_ENVIRONMENT`       | The label on events: `production` or `development`.                                                                                                                             | `production` with `NODE_ENV=production`, unless `NOD_APP_VERSION` is a pre-release; desktop sets it to `production` only for release builds |
-| `NOD_APP_VERSION`                 | Release `x.y.z` (optional `-`/`+` suffix) or lowercase hex source revision (7–64 characters) in analytics events and feedback reports. Other values are omitted from analytics. | Packaged app version, verified private-bundle revision, or clean Nod repository-root revision with `pnpm start`; otherwise omitted          |
+| `NOD_APP_VERSION`                 | Release `x.y.z` (optional `-`/`+` suffix) or lowercase hex source revision (7–64 characters) in analytics events and feedback reports. Other values are omitted from analytics. | Packaged app version, bundle revision, or clean repository revision; otherwise omitted                                                      |
 | `NOD_FEEDBACK_ENABLED`            | `false` disables feedback submissions and status checks, regardless of the configured collector.                                                                                | Enabled                                                                                                                                     |
 | `NOD_FEEDBACK_URL`                | The HTTPS address that receives reports and feedback sent from **Report bug**. An empty value turns submission off.                                                             | The Nod team at n8n                                                                                                                         |
 | `NOD_FEEDBACK_RECEIPT_URL_PREFIX` | Required with a custom collector. An HTTPS issue collection URL ending in `/`; receipts must belong to that origin and path.                                                    | n8n's Linear `LAB` issues for the default collector                                                                                         |
@@ -257,19 +254,18 @@ These values belong in `deployment/self-host/.env` and control Compose. They are
 | `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                        | `3g`                                                   |
 | `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                      | `2g`                                                   |
 
-Compose sets `NOD_HOST`, `NOD_DATA_ROOT`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `NODE_ENV`, and `NOD_ENVIRONMENT` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
+Compose sets `NOD_SERVER`, `NOD_HOST`, `PORT`, `NOD_DATA_DIR`, `NOD_PUBLIC_URL`, `NOD_AUTH_TOKEN`, `NOD_VAULT_KEY`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `DOCKER_HOST`, `DOCKER_CONFIG` and `NODE_ENV` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
 
-Set `DATABASE_URL` only to use an external PostgreSQL server. The bundled database still starts, but Nod uses the external database. The backup and restore commands support the bundled database only.
+Back up and restore the whole stack with `sh backup.sh` and `sh restore.sh`. The server keeps its SQLite database, profiles and workspace files in the named volumes; there is no separate database service to back up.
 
 ## Advanced source installs
 
 The packaged server supplies these values. Change them only when you run a custom source layout.
 
-| Variable          | What it does                                                                                                                 | Default                  |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `NOD_WEB_ROOT`    | Directory containing the built web app.                                                                                      | `dist/web`               |
-| `NODE_ENV`        | Use `production` for a persistent server. Also controls development behavior and analytics defaults.                         | Set by the start command |
-| `NOD_ENVIRONMENT` | Runtime environment label. The conversation-reset development control is available only in `development` outside production. | `development`            |
+| Variable       | What it does                                                                                         | Default                  |
+| -------------- | ---------------------------------------------------------------------------------------------------- | ------------------------ |
+| `NOD_WEB_ROOT` | Directory containing the built web app. Development override.                                        | Embedded `nod-rs/web`    |
+| `NODE_ENV`     | Use `production` for a persistent server. Also controls development behavior and analytics defaults. | Set by the start command |
 
 Variables beginning `NOD_DESKTOP_` and `NOD_TEST_` are internal runtime and test settings. Do not use them to configure a self-hosted server.
 

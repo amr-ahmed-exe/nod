@@ -22,6 +22,7 @@ import { PauseSwitch, ScheduleEditor, useDirectChange } from '../components/plan
 import { Button, Loading, Notice } from '../components/ui';
 import { money } from '../lib/money';
 import { ScheduleCost, ScheduleModel } from '../components/model-choices';
+import { ScheduleAgent } from '../components/schedule-agent';
 
 export function ScheduleRow({
   schedule,
@@ -247,6 +248,7 @@ export function ScheduleRow({
           </p>
         </div>
         <div className="schedule-row-model">
+          <ScheduleAgent schedule={schedule} />
           <ScheduleModel schedule={schedule} />
         </div>
         <Button

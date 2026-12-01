@@ -4,6 +4,8 @@ COPY src/providers/docker/install-rtk.sh /tmp/install-rtk.sh
 RUN if [ "$(uname -m)" = "x86_64" ]; then sh /tmp/install-rtk.sh prebuilt; else apk add --no-cache cargo rust && sh /tmp/install-rtk.sh; fi
 
 FROM alpine:3.21
+ARG NOD_SOURCE_REVISION=""
+LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
 ARG NOD_RUNTIME_REFRESH
 RUN apk add --no-cache \
     nodejs npm iptables ip6tables python3 py3-pip py3-requests py3-beautifulsoup4 \

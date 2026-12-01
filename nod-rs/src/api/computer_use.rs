@@ -3,7 +3,7 @@
 use super::{Ctx, Reply};
 use crate::db::Store;
 use crate::runtime::storage;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const BLOCKED_APPS: &[&str] = &[
     "1password",
@@ -23,6 +23,18 @@ const BLOCKED_APPS: &[&str] = &[
 ];
 
 const APPROVAL_REQUIRED_ACTIONS: &[&str] = &[
+    "click",
+    "fill",
+    "type",
+    "press",
+    "select",
+    "check",
+    "uncheck",
+    "hover",
+    "drag",
+    "evaluate",
+    "accept_dialog",
+    "dismiss_dialog",
     "commit",
     "sign_in",
     "signin",
@@ -79,29 +91,31 @@ impl TrustGuard {
         storage::sha256_bytes(canonical.as_bytes())
     }
 
-    /// Verifies trust policy for a browser or computer-use operation.
-    pub fn verify(store: &Store, input: &TrustCheckInput) -> TrustDecision {
+    /// Returns why an operation is blocked, before any approval question is created.
+    pub fn deny_reason(store: &Store, input: &TrustCheckInput) -> Option<String> {
         if input.is_password_field {
-            return TrustDecision::Denied {
-                reason: "Password and secret input fields are blocked from automation.".into(),
-            };
+            return Some("Password and secret input fields are blocked from automation.".into());
         }
         if let Some(target) = &input.target {
             let lower = target.to_ascii_lowercase();
             if BLOCKED_APPS.iter().any(|app| lower.contains(app)) {
-                return TrustDecision::Denied {
-                    reason: "This application is restricted by Nod safety policy.".into(),
-                };
+                return Some("This application is restricted by Nod safety policy.".into());
             }
             let keep_out = keep_out_list(store, &input.owner);
             if keep_out
                 .iter()
                 .any(|rule| !rule.is_empty() && lower.contains(&rule.to_ascii_lowercase()))
             {
-                return TrustDecision::Denied {
-                    reason: "This app or site is in your Keep Out list.".into(),
-                };
+                return Some("This app or site is in your Keep Out list.".into());
             }
+        }
+        None
+    }
+
+    /// Verifies trust policy for a browser or computer-use operation.
+    pub fn verify(store: &Store, input: &TrustCheckInput) -> TrustDecision {
+        if let Some(reason) = Self::deny_reason(store, input) {
+            return TrustDecision::Denied { reason };
         }
 
         let normalized_action = input.action.to_ascii_lowercase();
@@ -354,7 +368,10 @@ fn add_keep_out(ctx: &Ctx) -> Reply {
     }
     let key = keep_out_key(ctx.owner);
     let mut items = keep_out_list(ctx.store, ctx.owner);
-    if !items.iter().any(|existing| existing.eq_ignore_ascii_case(target)) {
+    if !items
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(target))
+    {
         items.push(target.to_string());
     }
     ctx.store.set_setting(&key, &json!(items));
@@ -421,7 +438,11 @@ fn execute_action(ctx: &Ctx) -> Reply {
         owner: ctx.owner.to_string(),
         surface: "computer-use".to_string(),
         action: action.to_string(),
-        target: ctx.body.get("target").and_then(Value::as_str).map(str::to_string),
+        target: ctx
+            .body
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         args: ctx.body.clone(),
         approval_token: ctx
             .body
@@ -469,18 +490,22 @@ fn consume_matching_approval(store: &Store, owner: &str, token: &str, digest: &s
         let is_approved = item.get("status").and_then(Value::as_str) == Some("approved");
         let same_token = item.get("token").and_then(Value::as_str) == Some(token);
         let same_digest = item.get("digest").and_then(Value::as_str) == Some(digest);
-        if same_owner && is_approved && same_token && same_digest
-            && let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string) {
-                if let Some(obj) = item.as_object_mut() {
-                    obj.insert("status".to_string(), json!("consumed"));
-                    obj.remove("token");
-                    obj.insert("consumedAt".to_string(), json!(storage::now_iso()));
-                }
-                if store.put("trust_approvals", &id, &item).is_ok() {
-                    return true;
-                }
-                return false;
+        if same_owner
+            && is_approved
+            && same_token
+            && same_digest
+            && let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string)
+        {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("status".to_string(), json!("consumed"));
+                obj.remove("token");
+                obj.insert("consumedAt".to_string(), json!(storage::now_iso()));
             }
+            if store.put("trust_approvals", &id, &item).is_ok() {
+                return true;
+            }
+            return false;
+        }
     }
     false
 }
@@ -519,6 +544,70 @@ mod tests {
             TrustGuard::verify(&store, &app_input),
             TrustDecision::Denied { .. }
         ));
+    }
+
+    #[test]
+    fn trust_guard_requires_approval_for_browser_mutations() {
+        let store = Store::open_in_memory().unwrap();
+        for action in [
+            "click",
+            "fill",
+            "type",
+            "press",
+            "select",
+            "check",
+            "uncheck",
+            "hover",
+            "drag",
+            "evaluate",
+            "accept_dialog",
+            "dismiss_dialog",
+        ] {
+            let input = TrustCheckInput {
+                owner: "owner-1".into(),
+                surface: "browser".into(),
+                action: action.into(),
+                target: Some("https://example.com/".into()),
+                args: json!({ "action": action }),
+                approval_token: None,
+                is_password_field: false,
+            };
+            assert!(
+                matches!(
+                    TrustGuard::verify(&store, &input),
+                    TrustDecision::ApprovalRequired { .. }
+                ),
+                "{action} must require approval"
+            );
+        }
+
+        for action in [
+            "open",
+            "snapshot",
+            "scroll",
+            "back",
+            "forward",
+            "reload",
+            "tab_list",
+            "tab_switch",
+            "wait",
+            "screenshot",
+        ] {
+            let input = TrustCheckInput {
+                owner: "owner-1".into(),
+                surface: "browser".into(),
+                action: action.into(),
+                target: Some("https://example.com/".into()),
+                args: json!({ "action": action }),
+                approval_token: None,
+                is_password_field: false,
+            };
+            assert_eq!(
+                TrustGuard::verify(&store, &input),
+                TrustDecision::Allowed,
+                "{action} must run directly"
+            );
+        }
     }
 
     #[test]

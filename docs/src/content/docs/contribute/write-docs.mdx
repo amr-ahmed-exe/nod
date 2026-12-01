@@ -154,7 +154,7 @@ Nod's docs follow the [n8n docs style](https://docs.n8n.io/contribute/contributi
 
 ### Formatting
 
-- Headings use sentence case and say what the section is about: "Approve a payment", not "Payments flow".
+- Headings use sentence case and say what the section is about: "Approval cards", not "Trust flow".
 - UI labels are bold and match the app exactly: **Settings → Memory**, **Sign in again**.
 - File names, commands, settings and code are in `code`. Placeholders look like `<your-key>`.
 - Use the Oxford comma, one space between sentences, and no em dashes or ellipses.
@@ -173,10 +173,10 @@ Nod's docs follow the [n8n docs style](https://docs.n8n.io/contribute/contributi
 Write internal links as site paths that start and end with `/`. The build adds the `/docs/` prefix and checks that every page and heading exists.
 
 ```md
-See [Approve one payment](/trust/payments/#approve-one-payment).
+See [Approval cards](/trust/approvals/#what-waits-for-a-card).
 ```
 
-Link to source files with full GitHub URLs, such as [`src/server/trust.ts`](https://github.com/n8n-io/nod/blob/main/src/server/trust.ts). Link at the first useful mention only.
+Link to source files with full GitHub URLs, such as [`nod-rs/src/api/approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs). Link at the first useful mention only.
 
 ## Components
 
@@ -207,8 +207,8 @@ A **danger** aside warns about data loss or a security risk.
 :::
 
 ```md
-:::caution[Back up the Vault key]
-Saved logins can't be read without it.
+:::caution[Protect the data folder]
+On Windows, saved Vault values are tied to the Windows account through DPAPI. On Linux, restrict the data folder and its backups.
 :::
 ```
 
@@ -231,11 +231,11 @@ Wrap a numbered list in `<Steps>` for a procedure. Each step starts with a verb.
 Use tabs when the same task differs by platform or setup.
 
 <Tabs syncKey="platform">
-  <TabItem label="macOS" icon="apple">
-    Nod keeps the Vault key in the macOS Keychain.
+  <TabItem label="Windows" icon="seti:windows">
+    Nod encrypts saved Vault values with Windows DPAPI for the current Windows user.
   </TabItem>
   <TabItem label="Linux" icon="linux">
-    The Flatpak protects the Vault key with your desktop's Secret Service.
+    Nod keeps saved Vault values in its data folder and relies on file ownership and permissions.
   </TabItem>
 </Tabs>
 
@@ -268,16 +268,14 @@ Mark status inline: <Badge text="Preview" variant="caution" /> <Badge text="Loca
 
 Give a code block a `title` when it's a file or a terminal. Mark lines to draw attention.
 
-```sh title=".env" {2} ins={3}
+```sh title=".env" {2}
 PORT=4310
-NOD_VAULT_KEY=<your-key>
 OPENAI_API_KEY=<your-key>
 ```
 
 ````md
-```sh title=".env" {2} ins={3}
+```sh title=".env" {2}
 PORT=4310
-NOD_VAULT_KEY=<your-key>
 OPENAI_API_KEY=<your-key>
 ```
 ````
@@ -337,12 +335,12 @@ sequenceDiagram
   participant Nod
   participant Server
   participant Site as Website
-  You->>Nod: Read the report with my saved login
-  Nod->>Server: Use this account on this website
-  Server->>Server: Check task, account and website
-  Server->>Site: Fill in and submit privately
-  Site-->>Nod: Page after sign-in, secrets masked
-  Nod-->>You: Here is the report
+  You->>Nod: Read the public report
+  Nod->>Server: Open this page
+  Server->>Server: Check a public address
+  Server->>Site: Read the page
+  Site-->>Nod: Text and controls
+  Nod-->>You: The summary
 ```
 
 ### State diagram

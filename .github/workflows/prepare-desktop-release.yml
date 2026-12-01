@@ -1,0 +1,120 @@
+name: Prepare desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 1.0.0. Leave empty for the next patch.
+        type: string
+        required: false
+      highlights:
+        description: Public Markdown highlights for this release.
+        type: string
+        required: true
+      video:
+        description: Optional JSON video metadata with url and releaseSha256.
+        type: string
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: prepare-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Open or reset the desktop release pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Wait for CI on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          run=""
+          for attempt in $(seq 1 60); do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -c "$SOURCE" -L 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run" ]; then break; fi
+            sleep 10
+          done
+          if [ -z "$run" ]; then echo "CI did not start for $SOURCE within ten minutes." >&2; exit 1; fi
+          gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null
+
+      - name: Write the release highlights
+        env:
+          HIGHLIGHTS: ${{ inputs.highlights }}
+        run: |
+          mkdir -p .local
+          printf '%s\n' "$HIGHLIGHTS" > .local/release-highlights.md
+
+      - name: Build and validate the release manifest
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOD_PREPARE_VERSION: ${{ inputs.version }}
+          NOD_PREPARE_HIGHLIGHTS_FILE: .local/release-highlights.md
+          NOD_PREPARE_VIDEO: ${{ inputs.video }}
+          NOD_PREPARE_WRITE: 'true'
+        run: node .github/scripts/prepare-desktop-release.mjs
+
+      - name: Check the planned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOD_SIGNING_MODE: ${{ vars.NOD_SIGNING_MODE || 'self-signed' }}
+        run: node .github/scripts/desktop-release.mjs plan
+
+      - name: Commit the release manifest
+        id: commit
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+          SOURCE: ${{ steps.prepare.outputs.source }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="release/desktop-${VERSION}"
+          git checkout -B "$branch"
+          git add desktop/release.json
+          if git diff --cached --quiet; then
+            echo "desktop/release.json did not change for ${VERSION}." >&2
+            exit 1
+          fi
+          git commit -m "chore(release): Nod desktop ${VERSION}"
+          git push --force origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open or reset the release pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          SOURCE: ${{ steps.prepare.outputs.source }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+        run: |
+          title="Release Nod ${VERSION}"
+          number=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" -R "$GITHUB_REPOSITORY" --title "$title" --body-file .local/nod-release-notes.md
+          else
+            url=$(gh pr create -R "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" --body-file .local/nod-release-notes.md)
+            number=$(gh pr view "$url" -R "$GITHUB_REPOSITORY" --json number --jq .number)
+          fi
+          gh pr comment "$number" -R "$GITHUB_REPOSITORY" --body "Merging this pull request publishes Nod ${VERSION} from ${SOURCE}. Merging is the release approval." || true
+          echo "number=$number" >> "$GITHUB_OUTPUT"

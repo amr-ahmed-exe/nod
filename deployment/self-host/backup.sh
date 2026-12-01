@@ -10,18 +10,13 @@ if grep -Eq '^[[:space:]]*(export[[:space:]]+)?NOD_ENV_FILE[[:space:]]*=' .env; 
   echo 'Backup requires the installation .env; remove NOD_ENV_FILE from .env.' >&2
   exit 1
 fi
-if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD)='; then
+if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY)='; then
   echo 'Keep server secrets in .env and unset shell overrides before backing up.' >&2
-  exit 1
-fi
-if [ -n "${DATABASE_URL:-}" ] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
-  echo 'This backup command supports the bundled database only. Use your external database backup procedure.' >&2
   exit 1
 fi
 if [ -f source-revision ]; then revision=$(cat source-revision); else revision=$(git -C ../.. rev-parse HEAD); fi
 [ "${#revision}" -eq 40 ] && printf '%s\n' "$revision" | grep -Eq '^[a-f0-9]{40}$' || { echo 'Invalid installation source revision.' >&2; exit 1; }
 running=$(docker compose --file compose.yaml --env-file .env ps --status running --services)
-printf '%s\n' "$running" | grep -Fx postgres >/dev/null || { echo 'Start the bundled PostgreSQL service before backing up.' >&2; exit 1; }
 volume_for() {
   container=$(docker compose --file compose.yaml --env-file .env ps --all --quiet "$1")
   [ -n "$container" ] || { echo "Missing $1 container." >&2; exit 1; }
@@ -64,7 +59,6 @@ stopped=true
 docker compose --file compose.yaml --env-file .env stop server browser workspace >/dev/null
 cp .env "$backup/.env"
 printf '%s\n' "$revision" > "$backup/source-commit"
-docker compose --file compose.yaml --env-file .env exec -T postgres pg_dump -U nod -d nod --format=custom > "$backup/postgres.dump"
 archive_volume() {
   docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_OVERRIDE \
     --security-opt no-new-privileges:true --mount "type=volume,src=$1,dst=/data,readonly" \
@@ -74,4 +68,4 @@ archive_volume "$server_volume" server-data
 archive_volume "$workspace_volume" workspace-data
 archive_volume "$tools_volume" workspace-tools
 archive_volume "$browser_volume" browser-data
-printf 'nod-self-host-backup-v1\n' > "$backup/complete"
+printf 'nod-self-host-backup-v2\n' > "$backup/complete"

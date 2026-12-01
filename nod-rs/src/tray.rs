@@ -18,15 +18,15 @@ mod platform {
     use std::thread;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::UI::Shell::{
-        ExtractIconW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO,
-        NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        ExtractIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+        NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-        DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW,
-        PostQuitMessage, RegisterClassExW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
-        IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_CLOSE,
-        WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_USER,
+        DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IDI_APPLICATION,
+        LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+        SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage,
+        WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_USER,
         WNDCLASSEXW,
     };
 
@@ -34,6 +34,8 @@ mod platform {
     const WM_TRAY: u32 = WM_USER + 42;
     const WM_UPDATE_LABEL: u32 = WM_USER + 43;
     const WM_SHOW_BALLOON: u32 = WM_USER + 44;
+
+    const NO_NOTIFICATION_SOUND: u32 = 0x10;
 
     const IDM_OPEN: usize = 1001;
     const IDM_UPDATE: usize = 1002;
@@ -48,7 +50,7 @@ mod platform {
     }
 
     static SHARED: OnceLock<Arc<TrayShared>> = OnceLock::new();
-    static BALLOON_PENDING: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    static BALLOON_PENDING: OnceLock<Mutex<Option<(String, String, bool)>>> = OnceLock::new();
 
     fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s)
@@ -127,14 +129,18 @@ mod platform {
             WM_SHOW_BALLOON => {
                 if let Some(m) = BALLOON_PENDING.get()
                     && let Ok(mut guard) = m.lock()
-                    && let Some((title, body)) = guard.take()
+                    && let Some((title, body, sound)) = guard.take()
                 {
                     let mut nid = NOTIFYICONDATAW {
                         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                         hWnd: hwnd,
                         uID: TRAY_ICON_ID,
                         uFlags: NIF_INFO,
-                        dwInfoFlags: NIIF_INFO,
+                        dwInfoFlags: if sound {
+                            NIIF_INFO
+                        } else {
+                            NIIF_INFO | NO_NOTIFICATION_SOUND
+                        },
                         ..Default::default()
                     };
                     copy_wide_fixed(&mut nid.szInfoTitle, &title);
@@ -209,7 +215,7 @@ mod platform {
             }
             let open_w = wide("Open Nod");
             let upd_w = wide(&update_label);
-            let quit_w = wide("Quit Nod");
+            let quit_w = wide("Turn Off Nod");
             AppendMenuW(hmenu, MF_STRING, IDM_OPEN, open_w.as_ptr());
             AppendMenuW(hmenu, MF_STRING, IDM_UPDATE, upd_w.as_ptr());
             AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
@@ -229,6 +235,13 @@ mod platform {
             );
             DestroyMenu(hmenu);
         }
+    }
+
+    pub fn request_quit() -> bool {
+        let class = wide("NodTrayMessageWindow");
+        let title = wide("Nod Tray");
+        let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+        !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_COMMAND, IDM_QUIT, 0) != 0 }
     }
 
     pub struct TrayController {
@@ -322,13 +335,13 @@ mod platform {
             }
         }
 
-        pub fn show_notification(&self, title: &str, body: &str) {
+        pub fn show_notification(&self, title: &str, body: &str, sound: bool) {
             if self.hwnd_raw == 0 {
                 return;
             }
             let slot = BALLOON_PENDING.get_or_init(|| Mutex::new(None));
             if let Ok(mut g) = slot.lock() {
-                *g = Some((title.to_string(), body.to_string()));
+                *g = Some((title.to_string(), body.to_string(), sound));
             }
             unsafe {
                 PostMessageW(self.hwnd_raw as HWND, WM_SHOW_BALLOON, 0, 0);
@@ -349,6 +362,10 @@ mod platform {
 mod platform {
     use super::TrayAction;
 
+    pub fn request_quit() -> bool {
+        false
+    }
+
     pub struct TrayController;
 
     impl TrayController {
@@ -361,10 +378,10 @@ mod platform {
 
         pub fn set_update_state(&self, _label: &str, _ready: bool) {}
 
-        pub fn show_notification(&self, _title: &str, _body: &str) {}
+        pub fn show_notification(&self, _title: &str, _body: &str, _sound: bool) {}
 
         pub fn shutdown(&self) {}
     }
 }
 
-pub use platform::TrayController;
+pub use platform::{TrayController, request_quit};

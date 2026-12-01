@@ -65,7 +65,7 @@ export function splitQuestion(text: string) {
   const lead = whole.slice(0, whole.length - question.length).trimEnd();
   return lead &&
     !question.includes('\n') &&
-    /[?？؟][*_"'”’)\]]*$/.test(question) &&
+    /[?\uFF1F\u061F][*_"'”’)\]]*$/.test(question) &&
     !/^(```|~~~|[-*+] |\d+[.)] |[|>#])/.test(question) &&
     (lead.match(/^[ \t]*(```|~~~)/gm)?.length ?? 0) % 2 === 0
     ? { lead, question }

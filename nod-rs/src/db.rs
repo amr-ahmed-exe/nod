@@ -1,6 +1,6 @@
 use crate::util::{iso_now, uuid};
-use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::{json, Value};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -76,7 +76,6 @@ fn init_schema(connection: &Connection) -> Result<(), String> {
 }
 
 impl Store {
-
     fn with<T>(&self, run: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
         let connection = self
             .connection
@@ -105,11 +104,10 @@ impl Store {
                     params![serialized, updated, collection, id],
                 )?;
             } else {
-                let seq: i64 = connection.query_row(
-                    "SELECT COALESCE(MAX(seq),0)+1 FROM docs",
-                    [],
-                    |row| row.get(0),
-                )?;
+                let seq: i64 =
+                    connection.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM docs", [], |row| {
+                        row.get(0)
+                    })?;
                 connection.execute(
                     "INSERT INTO docs(collection,id,seq,body,updated_at)
                      VALUES(?1,?2,?3,?4,?5)",
@@ -118,6 +116,24 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    pub fn put_once(&self, collection: &str, id: &str, body: &Value) -> bool {
+        let serialized = body.to_string();
+        let updated = iso_now();
+        self.with(|connection| {
+            let seq: i64 =
+                connection.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM docs", [], |row| {
+                    row.get(0)
+                })?;
+            let changed = connection.execute(
+                "INSERT OR IGNORE INTO docs(collection,id,seq,body,updated_at)
+                 VALUES(?1,?2,?3,?4,?5)",
+                params![collection, id, seq, serialized, updated],
+            )?;
+            Ok(changed > 0)
+        })
+        .unwrap_or(false)
     }
 
     pub fn get(&self, collection: &str, id: &str) -> Option<Value> {
@@ -140,17 +156,26 @@ impl Store {
         self.get(collection, id).is_some()
     }
 
-    pub fn all(&self, collection: &str) -> Vec<Value> {
-        let result: Result<Vec<String>, String> = self.with(|connection| {
+    pub fn pairs(&self, collection: &str) -> Vec<(String, Value)> {
+        let result: Result<Vec<(String, String)>, String> = self.with(|connection| {
             let mut statement =
-                connection.prepare("SELECT body FROM docs WHERE collection=?1 ORDER BY seq")?;
-            let rows = statement.query_map(params![collection], |row| row.get::<_, String>(0))?;
+                connection.prepare("SELECT id, body FROM docs WHERE collection=?1 ORDER BY seq")?;
+            let rows = statement.query_map(params![collection], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             rows.collect()
         });
         result
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|body| serde_json::from_str(&body).ok())
+            .filter_map(|(id, body)| serde_json::from_str(&body).ok().map(|value| (id, value)))
+            .collect()
+    }
+
+    pub fn all(&self, collection: &str) -> Vec<Value> {
+        self.pairs(collection)
+            .into_iter()
+            .map(|(_, value)| value)
             .collect()
     }
 
@@ -217,6 +242,12 @@ impl Store {
         });
     }
 
+    pub fn compact(&self) {
+        let _ = self.with(|connection| {
+            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")
+        });
+    }
+
     pub fn update_setting(&self, key: &str, patch: &Value) -> Value {
         let mut current = self.setting(key).unwrap_or_else(|| json!({}));
         merge(&mut current, patch);
@@ -241,11 +272,9 @@ impl Store {
     pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
         self.with(|connection| {
             connection
-                .query_row(
-                    "SELECT body FROM blobs WHERE id=?1",
-                    params![id],
-                    |row| row.get::<_, Vec<u8>>(0),
-                )
+                .query_row("SELECT body FROM blobs WHERE id=?1", params![id], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })
                 .optional()
         })
         .ok()
@@ -254,9 +283,8 @@ impl Store {
 
     #[allow(dead_code)]
     pub fn delete_blob(&self, id: &str) {
-        let _ = self.with(|connection| {
-            connection.execute("DELETE FROM blobs WHERE id=?1", params![id])
-        });
+        let _ = self
+            .with(|connection| connection.execute("DELETE FROM blobs WHERE id=?1", params![id]));
     }
 
     pub fn document_path(&self, name: &str) -> PathBuf {
@@ -281,14 +309,34 @@ pub fn merge(target: &mut Value, patch: &Value) {
 
 pub fn data_directory() -> PathBuf {
     if let Ok(custom) = std::env::var("NOD_DATA_DIR")
-        && !custom.trim().is_empty() {
-            return PathBuf::from(custom);
-        }
+        && !custom.trim().is_empty()
+    {
+        return PathBuf::from(custom);
+    }
     for variable in ["APPDATA", "LOCALAPPDATA"] {
         if let Ok(root) = std::env::var(variable)
-            && !root.trim().is_empty() {
-                return PathBuf::from(root).join("Nod");
-            }
+            && !root.trim().is_empty()
+        {
+            return PathBuf::from(root).join("Nod");
+        }
     }
     PathBuf::from("nod-data")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn put_once_claims_an_id_only_for_the_first_writer() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.put_once("whatsapp-inbound", "m1", &json!({ "from": "a" })));
+        assert!(!store.put_once("whatsapp-inbound", "m1", &json!({ "from": "b" })));
+        assert_eq!(
+            store.get("whatsapp-inbound", "m1").unwrap()["from"],
+            json!("a")
+        );
+        assert_eq!(store.count("whatsapp-inbound"), 1);
+    }
 }

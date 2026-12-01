@@ -1,0 +1,399 @@
+use super::health::DockerTransport;
+use super::storage;
+use serde_json::{Value, json};
+use std::io::{self, BufReader, ErrorKind, Read, Write};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
+const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
+const CANCEL_GRACE: Duration = Duration::from_secs(5);
+const METHODS: &[&str] = &["act", "currentPage", "screenshot"];
+
+#[derive(Debug, Clone)]
+pub struct BridgeError {
+    pub message: String,
+    pub code: Option<String>,
+    pub detail: Option<String>,
+    pub uncertain: bool,
+}
+
+impl BridgeError {
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            code: None,
+            detail: None,
+            uncertain: false,
+        }
+    }
+
+    fn response(code: String, detail: Option<String>) -> Self {
+        Self {
+            message: "The private browser could not complete this action.".to_string(),
+            code: Some(code),
+            detail,
+            uncertain: false,
+        }
+    }
+
+    fn uncertain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            code: Some("browser_target_changed".to_string()),
+            detail: None,
+            uncertain: true,
+        }
+    }
+}
+
+pub fn namespace(data_dir: &Path) -> String {
+    let digest = storage::sha256_bytes(data_dir.to_string_lossy().as_bytes());
+    format!("sk-{}", &digest[..24])
+}
+
+fn request_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        let raw = storage::random_hex(16);
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16).unwrap_or(0);
+        }
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = storage::hex(&bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn valid_thread(thread: &str) -> bool {
+    !thread.is_empty()
+        && thread.len() <= 100
+        && thread
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn request_frame(
+    data_dir: &Path,
+    thread: &str,
+    method: &str,
+    input: Option<&Value>,
+) -> Result<(String, Value), BridgeError> {
+    if !METHODS.contains(&method) {
+        return Err(BridgeError::unavailable(
+            "That private browser method is not supported.",
+        ));
+    }
+    if !valid_thread(thread) {
+        return Err(BridgeError::unavailable(
+            "The browser thread ID is invalid.",
+        ));
+    }
+    if method == "act" && !input.is_some_and(Value::is_object) {
+        return Err(BridgeError::unavailable("The browser action is missing."));
+    }
+    let id = request_id();
+    let mut request = serde_json::Map::new();
+    request.insert("id".to_string(), json!(id.clone()));
+    request.insert("namespace".to_string(), json!(namespace(data_dir)));
+    request.insert("method".to_string(), json!(method));
+    request.insert("threadId".to_string(), json!(thread));
+    if let Some(input) = input {
+        request.insert("input".to_string(), input.clone());
+    }
+    let frame = json!({ "type": "request", "request": Value::Object(request) });
+    Ok((id, frame))
+}
+
+fn command(docker: &DockerTransport, container: &str) -> Command {
+    let mut command = if docker.is_server() {
+        let mut command = Command::new("docker");
+        command.args(["exec", "-i", "-u", "node", container, "node", BRIDGE_SCRIPT]);
+        command
+    } else {
+        let mut command = Command::new(super::windows::wsl_exe());
+        command.args([
+            "--distribution",
+            &docker.distribution,
+            "--user",
+            "root",
+            "--exec",
+            "/usr/local/bin/nod-docker",
+            "exec",
+            "-i",
+            container,
+            "node",
+            BRIDGE_SCRIPT,
+        ]);
+        super::windows::hide_console(&mut command);
+        command
+    };
+    command.env_clear();
+    for (key, value) in docker.environment(false) {
+        command.env(key, value);
+    }
+    command
+}
+
+fn read_line(reader: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => return Ok(line),
+            Ok(_) => {
+                line.push(byte[0]);
+                if byte[0] == b'\n' {
+                    return Ok(line);
+                }
+                if line.len() > RESPONSE_LIMIT {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "The private browser answer is too large.",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn wait_response(
+    rx: &Receiver<Result<Vec<u8>, String>>,
+    id: &str,
+    deadline: Instant,
+) -> Result<Option<Value>, BridgeError> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(Ok(line)) => {
+                let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+                    return Err(BridgeError::uncertain(
+                        "The private browser returned an unreadable answer.",
+                    ));
+                };
+                if value.get("chunk").and_then(Value::as_str).is_some()
+                    || value.get("frame").and_then(Value::as_str).is_some()
+                {
+                    continue;
+                }
+                if value.get("id").and_then(Value::as_str) != Some(id) {
+                    return Err(BridgeError::uncertain(
+                        "The private browser answered a different request.",
+                    ));
+                }
+                if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                    return Ok(Some(value.get("result").cloned().unwrap_or(Value::Null)));
+                }
+                if let Some(error) = value.get("error").and_then(Value::as_str) {
+                    let detail = value
+                        .get("detail")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    return Err(BridgeError::response(error.to_string(), detail));
+                }
+                return Err(BridgeError::uncertain(
+                    "The private browser sent an answer without a result.",
+                ));
+            }
+            Ok(Err(error)) => return Err(BridgeError::uncertain(error)),
+            Err(RecvTimeoutError::Timeout) => return Ok(None),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(BridgeError::uncertain(
+                    "The private browser stopped before it answered.",
+                ));
+            }
+        }
+    }
+}
+
+pub fn call(
+    docker: &DockerTransport,
+    container: &str,
+    data_dir: &Path,
+    thread: &str,
+    method: &str,
+    input: Option<&Value>,
+    timeout: Duration,
+) -> Result<Value, BridgeError> {
+    let (id, frame) = request_frame(data_dir, thread, method, input)?;
+    let mut child: Child = command(docker, container)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            BridgeError::unavailable(format!("The private browser could not start: {error}"))
+        })?;
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        BridgeError::unavailable("The private browser did not accept its request.")
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        BridgeError::unavailable("The private browser did not open its response.")
+    })?;
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::spawn(move || {
+            let _ = io::copy(&mut stderr, &mut io::sink());
+        });
+    }
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            match read_line(&mut reader) {
+                Ok(line) if line.is_empty() => break,
+                Ok(line) => {
+                    if tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send(Err(error.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+
+    let frame_line = format!("{frame}\n");
+    if stdin.write_all(frame_line.as_bytes()).is_err() || stdin.flush().is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(BridgeError::uncertain(
+            "The private browser stopped before Nod could send the action.",
+        ));
+    }
+
+    let mut outcome = wait_response(&rx, &id, Instant::now() + timeout);
+    if matches!(outcome, Ok(None)) {
+        let _ = writeln!(stdin, "{}", json!({ "type": "cancel", "id": id }));
+        let _ = stdin.flush();
+        outcome = wait_response(&rx, &id, Instant::now() + CANCEL_GRACE);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+
+    match outcome {
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(BridgeError::uncertain(
+            "The private browser did not finish safely. Reopen the page before continuing.",
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn namespace_is_stable_and_digest_shaped() {
+        let first = namespace(Path::new("/var/lib/nod"));
+        let second = namespace(PathBuf::from("/var/lib/nod").as_path());
+        assert_eq!(first, second);
+        assert!(first.starts_with("sk-"));
+        assert_eq!(first.len(), 27);
+        assert!(first[3..].bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first, namespace(Path::new("/var/lib/another")));
+    }
+
+    #[test]
+    fn request_ids_are_unique_uuids() {
+        let first = request_id();
+        let second = request_id();
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 36);
+        assert_eq!(first.as_bytes()[8], b'-');
+        assert_eq!(first.as_bytes()[13], b'-');
+        assert_eq!(first.as_bytes()[14], b'4');
+        assert_eq!(first.as_bytes()[18], b'-');
+        assert!(matches!(first.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    }
+
+    #[test]
+    fn frames_carry_the_namespace_thread_and_input_when_bridged() {
+        let (id, frame) = request_frame(
+            Path::new("/var/lib/nod"),
+            "thread-1",
+            "act",
+            Some(&json!({ "action": "open", "url": "https://example.com" })),
+        )
+        .unwrap();
+        assert_eq!(frame["type"], json!("request"));
+        assert_eq!(frame["request"]["id"], json!(id));
+        assert_eq!(frame["request"]["method"], json!("act"));
+        assert_eq!(frame["request"]["threadId"], json!("thread-1"));
+        assert_eq!(frame["request"]["input"]["action"], json!("open"));
+        assert_eq!(
+            frame["request"]["namespace"],
+            json!(namespace(Path::new("/var/lib/nod")))
+        );
+        let (_, reading) =
+            request_frame(Path::new("/var/lib/nod"), "thread-1", "currentPage", None)
+                .expect("reading");
+        assert!(reading["request"].get("input").is_none());
+    }
+
+    #[test]
+    fn frames_refuse_foreign_methods_and_threads() {
+        assert!(request_frame(Path::new("/data"), "thread", "deleteProfile", None).is_err());
+        assert!(request_frame(Path::new("/data"), "../thread", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "thread", "act", None).is_err());
+        let long = "a".repeat(101);
+        assert!(request_frame(Path::new("/data"), &long, "currentPage", None).is_err());
+    }
+
+    #[test]
+    fn responses_are_matched_by_id_and_skip_stream_chunks() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(br#"{"id":"req-1","chunk":"c3ludGhldGlj"}"#.to_vec()))
+            .unwrap();
+        tx.send(Ok(
+            br#"{"id":"req-1","ok":true,"result":{"text":"hello"}}"#.to_vec()
+        ))
+        .unwrap();
+        let result = wait_response(&rx, "req-1", Instant::now() + Duration::from_secs(1))
+            .unwrap()
+            .expect("result");
+        assert_eq!(result["text"], json!("hello"));
+    }
+
+    #[test]
+    fn browser_errors_keep_the_code_and_detail() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(br#"{"id":"req-2","ok":false,"error":"browser_not_open","detail":"Open a page first."}"#.to_vec()))
+            .unwrap();
+        let error =
+            wait_response(&rx, "req-2", Instant::now() + Duration::from_secs(1)).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("browser_not_open"));
+        assert_eq!(error.detail.as_deref(), Some("Open a page first."));
+        assert!(!error.uncertain);
+    }
+
+    #[test]
+    fn foreign_answers_are_treated_as_uncertain() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(br#"{"id":"req-3","ok":true,"result":null}"#.to_vec()))
+            .unwrap();
+        let error =
+            wait_response(&rx, "req-4", Instant::now() + Duration::from_secs(1)).unwrap_err();
+        assert!(error.uncertain);
+    }
+}

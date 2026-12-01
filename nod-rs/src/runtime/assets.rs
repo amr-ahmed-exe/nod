@@ -1,6 +1,6 @@
 use crate::runtime::errors::{
-    is_safe_relative_path, is_sha256, Redactor, RuntimeError, NOD_WSL_COMMAND_FAILED,
-    RUNTIME_ARCHIVE_REQUIRED,
+    NOD_WSL_COMMAND_FAILED, RUNTIME_ARCHIVE_REQUIRED, Redactor, RuntimeError,
+    is_safe_relative_path, is_sha256,
 };
 use crate::runtime::state::PersistedState;
 use crate::runtime::storage::{self, RuntimePaths};
@@ -91,12 +91,17 @@ impl RuntimeManifest {
         }
         for variable in ["NOD_RUNTIME_URL", "NOD_RUNTIME_DOWNLOAD_URL"] {
             if let Ok(value) = std::env::var(variable)
-                && !value.trim().is_empty() {
-                    return Some(value);
-                }
+                && !value.trim().is_empty()
+            {
+                return Some(value);
+            }
         }
         if let Some(base) = self.base_url.as_deref() {
-            return Some(format!("{}/{}", base.trim_end_matches('/'), self.guest.file));
+            return Some(format!(
+                "{}/{}",
+                base.trim_end_matches('/'),
+                self.guest.file
+            ));
         }
         if let Some(tag) = self.release_tag.as_deref() {
             let trimmed = tag.trim();
@@ -154,7 +159,10 @@ pub fn load_manifest(path: &Path) -> Result<RuntimeManifest, RuntimeError> {
         RuntimeError::archive_required("The Windows runtime manifest is invalid.")
             .reason(format!("{error}"))
     })?;
-    let root = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    let root = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     if value.get("transportMode").and_then(Value::as_str) == Some("wsl") {
         let saved_guest = value
             .get("guest")
@@ -168,16 +176,18 @@ pub fn load_manifest(path: &Path) -> Result<RuntimeManifest, RuntimeError> {
 
 pub fn find_manifest(paths: &RuntimePaths) -> Result<Option<RuntimeManifest>, RuntimeError> {
     if let Ok(value) = std::env::var("NOD_RUNTIME_MANIFEST")
-        && !value.trim().is_empty() {
-            return load_manifest(Path::new(&value)).map(Some);
-        }
+        && !value.trim().is_empty()
+    {
+        return load_manifest(Path::new(&value)).map(Some);
+    }
     if let Ok(value) = std::env::var("NOD_RUNTIME_ASSETS")
-        && !value.trim().is_empty() {
-            let path = Path::new(&value).join("manifest.json");
-            if path.is_file() {
-                return load_manifest(&path).map(Some);
-            }
+        && !value.trim().is_empty()
+    {
+        let path = Path::new(&value).join("manifest.json");
+        if path.is_file() {
+            return load_manifest(&path).map(Some);
         }
+    }
     let Some(root) = paths.assets_root() else {
         return Ok(None);
     };
@@ -193,10 +203,12 @@ fn parse_images(object: &serde_json::Map<String, Value>) -> Result<Vec<ImageAsse
     let values = object
         .get("images")
         .and_then(Value::as_array)
-        .ok_or_else(|| RuntimeError::archive_required("The Windows runtime containers are missing."))?;
-    if values.len() != 3 {
+        .ok_or_else(|| {
+            RuntimeError::archive_required("The Windows runtime containers are missing.")
+        })?;
+    if values.len() != 2 {
         return Err(RuntimeError::archive_required(
-            "The Windows runtime must contain the workspace, browser and postgres containers.",
+            "The Windows runtime must contain the workspace and browser containers.",
         ));
     }
     for value in values {
@@ -204,12 +216,15 @@ fn parse_images(object: &serde_json::Map<String, Value>) -> Result<Vec<ImageAsse
             RuntimeError::archive_required("A Windows runtime container entry is invalid.")
         })?;
         let name = string(image, "name")?;
-        if !matches!(name.as_str(), "workspace" | "browser" | "postgres") {
+        if !matches!(name.as_str(), "workspace" | "browser") {
             return Err(RuntimeError::archive_required(
                 "The Windows runtime contains an unknown container.",
             ));
         }
-        if images.iter().any(|current: &ImageAsset| current.name == name) {
+        if images
+            .iter()
+            .any(|current: &ImageAsset| current.name == name)
+        {
             return Err(RuntimeError::archive_required(
                 "The Windows runtime repeats a container entry.",
             ));
@@ -266,7 +281,7 @@ fn parse_images(object: &serde_json::Map<String, Value>) -> Result<Vec<ImageAsse
             url: image.get("url").and_then(Value::as_str).map(str::to_string),
         });
     }
-    for required in ["workspace", "browser", "postgres"] {
+    for required in ["workspace", "browser"] {
         if !images.iter().any(|image| image.name == required) {
             return Err(RuntimeError::archive_required(format!(
                 "The Windows runtime is missing the {required} container."
@@ -330,7 +345,9 @@ pub fn parse_manifest(value: &Value, root: &Path) -> Result<RuntimeManifest, Run
     let transport_value = object
         .get("transport")
         .and_then(Value::as_object)
-        .ok_or_else(|| RuntimeError::archive_required("The Windows runtime transport is missing."))?;
+        .ok_or_else(|| {
+            RuntimeError::archive_required("The Windows runtime transport is missing.")
+        })?;
     let transport_file = string(transport_value, "file")?;
     if transport_file != "bin/docker.exe" || !is_safe_relative_path(&transport_file) {
         return Err(RuntimeError::archive_required(
@@ -411,7 +428,8 @@ pub fn parse_guest_manifest(
         ));
     }
     let images = parse_images(object)?;
-    let wsl_recovered_empty_guest = object.get("transportMode").and_then(Value::as_str) == Some("wsl")
+    let wsl_recovered_empty_guest = object.get("transportMode").and_then(Value::as_str)
+        == Some("wsl")
         && object
             .get("guest")
             .and_then(Value::as_object)
@@ -472,36 +490,37 @@ pub fn parse_guest_manifest(
         }
     };
 
-    let transport = if let Some(transport_value) = object.get("transport").and_then(Value::as_object) {
-        let transport_file = string(transport_value, "file")?;
-        if transport_file == "wsl-direct" {
+    let transport =
+        if let Some(transport_value) = object.get("transport").and_then(Value::as_object) {
+            let transport_file = string(transport_value, "file")?;
+            if transport_file == "wsl-direct" {
+                TransportAsset {
+                    file: transport_file,
+                    sha256: None,
+                    url: None,
+                }
+            } else {
+                if transport_file != "bin/docker.exe" || !is_safe_relative_path(&transport_file) {
+                    return Err(RuntimeError::archive_required(
+                        "The Windows runtime transport path is invalid.",
+                    ));
+                }
+                TransportAsset {
+                    file: transport_file,
+                    sha256: Some(digest(transport_value, "sha256")?),
+                    url: transport_value
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }
+            }
+        } else {
             TransportAsset {
-                file: transport_file,
+                file: "wsl-direct".to_string(),
                 sha256: None,
                 url: None,
             }
-        } else {
-            if transport_file != "bin/docker.exe" || !is_safe_relative_path(&transport_file) {
-                return Err(RuntimeError::archive_required(
-                    "The Windows runtime transport path is invalid.",
-                ));
-            }
-            TransportAsset {
-                file: transport_file,
-                sha256: Some(digest(transport_value, "sha256")?),
-                url: transport_value
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            }
-        }
-    } else {
-        TransportAsset {
-            file: "wsl-direct".to_string(),
-            sha256: None,
-            url: None,
-        }
-    };
+        };
 
     let base_url = object
         .get("baseUrl")
@@ -573,13 +592,12 @@ pub fn recover_manifest_from_wsl(
             .reason(format!("{error}"))
     })?;
     let target_root = paths.import_assets_root();
-    let manifest = parse_guest_manifest(
-        &raw,
-        &target_root,
-        saved.map(|s| s.guest.as_str()),
-    )?;
+    let manifest = parse_guest_manifest(&raw, &target_root, saved.map(|s| s.guest.as_str()))?;
     if let Some(obj) = raw.as_object_mut() {
-        obj.insert("transportMode".to_string(), Value::String("wsl".to_string()));
+        obj.insert(
+            "transportMode".to_string(),
+            Value::String("wsl".to_string()),
+        );
         if !obj.contains_key("guest") {
             obj.insert(
                 "guestSha256".to_string(),
@@ -591,9 +609,11 @@ pub fn recover_manifest_from_wsl(
     let persisted_bytes = serde_json::to_vec_pretty(&raw).map_err(|error| {
         RuntimeError::archive_required(format!("Could not serialize recovered manifest: {error}"))
     })?;
-    storage::atomic_write(&target_root.join("manifest.json"), &persisted_bytes).map_err(|error| {
-        RuntimeError::archive_required(format!("Could not cache recovered manifest: {error}"))
-    })?;
+    storage::atomic_write(&target_root.join("manifest.json"), &persisted_bytes).map_err(
+        |error| {
+            RuntimeError::archive_required(format!("Could not cache recovered manifest: {error}"))
+        },
+    )?;
     Ok(manifest)
 }
 
@@ -601,13 +621,16 @@ fn select_release_asset<'a>(assets: &'a [Value], prefix: &str, exact: bool) -> O
     assets
         .iter()
         .filter(|entry| {
-            let matches = entry.get("name").and_then(Value::as_str).is_some_and(|name| {
-                if exact {
-                    name == prefix
-                } else {
-                    name.starts_with(prefix) && name.ends_with(".json")
-                }
-            });
+            let matches = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| {
+                    if exact {
+                        name == prefix
+                    } else {
+                        name.starts_with(prefix) && name.ends_with(".json")
+                    }
+                });
             matches && entry.get("state").and_then(Value::as_str) != Some("draft")
         })
         .max_by_key(|entry| {
@@ -652,7 +675,10 @@ pub fn fetch_latest_windows_runtime_manifest(
     {
         let find_asset = |prefix: &str, exact: bool| -> Option<(String, u64, Option<String>)> {
             select_release_asset(assets_arr, prefix, exact).and_then(|entry| {
-                let url = entry.get("browser_download_url").and_then(Value::as_str)?.to_string();
+                let url = entry
+                    .get("browser_download_url")
+                    .and_then(Value::as_str)?
+                    .to_string();
                 let size = entry.get("size").and_then(Value::as_u64)?;
                 let sha = entry
                     .get("digest")
@@ -681,11 +707,17 @@ pub fn fetch_latest_windows_runtime_manifest(
                     "Could not download Windows runtime descriptor: {err}"
                 ))
             })?;
-            let mut raw: Value = serde_json::from_reader(meta_resp.into_reader()).map_err(|err| {
-                RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
-            })?;
+            let mut raw: Value =
+                serde_json::from_reader(meta_resp.into_reader()).map_err(|err| {
+                    RuntimeError::archive_required(format!(
+                        "Invalid Windows runtime descriptor: {err}"
+                    ))
+                })?;
             if let Some(obj) = raw.as_object_mut() {
-                obj.insert("transportMode".to_string(), Value::String("wsl".to_string()));
+                obj.insert(
+                    "transportMode".to_string(),
+                    Value::String("wsl".to_string()),
+                );
                 obj.insert("releaseTag".to_string(), Value::String(tag.to_string()));
                 if let Some(guest_obj) = obj.get_mut("guest").and_then(Value::as_object_mut) {
                     if let Some(expected_sha) = &guest_digest
@@ -709,17 +741,23 @@ pub fn fetch_latest_windows_runtime_manifest(
             let persisted = serde_json::to_vec_pretty(&raw).map_err(|err| {
                 RuntimeError::archive_required(format!("Could not store runtime manifest: {err}"))
             })?;
-            storage::atomic_write(&target_root.join("manifest.json"), &persisted).map_err(|err| {
-                RuntimeError::archive_required(format!("Could not write runtime manifest: {err}"))
-            })?;
+            storage::atomic_write(&target_root.join("manifest.json"), &persisted).map_err(
+                |err| {
+                    RuntimeError::archive_required(format!(
+                        "Could not write runtime manifest: {err}"
+                    ))
+                },
+            )?;
             return Ok(manifest);
         }
     }
 
-    let direct_meta_url =
-        format!("https://github.com/{default_repo}/releases/latest/download/runtime-win32-x64.json");
-    let direct_guest_url =
-        format!("https://github.com/{default_repo}/releases/latest/download/nod-Runtime-win32-x64.tar.gz");
+    let direct_meta_url = format!(
+        "https://github.com/{default_repo}/releases/latest/download/runtime-win32-x64.json"
+    );
+    let direct_guest_url = format!(
+        "https://github.com/{default_repo}/releases/latest/download/nod-Runtime-win32-x64.tar.gz"
+    );
     validate_url(&direct_meta_url)?;
     let meta_resp = agent.get(&direct_meta_url).call().map_err(|err| {
         RuntimeError::archive_required(format!(
@@ -730,7 +768,10 @@ pub fn fetch_latest_windows_runtime_manifest(
         RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
     })?;
     if let Some(obj) = raw.as_object_mut() {
-        obj.insert("transportMode".to_string(), Value::String("wsl".to_string()));
+        obj.insert(
+            "transportMode".to_string(),
+            Value::String("wsl".to_string()),
+        );
         if let Some(guest_obj) = obj.get_mut("guest").and_then(Value::as_object_mut)
             && guest_obj.get("url").and_then(Value::as_str).is_none()
         {
@@ -814,11 +855,16 @@ pub fn verify_runtime_files(
     progress(0.1, "Checking the private computer image…".into());
     let guest_hash = storage::sha256_file(&guest, |read, total| {
         if total > 0 {
-            progress(0.1 + 0.5 * (read as f64 / total as f64), "Checking the private computer image…".into());
+            progress(
+                0.1 + 0.5 * (read as f64 / total as f64),
+                "Checking the private computer image…".into(),
+            );
         }
     })
     .map_err(|error| {
-        RuntimeError::archive_required(format!("The Windows runtime image could not be read: {error}"))
+        RuntimeError::archive_required(format!(
+            "The Windows runtime image could not be read: {error}"
+        ))
     })?;
     if guest_hash != manifest.guest.sha256 {
         return Err(RuntimeError::archive_required(
@@ -912,8 +958,9 @@ pub fn check_missing_runtime(
             }
         }
     }
-    let free = storage::available_bytes(&manifest.root)
-        .ok_or_else(|| RuntimeError::archive_required("Nod could not check the free disk space."))?;
+    let free = storage::available_bytes(&manifest.root).ok_or_else(|| {
+        RuntimeError::archive_required("Nod could not check the free disk space.")
+    })?;
     if free < required.saturating_add(512 * 1024 * 1024) {
         return Err(RuntimeError::storage_full(free, required));
     }
@@ -951,16 +998,23 @@ pub fn decompress_guest(
     let archive = manifest.guest_path();
     let image = manifest.root.join("guest.tar");
     if let Some(size) = storage::file_size(&image)
-        && size == manifest.guest.expanded_bytes {
-            return Ok(image.to_string_lossy().to_string());
-        }
-    let temporary = manifest.root.join(format!("guest.tar.part-{}", storage::random_suffix(8)));
+        && size == manifest.guest.expanded_bytes
+    {
+        return Ok(image.to_string_lossy().to_string());
+    }
+    let temporary = manifest
+        .root
+        .join(format!("guest.tar.part-{}", storage::random_suffix(8)));
     let source = File::open(&archive).map_err(|error| {
-        RuntimeError::archive_required(format!("The Windows runtime image could not be opened: {error}"))
+        RuntimeError::archive_required(format!(
+            "The Windows runtime image could not be opened: {error}"
+        ))
     })?;
     let mut decoder = GzDecoder::new(BufReader::new(source));
     let target = File::create(&temporary).map_err(|error| {
-        RuntimeError::archive_required(format!("The Windows runtime image could not be expanded: {error}"))
+        RuntimeError::archive_required(format!(
+            "The Windows runtime image could not be expanded: {error}"
+        ))
     })?;
     let mut writer = BufWriter::new(target);
     let mut buffer = vec![0u8; 1024 * 1024];
@@ -990,7 +1044,9 @@ pub fn decompress_guest(
             ));
         }
         writer.write_all(&buffer[..count]).map_err(|error| {
-            RuntimeError::archive_required(format!("The Windows runtime image could not be written: {error}"))
+            RuntimeError::archive_required(format!(
+                "The Windows runtime image could not be written: {error}"
+            ))
         })?;
         if last_reported.elapsed() >= Duration::from_millis(150) {
             last_reported = std::time::Instant::now();
@@ -998,7 +1054,9 @@ pub fn decompress_guest(
         }
     }
     writer.flush().map_err(|error| {
-        RuntimeError::archive_required(format!("The Windows runtime image could not be flushed: {error}"))
+        RuntimeError::archive_required(format!(
+            "The Windows runtime image could not be flushed: {error}"
+        ))
     })?;
     drop(writer);
     if expanded != manifest.guest.expanded_bytes {
@@ -1051,7 +1109,9 @@ pub fn download_guest(
             .truncate(true)
             .open(&partial)
             .map_err(|error| {
-                RuntimeError::archive_required(format!("The runtime download could not start: {error}"))
+                RuntimeError::archive_required(format!(
+                    "The runtime download could not start: {error}"
+                ))
             })?;
         let mut source = File::open(path).map_err(|error| {
             RuntimeError::archive_required(format!("The runtime file could not be opened: {error}"))
@@ -1059,7 +1119,9 @@ pub fn download_guest(
         let mut buffer = vec![0u8; 1024 * 1024];
         loop {
             let count = source.read(&mut buffer).map_err(|error| {
-                RuntimeError::archive_required(format!("The runtime file could not be read: {error}"))
+                RuntimeError::archive_required(format!(
+                    "The runtime file could not be read: {error}"
+                ))
             })?;
             if count == 0 {
                 break;
@@ -1073,7 +1135,9 @@ pub fn download_guest(
                 ));
             }
             file.write_all(&buffer[..count]).map_err(|error| {
-                RuntimeError::archive_required(format!("The runtime file could not be saved: {error}"))
+                RuntimeError::archive_required(format!(
+                    "The runtime file could not be saved: {error}"
+                ))
             })?;
             hasher.update(&buffer[..count]);
             received += count as u64;
@@ -1095,7 +1159,9 @@ pub fn download_guest(
             Err(_) if can_resume => {
                 let _ = fs::remove_file(&partial);
                 agent.get(&url).call().map_err(|error| {
-                    RuntimeError::archive_required(format!("The Nod runtime download failed: {error}"))
+                    RuntimeError::archive_required(format!(
+                        "The Nod runtime download failed: {error}"
+                    ))
                 })?
             }
             Err(error) => {
@@ -1107,12 +1173,16 @@ pub fn download_guest(
         let resuming = can_resume && response.status() == 206;
         let mut file = if resuming {
             let mut existing = File::open(&partial).map_err(|error| {
-                RuntimeError::archive_required(format!("The partial download could not be reopened: {error}"))
+                RuntimeError::archive_required(format!(
+                    "The partial download could not be reopened: {error}"
+                ))
             })?;
             let mut buf = vec![0u8; 1024 * 1024];
             loop {
                 let n = existing.read(&mut buf).map_err(|error| {
-                    RuntimeError::archive_required(format!("The partial download could not be verified: {error}"))
+                    RuntimeError::archive_required(format!(
+                        "The partial download could not be verified: {error}"
+                    ))
                 })?;
                 if n == 0 {
                     break;
@@ -1122,9 +1192,14 @@ pub fn download_guest(
             }
             drop(existing);
             reported = received;
-            OpenOptions::new().append(true).open(&partial).map_err(|error| {
-                RuntimeError::archive_required(format!("The partial download could not append: {error}"))
-            })?
+            OpenOptions::new()
+                .append(true)
+                .open(&partial)
+                .map_err(|error| {
+                    RuntimeError::archive_required(format!(
+                        "The partial download could not append: {error}"
+                    ))
+                })?
         } else {
             let _ = fs::remove_file(&partial);
             OpenOptions::new()
@@ -1133,7 +1208,9 @@ pub fn download_guest(
                 .truncate(true)
                 .open(&partial)
                 .map_err(|error| {
-                    RuntimeError::archive_required(format!("The runtime download could not start: {error}"))
+                    RuntimeError::archive_required(format!(
+                        "The runtime download could not start: {error}"
+                    ))
                 })?
         };
         let initial_bytes = received;
@@ -1182,7 +1259,7 @@ pub fn download_guest(
                 Err(error) => {
                     break Err(RuntimeError::archive_required(format!(
                         "The Nod download stopped: {error}"
-                    )))
+                    )));
                 }
             }
         }
@@ -1237,7 +1314,10 @@ pub fn install_runtime_archive(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_lowercase();
-    if !(extension.ends_with(".tar.gz") || extension.ends_with(".tgz") || extension.ends_with(".tar")) {
+    if !(extension.ends_with(".tar.gz")
+        || extension.ends_with(".tgz")
+        || extension.ends_with(".tar"))
+    {
         return Err(RuntimeError::archive_required(
             "Choose a Nod runtime .tar.gz or .tgz file.",
         ));
@@ -1250,7 +1330,9 @@ pub fn install_runtime_archive(
         .control_root
         .join(format!(".runtime-import-{}", storage::random_suffix(10)));
     fs::create_dir_all(&temporary).map_err(|error| {
-        RuntimeError::archive_required(format!("The runtime staging folder could not be created: {error}"))
+        RuntimeError::archive_required(format!(
+            "The runtime staging folder could not be created: {error}"
+        ))
     })?;
 
     let listing = run_tar(&["-tzf", archive.to_string_lossy().as_ref()]).map_err(|detail| {
@@ -1275,75 +1357,83 @@ pub fn install_runtime_archive(
     let guest_manifest_entry = listing
         .lines()
         .map(str::trim)
-        .find(|line| *line == "opt/nod-assets/manifest.json" || *line == "./opt/nod-assets/manifest.json")
+        .find(|line| {
+            *line == "opt/nod-assets/manifest.json" || *line == "./opt/nod-assets/manifest.json"
+        })
         .map(str::to_string);
     let has_root_manifest = listing
         .lines()
         .map(str::trim)
         .any(|line| line == "manifest.json" || line == "./manifest.json");
 
-    if !has_root_manifest
-        && let Some(entry_name) = guest_manifest_entry {
-            run_tar(&[
-                "-xzf",
-                archive.to_string_lossy().as_ref(),
-                "-C",
-                temporary.to_string_lossy().as_ref(),
-                entry_name.as_str(),
-            ])
-            .map_err(|detail| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required("Nod could not read manifest from the runtime file.")
-                    .step("assets")
-                    .details(detail, redactor)
-            })?;
-            let extracted_manifest = temporary.join(entry_name.trim_start_matches("./"));
-            let raw_bytes = fs::read(&extracted_manifest).map_err(|error| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required(format!("Could not read extracted manifest: {error}"))
-            })?;
-            let mut raw: Value = serde_json::from_slice(&raw_bytes).map_err(|error| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required(format!("Extracted runtime manifest is invalid: {error}"))
-            })?;
-            let guest_bytes = storage::file_size(&archive).unwrap_or(0);
-            let guest_sha = storage::sha256_file(&archive, |_, _| {}).map_err(|error| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required(format!("Could not hash runtime file: {error}"))
-            })?;
-            let expanded_bytes = measure_gzip_expanded_bytes(&archive).inspect_err(|_| {
-                let _ = fs::remove_dir_all(&temporary);
-            })?;
-            if let Some(obj) = raw.as_object_mut() {
-                obj.insert("transportMode".to_string(), Value::String("wsl".to_string()));
-                obj.insert(
-                    "guest".to_string(),
-                    serde_json::json!({
-                        "file": "guest.tar.gz",
-                        "bytes": guest_bytes,
-                        "expandedBytes": expanded_bytes,
-                        "sha256": guest_sha
-                    }),
-                );
-            }
-            let _ = fs::remove_dir_all(temporary.join("opt"));
-            let manifest_json = serde_json::to_vec_pretty(&raw).map_err(|error| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required(format!("Could not save runtime manifest: {error}"))
-            })?;
-            storage::atomic_write(&temporary.join("manifest.json"), &manifest_json).map_err(|error| {
+    if !has_root_manifest && let Some(entry_name) = guest_manifest_entry {
+        run_tar(&[
+            "-xzf",
+            archive.to_string_lossy().as_ref(),
+            "-C",
+            temporary.to_string_lossy().as_ref(),
+            entry_name.as_str(),
+        ])
+        .map_err(|detail| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required("Nod could not read manifest from the runtime file.")
+                .step("assets")
+                .details(detail, redactor)
+        })?;
+        let extracted_manifest = temporary.join(entry_name.trim_start_matches("./"));
+        let raw_bytes = fs::read(&extracted_manifest).map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required(format!("Could not read extracted manifest: {error}"))
+        })?;
+        let mut raw: Value = serde_json::from_slice(&raw_bytes).map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required(format!(
+                "Extracted runtime manifest is invalid: {error}"
+            ))
+        })?;
+        let guest_bytes = storage::file_size(&archive).unwrap_or(0);
+        let guest_sha = storage::sha256_file(&archive, |_, _| {}).map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required(format!("Could not hash runtime file: {error}"))
+        })?;
+        let expanded_bytes = measure_gzip_expanded_bytes(&archive).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&temporary);
+        })?;
+        if let Some(obj) = raw.as_object_mut() {
+            obj.insert(
+                "transportMode".to_string(),
+                Value::String("wsl".to_string()),
+            );
+            obj.insert(
+                "guest".to_string(),
+                serde_json::json!({
+                    "file": "guest.tar.gz",
+                    "bytes": guest_bytes,
+                    "expandedBytes": expanded_bytes,
+                    "sha256": guest_sha
+                }),
+            );
+        }
+        let _ = fs::remove_dir_all(temporary.join("opt"));
+        let manifest_json = serde_json::to_vec_pretty(&raw).map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required(format!("Could not save runtime manifest: {error}"))
+        })?;
+        storage::atomic_write(&temporary.join("manifest.json"), &manifest_json).map_err(
+            |error| {
                 let _ = fs::remove_dir_all(&temporary);
                 RuntimeError::archive_required(format!("Could not write runtime manifest: {error}"))
-            })?;
-            fs::copy(&archive, temporary.join("guest.tar.gz")).map_err(|error| {
-                let _ = fs::remove_dir_all(&temporary);
-                RuntimeError::archive_required(format!("Could not stage runtime archive: {error}"))
-            })?;
-            let manifest = load_manifest(&temporary.join("manifest.json"))?;
-            verify_runtime_files(&manifest, redactor, |_, _| {})?;
-            replace_assets_dir(&temporary, &target)?;
-            return load_manifest(&target.join("manifest.json"));
-        }
+            },
+        )?;
+        fs::copy(&archive, temporary.join("guest.tar.gz")).map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary);
+            RuntimeError::archive_required(format!("Could not stage runtime archive: {error}"))
+        })?;
+        let manifest = load_manifest(&temporary.join("manifest.json"))?;
+        verify_runtime_files(&manifest, redactor, |_, _| {})?;
+        replace_assets_dir(&temporary, &target)?;
+        return load_manifest(&target.join("manifest.json"));
+    }
 
     run_tar(&[
         "-xzf",
@@ -1443,7 +1533,9 @@ fn measure_gzip_expanded_bytes(path: &Path) -> Result<u64, RuntimeError> {
     let mut total = 0u64;
     loop {
         let count = decoder.read(&mut buffer).map_err(|error| {
-            RuntimeError::archive_required(format!("Runtime archive gzip stream is invalid: {error}"))
+            RuntimeError::archive_required(format!(
+                "Runtime archive gzip stream is invalid: {error}"
+            ))
         })?;
         if count == 0 {
             break;
@@ -1507,7 +1599,6 @@ mod tests {
             "images": [
                 {"name": "workspace", "reference": "nod-workspace:test", "id": format!("sha256:{}", "a".repeat(64)), "sha256": "b".repeat(64), "size": 100u64},
                 {"name": "browser", "reference": "nod-browser:test", "id": format!("sha256:{}", "c".repeat(64)), "sha256": "d".repeat(64), "size": 200u64},
-                {"name": "postgres", "reference": "postgres:17-alpine", "id": format!("sha256:{}", "e".repeat(64)), "sha256": "f".repeat(64), "size": 300u64}
             ],
             "guest": {
                 "file": "guest.tar.gz",
@@ -1526,7 +1617,7 @@ mod tests {
     fn manifest_accepts_expected_shape() {
         let manifest = parse_manifest(&valid_manifest(), Path::new("C:\\Nod")).unwrap();
         assert_eq!(manifest.guest.bytes, 1000);
-        assert_eq!(manifest.images.len(), 3);
+        assert_eq!(manifest.images.len(), 2);
     }
 
     #[test]
@@ -1563,10 +1654,10 @@ mod tests {
             "images": [
                 {"name": "workspace", "reference": "nod-workspace:test", "id": format!("sha256:{}", "a".repeat(64)), "sha256": "b".repeat(64), "size": 100u64},
                 {"name": "browser", "reference": "nod-browser:test", "id": format!("sha256:{}", "c".repeat(64)), "sha256": "d".repeat(64), "size": 200u64},
-                {"name": "postgres", "reference": "postgres:17-alpine", "id": format!("sha256:{}", "e".repeat(64)), "sha256": "f".repeat(64), "size": 300u64}
             ]
         });
-        let dir = std::env::temp_dir().join(format!("nod-guest-manifest-{}", storage::random_suffix(8)));
+        let dir =
+            std::env::temp_dir().join(format!("nod-guest-manifest-{}", storage::random_suffix(8)));
         fs::create_dir_all(&dir).unwrap();
         let manifest = parse_guest_manifest(&guest_only, &dir, Some(&"7".repeat(64))).unwrap();
         assert!(manifest.uses_wsl_transport());
@@ -1577,7 +1668,7 @@ mod tests {
         fs::write(dir.join("manifest.json"), cached.to_string()).unwrap();
         let loaded = load_manifest(&dir.join("manifest.json")).unwrap();
         assert!(loaded.uses_wsl_transport());
-        assert_eq!(loaded.images.len(), 3);
+        assert_eq!(loaded.images.len(), 2);
 
         // Regression test: previously cached manifests with zero-byte WSL guest metadata must reload cleanly.
         let mut legacy_zero = guest_only.clone();
@@ -1606,7 +1697,6 @@ mod tests {
             "images": [
                 {"name": "workspace", "reference": "nod-desktop-workspace:experiment", "id": format!("sha256:{}", "a".repeat(64)), "file": "images/workspace.tar.zst", "sha256": "b".repeat(64), "size": 2033981131u64},
                 {"name": "browser", "reference": "nod-desktop-browser:experiment", "id": format!("sha256:{}", "c".repeat(64)), "file": "images/browser.tar.zst", "sha256": "d".repeat(64), "size": 1293582046u64},
-                {"name": "postgres", "reference": "postgres:17-alpine", "id": format!("sha256:{}", "e".repeat(64)), "file": "images/postgres.tar.zst", "sha256": "f".repeat(64), "size": 297528495u64}
             ],
             "guest": {
                 "file": "guest.tar.gz",
@@ -1616,7 +1706,8 @@ mod tests {
                 "url": "https://github.com/n8n-io/nod/releases/download/nod-v0.9.6/nod-Runtime-win32-x64.tar.gz"
             }
         });
-        let base = std::env::temp_dir().join(format!("nod-replace-assets-{}", storage::random_suffix(8)));
+        let base =
+            std::env::temp_dir().join(format!("nod-replace-assets-{}", storage::random_suffix(8)));
         let target = base.join("runtime-assets");
         let staging = base.join("staging");
         fs::create_dir_all(&target).unwrap();

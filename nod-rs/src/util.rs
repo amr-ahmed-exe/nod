@@ -1,4 +1,6 @@
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc,
+};
 use chrono_tz::Tz;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,7 +9,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub fn sha256_hex(input: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input);
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub fn base64url_encode(data: &[u8]) -> String {
@@ -48,8 +54,16 @@ pub fn url_encode_component(input: &str) -> String {
             }
             _ => {
                 out.push('%');
-                out.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0').to_ascii_uppercase());
-                out.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0').to_ascii_uppercase());
+                out.push(
+                    char::from_digit(u32::from(byte >> 4), 16)
+                        .unwrap_or('0')
+                        .to_ascii_uppercase(),
+                );
+                out.push(
+                    char::from_digit(u32::from(byte & 0xf), 16)
+                        .unwrap_or('0')
+                        .to_ascii_uppercase(),
+                );
             }
         }
     }
@@ -99,6 +113,17 @@ pub fn zone(name: &str) -> Tz {
     name.parse::<Tz>().unwrap_or(chrono_tz::UTC)
 }
 
+pub fn today() -> String {
+    local_zone()
+        .from_utc_datetime(&now().naive_utc())
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+pub fn parse_date(value: &str) -> Option<NaiveDate> {
+    value.parse::<NaiveDate>().ok()
+}
+
 pub fn local_zone() -> Tz {
     iana_time_zone()
         .and_then(|name| name.parse::<Tz>().ok())
@@ -107,9 +132,10 @@ pub fn local_zone() -> Tz {
 
 fn iana_time_zone() -> Option<String> {
     if let Ok(value) = std::env::var("TZ")
-        && value.parse::<Tz>().is_ok() {
-            return Some(value);
-        }
+        && value.parse::<Tz>().is_ok()
+    {
+        return Some(value);
+    }
     iana_time_zone::get_timezone()
         .ok()
         .filter(|name| name.parse::<Tz>().is_ok())
@@ -156,7 +182,9 @@ impl Cron {
             return false;
         }
         let day = self.days.contains(&date.day());
-        let weekday = self.weekdays.contains(&date.weekday().num_days_from_sunday());
+        let weekday = self
+            .weekdays
+            .contains(&date.weekday().num_days_from_sunday());
         if self.days_any && self.weekdays_any {
             return true;
         }

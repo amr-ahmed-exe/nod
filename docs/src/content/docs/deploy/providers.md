@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Use a Linux virtual machine with Docker Engine and persistent disk storage. Hetzner and DigitalOcean can run the same Nod stack as a Mac mini. Railway has a separate VM sandbox product worth considering for short experiments.
+Use a Linux virtual machine with Docker Engine and persistent disk storage. Hetzner and DigitalOcean can run the same Nod stack. Railway has a separate VM sandbox product worth considering for short experiments.
 
 Start with two CPU cores, 8 GB of memory, and 50 GB of disk. This is a starting size, not a measured minimum. Browser tasks and local models can need more capacity.
 
@@ -39,7 +39,7 @@ Use Nod's [backup procedure](/deploy/server-operations/#back-up) to preserve the
 4. Connect through SSH, [install Docker Engine with Compose](https://docs.docker.com/engine/install/ubuntu/), and follow [Host your own server](/deploy/self-host/).
 5. For a disposable test, export a backup and remove the Droplet and related resources before the credit expires or runs out.
 
-The normal Nod stack includes PostgreSQL. A managed database is optional and is not needed for this setup.
+The normal Nod stack keeps its data in SQLite inside the server volume. You don't need a managed database for this setup.
 
 ## Railway: understand the VM limits
 
@@ -64,7 +64,7 @@ docker version
 docker compose version
 ```
 
-Use the [prebuilt bundle](/deploy/self-host/#install-a-prebuilt-bundle) matching the VM's Linux architecture. A 2 GB VM may run out of memory when building from source, and a successful installation does not establish that it has enough memory for your browser tasks. Keep the server configuration and token private.
+Follow [Build from source](/deploy/self-host/#build-from-source). A 2 GB VM may run out of memory when building from source, and a successful installation does not establish that it has enough memory for your browser tasks. Keep the server configuration and token private.
 
 Use a persistent VPS for an unattended assistant. Don't keep the only copy of your conversation, credentials, or files in a disposable trial VM. These Railway instructions describe the platform constraints; they do not establish a verified Nod deployment there.
 
@@ -91,7 +91,7 @@ These steps apply to conventional VMs. For boxd, follow its [managed HTTPS instr
 
 For public access, point a domain at the VM and use [Nod's HTTPS setup](/deploy/self-host/#add-public-https). Open only ports 80 and 443 for the proxy and keep SSH restricted. An SSH tunnel works without a domain.
 
-Docker warns that published container ports can bypass `ufw` rules. Use the provider firewall too, and don't publish PostgreSQL, the browser, the workspace, or the Docker API. See [Docker's firewall limitations](https://docs.docker.com/engine/install/ubuntu/#firewall-limitations).
+Docker warns that published container ports can bypass `ufw` rules. Use the provider firewall too, and don't publish the browser, the workspace, or the Docker API. See [Docker's firewall limitations](https://docs.docker.com/engine/install/ubuntu/#firewall-limitations).
 
 Before a trial expires, export a backup and decide whether to move or keep the server. Stopping a VM can leave disks and addresses allocated. Follow the provider's removal flow when you finish a disposable test.
 
@@ -100,4 +100,3 @@ Before a trial expires, export a backup and decide whether to move or keep the s
 - [Deploy and operate](/deploy/)
 - [Host your own server](/deploy/self-host/)
 - [Back up and update a server](/deploy/server-operations/)
-- [Host on a Mac mini](/deploy/mac-mini/)

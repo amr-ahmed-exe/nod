@@ -1,4 +1,6 @@
 pub mod account;
+pub mod agents;
+pub mod approvals;
 pub mod apps;
 pub mod bots;
 pub mod browser;
@@ -10,15 +12,17 @@ pub mod local_files;
 pub mod memory;
 pub mod misc;
 pub mod pages;
+mod schedule_runner;
 pub mod schedules;
 pub mod tasks;
+pub mod traces;
 pub mod usage;
 pub mod vault;
 
 use crate::db::Store;
 use crate::runtime::RuntimeManager;
 use crate::server::Live;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -115,6 +119,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         return Reply::ok(ctx.runtime.status_json());
     }
     account::handle(ctx)
+        .or_else(|| agents::handle(ctx))
         .or_else(|| bots::handle(ctx))
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
@@ -124,6 +129,8 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| tasks::handle(ctx))
         .or_else(|| usage::handle(ctx))
         .or_else(|| memory::handle(ctx))
+        .or_else(|| approvals::handle(ctx))
+        .or_else(|| traces::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| vault::handle(ctx))
@@ -180,7 +187,7 @@ fn default_session() -> Value {
         "avatarUrl": Value::Null,
         "theme": "dark",
         "onboardingCompleted": true,
-        "usageData": true,
+        "usageData": false,
         "traces": false
     })
 }
@@ -213,7 +220,7 @@ pub fn session_view(store: &Store) -> Value {
         "settings": {
             "theme": theme,
             "onboardingCompleted": flag(&session, "onboardingCompleted", true),
-            "usageData": flag(&session, "usageData", true),
+            "usageData": flag(&session, "usageData", false),
             "traces": flag(&session, "traces", false),
             "usageDataRevision": "1"
         },
@@ -242,7 +249,11 @@ pub fn preferences_state(store: &Store) -> Value {
             "localFilesEnabled": true
         })
     });
-    if preferences.get("timeZone").and_then(Value::as_str).is_none() {
+    if preferences
+        .get("timeZone")
+        .and_then(Value::as_str)
+        .is_none()
+    {
         preferences["timeZone"] = json!(crate::util::local_zone().name());
     }
     preferences
@@ -298,9 +309,10 @@ fn resolved_models(store: &Store) -> Value {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if !connections.iter().any(|connection| {
-        connection.get("id").and_then(Value::as_str) == Some(DEMO_CONNECTION)
-    }) {
+    if !connections
+        .iter()
+        .any(|connection| connection.get("id").and_then(Value::as_str) == Some(DEMO_CONNECTION))
+    {
         connections.push(demo_connection());
     }
     state["connections"] = Value::Array(connections);
@@ -322,6 +334,7 @@ fn redact_models(state: &mut Value) {
             continue;
         };
         object.remove("key");
+        object.remove("keyEnc");
         object.remove("apiKey");
     }
 }
@@ -332,12 +345,44 @@ pub fn models_view(store: &Store) -> Value {
     state
 }
 
+pub fn model_connection_key(connection: &Value) -> Result<String, String> {
+    let encrypted = text(connection, "keyEnc");
+    if encrypted.is_empty() {
+        return Ok(text(connection, "key"));
+    }
+    vault::decrypt_secret(&encrypted)
+}
+
 pub fn models_internal(store: &Store) -> Value {
-    resolved_models(store)
+    let mut state = resolved_models(store);
+    let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
+        return state;
+    };
+    for connection in connections {
+        let encrypted = text(connection, "keyEnc");
+        if encrypted.is_empty() {
+            continue;
+        }
+        match vault::decrypt_secret(&encrypted) {
+            Ok(key) => {
+                connection["key"] = Value::String(key);
+            }
+            Err(_) => {
+                connection["status"] = Value::String("reconnect".to_string());
+            }
+        }
+        if let Some(object) = connection.as_object_mut() {
+            object.remove("keyEnc");
+        }
+    }
+    state
 }
 
 /// Resolves the connection and model metadata for either an explicit selection or global selection.
-pub fn selected_model_override(store: &Store, override_sel: Option<&Value>) -> Option<(Value, Value)> {
+pub fn selected_model_override(
+    store: &Store,
+    override_sel: Option<&Value>,
+) -> Option<(Value, Value)> {
     let state = models_internal(store);
     let selection = override_sel
         .filter(|v| !v.is_null())
@@ -440,7 +485,39 @@ fn first_connected_backup(state: &Value, backups_override: Option<&[Value]>) -> 
     None
 }
 
+fn migrate_model_keys(store: &Store) {
+    let Some(mut state) = store.setting("models") else {
+        return;
+    };
+    let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut migrated = false;
+    for connection in connections {
+        let Some(object) = connection.as_object_mut() else {
+            continue;
+        };
+        if object.contains_key("keyEnc") {
+            continue;
+        }
+        let Some(key) = object.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(encrypted) = vault::encrypt_secret(key) else {
+            return;
+        };
+        object.insert("keyEnc".to_string(), Value::String(encrypted));
+        object.remove("key");
+        migrated = true;
+    }
+    if migrated {
+        store.set_setting("models", &state);
+        store.compact();
+    }
+}
+
 pub fn seed(store: &Store) {
+    migrate_model_keys(store);
     if store.setting("session").is_none() {
         store.set_setting("session", &default_session());
     }
@@ -449,7 +526,10 @@ pub fn seed(store: &Store) {
         store.set_setting("preferences", &defaults);
     }
     if store.setting("memory_settings").is_none() {
-        store.set_setting("memory_settings", &json!({ "saving": true, "sensitive": false }));
+        store.set_setting(
+            "memory_settings",
+            &json!({ "saving": true, "sensitive": false }),
+        );
     }
     if store.setting("models").is_none() {
         store.set_setting("models", &empty_models());

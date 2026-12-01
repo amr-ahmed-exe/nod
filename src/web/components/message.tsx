@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { TaskMark } from './task-mark';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Copy, CornerUpLeft, Ellipsis, SmilePlus } from './icons';
+import { Check, ChevronDown, Code, Copy, CornerUpLeft, Ellipsis, SmilePlus } from './icons';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -363,6 +363,8 @@ export function MessageBubble({
   handoffPaused,
   work,
   task,
+  traces = false,
+  onTrace,
 }: {
   message: Message;
   work?: MessageWork;
@@ -381,8 +383,11 @@ export function MessageBubble({
   codeRequest?: 'otp' | 'payment';
   handoff?: boolean;
   handoffPaused?: boolean;
+  traces?: boolean;
+  onTrace?(turnId: string): void;
 }) {
   const dateFormat = useDateFormat();
+  const traceTurnId = traces && message.role === 'assistant' ? message.turnId : undefined;
   const run =
     message.role === 'assistant' && message.presentation?.type === 'schedule-run'
       ? message.presentation
@@ -977,6 +982,18 @@ export function MessageBubble({
                         ) : (
                           <Copy size={17} aria-hidden="true" />
                         )}
+                      </button>
+                    </Tooltip>
+                  )}
+                  {traceTurnId && onTrace && (
+                    <Tooltip content="Turn trace">
+                      <button
+                        type="button"
+                        className="message-trigger message-trace-trigger"
+                        aria-label="Open turn trace"
+                        onClick={() => onTrace(traceTurnId)}
+                      >
+                        <Code size={17} aria-hidden="true" />
                       </button>
                     </Tooltip>
                   )}

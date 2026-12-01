@@ -56,7 +56,7 @@ stateDiagram-v2
   gone --> Confirmed: you bring it back
 ```
 
-Replaced and expired notes move to **Let go** instead of being deleted. You can also select **Archive note** in a note’s options menu to stop using it while keeping it available to restore. A plan or an older guess without fact details also moves there if Nod learned it automatically from only one message and it was not repeated for 60 days. Completed events and other notes with fact details stay until corrected or expired. When memory reaches its size limit, the oldest notes in **Let go** drop off first. To delete a note right away, select **Forget** or ask Nod to clear its memory.
+Replaced and expired notes move to **Let go** instead of being deleted. You can also select **Archive note** in a note’s options menu to stop using it while keeping it available to restore. When you change a note’s text, the earlier version moves to **Let go** too, so **Bring back** can undo the edit. A plan or an older guess without fact details also moves there if Nod learned it automatically from only one message and it was not repeated for 60 days. Completed events and other notes with fact details stay until corrected or expired. When memory reaches its size limit, the oldest notes in **Let go** drop off first. To delete a note right away, select **Forget** or ask Nod to clear its memory.
 
 ## Sensitive topics
 
@@ -93,6 +93,7 @@ Note and skill edits appear in the Settings save review. Save or discard them be
 | Tell Nod a guess is right    | Open note options, then **Confirm note**              |
 | Keep a note only for a while | Open note options, then **Set end date**              |
 | Stop using a note for now    | Open note options, then **Archive note**              |
+| Move a bot's note to shared  | Open that bot's note options, then **Move to shared** |
 | Remove a note for good       | Open note options, then **Forget note**               |
 | Fix or remove a skill        | Open it under **Skills**, then **Edit** or **Forget** |
 | Restore an older note        | Open it under **Let go**, then **Bring back**         |

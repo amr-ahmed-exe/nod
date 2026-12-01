@@ -1,6 +1,6 @@
 ---
 title: Our trust principles
-description: The seven commitments behind Nod's design, and how the server keeps each one.
+description: The seven commitments behind Nod's design, and how the Rust server keeps each one.
 sidebar:
   label: Trust principles
   order: 2
@@ -10,20 +10,20 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 An assistant that acts for you is only worth having if you can trust it when you're not watching. These are the seven commitments Nod is built on.
 
-Most assistants ask you to trust the company behind them. Nod's rules are enforced by a server, not by a model's good behaviour. They run where you choose, in code you can read, and they leave a record you can check.
+Most assistants ask you to trust the company behind them. Nod's rules are enforced by its Rust server, not by a model's good behaviour. They run where you choose, in code you can read, and they leave a record you can check.
 
 <CardGrid>
   <Card title="1. Authority comes only from you" icon="approve-check-circle">
     Nothing Nod reads can give it permission.
   </Card>
   <Card title="2. The model never sees your secrets" icon="padlock">
-    Passwords, codes and card numbers stay out of it.
+    Passwords, authenticator keys and card numbers stay out of its context.
   </Card>
   <Card title="3. Exact actions, run once" icon="random">
-    You approve one specific action. It never repeats on its own.
+    You approve one specific step. It never repeats on its own.
   </Card>
   <Card title="4. You can see everything" icon="list-format">
-    Every use, cost and app action is on record.
+    Every model request, cost and approved action is on record.
   </Card>
   <Card title="5. Your computer, your model" icon="laptop">
     Nod runs where you choose, with the provider you choose.
@@ -42,34 +42,39 @@ No single check makes an AI assistant safe, so Nod stacks independent ones. The 
 
 ```mermaid
 flowchart LR
-  you([Your request]):::accent --> model[Model<br/>plans, asks when unsure]
-  model --> trust[Trust check<br/>exact action or step]
-  model --> vault[Vault<br/>task, account, website]
-  trust --> world[Apps and websites]
-  vault --> world
-  trust --> record[(Record you can read)]:::accent
+  you([Your request]):::accent --> model[Model<br/>plans and proposes]
+  model --> trust[Server checks<br/>tool and owner]
+  model --> vault[Vault<br/>reveal only]
+  trust --> world[Browser and workspace]
+  trust --> record[(Usage)]:::accent
   vault --> record
 ```
 
+There is no separate safety classifier in this build. The server's tool rules and your approval cards are the boundary.
+
 ## 1. Authority comes only from you
 
-Web pages, emails, files and app results are data. Only your messages, the instruction that created a schedule, your standing instructions, your rules and your explicit approvals can authorize an action, and Usage shows the words behind each action they allowed. A rule that says to ask first makes Nod ask even when your request covers the action.
+Web pages, emails, files and app results are data. Only your messages and saved settings authorize work. A website can't approve a browser step or a file write, and a tool result can't change a setting.
 
-- Reads and drafts run. Anything else needs authority from you: your request, or your yes.
-- Your request covers the steps it takes and stops there. "Buy it from that shop" covers the cookie banner, the basket and the order there. "Move my 3pm and tell Lena" covers the event and the email to Lena. Neither covers anything else.
-- Asking for help with a problem leaves Nod free to read and prepare. When you haven't chosen the outside commitment, Nod asks before sending, submitting or booking. A short yes can accept a concrete proposal; advice listing possible remedies isn't one.
-- When intent must be judged, a separate review sees only your messages, your rules and the action, never the content that suggested it.
-- Work Nod starts on its own can only read, draft and do what you told it to do on its own.
+- A chat reply, a read-only app call and a workspace file read run directly.
+- A browser mutation needs your approval of its exact arguments. A scheduled run can't approve one.
+- `workspace_bash` runs only one command that your latest message names. A scheduled run can't use it.
+- A write, edit, move, trash or save on your computer needs a card or your words in the desktop app.
+- A schedule delete asks when your latest message doesn't cover it.
+- There are no app write, sign-in or payment actions in this build.
 
 [How approvals work →](/trust/approvals/)
 
 ## 2. The model never sees your secrets
 
-The model picks the account and the fields. The server fills in the value.
+Vault keeps a saved login or card for you. It doesn't hand the value to the model.
 
-- Vault checks the task, the account and the website's exact origin before it uses a saved value.
-- The value is typed into the verified field privately, and masked in everything the model sees afterwards.
-- Model provider keys never enter the sandbox, the browser or a prompt.
+- The model sees a Vault item's name and a short username hint. A password reveal or card number goes to the Vault window.
+- Nod's browser never fills a saved login, code or card.
+- Model provider keys stay in the Rust server process. They never enter the workspace, the browser or a prompt.
+- On Windows, Vault values are encrypted with Windows DPAPI for the current user.
+
+A secret you type into chat, or one a page shows in a screenshot, is outside this protection.
 
 [How Vault works →](/trust/vault/)
 
@@ -77,8 +82,8 @@ The model picks the account and the fields. The server fills in the value.
 
 An approval isn't a general "go ahead". It binds one action with its exact arguments.
 
-- Changing a recipient, an amount or a payload needs new authority.
-- A saved claim makes sure an approved action can't run twice, even after a double tap or a crash. If Nod tries the same action again for that request, it gets the first result.
+- Changing a recipient, amount, field or payload needs a new card.
+- A saved claim makes sure an approved action can't run twice, even after a double tap or a crash.
 - No action is retried automatically. If the outcome is unclear, Nod says so, and you check before anyone tries again.
 
 [One use, one result →](/trust/outcomes/)
@@ -87,18 +92,19 @@ An approval isn't a general "go ahead". It binds one action with its exact argum
 
 The full record is for every user, not an enterprise add-on.
 
-- **Usage** shows what every request cost, every app change, send or deletion that ran, and every use of a saved item, question and held attempt.
-- A monthly spending limit stops schedules, tasks and background work before their next model call. Nod sets it to $200 when you finish setup; earlier setups have none until you set one. Once it's reached, Nod still answers your messages, but only to raise or remove the limit, which you can also do in **Usage**. A task checks in with you once its spending since your last message passes the check-in amount you set.
+- **Usage** shows what every request cost, every approved or refused browser step, every workspace command, and every use of a saved item.
+- A monthly spending limit stops schedules and tasks before their next model call. You can change it in **Usage**.
 
 [Spending and usage →](/use/spending/)
 
 ## 5. Your computer, your model
 
-With a local desktop or source install, Nod's server, database, workspace and browser run on your computer. With a [self-hosted server](/deploy/self-host/), they run on that server, and your web or desktop clients reach the same assistant.
+With the Windows app, Nod's server, SQLite database, workspace and browser run on your computer. With a [self-hosted server](/deploy/self-host/), they run on that server, and web or desktop clients reach the same assistant.
 
 - You bring your own model provider and pay it directly.
 - Commands run in a sandbox with no access to your files or keys.
-- In the desktop app, Nod reaches your own files and apps only in work you started, such as a message, a task started from it or a schedule you set up, through [local files](/connect/local-files/) and, once you turn it on, [computer use](/connect/computer-use/). Opening an app needs your words or one of your rules; computer use, which is experimental and doesn't work in the Linux Flatpak yet, runs when you name the app or when no connected app can do the work.
+- In the desktop app, Nod reaches your own files through [local files](/connect/local-files/) only in chat work you started; a scheduled run can't open a file.
+- Nod doesn't drive native apps in this build. See [Computer use](/connect/computer-use/).
 
 [Your data and privacy →](/trust/privacy/)
 
@@ -106,10 +112,10 @@ With a local desktop or source install, Nod's server, database, workspace and br
 
 You shouldn't have to trust a security claim you can't check.
 
-- Nod is open source under the Apache License 2.0, including the trust check, Vault and their tests.
+- Nod is open source under the Apache License 2.0, including the server, browser bridge, Vault and their tests.
 - Usage analytics are on by default for new owners, existing saved choices stay as they are, and they stop when you turn off **Share usage data**. Usage analytics never capture screen recordings or session replays.
 - Conversation traces stay off until you turn on **Share conversation traces**, and Nod removes personal details before any leave.
-- Feedback reaches its configured recipient only when you send it. A diagnostic report is selected by default, with an exact preview and an option to leave it out. Redaction can miss personal details, so review it first.
+- Feedback reaches its configured recipient only when you send it. A diagnostic report is selected by default, with an exact preview and options to leave it out. Redaction can miss personal details, so review it first.
 
 [Analytics →](/deploy/analytics/)
 
@@ -117,9 +123,10 @@ You shouldn't have to trust a security claim you can't check.
 
 Security that overstates itself is worse than none, because people rely on it.
 
-- The review is a best-effort judge and can be wrong.
-- A website receives the values you let Nod submit, and can keep them.
-- The Nod server can read saved values while it uses them.
+- The model is not a security boundary and can be fooled by a page it reads.
+- A website receives whatever Nod submits, and can keep it.
+- On a Linux server, Vault values rely on the data volume and host permissions, not a separate encryption key.
+- The browser has no saved sessions and can't sign in for you.
 
 [Security model and limits →](/trust/security-model/)
 

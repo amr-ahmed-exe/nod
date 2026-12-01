@@ -1,11 +1,11 @@
 //! Usage, spend limits, and activity ledger endpoints backed by SQLite records.
 
-use super::{text, Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::server::Live;
 use crate::util::{days_in_month, iso, iso_now, now, start_of_month, uuid};
 use chrono::{Datelike, Duration};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Records a completed or failed LLM call into the local usage & spending ledger.
@@ -135,7 +135,8 @@ fn trust(ctx: &Ctx) -> Reply {
     let mut daily: Vec<f64> = vec![0.0; total_days as usize];
 
     let month_start_iso = iso(month_start);
-    let week_cutoff = (utc_now - Duration::days(7)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let week_cutoff =
+        (utc_now - Duration::days(7)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let month_prefix = format!("{year:04}-{month:02}-");
 
     let rows = sorted_rows(ctx.store);
@@ -175,12 +176,14 @@ fn trust(ctx: &Ctx) -> Reply {
 
     let limit_setting = ctx.store.setting("trust_limit");
     let limit = limit_setting.and_then(|val| {
-        val.get("monthlyUsd").and_then(Value::as_f64).map(|monthly_usd| {
-            json!({
-                "monthlyUsd": monthly_usd,
-                "reached": monthly_usd > 0.0 && month_spent >= monthly_usd
+        val.get("monthlyUsd")
+            .and_then(Value::as_f64)
+            .map(|monthly_usd| {
+                json!({
+                    "monthlyUsd": monthly_usd,
+                    "reached": monthly_usd > 0.0 && month_spent >= monthly_usd
+                })
             })
-        })
     });
 
     let entries: Vec<Value> = rows.iter().take(25).map(entry_view).collect();
@@ -234,7 +237,12 @@ fn entry_steps(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn trust_limit(ctx: &Ctx) -> Reply {
-    if ctx.body.get("monthlyUsd").map(Value::is_null).unwrap_or(false) {
+    if ctx
+        .body
+        .get("monthlyUsd")
+        .map(Value::is_null)
+        .unwrap_or(false)
+    {
         ctx.store.set_setting("trust_limit", &Value::Null);
     } else if !ctx.body.is_null() {
         ctx.store.set_setting("trust_limit", &ctx.body);
@@ -255,7 +263,9 @@ fn trust_export(ctx: &Ctx) -> Reply {
         let inp = row.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
         let out = row.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
         let cost = row.get("costUsd").and_then(Value::as_f64).unwrap_or(0.0);
-        csv.push_str(&format!("{at},\"{title}\",{source},{provider},{model},{inp},{out},{cost:.6}\n"));
+        csv.push_str(&format!(
+            "{at},\"{title}\",{source},{provider},{model},{inp},{out},{cost:.6}\n"
+        ));
     }
     Reply::text(200, csv, "text/csv; charset=utf-8")
 }

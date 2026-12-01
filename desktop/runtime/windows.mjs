@@ -143,7 +143,7 @@ async function distributions(wsl, env, signal) {
       .split(/\r?\n/)
       .map((value) => value.trim())
       .filter(Boolean);
-  const ready = await list();
+  const ready = await list('--running');
   const registered = await list('--all');
   if (ready.some((name) => !registered.includes(name)))
     throw Object.assign(
@@ -355,11 +355,11 @@ async function prepareWindows(options, onComputerStart, progress) {
     manifest.guest.expandedBytes < manifest.guest.bytes ||
     manifest.guest.expandedBytes > 12 * 1024 ** 3 ||
     !Array.isArray(manifest.images) ||
-    manifest.images.length !== 3 ||
-    new Set(manifest.images.map((image) => image.name)).size !== 3 ||
+    manifest.images.length !== 2 ||
+    new Set(manifest.images.map((image) => image.name)).size !== 2 ||
     manifest.images.some(
       (image) =>
-        !['workspace', 'browser', 'postgres'].includes(image.name) ||
+        !['workspace', 'browser'].includes(image.name) ||
         !/^sha256:[a-f0-9]{64}$/.test(image.id) ||
         !Number.isSafeInteger(image.size) ||
         image.size < 1 ||
@@ -630,9 +630,7 @@ export async function stopWindowsRuntime(options) {
           'stop',
           '--time',
           '20',
-          ...['workspace', 'browser', 'postgres'].map(
-            (role) => `nod-${role}-${distribution.slice(4)}`,
-          ),
+          ...['workspace', 'browser'].map((role) => `nod-${role}-${distribution.slice(4)}`),
         ],
         { env, timeout: 90_000 },
       ).catch(() => {});

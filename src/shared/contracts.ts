@@ -3,7 +3,10 @@ import type { TaskSuggestions } from './onboarding';
 import type { TrustBecause } from './trust';
 import type { AnswerChoices } from './answer-choices';
 import type { ModelIssue, ModelSelection, WorkKind } from './models';
-export type TurnStatus = 'queued' | 'running' | 'succeeded' | 'waiting' | 'failed' | 'cancelled';
+import type { Agent } from './agents';
+import type { Room } from './rooms';
+export type TurnStatus =
+  'queued' | 'running' | 'succeeded' | 'waiting' | 'failed' | 'cancelled' | 'skipped';
 export interface Artifact {
   id: string;
   name: string;
@@ -26,6 +29,9 @@ export interface Message {
   botName?: string | null;
   botRole?: 'main' | 'secondary' | string | null;
   targetBotId?: string | null;
+  taskId?: string | null;
+  agent?: string;
+  agentId?: string;
   text: string;
   displayText?: string;
   audioCaption?: string;
@@ -280,9 +286,13 @@ export interface AppState {
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
   tasks?: Task[];
+  agents?: Agent[];
+  rooms?: Room[];
   threadId: string;
   botId?: string;
   room?: '1on1' | 'group' | string;
+  roomId?: string | null;
+  traces?: boolean;
   hasEarlierMessages?: boolean;
   hiddenMessageCount?: number;
   hiddenMessageIds?: string[];
@@ -295,6 +305,25 @@ export interface AppState {
   activity?: Activity[];
   configuration: Configuration;
 }
+export interface ApprovalView {
+  id: string;
+  kind: string;
+  title: string;
+  summary: string;
+  preview: string | null;
+  previewCut: boolean;
+  status: 'pending' | 'done' | 'denied' | 'expired' | 'failed' | 'uncertain';
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  reason: string | null;
+  result: unknown;
+}
+
+export interface ApprovalsResponse {
+  approvals: ApprovalView[];
+}
+
 export interface MessageHistoryPage {
   messages: Message[];
   hasMore: boolean;
@@ -326,6 +355,8 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  archivedAt?: string;
+  unread?: number;
   messageId?: string | null;
   steps?: string[];
   stepIndex?: number;
@@ -377,6 +408,8 @@ export interface Schedule {
   baselineObservation: ScheduleObservation | null;
   watch: string[] | null;
   model: ModelSelection | null;
+  agentId?: string | null;
+  useAgentModel?: boolean;
   monthlyUsd: number | null;
 }
 export type ScheduleObservation = {

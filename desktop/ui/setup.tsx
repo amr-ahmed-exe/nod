@@ -30,6 +30,7 @@ type RuntimeStatus = {
   needsRuntimeArchive?: boolean;
   needsServerConnection?: boolean;
   restartRequired?: boolean;
+  unsupported?: boolean;
 };
 
 type Status = RuntimeStatus & {
@@ -86,8 +87,7 @@ function applyPreferences(value: Preferences) {
         (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
       : value.theme;
   document.documentElement.dataset.theme = resolved;
-  document.documentElement.style.colorScheme =
-    resolved === 'light' ? 'light' : 'dark';
+  document.documentElement.style.colorScheme = resolved === 'light' ? 'light' : 'dark';
 }
 
 function OnboardingSetup() {
@@ -125,7 +125,10 @@ function OnboardingSetup() {
   }
   return (
     <>
-      <><DesktopTitlebar /><DesktopResizeEdges /></>
+      <>
+        <DesktopTitlebar />
+        <DesktopResizeEdges />
+      </>
       <OnboardingFrame
         step="welcome"
         footer={
@@ -216,7 +219,10 @@ function ConnectionSetup() {
   }
   return (
     <>
-      <><DesktopTitlebar /><DesktopResizeEdges /></>
+      <>
+        <DesktopTitlebar />
+        <DesktopResizeEdges />
+      </>
       <main className="server-setup">
         <form
           className="server-form"
@@ -407,7 +413,10 @@ function Startup() {
   if (status.phase === 'updating')
     return (
       <>
-        <><DesktopTitlebar /><DesktopResizeEdges /></>
+        <>
+          <DesktopTitlebar />
+          <DesktopResizeEdges />
+        </>
         <SetupProgress
           local={!status.remote}
           title="Updating Nod…"
@@ -429,7 +438,10 @@ function Startup() {
   )
     return (
       <>
-        <><DesktopTitlebar /><DesktopResizeEdges /></>
+        <>
+          <DesktopTitlebar />
+          <DesktopResizeEdges />
+        </>
         <OnboardingFrame
           step={welcomeStep}
           footer={
@@ -488,6 +500,7 @@ function Startup() {
       : status;
   const unlocking = status.unlockingKeys && !failure;
   const working = busy || recovering;
+  const localUnsupported = Boolean(failure?.unsupported || runtime?.unsupported);
   const error =
     !working && failure
       ? failure.error || failure.message || 'Nod could not start. Try again.'
@@ -509,7 +522,9 @@ function Startup() {
         ? 'Preparing your workspace and browser.'
         : 'Opening your saved workspace.'
       : error
-        ? 'Your progress is saved.'
+        ? localUnsupported
+          ? 'This Linux desktop app connects to a Nod server. Run Nod on the server with Docker, then connect here with its address and token.'
+          : 'Your progress is saved.'
         : active.message ||
           (firstSetup ? 'Preparing your workspace and browser.' : 'Opening your saved workspace.');
 
@@ -541,16 +556,21 @@ function Startup() {
   const setupTitle = error
     ? restartNeeded
       ? 'Restart Windows to finish setup'
-      : wslSetupNeeded
-        ? 'Install WSL2 to continue'
-        : 'Nod needs another try'
+      : localUnsupported
+        ? 'Connect Nod to a server'
+        : wslSetupNeeded
+          ? 'Install WSL2 to continue'
+          : 'Nod needs another try'
     : status.remote
       ? 'Connecting to your server…'
       : active.message || startupMessage(active.stage);
 
   return (
     <>
-      <><DesktopTitlebar /><DesktopResizeEdges /></>
+      <>
+        <DesktopTitlebar />
+        <DesktopResizeEdges />
+      </>
       <SetupProgress
         local={!status.remote}
         footer={
@@ -582,16 +602,16 @@ function Startup() {
             )}
             <button type="button" disabled={working} onClick={() => void retry()}>
               {working
-                ? 'Trying again…'
+                ? 'Connecting…'
                 : failure.needsServerConnection
-                  ? 'Reconnect to server'
+                  ? 'Connect to a server'
                   : restartNeeded
                     ? 'Check again'
                     : wslSetupNeeded
                       ? 'I already installed it'
                       : 'Try again'}
             </button>
-            {!failure.needsServerConnection && (
+            {!failure.needsServerConnection && !localUnsupported && (
               <button
                 type="button"
                 disabled={working}

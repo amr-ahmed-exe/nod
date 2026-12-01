@@ -24,9 +24,6 @@ func main() {
 			command.Env = append(command.Env, key+"="+value)
 		}
 	}
-	if value := os.Getenv("POSTGRES_PASSWORD"); value != "" {
-		command.Env = append(command.Env, "POSTGRES_PASSWORD="+value, "WSLENV=POSTGRES_PASSWORD")
-	}
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if error := command.Run(); error != nil {

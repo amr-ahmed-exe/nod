@@ -15,7 +15,9 @@ const run = promisify(execFile);
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(directory, '../..');
 const output = resolve(process.argv[2] || '.local/server-bundles');
-const revision = (await run('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
+const revision = (
+  process.env.NOD_SOURCE_REVISION || (await run('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout
+).trim();
 if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('A full source revision is required.');
 const tag = process.env.NOD_IMAGE_TAG || 'local';
 const services = ['server', 'browser', 'workspace'];
@@ -25,7 +27,9 @@ const images = await Promise.all(
       (await run('docker', ['image', 'inspect', `nod-${service}:${tag}`])).stdout,
     )[0];
     if (image.Config.Labels?.['org.opencontainers.image.revision'] !== revision)
-      throw new Error(`${service} was not built from the current source revision.`);
+      throw new Error(
+        `${service} was not built from the current source revision. Build with NOD_SOURCE_REVISION=${revision}.`,
+      );
     if (image.Os !== 'linux' || !['amd64', 'arm64'].includes(image.Architecture))
       throw new Error(`Unsupported ${service} image platform.`);
     if (!/^sha256:[a-f0-9]{64}$/.test(image.Id)) throw new Error('Invalid image identity.');

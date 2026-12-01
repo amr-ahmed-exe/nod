@@ -1,4 +1,4 @@
-use crate::runtime::errors::{is_unrepairable_wsl_code, parse_wsl_code, Redactor, RuntimeError};
+use crate::runtime::errors::{Redactor, RuntimeError, is_unrepairable_wsl_code, parse_wsl_code};
 use crate::runtime::windows;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -78,11 +78,15 @@ impl Wsl {
             "PSModuleAnalysisCachePath",
         ] {
             if let Ok(value) = std::env::var(key)
-                && !value.is_empty() {
-                    environment.push((key.to_string(), value));
-                }
+                && !value.is_empty()
+            {
+                environment.push((key.to_string(), value));
+            }
         }
-        environment.push(("SYSTEMROOT".into(), self.system_root.to_string_lossy().to_string()));
+        environment.push((
+            "SYSTEMROOT".into(),
+            self.system_root.to_string_lossy().to_string(),
+        ));
         environment.push(("PATH".into(), system32.to_string_lossy().to_string()));
         environment
     }
@@ -144,13 +148,16 @@ impl Wsl {
     }
 
     pub fn list_running(&self, redactor: &Redactor) -> Result<Vec<String>, RuntimeError> {
-        self.list(&["--list", "--quiet"], redactor)
+        self.list(&["--list", "--quiet", "--running"], redactor)
     }
 
     fn list(&self, args: &[&str], redactor: &Redactor) -> Result<Vec<String>, RuntimeError> {
         let output = self
             .run(
-                &args.iter().map(|value| value.to_string()).collect::<Vec<_>>(),
+                &args
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect::<Vec<_>>(),
                 Duration::from_secs(20),
                 None,
             )
@@ -176,8 +183,7 @@ impl Wsl {
             return Ok(parse_distributions(&output.stdout));
         }
         let lowercase = combined.to_lowercase();
-        if lowercase.contains("no installed distribution")
-            || lowercase.contains("no distributions")
+        if lowercase.contains("no installed distribution") || lowercase.contains("no distributions")
         {
             return Ok(Vec::new());
         }
@@ -201,7 +207,10 @@ impl Wsl {
             .step("wsl")
             .retryable(true));
         }
-        Ok(Distributions { registered, running })
+        Ok(Distributions {
+            registered,
+            running,
+        })
     }
 
     pub fn import(&self, name: &str, directory: &str, archive: &str) -> Result<(), RuntimeError> {
@@ -284,7 +293,7 @@ impl Wsl {
             "--exec".to_string(),
         ];
         args.extend(command.iter().map(|value| value.to_string()));
-        self.run(&args, timeout, input)
+        self.run(&args, timeout, input.map(str::as_bytes))
     }
 
     pub fn guest_stdin(
@@ -323,7 +332,7 @@ impl Wsl {
         &self,
         args: &[String],
         timeout: Duration,
-        input: Option<&str>,
+        input: Option<&[u8]>,
     ) -> Result<CommandOutput, String> {
         let environment = self.environment();
         run_command(&self.exe, args, &environment, timeout, input)
@@ -335,7 +344,7 @@ pub fn run_command(
     args: &[String],
     environment: &[(String, String)],
     timeout: Duration,
-    input: Option<&str>,
+    input: Option<&[u8]>,
 ) -> Result<CommandOutput, String> {
     let mut command = Command::new(executable);
     command.args(args);
@@ -357,12 +366,13 @@ pub fn run_command(
         .map_err(|error| format!("The command could not start: {error}"))?;
 
     if let Some(input) = input
-        && let Some(mut stdin) = child.stdin.take() {
-            let bytes = input.as_bytes().to_vec();
-            thread::spawn(move || {
-                let _ = stdin.write_all(&bytes);
-            });
-        }
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let bytes = input.to_vec();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        });
+    }
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -395,8 +405,12 @@ pub fn run_command(
             Err(error) => return Err(format!("The command could not be checked: {error}")),
         }
     };
-    let stdout = stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
-    let stderr = stderr_rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
+    let stdout = stdout_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_default();
+    let stderr = stderr_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_default();
     Ok(CommandOutput {
         code: status.and_then(|status| status.code()),
         stdout: decode_windows_output(&stdout),
@@ -438,9 +452,15 @@ pub fn decode_windows_output(bytes: &[u8]) -> String {
                     .count()
                     > bytes.len() / 6));
     let mut text = if utf16 {
-        let start = if bytes.starts_with(&[0xff, 0xfe]) { 2 } else { 0 };
+        let start = if bytes.starts_with(&[0xff, 0xfe]) {
+            2
+        } else {
+            0
+        };
         let units: Vec<u16> = bytes[start..]
-            .as_chunks::<2>().0.iter()
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -505,7 +525,10 @@ pub fn install_wsl() -> Result<(), String> {
         "-Command",
         script,
     ]);
-    command.env("SYSTEMROOT", windows::system_root().to_string_lossy().to_string());
+    command.env(
+        "SYSTEMROOT",
+        windows::system_root().to_string_lossy().to_string(),
+    );
     windows::hide_console(&mut command);
     let output = command
         .output()

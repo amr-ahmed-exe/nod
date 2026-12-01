@@ -21,4 +21,13 @@
 !deployment/
 !deployment/self-host/
 !deployment/self-host/Dockerfile
-!deployment/self-host/healthcheck.mjs
+!desktop/
+!desktop/ui/
+!desktop/ui/**
+!desktop/scripts/
+!desktop/scripts/build-ui.mjs
+!nod-rs/
+!nod-rs/**
+nod-rs/target/
+nod-rs/target-verify/
+nod-rs/web/

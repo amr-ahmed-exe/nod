@@ -1020,3 +1020,41 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.local-files-keep-out-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.local-files-keep-out-add > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.local-files-trash-row {
+  align-items: center;
+  gap: 16px;
+}
+
+.local-files-trash-row .local-files-trash-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.local-files-trash-file .field-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-files-trash-row .local-files-trash-actions {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}

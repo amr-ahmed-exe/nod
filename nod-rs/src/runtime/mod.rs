@@ -1,34 +1,38 @@
 //! Private computer lifecycle manager orchestrating WSL2, assets, guest Docker, and health.
 
 pub mod assets;
+pub mod browser_bridge;
 pub mod errors;
 pub mod health;
+pub mod mode;
+pub mod platform;
 pub mod state;
 pub mod storage;
 pub mod windows;
+pub mod workspace;
 pub mod wsl;
 
 use crate::runtime::assets::RuntimeManifest;
 use crate::runtime::errors::{
-    is_missing_wsl_exit, is_unrepairable_wsl_code, parse_wsl_code, Redactor, RuntimeError,
-    NOD_COMPUTER_NETWORK_INVALID, NOD_WSL_COMMAND_FAILED,
+    NOD_COMPUTER_NETWORK_INVALID, NOD_WSL_COMMAND_FAILED, Redactor, RuntimeError,
+    is_missing_wsl_exit, is_unrepairable_wsl_code, parse_wsl_code,
 };
 use crate::runtime::health::{
-    browser_container, browser_network, control_network, postgres_container, workspace_container,
-    workspace_network, DockerTransport, ServiceHealth,
+    DockerTransport, ServiceHealth, browser_container, browser_network, control_network,
+    workspace_container, workspace_network,
 };
 use crate::runtime::state::{PersistedState, Phase, SetupPlan, Status};
 use crate::runtime::storage::RuntimePaths;
 use crate::runtime::wsl::Wsl;
 use crate::server::Live;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LABEL_MANAGED_BY: &str = "io.nod.managed=true";
 const STOP_TIMEOUT_SECS: &str = "20";
@@ -78,6 +82,7 @@ pub struct RuntimeManager {
     latest_health: Mutex<Option<ServiceHealth>>,
     live: Arc<Live>,
     bridge: Mutex<Option<BridgeCallback>>,
+    server: Option<mode::ServerRuntime>,
 }
 
 impl RuntimeManager {
@@ -97,6 +102,7 @@ impl RuntimeManager {
         let saved_state = read_persisted_state(&paths.state_path);
         let dist = Some(paths.distribution.clone());
         let initial = Status::idle("Private computer is idle.", dist);
+        let server = mode::server_runtime();
         let manager = Arc::new(Self {
             paths: RwLock::new(paths),
             status: Mutex::new(initial),
@@ -107,7 +113,9 @@ impl RuntimeManager {
             latest_health: Mutex::new(None),
             live,
             bridge: Mutex::new(None),
+            server,
         });
+        manager.live.set_runtime(Arc::downgrade(&manager));
         manager.log_line("Nod runtime manager initialized.");
         manager
     }
@@ -124,8 +132,6 @@ impl RuntimeManager {
         if let Ok(mut guard) = self.latest_health.lock() {
             *guard = Some(ServiceHealth {
                 docker_ready: true,
-                postgres_ready: true,
-                postgres_port: Some(5432),
                 workspace_ready: true,
                 browser_ready: true,
                 checked_at: storage::now_iso(),
@@ -164,74 +170,51 @@ impl RuntimeManager {
             .ok()
             .and_then(|guard| guard.clone())
             && report.all_ready()
-                && let Some(health) = self.probe_live_health() {
-                    return health.browser_ready;
-                }
+            && let Some(health) = self.probe_live_health()
+        {
+            return health.browser_ready;
+        }
         false
     }
 
     /// Returns a live health probe when the runtime has state and transport present.
     pub fn probe_live_health(&self) -> Option<ServiceHealth> {
         let paths = self.paths.read().ok()?.clone();
-        let manifest = assets::find_manifest(&paths).ok()??;
-        let state = self.persisted.lock().ok()?.clone()?;
-        let port = state.port?;
+        let docker = self.docker_transport(&paths)?;
         let identity = storage::identity_for(&paths.distribution);
-        let docker = DockerTransport::for_manifest(
-            &manifest,
-            paths.distribution.clone(),
-            paths.control_root.join("docker-config"),
-            Some(state.password),
-        );
-        let report = health::probe_all(&docker, &identity, Some(port));
+        let report = health::probe_all(&docker, &identity);
         if let Ok(mut guard) = self.latest_health.lock() {
             *guard = Some(report.clone());
         }
         Some(report)
     }
 
-    /// Runs fixed-argument commands inside the hardened private browser container when ready.
-    pub fn exec_browser_command(
+    pub fn browser_request(
         &self,
-        args: &[&str],
-        input: Option<&str>,
+        thread: &str,
+        method: &str,
+        input: Option<Value>,
         timeout: Duration,
-    ) -> Result<wsl::CommandOutput, RuntimeError> {
-        let redactor = self.redactor();
-        if !self.is_ready() {
-            return Err(RuntimeError::not_ready(
-                "The private browser is not ready yet.",
-                &redactor,
-            ));
-        }
+    ) -> Result<Value, browser_bridge::BridgeError> {
         let paths = self
             .paths
             .read()
-            .map_err(|_| RuntimeError::not_ready("Runtime paths unavailable.", &redactor))?
+            .map_err(|_| browser_bridge::BridgeError::unavailable("Runtime paths unavailable."))?
             .clone();
-        let manifest = assets::find_manifest(&paths)?
-            .ok_or_else(|| RuntimeError::archive_required("The runtime manifest is missing."))?;
+        let docker = self.docker_transport(&paths).ok_or_else(|| {
+            browser_bridge::BridgeError::unavailable("Nod's private browser is not configured.")
+        })?;
         let identity = storage::identity_for(&paths.distribution);
-        let container = browser_container(&identity);
-        let docker = DockerTransport::for_manifest(
-            &manifest,
-            paths.distribution.clone(),
-            paths.control_root.join("docker-config"),
-            None,
-        );
-        if let Err(err) = health::check_browser(&docker, &identity) {
-            return Err(RuntimeError::not_ready(err, &redactor));
-        }
-        let mut cmd_args = Vec::with_capacity(args.len() + 3);
-        cmd_args.push("exec");
-        if input.is_some() {
-            cmd_args.push("-i");
-        }
-        cmd_args.push(&container);
-        cmd_args.extend_from_slice(args);
-        docker
-            .run_with_input(&cmd_args, input, timeout, false)
-            .map_err(|err| RuntimeError::command_failed("browser", err, "", None, &redactor))
+        let container = docker.browser_name(&identity);
+        browser_bridge::call(
+            &docker,
+            &container,
+            &paths.data_dir,
+            thread,
+            method,
+            input.as_ref(),
+            timeout,
+        )
     }
 
     /// Starts background warmup when runtime is still `Idle`.
@@ -286,19 +269,24 @@ impl RuntimeManager {
 
     /// Requests elevated Windows WSL2 installation and reports restart requirement cleanly.
     pub fn install_wsl(&self) -> Status {
+        if self.server.is_some() {
+            return self.fail_server_action(
+                "This Linux server uses its host Docker daemon. There is no WSL to install.",
+            );
+        }
         let redactor = self.redactor();
         self.transition_status(
             Phase::CheckingWsl,
-            "Installing Windows Subsystem for Linux…",
+            "Installing Windows Subsystem for LinuxΓÇª",
             Some(0.05),
         );
         match wsl::install_wsl() {
             Ok(()) => {
-                let probe_ok = Wsl::discover()
-                    .and_then(|wsl| wsl.probe(&redactor))
-                    .is_ok();
+                let probe_ok = Wsl::discover().and_then(|wsl| wsl.probe(&redactor)).is_ok();
                 if probe_ok {
-                    self.log_line("WSL installation completed cleanly; continuing automatic runtime setup.");
+                    self.log_line(
+                        "WSL installation completed cleanly; continuing automatic runtime setup.",
+                    );
                     return self.prepare(true);
                 }
                 let err = RuntimeError::new(
@@ -320,6 +308,11 @@ impl RuntimeManager {
 
     /// Opens native Windows file picker (when `archive` is None), validates/installs archive, and prepares runtime.
     pub fn import_runtime(&self, archive: Option<PathBuf>) -> Status {
+        if self.server.is_some() {
+            return self.fail_server_action(
+                "A Linux server loads its runtime images with Docker Compose.",
+            );
+        }
         let redactor = self.redactor();
         let chosen = match archive {
             Some(path) => Some(path),
@@ -334,7 +327,11 @@ impl RuntimeManager {
         let Some(archive_path) = chosen else {
             return self.status();
         };
-        self.transition_status(Phase::VerifyingRuntime, "Checking the selected runtime archive…", Some(0.35));
+        self.transition_status(
+            Phase::VerifyingRuntime,
+            "Checking the selected runtime archiveΓÇª",
+            Some(0.35),
+        );
         let paths = match self.paths.read() {
             Ok(guard) => guard.clone(),
             Err(_) => return self.status(),
@@ -353,6 +350,11 @@ impl RuntimeManager {
 
     /// Lets the user select an alternate storage folder for the WSL virtual disk without erasing data.
     pub fn choose_computer_directory(&self, dir: Option<PathBuf>) -> Status {
+        if self.server.is_some() {
+            return self.fail_server_action(
+                "A Linux server keeps its private computer in the Compose project volumes.",
+            );
+        }
         let paths_snapshot = match self.paths.read() {
             Ok(guard) => guard.clone(),
             Err(_) => return self.status(),
@@ -365,10 +367,7 @@ impl RuntimeManager {
             ) {
                 Ok(path) => path,
                 Err(err) => {
-                    self.fail_status(&RuntimeError::new(
-                        errors::NOD_COMPUTER_STORAGE_FULL,
-                        err,
-                    ));
+                    self.fail_status(&RuntimeError::new(errors::NOD_COMPUTER_STORAGE_FULL, err));
                     return self.status();
                 }
             },
@@ -395,56 +394,104 @@ impl RuntimeManager {
     pub fn stop(&self) -> Result<Status, RuntimeError> {
         self.cancelled.store(true, Ordering::SeqCst);
         let redactor = self.redactor();
-        self.transition_status(Phase::Stopping, "Stopping private computer…", None);
+        if self.server.is_some() {
+            if let Ok(mut guard) = self.latest_health.lock() {
+                *guard = None;
+            }
+            self.transition_status(
+                Phase::Idle,
+                "Nod server stopped; its Docker containers stay running.",
+                None,
+            );
+            self.log_line("Server runtime left Docker containers running.");
+            return Ok(self.status());
+        }
+        self.transition_status(Phase::Stopping, "Stopping private computerΓÇª", None);
+        let (setup_lock, setup_cvar) = &self.setup_gate;
+        let mut setup_active = match setup_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        while *setup_active {
+            setup_active = match setup_cvar.wait(setup_active) {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+        }
+        drop(setup_active);
+
         let paths = self
             .paths
             .read()
             .map_err(|_| RuntimeError::stop_failed("Runtime paths locked.", &redactor))?
             .clone();
         let identity = storage::identity_for(&paths.distribution);
+        let has_computer = paths.state_path.is_file() || paths.computer_root.exists();
 
-        let docker = if let Ok(Some(manifest)) = assets::find_manifest(&paths) {
-            Some(DockerTransport::for_manifest(
-                &manifest,
-                paths.distribution.clone(),
-                paths.control_root.join("docker-config"),
-                None,
-            ))
-        } else {
-            let wsl_bin = windows::wsl_exe();
-            windows::is_trusted_windows_binary(&wsl_bin).then(|| DockerTransport {
-                exe: wsl_bin,
-                distribution: paths.distribution.clone(),
-                docker_config: paths.control_root.join("docker-config"),
-                postgres_password: None,
-            })
-        };
-        if let Some(docker) = docker {
-            for container in [
-                browser_container(&identity),
-                workspace_container(&identity),
-                postgres_container(&identity),
-            ] {
-                let _ = docker.run(&["stop", "--time", STOP_TIMEOUT_SECS, &container], Duration::from_secs(30), false);
-            }
-        }
-
-        if let Ok(wsl) = Wsl::discover() {
-            let _ = wsl.terminate(&paths.distribution);
-            if let Ok(mut holder) = self.holder.lock()
-                && let Some(mut child) = holder.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            if let Ok(running) = wsl.list_running(&redactor)
-                && running.contains(&paths.distribution) {
-                    let err = RuntimeError::stop_failed(
-                        "The WSL distribution remained running after stop.",
-                        &redactor,
+        if has_computer {
+            let docker = if let Ok(Some(manifest)) = assets::find_manifest(&paths) {
+                Some(DockerTransport::for_manifest(
+                    &manifest,
+                    paths.distribution.clone(),
+                    paths.control_root.join("docker-config"),
+                ))
+            } else {
+                let wsl_bin = windows::wsl_exe();
+                windows::is_trusted_windows_binary(&wsl_bin).then(|| DockerTransport {
+                    exe: wsl_bin,
+                    distribution: paths.distribution.clone(),
+                    docker_config: paths.control_root.join("docker-config"),
+                    server: None,
+                })
+            };
+            if let Some(docker) = docker {
+                for container in [browser_container(&identity), workspace_container(&identity)] {
+                    let _ = docker.run(
+                        &["stop", "--time", STOP_TIMEOUT_SECS, &container],
+                        Duration::from_secs(30),
+                        false,
                     );
-                    self.fail_status(&err);
-                    return Err(err);
                 }
+            }
+
+            let stop_result = (|| {
+                let wsl = Wsl::discover()
+                    .map_err(|error| RuntimeError::stop_failed(error.message, &redactor))?;
+                let distributions = wsl
+                    .distributions(&redactor)
+                    .map_err(|error| RuntimeError::stop_failed(error.message, &redactor))?;
+                if distributions.registered.contains(&paths.distribution) {
+                    wsl.terminate(&paths.distribution)
+                        .map_err(|error| RuntimeError::stop_failed(error, &redactor))?;
+                }
+                let deadline = Instant::now() + Duration::from_secs(30);
+                loop {
+                    let running = wsl
+                        .list_running(&redactor)
+                        .map_err(|error| RuntimeError::stop_failed(error.message, &redactor))?;
+                    if !running.contains(&paths.distribution) {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(RuntimeError::stop_failed(
+                            "The WSL distribution remained running after stop.",
+                            &redactor,
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                Ok(())
+            })();
+            if let Ok(mut holder) = self.holder.lock()
+                && let Some(mut child) = holder.take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Err(error) = stop_result {
+                self.fail_status(&error);
+                return Err(error);
+            }
         }
         if let Ok(mut guard) = self.latest_health.lock() {
             *guard = None;
@@ -452,6 +499,41 @@ impl RuntimeManager {
         self.transition_status(Phase::Idle, "Private computer stopped.", None);
         self.log_line("Private computer stopped cleanly.");
         Ok(self.status())
+    }
+
+    pub(crate) fn remove_private_computer(&self) -> Result<(), RuntimeError> {
+        if self.server.is_some() {
+            return Err(RuntimeError::new(
+                errors::NOD_SERVER_MANAGED,
+                "This private computer belongs to the Docker server. Run docker compose down --volumes to remove it.",
+            )
+            .step("storage")
+            .retryable(false));
+        }
+        self.stop()?;
+        let redactor = self.redactor();
+        let paths = self.paths_snapshot();
+        let saved = read_persisted_state(&paths.state_path);
+        let wsl =
+            Wsl::discover().map_err(|error| RuntimeError::stop_failed(error.message, &redactor))?;
+        if wsl
+            .list_all(&redactor)
+            .map_err(|error| RuntimeError::stop_failed(error.message, &redactor))?
+            .contains(&paths.distribution)
+        {
+            wsl.unregister(&paths.distribution)
+                .map_err(|error| RuntimeError::stop_failed(error, &redactor))?;
+        }
+        if let Some(saved) = saved {
+            saved
+                .validate(&paths.distribution)
+                .map_err(|error| RuntimeError::configuration_invalid(error, &redactor))?;
+            if let Some(path) = saved.computer_path {
+                remove_managed_computer_path(&paths, Path::new(&path))?;
+            }
+        }
+        remove_managed_computer_path(&paths, &paths.computer_root)?;
+        Ok(())
     }
 
     /// Returns the startup log file path.
@@ -480,7 +562,12 @@ impl RuntimeManager {
             "welcome": existing.get("welcome").cloned().unwrap_or_else(|| json!({ "seen": false })),
             "theme": prefs.get("theme").cloned().unwrap_or_else(|| json!("system")),
             "launchAtLogin": prefs.get("launchAtLogin").cloned().unwrap_or(Value::Bool(false)),
-            "notifications": prefs.get("notifications").cloned().unwrap_or(Value::Bool(true)),
+            "notifications": prefs.get("notifications").cloned().unwrap_or(Value::Bool(false)),
+            "notificationSound": prefs
+                .get("notificationSound")
+                .cloned()
+                .unwrap_or(Value::Bool(false)),
+            "keepAwake": prefs.get("keepAwake").cloned().unwrap_or(Value::Bool(true)),
         })
     }
 
@@ -492,7 +579,10 @@ impl RuntimeManager {
         let mut pref_patch = serde_json::Map::new();
         if let Some(obj) = patch.as_object() {
             for (k, v) in obj {
-                if matches!(k.as_str(), "theme" | "launchAtLogin" | "notifications") {
+                if matches!(
+                    k.as_str(),
+                    "theme" | "launchAtLogin" | "notifications" | "notificationSound" | "keepAwake"
+                ) {
                     pref_patch.insert(k.clone(), v.clone());
                 } else {
                     current.insert(k.clone(), v.clone());
@@ -515,7 +605,12 @@ impl RuntimeManager {
         let theme = existing
             .get("theme")
             .and_then(Value::as_str)
-            .filter(|t| matches!(*t, "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"))
+            .filter(|t| {
+                matches!(
+                    *t,
+                    "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
+                )
+            })
             .unwrap_or("system");
         let resolved_theme = match theme {
             "light" => "light",
@@ -527,7 +622,12 @@ impl RuntimeManager {
             "theme": theme,
             "resolvedTheme": resolved_theme,
             "launchAtLogin": existing.get("launchAtLogin").and_then(Value::as_bool).unwrap_or(false),
-            "notifications": existing.get("notifications").and_then(Value::as_bool).unwrap_or(true),
+            "notifications": existing.get("notifications").and_then(Value::as_bool).unwrap_or(false),
+            "notificationSound": existing
+                .get("notificationSound")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            "keepAwake": existing.get("keepAwake").and_then(Value::as_bool).unwrap_or(true),
         })
     }
 
@@ -541,9 +641,13 @@ impl RuntimeManager {
             for (k, v) in obj {
                 if k == "theme"
                     && let Some(t) = v.as_str()
-                        && !matches!(t, "system" | "light" | "dark" | "amoled" | "catppuccin-mocha") {
-                            return Err("Unsupported theme preference.".to_string());
-                        }
+                    && !matches!(
+                        t,
+                        "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
+                    )
+                {
+                    return Err("Unsupported theme preference.".to_string());
+                }
                 current.insert(k.clone(), v.clone());
             }
         }
@@ -568,7 +672,12 @@ impl RuntimeManager {
     }
 
     /// Persists chat read cursor for `(owner_id, thread_id)`.
-    pub fn set_chat_read_cursor(&self, owner_id: &str, thread_id: &str, cursor: Value) -> Result<(), String> {
+    pub fn set_chat_read_cursor(
+        &self,
+        owner_id: &str,
+        thread_id: &str,
+        cursor: Value,
+    ) -> Result<(), String> {
         let paths = self.paths_snapshot();
         let mut all = storage::read_json(&paths.chat_read_cursors_path)
             .and_then(|v| v.as_object().cloned())
@@ -587,10 +696,16 @@ impl RuntimeManager {
     fn run_prepare_sequence(&self) -> Result<(), RuntimeError> {
         let paths = self.paths_snapshot();
         let redactor = self.redactor();
+        if let Some(server) = self.server.as_ref() {
+            return self.prepare_server(server, &paths, &redactor);
+        }
+        if let Some((message, detail)) = platform::Platform::current().unsupported_reason() {
+            return Err(RuntimeError::unsupported_platform(message, detail));
+        }
 
         self.transition_status(
             Phase::CheckingWsl,
-            "Checking Windows Subsystem for Linux…",
+            "Checking Windows Subsystem for LinuxΓÇª",
             Phase::CheckingWsl.progress_start(),
         );
         let wsl = Wsl::discover()?;
@@ -607,29 +722,38 @@ impl RuntimeManager {
             }
             _ => saved_state.as_ref(),
         };
-        let mut plan = state::classify(
-            effective_saved,
-            registered,
-            running,
-            &paths.distribution,
-        )?;
-        let saved_state = if effective_saved.is_none() { None } else { saved_state };
-        self.log_line(&format!("Setup classified as {plan:?} (registered={registered}, running={running})."));
+        let mut plan = state::classify(effective_saved, registered, running, &paths.distribution)?;
+        let saved_state = if effective_saved.is_none() {
+            None
+        } else {
+            saved_state
+        };
+        self.log_line(&format!(
+            "Setup classified as {plan:?} (registered={registered}, running={running})."
+        ));
 
         self.transition_status(
             Phase::PreparingStorage,
-            "Preparing private computer storage…",
+            "Preparing private computer storageΓÇª",
             Phase::PreparingStorage.progress_start(),
         );
         paths.ensure_roots().map_err(|err| {
-            RuntimeError::new(errors::NOD_COMPUTER_STORAGE_FULL, format!("Could not prepare runtime directory: {err}"))
-                .step("storage")
+            RuntimeError::new(
+                errors::NOD_COMPUTER_STORAGE_FULL,
+                format!("Could not prepare runtime directory: {err}"),
+            )
+            .step("storage")
         })?;
         fs::create_dir_all(&paths.computer_root).map_err(|err| {
-            RuntimeError::new(errors::NOD_COMPUTER_STORAGE_FULL, format!("Could not prepare VM directory: {err}"))
-                .step("storage")
+            RuntimeError::new(
+                errors::NOD_COMPUTER_STORAGE_FULL,
+                format!("Could not prepare VM directory: {err}"),
+            )
+            .step("storage")
         })?;
-        if let Err(err) = windows::protect_profile_directory(&[&paths.control_root, &paths.computer_root]) {
+        if let Err(err) =
+            windows::protect_profile_directory(&[&paths.control_root, &paths.computer_root])
+        {
             self.log_line(&format!("Storage ACL warning: {}", redactor.message(&err)));
         }
 
@@ -646,9 +770,8 @@ impl RuntimeManager {
                 .unwrap_or(false);
             if !guest_ok {
                 self.log_line("Interrupted WSL import is incomplete; unregistering partial distribution before retrying.");
-                wsl.unregister(&paths.distribution).map_err(|err| {
-                    RuntimeError::import_failed(err, &redactor)
-                })?;
+                wsl.unregister(&paths.distribution)
+                    .map_err(|err| RuntimeError::import_failed(err, &redactor))?;
                 registered = false;
                 plan = SetupPlan::Fresh;
             }
@@ -673,7 +796,12 @@ impl RuntimeManager {
                 ) =>
             {
                 self.log_line("Host runtime manifest missing; recovering manifest from existing WSL distribution.");
-                match assets::recover_manifest_from_wsl(&wsl, &paths, saved_state.as_ref(), &redactor) {
+                match assets::recover_manifest_from_wsl(
+                    &wsl,
+                    &paths,
+                    saved_state.as_ref(),
+                    &redactor,
+                ) {
                     Ok(found) => found,
                     Err(recover_err) => {
                         self.log_line(&format!(
@@ -682,7 +810,7 @@ impl RuntimeManager {
                         ));
                         self.transition_status(
                             Phase::PreparingStorage,
-                            "Fetching Nod Windows runtime information…",
+                            "Fetching Nod Windows runtime informationΓÇª",
                             Some(0.10),
                         );
                         assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
@@ -710,7 +838,7 @@ impl RuntimeManager {
                     self.log_line("Installing bundled Windows runtime archive.");
                     self.transition_status(
                         Phase::VerifyingRuntime,
-                        "Preparing bundled Alpine WSL2 runtime…",
+                        "Preparing bundled Alpine WSL2 runtimeΓÇª",
                         Some(0.25),
                     );
                     assets::install_runtime_archive(&archive_path, &paths, &redactor)?
@@ -718,7 +846,7 @@ impl RuntimeManager {
                     self.log_line("Local runtime manifest missing; checking official Windows runtime release.");
                     self.transition_status(
                         Phase::PreparingStorage,
-                        "Fetching Nod Windows runtime information…",
+                        "Fetching Nod Windows runtime informationΓÇª",
                         Some(0.10),
                     );
                     assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
@@ -735,7 +863,7 @@ impl RuntimeManager {
             self.log_line("Cached manifest has no guest archive metadata; fetching official Windows runtime release.");
             self.transition_status(
                 Phase::PreparingStorage,
-                "Fetching Nod Windows runtime information…",
+                "Fetching Nod Windows runtime informationΓÇª",
                 Some(0.10),
             );
             manifest = assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?;
@@ -748,14 +876,12 @@ impl RuntimeManager {
             let _ = manifest.installed_bytes();
         }
 
-        let mut persisted = match plan {
+        let persisted = match plan {
             SetupPlan::Fresh => {
                 manifest = self.prepare_fresh_assets(&paths, manifest, &redactor)?;
                 let expanded_tar = self.expand_guest_for_import(&manifest, &redactor)?;
-                let mut state_val = PersistedState::new(
-                    paths.distribution.clone(),
-                    manifest.guest.sha256.clone(),
-                );
+                let mut state_val =
+                    PersistedState::new(paths.distribution.clone(), manifest.guest.sha256.clone());
                 state_val.computer_path = Some(paths.computer_root.to_string_lossy().to_string());
                 save_persisted_state(&paths.state_path, &state_val, &redactor)?;
                 self.import_distro(&wsl, &paths, &expanded_tar, &redactor)?;
@@ -784,27 +910,15 @@ impl RuntimeManager {
             }
         };
 
-        let redactor = redactor.secret(&persisted.password);
         let identity = storage::identity_for(&paths.distribution);
-        let port = match persisted.port {
-            Some(p) if p > 0 => p,
-            _ => {
-                let p = storage::available_port()?;
-                persisted.port = Some(p);
-                save_persisted_state(&paths.state_path, &persisted, &redactor)?;
-                p
-            }
-        };
-
         let docker = DockerTransport::for_manifest(
             &manifest,
             paths.distribution.clone(),
             paths.control_root.join("docker-config"),
-            Some(persisted.password.clone()),
         );
 
         if plan == SetupPlan::AlreadyReady {
-            let probe = health::probe_all(&docker, &identity, Some(port));
+            let probe = health::probe_all(&docker, &identity);
             if probe.all_ready() {
                 self.mark_ready(persisted, probe, &paths.state_path, &redactor)?;
                 return Ok(());
@@ -812,26 +926,16 @@ impl RuntimeManager {
         }
 
         self.start_guest_and_docker(&wsl, &paths.distribution, &identity, &docker, &redactor)?;
-        self.start_services(
-            &wsl,
-            &manifest,
-            &paths,
-            &identity,
-            port,
-            &persisted.password,
-            &docker,
-            &redactor,
-        )?;
+        self.start_services(&wsl, &manifest, &paths, &identity, &docker, &redactor)?;
 
         self.transition_status(
             Phase::CheckingHealth,
-            "Verifying workspace, database, and private browser…",
+            "Verifying the workspace and private browser...",
             Phase::CheckingHealth.progress_start(),
         );
         let health_report = health::wait_until_ready(
             &docker,
             &identity,
-            port,
             Duration::from_secs(90),
             &redactor,
             &|| self.cancelled.load(Ordering::SeqCst),
@@ -849,7 +953,7 @@ impl RuntimeManager {
         if !manifest.guest_path().is_file() {
             self.transition_status(
                 Phase::DownloadingRuntime,
-                "Downloading private computer runtime…",
+                "Downloading private computer runtimeΓÇª",
                 Phase::DownloadingRuntime.progress_start(),
             );
             let dl_attempt = assets::download_guest(
@@ -858,7 +962,7 @@ impl RuntimeManager {
                 |fraction, seconds| {
                     self.update_progress(
                         Phase::DownloadingRuntime,
-                        "Downloading private computer runtime…",
+                        "Downloading private computer runtimeΓÇª",
                         0.16 + fraction * 0.18,
                         seconds,
                     );
@@ -877,7 +981,7 @@ impl RuntimeManager {
                     |fraction, seconds| {
                         self.update_progress(
                             Phase::DownloadingRuntime,
-                            "Downloading private computer runtime…",
+                            "Downloading private computer runtimeΓÇª",
                             0.16 + fraction * 0.18,
                             seconds,
                         );
@@ -888,7 +992,7 @@ impl RuntimeManager {
         }
         self.transition_status(
             Phase::VerifyingRuntime,
-            "Verifying runtime files…",
+            "Verifying runtime filesΓÇª",
             Phase::VerifyingRuntime.progress_start(),
         );
         assets::verify_runtime_files(&manifest, redactor, |p, msg| {
@@ -904,7 +1008,7 @@ impl RuntimeManager {
     ) -> Result<String, RuntimeError> {
         self.transition_status(
             Phase::VerifyingRuntime,
-            "Preparing private computer image…",
+            "Preparing private computer imageΓÇª",
             Some(0.40),
         );
         assets::decompress_guest(
@@ -913,7 +1017,7 @@ impl RuntimeManager {
             |p| {
                 self.update_progress(
                     Phase::VerifyingRuntime,
-                    "Preparing private computer image…",
+                    "Preparing private computer imageΓÇª",
                     0.35 + p * 0.10,
                     None,
                 );
@@ -931,7 +1035,7 @@ impl RuntimeManager {
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::ImportingDistribution,
-            "Creating Nod’s private computer…",
+            "Creating NodΓÇÖs private computerΓÇª",
             Phase::ImportingDistribution.progress_start(),
         );
         let dir = paths.computer_root.to_string_lossy().to_string();
@@ -948,7 +1052,7 @@ impl RuntimeManager {
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::StartingGuest,
-            "Starting private computer…",
+            "Starting private computerΓÇª",
             Phase::StartingGuest.progress_start(),
         );
         self.ensure_holder(wsl, distribution)?;
@@ -964,7 +1068,15 @@ impl RuntimeManager {
                 &payload,
                 Duration::from_secs(330),
             )
-            .map_err(|err| RuntimeError::command_failed("guest", "Could not start guest VM.", err, None, redactor))?;
+            .map_err(|err| {
+                RuntimeError::command_failed(
+                    "guest",
+                    "Could not start guest VM.",
+                    err,
+                    None,
+                    redactor,
+                )
+            })?;
 
         if is_missing_wsl_exit(out.code) {
             return Err(RuntimeError::wsl_required());
@@ -986,9 +1098,104 @@ impl RuntimeManager {
                 redactor,
             ));
         }
-        health::check_docker(docker)
-            .map_err(|err| RuntimeError::not_ready(err, redactor))?;
+        health::check_docker(docker).map_err(|err| RuntimeError::not_ready(err, redactor))?;
         Ok(())
+    }
+
+    fn prepare_server(
+        &self,
+        server: &mode::ServerRuntime,
+        paths: &RuntimePaths,
+        redactor: &Redactor,
+    ) -> Result<(), RuntimeError> {
+        server.validate().map_err(|detail| {
+            RuntimeError::server_unavailable(
+                "Nod's server mode needs the workspace and browser containers from Docker Compose.",
+                detail,
+                redactor,
+            )
+            .retryable(false)
+        })?;
+        self.transition_status(
+            Phase::CheckingDocker,
+            "Checking Docker on this serverΓÇª",
+            Phase::CheckingDocker.progress_start(),
+        );
+        let docker = DockerTransport::host(server.workspace.clone(), server.browser.clone());
+        health::check_docker(&docker).map_err(|detail| {
+            RuntimeError::server_unavailable(
+                "Nod could not reach the Docker daemon on this server.",
+                detail,
+                redactor,
+            )
+        })?;
+        self.transition_status(
+            Phase::StartingServices,
+            "Waiting for the private workspace and browserΓÇª",
+            Phase::StartingServices.progress_start(),
+        );
+        let identity = storage::identity_for(&paths.distribution);
+        let deadline = Instant::now() + Duration::from_secs(server.timeout_secs());
+        loop {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(RuntimeError::not_ready(
+                    "Nod setup was cancelled.",
+                    redactor,
+                ));
+            }
+            let report = health::probe_all(&docker, &identity);
+            if report.all_ready() {
+                self.mark_server_ready(report);
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                let detail = report.detail.unwrap_or_else(|| {
+                    "The workspace and browser containers did not report healthy.".to_string()
+                });
+                return Err(RuntimeError::server_unavailable(
+                    "The private workspace and browser did not become ready on this server.",
+                    detail,
+                    redactor,
+                ));
+            }
+            thread::sleep(Duration::from_millis(750));
+        }
+    }
+
+    fn mark_server_ready(&self, report: ServiceHealth) {
+        if let Ok(mut guard) = self.latest_health.lock() {
+            *guard = Some(report.clone());
+        }
+        if let Ok(mut guard) = self.status.lock() {
+            guard.health = Some(report.to_json());
+            guard.transition(Phase::Ready, "Private computer is ready.", Some(1.0));
+        }
+        self.broadcast_status();
+        self.log_line("Nod server runtime is ready.");
+    }
+
+    fn docker_transport(&self, paths: &RuntimePaths) -> Option<DockerTransport> {
+        if let Some(server) = self.server.as_ref() {
+            return Some(DockerTransport::host(
+                server.workspace.clone(),
+                server.browser.clone(),
+            ));
+        }
+        let manifest = assets::find_manifest(paths).ok()??;
+        Some(DockerTransport::for_manifest(
+            &manifest,
+            paths.distribution.clone(),
+            paths.control_root.join("docker-config"),
+        ))
+    }
+
+    fn fail_server_action(&self, message: &str) -> Status {
+        self.fail_status(
+            &RuntimeError::new(errors::NOD_SERVER_MANAGED, message)
+                .step("platform")
+                .retryable(false),
+        );
+        self.status()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -998,14 +1205,12 @@ impl RuntimeManager {
         manifest: &RuntimeManifest,
         paths: &RuntimePaths,
         identity: &str,
-        port: u16,
-        _password: &str,
         docker: &DockerTransport,
         redactor: &Redactor,
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::StartingServices,
-            "Starting workspace and private browser services…",
+            "Starting workspace and private browser servicesΓÇª",
             Phase::StartingServices.progress_start(),
         );
         for image in &manifest.images {
@@ -1045,9 +1250,27 @@ impl RuntimeManager {
             }
         }
 
-        ensure_network(docker, &control_network(identity), "172.31.80.0/24", "nod-control", redactor)?;
-        ensure_network(docker, &workspace_network(identity), "172.31.81.0/24", "nod-workspace", redactor)?;
-        ensure_network(docker, &browser_network(identity), "172.31.82.0/24", "nod-browser", redactor)?;
+        ensure_network(
+            docker,
+            &control_network(identity),
+            "172.31.80.0/24",
+            "nod-control",
+            redactor,
+        )?;
+        ensure_network(
+            docker,
+            &workspace_network(identity),
+            "172.31.81.0/24",
+            "nod-workspace",
+            redactor,
+        )?;
+        ensure_network(
+            docker,
+            &browser_network(identity),
+            "172.31.82.0/24",
+            "nod-browser",
+            redactor,
+        )?;
 
         let fw_out = wsl
             .guest_stdin(
@@ -1056,7 +1279,15 @@ impl RuntimeManager {
                 PROTECT_NETWORKS_SCRIPT,
                 Duration::from_secs(30),
             )
-            .map_err(|err| RuntimeError::command_failed("network", "Could not apply runtime network isolation.", err, None, redactor))?;
+            .map_err(|err| {
+                RuntimeError::command_failed(
+                    "network",
+                    "Could not apply runtime network isolation.",
+                    err,
+                    None,
+                    redactor,
+                )
+            })?;
         if !fw_out.success() {
             return Err(RuntimeError::new(
                 NOD_COMPUTER_NETWORK_INVALID,
@@ -1067,15 +1298,17 @@ impl RuntimeManager {
         }
 
         for vol in [
-            format!("nod-postgres-{identity}"),
             format!("nod-workspace-{identity}"),
             format!("nod-tools-{identity}"),
             format!("nod-browser-{identity}"),
         ] {
-            let _ = docker.run(&["volume", "create", "--label", LABEL_MANAGED_BY, &vol], Duration::from_secs(15), false);
+            let _ = docker.run(
+                &["volume", "create", "--label", LABEL_MANAGED_BY, &vol],
+                Duration::from_secs(15),
+                false,
+            );
         }
 
-        ensure_postgres_container(docker, manifest, identity, port, redactor)?;
         ensure_workspace_container(docker, manifest, identity, redactor)?;
         ensure_browser_container(docker, manifest, identity, redactor)?;
         Ok(())
@@ -1086,9 +1319,10 @@ impl RuntimeManager {
             RuntimeError::new(NOD_WSL_COMMAND_FAILED, "Holder process lock unavailable.")
         })?;
         if let Some(child) = guard.as_mut()
-            && let Ok(None) = child.try_wait() {
-                return Ok(());
-            }
+            && let Ok(None) = child.try_wait()
+        {
+            return Ok(());
+        }
         *guard = Some(wsl.spawn_holder(distribution)?);
         Ok(())
     }
@@ -1127,7 +1361,13 @@ impl RuntimeManager {
         self.broadcast_status();
     }
 
-    fn update_progress(&self, phase: Phase, message: &str, progress: f64, seconds_left: Option<u64>) {
+    fn update_progress(
+        &self,
+        phase: Phase,
+        message: &str,
+        progress: f64,
+        seconds_left: Option<u64>,
+    ) {
         if let Ok(mut guard) = self.status.lock() {
             guard.transition(phase, message, Some(progress.clamp(0.0, 1.0)));
             guard.seconds_left = seconds_left;
@@ -1160,9 +1400,10 @@ impl RuntimeManager {
 
     fn push_bridge(&self, channel: &str, payload: Value) {
         if let Ok(guard) = self.bridge.lock()
-            && let Some(cb) = guard.as_ref() {
-                cb(channel, payload);
-            }
+            && let Some(cb) = guard.as_ref()
+        {
+            cb(channel, payload);
+        }
     }
 
     fn paths_snapshot(&self) -> RuntimePaths {
@@ -1180,10 +1421,6 @@ impl RuntimeManager {
         if let Ok(profile) = std::env::var("USERPROFILE") {
             redactor = redactor.with_path(profile, "<user>");
         }
-        if let Ok(guard) = self.persisted.lock()
-            && let Some(state) = guard.as_ref() {
-                redactor = redactor.secret(&state.password);
-            }
         redactor
     }
 
@@ -1197,11 +1434,55 @@ impl RuntimeManager {
 impl Drop for RuntimeManager {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.holder.lock()
-            && let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            && let Some(mut child) = guard.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+fn remove_managed_computer_path(paths: &RuntimePaths, path: &Path) -> Result<(), RuntimeError> {
+    let redactor = Redactor::default()
+        .with_path(paths.runtime_root.to_string_lossy(), "<runtime>")
+        .with_path(paths.computer_root.to_string_lossy(), "<computer>");
+    if !path.is_absolute() {
+        return Err(RuntimeError::configuration_invalid(
+            "The saved private computer path is not absolute.",
+            &redactor,
+        ));
+    }
+    let normalized = storage::normalize(path);
+    let default_path = storage::normalize(&paths.computer_root);
+    let managed_name = normalized
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name == paths.distribution
+                || name
+                    .strip_prefix(&format!("{}-", paths.distribution))
+                    .is_some_and(|suffix| {
+                        suffix.len() == 6
+                            && suffix
+                                .chars()
+                                .all(|character| character.is_ascii_alphanumeric())
+                    })
+        });
+    if normalized != default_path && !managed_name {
+        return Err(RuntimeError::configuration_invalid(
+            "The saved private computer path is not managed by Nod.",
+            &redactor,
+        ));
+    }
+    if normalized.exists() {
+        fs::remove_dir_all(&normalized).map_err(|error| {
+            RuntimeError::stop_failed(
+                format!("Could not delete the private computer files: {error}"),
+                &redactor,
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn has_existing_vhdx(paths: &RuntimePaths, saved: &PersistedState) -> bool {
@@ -1226,9 +1507,8 @@ fn save_persisted_state(
     state: &PersistedState,
     redactor: &Redactor,
 ) -> Result<(), RuntimeError> {
-    let bytes = serde_json::to_vec_pretty(state).map_err(|err| {
-        RuntimeError::configuration_invalid(err.to_string(), redactor)
-    })?;
+    let bytes = serde_json::to_vec_pretty(state)
+        .map_err(|err| RuntimeError::configuration_invalid(err.to_string(), redactor))?;
     storage::atomic_write(path, &bytes).map_err(|err| {
         RuntimeError::new(
             errors::NOD_COMPUTER_STORAGE_FULL,
@@ -1245,7 +1525,11 @@ fn ensure_network(
     bridge_name: &str,
     redactor: &Redactor,
 ) -> Result<(), RuntimeError> {
-    let inspect = docker.run(&["network", "inspect", name], Duration::from_secs(10), false);
+    let inspect = docker.run(
+        &["network", "inspect", name],
+        Duration::from_secs(10),
+        false,
+    );
     if inspect.map(|o| o.success()).unwrap_or(false) {
         return Ok(());
     }
@@ -1270,8 +1554,11 @@ fn ensure_network(
             false,
         )
         .map_err(|err| {
-            RuntimeError::new(NOD_COMPUTER_NETWORK_INVALID, format!("Could not create network {name}: {err}"))
-                .step("network")
+            RuntimeError::new(
+                NOD_COMPUTER_NETWORK_INVALID,
+                format!("Could not create network {name}: {err}"),
+            )
+            .step("network")
         })?;
     if !out.success() {
         return Err(RuntimeError::new(
@@ -1280,89 +1567,6 @@ fn ensure_network(
         )
         .step("network")
         .details(out.combined(), redactor));
-    }
-    Ok(())
-}
-
-fn ensure_postgres_container(
-    docker: &DockerTransport,
-    manifest: &RuntimeManifest,
-    identity: &str,
-    port: u16,
-    redactor: &Redactor,
-) -> Result<(), RuntimeError> {
-    let name = postgres_container(identity);
-    let net = control_network(identity);
-    let image = manifest
-        .image("postgres")
-        .ok_or_else(|| RuntimeError::archive_required("Missing postgres image metadata."))?;
-    let port_map = format!("127.0.0.1:{port}:5432");
-    let vol_mount = format!("nod-postgres-{identity}:/var/lib/postgresql/data");
-    if let Ok(true) = health::container_running(docker, &name) {
-        if let Ok(port_out) = docker.run(&["port", &name, "5432/tcp"], Duration::from_secs(8), false)
-            && health::verify_loopback_port_binding(&port_out.stdout, port) {
-                return Ok(());
-            }
-        let _ = docker.run(&["rm", "-f", &name], Duration::from_secs(15), false);
-    } else if docker
-        .run(&["inspect", &name], Duration::from_secs(8), false)
-        .map(|o| o.success())
-        .unwrap_or(false)
-    {
-        if docker
-            .run(&["start", &name], Duration::from_secs(20), false)
-            .map(|o| o.success())
-            .unwrap_or(false)
-            && let Ok(port_out) = docker.run(&["port", &name, "5432/tcp"], Duration::from_secs(8), false)
-                && health::verify_loopback_port_binding(&port_out.stdout, port) {
-                    return Ok(());
-                }
-        let _ = docker.run(&["rm", "-f", &name], Duration::from_secs(15), false);
-    }
-
-    let out = docker
-        .run(
-            &[
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "--label",
-                LABEL_MANAGED_BY,
-                "--network",
-                &net,
-                "--publish",
-                &port_map,
-                "--memory",
-                "256m",
-                "--memory-swap",
-                "256m",
-                "--cpus",
-                "1",
-                "--volume",
-                &vol_mount,
-                "-e",
-                "POSTGRES_USER=nod",
-                "-e",
-                "POSTGRES_DB=nod",
-                "-e",
-                "POSTGRES_PASSWORD",
-                &image.reference,
-                "-c",
-                "shared_buffers=16MB",
-                "-c",
-                "work_mem=2MB",
-                "-c",
-                "maintenance_work_mem=16MB",
-                "-c",
-                "max_connections=25",
-            ],
-            Duration::from_secs(30),
-            true,
-        )
-        .map_err(|err| RuntimeError::not_ready(err, redactor))?;
-    if !out.success() {
-        return Err(RuntimeError::not_ready(out.combined(), redactor));
     }
     Ok(())
 }
@@ -1541,11 +1745,16 @@ mod tests {
             latest_health: Mutex::new(None),
             live,
             bridge: Mutex::new(None),
+            server: None,
         });
         assert!(manager.save_preferences(json!({ "theme": "dark" })).is_ok());
         assert_eq!(manager.get_preferences()["theme"], json!("dark"));
         assert_eq!(manager.get_preferences()["resolvedTheme"], json!("dark"));
-        assert!(manager.save_preferences(json!({ "theme": "neon" })).is_err());
+        assert!(
+            manager
+                .save_preferences(json!({ "theme": "neon" }))
+                .is_err()
+        );
 
         let saved = manager
             .save_settings(json!({ "onboardingPreferenceStep": true }))
@@ -1582,6 +1791,7 @@ mod tests {
             latest_health: Mutex::new(None),
             live,
             bridge: Mutex::new(None),
+            server: None,
         });
 
         assert!(!manager.is_ready());
@@ -1603,5 +1813,26 @@ mod tests {
         assert_eq!(res.state, Phase::Error);
         assert!(!manager.is_ready());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsupported_platform_offers_a_server_instead_of_wsl() {
+        let mut status = Status::idle("Private computer is idle.", None);
+        status.fail(&RuntimeError::unsupported_platform(
+            "This Linux build connects to a Nod server, but it cannot start a local private computer yet.",
+            "The local computer needs the Lima guest runtime.",
+        ));
+        let json = status.to_json();
+        assert_eq!(
+            json["platform"],
+            json!(platform::Platform::current().js_name())
+        );
+        assert_eq!(json["state"], json!("error"));
+        assert_eq!(json["unsupported"], json!(true));
+        assert_eq!(json["needsWsl"], json!(false));
+        assert_eq!(json["needsServerConnection"], json!(true));
+        assert_eq!(json["engineReady"], json!(false));
+        assert_eq!(json["runtime"]["unsupported"], json!(true));
+        assert_eq!(json["runtime"]["needsServerConnection"], json!(true));
     }
 }

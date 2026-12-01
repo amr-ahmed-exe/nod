@@ -7,7 +7,7 @@ sidebar:
 
 Keep your server configuration and data together, and make a backup before updating Nod.
 
-Run the commands below from your bundle directory or `nod/deployment/self-host` source checkout. If you use the HTTPS profile, include `--profile https` in Compose start, stop, and status commands.
+Run the commands below from `nod/deployment/self-host` source checkout. If you use the HTTPS profile, include `--profile https` in Compose start, stop, and status commands.
 
 ## Check and stop the server
 
@@ -36,21 +36,20 @@ sh backup.sh /absolute/path/to/nod-backup-2026-10-23
 
 The command stops the server, browser, and workspace while it copies data. It resumes only the services that were running beforehand, including if the backup fails.
 
-| Backup item              | What it preserves                                                                             |
-| ------------------------ | --------------------------------------------------------------------------------------------- |
-| `.env`                   | Server access token, Vault key, database password, and your environment settings.             |
-| `postgres.dump`          | A logical PostgreSQL backup of conversations, settings, schedules, and encrypted credentials. |
-| `server-data.tar.gz`     | Server state, transcripts, and local profile data.                                            |
-| `workspace-data.tar.gz`  | Files created in Nod's workspace.                                                             |
-| `workspace-tools.tar.gz` | Installed workspace tools and their files.                                                    |
-| `browser-data.tar.gz`    | Browser profiles and saved browser state.                                                     |
-| `source-commit`          | The bundle or source checkout revision to restore before starting Nod.                        |
-| `complete`               | The marker required by the restore command.                                                   |
+| Backup item              | What it preserves                                                   |
+| ------------------------ | ------------------------------------------------------------------- |
+| `.env`                   | Server access token and your environment settings.                  |
+| `server-data.tar.gz`     | SQLite database, server state, transcripts, and local profile data. |
+| `workspace-data.tar.gz`  | Files created in Nod's workspace.                                   |
+| `workspace-tools.tar.gz` | Installed workspace tools and their files.                          |
+| `browser-data.tar.gz`    | Browser profiles and saved browser state.                           |
+| `source-commit`          | The source checkout revision to restore before starting Nod.        |
+| `complete`               | The marker required by the restore command.                         |
 
-The destination must not exist. The command creates private files and refuses a custom `DATABASE_URL`. For an external database, coordinate its backup with copies of the four data volumes while Nod is stopped.
+The destination must not exist. The command creates private files.
 
 :::danger[The backup contains secrets]
-Store it encrypted and restrict who can read it. Without the original Vault key, the database cannot recover saved credentials.
+Store it encrypted and restrict who can read it. On Linux the database contains saved Vault values, so anyone who can read the backup can read them. On Windows the values are tied to the Windows account through DPAPI.
 :::
 
 Copy the backup off the server. TLS certificates are not included; Caddy obtains new certificates when a restored HTTPS installation starts.
@@ -59,9 +58,7 @@ Copy the backup off the server. TLS certificates are not included; Caddy obtains
 
 Keep the original installation until you have checked the restore. The restore command refuses an existing `.env`, project containers, or project volumes.
 
-1. Unpack your saved bundle into a new folder. Its `source-revision` must match the backup's `source-commit`. Don't run the installer yet.
-
-   For a source installation, clone Nod into a new folder and check out that commit:
+1. Clone Nod into a new folder and check out the commit in the backup's `source-commit`. Don't run setup yet.
 
    ```sh title="Terminal"
    git clone https://github.com/n8n-io/nod.git nod-restored
@@ -78,13 +75,7 @@ Keep the original installation until you have checked the restore. The restore c
 
 3. Review the restored `.env`. Set the new public address if it changed. If the original server still runs on this machine, select another `PORT`.
 4. Stop the original server before starting the restored one. Two copies can run the same schedules or receive messages for the same bot.
-5. Start the restored bundle:
-
-   ```sh title="Bundle installation"
-   sh install.sh
-   ```
-
-   Use `sh install.sh --https` for a public address. For a source checkout, rebuild and start:
+5. Start the restored installation:
 
    ```sh title="Terminal"
    docker compose up -d --build --wait
@@ -92,42 +83,13 @@ Keep the original installation until you have checked the restore. The restore c
 
    For a public address, use `docker compose --profile https up -d --build --wait` instead.
 
-The restore command restores file ownership and the original Vault key. It stops PostgreSQL afterwards and leaves the assistant stopped until you start it.
+The restore command restores file ownership and the original environment file. It leaves the assistant stopped until you start it.
 
 If configuration validation fails before data is restored, the command removes the newly created `.env` so you can correct the backup configuration and retry. A failure after restoration starts keeps the new project for inspection.
 
-Open Nod with the saved token. Check conversation history, workspace files, model settings, and channel status. Check a saved credential through the private form without sending its value to chat. Review schedules before leaving the server running.
+Open Nod with the saved token. Check conversation history, workspace files, model settings, and channel status. Check saved Vault records in the Vault window without sending a value to chat. Review schedules before leaving the server running.
 
 A restore returns data to the backup's point in time. It does not undo messages or actions that happened afterwards.
-
-## Update a bundle
-
-1. Download the new [private bundle](/deploy/self-host/#install-a-prebuilt-bundle) for the same architecture. Check the source commit in its release tag or workflow run, and verify the archive checksum.
-2. Back up the server. Keep the old bundle with that backup.
-3. Stop the whole stack with `docker compose --profile https stop`. This also includes Caddy when HTTPS is enabled.
-4. From the parent of your installation directory, unpack the new bundle over the existing directory. The bundle doesn't contain `.env` or your data volumes.
-
-   ```sh title="Parent of the installation directory"
-   tar -xzf nod-server-linux-<architecture>-<new-commit>.tar.gz
-   cd nod-server-linux-<architecture>
-   sh install.sh
-   ```
-
-   For public HTTPS, use `sh install.sh --https`. The installer keeps your existing `.env`, checks the images, and starts them without compiling.
-
-5. Open Nod, confirm its history and files, and check channel status.
-
-The `source-revision` file records the installed bundle revision. Don't change `COMPOSE_PROJECT_NAME` during an update: it selects your existing data volumes.
-
-## Prepare a private server release
-
-After maintainer approval, run the **Self-host bundle** workflow on `main` with **draft_release** selected. Package, container and deployment changes start bundle checks on pushes to `main`. The workflow also runs each week and on request. These runs leave the release option off and only create temporary workflow artifacts.
-
-Both native architecture builds, server checks and standalone installer checks must pass before the release job runs. That job uses the existing `release` environment and its protection rules. It verifies each archive's checksum, source commit and architecture, creates `server-<full-source-commit>`, uploads both bundles and checks GitHub's asset digests. The result is an unpublished draft in the private repository.
-
-Review the successful run, checksums and release notes before publishing the draft within the private repository. Drafts are only visible to maintainers; published releases are available to people with repository access. Neither step changes repository visibility. Release assets do not use the workflow's 14-day artifact retention.
-
-The workflow never publishes or replaces an existing tag, release or asset. If a run stops after creating a tag or draft, inspect that partial result before retrying; a rerun refuses to overwrite it. Keep your own copy of each installed bundle with its backup even after a release is available.
 
 ## Update a source installation
 
@@ -164,7 +126,7 @@ docker compose up -d --wait server
 
 Reconnect web and desktop clients with the new token. The previous token no longer grants access. Channel credentials are separate.
 
-Don't replace `NOD_VAULT_KEY` to rotate access. It encrypts saved credentials; changing it without re-encrypting those records makes them unreadable.
+`NOD_VAULT_KEY` is reserved and not read by this build. Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, protect the `server-data` volume.
 
 ## Related resources
 

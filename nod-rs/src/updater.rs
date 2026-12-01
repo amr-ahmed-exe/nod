@@ -1,6 +1,6 @@
 use crate::db::data_directory;
 use crate::runtime::storage;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -75,7 +75,7 @@ impl UpdateManager {
         let updates_dir = data_directory().join("updates");
         let _ = fs::create_dir_all(&updates_dir);
         Arc::new(Self {
-            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            current_version: env!("NOD_DESKTOP_VERSION").to_string(),
             state: Mutex::new(UpdateState::default()),
             listener: Mutex::new(None),
             busy: AtomicBool::new(false),
@@ -96,10 +96,11 @@ impl UpdateManager {
     }
 
     pub fn ready_version(&self) -> Option<String> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|s| (s.phase == "ready").then(|| s.ready_version.clone()).flatten())
+        self.state.lock().ok().and_then(|s| {
+            (s.phase == "ready")
+                .then(|| s.ready_version.clone())
+                .flatten()
+        })
     }
 
     pub fn start_background_checks(self: &Arc<Self>) {
@@ -146,7 +147,11 @@ impl UpdateManager {
         self.state
             .lock()
             .ok()
-            .and_then(|st| st.failure.as_ref().map(|f| f.id == id && f.phase == "restart"))
+            .and_then(|st| {
+                st.failure
+                    .as_ref()
+                    .map(|f| f.id == id && f.phase == "restart")
+            })
             .unwrap_or(false)
     }
 
@@ -186,8 +191,8 @@ impl UpdateManager {
         if actual != expected_sha {
             return Err("The staged update failed its SHA-256 verification check.".to_string());
         }
-        let current_exe =
-            std::env::current_exe().map_err(|e| format!("Could not resolve current executable: {e}"))?;
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("Could not resolve current executable: {e}"))?;
         spawn_self_replace(&current_exe, &staged)
     }
 
@@ -318,7 +323,10 @@ impl UpdateManager {
             .and_then(Value::as_str)
             .ok_or(("preparing", "Update asset URL missing.".to_string()))?;
         if !is_safe_release_url(dl_url) {
-            return Err(("preparing", "Update download URL must use HTTPS.".to_string()));
+            return Err((
+                "preparing",
+                "Update download URL must use HTTPS.".to_string(),
+            ));
         }
         let expected_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
 
@@ -355,14 +363,21 @@ impl UpdateManager {
         let mut received: u64 = 0;
         let mut last_pct: u8 = 0;
         loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| ("downloading", format!("Interrupted while downloading update: {e}")))?;
+            let n = reader.read(&mut buf).map_err(|e| {
+                (
+                    "downloading",
+                    format!("Interrupted while downloading update: {e}"),
+                )
+            })?;
             if n == 0 {
                 break;
             }
-            file.write_all(&buf[..n])
-                .map_err(|e| ("downloading", format!("Disk write error during update: {e}")))?;
+            file.write_all(&buf[..n]).map_err(|e| {
+                (
+                    "downloading",
+                    format!("Disk write error during update: {e}"),
+                )
+            })?;
             hasher.update(&buf[..n]);
             received += n as u64;
             if let Some(raw_pct) = received.saturating_mul(100).checked_div(total) {
@@ -373,11 +388,19 @@ impl UpdateManager {
                 }
             }
         }
-        file.flush()
-            .map_err(|e| ("downloading", format!("Could not finalize update file: {e}")))?;
+        file.flush().map_err(|e| {
+            (
+                "downloading",
+                format!("Could not finalize update file: {e}"),
+            )
+        })?;
         drop(file);
 
-        let actual_sha: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let actual_sha: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if actual_sha != expected_sha {
             let _ = fs::remove_file(&part_path);
             return Err((
@@ -386,8 +409,12 @@ impl UpdateManager {
             ));
         }
 
-        storage::replace_file(&part_path, &staged)
-            .map_err(|e| ("downloading", format!("Could not stage verified update: {e}")))?;
+        storage::replace_file(&part_path, &staged).map_err(|e| {
+            (
+                "downloading",
+                format!("Could not stage verified update: {e}"),
+            )
+        })?;
 
         self.mark_ready(remote_ver, staged, expected_sha);
         Ok(())
@@ -467,7 +494,9 @@ fn resolve_asset_sha256(
     if let Some(sums_asset) = assets
         .iter()
         .find(|a| a.get("name").and_then(Value::as_str) == Some("SHA256SUMS.txt"))
-        && let Some(sums_url) = sums_asset.get("browser_download_url").and_then(Value::as_str)
+        && let Some(sums_url) = sums_asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
         && is_safe_release_url(sums_url)
     {
         let text = agent
@@ -489,7 +518,9 @@ fn resolve_asset_sha256(
             }
         }
     }
-    Err(format!("Missing verified SHA-256 checksum for {asset_name}."))
+    Err(format!(
+        "Missing verified SHA-256 checksum for {asset_name}."
+    ))
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -497,13 +528,19 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 32 * 1024];
     loop {
-        let n = f.read(&mut buf).map_err(|e| format!("Could not hash file: {e}"))?;
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("Could not hash file: {e}"))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 pub fn normalize_version(tag: &str) -> String {
@@ -561,7 +598,8 @@ fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
         let perms = fs::Permissions::from_mode(0o755);
         fs::set_permissions(staged, perms)
             .map_err(|e| format!("Could not mark update executable: {e}"))?;
-        let _ = fs::rename(staged, current_exe).or_else(|_| fs::copy(staged, current_exe).map(|_| ()));
+        let _ =
+            fs::rename(staged, current_exe).or_else(|_| fs::copy(staged, current_exe).map(|_| ()));
         std::process::Command::new(current_exe)
             .spawn()
             .map_err(|e| format!("Could not restart Nod: {e}"))?;
@@ -628,14 +666,18 @@ mod tests {
                     let _ = req.respond(r);
                 } else if path == "/SHA256SUMS.txt" {
                     let sums = format!("{srv_sha}  {srv_asset}\n");
-                    let _ = req.respond(Response::from_string(sums).with_status_code(StatusCode(200)));
+                    let _ =
+                        req.respond(Response::from_string(sums).with_status_code(StatusCode(200)));
                 } else {
-                    let _ = req.respond(Response::from_data(srv_bytes.clone()).with_status_code(StatusCode(200)));
+                    let _ = req.respond(
+                        Response::from_data(srv_bytes.clone()).with_status_code(StatusCode(200)),
+                    );
                 }
             }
         });
 
-        let temp_dir = std::env::temp_dir().join(format!("nod-upd-test-{}", storage::random_suffix(8)));
+        let temp_dir =
+            std::env::temp_dir().join(format!("nod-upd-test-{}", storage::random_suffix(8)));
         let updates_dir = temp_dir.join("updates");
         let _ = fs::create_dir_all(&updates_dir);
         let mgr = Arc::new(UpdateManager {

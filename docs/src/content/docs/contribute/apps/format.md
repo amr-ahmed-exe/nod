@@ -46,7 +46,7 @@ The standard root fields are `$schema`, `name`, `version`, `description`, `autho
 
 This object is the value of `extensions`. Nod settings live in `io.n8n.nod/app.json`. The standard manifest keeps its official `$schema` value.
 
-The canonical schemas are bundled in `src/server/agent-plugins/`. The loader does not download schemas. Schema sources are the [manifest schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) and [MCP schema](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json).
+The canonical app and contract schemas are bundled in `src/apps/<slug>/io.n8n.nod/`. `nod-rs/src/api/apps.rs` reads them; it does not download a schema. Schema sources are the [manifest schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) and [MCP schema](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json).
 
 ## Nod extension
 

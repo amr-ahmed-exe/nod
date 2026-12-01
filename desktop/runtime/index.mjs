@@ -293,9 +293,7 @@ async function prepare(options, onComputerStart, progress = {}) {
   for (const entry of [manifest.guest, manifest.dockerGuest, ...manifest.images]) {
     if (
       !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-      !/^(guest\.img|docker-guest\.tar\.gz|images\/(workspace|browser|postgres)\.tar\.zst)$/.test(
-        entry.file,
-      )
+      !/^(guest\.img|docker-guest\.tar\.gz|images\/(workspace|browser)\.tar\.zst)$/.test(entry.file)
     )
       throw new Error('The Nod computer manifest is invalid.');
   }
@@ -340,18 +338,12 @@ async function prepare(options, onComputerStart, progress = {}) {
     saved &&
     (saved.version !== 1 ||
       saved.limaHome !== limaHome ||
-      !Number.isInteger(saved.port) ||
-      saved.port < 1 ||
-      saved.port > 65535 ||
-      (saved.initializing !== undefined && typeof saved.initializing !== 'boolean') ||
-      !/^[a-f0-9]{64}$/.test(saved.password))
+      (saved.initializing !== undefined && typeof saved.initializing !== 'boolean'))
   )
     throw new Error('The Nod local computer configuration needs recovery.');
   saved ??= {
     version: 1,
     limaHome,
-    port: await availablePort(),
-    password: randomBytes(32).toString('hex'),
   };
   saved.stopExecutableSha256 = await retainStopExecutable(lima, controlRoot);
   const saveState = async () => {
@@ -428,7 +420,6 @@ async function prepare(options, onComputerStart, progress = {}) {
     const config = guestConfiguration({
       assets,
       imageDigest: manifest.guest.sha256,
-      port: saved.port,
       memory: Math.max(3, Math.min(6, Math.floor(totalmem() / 1024 ** 3 / 2))),
       cpus: Math.max(2, Math.min(4, hostCpus().length)),
     });
@@ -572,9 +563,9 @@ async function prepare(options, onComputerStart, progress = {}) {
 
 function validImage(item) {
   if (
-    !['workspace', 'browser', 'postgres'].includes(item.name) ||
+    !['workspace', 'browser'].includes(item.name) ||
     !/^sha256:[a-f0-9]{64}$/.test(item.id) ||
-    !/^images\/(workspace|browser|postgres)\.tar\.zst$/.test(item.file)
+    !/^images\/(workspace|browser)\.tar\.zst$/.test(item.file)
   )
     throw new Error('The Nod computer image is invalid.');
   return item;
@@ -759,11 +750,9 @@ export async function finishRuntime({
     images[name] = Promise.resolve().then(() => prepareImage?.(name));
     images[name].catch(() => {});
   };
-  loadImage('postgres');
   const names = {
     workspace: `nod-workspace-${identity}`,
     browser: `nod-browser-${identity}`,
-    postgres: `nod-postgres-${identity}`,
   };
   for (const [role, subnet, bridge] of [
     ['control', '172.31.80.0/24', 'nod-control'],
@@ -775,143 +764,14 @@ export async function finishRuntime({
   }
   await runGuest(protectNetworks);
   const volumes = {
-    postgres: `nod-postgres-${identity}`,
     browser: `nod-browser-${identity}`,
     workspace: `nod-workspace-${identity}`,
     tools: `nod-tools-${identity}`,
   };
   for (const volume of Object.values(volumes)) await runDocker(['volume', 'create', volume]);
   const image = (name) => manifest.images.find((item) => item.name === name).id;
-  await images.postgres;
   loadImage('workspace');
   loadImage('browser');
-  const storage = storageReady.get(resolve(dataRoot));
-  const port =
-    process.platform === 'win32' ? (storage?.port ?? (await availablePort())) : saved.port;
-  status('starting', 'Starting your database…', 'storage');
-  const postgres = await replaceContainer(
-    runDocker,
-    names.postgres,
-    image('postgres'),
-    [
-      '--network',
-      `nod-control-${identity}`,
-      '--publish',
-      `127.0.0.1:${process.platform === 'win32' ? port : 54329}:5432`,
-      '--memory',
-      '512m',
-      '--cpus',
-      '1',
-      '--env',
-      'POSTGRES_USER=nod',
-      '--env',
-      'POSTGRES_DB=nod',
-      '--env',
-      'POSTGRES_PASSWORD',
-      '--volume',
-      `${volumes.postgres}:/var/lib/postgresql/data`,
-    ],
-    {
-      env: { ...dockerEnvironment, POSTGRES_PASSWORD: saved.password },
-      remember: true,
-      reuse: storage?.postgres,
-    },
-  );
-  const databaseUrl = `postgresql://nod:${saved.password}@127.0.0.1:${port}/nod`;
-  status('starting', 'Waiting for your database to be ready…', 'storage');
-  try {
-    await waitFor(
-      () =>
-        runDocker([
-          'exec',
-          names.postgres,
-          'pg_isready',
-          '-h',
-          '127.0.0.1',
-          '-U',
-          'nod',
-          '-d',
-          'nod',
-        ]),
-      { signal },
-    );
-    const { default: pg } = await import('pg');
-    await waitFor(
-      async () => {
-        const client = new pg.Client({
-          connectionString: databaseUrl,
-          connectionTimeoutMillis: 5000,
-          query_timeout: 5000,
-        });
-        try {
-          await client.connect();
-          await client.query('SELECT 1');
-        } finally {
-          await client.end().catch(() => {});
-        }
-      },
-      { signal, attempts: 12, interval: 1000 },
-    );
-  } catch (error) {
-    if (storage) storage.postgres = undefined;
-    signal?.throwIfAborted();
-    let details = [error.code, error.stack || error.message, error.details]
-      .filter(Boolean)
-      .join('\n')
-      .replaceAll(saved.password, '[redacted]');
-    let message = 'Nod could not connect to its local PostgreSQL database.';
-    let code = 'NOD_DATABASE_CONNECTION_FAILED';
-    if (process.platform === 'win32') {
-      const [inspection, readiness] = await Promise.allSettled([
-        runDocker(
-          [
-            'inspect',
-            '--format',
-            '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}',
-            names.postgres,
-          ],
-          { timeout: 10_000 },
-        ),
-        runDocker(
-          ['exec', names.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', 'nod', '-d', 'nod'],
-          { timeout: 10_000 },
-        ),
-      ]);
-      signal?.throwIfAborted();
-      const [state, exitCode, outOfMemory] =
-        inspection.status === 'fulfilled' ? inspection.value.trim().split(' ') : [];
-      details += `\n\nWSL container check:\n${
-        inspection.status === 'fulfilled'
-          ? inspection.value
-          : inspection.reason.details || inspection.reason.stack || inspection.reason.message
-      }\n\nWSL TCP check:\n${
-        readiness.status === 'fulfilled'
-          ? readiness.value
-          : readiness.reason.details || readiness.reason.stack || readiness.reason.message
-      }`;
-      if (outOfMemory === 'true') {
-        code = 'NOD_DATABASE_OUT_OF_MEMORY';
-        message =
-          'PostgreSQL stopped after it reached a memory limit. Close other apps before you retry.';
-      } else if (state && state !== 'running') {
-        code = 'NOD_DATABASE_STOPPED';
-        message = `PostgreSQL is not running in WSL (state: ${state}, exit code: ${exitCode}).`;
-      } else if (readiness.status === 'fulfilled') {
-        message = `PostgreSQL accepts TCP connections inside WSL, but Windows could not complete the database check at 127.0.0.1:${port}.`;
-      } else {
-        code = 'NOD_DATABASE_NOT_READY';
-        message = state
-          ? 'PostgreSQL does not answer TCP checks inside WSL.'
-          : 'Nod could not check PostgreSQL inside WSL.';
-      }
-    }
-    throw Object.assign(
-      new Error(
-        `${message} Quit Nod and open it again. If this repeats${process.platform === 'win32' ? ', restart Windows' : ', restart your computer'}. Keep your app data.`,
-      ),
-      { code, details: details.replaceAll(saved.password, '[redacted]') },
-    );
-  }
   const wrapperRoot = join(controlRoot, 'bin');
   if (process.platform !== 'win32') {
     await mkdir(wrapperRoot, { recursive: true, mode: 0o700 });
@@ -962,13 +822,10 @@ exec "$docker" "$@"
     NOD_DATA_ROOT: dataRoot,
     BROWSER_CONTAINER: names.browser,
     WORKSPACE_CONTAINER: names.workspace,
-    DATABASE_URL: databaseUrl,
   };
   const runtime = {
     env,
     environment: env,
-    postgres,
-    port,
     close: () => stopRuntime({ dataRoot, resourcesPath }),
   };
   signal?.throwIfAborted();

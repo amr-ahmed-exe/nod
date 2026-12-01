@@ -57,12 +57,12 @@ import usageDark from '../../assets/screens/card-usage-dark.png';
   <figure>
     <Image
       src={usageLight}
-      alt="Usage with this month's spending and every recorded app action, sign-in and card use."
+      alt="Usage with this month's spending and every recorded browser step, approval and workspace command."
       class="dark:sl-hidden"
     />
     <Image
       src={usageDark}
-      alt="Usage with this month's spending and every recorded app action, sign-in and card use."
+      alt="Usage with this month's spending and every recorded browser step, approval and workspace command."
       class="light:sl-hidden"
     />
     <figcaption>See everything it did and spent</figcaption>
@@ -74,8 +74,8 @@ import usageDark from '../../assets/screens/card-usage-dark.png';
 <CardGrid>
   <Card title="Get set up" icon="laptop">
 
-    - [Install the desktop app](/get-started/install-desktop/) on Mac or Windows, or use the Linux x64 Flatpak preview
-    - [Install from source](/get-started/install-from-source/) on macOS, Linux or Windows
+    - [Install the desktop app](/get-started/install-desktop/) on Windows 11 x64, or the Linux x64 client
+    - [Install from source](/get-started/install-from-source/) on Linux or Windows
     - [Host your own server](/deploy/self-host/) and connect from the web or desktop app
     - [Connect a supported model service](/connect/models/), or [run a model locally](/connect/local-models/)
 
@@ -105,17 +105,17 @@ import usageDark from '../../assets/screens/card-usage-dark.png';
 
 ## Nod in one picture
 
-You talk to one Nod. It plans the work, then uses its own computer, the web and the apps you connect. Trust checks what it does. Vault keeps your secrets out of the model.
+You talk to one Nod. It plans the work, then uses its own computer, the web and the apps you connect. Approval cards cover what changes. Vault keeps your secrets out of the model.
 
 ```mermaid
 flowchart LR
   you([You]):::accent --> chat[One conversation<br/>app · Telegram · WhatsApp]
   chat --> Nod[Nod plans the work]
   Nod --> computer[Its own computer<br/>files · commands · browser]
-  Nod --> web[The web]
-  Nod --> trust{{Trust check}}:::accent
-  trust --> apps[Your apps<br/>Gmail · Calendar · Slack]
-  computer --> vault[(Vault<br/>logins · cards)]:::accent
+  Nod --> apps[Read-only app calls<br/>Gmail · Calendar · Slack]
+  Nod --> trust{{Approval card}}:::accent
+  trust --> browser[Approved browser step]:::accent
+  browser --> web[The web]
 ```
 
 ## What Nod can do
@@ -128,13 +128,13 @@ flowchart LR
     Write documents, sheets and code in its own Linux workspace.
   </Card>
   <Card title="Use your apps" icon="puzzle">
-    Read and draft in Gmail, Calendar, Slack, Notion, Linear and more.
+    Read Gmail, Calendar, Slack, Notion, Linear and more.
   </Card>
-  <Card title="Browse and sign in" icon="laptop">
-    Fill forms, sign in with saved logins and download what you need.
+  <Card title="Browse" icon="laptop">
+    Read public pages. Change one only when you approve that exact step.
   </Card>
   <Card title="Keep watch" icon="clock">
-    Run on a schedule and, when you ask, notice new email that needs you.
+    Run a task on a schedule you set.
   </Card>
   <Card title="Reply anywhere" icon="comment">
     Pick up the same conversation on Telegram or WhatsApp.
@@ -152,13 +152,9 @@ flowchart LR
   <LinkCard
     title="Trust and Vault"
     href="/trust/"
-    description="Approvals, saved logins, payments and your data."
+    description="Approvals, saved logins, browser limits and your data."
   />
-  <LinkCard
-    title="Connect"
-    href="/connect/models/"
-    description="Models, Composio apps, MCP servers, APIs and CLIs."
-  />
+  <LinkCard title="Connect" href="/connect/models/" description="Models and Composio apps." />
   <LinkCard
     title="How Nod works"
     href="/how-it-works/architecture/"

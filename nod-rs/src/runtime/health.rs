@@ -3,8 +3,7 @@
 use crate::runtime::errors::{Redactor, RuntimeError};
 use crate::runtime::{storage, windows, wsl};
 use serde::Serialize;
-use serde_json::{json, Value};
-use std::net::{SocketAddr, TcpStream};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,13 +16,57 @@ const BROWSER_SOCKET_CHECK: &str = concat!(
     "setTimeout(() => process.exit(2), 3000);"
 );
 
-/// Configuration to invoke Docker inside the WSL distribution (via `bin/docker.exe` or direct `wsl.exe`).
+const SERVER_ENVIRONMENT: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "DOCKER_API_VERSION",
+    "XDG_RUNTIME_DIR",
+];
+
+fn server_environment() -> Vec<(String, String)> {
+    server_environment_from(
+        std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))),
+    )
+}
+
+fn server_environment_from(
+    values: impl Iterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    values
+        .filter(|(key, _)| {
+            SERVER_ENVIRONMENT
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(key))
+        })
+        .collect()
+}
+
+/// Configuration for invoking Docker inside the WSL distribution or on a Linux server host.
 #[derive(Debug, Clone)]
 pub struct DockerTransport {
     pub exe: PathBuf,
     pub distribution: String,
     pub docker_config: PathBuf,
-    pub postgres_password: Option<String>,
+    pub server: Option<ServerContainers>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerContainers {
+    pub workspace: String,
+    pub browser: String,
 }
 
 impl DockerTransport {
@@ -32,7 +75,6 @@ impl DockerTransport {
         manifest: &crate::runtime::assets::RuntimeManifest,
         distribution: String,
         docker_config: PathBuf,
-        postgres_password: Option<String>,
     ) -> Self {
         let candidate = manifest.transport_path();
         let exe = if !manifest.uses_wsl_transport() && candidate.is_file() {
@@ -44,16 +86,49 @@ impl DockerTransport {
             exe,
             distribution,
             docker_config,
-            postgres_password,
+            server: None,
         }
     }
 
+    pub fn host(workspace: impl Into<String>, browser: impl Into<String>) -> Self {
+        Self {
+            exe: PathBuf::from("docker"),
+            distribution: String::new(),
+            docker_config: PathBuf::new(),
+            server: Some(ServerContainers {
+                workspace: workspace.into(),
+                browser: browser.into(),
+            }),
+        }
+    }
+
+    pub fn is_server(&self) -> bool {
+        self.server.is_some()
+    }
+
+    pub fn workspace_name(&self, identity: &str) -> String {
+        self.server
+            .as_ref()
+            .map(|server| server.workspace.clone())
+            .unwrap_or_else(|| workspace_container(identity))
+    }
+
+    pub fn browser_name(&self, identity: &str) -> String {
+        self.server
+            .as_ref()
+            .map(|server| server.browser.clone())
+            .unwrap_or_else(|| browser_container(identity))
+    }
+
     fn uses_direct_wsl(&self) -> bool {
-        self.exe == windows::wsl_exe() || !self.exe.is_file()
+        self.server.is_none() && (self.exe == windows::wsl_exe() || !self.exe.is_file())
     }
 
     /// Builds the clean environment vector expected by `wsl-docker_windows.go` and `wsl.exe`.
-    pub fn environment(&self, include_postgres_password: bool) -> Vec<(String, String)> {
+    pub fn environment(&self, _include_secrets: bool) -> Vec<(String, String)> {
+        if self.is_server() {
+            return server_environment();
+        }
         let system_root = windows::system_root();
         let system32 = system_root.join("System32");
         let mut env = Vec::new();
@@ -66,30 +141,26 @@ impl DockerTransport {
             "PSModuleAnalysisCachePath",
         ] {
             if let Ok(value) = std::env::var(key)
-                && !value.is_empty() {
-                    env.push((key.to_string(), value));
-                }
+                && !value.is_empty()
+            {
+                env.push((key.to_string(), value));
+            }
         }
         env.push((
             "SYSTEMROOT".to_string(),
             system_root.to_string_lossy().to_string(),
         ));
+        env.push(("PATH".to_string(), system32.to_string_lossy().to_string()));
         env.push((
-            "PATH".to_string(),
-            system32.to_string_lossy().to_string(),
+            "NOD_WSL_DISTRIBUTION".to_string(),
+            self.distribution.clone(),
         ));
-        env.push(("NOD_WSL_DISTRIBUTION".to_string(), self.distribution.clone()));
         env.push((
             "DOCKER_CONFIG".to_string(),
             self.docker_config.to_string_lossy().to_string(),
         ));
         env.push(("DOCKER_HOST".to_string(), String::new()));
         env.push(("DOCKER_CONTEXT".to_string(), String::new()));
-        if include_postgres_password
-            && let Some(password) = &self.postgres_password {
-                env.push(("POSTGRES_PASSWORD".to_string(), password.clone()));
-                env.push(("WSLENV".to_string(), "POSTGRES_PASSWORD".to_string()));
-            }
         env
     }
 
@@ -98,20 +169,20 @@ impl DockerTransport {
         &self,
         args: &[&str],
         timeout: Duration,
-        include_postgres_password: bool,
+        _include_secrets: bool,
     ) -> Result<wsl::CommandOutput, String> {
-        self.run_with_input(args, None, timeout, include_postgres_password)
+        self.run_with_input(args, None, timeout, false)
     }
 
     /// Runs `docker <args>` with optional stdin input.
     pub fn run_with_input(
         &self,
         args: &[&str],
-        input: Option<&str>,
+        input: Option<&[u8]>,
         timeout: Duration,
-        include_postgres_password: bool,
+        _include_secrets: bool,
     ) -> Result<wsl::CommandOutput, String> {
-        let env = self.environment(include_postgres_password);
+        let env = self.environment(false);
         if self.uses_direct_wsl() {
             let wsl_bin = windows::wsl_exe();
             if !windows::is_trusted_windows_binary(&wsl_bin) {
@@ -139,8 +210,6 @@ impl DockerTransport {
 #[serde(rename_all = "camelCase")]
 pub struct ServiceHealth {
     pub docker_ready: bool,
-    pub postgres_ready: bool,
-    pub postgres_port: Option<u16>,
     pub workspace_ready: bool,
     pub browser_ready: bool,
     pub checked_at: String,
@@ -148,17 +217,15 @@ pub struct ServiceHealth {
 }
 
 impl ServiceHealth {
-    /// Returns true only when Docker and all three required services pass live health probes.
+    /// Returns true only when Docker and both required containers pass live health probes.
     pub fn all_ready(&self) -> bool {
-        self.docker_ready && self.postgres_ready && self.workspace_ready && self.browser_ready
+        self.docker_ready && self.workspace_ready && self.browser_ready
     }
 
     /// Converts the health snapshot to JSON for API and bridge status payloads.
     pub fn to_json(&self) -> Value {
         json!({
             "docker": self.docker_ready,
-            "postgres": self.postgres_ready,
-            "postgresPort": self.postgres_port,
             "workspace": self.workspace_ready,
             "browser": self.browser_ready,
             "allReady": self.all_ready(),
@@ -166,10 +233,6 @@ impl ServiceHealth {
             "detail": self.detail,
         })
     }
-}
-
-pub fn postgres_container(identity: &str) -> String {
-    format!("nod-postgres-{identity}")
 }
 
 pub fn workspace_container(identity: &str) -> String {
@@ -192,9 +255,21 @@ pub fn browser_network(identity: &str) -> String {
     format!("nod-browser-{identity}")
 }
 
-/// Verifies that the guest `dockerd` daemon responds to `docker info`.
+/// Verifies that the Docker daemon responds. The server proxy allows `/version` but not `/info`.
 pub fn check_docker(docker: &DockerTransport) -> Result<String, String> {
-    let out = docker.run(&["info", "--format", "{{.ServerVersion}}"], Duration::from_secs(10), false)?;
+    let out = if docker.is_server() {
+        docker.run(
+            &["version", "--format", "{{.Server.APIVersion}}"],
+            Duration::from_secs(10),
+            false,
+        )?
+    } else {
+        docker.run(
+            &["info", "--format", "{{.ServerVersion}}"],
+            Duration::from_secs(10),
+            false,
+        )?
+    };
     if out.success() && !out.stdout.trim().is_empty() {
         Ok(out.stdout.trim().to_string())
     } else {
@@ -215,76 +290,35 @@ pub fn container_running(docker: &DockerTransport, name: &str) -> Result<bool, S
     Ok(out.stdout.trim() == "true")
 }
 
-/// Parses `docker port` lines and verifies Postgres binds strictly to loopback on `expected_port`.
-pub fn verify_loopback_port_binding(port_output: &str, expected_port: u16) -> bool {
-    let target = format!("127.0.0.1:{expected_port}");
-    let mut matched = false;
-    for line in port_output.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line.starts_with("0.0.0.0:") || line.starts_with(":::") || line.starts_with("[::]:") {
-            return false;
-        }
-        if line == target {
-            matched = true;
-        }
-    }
-    matched
-}
-
-/// Verifies Postgres container state, localhost-only port binding, `pg_isready`, and host TCP connect.
-pub fn check_postgres(docker: &DockerTransport, identity: &str, port: u16) -> Result<(), String> {
-    let container = postgres_container(identity);
-    if !container_running(docker, &container)? {
-        return Err(format!("Container {container} is not running."));
-    }
-    let port_out = docker.run(&["port", &container, "5432/tcp"], Duration::from_secs(8), false)?;
-    if !port_out.success() || !verify_loopback_port_binding(&port_out.stdout, port) {
-        return Err(format!(
-            "Postgres port binding invalid or exposed: {}",
-            port_out.combined()
-        ));
-    }
-    let ready_out = docker.run(
-        &[
-            "exec",
-            &container,
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-U",
-            "nod",
-            "-d",
-            "nod",
-        ],
-        Duration::from_secs(10),
-        false,
-    )?;
-    if !ready_out.success() {
-        return Err(format!("pg_isready failed: {}", ready_out.combined()));
-    }
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|err| format!("Host TCP connect to 127.0.0.1:{port} failed: {err}"))?;
-    Ok(())
-}
-
-/// Verifies the isolated workspace container is running and responsive.
+/// Verifies the workspace container is running and can run a command.
 pub fn check_workspace(docker: &DockerTransport, identity: &str) -> Result<(), String> {
-    let container = workspace_container(identity);
+    let container = docker.workspace_name(identity);
     if !container_running(docker, &container)? {
         return Err(format!("Container {container} is not running."));
     }
-    let out = docker.run(&["exec", &container, "true"], Duration::from_secs(8), false)?;
+    let out = if docker.is_server() {
+        docker.run(
+            &["exec", "-u", "node", "-w", "/var/tmp", &container, "true"],
+            Duration::from_secs(8),
+            false,
+        )?
+    } else {
+        docker.run(&["exec", &container, "true"], Duration::from_secs(8), false)?
+    };
     if !out.success() {
         return Err(format!("Workspace probe failed: {}", out.combined()));
     }
     Ok(())
 }
 
-/// Verifies the hardened private browser container is running AND `/data/control.sock` accepts connections.
+/// Verifies the hardened private browser container is running. The container's own healthcheck owns the socket probe.
 pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), String> {
-    let container = browser_container(identity);
+    let container = docker.browser_name(identity);
     if !container_running(docker, &container)? {
         return Err(format!("Container {container} is not running."));
+    }
+    if docker.is_server() {
+        return Ok(());
     }
     let out = docker.run(
         &["exec", &container, "node", "-e", BROWSER_SOCKET_CHECK],
@@ -300,8 +334,8 @@ pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), Str
     Ok(())
 }
 
-/// Probes Docker, Postgres, Workspace, and Browser readiness once without mutating state.
-pub fn probe_all(docker: &DockerTransport, identity: &str, postgres_port: Option<u16>) -> ServiceHealth {
+/// Probes Docker, the workspace, and the browser once without mutating state.
+pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     let mut details = Vec::new();
     let docker_ready = match check_docker(docker) {
         Ok(_) => true,
@@ -309,20 +343,6 @@ pub fn probe_all(docker: &DockerTransport, identity: &str, postgres_port: Option
             details.push(err);
             false
         }
-    };
-    let postgres_ready = match postgres_port {
-        Some(port) if docker_ready => match check_postgres(docker, identity, port) {
-            Ok(()) => true,
-            Err(err) => {
-                details.push(err);
-                false
-            }
-        },
-        None => {
-            details.push("No allocated local Postgres port.".to_string());
-            false
-        }
-        _ => false,
     };
     let workspace_ready = if docker_ready {
         match check_workspace(docker, identity) {
@@ -348,8 +368,6 @@ pub fn probe_all(docker: &DockerTransport, identity: &str, postgres_port: Option
     };
     ServiceHealth {
         docker_ready,
-        postgres_ready,
-        postgres_port,
         workspace_ready,
         browser_ready,
         checked_at: storage::now_iso(),
@@ -365,7 +383,6 @@ pub fn probe_all(docker: &DockerTransport, identity: &str, postgres_port: Option
 pub fn wait_until_ready(
     docker: &DockerTransport,
     identity: &str,
-    postgres_port: u16,
     timeout: Duration,
     redactor: &Redactor,
     cancelled: &dyn Fn() -> bool,
@@ -373,9 +390,12 @@ pub fn wait_until_ready(
     let deadline = Instant::now() + timeout;
     loop {
         if cancelled() {
-            return Err(RuntimeError::not_ready("Nod setup was cancelled.", redactor));
+            return Err(RuntimeError::not_ready(
+                "Nod setup was cancelled.",
+                redactor,
+            ));
         }
-        let report = probe_all(docker, identity, Some(postgres_port));
+        let report = probe_all(docker, identity);
         if report.all_ready() {
             return Ok(report);
         }
@@ -396,23 +416,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn port_binding_rejects_public_interfaces() {
-        assert!(verify_loopback_port_binding("127.0.0.1:54321\n", 54321));
-        assert!(!verify_loopback_port_binding("0.0.0.0:54321\n", 54321));
-        assert!(!verify_loopback_port_binding("[::]:54321\n", 54321));
-        assert!(!verify_loopback_port_binding(
-            "127.0.0.1:54321\n0.0.0.0:54321\n",
-            54321
-        ));
-        assert!(!verify_loopback_port_binding("127.0.0.1:9999\n", 54321));
-    }
-
-    #[test]
     fn service_health_requires_every_dependency() {
         let mut health = ServiceHealth {
             docker_ready: true,
-            postgres_ready: true,
-            postgres_port: Some(55000),
             workspace_ready: true,
             browser_ready: false,
             checked_at: "2026-01-01T00:00:00Z".into(),
@@ -424,25 +430,6 @@ mod tests {
     }
 
     #[test]
-    fn docker_environment_passes_password_only_when_requested() {
-        let transport = DockerTransport {
-            exe: PathBuf::from("bin/docker.exe"),
-            distribution: "nod-123456789abc".into(),
-            docker_config: PathBuf::from("C:\\tmp\\docker"),
-            postgres_password: Some("super-secret-value".into()),
-        };
-        let without_pw = transport.environment(false);
-        assert!(!without_pw.iter().any(|(k, _)| k == "POSTGRES_PASSWORD"));
-        let with_pw = transport.environment(true);
-        assert!(with_pw
-            .iter()
-            .any(|(k, v)| k == "POSTGRES_PASSWORD" && v == "super-secret-value"));
-        assert!(with_pw
-            .iter()
-            .any(|(k, v)| k == "WSLENV" && v == "POSTGRES_PASSWORD"));
-    }
-
-    #[test]
     fn for_manifest_uses_wsl_when_host_transport_missing() {
         let raw = json!({
             "version": 1,
@@ -450,23 +437,56 @@ mod tests {
             "transportMode": "wsl",
             "images": [
                 {"name": "workspace", "reference": "nod-workspace:test", "id": format!("sha256:{}", "a".repeat(64)), "sha256": "b".repeat(64), "size": 100u64},
-                {"name": "browser", "reference": "nod-browser:test", "id": format!("sha256:{}", "c".repeat(64)), "sha256": "d".repeat(64), "size": 200u64},
-                {"name": "postgres", "reference": "postgres:17-alpine", "id": format!("sha256:{}", "e".repeat(64)), "sha256": "f".repeat(64), "size": 300u64}
+                {"name": "browser", "reference": "nod-browser:test", "id": format!("sha256:{}", "c".repeat(64)), "sha256": "d".repeat(64), "size": 200u64}
             ]
         });
-        let manifest = crate::runtime::assets::parse_guest_manifest(
-            &raw,
-            std::path::Path::new("."),
-            None,
-        )
-        .unwrap();
+        let manifest =
+            crate::runtime::assets::parse_guest_manifest(&raw, std::path::Path::new("."), None)
+                .unwrap();
         let transport = DockerTransport::for_manifest(
             &manifest,
             "nod-123456789abc".into(),
             PathBuf::from("C:\\tmp\\docker"),
-            None,
         );
         assert!(transport.uses_direct_wsl());
         assert_eq!(transport.exe, windows::wsl_exe());
+    }
+
+    #[test]
+    fn server_transport_adopts_compose_containers() {
+        let transport = DockerTransport::host("nod-workspace-demo", "nod-browser-demo");
+        assert!(transport.is_server());
+        assert!(!transport.uses_direct_wsl());
+        assert_eq!(transport.workspace_name("ignored"), "nod-workspace-demo");
+        assert_eq!(transport.browser_name("ignored"), "nod-browser-demo");
+    }
+
+    #[test]
+    fn server_environment_is_an_allowlist() {
+        let values = [
+            ("PATH".to_string(), "/usr/bin".to_string()),
+            ("DOCKER_HOST".to_string(), "tcp://runtime:2375".to_string()),
+            ("docker_config".to_string(), "/tmp/docker".to_string()),
+            (
+                "NOD_AUTH_TOKEN".to_string(),
+                "synthetic-owner-token".to_string(),
+            ),
+            (
+                "COMPOSIO_API_KEY".to_string(),
+                "synthetic-provider-key".to_string(),
+            ),
+        ];
+        let env = server_environment_from(values.into_iter());
+        assert!(
+            env.iter()
+                .any(|(key, value)| key == "PATH" && value == "/usr/bin")
+        );
+        assert!(
+            env.iter()
+                .any(|(key, value)| key == "DOCKER_HOST" && value == "tcp://runtime:2375")
+        );
+        assert!(env.iter().any(|(key, _)| key == "docker_config"));
+        assert!(!env.iter().any(|(key, _)| key == "NOD_AUTH_TOKEN"));
+        assert!(!env.iter().any(|(key, _)| key == "COMPOSIO_API_KEY"));
     }
 }

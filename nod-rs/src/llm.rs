@@ -1,6 +1,6 @@
 use crate::api::{provider_name, text};
 use crate::db::Store;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -94,9 +94,14 @@ fn estimate_cost_usd(provider: &str, model_id: &str, input_tokens: u64, output_t
     }
     let (in_per_m, out_per_m) = if lower_model.contains("opus") {
         (15.0, 75.0)
-    } else if lower_model.contains("sonnet") || lower_model.contains("gpt-4o") && !lower_model.contains("mini") {
+    } else if lower_model.contains("sonnet")
+        || lower_model.contains("gpt-4o") && !lower_model.contains("mini")
+    {
         (3.0, 15.0)
-    } else if lower_model.contains("haiku") || lower_model.contains("mini") || lower_model.contains("flash") {
+    } else if lower_model.contains("haiku")
+        || lower_model.contains("mini")
+        || lower_model.contains("flash")
+    {
         (0.25, 1.0)
     } else {
         (1.0, 3.0)
@@ -132,7 +137,11 @@ fn is_attribution_host(url: &str) -> bool {
         || lower.contains("router.hostinger.com")
 }
 
-fn apply_headers(mut request: ureq::Request, url: &str, headers: &[(&str, String)]) -> ureq::Request {
+fn apply_headers(
+    mut request: ureq::Request,
+    url: &str,
+    headers: &[(&str, String)],
+) -> ureq::Request {
     let mut has_referer = false;
     let mut has_title = false;
     for (name, value) in headers {
@@ -172,7 +181,12 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
             } else {
                 format!("The provider rejected the request to {url} ({code}): {clean}")
             };
-            let retryable = code == 408 || code == 429 || code >= 500 || code == 402 || code == 403 || code == 401;
+            let retryable = code == 408
+                || code == 429
+                || code >= 500
+                || code == 402
+                || code == 403
+                || code == 401;
             HttpFailure {
                 status: Some(code),
                 message,
@@ -192,13 +206,11 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
     let response = request
         .call()
         .map_err(|error| classify_http_error(url, error))?;
-    let body = response
-        .into_string()
-        .map_err(|error| HttpFailure {
-            status: None,
-            message: format!("Could not read the response from {url}: {error}"),
-            retryable: true,
-        })?;
+    let body = response.into_string().map_err(|error| HttpFailure {
+        status: None,
+        message: format!("Could not read the response from {url}: {error}"),
+        retryable: true,
+    })?;
     serde_json::from_str(&body).map_err(|error| HttpFailure {
         status: None,
         message: format!("The response from {url} was not JSON: {error}"),
@@ -206,7 +218,11 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
     })
 }
 
-fn post_json_completion(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, String> {
+fn post_json_completion(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+) -> Result<Value, String> {
     let request = apply_headers(stream_agent().post(url), url, headers);
     let response = request
         .send_string(&body.to_string())
@@ -339,7 +355,9 @@ pub fn list_model_choices(
                         .get("supportedGenerationMethods")
                         .and_then(Value::as_array)
                         .map(|methods| {
-                            methods.iter().any(|method| method.as_str() == Some("generateContent"))
+                            methods
+                                .iter()
+                                .any(|method| method.as_str() == Some("generateContent"))
                         })
                         .unwrap_or(false)
                 })
@@ -373,7 +391,11 @@ pub fn list_model_choices(
             let url = text(settings, "url");
             let deployment = text(settings, "deployment");
             let model = text(settings, "model");
-            let id = if deployment.is_empty() { model } else { deployment };
+            let id = if deployment.is_empty() {
+                model
+            } else {
+                deployment
+            };
             if url.is_empty() || id.is_empty() {
                 return Err("Enter the Azure endpoint and deployment name.".to_string());
             }
@@ -398,7 +420,8 @@ pub fn list_model_choices(
                 .to_string(),
         ),
         "google-vertex" => Err(
-            "Google Vertex needs a service-account token. Use a Gemini API key instead.".to_string(),
+            "Google Vertex needs a service-account token. Use a Gemini API key instead."
+                .to_string(),
         ),
         "openrouter" | "hostinger" => {
             let base = openai_base(provider).ok_or_else(|| "Unknown router.".to_string())?;
@@ -450,10 +473,16 @@ pub fn list_model_choices(
 }
 
 /// Checks whether refreshing a provider fails only due to temporary rate limiting (`429`).
-pub fn is_refresh_rate_limited(provider: &str, key: &str, settings: &Value) -> Result<bool, String> {
+pub fn is_refresh_rate_limited(
+    provider: &str,
+    key: &str,
+    settings: &Value,
+) -> Result<bool, String> {
     let url = match provider {
         "anthropic" => "https://api.anthropic.com/v1/models?limit=100".to_string(),
-        "google" => "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100".to_string(),
+        "google" => {
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100".to_string()
+        }
         "compatible" => {
             let base = normalize_base(&text(settings, "url"));
             if base.is_empty() {
@@ -506,7 +535,9 @@ fn router_models_from(value: &Value, provider: &str) -> Vec<ModelChoiceMeta> {
             continue;
         }
         if let Some(endpoints) = item.get("supported_endpoints").and_then(Value::as_array)
-            && !endpoints.iter().any(|e| e.as_str() == Some("/v1/chat/completions"))
+            && !endpoints
+                .iter()
+                .any(|e| e.as_str() == Some("/v1/chat/completions"))
         {
             continue;
         }
@@ -691,10 +722,15 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         .iter()
         .find(|item| item.get("id").and_then(Value::as_str) == Some(connection_id))
     else {
-        return Err("The selected model connection no longer exists. Choose another in Settings.".to_string());
+        return Err(
+            "The selected model connection no longer exists. Choose another in Settings."
+                .to_string(),
+        );
     };
     if connection.get("status").and_then(Value::as_str) != Some("connected") {
-        return Err("The selected model connection needs to be reconnected in Settings.".to_string());
+        return Err(
+            "The selected model connection needs to be reconnected in Settings.".to_string(),
+        );
     }
     let model_id = selection
         .get("modelId")
@@ -744,17 +780,18 @@ where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
 {
-    let full_history: Vec<(String, String)> = if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
-        if candidate.provider == "anthropic" || candidate.provider == "google" {
-            history.to_vec()
+    let full_history: Vec<(String, String)> =
+        if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
+            if candidate.provider == "anthropic" || candidate.provider == "google" {
+                history.to_vec()
+            } else {
+                let mut list = vec![("system".to_string(), sys.to_string())];
+                list.extend_from_slice(history);
+                list
+            }
         } else {
-            let mut list = vec![("system".to_string(), sys.to_string())];
-            list.extend_from_slice(history);
-            list
-        }
-    } else {
-        history.to_vec()
-    };
+            history.to_vec()
+        };
 
     if candidate.provider == "anthropic" {
         return anthropic_complete_with_tools(
@@ -925,7 +962,11 @@ where
     let mut errors: Vec<String> = Vec::new();
     let primary_name = format!("{} / {}", primary.provider, primary.model_id);
     for (index, candidate) in chain.iter().enumerate() {
-        let label = format!("Sending to {} ({})", provider_name(&candidate.provider), candidate.model_id);
+        let label = format!(
+            "Sending to {} ({})",
+            provider_name(&candidate.provider),
+            candidate.model_id
+        );
         on_event(StreamEvent::Step(&label));
         let mut attempt = run_candidate_with_tools(
             candidate,
@@ -962,7 +1003,12 @@ where
                         (estimate_tokens(&out.text) + estimate_tokens(&out.thinking)).max(1),
                     ),
                 };
-                let cost_usd = estimate_cost_usd(&candidate.provider, &candidate.model_id, input_tokens, output_tokens);
+                let cost_usd = estimate_cost_usd(
+                    &candidate.provider,
+                    &candidate.model_id,
+                    input_tokens,
+                    output_tokens,
+                );
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
@@ -975,7 +1021,10 @@ where
                 });
             }
             Err(err) => {
-                errors.push(format!("{}/{}: {}", candidate.provider, candidate.model_id, err.message));
+                errors.push(format!(
+                    "{}/{}: {}",
+                    candidate.provider, candidate.model_id, err.message
+                ));
                 if index == 0 && is_context_overflow_message(&err.message) {
                     return Err(err.message);
                 }
@@ -1141,7 +1190,11 @@ fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
     arr.iter()
         .enumerate()
         .filter_map(|(i, tc)| {
-            let name = tc.pointer("/function/name").and_then(Value::as_str)?.trim().to_string();
+            let name = tc
+                .pointer("/function/name")
+                .and_then(Value::as_str)?
+                .trim()
+                .to_string();
             if name.is_empty() {
                 return None;
             }
@@ -1190,15 +1243,17 @@ where
     }
     let headers = auth_headers(key);
     let request = apply_headers(stream_agent().post(url), url, &headers);
-    let response = request
-        .send_string(&body.to_string())
-        .map_err(|err| {
-            let f = classify_http_error(url, err);
-            (f.message, f.retryable, false)
-        })?;
-    let raw_text = response
-        .into_string()
-        .map_err(|err| (format!("Could not read the response from {url}: {err}"), true, false))?;
+    let response = request.send_string(&body.to_string()).map_err(|err| {
+        let f = classify_http_error(url, err);
+        (f.message, f.retryable, false)
+    })?;
+    let raw_text = response.into_string().map_err(|err| {
+        (
+            format!("Could not read the response from {url}: {err}"),
+            true,
+            false,
+        )
+    })?;
     parse_openai_json_round(url, &raw_text, on_event)
 }
 
@@ -1210,8 +1265,13 @@ fn parse_openai_json_round<F>(
 where
     F: FnMut(StreamEvent<'_>),
 {
-    let value: Value = serde_json::from_str(raw_text)
-        .map_err(|err| (format!("The response from {url} was not JSON: {err}"), false, false))?;
+    let value: Value = serde_json::from_str(raw_text).map_err(|err| {
+        (
+            format!("The response from {url} was not JSON: {err}"),
+            false,
+            false,
+        )
+    })?;
     if let Some(err_msg) = value
         .pointer("/error/message")
         .and_then(Value::as_str)
@@ -1245,14 +1305,24 @@ where
         .map(|arr| parse_openai_tool_calls_array(arr))
         .unwrap_or_default();
     if clean_text.is_empty() && tool_calls.is_empty() {
-        return Err((format!("The model returned no text: {}", brief(&value)), false, false));
+        return Err((
+            format!("The model returned no text: {}", brief(&value)),
+            false,
+            false,
+        ));
     }
     let emitted_delta = !clean_text.is_empty();
     if emitted_delta {
         on_event(StreamEvent::Delta(&clean_text));
     }
-    let in_tokens = value.pointer("/usage/prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
-    let out_tokens = value.pointer("/usage/completion_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let in_tokens = value
+        .pointer("/usage/prompt_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let out_tokens = value
+        .pointer("/usage/completion_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     Ok(OpenAiRoundOutput {
         text: clean_text,
         thinking,
@@ -1462,7 +1532,11 @@ where
         .contains("application/json");
     if is_json {
         let raw_text = response.into_string().map_err(|err| {
-            (format!("Could not read the response from {url}: {err}"), true, false)
+            (
+                format!("Could not read the response from {url}: {err}"),
+                true,
+                false,
+            )
         })?;
         return parse_openai_json_round(url, &raw_text, on_event);
     }
@@ -1700,7 +1774,11 @@ where
                 return Ok(fallback);
             }
         }
-        return Err(("The model returned an empty response.".to_string(), true, false));
+        return Err((
+            "The model returned an empty response.".to_string(),
+            true,
+            false,
+        ));
     }
     Ok(OpenAiRoundOutput {
         emitted_delta: !final_answer.is_empty(),
@@ -1743,7 +1821,11 @@ where
     let mut messages: Vec<Value> = history
         .iter()
         .map(|(role, text)| {
-            let role = if role == "assistant" { "assistant" } else { "user" };
+            let role = if role == "assistant" {
+                "assistant"
+            } else {
+                "user"
+            };
             json!({ "role": role, "content": text })
         })
         .collect();
@@ -1787,8 +1869,14 @@ where
             emitted_any,
         })?;
 
-        total_in += value.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0);
-        total_out += value.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0);
+        total_in += value
+            .pointer("/usage/input_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        total_out += value
+            .pointer("/usage/output_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
 
         let parts = value
             .get("content")
@@ -1849,7 +1937,11 @@ where
         }
 
         if tool_uses.is_empty() {
-            let final_text = if clean_text.is_empty() { last_answer } else { clean_text };
+            let final_text = if clean_text.is_empty() {
+                last_answer
+            } else {
+                clean_text
+            };
             if final_text.trim().is_empty() {
                 return Err(CandidateError {
                     message: format!("The model returned no text: {}", brief(&value)),
@@ -1943,9 +2035,8 @@ where
     let mut total_out = 0_u64;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    );
+    let url =
+        format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     for round in 0..rounds {
         let mut payload = json!({ "contents": contents });
@@ -2014,7 +2105,11 @@ where
         }
 
         if fn_calls.is_empty() {
-            let final_text = if clean_text.is_empty() { last_answer } else { clean_text };
+            let final_text = if clean_text.is_empty() {
+                last_answer
+            } else {
+                clean_text
+            };
             if final_text.trim().is_empty() {
                 return Err(CandidateError {
                     message: format!("The model returned no text: {}", brief(&value)),
@@ -2117,6 +2212,69 @@ mod tests {
             .find(|c| c["id"] == conn_id)
             .unwrap();
         assert_eq!(int_conn["key"], json!("nvapi-secret-test-key"));
+
+        crate::api::seed(&store);
+        let stored = crate::api::models_state(&store);
+        let stored_conn = stored["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == conn_id)
+            .unwrap();
+        assert!(stored_conn.get("key").is_none());
+        assert!(stored_conn.get("keyEnc").is_some());
+        let migrated_view = crate::api::models_view(&store);
+        assert!(migrated_view["connections"][0].get("keyEnc").is_none());
+        let migrated_internal = crate::api::models_internal(&store);
+        assert_eq!(
+            migrated_internal["connections"][0]["key"],
+            json!("nvapi-secret-test-key")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn model_key_migration_removes_plaintext_from_database_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "nod-model-key-test-{}",
+            crate::runtime::storage::random_suffix(8)
+        ));
+        let key = "nvapi-synthetic-plaintext-canary";
+        {
+            let store = Store::open_at(directory.clone()).unwrap();
+            store.set_setting(
+                "models",
+                &json!({
+                    "connections": [{
+                        "id": "c1111111-1111-4111-8111-111111111111",
+                        "provider": "nvidia",
+                        "status": "connected",
+                        "models": [],
+                        "key": key
+                    }]
+                }),
+            );
+            crate::api::seed(&store);
+            let stored = crate::api::models_state(&store);
+            assert!(stored["connections"][0].get("key").is_none());
+            assert!(stored["connections"][0].get("keyEnc").is_some());
+            assert_eq!(
+                crate::api::models_internal(&store)["connections"][0]["key"],
+                json!(key)
+            );
+        }
+        for name in ["nod.sqlite3", "nod.sqlite3-wal", "nod.sqlite3-shm"] {
+            let path = directory.join(name);
+            if path.exists() {
+                let bytes = std::fs::read(path).unwrap();
+                assert!(
+                    !bytes
+                        .windows(key.len())
+                        .any(|window| window == key.as_bytes())
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -2145,7 +2303,9 @@ mod tests {
                 }
                 let _ = req.respond(resp);
             } else {
-                let _ = req.respond(Response::from_string("Unauthorized").with_status_code(StatusCode(401)));
+                let _ = req.respond(
+                    Response::from_string("Unauthorized").with_status_code(StatusCode(401)),
+                );
             }
         });
 
@@ -2213,7 +2373,8 @@ mod tests {
         let p_handle = std::thread::spawn(move || {
             let req = primary_srv.recv().unwrap();
             let _ = req.respond(
-                Response::from_string("{\"error\":\"quota exceeded\"}").with_status_code(StatusCode(429)),
+                Response::from_string("{\"error\":\"quota exceeded\"}")
+                    .with_status_code(StatusCode(429)),
             );
         });
         let b_handle = std::thread::spawn(move || {
@@ -2227,7 +2388,8 @@ mod tests {
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let mut resp = Response::from_string(
-                json!({ "choices": [{ "message": { "content": "Backup answered!" } }] }).to_string(),
+                json!({ "choices": [{ "message": { "content": "Backup answered!" } }] })
+                    .to_string(),
             )
             .with_status_code(StatusCode(200));
             if let Ok(h) = Header::from_bytes("Content-Type", "application/json") {
@@ -2503,6 +2665,3 @@ mod tests {
         handle.join().unwrap();
     }
 }
-
-
-

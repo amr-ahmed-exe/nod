@@ -9,16 +9,16 @@ This page explains the words you'll meet in these docs. Select a term to read th
 
 ## Conversations and work
 
-| Term                                     | What it means                                                                                                                                                                                                                                  |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Conversation](/use/chat/)               | Your one ongoing chat with Nod. The app, Telegram and WhatsApp all show the same conversation, which engineering pages call the thread.                                                                                                        |
-| [Task](/use/tasks/)                      | A piece of work Nod is doing for you. The **Tasks** page shows each one with its status, such as working or needs you.                                                                                                                         |
-| [Turn](/how-it-works/threads-and-turns/) | One run of Nod's work, started by your message, a schedule, a background check or your answer to a question. Your chat runs one turn at a time, while scheduled runs and background checks run alongside it.                                   |
-| [Schedule](/use/schedules/)              | Work that runs at a set time or on repeat, such as every Friday at 5 pm. You set one up by asking Nod in plain words.                                                                                                                          |
-| [Background check](/use/schedules/)      | Work Nod starts on its own when something happens in a connected app, such as a new email. It reads every connected app and prepares private work with no setup, and does only what you told it to do on its own. Anything else waits for you. |
-| [Nudge](/use/nudges/)                    | A message from Nod about something it noticed and already prepared, usually ending in one short question. You answer in words.                                                                                                                 |
-| [Memory](/use/memory/)                   | What Nod remembers about you from what you tell it. You can see and edit it in **Settings → Memory**.                                                                                                                                          |
-| [Skill](/how-it-works/skills/)           | A built-in guide for one kind of work, such as travel, research or spreadsheets, or a learned skill Nod wrote after doing a task. Nod reads the one that fits the task.                                                                        |
+| Term                                     | What it means                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Conversation](/use/chat/)               | Your one ongoing chat with Nod. The app, Telegram and WhatsApp all show the same conversation, which engineering pages call the thread.          |
+| [Scheduled work](/use/tasks/)            | A schedule and its runs. This build has no separate agent task sessions. The **Scheduled** page shows the schedules and their results.           |
+| [Turn](/how-it-works/threads-and-turns/) | One run of Nod's work, started by your message or by a due schedule. Your chat runs one turn at a time; a schedule run uses the same bot thread. |
+| [Schedule](/use/schedules/)              | Work that runs at a set time or on repeat, such as every Friday at 5 pm. You set one up by asking Nod in plain words.                            |
+| [Background check](/use/schedules/)      | Not available in this build. Nod doesn't watch app activity; only a schedule you set starts a timed run.                                         |
+| [Nudge](/use/nudges/)                    | Not available in this build. Nod doesn't read apps on a timer or prepare work in the background.                                                 |
+| [Memory](/use/memory/)                   | What Nod remembers about you from what you tell it. You can see and edit it in **Settings → Memory**.                                            |
+| [Skill](/how-it-works/skills/)           | Not available in this build. Nod reads the bot's instructions and memory notes instead.                                                          |
 
 ## Nod's computer
 
@@ -40,17 +40,14 @@ This page explains the words you'll meet in these docs. Select a term to read th
 
 ## Safety and control
 
-| Term                                                            | What it means                                                                                                                                                                                                                                 |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Trust check](/trust/approvals/)                                | The server check that runs before every connected app action. It decides whether the action runs now or waits for you.                                                                                                                        |
-| [Approval](/trust/approvals/)                                   | Nod's yes or no question about one exact action. If you reply yes, the action runs once.                                                                                                                                                      |
-| [Standing instruction](/trust/approvals/#standing-instructions) | What you told Nod to do on its own when something arrives, such as "whenever Ana sends an invoice, forward it to accounting". Background work does it without asking. Ask Nod in chat to see or change it.                                    |
-| [Rules](/trust/approvals/#your-rules)                           | What you told Nod it may do without asking, or must always ask you about first, such as "always ask before you pay". The trust check holds every chat, task, scheduled run and background run to them. Ask Nod in chat to see or change them. |
-| [Vault](/trust/vault/)                                          | Where Nod keeps your saved logins and cards, encrypted, and your saved browser sessions. The model never sees saved passwords, codes or card numbers.                                                                                         |
-| [Saved login](/trust/vault/)                                    | A website username and password in Vault, with an optional authenticator key. Nod enters it privately, and only on that exact website.                                                                                                        |
-| [Saved browser session](/trust/browser-sessions/)               | A signed-in browser profile that Nod can reuse on the websites you allow.                                                                                                                                                                     |
-| [Private form](/trust/vault/)                                   | A secure form where you enter a password, code or card for a task. What you type goes to the website, not to the model.                                                                                                                       |
-| [Uncertain outcome](/trust/outcomes/)                           | An approved action that was interrupted, so Nod can't tell if it happened. Nod checks the result instead of running it again.                                                                                                                 |
+| Term                                              | What it means                                                                                                                                                                             |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Approval card](/trust/approvals/)                | One-use card for a proposed browser or local-file step, bound to its exact arguments. **Allow once** runs it; **Deny** changes nothing.                                                   |
+| [Approval](/trust/approvals/)                     | Your yes or no to one exact action on a card. It never becomes a lasting rule.                                                                                                            |
+| [Vault](/trust/vault/)                            | Where Nod keeps your saved logins and cards. Windows DPAPI protects them at rest; a Linux server relies on data-folder permissions. The model never sees a saved password or card number. |
+| [Saved login](/trust/vault/)                      | A website username and password in Vault, with an optional authenticator key. Nod doesn't fill it into its browser; you use your own browser to sign in.                                  |
+| [Saved browser session](/trust/browser-sessions/) | Not available in this build. Nod doesn't keep a signed-in browser profile.                                                                                                                |
+| [Uncertain outcome](/trust/outcomes/)             | An approved action that was interrupted, so Nod can't tell if it happened. Nod tells you instead of running it again.                                                                     |
 
 ## Running Nod
 

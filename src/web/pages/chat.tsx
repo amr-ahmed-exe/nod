@@ -28,6 +28,7 @@ import { moreIdeasLine } from '../../shared/sender-apps';
 import { presentationText } from '../../shared/presentation';
 import { classifyVerificationReply, securityCodeIn } from '../../shared/verification-code';
 import { ChatTools } from '../components/chat-tools';
+import { ResetChat } from '../components/reset-chat';
 import { ServiceLogo } from '../components/service-logo';
 import { Composer, type ComposerHandle, type ComposerSendResult } from '../components/composer';
 import { useBotsData } from '../components/bot-workspace';
@@ -54,6 +55,8 @@ import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { NodGlyph, Rise, prefersReducedMotion } from '../components/motion';
 import { LiveLine } from '../components/live-line';
 import { TaskChip, TaskLine, TaskStackCard } from '../components/task-stack';
+import { PendingApprovals } from '../components/approvals';
+import { TraceDrawer } from '../components/trace-drawer';
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
 import type { ImagePreview } from '../components/attachment-images';
@@ -333,6 +336,7 @@ export function Chat({
   onFeedback,
   onDismissFeedbackDiscovery,
   onReturnToMemory,
+  onReset,
 }: {
   ownerId: string;
   state: AppState;
@@ -350,6 +354,7 @@ export function Chat({
   onFeedback?(): void;
   onDismissFeedbackDiscovery?(): void;
   onReturnToMemory?(): void;
+  onReset?(threadId: string): Promise<unknown>;
 }) {
   const { data: botsState } = useBotsData();
   const activeBot =
@@ -418,6 +423,7 @@ export function Chat({
   >([]);
   const audioPreviews = useRef(new Map<string, string>());
   const [stopping, setStopping] = useState(false);
+  const [traceTurn, setTraceTurn] = useState<string>();
   const composer = useRef<ComposerHandle>(null);
   const sendQueue = useRef(Promise.resolve(true));
   const sendCount = useRef(0);
@@ -2207,6 +2213,14 @@ export function Chat({
   const chatActions = (
     <>
       <ChatTools files={files} tasks={state.tasks} />
+      {onReset && (
+        <ResetChat
+          onReset={async () => {
+            await post('/api/thread/stop').catch(() => {});
+            return onReset(threadId);
+          }}
+        />
+      )}
       {onFeedback && (
         <FeedbackLauncher
           onFeedback={onFeedback}
@@ -2383,6 +2397,8 @@ export function Chat({
                   ) : (
                     <MessageBubble
                       message={message}
+                      traces={state.traces === true}
+                      onTrace={setTraceTurn}
                       work={startedTask(message) ? undefined : workOf(message)}
                       task={chipOf(message)}
                       onStopTask={
@@ -2725,6 +2741,7 @@ export function Chat({
               </div>
             </div>
           )}
+          <PendingApprovals threadId={state.threadId} visible={visible} refresh={refresh} />
           <div
             onInputCapture={() => {
               unreadPositioned.current = currentUnreadVisit.current;
@@ -2782,6 +2799,7 @@ export function Chat({
             modelSetup}
         </div>
       </ArtifactWorkspace>
+      {traceTurn && <TraceDrawer turnId={traceTurn} onClose={() => setTraceTurn(undefined)} />}
     </PrivateEntryWorkspace>
   );
 }

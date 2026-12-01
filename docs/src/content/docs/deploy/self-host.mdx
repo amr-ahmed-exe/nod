@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 
-Run Nod on a Linux server or Mac mini, then use the same assistant from your other devices.
+Run Nod on a Linux server, then use the same assistant from your other devices.
 
 One server belongs to one person. Its access token grants full access to that person's assistant and connected accounts. There is no registration or multi-user setup.
 
@@ -20,51 +20,14 @@ One server belongs to one person. Its access token grants full access to that pe
 
 ## What you need
 
-| Requirement   | Detail                                                                                                           |
-| ------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Computer      | Linux AMD64 or ARM64, or a Mac with Docker Desktop. Start with two CPU cores, 8 GB of memory, and 50 GB of disk. |
-| Tools         | Docker Engine 25 or newer with Compose v2, OpenSSL, and `sha256sum` or `shasum`. Source builds also need Git.    |
-| Remote access | An SSH tunnel, or a domain and inbound ports 80 and 443 for HTTPS.                                               |
-| Model         | Connect one after startup. No model key is needed to install the server.                                         |
+| Requirement   | Detail                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Computer      | Linux AMD64 or ARM64. The walkthrough and bundled checks use AMD64. Start with two CPU cores, 8 GB of memory, and 50 GB of disk. |
+| Tools         | Docker Engine 25 or newer with Compose v2, OpenSSL, and `sha256sum` or `shasum`. Source builds also need Git.                    |
+| Remote access | An SSH tunnel, or a domain and inbound ports 80 and 443 for HTTPS.                                                               |
+| Model         | Connect one after startup. No model key is needed to install the server.                                                         |
 
-Choose a [cloud server](/deploy/providers/) or prepare a [Mac mini](/deploy/mac-mini/). The suggested size is a starting point; simultaneous browser tasks and local models need more capacity.
-
-## Install a prebuilt bundle
-
-Download a prebuilt bundle from a successful **Self-host bundle** [workflow run](https://github.com/n8n-io/nod/actions/workflows/self-host-bundle.yml). Open the run and check that the `nod-server-linux-<architecture>-<commit>` artifact is still listed. Workflow artifacts expire after 14 days. If none is available, [build from source](#build-from-source). The Self-host bundle workflow builds and validates each architecture natively before uploading its artifact. Its private server release job runs only after both architecture jobs succeed. Keep the downloaded bundle with your backups.
-
-The public [Releases](https://github.com/n8n-io/nod/releases) page lists only desktop `nod-v*` releases, not server bundles. Maintainers can also [prepare a private server release](/deploy/server-operations/#prepare-a-private-server-release), whose files don't expire.
-
-Choose `amd64` for Intel or AMD servers, or `arm64` for Apple Silicon and ARM servers. The Docker Engine must use Linux containers.
-
-Check the full source commit in the workflow run or release tag before downloading. Download only from GitHub while signed in. The bundle's checksums detect transfer corruption.
-
-<Steps>
-
-1. Download the artifact named `nod-server-linux-<architecture>-<commit>` and extract its ZIP to get the `.tar.gz` bundle and its `.sha256` file. From a private server release, download those two files directly.
-2. Transfer those two files to your server using SCP, SFTP, or your provider's file transfer. On a Mac mini, copy them to the Mac.
-3. Check the archive and unpack it. Replace the placeholders with the downloaded filename.
-
-   ```sh title="Server"
-   sha256sum -c nod-server-linux-<architecture>-<commit>.tar.gz.sha256
-   tar -xzf nod-server-linux-<architecture>-<commit>.tar.gz
-   cd nod-server-linux-<architecture>
-   sh install.sh
-   ```
-
-   On macOS, use `shasum -a 256 -c` instead of `sha256sum -c`.
-
-4. If the server is on another computer, first [open an SSH tunnel](#open-a-remote-server-without-a-domain). Open the address printed by the installer and enter `NOD_AUTH_TOKEN` from the server's private `.env`. Finish onboarding to connect a model.
-
-</Steps>
-
-The installer checks the bundle and Docker architecture, loads its exact application images, generates private keys, and waits for a healthy stack. Each fresh installation gets its own Compose project name and data volumes. An existing `.env` keeps its keys, project name, and settings. PostgreSQL and the runtime helpers download from pinned public images, so installation needs internet access. The server needs no Node.js, Git, registry login, or GitHub credentials.
-
-For another independent assistant on the same computer, use a fresh folder and a different `PORT` for each loopback installation. Run `sh setup.sh` before editing the new `.env`. Keep each installation's `COMPOSE_PROJECT_NAME` unchanged after its first start. Use [Restore](/deploy/server-operations/#restore-into-a-fresh-installation) to move saved data into a new project.
-
-Multiple HTTPS installations on one computer need a [shared reverse proxy](#use-an-existing-proxy) instead of the bundled HTTPS profile. That profile always uses host ports 80 and 443, regardless of `PORT`.
-
-To configure a domain before the first start, run `sh setup.sh`, set `NOD_PUBLIC_URL` in `.env`, then run `sh install.sh --https`. See [Add public HTTPS](#add-public-https) for DNS and firewall setup.
+Choose a [cloud server](/deploy/providers/) or prepare a Linux machine. The suggested size is a starting point; simultaneous browser tasks and local models need more capacity.
 
 ## Build from source
 
@@ -73,7 +36,7 @@ To configure a domain before the first start, run `sh setup.sh`, set `NOD_PUBLIC
 1. Get Nod's source and open the server folder.
 
    ```sh title="Terminal"
-   git clone https://github.com/n8n-io/nod.git
+   git clone https://github.com/amr-ahmed-exe/nod.git
    cd nod/deployment/self-host
    ```
 
@@ -83,7 +46,7 @@ To configure a domain before the first start, run `sh setup.sh`, set `NOD_PUBLIC
    sh setup.sh
    ```
 
-   This creates a private `.env` with a server token, a Vault encryption key, and a database password. It preserves an existing `.env` and never prints the secrets. Keep these secrets in `.env`; unset shell overrides before running setup or Compose.
+   This creates a private `.env` with a server token and a Vault encryption key. It preserves an existing `.env` and never prints the secrets. Keep these secrets in `.env`; unset shell overrides before running setup or Compose.
 
 3. Build and start the stack.
 
@@ -97,7 +60,7 @@ To configure a domain before the first start, run `sh setup.sh`, set `NOD_PUBLIC
 
 </Steps>
 
-This option compiles the application and its browser tools on the server. Use a prebuilt bundle to avoid that first build. Neither option needs a separately installed database.
+This option compiles the application and its browser tools on the server. Nod keeps its data in SQLite in the server volume, so you do not need to install a database separately.
 
 ### Open a remote server without a domain
 
@@ -122,13 +85,7 @@ To use another port, change `PORT` in `.env` and use that port in the tunnel and
    NOD_PUBLIC_URL=https://nod.example.com
    ```
 
-3. Start the HTTPS profile. For a bundle, run:
-
-   ```sh title="Bundle installation"
-   sh install.sh --https
-   ```
-
-   For a source checkout, run:
+3. Start the HTTPS profile from the source checkout:
 
    ```sh title="Terminal"
    docker compose --profile https up -d --build --wait
@@ -148,7 +105,7 @@ You can use your own HTTPS reverse proxy instead of the HTTPS profile, including
 
 Preserve the public `Host` header and support WebSockets and streaming responses. Set `NOD_PUBLIC_URL` to that exact HTTPS origin. Nod does not trust forwarded headers to decide which origin is allowed.
 
-Keep the backend port private. Never expose PostgreSQL, the browser, the workspace, or the Docker connection.
+Keep the backend port private. Never expose the browser, the workspace, or the Docker connection.
 
 Nod allows five minutes to receive a request body. This does not limit the duration of assistant responses or event streams. Configure your proxy's request limits to suit your connection and expected uploads.
 
@@ -157,10 +114,6 @@ Nod allows five minutes to receive a request body. This does not limit the durat
 On first launch, the setup screen is already open. If you've already set up Nod, reopen it from your desktop app's menu.
 
 <Tabs syncKey="platform">
-  <TabItem label="macOS" icon="apple">
-    Click Nod in the Dock to bring the app to the front. In the macOS menu bar, open **Nod** next to
-    the Apple menu and choose **Replay onboarding…**
-  </TabItem>
   <TabItem label="Windows" icon="seti:windows">
     Right-click the Nod icon in the system tray and choose **Replay onboarding…**
   </TabItem>
@@ -206,7 +159,7 @@ flowchart LR
   client[Web or desktop app]:::accent --> proxy[HTTPS proxy]
   proxy --> server[Nod server]:::accent
   channels[Telegram or WhatsApp] --> server
-  server --> db[(PostgreSQL)]
+  server --> db[(SQLite)]
   server --> runtime[Restricted Docker connection]
   runtime --> workspace[Workspace container]
   runtime --> browser[Browser container]
@@ -220,7 +173,7 @@ The stack uses named volumes for its persistent data. Recreating a container kee
 
 ## Keep it running
 
-The containers restart when Docker starts. On a Mac, Docker Desktop starts after you sign in when its startup setting is enabled.
+The containers restart when Docker starts.
 
 Follow [Back up and update a server](/deploy/server-operations/) before your first update. Keep the Vault key with your backup; the database alone cannot recover saved credentials.
 
@@ -229,5 +182,4 @@ Follow [Back up and update a server](/deploy/server-operations/) before your fir
 - [Deploy and operate](/deploy/)
 - [Configuration reference](/deploy/configuration/)
 - [Choose a cloud server](/deploy/providers/)
-- [Host on a Mac mini](/deploy/mac-mini/)
 - [Back up and update a server](/deploy/server-operations/)

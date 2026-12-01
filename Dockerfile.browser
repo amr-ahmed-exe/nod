@@ -1,19 +1,46 @@
-FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
+FROM node:24.21.0-alpine AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN corepack enable && pnpm install --frozen-lockfile && pnpm store prune
-COPY src ./src
-RUN node_modules/.bin/esbuild src/providers/container-browser/worker.ts src/providers/container-browser/bridge.ts --bundle --platform=node --format=esm --outdir=/out --out-extension:.js=.mjs \
-    && agent="node_modules/agent-browser/bin/agent-browser-linux-$(node -p process.arch)" \
-    && install -D -m 555 "$agent" "/out/$agent" \
-    && install -D -m 555 src/providers/container-browser/chromium.sh /out/src/providers/container-browser/chromium.sh
 
-FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS browser
+FROM node:24.21.0-alpine AS build
 ARG NOD_RUNTIME_REFRESH
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    chromium xvfb xauth xdotool ffmpeg fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+RUN echo '{"private":true}' > package.json \
+    && echo "runtime refresh ${NOD_RUNTIME_REFRESH}" \
+    && npm install --no-save --no-package-lock --no-fund --no-audit \
+      esbuild@0.28.2 \
+      agent-browser@0.43.0 \
+      zod@4.6.7
+COPY src ./src
+RUN node_modules/.bin/esbuild src/providers/container-browser/worker.ts src/providers/container-browser/bridge.ts \
+      --bundle --platform=node --format=esm --outdir=/out --out-extension:.js=.mjs \
+    && node --input-type=module -e "import { nativeTarget, findNativeBinary } from './node_modules/agent-browser/scripts/native.js'; import { copyFileSync, chmodSync, mkdirSync } from 'node:fs'; import { join } from 'node:path'; const target = nativeTarget(); if (!target) throw new Error('agent-browser has no native target for this host'); const packageRoot = join(process.cwd(), 'node_modules', 'agent-browser'); const source = findNativeBinary(packageRoot, target); if (!source) throw new Error('agent-browser is missing ' + target.packageName); const directory = join('/out', 'node_modules', 'agent-browser', 'bin'); mkdirSync(directory, { recursive: true }); const destination = join(directory, target.binaryName); copyFileSync(source, destination); chmodSync(destination, 0o555);" \
+    && mkdir -p /out/src/providers/container-browser \
+    && cp src/providers/container-browser/chromium.sh /out/src/providers/container-browser/chromium.sh \
+    && chmod 555 /out/src/providers/container-browser/chromium.sh
+
+FROM node:24.21.0-alpine AS browser
+ARG NOD_SOURCE_REVISION=""
+LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
+ARG NOD_RUNTIME_REFRESH
+RUN echo "runtime refresh ${NOD_RUNTIME_REFRESH}" \
+    && apk update \
+    && apk add --no-cache \
+      chromium \
+      xvfb \
+      xauth \
+      xdotool \
+      ffmpeg \
+      font-liberation \
+      font-noto \
+      font-noto-cjk \
+      font-noto-emoji \
+      libstdc++ \
+      libgcc \
+      ca-certificates \
+    && rm -rf /var/cache/apk/*
 WORKDIR /app
 COPY --from=build /out ./
 COPY --chmod=555 src/providers/container-browser/xvfb.sh /usr/local/bin/Xvfb
@@ -22,7 +49,7 @@ USER node
 CMD ["node", "/app/worker.mjs"]
 
 FROM browser AS eval
-COPY --from=build /app/package.json ./
-COPY --from=build /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./
+COPY --from=deps /app/node_modules ./node_modules
 
 FROM browser

@@ -54,7 +54,7 @@ Adding a payment method gives €30 credit. When that credit runs out, automatic
 
 boxd's [HTTPS proxy](https://docs.boxd.sh/guides/https) detects the service on port 8000 and serves it at the machine's address. Keep Nod's `https` profile off. This setup needs no separate domain or inbound firewall rule.
 
-The address is public. Nod's server token controls access. Keep PostgreSQL, the browser, the workspace, and the Docker API private. Do not add public port forwards for them.
+The address is public. Nod's server token controls access. Keep the browser, the workspace, and the Docker API private. Do not add public port forwards for them.
 
 ## What the contributor checked
 

@@ -1,0 +1,153 @@
+name: Recover desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Failed Build desktop release run ID, within the three day artifact window
+        type: string
+        required: true
+      publish:
+        description: Publish after every check passes
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  resolve:
+    name: Verify the failed run and its artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      source: ${{ steps.resolve.outputs.source }}
+      metadata: ${{ steps.resolve.outputs.metadata }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Require passing platform jobs and CI
+        id: resolve
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p .local .local/recovery
+          gh run view "$RUN_ID" -R "$GITHUB_REPOSITORY" --json workflowName,headSha,status,conclusion > .local/recovery/run.json
+          workflow=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.local/recovery/run.json','utf8')).workflowName || '')")
+          if [ "$workflow" != "Build desktop release" ]; then
+            echo "Run $RUN_ID is not a Build desktop release run." >&2
+            exit 1
+          fi
+          for job in "Check release prerequisites" "Build and check the Windows installer" "Build and check the Linux app" "Build the Windows runtime"; do
+            conclusion=$(gh run view "$RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq ".jobs[] | select(.name == \"$job\") | .conclusion // empty" | head -n 1)
+            if [ "$conclusion" != "success" ]; then
+              echo "$job did not pass: ${conclusion:-missing}." >&2
+              exit 1
+            fi
+          done
+          source=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.local/recovery/run.json','utf8')).headSha || '')")
+          case "$source" in
+            [a-f0-9][a-f0-9][a-f0-9][a-f0-9]*) ;;
+            *) echo "Run $RUN_ID has no source commit." >&2; exit 1 ;;
+          esac
+          ci=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -c "$source" -L 1 --json conclusion --jq '.[0].conclusion // empty')
+          if [ "$ci" != "success" ]; then
+            echo "CI on $source is ${ci:-missing}; start a new release build." >&2
+            exit 1
+          fi
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-release-plan -D .local
+          if [ ! -f .local/desktop-release-plan.json ]; then
+            echo "Run $RUN_ID has no release plan artifact." >&2
+            exit 1
+          fi
+          metadata=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.local/desktop-release-plan.json','utf8')).metadataSha256 || '')")
+          version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.local/desktop-release-plan.json','utf8')).version || '')")
+          {
+            echo "source=$source"
+            echo "metadata=$metadata"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Reuse the original files
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      NOD_RELEASE_PLAN: .local/desktop-release-plan.json
+      NOD_RELEASE_PLAN_SHA256: ${{ needs.resolve.outputs.metadata }}
+      NOD_PUBLISH_RELEASE: ${{ inputs.publish && 'true' || 'false' }}
+      NOD_PRIVATE_REPO: ${{ github.event.repository.private && 'true' || 'false' }}
+      NOD_PRIVATE_ATTESTATIONS: ${{ vars.NOD_PRIVATE_ATTESTATIONS || 'false' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the original source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Download the release plan
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-release-plan -D .local
+
+      - name: Download the original platform assets
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-windows-x64 -D .local/artifacts/windows
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-linux-x64 -D .local/artifacts/linux
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-windows-runtime -D .local/artifacts/runtime
+
+      - name: Download the original provenance
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-release-provenance -D .local/recovery-provenance; then
+            cp .local/recovery-provenance/nod-release-provenance.sigstore.json .local/nod-release-provenance.sigstore.json
+            echo "NOD_RELEASE_ATTESTATION=.local/nod-release-provenance.sigstore.json" >> "$GITHUB_ENV"
+          else
+            if [ "$NOD_PRIVATE_REPO" != "true" ] || [ "$NOD_PRIVATE_ATTESTATIONS" = "true" ]; then
+              echo "The original provenance bundle is missing; start a new release build." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Stage the original files
+        env:
+          NOD_WINDOWS_DIR: .local/artifacts/windows
+          NOD_LINUX_DIR: .local/artifacts/linux
+          NOD_RUNTIME_DIR: .local/artifacts/runtime
+        run: node .github/scripts/desktop-release.mjs stage-all
+
+      - name: Publish or update the draft
+        run: node .github/scripts/desktop-release.mjs draft-all

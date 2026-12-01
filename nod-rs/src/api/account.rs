@@ -1,9 +1,9 @@
 use super::{
-    configuration, models_view, preferences_state, session_state, session_view, Ctx, Reply,
+    Ctx, Reply, configuration, models_view, preferences_state, session_state, session_view,
 };
 use crate::runtime::state::Phase;
 use crate::util::{local_zone, uuid};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
@@ -133,8 +133,7 @@ fn account_update(ctx: &Ctx) -> Reply {
             patch.insert(key.to_string(), value.clone());
         }
     }
-    ctx.store
-        .update_setting("session", &Value::Object(patch));
+    ctx.store.update_setting("session", &Value::Object(patch));
     ctx.refresh();
     Reply::ok(session_view(ctx.store))
 }
@@ -177,14 +176,21 @@ fn model_key(ctx: &Ctx) -> Reply {
         Ok(_) => {
             return Reply::error(
                 502,
-                format!("{} returned no models for this key.", provider_name(&provider)),
-            )
+                format!(
+                    "{} returned no models for this key.",
+                    provider_name(&provider)
+                ),
+            );
         }
         Err(error) => return Reply::error(502, error),
     };
 
     let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
 
+    let encrypted = match super::vault::encrypt_secret(&key) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, error),
+    };
     let connection_id = uuid();
     let mut state = super::models_state(ctx.store);
     let connection = json!({
@@ -196,7 +202,7 @@ fn model_key(ctx: &Ctx) -> Reply {
         "models": choices,
         "managed": false,
         "keyEnding": key.chars().rev().take(4).collect::<String>().chars().rev().collect::<String>(),
-        "key": key
+        "keyEnc": encrypted
     });
     let connections = state["connections"].as_array_mut();
     if let Some(connections) = connections {
@@ -249,6 +255,10 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
             "contextWindow": 200000
         }));
     }
+    let encrypted = match super::vault::encrypt_secret(&key) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, error),
+    };
     let connection_id = uuid();
     let label = url
         .split("//")
@@ -267,7 +277,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         "models": choices,
         "managed": false,
         "url": url,
-        "key": key
+        "keyEnc": encrypted
     });
     let mut state = super::models_state(ctx.store);
     let connections = state["connections"].as_array_mut();
@@ -356,7 +366,10 @@ fn model_selection(ctx: &Ctx) -> Reply {
         .get("selection")
         .cloned()
         .unwrap_or_else(|| ctx.body.clone());
-    if selection.get("connectionId").and_then(Value::as_str).is_none()
+    if selection
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .is_none()
         || selection.get("modelId").and_then(Value::as_str).is_none()
     {
         return Reply::error(400, "Choose a model.");
@@ -482,7 +495,10 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
         }
         ("POST", Some("refresh")) => {
             let provider = crate::api::text(&connection, "provider");
-            let key = crate::api::text(&connection, "key");
+            let key = match super::model_connection_key(&connection) {
+                Ok(value) => value,
+                Err(error) => return Reply::error(500, error),
+            };
             if let Ok(true) = crate::llm::is_refresh_rate_limited(&provider, &key, &connection) {
                 return Reply::ok(models_view(ctx.store));
             }
@@ -564,8 +580,6 @@ pub fn provider_name(provider: &str) -> String {
     .to_string()
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,7 +590,10 @@ mod tests {
         assert!(validate_preferences_patch(&json!({ "timeZone": "Africa/Cairo" })).is_ok());
         assert!(validate_preferences_patch(&json!({ "timeZone": "Not/AZone" })).is_err());
         assert!(validate_preferences_patch(&json!({ "timeZone": 42 })).is_err());
-        assert!(validate_preferences_patch(&json!({ "quietStart": "22:00", "quietEnd": "07:00" })).is_ok());
+        assert!(
+            validate_preferences_patch(&json!({ "quietStart": "22:00", "quietEnd": "07:00" }))
+                .is_ok()
+        );
         assert!(validate_preferences_patch(&json!({ "quietStart": "25:99" })).is_err());
         assert!(validate_preferences_patch(&json!({ "quietEnd": "7:00" })).is_err());
         assert!(validate_preferences_patch(&json!({ "quietHoursEnabled": true })).is_ok());

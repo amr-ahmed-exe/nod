@@ -48,7 +48,6 @@ grep -Fxq 'docker-default (enforce)' /sys/kernel/security/apparmor/profiles
 export function guestConfiguration({
   assets,
   imageDigest,
-  port,
   memory,
   cpus,
   arch = process.arch === 'x64' ? 'x86_64' : 'aarch64',
@@ -70,7 +69,6 @@ export function guestConfiguration({
     hostResolver: { enabled: true, ipv6: false },
     portForwards: [
       { guestSocket: '/var/run/docker.sock', hostSocket: '{{.Dir}}/sock/docker.sock' },
-      { guestIP: '127.0.0.1', guestPort: 54329, hostIP: '127.0.0.1', hostPort: port, static: true },
       { guestPortRange: [1, 65535], ignore: true },
     ],
     provision: [

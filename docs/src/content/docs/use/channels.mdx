@@ -1,11 +1,11 @@
 ---
 title: Telegram and WhatsApp
-description: Chat with Nod from Telegram or WhatsApp, set up each channel, and finish private steps such as sign-in and payments in the Nod app.
+description: Chat with Nod from Telegram or WhatsApp, set up each channel, and answer browser approval cards from chat.
 sidebar:
   order: 7
 ---
 
-import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Aside, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 
 You can chat with Nod from Telegram or WhatsApp. It's the same conversation, memory and tasks as in the Nod app.
 
@@ -17,7 +17,7 @@ If the desktop app runs Nod, quitting it stops Telegram and WhatsApp replies. Th
 
 Nod replies in the app you wrote from. A message from Telegram gets its answer on Telegram, and a schedule you set up there sends its results there too. Everything also shows in the chat in the Nod app.
 
-Nod uses your conversation language for pairing notices and private-step guidance. Its model writes the message; the server adds permitted file links and keeps private sign-in and payment links out of chat apps. If an attachment cannot be read, its caption still helps set the recovery message’s language; the failed attachment does not start a task.
+Nod uses your conversation language for pairing notices and approval guidance. Its model writes the message; the server adds permitted file links. If an attachment cannot be read, its caption still helps set the recovery message’s language; the failed attachment does not start a task.
 
 ## Before you start
 
@@ -35,7 +35,7 @@ Replies keep their bold text, lists, links, quotes, and code. A table arrives as
 
 ## Set up a channel
 
-Open **Channels** in the sidebar, then select **Connect** on Telegram or WhatsApp. Nod checks your details before it saves them, and keeps them encrypted, outside the chat.
+Open **Channels** in the sidebar, then select **Connect** on Telegram or WhatsApp. Nod checks the Telegram token before saving it, checks the WhatsApp signature on every message, and keeps the secrets encrypted outside the chat.
 
 If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. If Nod can't reach the service, it says so, and names the network error when it recognizes one, such as `ECONNREFUSED` or a timeout after 15 seconds. Submitted tokens and secrets are replaced with `[redacted]`. If webhook registration fails after setup was saved, the error also states that message delivery is unconfirmed.
 
@@ -63,19 +63,22 @@ This setup works without a public callback URL. If your bot already uses a webho
 </TabItem>
 <TabItem label="WhatsApp">
 
+<Aside type="note" title="Rust build">
+  This build uses the WhatsApp Cloud API. It answers text messages from your number. Media,
+  templates and QR or linked-device setup are not available in this build yet.
+</Aside>
+
 <Steps>
 
 1. Choose **Separate bot number** or **Use my own number**.
-2. For a bot number, register a second number in WhatsApp or the WhatsApp Business app. Enter your personal number in Nod, with the country code and without `+` or spaces. Only your personal number can start work.
-3. Read the account risk and terms. Select **Show QR code**.
-4. On the phone for the account you will link, open **Settings → Linked Devices → Link a Device**. Scan the code in Nod. A code expires after one minute. The setup expires after five minutes.
-5. For a bot number, message the linked number from your personal WhatsApp. For your own number, open **Message yourself** and write there.
+2. In Meta's WhatsApp API setup, copy the **business phone number ID** for the bot number. It is not the phone number itself.
+3. Enter **your WhatsApp number** with the country code and without `+` or spaces. Only messages from this number are accepted.
+4. Paste the **business access token** and the **Meta app secret**. Nod uses the app secret to verify every incoming webhook signature. Both stay encrypted outside chat.
+5. In Meta, set the callback URL to `https://<your-host>/api/webhooks/whatsapp`, enter the **webhook verification token** from Nod, and subscribe to `messages`.
 
 </Steps>
 
-Nod ignores groups, status updates, other senders and message history. In self-chat, Nod ignores its own replies. WhatsApp can hide a sender's phone number behind a private ID. With a bot number, Nod accepts these messages only when WhatsApp links the private ID to your personal number. Your other chats stay outside the Nod conversation.
-
-The QR code updates automatically. When WhatsApp accepts the code, Nod hides it while the connection starts. If the code expires or Nod cannot check the connection, Nod hides it until a new check succeeds. Select **Start again** if setup does not continue.
+Nod ignores groups, status updates, other senders, media and message history. It answers text only, and shortens a reply longer than 4,096 characters. Your other chats stay outside the Nod conversation.
 
 Closing an unfinished setup cancels that setup. Once connected, closing the panel keeps WhatsApp connected. Nod keeps the device credentials and Signal keys encrypted on your installation. Select **Disconnect** to remove them. You can also remove Nod from **Linked Devices** on your phone. To get a new link after a sign-out, select **Reconnect**, then **Start again**.
 
@@ -114,7 +117,7 @@ A file message sent before model setup gets a setup notice without a media downl
 
 With Telegram or the WhatsApp QR connection, send an image, document, video or audio file with your message. Captions stay with the file. Reply directly to a task message or its file to continue that task. A reply to a pending question goes to the session that asked it.
 
-You can send a photo or file without a caption. Nod uses its content and the conversation to respond, and can ask what you want when that is unclear. It does not add a request to review the file. PNG, JPEG and WebP images reach the selected model directly when it accepts images, within the runtime's [image limits](/how-it-works/agent-runtime/#keeping-the-context-small). If that model cannot read images, Nod looks for an image model in its connected service, then in your other connected services. That model receives the images and your current request. It sends a description to the selected chat model. The chat selection stays the same. If no image model is available, the files stay in the workspace and Nod can explain the missing capability. Other files remain in the workspace for file tools.
+You can send a photo or file without a caption. Nod uses its content and the conversation to respond, and can ask what you want when that is unclear. It does not add a request to review the file. PNG, JPEG and WebP images reach the selected model directly when it accepts images, within the runtime's [image limits](/how-it-works/agent-runtime/). If that model cannot read images, Nod looks for an image model in its connected service, then in your other connected services. That model receives the images and your current request. It sends a description to the selected chat model. The chat selection stays the same. If no image model is available, the files stay in the workspace and Nod can explain the missing capability. Other files remain in the workspace for file tools.
 
 Shared locations show their coordinates and place details in a map card. Select **View map** to load the map from [OpenStreetMap](https://www.openstreetmap.org). No map request runs before that click. A live-location share is a snapshot; Nod does not track later movements.
 
@@ -160,41 +163,40 @@ In Telegram, tap one of the two buttons below a new approval question: the actio
 
 Approval buttons work automatically in Telegram polling mode. If you set up a Telegram webhook in Nod before buttons were available, open **Channels** and select **Reconnect**. For a webhook you registered yourself, [update the Telegram webhook registration](/deploy/configuration/#telegram-webhooks).
 
-## Private steps happen in the Nod app
+## Browser approvals
 
-Passwords, saved logins, app sign-ins and payment approvals never go through a chat app. When a task started on Telegram or WhatsApp needs one, Nod asks you to open Nod. Finish the step there, and the task carries on and replies in the chat app.
+A browser change started from Telegram or WhatsApp becomes an approval card in that chat. Tap the action or the refusal. The card names the public page and the exact step. A scheduled run cannot approve one.
 
 ```mermaid
 sequenceDiagram
   actor You
   participant Chat as Telegram or WhatsApp
-  participant App as Nod app
   participant Nod
-  You->>Chat: Book the table with my saved login
+  actor Page as Public website
+  You->>Chat: Change the page
   Chat->>Nod: Your request
-  Nod-->>Chat: Open Nod to continue securely
-  You->>App: Finish the private step
-  App->>Nod: Done
-  Nod-->>Chat: The result
+  Nod->>Chat: Approval card with the exact step
+  You->>Chat: Allow once
+  Nod->>Page: Run that one step
+  Page-->>Nod: Result as untrusted data
+  Nod-->>Chat: What happened
 ```
 
-If a website sends you a one-time sign-in code, you can send it by itself in the chat where Nod asked. Nod uses it for that sign-in and keeps it out of its chat history. Card security codes work only in the Nod app. See [Vault](/trust/vault/) and [Payments](/trust/payments/).
+Nod does not sign in to websites or fill Vault values for you. Use your own browser when a site asks for a password. See [Vault](/trust/vault/).
 
-A direct reply must name the current sign-in question. A reply to a closed or unknown question cannot send a code to another sign-in request.
-
-Taking over [Nod's browser](/use/browser/) also needs the Nod app, because chat apps can't show the page.
+A browser screenshot from Nod arrives as a chat attachment. The live page stays in Nod.
 
 ## While Nod works
 
 While Nod works on something you asked for in this chat, including a task it started for you, you see **typing…**.
 
-- **Telegram** adds a quoted progress section when a task's first message or chat's opening message arrives as one short text message. Named steps use your conversation language. Without a named step, a running labeled tool appears as **Using Gmail**, **Using Slack**, or **Using local files**. The same fallback applies to other apps, websites, and MCP servers. Known tools without a label, such as code and commands, appear by their kind of work, such as **Running code**. A web search appears as **Searching** and its first query, or **Searching the web** without one, and a page read as **Reading** and its site. These fallbacks, and the note shown while Nod retries a failed model request, are in English. The section updates quietly in place and disappears when work stops. The answer arrives separately. You can keep typing and sending messages, or reply to the first message to correct the task. Long or split messages, attachments, visual cards, files and private sign-in or payment links keep typing status only.
+- **Telegram** adds a quoted progress section when a task's first message or chat's opening message arrives as one short text message. Named steps use your conversation language. Without a named step, a running labeled tool appears as **Using Gmail**, **Using Slack**, or **Using local files**. The same fallback applies to other apps, websites, and MCP servers. Known tools without a label, such as code and commands, appear by their kind of work, such as **Running code**. A web search appears as **Searching** and its first query, or **Searching the web** without one, and a page read as **Reading** and its site. These fallbacks, and the note shown while Nod retries a failed model request, are in English. The section updates quietly in place and disappears when work stops. The answer arrives separately. You can keep typing and sending messages, or reply to the first message to correct the task. Long or split messages, attachments, visual cards, files and approval cards keep typing status only.
 - **WhatsApp** shows **typing…** while connected. The Meta Cloud API also marks your latest message as read and stops typing after its 24-hour reply window closes. The QR connection has no reply window.
 - **A message you send while Nod works** gets a 👀 reaction in both apps until Nod reads it, so you know it's queued. Nod leaves its own reaction to that message alone.
 
 Typing stays on through slow steps without extra messages. Work Nod starts on its own, such as a reply your notification rule asks for, shows no typing.
 
-Nod still sends real messages for its opening line, useful milestones or partial results, questions, blockers, the final result and failures. If work stops on an error, Nod says what stopped it. Live status can continue while those messages arrive. See [Message cadence](/how-it-works/agent-runtime/#message-cadence).
+Nod still sends real messages for its opening line, useful milestones or partial results, questions, blockers, the final result and failures. If work stops on an error, Nod says what stopped it. Live status can continue while those messages arrive. See [Message cadence](/how-it-works/agent-runtime/).
 
 ## Reactions
 
@@ -218,7 +220,7 @@ These commands prepare a report without starting a task. Your selected model wri
 
 Telegram and the WhatsApp QR connection receive the PDF and export as documents. With the WhatsApp Cloud API, open Nod to get them.
 
-Both channels have task controls. `/tasks` lists open tasks, with one message per task. Reply to a task message with `/status` to see its goal, steps and state, or `/stop` to stop only that task. `/stop` without a reply stops all active work and closes open tasks. Progress, questions and results stay linked to the same task. See [Track tasks](/use/tasks/#telegram-and-whatsapp-without-a-task-page).
+Both channels have task controls. `/tasks` lists open tasks, with one message per task. Reply to a task message with `/status` to see its goal, steps and state, or `/stop` to stop only that task. `/stop` without a reply stops all active work and closes open tasks. Progress, questions and results stay linked to the same task. See [Track tasks](/use/schedules/).
 
 ## Related resources
 

@@ -78,7 +78,7 @@ Function ${UN}CloseNod
     Sleep 250
     Goto nod_check
   nod_stuck:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Nod is still running. Select its icon in the taskbar tray, choose Quit, then click Retry." /SD IDCANCEL IDRETRY nod_retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Nod is still running. Select its icon in the taskbar tray, choose Turn Off Nod, then click Retry." /SD IDCANCEL IDRETRY nod_retry
     SetErrorLevel 1
     Abort
   nod_retry:
@@ -108,16 +108,23 @@ Section "nod"
   IfFileExists "$EXEDIR\nod-Runtime-win32-x64.tar.gz" 0 runtime_copied
     CreateDirectory "$INSTDIR\resources\engine\windows-runtime"
     ClearErrors
-    CopyFiles /SILENT "$EXEDIR\nod-Runtime-win32-x64.tar.gz" "$INSTDIR\resources\engine\windows-runtime\nod-Runtime-win32-x64.tar.gz"
+    CopyFiles /SILENT "$EXEDIR\nod-Runtime-win32-x64.tar.gz" "$INSTDIR\resources\engine\windows-runtime\guest.tar.gz"
     IfErrors 0 runtime_copied
       MessageBox MB_ICONSTOP "Nod could not copy its runtime archive. Check free disk space, then run this installer again." /SD IDOK
       SetErrorLevel 1
       Abort
   runtime_copied:
+  IfFileExists "$EXEDIR\runtime-win32-x64.json" 0 runtime_descriptor_copied
+    CopyFiles /SILENT "$EXEDIR\runtime-win32-x64.json" "$INSTDIR\resources\engine\windows-runtime\manifest.json"
+    IfErrors 0 runtime_descriptor_copied
+      MessageBox MB_ICONSTOP "Nod could not copy its runtime manifest. Check free disk space, then run this installer again." /SD IDOK
+      SetErrorLevel 1
+      Abort
+  runtime_descriptor_copied:
   CreateDirectory "$SMPROGRAMS\Nod"
-  CreateShortcut "$SMPROGRAMS\Nod\Nod.lnk" "$INSTDIR\nod.exe"
-  CreateShortcut "$SMPROGRAMS\Nod\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Nod.lnk" "$INSTDIR\nod.exe"
+  CreateShortcut "$SMPROGRAMS\Nod\Nod.lnk" "$INSTDIR\nod.exe" "" "$INSTDIR\nod.exe" 0
+  CreateShortcut "$SMPROGRAMS\Nod\Uninstall.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
+  CreateShortcut "$DESKTOP\Nod.lnk" "$INSTDIR\nod.exe" "" "$INSTDIR\nod.exe" 0
   WriteRegStr HKCU "Software\nod" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nod" "DisplayName" "Nod"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nod" "DisplayVersion" "${VERSION}"
@@ -131,6 +138,19 @@ SectionEnd
 Section "Uninstall"
   Call un.CloseNod
   SetShellVarContext current
+  IfFileExists "$INSTDIR\nod.exe" remove_computer
+    MessageBox MB_ICONSTOP "Nod could not find nod.exe, so its private computer cannot be removed safely. Reinstall Nod, then run the uninstaller again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  remove_computer:
+  ExecWait '"$INSTDIR\nod.exe" --uninstall' $0
+  IntCmp $0 0 computer_removed
+    MessageBox MB_ICONSTOP "Nod could not remove its private computer. Your data was kept. Close Nod, check WSL, then run the uninstaller again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  computer_removed:
+  RMDir /r "$APPDATA\nod"
+  RMDir /r "$LOCALAPPDATA\nod"
   Delete "$DESKTOP\Nod.lnk"
   Delete "$SMPROGRAMS\Nod\Nod.lnk"
   Delete "$SMPROGRAMS\Nod\Uninstall.lnk"

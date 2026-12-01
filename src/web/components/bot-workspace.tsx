@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react';
-import type {
-  BotInfo,
-  BotModelSelection,
-  BotsListResponse,
-} from '../../shared/bots';
+import type { BotInfo, BotModelSelection, BotsListResponse } from '../../shared/bots';
 import type { ModelsResponse } from '../../shared/models';
+import type { Room } from '../../shared/rooms';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
 import { navigate } from '../lib/navigation';
@@ -23,15 +20,7 @@ import {
 } from './ui';
 import './bot-workspace.css';
 
-const BOT_COLORS = [
-  '#e11d48',
-  '#2563eb',
-  '#059669',
-  '#d97706',
-  '#7c3aed',
-  '#0891b2',
-  '#475569',
-];
+const BOT_COLORS = ['#e11d48', '#2563eb', '#059669', '#d97706', '#7c3aed', '#0891b2', '#475569'];
 
 export function notifyBotsRefresh() {
   window.dispatchEvent(new Event('nod:bots-refresh'));
@@ -50,17 +39,23 @@ export function useBotsData() {
 
 export function BotSidebar({
   botsState,
+  rooms = [],
   busy = false,
   onSelectRoom,
   onNewChat,
+  onSelectChatRoom,
+  onNewRoomChat,
   onOpenSetup,
   onOpenCreate,
   onEditBot,
 }: {
   botsState: BotsListResponse | null;
+  rooms?: Room[];
   busy?: boolean;
   onSelectRoom(id: string): void;
   onNewChat(id: string): void;
+  onSelectChatRoom(id: string): void;
+  onNewRoomChat(id: string): void;
   onOpenSetup(): void;
   onOpenCreate(): void;
   onEditBot(bot: BotInfo): void;
@@ -88,12 +83,7 @@ export function BotSidebar({
       </div>
 
       {botsState && !botsState.setupCompleted && (
-        <button
-          type="button"
-          className="bot-setup-banner"
-          disabled={busy}
-          onClick={onOpenSetup}
-        >
+        <button type="button" className="bot-setup-banner" disabled={busy} onClick={onOpenSetup}>
           <span>Finish Main Bot setup</span>
         </button>
       )}
@@ -111,8 +101,12 @@ export function BotSidebar({
               <Users size={13} aria-hidden="true" />
             </span>
             <span className="bot-row-meta">
-              <span className="bot-row-name" dir="auto">Group Chat</span>
-              <span className="bot-row-sub" dir="auto">@mention bots</span>
+              <span className="bot-row-name" dir="auto">
+                Group Chat
+              </span>
+              <span className="bot-row-sub" dir="auto">
+                @mention bots
+              </span>
             </span>
           </button>
           <Button
@@ -140,15 +134,16 @@ export function BotSidebar({
               disabled={busy}
               onClick={() => onSelectRoom(mainBot.id)}
             >
-              <span
-                className="bot-avatar"
-                style={{ background: mainBot.avatarColor || '#e11d48' }}
-              >
+              <span className="bot-avatar" style={{ background: mainBot.avatarColor || '#e11d48' }}>
                 <Bot size={13} aria-hidden="true" />
               </span>
               <span className="bot-row-meta">
-                <span className="bot-row-name" dir="auto">{mainBot.name}</span>
-                <span className="bot-row-sub" dir="auto">Main assistant</span>
+                <span className="bot-row-name" dir="auto">
+                  {mainBot.name}
+                </span>
+                <span className="bot-row-sub" dir="auto">
+                  Main assistant
+                </span>
               </span>
             </button>
             <div className="bot-row-actions">
@@ -184,12 +179,12 @@ export function BotSidebar({
       <div className="bot-sidebar-section">
         <div className="bot-sidebar-heading">
           <span>Bots</span>
-          {secondaryBots.length > 0 && <span className="bot-count-pill">{secondaryBots.length}</span>}
+          {secondaryBots.length > 0 && (
+            <span className="bot-count-pill">{secondaryBots.length}</span>
+          )}
         </div>
         {secondaryBots.length === 0 ? (
-          <p className="bot-sidebar-empty">
-            No extra bots yet.
-          </p>
+          <p className="bot-sidebar-empty">No extra bots yet.</p>
         ) : (
           secondaryBots.map((bot) => (
             <div className="bot-row" key={bot.id}>
@@ -202,15 +197,16 @@ export function BotSidebar({
                 disabled={busy}
                 onClick={() => onSelectRoom(bot.id)}
               >
-                <span
-                  className="bot-avatar"
-                  style={{ background: bot.avatarColor || '#2563eb' }}
-                >
+                <span className="bot-avatar" style={{ background: bot.avatarColor || '#2563eb' }}>
                   {bot.name.slice(0, 1).toUpperCase()}
                 </span>
                 <span className="bot-row-meta">
-                  <span className="bot-row-name" dir="auto">{bot.name}</span>
-                  <span className="bot-row-sub" dir="auto">@{bot.handle}</span>
+                  <span className="bot-row-name" dir="auto">
+                    {bot.name}
+                  </span>
+                  <span className="bot-row-sub" dir="auto">
+                    @{bot.handle}
+                  </span>
                 </span>
               </button>
               <div className="bot-row-actions">
@@ -242,6 +238,61 @@ export function BotSidebar({
             </div>
           ))
         )}
+      </div>
+
+      {rooms.length > 0 && (
+        <div className="bot-sidebar-section">
+          <div className="bot-sidebar-heading">
+            <span>Rooms</span>
+            <span className="bot-count-pill">{rooms.length}</span>
+          </div>
+          {rooms.map((room) => (
+            <div className="bot-row" key={room.id}>
+              <button
+                type="button"
+                className="bot-row-button"
+                disabled={busy}
+                onClick={() => onSelectChatRoom(room.id)}
+              >
+                <span className="bot-avatar">
+                  <Users size={13} aria-hidden="true" />
+                </span>
+                <span className="bot-row-meta">
+                  <span className="bot-row-name" dir="auto">
+                    {room.name}
+                  </span>
+                  <span className="bot-row-sub" dir="auto">
+                    {room.members.map(({ name }) => name).join(', ')}
+                  </span>
+                </span>
+              </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="bot-row-action"
+                title={`New chat in ${room.name}`}
+                aria-label={`New chat in ${room.name}`}
+                disabled={busy}
+                onClick={() => onNewRoomChat(room.id)}
+              >
+                <PenLine size={14} aria-hidden="true" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="bot-sidebar-section">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="bot-new-pill"
+          onClick={() => navigate('/bots')}
+        >
+          Manage bots and rooms
+        </Button>
       </div>
     </aside>
   );
@@ -430,15 +481,16 @@ export function BotEditorDialog({
   const availableBackups = modelOptions.filter((opt) => opt.key !== modelChoice);
   const terms = backupQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filteredBackups = terms.length
-    ? availableBackups.filter((opt) =>
-        `${opt.connectionLabel} ${opt.modelName} ${opt.selection.modelId}`
-          .toLowerCase()
-          .includes(terms.join(' ')) ||
-        terms.every((t) =>
+    ? availableBackups.filter(
+        (opt) =>
           `${opt.connectionLabel} ${opt.modelName} ${opt.selection.modelId}`
             .toLowerCase()
-            .includes(t),
-        ),
+            .includes(terms.join(' ')) ||
+          terms.every((t) =>
+            `${opt.connectionLabel} ${opt.modelName} ${opt.selection.modelId}`
+              .toLowerCase()
+              .includes(t),
+          ),
       )
     : availableBackups;
 
@@ -547,7 +599,11 @@ export function BotEditorDialog({
               <summary className="bot-advanced-summary">
                 <span>Memory & fallback models</span>
                 <span className="bot-advanced-meta">
-                  {backups.length > 0 ? `${backups.length}/3 backup` : !memSaving ? 'Memory off' : 'Optional'}
+                  {backups.length > 0
+                    ? `${backups.length}/3 backup`
+                    : !memSaving
+                      ? 'Memory off'
+                      : 'Optional'}
                   <ChevronDown size={14} className="bot-advanced-chevron" aria-hidden="true" />
                 </span>
               </summary>
@@ -599,7 +655,9 @@ export function BotEditorDialog({
                         <p className="bot-backup-empty">No matching models.</p>
                       ) : (
                         groupedBackups.map((group) => {
-                          const hasSelected = group.items.some((item) => backups.includes(item.key));
+                          const hasSelected = group.items.some((item) =>
+                            backups.includes(item.key),
+                          );
                           const shouldOpen =
                             groupedBackups.length <= 2 || Boolean(terms.length) || hasSelected;
                           return (

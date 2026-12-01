@@ -1,139 +1,81 @@
 ---
-title: Install from source
-description: Run Nod from its source code on macOS, Linux or Windows, open it with your access link and keep it updated.
+title: Run from source
+description: Build the Rust app and run a local or headless Nod server from its source code.
 sidebar:
   order: 3
 ---
 
-import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Steps } from '@astrojs/starlight/components';
 
-Run Nod from its source code on macOS, Linux or Windows. Choose this to change Nod's code or use a source installation. The [desktop app](/get-started/install-desktop/) is quicker to install on Mac and Windows. Linux x64 also has a [Flatpak preview](/get-started/install-desktop/#linux).
-
-To run Nod on a VPS, cloud VM, or Mac mini and reach it from other devices, use [Host your own server](/deploy/self-host/).
+Run Nod from source if you want to change its code or run the headless Linux server yourself. The [desktop app](/get-started/install-desktop/) is quicker for everyday local use. For a server you reach from other devices, the supported route is the [self-hosted Docker stack](/deploy/self-host/).
 
 ## Requirements
 
-| You need         | Version or detail                                                                                                                                                    |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node.js          | 24.21.0 or newer                                                                                                                                                     |
-| pnpm             | 10.34.5, enabled through Corepack                                                                                                                                    |
-| Docker           | With Compose v2 and the Buildx plugin, running. For a Docker VM such as Colima, start with two CPUs and 8 GB of memory.                                              |
-| Git              | Any recent version                                                                                                                                                   |
-| Model connection | A [supported model service](/connect/models/) with its required credentials, a ChatGPT plan that supports sign-in, or a [local model](/connect/local-models/) server |
+| You need         | Version or detail                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust             | Stable 1.85 or newer                                                                                                                                        |
+| Node.js          | 24.21.0 or newer                                                                                                                                            |
+| pnpm             | 10.34.5, enabled through Corepack                                                                                                                           |
+| Docker           | Docker Engine or Docker Desktop with Compose v2. A headless Linux server needs Docker Engine and a Docker socket.                                           |
+| Git              | Any recent version                                                                                                                                          |
+| OpenSSL          | For self-hosted setup and tokens                                                                                                                            |
+| Model connection | A [supported model service](/connect/models/) with its credentials, a ChatGPT plan that supports sign-in, or a [local model](/connect/local-models/) server |
 
-## What `pnpm start` runs
-
-`pnpm start` installs dependencies when they changed, builds the web app and starts four Docker containers: PostgreSQL, the workspace, the workspace's firewall and the browser. Then it starts the Nod server, which serves the web app on `127.0.0.1`.
-
-```mermaid
-flowchart LR
-  you([Your browser]):::accent -- access link --> server[Nod server<br/>and web app]:::accent
-  server --> db[(PostgreSQL)]
-  server --> ws[Workspace<br/>container]
-  ws -- network --> fw[Firewall<br/>container]
-  server --> br[Browser<br/>container]
-  server -.-> model[Your model<br/>provider]:::muted
-```
-
-The workspace is where Nod runs commands and keeps files. The browser is where it visits websites. Neither of them receives your provider keys. The workspace reaches the network only through its [firewall](/deploy/self-host/#what-runs-on-the-server), which blocks private addresses.
-
-`pnpm start` sets the browser and workspace CPU limits to fit the CPUs available to Docker. To check a Docker VM's allocation, run `docker info --format '{{.NCPU}}'`. If Nod runs slowly, stop Nod, raise the VM's CPU or memory allocation, then run `pnpm start` again to recalculate the limits. For example, to give an existing Colima VM four CPUs and 8 GB of memory:
-
-```sh title="Terminal"
-colima stop
-colima start --cpu 4 --memory 8
-pnpm start
-```
+The Windows desktop build also needs Windows 11 x64, WSL 2 and hardware virtualization. The Linux headless build has no GUI or WSL dependency.
 
 ## Get the code
 
 ```sh title="Terminal"
-git clone https://github.com/n8n-io/nod.git
+git clone https://github.com/amr-ahmed-exe/nod.git
 cd nod
+pnpm install --frozen-lockfile
 ```
 
-## Set up the Vault key
+## Build the app
 
-Nod encrypts your saved keys, logins and cards with a Vault key.
+The default Rust feature is the desktop window. `--no-default-features` builds the headless server used by the Docker image.
 
-<Tabs syncKey="platform">
-<TabItem label="macOS" icon="apple">
-
-Nothing to do. Nod creates a key and keeps it in the macOS Keychain item `dev.nod.vault`.
-
-</TabItem>
-<TabItem label="Linux" icon="linux">
-
-Nothing to do for a fresh install. Nod creates a private key at `NOD_DATA_ROOT/vault/master-key` (`.local/vault/master-key` by default). Keep it with your backup; saved credentials can't be read without it.
-
-You can instead set `NOD_VAULT_KEY` yourself. If encrypted data already exists, restore its original key rather than generating a new one. See [Vault configuration](/deploy/configuration/#vault).
-
-</TabItem>
-<TabItem label="Windows" icon="seti:windows">
-
-Create a key and add it as `NOD_VAULT_KEY=<key>` to `.env` in the `nod` folder. Create the file if it doesn't exist.
-
-```powershell title="PowerShell"
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```sh title="Terminal"
+pnpm run build
+cargo build --manifest-path nod-rs/Cargo.toml --release
+cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features
 ```
 
-Keep the key with your backup; saved credentials can't be read without it. If encrypted data already exists, restore its original key rather than generating a new one. See [Vault configuration](/deploy/configuration/#vault).
+`pnpm run build` writes the web app and setup UI to `dist/`. The Rust build embeds `nod-rs/web`. CI stages the built UI there with the commands in the release workflow. If you change the web UI, stage those files before building Rust.
 
-</TabItem>
-</Tabs>
+The Windows app is `nod-rs\target\release\nod.exe`. The Linux headless server is `nod-rs/target/release/nod`.
 
-## Start Nod
+## Run the headless server
 
-<Steps>
+The server stores its SQLite database, profiles, workspace files and logs in `NOD_DATA_DIR`. It needs two existing containers named by `WORKSPACE_CONTAINER` and `BROWSER_CONTAINER`; they run the workspace and private browser. The server reaches Docker through a proxy, normally `DOCKER_HOST=tcp://runtime:2375`.
 
-1. Enable pnpm and start Nod. The first run takes a while.
+The supported way to run those containers is the [self-hosted Compose stack](/deploy/self-host/). It builds this binary, starts the proxy, workspace and browser, and waits for health. Use it for a real server.
 
-   ```sh title="Terminal"
-   corepack enable
-   pnpm start
-   ```
+For a short local check of the binary itself:
 
-2. When the server is ready, it prints a link such as `http://localhost:4310/#access=…`. Open it once. Your browser keeps the access cookie, so `http://localhost:4310` works from then on.
+```sh title="Terminal"
+NOD_SERVER=1 \
+NOD_AUTH_TOKEN="$(openssl rand -hex 32)" \
+NOD_DATA_DIR="$PWD/.local" \
+WORKSPACE_CONTAINER=nod-workspace-local \
+BROWSER_CONTAINER=nod-browser-local \
+./nod-rs/target/release/nod --headless --host 127.0.0.1 --port 4310
+```
 
-3. Follow the onboarding to connect a model and try a first task. See [Your first conversation](/get-started/first-conversation/).
+The server starts, but its runtime stays unavailable until both named containers run and the Docker proxy accepts the server's exec requests. Open `http://localhost:4310`, enter the token, and finish onboarding once the runtime reports ready.
 
-</Steps>
+## Saved credentials
 
-:::caution[Access from other devices]
-This source setup listens on your computer's loopback interface. For network access, follow [Host your own server](/deploy/self-host/) to configure a server token and HTTPS.
-:::
+The Windows app encrypts a saved Vault value with Windows DPAPI for the current Windows user. Another Windows account or computer can't decrypt it, so keep the profile with its data.
 
-## Run Nod day to day
+A Linux source or headless server has no Windows DPAPI. Its saved values live in `NOD_DATA_DIR/nod.sqlite3` and rely on file ownership and permissions. Run the server as a dedicated account, keep the data folder out of the repository, and restrict the volume and its backups. `NOD_VAULT_KEY` is reserved by the Compose setup; this build does not read it. There is no separate `master-key` file.
 
-| To             | Do this                                                                                                                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stop Nod       | Press Ctrl-C, then run `docker compose stop` to stop the containers.                                                                                                                                    |
-| Update Nod     | Stop it, run `git pull`, then `pnpm start`.                                                                                                                                                             |
-| Get a new link | Delete `access-key` in your data folder (`.local/` by default) and restart. Otherwise the key stays the same across restarts.                                                                           |
-| Find your data | `.local/` (or `NOD_DATA_ROOT`) and the Docker volumes. The Vault key is in `vault/master-key` on Linux, the macOS Keychain item `dev.nod.vault`, or your explicit `NOD_VAULT_KEY`, which Windows needs. |
-| Back up        | Stop Nod, then copy your data folder (`.local/` or `NOD_DATA_ROOT`), the Docker volumes and the Vault key.                                                                                              |
+See [Vault](/trust/vault/) and [Configuration](/deploy/configuration/#vault). Never commit the data folder or a secret.
 
-:::caution
-There's no tested restore procedure yet. Keep your Vault key with your backup, or your saved credentials can't be read.
-:::
+## Data and updates
 
-Settings live in `.env`, and you need to restart after you change them. See [Configuration](/deploy/configuration/).
+Source runs keep data in `NOD_DATA_DIR`, `.local` by default. There is no tested backup, restore or downgrade yet. Don't delete the profile or runtime files to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
 
-## Troubleshooting
+Update with `git pull`, `pnpm install --frozen-lockfile`, then rebuild and restart. Rust data formats can change during this preview; keep the data and the matching source revision together.
 
-| You see                                | Do this                                                                                                                                                                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Use Node.js 24.21.0 or newer.`        | Install a newer Node.js and run `pnpm start` again.                                                                                                                                                                                       |
-| Docker errors on start                 | Make sure Docker is running and `docker compose version` reports v2.                                                                                                                                                                      |
-| `the --chmod option requires BuildKit` | Install the [Docker Buildx plugin](https://github.com/docker/buildx#installing) and check that `docker buildx version` works. If `DOCKER_BUILDKIT=0` is set in your environment, remove it or set it to `1`. Then run `pnpm start` again. |
-| A missing or unreadable Vault key      | Restore the original key and check its permissions. Don't generate a replacement for encrypted data. See [Vault configuration](/deploy/configuration/#vault).                                                                             |
-| The port is in use                     | Set another `PORT` in `.env`. The default is `4310`.                                                                                                                                                                                      |
-
-## Related resources
-
-- [What is Nod](/get-started/what-is-nod/)
-- [Install the desktop app](/get-started/install-desktop/)
-- [Your first conversation](/get-started/first-conversation/)
-- [Configuration](/deploy/configuration/)
-- [Host your own server](/deploy/self-host/)
-- [Troubleshooting](/deploy/troubleshooting/)
+For desktop releases and Windows signing, see [Desktop releases](/contribute/desktop-releases/#release-rail). For checks before a change, see [Checks and tests](/contribute/checks-and-tests/).

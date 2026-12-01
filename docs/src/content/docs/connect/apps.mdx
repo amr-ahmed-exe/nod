@@ -28,7 +28,7 @@ flowchart TD
 
 ## How Nod protects app connections
 
-**Nod's default Composio project has Zero Data Retention (ZDR) enabled.** Composio does not save the content of covered app calls in its execution logs. For example, a covered email read does not leave a copy of the email text in those logs. It keeps a record of which tool ran, when it ran, and whether it succeeded. See [Composio Zero Data Retention](/trust/privacy/#composio-zero-data-retention) for what this covers and its limits.
+**Nod's default Composio project has Zero Data Retention (ZDR) enabled.** Composio does not save the content of covered app calls in its execution logs. For example, a covered email read does not leave a copy of the email text in those logs. It keeps a record of which tool ran, when it ran, and whether it succeeded. See [Composio Zero Data Retention](/trust/privacy/#apps-and-composio) for what this covers and its limits.
 
 Several controls protect each connection:
 
@@ -68,7 +68,7 @@ You can also ask Nod in chat. It searches the same catalog with your saved accou
 
 Use **Ask Nod** in the **Connect another tool** card below the catalog to get help connecting a tool. It opens chat with your search included, so Nod can guide the setup. If you already have an MCP server address, use **Connect MCP** at the top of the page.
 
-For Composio apps, the data handling notice appears in the desktop app and on a self-hosted server. This includes installs that use a custom connection service. It also appears for connection links from chat, onboarding and reconnection. App content, including email messages, passes through the connection service and Composio when Nod reads or sends it. Both services can read this content. See [data handling and retention](/trust/privacy/#composio-zero-data-retention).
+For Composio apps, the data handling notice appears in the desktop app and on a self-hosted server. This includes installs that use a custom connection service. It also appears for connection links from chat, onboarding and reconnection. App content, including email messages, passes through the connection service and Composio when Nod reads or sends it. Both services can read this content. See [data handling and retention](/trust/privacy/#apps-and-composio).
 
 The sign-in dialog closes automatically once Nod confirms the connection.
 
@@ -120,14 +120,13 @@ A connected account can still lack permission for an action. When the provider r
 
 ## Every action goes through the trust check
 
-Reads and drafts run directly. Any other action runs directly only when it's part of what you asked for, or what a schedule's instruction, your [standing instruction](/trust/approvals/#standing-instructions) or [your rules](/trust/approvals/#your-rules) allow. Otherwise, or when a rule says to ask first, Nod asks you first. See [Approvals and the trust check](/trust/approvals/).
+Connected app tools are read-only in this Rust build. A read runs directly. A tool that declares a write is refused before it is called. Nod doesn't send, post, delete, buy or change data in a connected app. See [Approvals and browser steps](/trust/approvals/).
 
-Nod changes your apps only as far as you ask. Ask what needs a reply and it tells you and offers to draft one; ask it to handle an email and it prepares the draft. Background work drafts by default and does more only as your [standing instruction](/trust/approvals/#standing-instructions) says.
+Nod can read what you ask it to read and write the answer in chat. It can't change the app. Ask what needs a reply and it tells you; write the reply yourself in the app.
 
 ## Related resources
 
 - [Local files](/connect/local-files/)
-- [Computer use](/connect/computer-use/)
 - [Models](/connect/models/)
 - [MCP servers, APIs and CLIs](/connect/mcp-api-cli/)
 - [Approvals and the trust check](/trust/approvals/)

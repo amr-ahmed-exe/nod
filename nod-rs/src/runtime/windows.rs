@@ -57,7 +57,8 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let exe = std::env::current_exe().map_err(|e| format!("Could not resolve Nod executable: {e}"))?;
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Could not resolve Nod executable: {e}"))?;
         let reg = system32().join("reg.exe");
         let mut command = Command::new(reg);
         if enabled {
@@ -99,6 +100,30 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
                 err
             })
         }
+    }
+}
+
+pub fn set_keep_awake(keep: bool) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = keep;
+        false
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Power::{
+            ES_CONTINUOUS, ES_SYSTEM_REQUIRED, GetSystemPowerStatus, SYSTEM_POWER_STATUS,
+            SetThreadExecutionState,
+        };
+        let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+        let known = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+        let plugged_in = !known || status.ACLineStatus != 0;
+        let flags = if keep && plugged_in {
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        };
+        (unsafe { SetThreadExecutionState(flags) }) != 0
     }
 }
 
@@ -286,20 +311,12 @@ pub fn protect_profile_directory(paths: &[&Path]) -> Result<(), String> {
             .join("\n");
         let script = concat!(
             "$ErrorActionPreference = 'Stop';",
-            "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User;",
-            "$system = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::LocalSystemSid, $null);",
-            "$rights = [System.Security.AccessControl.FileSystemRights]::FullControl;",
-            "$inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit';",
-            "$prop = [System.Security.AccessControl.PropagationFlags]::None;",
-            "$allow = [System.Security.AccessControl.AccessControlType]::Allow;",
+            "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;",
             "foreach ($dir in ($env:NOD_PROTECT_DIRS -split \"`n\")) {",
             "  if (-not $dir) { continue }",
             "  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
-            "  $acl = New-Object System.Security.AccessControl.DirectorySecurity;",
-            "  $acl.SetAccessRuleProtection($true, $false);",
-            "  $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($user, $rights, $inherit, $prop, $allow)));",
-            "  $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($system, $rights, $inherit, $prop, $allow)));",
-            "  Set-Acl -LiteralPath $dir -AclObject $acl",
+            "  & icacls.exe $dir /inheritance:r /grant:r \"*$($user):(OI)(CI)F\" '*S-1-5-18:(OI)(CI)F' | Out-Null;",
+            "  if ($LASTEXITCODE -ne 0) { throw \"icacls could not protect $dir (exit $LASTEXITCODE).\" }",
             "}"
         );
         let mut command = Command::new(powershell);

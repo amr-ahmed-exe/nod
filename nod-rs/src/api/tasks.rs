@@ -1,6 +1,6 @@
 use super::{Ctx, Reply};
 use crate::db::Store;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;

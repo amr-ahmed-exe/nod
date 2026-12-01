@@ -1,10 +1,10 @@
 //! Encrypted local Vault storage backed by Windows DPAPI (`CryptProtectData`) and SQLite.
 
-use super::{text, Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::util::{iso_now, now, uuid};
 use chrono::Duration;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 #[cfg(windows)]
@@ -74,7 +74,8 @@ mod dpapi {
         if ok == 0 || out.pb_data.is_null() {
             return Err("Windows credential encryption failed.".to_string());
         }
-        let cipher = unsafe { core::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
+        let cipher =
+            unsafe { core::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
         unsafe { LocalFree(out.pb_data.cast()) };
         Ok(format!("dpapi:{}", hex_encode(&cipher)))
     }
@@ -88,7 +89,8 @@ mod dpapi {
         };
         let mut cipher = hex_decode(hex)?;
         let input = CryptIntegerBlob {
-            cb_data: u32::try_from(cipher.len()).map_err(|_| "Ciphertext is too large.".to_string())?,
+            cb_data: u32::try_from(cipher.len())
+                .map_err(|_| "Ciphertext is too large.".to_string())?,
             pb_data: cipher.as_mut_ptr(),
         };
         let mut out = CryptIntegerBlob {
@@ -109,7 +111,8 @@ mod dpapi {
         if ok == 0 || out.pb_data.is_null() {
             return Err("Windows credential decryption failed.".to_string());
         }
-        let plain = unsafe { core::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
+        let plain =
+            unsafe { core::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
         unsafe { LocalFree(out.pb_data.cast()) };
         String::from_utf8(plain).map_err(|_| "Stored secret is not valid UTF-8.".to_string())
     }
@@ -311,7 +314,14 @@ fn entry_details_view(entry: &Value) -> Value {
     }
 }
 
-fn record_activity(store: &Store, action: &str, origin: &str, item_id: &str, item_kind: &str, task: &str) {
+fn record_activity(
+    store: &Store,
+    action: &str,
+    origin: &str,
+    item_id: &str,
+    item_kind: &str,
+    task: &str,
+) {
     let id = uuid();
     let doc = json!({
         "id": id,
@@ -395,7 +405,14 @@ fn create_entry(ctx: &Ctx) -> Reply {
         if let Err(err) = ctx.store.put("vault_entries", &id, &doc) {
             return Reply::error(500, err);
         }
-        record_activity(ctx.store, "card", &label, &id, "card", "Saved payment card in Vault");
+        record_activity(
+            ctx.store,
+            "card",
+            &label,
+            &id,
+            "card",
+            "Saved payment card in Vault",
+        );
         notify_vault(ctx);
         return Reply::ok(entry_public_view(&doc));
     }
@@ -435,7 +452,14 @@ fn create_entry(ctx: &Ctx) -> Reply {
     if let Err(err) = ctx.store.put("vault_entries", &id, &doc) {
         return Reply::error(500, err);
     }
-    record_activity(ctx.store, "sign_in", &origin, &id, "login", "Saved login in Vault");
+    record_activity(
+        ctx.store,
+        "sign_in",
+        &origin,
+        &id,
+        "login",
+        "Saved login in Vault",
+    );
     notify_vault(ctx);
     Reply::ok(entry_public_view(&doc))
 }
@@ -538,15 +562,30 @@ fn reveal_secret(ctx: &Ctx, id: &str, card_number: bool) -> Reply {
     let Some(entry) = ctx.store.get("vault_entries", id) else {
         return Reply::error(404, "Vault item not found.");
     };
-    let field = if card_number { "cardNumberEnc" } else { "passwordEnc" };
+    let field = if card_number {
+        "cardNumberEnc"
+    } else {
+        "passwordEnc"
+    };
     let enc = text(&entry, field);
     let plain = match decrypt_secret(&enc) {
         Ok(v) => v,
         Err(e) => return Reply::error(500, e),
     };
-    let origin = if card_number { text(&entry, "label") } else { text(&entry, "origin") };
+    let origin = if card_number {
+        text(&entry, "label")
+    } else {
+        text(&entry, "origin")
+    };
     let kind = if card_number { "card" } else { "login" };
-    record_activity(ctx.store, "reveal", &origin, id, kind, "Viewed saved secret");
+    record_activity(
+        ctx.store,
+        "reveal",
+        &origin,
+        id,
+        kind,
+        "Viewed saved secret",
+    );
     if card_number {
         Reply::ok(json!({ "cardNumber": plain }))
     } else {
@@ -579,7 +618,12 @@ fn import_logins(ctx: &Ctx) -> Reply {
         .all("vault_entries")
         .into_iter()
         .filter(|e| text(e, "kind") != "card")
-        .map(|e| (text(&e, "origin").to_ascii_lowercase(), text(&e, "username").to_ascii_lowercase()))
+        .map(|e| {
+            (
+                text(&e, "origin").to_ascii_lowercase(),
+                text(&e, "username").to_ascii_lowercase(),
+            )
+        })
         .collect();
 
     let mut imported = 0_u64;
@@ -614,7 +658,11 @@ fn import_logins(ctx: &Ctx) -> Reply {
         }
         let label = {
             let raw = text(item, "label").trim().to_string();
-            if raw.is_empty() { host_label(&origin) } else { raw }
+            if raw.is_empty() {
+                host_label(&origin)
+            } else {
+                raw
+            }
         };
         let id = uuid();
         let doc = json!({
@@ -690,7 +738,12 @@ fn list_activity(ctx: &Ctx) -> Reply {
     let filtered: Vec<Value> = entries
         .into_iter()
         .filter(|e| filter_item.is_empty() || text(e, "itemId") == filter_item)
-        .filter(|e| filter_origin.is_empty() || text(e, "origin").to_ascii_lowercase().contains(&filter_origin))
+        .filter(|e| {
+            filter_origin.is_empty()
+                || text(e, "origin")
+                    .to_ascii_lowercase()
+                    .contains(&filter_origin)
+        })
         .take(50)
         .collect();
 
@@ -764,7 +817,14 @@ mod tests {
         let list = call(&store, &live, &runtime, "GET", "/api/vault", Value::Null);
         assert!(!list.body.to_string().contains("super-secret-password"));
 
-        let revealed = call(&store, &live, &runtime, "POST", &format!("/api/vault/{id}/password"), json!({}));
+        let revealed = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/vault/{id}/password"),
+            json!({}),
+        );
         assert_eq!(revealed.body["password"], "super-secret-password");
 
         let imported = call(

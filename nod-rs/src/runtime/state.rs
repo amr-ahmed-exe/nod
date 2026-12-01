@@ -1,11 +1,13 @@
-use crate::runtime::errors::{is_sha256, RuntimeError};
+use crate::runtime::errors::{RuntimeError, is_sha256};
+use crate::runtime::platform;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Idle,
     CheckingWsl,
+    CheckingDocker,
     NeedsWsl,
     PreparingStorage,
     DownloadingRuntime,
@@ -24,6 +26,7 @@ impl Phase {
         match self {
             Self::Idle => "idle",
             Self::CheckingWsl => "checking_wsl",
+            Self::CheckingDocker => "checking_docker",
             Self::NeedsWsl => "needs_wsl",
             Self::PreparingStorage => "preparing_storage",
             Self::DownloadingRuntime => "downloading_runtime",
@@ -45,6 +48,7 @@ impl Phase {
             Self::Ready => "ready",
             Self::Stopping => "stopping",
             Self::CheckingWsl
+            | Self::CheckingDocker
             | Self::PreparingStorage
             | Self::DownloadingRuntime
             | Self::VerifyingRuntime
@@ -59,7 +63,7 @@ impl Phase {
             Self::NeedsWsl | Self::Error => "error",
             Self::Ready => "ready",
             Self::Stopping => "stopping",
-            Self::CheckingWsl | Self::PreparingStorage => "preparing",
+            Self::CheckingWsl | Self::CheckingDocker | Self::PreparingStorage => "preparing",
             Self::DownloadingRuntime | Self::VerifyingRuntime => "downloading",
             Self::ImportingDistribution => "installing",
             Self::StartingGuest | Self::StartingServices | Self::CheckingHealth => "starting",
@@ -68,7 +72,7 @@ impl Phase {
 
     pub fn stage(self) -> &'static str {
         match self {
-            Self::Idle | Self::CheckingWsl | Self::NeedsWsl => "computer",
+            Self::Idle | Self::CheckingWsl | Self::CheckingDocker | Self::NeedsWsl => "computer",
             Self::PreparingStorage
             | Self::DownloadingRuntime
             | Self::VerifyingRuntime
@@ -84,6 +88,7 @@ impl Phase {
         match self {
             Self::Idle => None,
             Self::CheckingWsl => Some(0.02),
+            Self::CheckingDocker => Some(0.02),
             Self::NeedsWsl => None,
             Self::PreparingStorage => Some(0.08),
             Self::DownloadingRuntime => Some(0.16),
@@ -103,6 +108,7 @@ impl Phase {
         matches!(
             self,
             Self::CheckingWsl
+                | Self::CheckingDocker
                 | Self::PreparingStorage
                 | Self::DownloadingRuntime
                 | Self::VerifyingRuntime
@@ -133,6 +139,8 @@ pub struct Status {
     pub needs_runtime_archive: bool,
     pub needs_storage: bool,
     pub restart_required: bool,
+    pub unsupported: bool,
+    pub needs_server_connection: bool,
     pub distribution: Option<String>,
     pub health: Option<Value>,
     pub actions: Vec<Value>,
@@ -153,6 +161,8 @@ impl Status {
             needs_runtime_archive: false,
             needs_storage: false,
             restart_required: false,
+            unsupported: false,
+            needs_server_connection: false,
             distribution,
             health: None,
             actions: Vec::new(),
@@ -172,6 +182,8 @@ impl Status {
         self.needs_runtime_archive = false;
         self.needs_storage = false;
         self.restart_required = false;
+        self.unsupported = false;
+        self.needs_server_connection = false;
         self.actions.clear();
         self.updated_at = now();
     }
@@ -196,6 +208,8 @@ impl Status {
         self.needs_runtime_archive = failure.needs_runtime_archive;
         self.needs_storage = failure.needs_storage;
         self.restart_required = failure.restart_required;
+        self.unsupported = failure.unsupported;
+        self.needs_server_connection = failure.needs_server_connection;
         self.actions = failure.actions.clone();
         self.updated_at = now();
     }
@@ -215,7 +229,8 @@ impl Status {
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
             "restartRequired": self.restart_required,
-            "needsServerConnection": false,
+            "unsupported": self.unsupported,
+            "needsServerConnection": self.needs_server_connection,
             "engineReady": self.state == Phase::Ready,
             "distribution": self.distribution,
             "health": self.health,
@@ -223,7 +238,7 @@ impl Status {
             "updatedAt": self.updated_at
         });
         json!({
-            "platform": "win32",
+            "platform": platform::Platform::current().js_name(),
             "remote": false,
             "unlockingKeys": false,
             "phase": self.state.top_phase(),
@@ -239,7 +254,8 @@ impl Status {
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
             "restartRequired": self.restart_required,
-            "needsServerConnection": false,
+            "unsupported": self.unsupported,
+            "needsServerConnection": self.needs_server_connection,
             "engineReady": self.state == Phase::Ready,
             "distribution": self.distribution,
             "health": self.health,
@@ -259,7 +275,6 @@ fn now() -> String {
 pub struct PersistedState {
     pub version: u32,
     pub distribution: String,
-    pub password: String,
     pub guest: String,
     #[serde(default)]
     pub initializing: bool,
@@ -267,8 +282,6 @@ pub struct PersistedState {
     pub computer_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder_pid: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
     #[serde(default)]
     pub services_ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,12 +293,10 @@ impl PersistedState {
         Self {
             version: 1,
             distribution,
-            password: crate::runtime::storage::random_hex(32),
             guest: guest_hash,
             initializing: true,
             computer_path: None,
             holder_pid: None,
-            port: None,
             services_ready: false,
             ready_at: None,
         }
@@ -298,14 +309,13 @@ impl PersistedState {
         if self.distribution != expected_distribution {
             return Err("The saved runtime belongs to a different private computer.".into());
         }
-        if !is_sha256(&self.password) {
-            return Err("The saved private computer password is invalid.".into());
-        }
         if !is_sha256(&self.guest) {
             return Err("The saved runtime image hash is invalid.".into());
         }
         if self.services_ready && self.initializing {
-            return Err("The saved runtime claims to be ready while it is still initializing.".into());
+            return Err(
+                "The saved runtime claims to be ready while it is still initializing.".into(),
+            );
         }
         Ok(())
     }
@@ -337,12 +347,14 @@ pub fn classify(
             }
         }
         (Some(state), true) => {
-            state
-                .validate(expected_distribution)
-                .map_err(|detail| RuntimeError::new(
+            state.validate(expected_distribution).map_err(|detail| {
+                RuntimeError::new(
                     crate::runtime::errors::NOD_COMPUTER_CONFIGURATION_INVALID,
                     "The private computer configuration needs recovery. Its files were kept.",
-                ).step("storage").details(detail, &crate::runtime::errors::Redactor::default()))?;
+                )
+                .step("storage")
+                .details(detail, &crate::runtime::errors::Redactor::default())
+            })?;
             if state.services_ready && running && !state.initializing {
                 Ok(SetupPlan::AlreadyReady)
             } else if state.initializing {
@@ -362,12 +374,10 @@ mod tests {
         PersistedState {
             version: 1,
             distribution: "nod-123456789abc".into(),
-            password: "a".repeat(64),
             guest: "b".repeat(64),
             initializing: false,
             computer_path: Some(r"C:\Nod\wsl".into()),
             holder_pid: None,
-            port: Some(54329),
             services_ready: true,
             ready_at: None,
         }
@@ -381,11 +391,15 @@ mod tests {
             SetupPlan::StartExisting
         );
         assert_eq!(
-            classify(None, true, false, "nod-123456789abc").unwrap_err().code,
+            classify(None, true, false, "nod-123456789abc")
+                .unwrap_err()
+                .code,
             crate::runtime::errors::NOD_COMPUTER_CONFIGURATION_MISSING
         );
         assert_eq!(
-            classify(Some(&saved), false, false, "nod-123456789abc").unwrap_err().code,
+            classify(Some(&saved), false, false, "nod-123456789abc")
+                .unwrap_err()
+                .code,
             crate::runtime::errors::NOD_COMPUTER_REGISTRATION_MISSING
         );
         assert_eq!(

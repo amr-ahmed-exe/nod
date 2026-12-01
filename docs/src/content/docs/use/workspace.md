@@ -7,6 +7,8 @@ sidebar:
 
 Nod has its own Linux computer, called the workspace, where it runs commands and keeps files for your conversation.
 
+In the Rust build, Nod reads, writes, finds and searches files with workspace tools. It runs a shell command only when your latest message asks for that exact command, such as **run `ls -la`** or a fenced code block. A scheduled run cannot use the shell. Commands run as the unprivileged `node` user and stop after 55 seconds.
+
 The workspace is separate from your computer. Nod can write documents, convert files, run code and keep notes there without touching your own files.
 
 ## What Nod can use
@@ -44,7 +46,7 @@ flowchart LR
 - **The browser.** Nod's browser runs in its own container. The workspace can't read its saved sign-ins.
 
 :::caution
-The workspace can reach the internet. Code that Nod runs there can download files and call websites. Commands run without a [trust check](/trust/approvals/#workspace-commands), because the workspace holds no keys or sign-ins. A command can still send files that are in the workspace to an outside site.
+The workspace can reach the internet. Code that Nod runs there can download files and call websites. Commands run without a [trust check](/trust/approvals/), because the workspace holds no keys or sign-ins. A command can still send files that are in the workspace to an outside site.
 :::
 
 ## Watch Nod's commands
@@ -74,9 +76,8 @@ The display limits do not delete older records. The command records remain in yo
 
 ## Give Nod files
 
-- **Attach them in chat.** Each file can be 90 MB or smaller. Nod gets a copy in the workspace and sees images directly.
-- **From your apps.** Files from a connected app, such as an email attachment, are saved privately in the workspace.
-- **From the web.** Files that Nod downloads in its [browser](/use/browser/) go into the workspace.
+- **Attach them in chat.** Each file can be 16 MB or smaller. Nod stores a copy under `/workspace/<thread>/attachments/` and adds the file name and workspace path to the message. It does not send image pixels to the model; use the workspace file tools on the copy.
+- **From your apps or the web.** These are not copied into the Rust build's workspace yet.
 
 ## Get files from Nod
 
@@ -119,7 +120,7 @@ The main chat and all saved tasks use the same conversation workspace. Each task
 
 A task can read files from another task's output folder. These folders organize work; they do not create separate computers or file access boundaries. Each task keeps its own saved conversation history. Sharing a file does not automatically add its content to every active task's context.
 
-See [Task sessions](/how-it-works/task-sessions/#shared-information-separate-histories) for how files, memory and owner updates keep the work connected.
+See [Task sessions](/how-it-works/task-sessions/) for how files, memory and owner updates keep the work connected.
 
 ## How long files stay
 

@@ -1,7 +1,9 @@
-use super::{models_internal, text, Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
-use crate::util::{iso, iso_now, local_zone, parse_iso, uuid, zone, Cron};
-use serde_json::{json, Value};
+use crate::server::Live;
+use crate::util::{Cron, iso_now, local_zone, parse_iso, uuid};
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
@@ -23,6 +25,10 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(by_id(ctx, rest));
     }
     None
+}
+
+pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
+    super::schedule_runner::start_scheduler(store, live);
 }
 
 fn list(ctx: &Ctx) -> Reply {
@@ -140,7 +146,12 @@ fn by_id(ctx: &Ctx, rest: &str) -> Reply {
         return Reply::error(404, "Schedule not found.");
     };
 
-    match (ctx.method, action, parts.get(2).copied(), parts.get(3).copied()) {
+    match (
+        ctx.method,
+        action,
+        parts.get(2).copied(),
+        parts.get(3).copied(),
+    ) {
         ("GET", None, _, _) => Reply::ok(schedule_view(&schedule)),
         ("PATCH", None, _, _) => {
             let Some(updated) = ctx.store.patch("schedules", id, &ctx.body) else {
@@ -250,186 +261,26 @@ fn by_id(ctx: &Ctx, rest: &str) -> Reply {
     }
 }
 
-fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
-    if let Some(model) = schedule.get("model").filter(|v| !v.is_null()) {
-        return Some(model.clone());
+fn start_schedule_run(ctx: &Ctx, id: &str, s: Value) -> Reply {
+    if text(&s, "prompt").trim().is_empty() {
+        return Reply::error(400, "This schedule has no instruction.");
     }
-    let state = models_internal(store);
-    if let Some(route) = state.pointer("/routes/schedule").filter(|v| !v.is_null()) {
-        if route.as_str() == Some("light") {
-            if let Some(light) = state.get("light").filter(|v| !v.is_null()) {
-                return Some(light.clone());
-            }
-        } else {
-            return Some(route.clone());
-        }
-    }
-    None
-}
-
-fn start_schedule_run(ctx: &Ctx, id: &str, mut s: Value) -> Reply {
-    let turn_id = uuid();
-    let run_id = uuid();
-    let now_str = iso_now();
-    let title = text(&s, "title");
-    let prompt = text(&s, "prompt");
-    let tz = s
-        .get("timeZone")
-        .and_then(Value::as_str)
-        .unwrap_or("UTC")
-        .to_string();
-    let active = json!({
-        "turnId": turn_id,
-        "status": "running",
-        "questionMessageId": null
-    });
-    if let Some(obj) = s.as_object_mut() {
-        obj.insert("activeRun".to_string(), active.clone());
-    }
-    let _ = ctx.store.put("schedules", id, &s);
-
-    let initial_run = json!({
-        "id": run_id,
-        "scheduleId": id,
-        "title": title,
-        "turnId": turn_id,
-        "scheduledFor": now_str,
-        "timeZone": tz,
-        "createdAt": now_str,
-        "status": "running",
-        "error": null,
-        "observation": null,
-        "messageId": null,
-        "messagePreview": null,
-        "messageText": null,
-        "attachmentMessageId": null,
-        "costUsd": null
-    });
-    let _ = ctx.store.put("schedule-runs", &run_id, &initial_run);
+    let Some(active) =
+        super::schedule_runner::begin_now(Arc::clone(ctx.store), Arc::clone(ctx.live), id, s)
+    else {
+        return Reply::error(409, "This schedule is already running.");
+    };
     ctx.refresh();
-
-    let store = ctx.store.clone();
-    let live = ctx.live.clone();
-    let sid = id.to_string();
-    let sched_model = resolve_schedule_model(&store, &s);
-    let worker_turn = turn_id.clone();
-    std::thread::spawn(move || {
-        let model_res = if store.exists("stopped-turns", &worker_turn) {
-            Err("Stopped.".to_string())
-        } else {
-            let sys = format!(
-                "You are running the scheduled task \"{title}\". Execute or answer concisely and clearly. \
-                If the task creates or updates a Page, call `create_page` with complete self-contained HTML or output <nod-page> HTML. \
-                A scheduled run cannot create schedules."
-            );
-            let history = vec![("user".to_string(), prompt.clone())];
-            match super::chat::run_agent_with_tools(
-                store.as_ref(),
-                &live,
-                super::bots::MAIN_BOT_ID,
-                true,
-                Some(&sid),
-                &prompt,
-                sched_model.as_ref(),
-                None,
-                Some(&sys),
-                &history,
-                |_| {},
-            ) {
-                Ok(agent_run) => {
-                    let out = agent_run.outcome;
-                    super::usage::record_llm_usage(
-                        store.as_ref(),
-                        &live,
-                        &out.provider,
-                        &out.model_id,
-                        "schedule",
-                        &title,
-                        out.input_tokens,
-                        out.output_tokens,
-                        out.cost_usd,
-                        None,
-                    );
-                    let (clean, _artifacts, saved_pages) = super::pages::extract_and_save_pages(
-                        store.as_ref(),
-                        &live,
-                        &out.text,
-                        true,
-                        Some(&sid),
-                    );
-                    let trimmed = clean.trim();
-                    if trimmed.is_empty() && !saved_pages.is_empty() {
-                        let titles: Vec<String> = saved_pages
-                            .iter()
-                            .map(|p| text(p, "title"))
-                            .collect();
-                        Ok(format!("Updated page(s): {}", titles.join(", ")))
-                    } else if trimmed.is_empty() && !agent_run.notes.is_empty() {
-                        Ok(agent_run.notes.join("; "))
-                    } else {
-                        Ok(trimmed.to_string())
-                    }
-                }
-                Err(err) if err == crate::llm::DEMO => Ok(crate::llm::demo_reply(&prompt)),
-                Err(err) => Err(err),
-            }
-        };
-
-        let cancelled = store.exists("stopped-turns", &worker_turn);
-        let finished_status = if cancelled {
-            "cancelled"
-        } else if model_res.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        };
-        let (msg_text, err_text) = match model_res {
-            Ok(txt) if !cancelled => (Some(txt), None),
-            Ok(_) => (None, Some("Stopped.".to_string())),
-            Err(err) => (None, Some(err)),
-        };
-        let preview = msg_text
-            .as_ref()
-            .map(|t| t.chars().take(160).collect::<String>());
-        let final_run = json!({
-            "id": run_id,
-            "scheduleId": sid,
-            "title": title,
-            "turnId": worker_turn,
-            "scheduledFor": now_str,
-            "timeZone": tz,
-            "createdAt": now_str,
-            "status": finished_status,
-            "error": err_text,
-            "observation": null,
-            "messageId": null,
-            "messagePreview": preview,
-            "messageText": msg_text,
-            "attachmentMessageId": null,
-            "costUsd": null
-        });
-        let _ = store.put("schedule-runs", &run_id, &final_run);
-        if let Some(mut updated_sched) = store.get("schedules", &sid) {
-            if let Some(obj) = updated_sched.as_object_mut() {
-                obj.insert("activeRun".to_string(), Value::Null);
-                obj.insert("lastRun".to_string(), final_run);
-                let rev = obj.get("revision").and_then(Value::as_i64).unwrap_or(0);
-                obj.insert("revision".to_string(), json!(rev + 1));
-            }
-            let _ = store.put("schedules", &sid, &updated_sched);
-        }
-        live.broadcast(&json!({ "type": "refresh" }));
-    });
-
     Reply::ok(json!({
-        "turnId": turn_id,
+        "turnId": active.get("turnId").cloned().unwrap_or(Value::Null),
         "activeRun": active
     }))
 }
-
 fn stop_schedule_run(ctx: &Ctx, id: &str, turn_id: Option<&str>) -> Reply {
     if let Some(tid) = turn_id {
-        let _ = ctx.store.put("stopped-turns", tid, &json!({ "at": iso_now() }));
+        let _ = ctx
+            .store
+            .put("stopped-turns", tid, &json!({ "at": iso_now() }));
         for mut run in ctx.store.all("schedule-runs") {
             if run.get("turnId").and_then(Value::as_str) == Some(tid)
                 && let Some(rid) = run.get("id").and_then(Value::as_str).map(str::to_string)
@@ -482,9 +333,18 @@ fn runs(ctx: &Ctx) -> Reply {
 
 /// Suggests personalized recurring schedule ideas grounded in recent user messages (`#1444`).
 fn ideas(ctx: &Ctx) -> Reply {
-    let mem_cfg = ctx.store.setting("memory_settings").unwrap_or_else(|| json!({}));
-    let saving = mem_cfg.get("saving").and_then(Value::as_bool).unwrap_or(true);
-    let allow_sensitive = mem_cfg.get("sensitive").and_then(Value::as_bool).unwrap_or(false);
+    let mem_cfg = ctx
+        .store
+        .setting("memory_settings")
+        .unwrap_or_else(|| json!({}));
+    let saving = mem_cfg
+        .get("saving")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let allow_sensitive = mem_cfg
+        .get("sensitive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if !saving {
         return Reply::ok(json!({ "ideas": [] }));
     }
@@ -518,7 +378,10 @@ fn ideas(ctx: &Ctx) -> Reply {
             .iter()
             .filter(|item| {
                 let title = text(item, "title").to_lowercase();
-                let sens = item.get("sensitive").and_then(Value::as_bool).unwrap_or(false);
+                let sens = item
+                    .get("sensitive")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 (allow_sensitive || !sens) && !existing_titles.contains(&title)
             })
             .cloned()
@@ -559,7 +422,10 @@ fn ideas(ctx: &Ctx) -> Reply {
         for item in items.iter().take(3) {
             let title = text(item, "title");
             let when = text(item, "when");
-            let sensitive = item.get("sensitive").and_then(Value::as_bool).unwrap_or(false);
+            let sensitive = item
+                .get("sensitive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !title.is_empty()
                 && !when.is_empty()
                 && !existing_titles.contains(&title.to_lowercase())
@@ -652,10 +518,139 @@ fn schedule_view(schedule: &Value) -> Value {
     schedule.clone()
 }
 
+pub fn delete_by_id(store: &Store, id: &str) -> Value {
+    let Some(schedule) = store.get("schedules", id) else {
+        return json!({ "ok": false, "error": "That schedule is no longer there." });
+    };
+    let title = text(&schedule, "title");
+    store.delete("schedules", id);
+    json!({ "ok": true, "deleted": title, "id": id })
+}
+
+fn covers_removal(prompt: &str, title: &str) -> bool {
+    let prompt = prompt.to_lowercase();
+    let title = title.trim().to_lowercase();
+    if title.chars().count() < 3 || !prompt.contains(&title) {
+        return false;
+    }
+    [
+        "delete",
+        "remove",
+        "cancel",
+        "stop",
+        "trash",
+        "discard",
+        "get rid of",
+        "throw away",
+        "clear",
+    ]
+    .iter()
+    .any(|cue| prompt.contains(cue))
+}
+
+fn tool_error(message: impl Into<String>) -> crate::llm::ToolExecResult {
+    crate::llm::ToolExecResult {
+        content: json!({ "ok": false, "error": message.into() }).to_string(),
+        is_error: true,
+    }
+}
+
+pub fn delete_tool(
+    store: &Store,
+    live: &Live,
+    thread: &str,
+    owner_started: bool,
+    owner_prompt: &str,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let requested = text(args, "schedule").trim().to_string();
+    if requested.is_empty() {
+        return tool_error("Name the schedule to delete.");
+    }
+    let schedules = store
+        .all("schedules")
+        .into_iter()
+        .filter(|schedule| text(schedule, "id").eq_ignore_ascii_case(&requested))
+        .collect::<Vec<_>>();
+    let mut matches = if schedules.is_empty() {
+        store
+            .all("schedules")
+            .into_iter()
+            .filter(|schedule| {
+                text(schedule, "title")
+                    .trim()
+                    .eq_ignore_ascii_case(&requested)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        schedules
+    };
+    if matches.is_empty() {
+        return tool_error(format!("No schedule is named \"{requested}\"."));
+    }
+    if matches.len() > 1 {
+        return tool_error("More than one schedule has that name. Ask the owner which one.");
+    }
+    let schedule = matches.remove(0);
+    if !owner_started {
+        return tool_error("Only work the owner started in chat can delete a schedule.");
+    }
+    let id = text(&schedule, "id");
+    let title = text(&schedule, "title");
+    if covers_removal(owner_prompt, &title) {
+        let result = delete_by_id(store, &id);
+        if result.get("ok").and_then(Value::as_bool) == Some(true) {
+            live.broadcast(&json!({ "type": "refresh" }));
+        }
+        return crate::llm::ToolExecResult {
+            content: result.to_string(),
+            is_error: result.get("ok").and_then(Value::as_bool) != Some(true),
+        };
+    }
+    let kind = text(&schedule, "kind");
+    let when = if kind == "once" {
+        format!("at {}", text(&schedule, "runAt"))
+    } else {
+        format!("on the schedule {}", text(&schedule, "cron"))
+    };
+    let summary =
+        format!("Deletes the schedule \"{title}\" ({when}). This cannot be undone from chat.");
+    let requested = super::approvals::request(
+        store,
+        thread,
+        "schedule_delete",
+        &format!("Delete schedule \"{title}\""),
+        &summary,
+        json!({ "scheduleId": id, "title": title }),
+    );
+    if requested.is_ok() {
+        live.broadcast(&json!({ "type": "refresh" }));
+    }
+    match requested {
+        Ok(view) if text(&view, "status") == "pending" => crate::llm::ToolExecResult {
+            content: json!({
+                "ok": false,
+                "status": "approval_required",
+                "approvalId": text(&view, "id"),
+                "title": title,
+                "summary": summary
+            })
+            .to_string(),
+            is_error: false,
+        },
+        Ok(view) => crate::llm::ToolExecResult {
+            content: json!({
+                "ok": false,
+                "status": text(&view, "status"),
+                "title": title
+            })
+            .to_string(),
+            is_error: false,
+        },
+        Err(error) => tool_error(error),
+    }
+}
+
 fn compute_next(cron_expr: &str, tz_name: &str) -> Option<String> {
-    let cron = Cron::parse(cron_expr)?;
-    let tz = zone(tz_name);
-    let now_utc = chrono::Utc::now();
-    let runs = cron.next_runs(now_utc, tz, 1);
-    runs.first().map(|dt| iso(*dt))
+    super::schedule_runner::next_run_at(cron_expr, tz_name, chrono::Utc::now())
 }

@@ -59,7 +59,7 @@ export function createRuntimeProxy({
             body.Env !== null &&
             !(Array.isArray(body.Env) && !body.Env.length)) ||
           (body.DetachKeys !== undefined && body.DetachKeys !== '') ||
-          body.AttachStdin !== true ||
+          (body.AttachStdin !== undefined && typeof body.AttachStdin !== 'boolean') ||
           body.AttachStdout !== true ||
           body.AttachStderr !== true ||
           !Array.isArray(body.Cmd) ||

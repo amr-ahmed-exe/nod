@@ -5,21 +5,23 @@ services:
     build:
       context: ../..
       dockerfile: deployment/self-host/Dockerfile
+      args:
+        NOD_SOURCE_REVISION: ${NOD_SOURCE_REVISION:-}
     image: nod-server:${NOD_IMAGE_TAG:-local}
     restart: unless-stopped
     init: true
     env_file: ${NOD_ENV_FILE:-.env}
     environment:
       NODE_ENV: production
-      NOD_ENVIRONMENT: production
+      NOD_SERVER: '1'
       NOD_HOST: 0.0.0.0
       PORT: ${PORT:-4310}
-      NOD_DATA_ROOT: /var/lib/nod
+      NOD_DATA_DIR: /var/lib/nod
       NOD_PUBLIC_URL: ${NOD_PUBLIC_URL:-http://localhost:${PORT:-4310}}
       NOD_AUTH_TOKEN: ${NOD_AUTH_TOKEN:?Run sh setup.sh first}
       NOD_VAULT_KEY: ${NOD_VAULT_KEY:?Run sh setup.sh first}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://nod:${NOD_POSTGRES_PASSWORD:?Run sh setup.sh first}@postgres:5432/nod}
       DOCKER_HOST: tcp://runtime:2375
+      DOCKER_CONFIG: /tmp/docker
       WORKSPACE_CONTAINER: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
       BROWSER_CONTAINER: nod-browser-${COMPOSE_PROJECT_NAME:-nod-server}
     ports:
@@ -34,10 +36,8 @@ services:
     security_opt: [no-new-privileges:true]
     pids_limit: 512
     mem_limit: ${NOD_SERVER_MEMORY:-256m}
-    networks: [backend, control, outbound]
+    networks: [control, outbound]
     depends_on:
-      postgres:
-        condition: service_healthy
       runtime:
         condition: service_started
       browser:
@@ -45,27 +45,15 @@ services:
       workspace:
         condition: service_started
     healthcheck:
-      test: ['CMD', 'node', '/app/healthcheck.mjs']
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS -H "Authorization: Bearer $${NOD_AUTH_TOKEN}" "http://127.0.0.1:$${PORT:-4310}/api/health" | grep -Fq "\"runtimeReady\":true"',
+        ]
       interval: 15s
       timeout: 6s
       retries: 10
       start_period: 60s
-
-  postgres:
-    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: nod
-      POSTGRES_PASSWORD: ${NOD_POSTGRES_PASSWORD:?Run sh setup.sh first}
-      POSTGRES_DB: nod
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    networks: [backend]
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U nod -d nod']
-      interval: 5s
-      timeout: 3s
-      retries: 30
 
   runtime:
     image: node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
@@ -89,6 +77,8 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile.browser
+      args:
+        NOD_SOURCE_REVISION: ${NOD_SOURCE_REVISION:-}
     image: nod-browser:${NOD_IMAGE_TAG:-local}
     container_name: nod-browser-${COMPOSE_PROJECT_NAME:-nod-server}
     hostname: nod-browser
@@ -122,6 +112,8 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile.workspace
+      args:
+        NOD_SOURCE_REVISION: ${NOD_SOURCE_REVISION:-}
     image: nod-workspace:${NOD_IMAGE_TAG:-local}
     container_name: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
     restart: unless-stopped
@@ -203,8 +195,6 @@ services:
       retries: 6
 
 networks:
-  backend:
-    internal: true
   control:
     internal: true
   outbound:
@@ -213,7 +203,6 @@ networks:
 
 volumes:
   server-data:
-  postgres-data:
   workspace-data:
   workspace-tools:
   browser-data:

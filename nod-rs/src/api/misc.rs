@@ -138,7 +138,11 @@ fn artifact_blob(ctx: &Ctx, raw_id: &str) -> Reply {
     let mime = ctx
         .store
         .get("artifacts", id)
-        .and_then(|v| v.get("mimeType").and_then(serde_json::Value::as_str).map(str::to_string))
+        .and_then(|v| {
+            v.get("mimeType")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
         .map(|m| {
             if m == "text/html" {
                 "text/html; charset=utf-8".to_string()

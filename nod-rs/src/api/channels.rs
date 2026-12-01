@@ -1,16 +1,19 @@
 //! Telegram and WhatsApp messaging channel configuration, pairing, and live bot routing.
 
-use super::{bots, text, vault, Ctx, Reply};
+use super::{Ctx, Reply, bots, text, vault};
 use crate::db::Store;
 use crate::runtime::storage;
 use crate::server::Live;
 use crate::util::now;
 use chrono::Duration;
-use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration as StdDuration;
+
+const WHATSAPP_GRAPH_VERSION: &str = "v25.0";
 
 static TELEGRAM_POLLER_RUNNING: OnceLock<AtomicBool> = OnceLock::new();
 
@@ -21,7 +24,10 @@ fn poller_flag() -> &'static AtomicBool {
 /// Ensures the background Telegram polling worker starts once if Telegram is enabled.
 pub fn ensure_background_listeners(store: Arc<Store>, live: Arc<Live>) {
     let settings = store.setting("channel_telegram").unwrap_or(Value::Null);
-    let enabled = settings.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let enabled = settings
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mode = text(&settings, "mode");
     if enabled && mode != "webhook" {
         spawn_telegram_poller(store, live);
@@ -44,12 +50,16 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
             let id = text(&ctx.body, "allowedUserId").trim().to_string();
             Some(confirm_telegram(ctx, Some(id)))
         }
-        ("POST", "/api/channel-settings/telegram/reconnect") => Some(reconnect_channel(ctx, "telegram")),
+        ("POST", "/api/channel-settings/telegram/reconnect") => {
+            Some(reconnect_channel(ctx, "telegram"))
+        }
         ("PUT", "/api/channel-settings/whatsapp") => Some(save_whatsapp(ctx)),
         ("DELETE", "/api/channel-settings/whatsapp") => Some(disable_channel(ctx, "whatsapp")),
-        ("POST", "/api/channel-settings/whatsapp/reconnect") => Some(reconnect_channel(ctx, "whatsapp")),
+        ("POST", "/api/channel-settings/whatsapp/reconnect") => {
+            Some(reconnect_channel(ctx, "whatsapp"))
+        }
         ("GET", "/api/webhooks/whatsapp") => Some(whatsapp_webhook_verify(ctx)),
-        ("POST", "/api/webhooks/whatsapp") => Some(Reply::ok(json!({ "ok": true }))),
+        ("POST", "/api/webhooks/whatsapp") => Some(whatsapp_webhook(ctx)),
         _ => None,
     }
 }
@@ -87,6 +97,7 @@ fn whatsapp_summary(doc: Option<&Value>) -> Value {
         "connectionState": cfg.get("connectionState").cloned().unwrap_or(Value::Null),
         "webhookStatus": cfg.get("webhookStatus").cloned().unwrap_or(Value::Null),
         "webhookUrl": cfg.get("webhookUrl").cloned().unwrap_or(Value::Null),
+        "lastError": cfg.get("lastError").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -94,8 +105,16 @@ fn channels_status(ctx: &Ctx) -> Reply {
     let tg = ctx.store.setting("channel_telegram");
     let wa = ctx.store.setting("channel_whatsapp");
 
-    let tg_enabled = tg.as_ref().and_then(|v| v.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
-    let wa_enabled = wa.as_ref().and_then(|v| v.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
+    let tg_enabled = tg
+        .as_ref()
+        .and_then(|v| v.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let wa_enabled = wa
+        .as_ref()
+        .and_then(|v| v.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     Reply::ok(json!({
         "channels": [
@@ -134,10 +153,10 @@ fn telegram_get_me(bot_token: &str) -> Result<(String, String), String> {
         .timeout(StdDuration::from_secs(10))
         .build();
     let url = format!("https://api.telegram.org/bot{}/getMe", bot_token.trim());
-    let resp = agent
-        .get(&url)
-        .call()
-        .map_err(|_| "Could not verify the bot token with Telegram. Check the token and your network.".to_string())?;
+    let resp = agent.get(&url).call().map_err(|_| {
+        "Could not verify the bot token with Telegram. Check the token and your network."
+            .to_string()
+    })?;
     let val: Value = serde_json::from_str(&resp.into_string().map_err(|e| e.to_string())?)
         .map_err(|_| "Unexpected response from Telegram.".to_string())?;
     if !val.get("ok").and_then(Value::as_bool).unwrap_or(false) {
@@ -195,8 +214,13 @@ fn save_telegram(ctx: &Ctx) -> Reply {
     };
 
     let pairing_code = storage::random_hex(16); // exactly 32 alphanumeric hex characters
-    let expires_at = (now() + Duration::minutes(15)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let mode = if webhook_url.is_empty() { "polling" } else { "webhook" };
+    let expires_at =
+        (now() + Duration::minutes(15)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mode = if webhook_url.is_empty() {
+        "polling"
+    } else {
+        "webhook"
+    };
     let doc = json!({
         "enabled": true,
         "tokenEnc": enc_token,
@@ -235,7 +259,8 @@ fn restart_telegram_pairing(ctx: &Ctx) -> Reply {
         return Reply::error(404, "Connect your Telegram bot token first.");
     };
     let pairing_code = storage::random_hex(16);
-    let expires_at = (now() + Duration::minutes(15)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let expires_at =
+        (now() + Duration::minutes(15)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     if let Some(obj) = doc.as_object_mut() {
         obj.insert("pairingCode".to_string(), json!(pairing_code));
         obj.insert("pairingExpiresAt".to_string(), json!(expires_at));
@@ -269,16 +294,19 @@ fn confirm_telegram(ctx: &Ctx, explicit_id: Option<String>) -> Reply {
         let Some(cand) = doc.get("pairingCandidate").filter(|v| !v.is_null()) else {
             return Reply::error(400, "Send the Start command to your bot in Telegram first.");
         };
-        (
-            text(cand, "id"),
-            text(cand, "name"),
-            text(cand, "username"),
-        )
+        (text(cand, "id"), text(cand, "name"), text(cand, "username"))
     };
     if let Some(obj) = doc.as_object_mut() {
         obj.insert("allowedUserId".to_string(), json!(uid));
         obj.insert("pairedUser".to_string(), json!(uname));
-        obj.insert("pairedUsername".to_string(), if uhandle.is_empty() { Value::Null } else { json!(uhandle) });
+        obj.insert(
+            "pairedUsername".to_string(),
+            if uhandle.is_empty() {
+                Value::Null
+            } else {
+                json!(uhandle)
+            },
+        );
         obj.insert("pairingExpiresAt".to_string(), Value::Null);
         obj.insert("pairingCandidate".to_string(), Value::Null);
     }
@@ -295,7 +323,12 @@ fn save_whatsapp(ctx: &Ctx) -> Reply {
     let allowed = text(&ctx.body, "allowedNumber").trim().to_string();
     let verify = text(&ctx.body, "verifyToken").trim().to_string();
     let webhook = text(&ctx.body, "webhookUrl").trim().to_string();
-    if access_token.is_empty() || app_secret.is_empty() || phone_id.is_empty() || allowed.is_empty() || verify.is_empty() {
+    if access_token.is_empty()
+        || app_secret.is_empty()
+        || phone_id.is_empty()
+        || allowed.is_empty()
+        || verify.is_empty()
+    {
         return Reply::error(400, "Complete all required WhatsApp Cloud API credentials.");
     }
     let enc_access = match vault::encrypt_secret(&access_token) {
@@ -323,6 +356,7 @@ fn save_whatsapp(ctx: &Ctx) -> Reply {
         "accessTokenEnc": enc_access,
         "appSecretEnc": enc_secret,
         "verifyTokenEnc": enc_verify,
+        "lastError": Value::Null,
     });
     ctx.store.set_setting("channel_whatsapp", &doc);
     ctx.live.notify("channels");
@@ -370,11 +404,272 @@ fn whatsapp_webhook_verify(ctx: &Ctx) -> Reply {
     let Some(doc) = ctx.store.setting("channel_whatsapp") else {
         return Reply::error(403, "WhatsApp not configured.");
     };
+    if doc.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Reply::error(403, "WhatsApp not configured.");
+    }
     let expected = vault::decrypt_secret(&text(&doc, "verifyTokenEnc")).unwrap_or_default();
-    if mode == "subscribe" && !expected.is_empty() && token == expected {
-        return Reply::text(200, challenge, "text/plain");
+    if mode == "subscribe"
+        && !expected.is_empty()
+        && !challenge.is_empty()
+        && constant_time_eq(token.as_bytes(), expected.as_bytes())
+    {
+        return Reply::text(
+            200,
+            challenge.chars().take(256).collect::<String>(),
+            "text/plain",
+        );
     }
     Reply::error(403, "Verification token mismatch.")
+}
+
+pub(crate) fn whatsapp_signature_matches(
+    store: &Store,
+    signature: Option<&str>,
+    body: &[u8],
+) -> bool {
+    let Some(doc) = store.setting("channel_whatsapp") else {
+        return false;
+    };
+    if doc.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let Ok(secret) = vault::decrypt_secret(&text(&doc, "appSecretEnc")) else {
+        return false;
+    };
+    if secret.is_empty() {
+        return false;
+    }
+    signature.is_some_and(|value| signature_matches(&secret, value, body))
+}
+
+fn whatsapp_webhook(ctx: &Ctx) -> Reply {
+    let Some(doc) = ctx.store.setting("channel_whatsapp") else {
+        return Reply::ok(json!({ "ok": true }));
+    };
+    if doc.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Reply::ok(json!({ "ok": true }));
+    }
+    let access_token = vault::decrypt_secret(&text(&doc, "accessTokenEnc")).unwrap_or_default();
+    let phone_number_id = text(&doc, "phoneNumberId");
+    let allowed = whatsapp_number(&text(&doc, "allowedNumber"));
+    if access_token.is_empty() || phone_number_id.is_empty() || allowed.is_empty() {
+        return Reply::ok(json!({ "ok": true }));
+    }
+    for (message_id, from, message) in whatsapp_messages(&ctx.body) {
+        if whatsapp_number(&from) != allowed {
+            continue;
+        }
+        if ctx.store.exists("whatsapp-inbound", &message_id) {
+            continue;
+        }
+        let marker = json!({ "at": crate::util::iso_now(), "from": &from });
+        if !ctx.store.put_once("whatsapp-inbound", &message_id, &marker) {
+            continue;
+        }
+        let store = Arc::clone(ctx.store);
+        let live = Arc::clone(ctx.live);
+        let access_token = access_token.clone();
+        let phone_number_id = phone_number_id.clone();
+        thread::spawn(move || {
+            reply_whatsapp(store, live, access_token, phone_number_id, from, message);
+        });
+    }
+    Reply::ok(json!({ "ok": true }))
+}
+
+fn reply_whatsapp(
+    store: Arc<Store>,
+    live: Arc<Live>,
+    access_token: String,
+    phone_number_id: String,
+    to: String,
+    message: String,
+) {
+    let bot_id = bots::main_bot(store.as_ref())
+        .map(|bot| text(&bot, "id"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    let system = bots::build_system_prompt(store.as_ref(), &bot_id, false);
+    let reply = match crate::llm::complete_with_selection(
+        store.as_ref(),
+        None,
+        None,
+        Some(&system),
+        &[("user".to_string(), message.clone())],
+    ) {
+        Ok(output) => output.text,
+        Err(error) if error == crate::llm::DEMO => crate::llm::demo_reply(&message),
+        Err(error) => format!("Could not answer right now: {error}"),
+    };
+    let reply: String = reply.trim().chars().take(4096).collect();
+    if reply.is_empty() {
+        return;
+    }
+    let result = whatsapp_send_message(&access_token, &phone_number_id, &to, &reply);
+    update_whatsapp_error(store.as_ref(), live.as_ref(), result.err());
+}
+
+fn whatsapp_send_message(
+    access_token: &str,
+    phone_number_id: &str,
+    to: &str,
+    message: &str,
+) -> Result<(), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(StdDuration::from_secs(8))
+        .timeout(StdDuration::from_secs(20))
+        .build();
+    let url =
+        format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{phone_number_id}/messages");
+    let payload = json!({
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": to,
+        "type": "text",
+        "text": { "preview_url": false, "body": message }
+    });
+    match agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&payload.to_string())
+    {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(status, response)) => {
+            let detail = response.into_string().unwrap_or_default();
+            let detail: String = detail.chars().take(300).collect();
+            Err(format!(
+                "WhatsApp rejected the reply with status {status}: {detail}"
+            ))
+        }
+        Err(error) => Err(format!(
+            "Could not reach WhatsApp to send the reply: {error}"
+        )),
+    }
+}
+
+fn update_whatsapp_error(store: &Store, live: &Live, error: Option<String>) {
+    let Some(mut config) = store.setting("channel_whatsapp") else {
+        return;
+    };
+    let Some(object) = config.as_object_mut() else {
+        return;
+    };
+    match error {
+        Some(message) => {
+            object.insert(
+                "lastError".to_string(),
+                json!(message.chars().take(300).collect::<String>()),
+            );
+        }
+        None => {
+            if object.remove("lastError").is_none() {
+                return;
+            }
+        }
+    }
+    store.set_setting("channel_whatsapp", &config);
+    live.notify("channels");
+}
+
+fn whatsapp_messages(payload: &Value) -> Vec<(String, String, String)> {
+    let Some(entries) = payload.get("entry").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut messages = Vec::new();
+    for entry in entries {
+        let Some(changes) = entry.get("changes").and_then(Value::as_array) else {
+            continue;
+        };
+        for change in changes {
+            let Some(items) = change.pointer("/value/messages").and_then(Value::as_array) else {
+                continue;
+            };
+            for item in items {
+                if item.get("type").and_then(Value::as_str) != Some("text") {
+                    continue;
+                }
+                let (Some(id), Some(from), Some(body)) = (
+                    item.get("id").and_then(Value::as_str),
+                    item.get("from").and_then(Value::as_str),
+                    item.pointer("/text/body").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let (id, from, body) = (id.trim(), from.trim(), body.trim());
+                if id.is_empty() || id.len() > 256 || from.is_empty() || body.is_empty() {
+                    continue;
+                }
+                messages.push((
+                    id.to_string(),
+                    from.to_string(),
+                    body.chars().take(8000).collect(),
+                ));
+            }
+        }
+    }
+    messages
+}
+
+fn whatsapp_number(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| character.is_ascii_digit())
+        .collect()
+}
+
+fn signature_matches(secret: &str, header: &str, body: &[u8]) -> bool {
+    let Some(signature) = header.trim().strip_prefix("sha256=") else {
+        return false;
+    };
+    let Some(expected) = hex_bytes(signature) else {
+        return false;
+    };
+    constant_time_eq(&expected, &hmac_sha256(secret.as_bytes(), body))
+}
+
+fn hex_bytes(value: &str) -> Option<[u8; 32]> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut output = [0u8; 32];
+    for (index, slot) in output.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(output)
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    let mut outer = Sha256::new();
+    for byte in block {
+        inner.update([byte ^ 0x36]);
+        outer.update([byte ^ 0x5c]);
+    }
+    inner.update(message);
+    outer.update(inner.finalize());
+    let digest = outer.finalize();
+    let mut output = [0u8; 32];
+    output.copy_from_slice(&digest);
+    output
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        difference |= a ^ b;
+    }
+    difference == 0
 }
 
 fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
@@ -414,7 +709,10 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
             };
             if let Some(updates) = parsed.get("result").and_then(Value::as_array) {
                 for upd in updates {
-                    let uid = upd.get("update_id").and_then(Value::as_i64).unwrap_or(offset);
+                    let uid = upd
+                        .get("update_id")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(offset);
                     if let Some(obj) = cfg.as_object_mut() {
                         obj.insert("lastUpdateId".to_string(), json!(uid));
                     }
@@ -422,7 +720,11 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                         continue;
                     };
                     let chat_id = msg.pointer("/chat/id").and_then(Value::as_i64).unwrap_or(0);
-                    let from_id = msg.pointer("/from/id").and_then(Value::as_i64).unwrap_or(0).to_string();
+                    let from_id = msg
+                        .pointer("/from/id")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        .to_string();
                     let from_name = msg
                         .pointer("/from/first_name")
                         .and_then(Value::as_str)
@@ -448,7 +750,11 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                         }
                         store.set_setting("channel_telegram", &cfg);
                         live.notify("channels");
-                        telegram_send_message(&token, chat_id, "Account detected! Return to Nod to confirm.");
+                        telegram_send_message(
+                            &token,
+                            chat_id,
+                            "Account detected! Return to Nod to confirm.",
+                        );
                         continue;
                     }
                     let allowed = text(&cfg, "allowedUserId");
@@ -478,4 +784,103 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
         }
         poller_flag().store(false, Ordering::SeqCst);
     });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hmac_sha256_matches_the_known_vector() {
+        let signature = hmac_sha256(b"key", b"The quick brown fox jumps over the lazy dog");
+        let encoded: String = signature.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            encoded,
+            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+        );
+        assert!(signature_matches(
+            "key",
+            "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+            b"The quick brown fox jumps over the lazy dog"
+        ));
+        assert!(!signature_matches(
+            "key",
+            "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd9",
+            b"The quick brown fox jumps over the lazy dog"
+        ));
+        assert!(!signature_matches(
+            "key",
+            "sha1=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+            b"The quick brown fox jumps over the lazy dog"
+        ));
+    }
+
+    #[test]
+    fn webhook_reads_text_messages_and_skips_the_rest() {
+        let payload = json!({
+            "entry": [{
+                "changes": [
+                    {
+                        "value": {
+                            "messages": [
+                                {
+                                    "id": "m1",
+                                    "from": "20100000000",
+                                    "type": "text",
+                                    "text": { "body": "  hello  " }
+                                },
+                                {
+                                    "id": "m2",
+                                    "from": "20100000000",
+                                    "type": "image"
+                                },
+                                {
+                                    "id": "m3",
+                                    "from": "20100000000",
+                                    "type": "text",
+                                    "text": {}
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "value": {
+                            "statuses": [{ "id": "s1", "status": "read" }]
+                        }
+                    }
+                ]
+            }]
+        });
+        let messages = whatsapp_messages(&payload);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].0, "m1");
+        assert_eq!(messages[0].1, "20100000000");
+        assert_eq!(messages[0].2, "hello");
+        assert!(whatsapp_messages(&json!({ "entry": [] })).is_empty());
+        assert!(whatsapp_messages(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn numbers_compare_without_formatting() {
+        assert_eq!(whatsapp_number("+20 (100) 000-0000"), "201000000000");
+        assert_eq!(whatsapp_number("201000000000"), "201000000000");
+        assert_eq!(whatsapp_number(" "), "");
+    }
+
+    #[test]
+    fn summary_exposes_the_last_delivery_error_without_secrets() {
+        let summary = whatsapp_summary(Some(&json!({
+            "enabled": true,
+            "accessTokenEnc": "secret",
+            "appSecretEnc": "secret",
+            "verifyTokenEnc": "secret",
+            "lastError": "WhatsApp rejected the reply with status 400"
+        })));
+        assert_eq!(
+            summary["lastError"],
+            json!("WhatsApp rejected the reply with status 400")
+        );
+        assert!(summary.get("accessTokenEnc").is_none());
+        assert!(summary.get("appSecretEnc").is_none());
+        assert!(summary.get("verifyTokenEnc").is_none());
+    }
 }

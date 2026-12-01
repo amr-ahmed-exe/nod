@@ -1,0 +1,144 @@
+.trace-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100vw);
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 18%);
+}
+
+.trace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.trace-header strong {
+  font-size: var(--text-control);
+}
+
+.trace-id {
+  margin-left: 8px;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 24px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.trace-error,
+.trace-empty {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.trace-error {
+  color: var(--destructive, #b91c1c);
+}
+
+.trace-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trace-facts span {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.trace-facts span[data-status='failed'] {
+  border-color: var(--destructive, #b91c1c);
+  color: var(--destructive, #b91c1c);
+}
+
+.trace-facts span[data-status='succeeded'] {
+  color: var(--muted-foreground);
+}
+
+.trace-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trace-section h3,
+.trace-section h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.trace-section summary {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.trace-section p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.trace-section pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-section details[data-error] summary {
+  color: var(--destructive, #b91c1c);
+}
+
+.trace-message {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.trace-section details pre {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.trace-tools {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .trace-drawer {
+    width: 100vw;
+  }
+}

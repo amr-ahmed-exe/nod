@@ -2,16 +2,17 @@
 
 use crate::api::{self, Ctx, Reply};
 use crate::db::Store;
-use crate::runtime::storage;
 use crate::runtime::RuntimeManager;
-use serde_json::{json, Value};
+use crate::runtime::mode;
+use crate::runtime::storage;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::Duration;
 use tiny_http::{Header, Method, Response, Server, StatusCode};
@@ -40,6 +41,8 @@ pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
     next_id: AtomicU64,
     origin: OnceLock<String>,
+    runtime: OnceLock<Weak<RuntimeManager>>,
+    browser: Mutex<Option<Value>>,
 }
 
 impl Default for Live {
@@ -55,7 +58,72 @@ impl Live {
             subscribers: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             origin: OnceLock::new(),
+            runtime: OnceLock::new(),
+            browser: Mutex::new(None),
         }
+    }
+
+    pub fn set_runtime(&self, runtime: Weak<RuntimeManager>) {
+        let _ = self.runtime.set(runtime);
+    }
+
+    pub fn runtime(&self) -> Option<Arc<RuntimeManager>> {
+        self.runtime.get()?.upgrade()
+    }
+
+    pub fn set_browser_thread(&self, thread: &str) {
+        self.set_browser_state(thread, None);
+    }
+
+    pub fn set_browser_state(&self, thread: &str, title: Option<&str>) {
+        let thread = thread.trim();
+        if thread.is_empty() {
+            return;
+        }
+        let thread: String = thread.chars().take(100).collect();
+        let previous = self
+            .browser
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .and_then(|state| {
+                (state.get("browserId").and_then(Value::as_str) == Some(thread.as_str())).then(
+                    || {
+                        state
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    },
+                )
+            })
+            .unwrap_or_default();
+        let title = title
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.chars().take(100).collect::<String>())
+            .unwrap_or(previous);
+        if let Ok(mut guard) = self.browser.lock() {
+            *guard = Some(json!({
+                "browserId": thread,
+                "title": title,
+                "status": "running",
+                "lastActivityAt": storage::now_iso(),
+            }));
+        }
+    }
+
+    pub fn browser_state(&self) -> Option<Value> {
+        self.browser.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    pub fn browser_thread(&self) -> Option<String> {
+        self.browser_state().and_then(|state| {
+            state
+                .get("browserId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
     }
 
     pub fn set_origin(&self, value: String) {
@@ -94,6 +162,7 @@ struct ServerContext {
     live: Arc<Live>,
     runtime: Arc<RuntimeManager>,
     web_root: Option<PathBuf>,
+    public_origin: Option<String>,
 }
 
 impl LocalServer {
@@ -116,27 +185,31 @@ impl LocalServer {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let web_root = find_web_root();
         let addr = format!("{bind_host}:{bind_port}");
-        let server = Server::http(&addr)
-            .map_err(|error| format!("Failed to bind local server: {error}"))?;
+        let server =
+            Server::http(&addr).map_err(|error| format!("Failed to bind local server: {error}"))?;
         let port = server
             .server_addr()
             .to_ip()
             .ok_or("No bound server address")?
             .port();
+        let public_origin = configured_public_origin();
+        let allow_remote_host = allow_remote_host_for(mode::server_runtime().is_some(), bind_host);
         let origin_host = if bind_host == "0.0.0.0" {
             "127.0.0.1"
         } else {
             bind_host
         };
-        let origin = format!("http://{origin_host}:{port}");
-        let allow_remote_host = bind_host != "127.0.0.1" && bind_host != "localhost";
+        let origin = public_origin
+            .clone()
+            .unwrap_or_else(|| format!("http://{origin_host}:{port}"));
 
         api::seed(store.as_ref());
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
         api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let runtime = RuntimeManager::new(Arc::clone(&live));
-        let auth_token = storage::random_hex(32);
+        let auth_token = configured_auth_token(std::env::var("NOD_AUTH_TOKEN").ok())
+            .map_err(std::io::Error::other)?;
         let bootstrap_nonce = storage::random_hex(32);
         let owner_id = api::OWNER.to_string();
 
@@ -151,17 +224,13 @@ impl LocalServer {
             live: Arc::clone(&live),
             runtime: Arc::clone(&runtime),
             web_root,
+            public_origin,
         });
 
         thread::spawn(move || {
             for request in server.incoming_requests() {
                 let ctx = Arc::clone(&shared);
-                let path = request
-                    .url()
-                    .split('?')
-                    .next()
-                    .unwrap_or("/")
-                    .to_string();
+                let path = request.url().split('?').next().unwrap_or("/").to_string();
                 if path == "/api/events" {
                     thread::spawn(move || handle_live_events(request, &ctx));
                 } else {
@@ -180,6 +249,10 @@ impl LocalServer {
             live,
             runtime,
         })
+    }
+
+    pub fn start_scheduler(&self) {
+        crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
     }
 
     /// Builds the single-use bootstrap URL that seeds the WebView `HttpOnly; SameSite=Strict` cookie.
@@ -209,20 +282,25 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         query.insert("__x_nod_bridge".to_string(), bridge_hdr.to_string());
     }
 
-    let host_ok = ctx.allow_remote_host || host_allowed(request_header(&request, "Host"), ctx.port);
+    let host_ok = ctx.allow_remote_host
+        || host_allowed_with_public(
+            request_header(&request, "Host"),
+            ctx.port,
+            ctx.public_origin.as_deref(),
+        );
     let req_origin = request_header(&request, "Origin").map(str::to_string);
     if let Some(origin_hdr) = req_origin.as_deref() {
         query.insert("__req_origin".to_string(), origin_hdr.to_string());
     }
-    let origin_ok = ctx.allow_remote_host || origin_allowed(req_origin.as_deref(), ctx.port);
+    let origin_ok = ctx.allow_remote_host
+        || origin_allowed_with_public(
+            req_origin.as_deref(),
+            ctx.port,
+            ctx.public_origin.as_deref(),
+        );
 
     if !host_ok || !origin_ok {
-        send_json_error(
-            request,
-            403,
-            "Request origin is not permitted.",
-            None,
-        );
+        send_json_error(request, 403, "Request origin is not permitted.", None);
         return;
     }
 
@@ -231,14 +309,19 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         return;
     }
 
-    let cors_origin = req_origin
-        .as_deref()
-        .filter(|value| origin_allowed(Some(value), ctx.port));
+    let cors_origin = req_origin.as_deref().filter(|value| {
+        origin_allowed_with_public(Some(value), ctx.port, ctx.public_origin.as_deref())
+    });
 
     if request.method() == &Method::Options {
         let mut response = Response::empty(StatusCode(204));
         add_security_headers(&mut response, cors_origin);
         let _ = request.respond(response);
+        return;
+    }
+
+    if path == "/api/access" && request.method() == &Method::Post {
+        handle_access(request, ctx, cors_origin);
         return;
     }
 
@@ -248,7 +331,10 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     }
 
     let oauth_callback = request.method() == &Method::Get
-        && matches!(path.as_str(), "/api/apps/callback" | "/api/models/oauth/callback")
+        && matches!(
+            path.as_str(),
+            "/api/apps/callback" | "/api/models/oauth/callback"
+        )
         && query
             .get("state")
             .map(|s| {
@@ -269,8 +355,18 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             })
             .unwrap_or(false);
+    let whatsapp_webhook = path == "/api/webhooks/whatsapp";
+    let body_limit = if whatsapp_webhook {
+        1024 * 1024
+    } else {
+        MAX_BODY_BYTES
+    };
 
-    if !oauth_callback && !app_connect_bridge && !is_request_authorized(&request, &ctx.auth_token) {
+    if !oauth_callback
+        && !app_connect_bridge
+        && !whatsapp_webhook
+        && !is_request_authorized(&request, &ctx.auth_token)
+    {
         send_json_error(
             request,
             401,
@@ -281,14 +377,26 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     }
 
     let mut body_bytes = Vec::new();
-    let mut limited = request.as_reader().take((MAX_BODY_BYTES + 1) as u64);
+    let mut limited = request.as_reader().take((body_limit + 1) as u64);
     if limited.read_to_end(&mut body_bytes).is_err() {
         send_json_error(request, 400, "Could not read request body.", cors_origin);
         return;
     }
-    if body_bytes.len() > MAX_BODY_BYTES {
+    if body_bytes.len() > body_limit {
         send_json_error(request, 413, "Request payload exceeds limit.", cors_origin);
         return;
+    }
+
+    if path == "/api/webhooks/whatsapp" && request.method() == &Method::Post {
+        let signature = request_header(&request, "X-Hub-Signature-256").map(str::to_string);
+        if !api::channels::whatsapp_signature_matches(
+            ctx.store.as_ref(),
+            signature.as_deref(),
+            &body_bytes,
+        ) {
+            send_json_error(request, 403, "Invalid WhatsApp webhook signature.", None);
+            return;
+        }
     }
 
     let content_type = request_header(&request, "Content-Type")
@@ -356,7 +464,7 @@ fn handle_bootstrap(
     };
     let cookie = format!(
         "{AUTH_COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/",
-        ctx.auth_token
+        auth_cookie_value(&ctx.auth_token)
     );
     let mut headers = Vec::new();
     push_header(&mut headers, "Location", next);
@@ -370,20 +478,89 @@ fn handle_bootstrap(
     let _ = request.respond(response);
 }
 
-fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
-    let host_ok = ctx.allow_remote_host || host_allowed(request_header(&request, "Host"), ctx.port);
-    let req_origin = request_header(&request, "Origin").map(str::to_string);
-    let origin_ok = ctx.allow_remote_host || origin_allowed(req_origin.as_deref(), ctx.port);
-    let cors_origin = req_origin
+fn handle_access(mut request: tiny_http::Request, ctx: &ServerContext, cors_origin: Option<&str>) {
+    let mut body = Vec::new();
+    let mut limited = request.as_reader().take(8_193);
+    if limited.read_to_end(&mut body).is_err() || body.len() > 8_192 {
+        send_json_error(
+            request,
+            413,
+            "The access request is too large.",
+            cors_origin,
+        );
+        return;
+    }
+    let key = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .map(str::to_string)
+        });
+    let Some(key) = key.filter(|value| !value.is_empty()) else {
+        send_json_error(request, 400, "Enter the server token.", cors_origin);
+        return;
+    };
+    if !constant_time_eq(&key, &ctx.auth_token) {
+        send_json_error(
+            request,
+            401,
+            "That server token is not correct.",
+            cors_origin,
+        );
+        return;
+    }
+    let secure = ctx
+        .public_origin
         .as_deref()
-        .filter(|value| origin_allowed(Some(value), ctx.port));
+        .is_some_and(|origin| origin.trim().to_ascii_lowercase().starts_with("https://"));
+    let cookie = format!(
+        "{AUTH_COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{}",
+        auth_cookie_value(&ctx.auth_token),
+        if secure { "; Secure" } else { "" }
+    );
+    let mut response = Response::empty(StatusCode(204));
+    let mut headers = Vec::new();
+    push_header(&mut headers, "Set-Cookie", &cookie);
+    push_header(&mut headers, "Cache-Control", "no-store");
+    for hdr in headers {
+        response.add_header(hdr);
+    }
+    add_security_headers(&mut response, cors_origin);
+    let _ = request.respond(response);
+}
+
+fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
+    let host_ok = ctx.allow_remote_host
+        || host_allowed_with_public(
+            request_header(&request, "Host"),
+            ctx.port,
+            ctx.public_origin.as_deref(),
+        );
+    let req_origin = request_header(&request, "Origin").map(str::to_string);
+    let origin_ok = ctx.allow_remote_host
+        || origin_allowed_with_public(
+            req_origin.as_deref(),
+            ctx.port,
+            ctx.public_origin.as_deref(),
+        );
+    let cors_origin = req_origin.as_deref().filter(|value| {
+        origin_allowed_with_public(Some(value), ctx.port, ctx.public_origin.as_deref())
+    });
 
     if !host_ok || !origin_ok {
         send_json_error(request, 403, "Event stream origin not allowed.", None);
         return;
     }
     if !is_request_authorized(&request, &ctx.auth_token) {
-        send_json_error(request, 401, "Desktop authentication required.", cors_origin);
+        send_json_error(
+            request,
+            401,
+            "Desktop authentication required.",
+            cors_origin,
+        );
         return;
     }
 
@@ -393,7 +570,11 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
         subscribers.push((id, sender));
     }
     let mut headers = Vec::new();
-    push_header(&mut headers, "Content-Type", "text/event-stream; charset=utf-8");
+    push_header(
+        &mut headers,
+        "Content-Type",
+        "text/event-stream; charset=utf-8",
+    );
     push_header(&mut headers, "Cache-Control", "no-cache, no-store");
     push_header(&mut headers, "Connection", "keep-alive");
     push_header(&mut headers, "X-Accel-Buffering", "no");
@@ -462,25 +643,74 @@ fn request_header<'a>(request: &'a tiny_http::Request, name: &str) -> Option<&'a
         .map(|header| header.value.as_str())
 }
 
+fn auth_cookie_value(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(token.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn is_request_authorized(request: &tiny_http::Request, expected_token: &str) -> bool {
     if let Some(value) = request_header(request, AUTH_HEADER_NAME)
-        && constant_time_eq(value.trim(), expected_token) {
-            return true;
-        }
+        && constant_time_eq(value.trim(), expected_token)
+    {
+        return true;
+    }
     if let Some(auth) = request_header(request, "Authorization")
-        && let Some(bearer) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
-            && constant_time_eq(bearer.trim(), expected_token) {
-                return true;
-            }
+        && let Some(bearer) = auth
+            .strip_prefix("Bearer ")
+            .or_else(|| auth.strip_prefix("bearer "))
+        && constant_time_eq(bearer.trim(), expected_token)
+    {
+        return true;
+    }
+    let session = auth_cookie_value(expected_token);
     if let Some(cookie_header) = request_header(request, "Cookie") {
         for part in cookie_header.split(';') {
             if let Some((name, val)) = part.trim().split_once('=')
-                && name.trim() == AUTH_COOKIE_NAME && constant_time_eq(val.trim(), expected_token) {
-                    return true;
-                }
+                && name.trim() == AUTH_COOKIE_NAME
+                && (constant_time_eq(val.trim(), expected_token)
+                    || constant_time_eq(val.trim(), &session))
+            {
+                return true;
+            }
         }
     }
     false
+}
+
+fn allow_remote_host_for(server: bool, bind_host: &str) -> bool {
+    !server && bind_host != "127.0.0.1" && bind_host != "localhost"
+}
+
+fn authority_matches_origin(host: &str, origin: &str) -> bool {
+    origin
+        .split_once("://")
+        .is_some_and(|(_, authority)| host.trim().eq_ignore_ascii_case(authority))
+}
+
+fn host_allowed_with_public(host: Option<&str>, port: u16, public_origin: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return true;
+    };
+    host_allowed(Some(host), port)
+        || public_origin.is_some_and(|origin| authority_matches_origin(host, origin))
+}
+
+fn origin_allowed_with_public(
+    origin: Option<&str>,
+    port: u16,
+    public_origin: Option<&str>,
+) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    origin_allowed(Some(origin), port)
+        || public_origin.is_some_and(|allowed| {
+            origin
+                .trim()
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(allowed.trim_end_matches('/'))
+        })
 }
 
 fn host_allowed(host: Option<&str>, port: u16) -> bool {
@@ -540,10 +770,35 @@ fn parse_query(query: &str) -> HashMap<String, String> {
             if key.is_empty() {
                 None
             } else {
-                Some((key.to_string(), value.to_string()))
+                Some((decode_query_component(key), decode_query_component(value)))
             }
         })
         .collect()
+}
+
+fn decode_query_component(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'+' {
+            decoded.push(b' ');
+            index += 1;
+            continue;
+        }
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                decoded.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).to_string()
 }
 
 fn is_valid_web_root(path: &Path) -> bool {
@@ -569,14 +824,15 @@ fn find_web_root() -> Option<PathBuf> {
     ];
 
     if let Ok(exe) = std::env::current_exe()
-        && let Some(directory) = exe.parent() {
-            for candidate in &candidates {
-                let path = directory.join(candidate);
-                if is_valid_web_root(&path) {
-                    return Some(path.canonicalize().unwrap_or(path));
-                }
+        && let Some(directory) = exe.parent()
+    {
+        for candidate in &candidates {
+            let path = directory.join(candidate);
+            if is_valid_web_root(&path) {
+                return Some(path.canonicalize().unwrap_or(path));
             }
         }
+    }
 
     if let Ok(directory) = std::env::current_dir() {
         for candidate in &candidates {
@@ -634,12 +890,7 @@ fn serve_static(
     let _ = request.respond(response);
 }
 
-fn serve_file(
-    request: tiny_http::Request,
-    path: &Path,
-    name: &str,
-    cors_origin: Option<&str>,
-) {
+fn serve_file(request: tiny_http::Request, path: &Path, name: &str, cors_origin: Option<&str>) {
     match fs::read(path) {
         Ok(data) => serve_bytes(request, name, &data, cors_origin),
         Err(_) => {
@@ -651,17 +902,16 @@ fn serve_file(
     }
 }
 
-fn serve_bytes(
-    request: tiny_http::Request,
-    name: &str,
-    data: &[u8],
-    cors_origin: Option<&str>,
-) {
+fn serve_bytes(request: tiny_http::Request, name: &str, data: &[u8], cors_origin: Option<&str>) {
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
     push_header(&mut headers, "Content-Type", mime.as_ref());
     if name.starts_with("assets/") {
-        push_header(&mut headers, "Cache-Control", "public, max-age=31536000, immutable");
+        push_header(
+            &mut headers,
+            "Cache-Control",
+            "public, max-age=31536000, immutable",
+        );
     } else {
         push_header(&mut headers, "Cache-Control", "no-cache");
     }
@@ -753,6 +1003,56 @@ fn add_security_headers<R: Read>(response: &mut Response<R>, cors_origin: Option
     }
 }
 
+fn configured_auth_token(value: Option<String>) -> Result<String, String> {
+    let Some(value) = value else {
+        return Ok(storage::random_hex(32));
+    };
+    let token = value.trim();
+    if token.len() < 32 {
+        return Err("NOD_AUTH_TOKEN must be at least 32 characters long.".to_string());
+    }
+    if token.len() > 256 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(
+            "NOD_AUTH_TOKEN must be 32 to 256 printable ASCII characters without spaces."
+                .to_string(),
+        );
+    }
+    Ok(token.to_string())
+}
+
+fn configured_public_origin() -> Option<String> {
+    let value = std::env::var("NOD_PUBLIC_URL").ok()?;
+    valid_public_origin(&value)
+}
+
+fn valid_public_origin(value: &str) -> Option<String> {
+    let value = value.trim().trim_end_matches('/');
+    let (scheme, rest) = value.split_once("://")?;
+    if !matches!(scheme, "https" | "http") {
+        return None;
+    }
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.contains('@')
+        || rest
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || !byte.is_ascii_graphic())
+        || rest.bytes().any(|byte| {
+            !(byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']'))
+        })
+    {
+        return None;
+    }
+    let default_port = if scheme == "https" { ":443" } else { ":80" };
+    let rest = rest.strip_suffix(default_port).unwrap_or(rest);
+    if rest.is_empty() {
+        return None;
+    }
+    Some(format!("{scheme}://{rest}"))
+}
+
 fn embedded(path: &str) -> Option<&'static [u8]> {
     static FILES: OnceLock<HashMap<&'static str, &'static [u8]>> = OnceLock::new();
     FILES
@@ -764,6 +1064,71 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_values_decode_percent_escapes_and_plus() {
+        let decoded =
+            parse_query("path=C%3A%5CUsers%5CAmr+Ahmed%5CDocuments%5Cinvoice.csv&plain=a%2Bb");
+        assert_eq!(
+            decoded.get("path").map(String::as_str),
+            Some(r"C:\Users\Amr Ahmed\Documents\invoice.csv")
+        );
+        assert_eq!(decoded.get("plain").map(String::as_str), Some("a+b"));
+        assert_eq!(
+            parse_query("bad=%zz").get("bad").map(String::as_str),
+            Some("%zz")
+        );
+    }
+
+    #[test]
+    fn server_token_comes_from_the_environment_and_rejects_weak_values() {
+        let token = "a".repeat(64);
+        assert_eq!(
+            configured_auth_token(Some(token.clone())).expect("valid token"),
+            token
+        );
+        assert_eq!(
+            configured_auth_token(Some(format!(" {token} "))).expect("trimmed token"),
+            token
+        );
+        assert!(configured_auth_token(Some("short".into())).is_err());
+        assert!(configured_auth_token(Some(format!("{} with-space", "a".repeat(32)))).is_err());
+
+        let generated = configured_auth_token(None).expect("generated token");
+        assert_eq!(generated.len(), 64);
+        assert!(generated.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn public_origin_accepts_origins_and_rejects_paths() {
+        assert_eq!(
+            valid_public_origin("https://nod.example.com/").as_deref(),
+            Some("https://nod.example.com")
+        );
+        assert_eq!(
+            valid_public_origin(" http://localhost:4310 ").as_deref(),
+            Some("http://localhost:4310")
+        );
+        assert_eq!(
+            valid_public_origin("https://nod.example.com:8443").as_deref(),
+            Some("https://nod.example.com:8443")
+        );
+        assert_eq!(
+            valid_public_origin("https://nod.example.com:443/").as_deref(),
+            Some("https://nod.example.com")
+        );
+        assert_eq!(
+            valid_public_origin("http://localhost:80/").as_deref(),
+            Some("http://localhost")
+        );
+        assert!(valid_public_origin("ftp://nod.example.com").is_none());
+        assert!(valid_public_origin("https://nod.example.com/path").is_none());
+        assert!(valid_public_origin("https://nod.example.com?x=1").is_none());
+        assert!(valid_public_origin("https://user@nod.example.com").is_none());
+        assert!(valid_public_origin("https://nod.example.com/${PORT}").is_none());
+        assert!(valid_public_origin("https://nod example.com").is_none());
+        assert!(valid_public_origin("https://").is_none());
+    }
 
     #[test]
     fn host_and_origin_reject_non_loopback() {
@@ -779,13 +1144,117 @@ mod tests {
     }
 
     #[test]
+    fn public_origin_extends_loopback_hosts_without_opening_others() {
+        let public = Some("https://nod.example.com:8443");
+        assert!(host_allowed_with_public(
+            Some("nod.example.com:8443"),
+            4567,
+            public
+        ));
+        assert!(host_allowed_with_public(
+            Some("NOD.EXAMPLE.COM:8443"),
+            4567,
+            public
+        ));
+        assert!(!host_allowed_with_public(
+            Some("evil.example.com:8443"),
+            4567,
+            public
+        ));
+        assert!(!host_allowed_with_public(
+            Some("nod.example.com"),
+            4567,
+            public
+        ));
+
+        assert!(origin_allowed_with_public(
+            Some("https://nod.example.com:8443/"),
+            4567,
+            public
+        ));
+        assert!(!origin_allowed_with_public(
+            Some("https://evil.example.com"),
+            4567,
+            public
+        ));
+
+        assert!(host_allowed_with_public(
+            Some("127.0.0.1:4567"),
+            4567,
+            public
+        ));
+        assert!(host_allowed_with_public(None, 4567, public));
+    }
+
+    #[test]
+    fn server_binds_do_not_skip_host_and_origin_checks() {
+        assert!(!allow_remote_host_for(true, "0.0.0.0"));
+        assert!(!allow_remote_host_for(true, "127.0.0.1"));
+        assert!(allow_remote_host_for(false, "0.0.0.0"));
+        assert!(!allow_remote_host_for(false, "127.0.0.1"));
+        assert!(!allow_remote_host_for(false, "localhost"));
+    }
+
+    #[test]
+    fn browser_state_reports_the_thread_and_keeps_its_title() {
+        let live = Live::new();
+        live.set_browser_state("thread-a", Some("Find a quote"));
+        let state = live.browser_state().expect("browser state");
+        assert_eq!(state["browserId"], json!("thread-a"));
+        assert_eq!(state["title"], json!("Find a quote"));
+        assert_eq!(state["status"], json!("running"));
+        assert!(
+            !state["lastActivityAt"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        );
+        assert_eq!(live.browser_thread().as_deref(), Some("thread-a"));
+
+        live.set_browser_state("thread-a", None);
+        assert_eq!(
+            live.browser_state().unwrap()["title"],
+            json!("Find a quote")
+        );
+        live.set_browser_state("thread-b", None);
+        assert_eq!(
+            live.browser_state().unwrap()["browserId"],
+            json!("thread-b")
+        );
+        assert_eq!(live.browser_state().unwrap()["title"], json!(""));
+    }
+
+    #[test]
+    fn whatsapp_webhook_bypasses_the_owner_token_only_with_a_signature() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let server = LocalServer::start_with_store(store).unwrap();
+        let port = server.port;
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+
+        let post = agent
+            .post(&format!("http://127.0.0.1:{port}/api/webhooks/whatsapp"))
+            .set("Content-Type", "application/json")
+            .send_string("{}");
+        assert_eq!(post.unwrap_err().into_response().unwrap().status(), 403);
+
+        let get = agent
+            .get(&format!(
+                "http://127.0.0.1:{port}/api/webhooks/whatsapp?hub.mode=subscribe"
+            ))
+            .call();
+        assert_eq!(get.unwrap_err().into_response().unwrap().status(), 403);
+    }
+
+    #[test]
     fn api_requires_valid_desktop_token_or_cookie() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let server = LocalServer::start_with_store(store).unwrap();
         let port = server.port;
         let agent = ureq::AgentBuilder::new().redirects(0).build();
 
-        let err = agent.get(&format!("http://127.0.0.1:{port}/api/session")).call();
+        let err = agent
+            .get(&format!("http://127.0.0.1:{port}/api/session"))
+            .call();
         assert_eq!(err.unwrap_err().into_response().unwrap().status(), 401);
 
         let wrong_origin = agent
@@ -793,7 +1262,10 @@ mod tests {
             .set("Origin", "https://attacker.example")
             .set(AUTH_HEADER_NAME, &server.auth_token)
             .call();
-        assert_eq!(wrong_origin.unwrap_err().into_response().unwrap().status(), 403);
+        assert_eq!(
+            wrong_origin.unwrap_err().into_response().unwrap().status(),
+            403
+        );
 
         let ok = agent
             .get(&format!("http://127.0.0.1:{port}/api/session"))
@@ -805,7 +1277,10 @@ mod tests {
 
         let with_cookie = agent
             .get(&format!("http://127.0.0.1:{port}/api/desktop/status"))
-            .set("Cookie", &format!("{AUTH_COOKIE_NAME}={}", server.auth_token))
+            .set(
+                "Cookie",
+                &format!("{AUTH_COOKIE_NAME}={}", server.auth_token),
+            )
             .call()
             .unwrap();
         assert_eq!(with_cookie.status(), 200);
@@ -827,6 +1302,42 @@ mod tests {
 
         let second = agent.get(&boot).call();
         assert_eq!(second.unwrap_err().into_response().unwrap().status(), 403);
+    }
+
+    #[test]
+    fn access_login_sets_a_hashed_session_cookie() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let server = LocalServer::start_with_store(store).unwrap();
+        let port = server.port;
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let origin = format!("http://127.0.0.1:{port}");
+
+        let rejected = agent
+            .post(&format!("{origin}/api/access"))
+            .set("Origin", &origin)
+            .set("Content-Type", "application/json")
+            .send_string(r#"{"key":"synthetic-invalid-token"}"#);
+        assert_eq!(rejected.unwrap_err().into_response().unwrap().status(), 401);
+
+        let login = agent
+            .post(&format!("{origin}/api/access"))
+            .set("Origin", &origin)
+            .set("Content-Type", "application/json")
+            .send_string(&json!({ "key": &server.auth_token }).to_string())
+            .unwrap();
+        assert_eq!(login.status(), 204);
+        let set_cookie = login.header("Set-Cookie").unwrap_or_default().to_string();
+        assert!(set_cookie.contains(AUTH_COOKIE_NAME));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Strict"));
+        let pair = set_cookie.split(';').next().unwrap_or_default().to_string();
+        assert!(!pair.contains(&server.auth_token));
+        let session = agent
+            .get(&format!("{origin}/api/session"))
+            .set("Cookie", &pair)
+            .call()
+            .unwrap();
+        assert_eq!(session.status(), 200);
     }
 
     #[test]
@@ -871,7 +1382,10 @@ mod tests {
         assert_eq!(cu_body["allowAutomaticRetry"], json!(false));
 
         let cu_patch = agent
-            .request("PATCH", &format!("http://127.0.0.1:{port}/api/computer-use"))
+            .request(
+                "PATCH",
+                &format!("http://127.0.0.1:{port}/api/computer-use"),
+            )
             .set(AUTH_HEADER_NAME, tok)
             .set("Content-Type", "application/json")
             .send_string(&json!({ "enabled": true }).to_string())
@@ -938,20 +1452,35 @@ mod tests {
 
         let (speech_status, speech) = get_json("/api/speech");
         assert_eq!(speech_status, 200);
-        assert!(speech["voices"].is_array(), "VoiceSettings requires voices array: {speech}");
+        assert!(
+            speech["voices"].is_array(),
+            "VoiceSettings requires voices array: {speech}"
+        );
         assert!(speech["speechReply"].is_string());
 
         let (mem_status, memory) = get_json("/api/memory");
         assert_eq!(mem_status, 200);
-        assert!(memory["notes"].is_array(), "Memory requires notes array: {memory}");
-        assert!(memory["archive"].is_array(), "Memory requires archive array: {memory}");
-        assert!(memory["skills"].is_array(), "Memory requires skills array: {memory}");
+        assert!(
+            memory["notes"].is_array(),
+            "Memory requires notes array: {memory}"
+        );
+        assert!(
+            memory["archive"].is_array(),
+            "Memory requires archive array: {memory}"
+        );
+        assert!(
+            memory["skills"].is_array(),
+            "Memory requires skills array: {memory}"
+        );
 
         let (cu_status, cu) = get_json("/api/computer-use");
         assert_eq!(cu_status, 200);
         assert!(cu["keptOut"].is_array());
         assert!(cu["platform"].is_string());
-        assert!(cu["permissions"]["accessibility"].is_string(), "ComputerUseSettings requires permissions.accessibility: {cu}");
+        assert!(
+            cu["permissions"]["accessibility"].is_string(),
+            "ComputerUseSettings requires permissions.accessibility: {cu}"
+        );
         assert!(cu["permissions"]["screen"].is_string());
 
         let (keep_status, keep_out) = get_json("/api/local-files/keep-out");
@@ -1039,12 +1568,17 @@ mod tests {
         assert_eq!(err.status(), 400);
 
         let callback_err = agent
-            .get(&format!("http://127.0.0.1:{port}/api/apps/callback?state=invalid-state&code=abc"))
+            .get(&format!(
+                "http://127.0.0.1:{port}/api/apps/callback?state=invalid-state&code=abc"
+            ))
             .call()
             .unwrap();
         assert_eq!(callback_err.status(), 302);
         let loc = callback_err.header("Location").unwrap_or("");
-        assert!(loc.contains("/connected.html?connection=expired"), "unexpected Location: {loc}");
+        assert!(
+            loc.contains("/connected.html?connection=expired"),
+            "unexpected Location: {loc}"
+        );
 
         let callback_no_state = agent
             .get(&format!("http://127.0.0.1:{port}/api/apps/callback"))

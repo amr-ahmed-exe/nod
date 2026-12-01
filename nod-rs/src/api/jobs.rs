@@ -1,7 +1,7 @@
-use super::{text, Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::util::{iso_now, uuid};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// Handles all `/api/jobs/*` endpoints (CVs, profile, templates, postings, companies, people, sources, helper).
@@ -84,7 +84,10 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
     if let Some(key) = path.strip_prefix("/api/jobs/sources/switches/")
         && method == "PUT"
     {
-        return Some(update_source_switch(ctx, &url_decode_simple(key.trim_matches('/'))));
+        return Some(update_source_switch(
+            ctx,
+            &url_decode_simple(key.trim_matches('/')),
+        ));
     }
 
     if let Some(id) = path
@@ -234,7 +237,12 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
     let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
     let id = parts.first().copied().unwrap_or("");
     let action = parts.get(1).copied();
-    match (ctx.method, action, parts.get(2).copied(), parts.get(3).copied()) {
+    match (
+        ctx.method,
+        action,
+        parts.get(2).copied(),
+        parts.get(3).copied(),
+    ) {
         ("GET", None, _, _) => match ctx.store.get("cvs", id) {
             Some(cv) => Reply::ok(cv),
             None => Reply::error(404, "CV not found."),
@@ -360,7 +368,9 @@ fn merge_missing_json(target: &mut Value, defaults: &Value) {
 }
 
 fn normalized_profile_doc(store: &Store) -> Value {
-    let mut doc = store.setting("job_profile").unwrap_or_else(default_job_profile);
+    let mut doc = store
+        .setting("job_profile")
+        .unwrap_or_else(default_job_profile);
     merge_missing_json(&mut doc, &default_job_profile());
     doc
 }
@@ -441,7 +451,12 @@ fn check_trimmed_text(val: &Value, field: &str, max_len: usize) -> Result<String
     Ok(trimmed.to_string())
 }
 
-fn check_trimmed_item_list(val: &Value, field: &str, max_items: usize, max_len: usize) -> Result<Vec<Value>, String> {
+fn check_trimmed_item_list(
+    val: &Value,
+    field: &str,
+    max_items: usize,
+    max_len: usize,
+) -> Result<Vec<Value>, String> {
     let Some(arr) = val.as_array() else {
         return Err(format!("{field} must be a list."));
     };
@@ -471,7 +486,10 @@ fn check_int_bound(val: &Value, field: &str, min: i64, max: i64) -> Result<i64, 
 
 fn is_valid_http_url(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 500 || trimmed.chars().any(char::is_whitespace) {
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 500
+        || trimmed.chars().any(char::is_whitespace)
+    {
         return false;
     }
     let Some(rest) = trimmed
@@ -484,7 +502,11 @@ fn is_valid_http_url(raw: &str) -> bool {
     !host.is_empty() && !host.contains('\\')
 }
 
-fn validate_strict_keys(obj: &serde_json::Map<String, Value>, allowed: &[&str], scope: &str) -> Result<(), String> {
+fn validate_strict_keys(
+    obj: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+    scope: &str,
+) -> Result<(), String> {
     for k in obj.keys() {
         if !allowed.contains(&k.as_str()) {
             return Err(format!("Unexpected field '{k}' in {scope}."));
@@ -535,13 +557,22 @@ fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
                 );
             }
             "targetRoles" => {
-                clean.insert(k.clone(), Value::Array(check_trimmed_item_list(v, "targetRoles", 30, 120)?));
+                clean.insert(
+                    k.clone(),
+                    Value::Array(check_trimmed_item_list(v, "targetRoles", 30, 120)?),
+                );
             }
             "regions" => {
-                clean.insert(k.clone(), Value::Array(check_trimmed_item_list(v, "regions", 30, 120)?));
+                clean.insert(
+                    k.clone(),
+                    Value::Array(check_trimmed_item_list(v, "regions", 30, 120)?),
+                );
             }
             "languages" => {
-                clean.insert(k.clone(), Value::Array(check_trimmed_item_list(v, "languages", 20, 60)?));
+                clean.insert(
+                    k.clone(),
+                    Value::Array(check_trimmed_item_list(v, "languages", 20, 60)?),
+                );
             }
             "languageRule" => {
                 let Some(lr) = v.as_object() else {
@@ -642,10 +673,16 @@ fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
                 validate_strict_keys(il, &["daily", "weekly"], "inviteLimits")?;
                 let mut il_clean = serde_json::Map::new();
                 if let Some(d) = il.get("daily") {
-                    il_clean.insert("daily".to_string(), json!(check_int_bound(d, "inviteLimits.daily", 0, 100)?));
+                    il_clean.insert(
+                        "daily".to_string(),
+                        json!(check_int_bound(d, "inviteLimits.daily", 0, 100)?),
+                    );
                 }
                 if let Some(w) = il.get("weekly") {
-                    il_clean.insert("weekly".to_string(), json!(check_int_bound(w, "inviteLimits.weekly", 0, 500)?));
+                    il_clean.insert(
+                        "weekly".to_string(),
+                        json!(check_int_bound(w, "inviteLimits.weekly", 0, 500)?),
+                    );
                 }
                 clean.insert(k.clone(), Value::Object(il_clean));
             }
@@ -656,10 +693,16 @@ fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
                 validate_strict_keys(nl, &["noAcceptDays", "noReplyDays"], "noLuck")?;
                 let mut nl_clean = serde_json::Map::new();
                 if let Some(a) = nl.get("noAcceptDays") {
-                    nl_clean.insert("noAcceptDays".to_string(), json!(check_int_bound(a, "noLuck.noAcceptDays", 1, 90)?));
+                    nl_clean.insert(
+                        "noAcceptDays".to_string(),
+                        json!(check_int_bound(a, "noLuck.noAcceptDays", 1, 90)?),
+                    );
                 }
                 if let Some(r) = nl.get("noReplyDays") {
-                    nl_clean.insert("noReplyDays".to_string(), json!(check_int_bound(r, "noLuck.noReplyDays", 1, 90)?));
+                    nl_clean.insert(
+                        "noReplyDays".to_string(),
+                        json!(check_int_bound(r, "noLuck.noReplyDays", 1, 90)?),
+                    );
                 }
                 clean.insert(k.clone(), Value::Object(nl_clean));
             }
@@ -670,10 +713,16 @@ fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
                 validate_strict_keys(wv, &["size", "max"], "waves")?;
                 let mut wv_clean = serde_json::Map::new();
                 if let Some(s) = wv.get("size") {
-                    wv_clean.insert("size".to_string(), json!(check_int_bound(s, "waves.size", 1, 50)?));
+                    wv_clean.insert(
+                        "size".to_string(),
+                        json!(check_int_bound(s, "waves.size", 1, 50)?),
+                    );
                 }
                 if let Some(m) = wv.get("max") {
-                    wv_clean.insert("max".to_string(), json!(check_int_bound(m, "waves.max", 1, 200)?));
+                    wv_clean.insert(
+                        "max".to_string(),
+                        json!(check_int_bound(m, "waves.max", 1, 200)?),
+                    );
                 }
                 clean.insert(k.clone(), Value::Object(wv_clean));
             }
@@ -708,7 +757,9 @@ fn update_profile(ctx: &Ctx) -> Reply {
     let Some(body_obj) = ctx.body.as_object() else {
         return Reply::error(400, "Invalid profile payload.");
     };
-    if let Err(err) = validate_strict_keys(body_obj, &["profile", "portals", "revision"], "job_profile") {
+    if let Err(err) =
+        validate_strict_keys(body_obj, &["profile", "portals", "revision"], "job_profile")
+    {
         return Reply::error(400, err);
     }
     let mut validated_patch = serde_json::Map::new();
@@ -783,9 +834,10 @@ fn restore_profile_revision(ctx: &Ctx, rev_id: &str) -> Reply {
 }
 
 fn templates(ctx: &Ctx) -> Reply {
-    let templates = ctx.store.setting("job_templates").unwrap_or_else(|| {
-        json!({"templates": [], "examples": true, "revision": 1})
-    });
+    let templates = ctx
+        .store
+        .setting("job_templates")
+        .unwrap_or_else(|| json!({"templates": [], "examples": true, "revision": 1}));
     Reply::ok(templates)
 }
 
@@ -803,7 +855,8 @@ fn update_templates(ctx: &Ctx) -> Reply {
         let Some(obj) = item.as_object() else {
             return Reply::error(400, "Each template must be an object.");
         };
-        if let Err(err) = validate_strict_keys(obj, &["language", "body", "greetings"], "template") {
+        if let Err(err) = validate_strict_keys(obj, &["language", "body", "greetings"], "template")
+        {
             return Reply::error(400, err);
         }
         let lang = match check_trimmed_text(
@@ -828,7 +881,10 @@ fn update_templates(ctx: &Ctx) -> Reply {
         if !bad_placeholders.is_empty() {
             return Reply::error(
                 400,
-                format!("Unknown template placeholders: {}", bad_placeholders.join(", ")),
+                format!(
+                    "Unknown template placeholders: {}",
+                    bad_placeholders.join(", ")
+                ),
             );
         }
         let Some(gmap) = obj.get("greetings").and_then(Value::as_object) else {
@@ -837,7 +893,10 @@ fn update_templates(ctx: &Ctx) -> Reply {
         let mut gclean = serde_json::Map::new();
         for (gk, gv) in gmap {
             if !is_valid_greeting_key(gk) {
-                return Reply::error(400, "Greeting keys must use lowercase letters or underscores.");
+                return Reply::error(
+                    400,
+                    "Greeting keys must use lowercase letters or underscores.",
+                );
             }
             match check_trimmed_text(gv, "greeting", 80) {
                 Ok(s) if !s.is_empty() => {
@@ -876,7 +935,12 @@ fn invite_budget(store: &Store) -> (i64, i64) {
     (daily, weekly)
 }
 
-fn compute_company_view_fields(store: &Store, company: &Value, all_people: &[Value], all_postings: &[Value]) -> Value {
+fn compute_company_view_fields(
+    store: &Store,
+    company: &Value,
+    all_people: &[Value],
+    all_postings: &[Value],
+) -> Value {
     let id = text(company, "id");
     let company_name_lower = text(company, "name").trim().to_ascii_lowercase();
     let mut invited = 0_i64;
@@ -903,7 +967,12 @@ fn compute_company_view_fields(store: &Store, company: &Value, all_people: &[Val
             _ => {}
         }
         let updated = text(person, "updatedAt");
-        if !updated.is_empty() && last_activity.as_deref().map(|l| updated.as_str() > l).unwrap_or(true) {
+        if !updated.is_empty()
+            && last_activity
+                .as_deref()
+                .map(|l| updated.as_str() > l)
+                .unwrap_or(true)
+        {
             last_activity = Some(updated);
         }
     }
@@ -924,8 +993,14 @@ fn compute_company_view_fields(store: &Store, company: &Value, all_people: &[Val
 
     let (daily, weekly) = invite_budget(store);
     let limits = limits_from_profile(store);
-    let size = limits.pointer("/waves/size").and_then(Value::as_i64).unwrap_or(5);
-    let max = limits.pointer("/waves/max").and_then(Value::as_i64).unwrap_or(10);
+    let size = limits
+        .pointer("/waves/size")
+        .and_then(Value::as_i64)
+        .unwrap_or(5);
+    let max = limits
+        .pointer("/waves/max")
+        .and_then(Value::as_i64)
+        .unwrap_or(10);
     let total_people = invited + accepted + asked + replied + referred;
     let wave = if total_people == 0 || size <= 0 {
         1
@@ -1010,11 +1085,26 @@ fn compute_company_view_fields(store: &Store, company: &Value, all_people: &[Val
 }
 
 fn company_matches_filter(company: &Value, filter: &str) -> bool {
-    let no_luck = company.pointer("/noLuck/value").and_then(Value::as_bool).unwrap_or(false);
-    let invited = company.pointer("/counts/invited").and_then(Value::as_i64).unwrap_or(0);
-    let accepted = company.pointer("/counts/accepted").and_then(Value::as_i64).unwrap_or(0);
-    let asked = company.pointer("/counts/asked").and_then(Value::as_i64).unwrap_or(0);
-    let wave_state = company.pointer("/waves/state").and_then(Value::as_str).unwrap_or("open");
+    let no_luck = company
+        .pointer("/noLuck/value")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let invited = company
+        .pointer("/counts/invited")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let accepted = company
+        .pointer("/counts/accepted")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let asked = company
+        .pointer("/counts/asked")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let wave_state = company
+        .pointer("/waves/state")
+        .and_then(Value::as_str)
+        .unwrap_or("open");
     match filter {
         "waiting" => invited > 0 && !no_luck,
         "to_ask" => accepted > 0 && !no_luck,
@@ -1296,7 +1386,11 @@ fn build_person_draft(store: &Store, person: &Value) -> (Value, Vec<String>) {
         }
     }
 
-    let state = if missing.is_empty() { "filled" } else { "missing" };
+    let state = if missing.is_empty() {
+        "filled"
+    } else {
+        "missing"
+    };
     (
         json!({
             "text": rendered,
@@ -1320,7 +1414,10 @@ fn remake_person_draft(ctx: &Ctx, id: &str) -> Reply {
     let Some(mut person) = ctx.store.get("job_people", id) else {
         return Reply::error(404, "Person not found.");
     };
-    let current_draft_rev = person.get("draftRevision").and_then(Value::as_i64).unwrap_or(1);
+    let current_draft_rev = person
+        .get("draftRevision")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
     if let Some(expected) = ctx.body.get("draftRevision").and_then(Value::as_i64)
         && expected != current_draft_rev
     {
@@ -1349,7 +1446,10 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
     let Some(mut person) = ctx.store.get("job_people", id) else {
         return Reply::error(404, "Person not found.");
     };
-    let current_draft_rev = person.get("draftRevision").and_then(Value::as_i64).unwrap_or(1);
+    let current_draft_rev = person
+        .get("draftRevision")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
     if let Some(expected) = ctx.body.get("draftRevision").and_then(Value::as_i64)
         && expected != current_draft_rev
     {
@@ -1519,11 +1619,7 @@ fn parse_telegram_channel_name(raw: &str) -> Result<String, &'static str> {
     .find_map(|prefix| lower.strip_prefix(prefix).map(|_| &trimmed[prefix.len()..]))
     .unwrap_or(trimmed);
     let no_at = stripped.strip_prefix('@').unwrap_or(stripped);
-    let clean = no_at
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let clean = no_at.split(['/', '?', '#']).next().unwrap_or("").trim();
     let valid = clean.len() >= 5
         && clean.len() <= 32
         && clean.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -1531,7 +1627,9 @@ fn parse_telegram_channel_name(raw: &str) -> Result<String, &'static str> {
     if valid {
         Ok(clean.to_string())
     } else {
-        Err("Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.")
+        Err(
+            "Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.",
+        )
     }
 }
 
@@ -1541,13 +1639,14 @@ fn add_telegram_channel(ctx: &Ctx) -> Reply {
         Err(msg) => return Reply::error(400, msg),
     };
     let mut state = sources_state(ctx.store.as_ref());
-    let channels = state
-        .get_mut("channels")
-        .and_then(Value::as_array_mut);
+    let channels = state.get_mut("channels").and_then(Value::as_array_mut);
     let Some(list) = channels else {
         return Reply::error(500, "Could not update job sources.");
     };
-    if list.iter().any(|c| text(c, "name").eq_ignore_ascii_case(&name)) {
+    if list
+        .iter()
+        .any(|c| text(c, "name").eq_ignore_ascii_case(&name))
+    {
         return Reply::error(409, format!("@{name} is already in your channels."));
     }
     list.push(json!({
@@ -1565,18 +1664,28 @@ fn add_telegram_channel(ctx: &Ctx) -> Reply {
 
 fn update_telegram_channel(ctx: &Ctx, name: &str) -> Reply {
     let mut state = sources_state(ctx.store.as_ref());
-    let enabled = ctx.body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let enabled = ctx
+        .body
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let Some(list) = state.get_mut("channels").and_then(Value::as_array_mut) else {
         return Reply::error(404, "Channel not found.");
     };
-    let Some(channel) = list.iter_mut().find(|c| text(c, "name").eq_ignore_ascii_case(name)) else {
+    let Some(channel) = list
+        .iter_mut()
+        .find(|c| text(c, "name").eq_ignore_ascii_case(name))
+    else {
         return Reply::error(404, "Channel not found.");
     };
     let rev = channel.get("revision").and_then(Value::as_i64).unwrap_or(1);
     if let Some(expected) = ctx.body.get("revision").and_then(Value::as_i64)
         && expected != rev
     {
-        return Reply::error(409, "Channel settings changed elsewhere. Reload and try again.");
+        return Reply::error(
+            409,
+            "Channel settings changed elsewhere. Reload and try again.",
+        );
     }
     if let Some(obj) = channel.as_object_mut() {
         obj.insert("enabled".to_string(), json!(enabled));
@@ -1604,7 +1713,11 @@ fn delete_telegram_channel(ctx: &Ctx, name: &str) -> Reply {
 
 fn update_source_switch(ctx: &Ctx, key: &str) -> Reply {
     let mut state = sources_state(ctx.store.as_ref());
-    let enabled = ctx.body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let enabled = ctx
+        .body
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let Some(list) = state.get_mut("switches").and_then(Value::as_array_mut) else {
         return Reply::error(404, "Scanner switch not found.");
     };
@@ -1615,7 +1728,10 @@ fn update_source_switch(ctx: &Ctx, key: &str) -> Reply {
     if let Some(expected) = ctx.body.get("revision").and_then(Value::as_i64)
         && expected != rev
     {
-        return Reply::error(409, "Scanner settings changed elsewhere. Reload and try again.");
+        return Reply::error(
+            409,
+            "Scanner settings changed elsewhere. Reload and try again.",
+        );
     }
     if let Some(obj) = entry.as_object_mut() {
         obj.insert("enabled".to_string(), json!(enabled));
@@ -1732,7 +1848,14 @@ mod tests {
     #[test]
     fn jobs_sources_and_companies_routes_work() {
         let (store, live, runtime) = test_env();
-        let prof = call(&store, &live, &runtime, "GET", "/api/jobs/profile", Value::Null);
+        let prof = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/profile",
+            Value::Null,
+        );
         assert_eq!(prof.status, 200);
         assert_eq!(prof.body["profile"]["waves"]["size"], 5);
 
@@ -1746,7 +1869,14 @@ mod tests {
         );
         assert_eq!(added.status, 200);
 
-        let sources = call(&store, &live, &runtime, "GET", "/api/jobs/sources", Value::Null);
+        let sources = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/sources",
+            Value::Null,
+        );
         assert_eq!(sources.body["channels"][0]["name"], "example_jobs");
 
         let toggled = call(
@@ -1759,7 +1889,14 @@ mod tests {
         );
         assert_eq!(toggled.status, 200);
 
-        let companies = call(&store, &live, &runtime, "GET", "/api/jobs/companies", Value::Null);
+        let companies = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/companies",
+            Value::Null,
+        );
         assert_eq!(companies.status, 200);
         assert_eq!(companies.body["total"], 0);
     }
