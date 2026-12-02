@@ -7,6 +7,7 @@ pub mod browser;
 pub mod channels;
 pub mod chat;
 pub mod computer_use;
+pub mod feedback;
 pub mod interactions;
 pub mod job_mail;
 pub mod jobs;
@@ -144,6 +145,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| vault::handle(ctx))
         .or_else(|| channels::handle(ctx))
         .or_else(|| apps::handle(ctx))
+        .or_else(|| feedback::handle(ctx))
         .or_else(|| misc::handle(ctx))
         .unwrap_or_else(|| fallback(ctx))
 }

@@ -11,7 +11,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/onboarding/introduction") => Some(onboarding(ctx)),
         ("GET", "/api/onboarding/suggestions") => Some(Reply::ok(json!({ "suggestions": [] }))),
         ("POST", "/api/link-preview/opened") => Some(link_opened(ctx)),
-        ("POST", "/api/feedback") => Some(feedback(ctx)),
         ("GET", "/api/surveys") => Some(Reply::ok(json!({ "surveys": [] }))),
         ("POST", "/api/surveys") => Some(Reply::ok(json!({ "ok": true }))),
         ("GET", "/api/skills") => Some(Reply::ok(json!([]))),
@@ -22,7 +21,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("POST", "/api/uploads") => Some(uploads(ctx)),
         ("POST", "/api/uploads/renew") => Some(renew_upload(ctx)),
         ("GET", "/api/discovered") => Some(discovered(ctx)),
-        ("POST", "/api/bug-report") => Some(bug_report(ctx)),
         _ => {
             if let Some(id) = path.strip_prefix("/api/artifacts/")
                 && method == "GET"
@@ -90,18 +88,6 @@ fn link_opened(ctx: &Ctx) -> Reply {
         }
     }
     Reply::text(204, String::new(), "application/json; charset=utf-8")
-}
-
-fn feedback(ctx: &Ctx) -> Reply {
-    let id = crate::runtime::storage::random_hex(8);
-    if let Err(err) = ctx.store.put(
-        "feedback",
-        &id,
-        &json!({ "id": id, "owner": ctx.owner, "payload": ctx.body }),
-    ) {
-        return Reply::error(500, err);
-    }
-    Reply::ok(json!({ "ok": true }))
 }
 
 fn audio(_ctx: &Ctx) -> Reply {
@@ -242,21 +228,6 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn discovered(ctx: &Ctx) -> Reply {
     Reply::ok(json!({ "connections": [], "ready": ctx.runtime.is_ready() }))
-}
-
-fn bug_report(ctx: &Ctx) -> Reply {
-    let id = crate::runtime::storage::random_hex(8);
-    if let Err(err) = ctx.store.put(
-        "bug_reports",
-        &id,
-        &json!({ "id": id, "owner": ctx.owner, "payload": ctx.body }),
-    ) {
-        return Reply::error(500, err);
-    }
-    Reply::ok(json!({
-        "ok": true,
-        "message": "Bug report saved locally. Thank you!"
-    }))
 }
 
 #[cfg(test)]
