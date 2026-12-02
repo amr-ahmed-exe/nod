@@ -1,0 +1,87 @@
+---
+title: Windows desktop
+description: How the Windows app starts, where its files live, and where to begin when a build or startup fails.
+sidebar:
+  label: Overview
+  order: 1
+---
+
+The Windows app runs Nod's workspace and browser inside WSL 2, the Linux system built into Windows. The window, the loopback server and the runtime manager are one Rust process.
+
+:::tip[Setting up Nod on your own PC?]
+See [Install the desktop app](/get-started/install-desktop/) and [Troubleshooting](/deploy/troubleshooting/).
+:::
+
+## Words used on this page
+
+| Word             | Meaning                                                                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Profile          | Nod's data folder, `%APPDATA%\Nod`.                                                                                                                 |
+| Private computer | Nod's own WSL distribution, named `nod-<12 hex>`. Docker runs the [workspace and browser](/how-it-works/sandbox-and-browser/) containers inside it. |
+| Runtime pack     | `nod-Runtime-win32-x64.tar.gz`, the Linux system, tools and container images that Nod installs as the private computer.                             |
+
+## How the Windows app starts
+
+```mermaid
+flowchart TD
+  app[nod.exe]:::accent --> db[(SQLite)]
+  db --> server[Loopback server]
+  db --> wsl{{WSL 2 ready?}}
+  server --> chat[Chat]:::go
+  wsl -- no --> limit[Chat works, workspace waits]:::stop
+  wsl -- yes --> computer[Private computer]
+  computer --> containers[Workspace and browser]:::go
+```
+
+1. **The profile and database open first.** SQLite keeps chats, settings, schedules, traces and Vault values in `%APPDATA%\Nod`. Windows DPAPI encrypts saved secrets for the current Windows user.
+2. **The loopback server starts.** The window receives a token created at each launch, after the server reports its port. A website in your normal browser can't use that token.
+3. **The private computer gets ready at the same time.** Nod checks WSL 2, then imports the runtime pack on first setup or after a runtime update. Later starts reuse it. Docker starts the workspace and browser containers.
+4. **Without WSL, chat still works.** Models, memory and schedules run in the Rust process. Commands, files and the browser wait until the private computer is ready. The setup screen offers **Install WSL**.
+
+Nod doesn't change your default WSL distribution or global WSL settings. Closing the window keeps Nod in the notification area. **Quit Nod** stops only its own distribution.
+
+## Where things live
+
+| What                                   | Where                                          |
+| -------------------------------------- | ---------------------------------------------- |
+| App settings, profile and Vault        | `%APPDATA%\Nod`                                |
+| SQLite database                        | `%APPDATA%\Nod\nod.sqlite3`                    |
+| Logs, including the startup log        | `%APPDATA%\Nod\logs`                           |
+| Private computer disk                  | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`  |
+| Runtime download and verified manifest | `%APPDATA%\Nod\desktop-runtime\runtime-assets` |
+| Private computer, custom folder        | `<chosen folder>\ext4.vhdx`                    |
+| Installed app                          | `%LOCALAPPDATA%\Programs\nod`                  |
+
+The `<12 hex>` in `nod-<12 hex>` comes from the profile path, so each profile gets its own private computer. Keep the profile and the private computer together; copying only one doesn't restore the assistant.
+
+## Updates
+
+Nod checks for updates when it starts, every six hours while open, and after Windows wakes if a check is due. An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database.
+
+Restarting stops a running reply, a scheduled task or a background check. Queued messages, schedules and app checks resume. See [Updates](/deploy/desktop-app/#updates) for the prompts and failure steps.
+
+## Build and check
+
+```sh title="Terminal"
+pnpm install
+pnpm run build
+cargo test --manifest-path nod-rs/Cargo.toml
+pnpm run check
+```
+
+The build writes the web client to `dist/web` and the setup UI to `dist/desktop-ui`. The installer and release assets are described in [Desktop releases](/contribute/desktop-releases/).
+
+## When startup fails
+
+The setup screen offers **Show startup log** and **Report bug**. The log is `%APPDATA%\Nod\logs\startup.log`; the report names the failed step, the error code and any WSL code, without the log itself. Read [Troubleshooting](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report) before sharing a report.
+
+- A missing WSL install, a disabled virtualization feature or a pending restart shows at the private computer step.
+- A profile that another copy of Nod still uses stays locked until that process quits.
+- If Defender slows the first start, wait; the first start after an install or update is the slowest.
+
+## Related resources
+
+- [Desktop app](/deploy/desktop-app/)
+- [Troubleshooting](/deploy/troubleshooting/)
+- [Desktop releases](/contribute/desktop-releases/)
+- [Sandbox and browser](/how-it-works/sandbox-and-browser/)
