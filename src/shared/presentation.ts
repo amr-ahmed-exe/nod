@@ -250,7 +250,7 @@ const itemsInput = z.strictObject({
         tags: tags.optional(),
         status: status.optional(),
         value: text(40)
-          .describe('Short right-aligned figure or rating, e.g. €125 or 4.6 out of 5.')
+          .describe('Short right-aligned figure or rating, e.g. €125 or 4.6 ★.')
           .optional(),
         valueSub: text(48)
           .describe('Brief context under value, e.g. OpenTable, 921 reviews.')
@@ -422,7 +422,7 @@ const factsPresentation = z.strictObject({
     .array(
       z.strictObject({
         label: text(40),
-        value: text(24).describe('A short figure, e.g. €1,240, 4.6 out of 5, 12 days.'),
+        value: text(24).describe('A short figure, e.g. €1,240, 4.6 ★, 12 days.'),
         sub: text(60).optional(),
       }),
     )

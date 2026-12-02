@@ -120,6 +120,35 @@
   width: min(312px, calc(100vw - 24px));
   padding: 12px;
 }
+.bot-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.bot-emoji {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.bot-emoji:hover {
+  background: var(--hover);
+}
+.bot-emoji[aria-pressed='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.bot-emoji:focus-visible,
+.bot-color:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
 .bot-color-row {
   display: flex;
   flex-wrap: wrap;

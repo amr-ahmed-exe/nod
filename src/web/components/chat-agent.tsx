@@ -3,6 +3,7 @@ import type { Task } from '../../shared/contracts';
 import type { ModelSelection } from '../../shared/models';
 import {
   agentColors,
+  agentDefaultEmoji,
   agentLimits,
   agentMemoryModes,
   type Agent,
@@ -20,6 +21,7 @@ import { Button, Checkbox, Dialog, DialogContent, DialogTitle, Field, Input, Not
 
 export interface BotStarter {
   name: string;
+  emoji: string;
   color: AgentColor;
   description: string;
   instructions: string;
@@ -28,6 +30,7 @@ export interface BotStarter {
 export const botStarters: BotStarter[] = [
   {
     name: 'Research',
+    emoji: '🔎',
     color: 'mist',
     description: 'Finds sources and sums them up',
     instructions:
@@ -35,6 +38,7 @@ export const botStarters: BotStarter[] = [
   },
   {
     name: 'Writer',
+    emoji: '✍️',
     color: 'blush',
     description: 'Drafts and edits clear writing',
     instructions:
@@ -42,6 +46,7 @@ export const botStarters: BotStarter[] = [
   },
   {
     name: 'Planner',
+    emoji: '🗓️',
     color: 'stone',
     description: 'Turns goals into steps and dates',
     instructions:
@@ -49,6 +54,7 @@ export const botStarters: BotStarter[] = [
   },
   {
     name: 'Tutor',
+    emoji: '🎓',
     color: 'rose',
     description: 'Explains a topic step by step',
     instructions:
@@ -141,8 +147,9 @@ export function BotDialog({
   );
   const [look, setLook] = useState<BotLook>(() =>
     agent
-      ? { color: agent.color, imageId: agent.imageId }
+      ? { emoji: agent.emoji, color: agent.color, imageId: agent.imageId }
       : {
+          emoji: starter?.emoji ?? anyOf(agentDefaultEmoji),
           color: starter?.color ?? anyOf(agentColors),
           imageId: null,
         },
@@ -163,7 +170,7 @@ export function BotDialog({
     setName(freeName(choice.name, agents));
     setDescription(choice.description);
     setInstructions(choice.instructions);
-    setLook({ color: choice.color, imageId: null });
+    setLook({ emoji: choice.emoji, color: choice.color, imageId: null });
   }
   async function run(request: () => Promise<string | void>) {
     setBusy(true);
@@ -185,6 +192,7 @@ export function BotDialog({
     description: description.trim(),
     instructions,
     memoryMode,
+    emoji: look.emoji,
     color: look.color,
     ...(look.imageId !== (agent?.imageId ?? null) ? { imageId: look.imageId } : {}),
     ...Object.fromEntries(
@@ -236,7 +244,7 @@ export function BotDialog({
           </div>
         )}
         <div className="bot-form-identity">
-          <PictureEditor value={{ ...look, name }} onChange={setLook} />
+          <PictureEditor value={look} onChange={setLook} />
           <div className="bot-form-fields">
             <Field label="Name" hint="Its chat takes this name.">
               <Input
