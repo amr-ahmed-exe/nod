@@ -86,6 +86,10 @@ export interface Turn {
   handoffMessageId?: string | null;
   status: TurnStatus;
   source: 'user' | 'schedule' | 'event' | 'resume' | 'task';
+  sessionId?: string;
+  parentTurnId?: string | null;
+  answerChoices?: AnswerChoices;
+  validUntil?: string;
   createdAt: string;
   finishedAt?: string | null;
   error?: string | null;
