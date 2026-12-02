@@ -3050,4 +3050,90 @@ mod tests {
             "text/markdown; charset=utf-8"
         );
     }
+
+    #[test]
+    fn skill_history_restores_an_earlier_version() {
+        let (store, live, runtime) = env();
+        let learned = iso_now();
+        store
+            .put(
+                MEMORY_SKILLS,
+                "book-a-table",
+                &json!({
+                    "owner": OWNER,
+                    "name": "book-a-table",
+                    "description": "v1 description",
+                    "body": "one",
+                    "learned": learned,
+                    "updated": learned
+                }),
+            )
+            .unwrap();
+        let changed = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/memory/skills/book-a-table",
+            json!({ "description": "v2 description", "body": "two" }),
+        );
+        assert_eq!(changed.status, 200);
+        assert_eq!(changed.body["skills"][0]["version"], json!(2));
+
+        let history = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/memory/skills/book-a-table/history",
+            Value::Null,
+        );
+        assert_eq!(history.status, 200, "{:?}", history.body);
+        assert_eq!(history.body["version"], json!(2));
+        assert_eq!(history.body["history"][0]["version"], json!(1));
+        assert_eq!(
+            history.body["history"][0]["description"],
+            json!("v1 description")
+        );
+
+        let restored = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills/book-a-table/restore",
+            json!({ "version": 1 }),
+        );
+        assert_eq!(restored.status, 200, "{:?}", restored.body);
+        let fetched = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/memory/skills/book-a-table",
+            Value::Null,
+        );
+        assert_eq!(fetched.body["description"], json!("v1 description"));
+        assert_eq!(fetched.body["body"], json!("one"));
+        assert_eq!(restored.body["skills"][0]["version"], json!(3));
+
+        let missing = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills/book-a-table/restore",
+            json!({ "version": 99 }),
+        );
+        assert_eq!(missing.status, 404);
+        let invalid = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills/book-a-table/restore",
+            json!({ "version": "1" }),
+        );
+        assert_eq!(invalid.status, 400);
+    }
 }
