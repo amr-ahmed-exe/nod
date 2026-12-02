@@ -251,30 +251,21 @@ fn search(ctx: &Ctx) -> Reply {
     if query.is_empty() {
         return Reply::error(400, "Type something to search for.");
     }
-    let thread = room_for_ctx(ctx, false).thread_id;
-    let needle = query.to_lowercase();
-    let mut views: Vec<Value> = Vec::new();
-    for message in messages(ctx.store, &thread).iter().rev() {
-        let body = text(message, "text");
-        if body.to_lowercase().contains(&needle) {
-            let mut view = message_view(message);
-            view["snippet"] = json!(snippet(&body, &query));
-            views.push(view);
-            if views.len() >= 50 {
-                break;
-            }
-        }
+    if query.chars().count() > 200 {
+        return Reply::error(400, "Search text must be 200 characters or fewer.");
     }
+    let thread = room_for_ctx(ctx, false).thread_id;
+    let views: Vec<Value> = ctx
+        .store
+        .search("messages", &thread, &query, 50)
+        .into_iter()
+        .map(|(message, snippet)| {
+            let mut view = message_view(&message);
+            view["snippet"] = json!(snippet);
+            view
+        })
+        .collect();
     Reply::ok(Value::Array(views))
-}
-
-fn snippet(body: &str, query: &str) -> String {
-    let lower = body.to_lowercase();
-    let needle = query.to_lowercase();
-    let at = lower.find(&needle).unwrap_or(0);
-    let before: String = body[..at].chars().collect();
-    let start = before.chars().count().saturating_sub(60);
-    body.chars().skip(start).take(220).collect()
 }
 
 fn around(ctx: &Ctx, id: &str) -> Reply {
