@@ -1,0 +1,63 @@
+---
+title: Debug a Windows problem
+description: Go from a Windows startup report to the step that failed, the code behind it and a fix you can prove.
+sidebar:
+  order: 2
+---
+
+Most Windows problems show up during setup or the first start. Work through the report in order, then reproduce the failure before changing code.
+
+## Start with the report
+
+When setup fails, the error screen offers **Show startup log** and **Report bug**. Ask for both.
+
+- The startup log is `%APPDATA%\Nod\logs\startup.log`. It records each step until the failure.
+- The bug report names the failed step, the error code, the exit code and any WSL code. It doesn't include the log itself.
+- The report may contain an access token or a private path. Read it before sharing. See [Report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
+
+The profile is `%APPDATA%\Nod`. The SQLite database is `%APPDATA%\Nod\nod.sqlite3`. The private computer disk is under `%APPDATA%\Nod\desktop-runtime\wsl`.
+
+## Match the failed step
+
+| Step                 | Likely cause                                                            | Where to look                                                                                              |
+| -------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Profile lock         | Another Nod process still uses the profile                              | Quit Nod from the tray, then open it again                                                                 |
+| WSL check            | WSL 2 or hardware virtualization is missing, or Windows needs a restart | Windows features, `wsl --status`, [WSL help](/deploy/troubleshooting/#windows-says-wsl-is-missing)         |
+| Runtime import       | The runtime archive is missing, corrupt or from another version         | `desktop-runtime`, the update download and the release assets                                              |
+| Workspace or browser | Docker inside the private computer didn't start                         | [The private computer is stopped](/deploy/troubleshooting/#the-private-computer-is-stopped-or-unavailable) |
+| Window or setup page | WebView2 is missing or the loopback port is taken                       | The startup log and [the port error](/deploy/troubleshooting/#the-port-is-in-use)                          |
+| Update               | The downloaded installer or runtime failed its checks                   | The failed update step in the app, then the log                                                            |
+
+Nod doesn't change the default WSL distribution or global WSL settings. A stopped private computer doesn't stop chat: models, memory and schedules run in the Rust process. Workspace commands and the browser wait.
+
+## Find the code
+
+| Area                     | File                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Startup and local server | [`nod-rs/src/main.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/main.rs)                                       |
+| WSL and the distribution | [`nod-rs/src/runtime/wsl.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/wsl.rs)                         |
+| Profile paths and locks  | [`nod-rs/src/runtime/storage.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/storage.rs)                 |
+| Runtime health           | [`nod-rs/src/runtime/health.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/health.rs)                   |
+| Installer                | [`desktop/scripts/windows-installer.nsi`](https://github.com/amr-ahmed-exe/nod/blob/main/desktop/scripts/windows-installer.nsi) |
+| Runtime image            | [`desktop/runtime/Dockerfile.windows`](https://github.com/amr-ahmed-exe/nod/blob/main/desktop/runtime/Dockerfile.windows)       |
+
+## Prove a fix
+
+Run the focused checks first, then the full set:
+
+```sh title="Terminal"
+cargo test --manifest-path nod-rs/Cargo.toml
+cargo fmt --manifest-path nod-rs/Cargo.toml -- --check
+pnpm run check
+```
+
+A startup fix also needs a real Windows start: quit Nod, open it again, and confirm the setup or chat screen reaches the same step without the error. On a GitHub Windows runner, use [Test on Windows runners](/windows/runners/).
+
+Don't delete the profile, the WSL distribution or the runtime cache to clear a problem. That loses data and hides the cause. Retry first, then report the bug.
+
+## Related resources
+
+- [Windows desktop](/windows/)
+- [Troubleshooting](/deploy/troubleshooting/)
+- [Test on Windows runners](/windows/runners/)
+- [Checks and tests](/contribute/checks-and-tests/)
