@@ -356,6 +356,7 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
             })
             .unwrap_or(false);
     let whatsapp_webhook = path == "/api/webhooks/whatsapp";
+    let telegram_webhook = path == "/api/webhooks/telegram";
     let body_limit = if whatsapp_webhook {
         1024 * 1024
     } else {
@@ -365,6 +366,7 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     if !oauth_callback
         && !app_connect_bridge
         && !whatsapp_webhook
+        && !telegram_webhook
         && !is_request_authorized(&request, &ctx.auth_token)
     {
         send_json_error(
@@ -396,6 +398,18 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         ) {
             send_json_error(request, 403, "Invalid WhatsApp webhook signature.", None);
             return;
+        }
+    }
+
+    if telegram_webhook && request.method() == &Method::Post {
+        let secret =
+            request_header(&request, "X-Telegram-Bot-Api-Secret-Token").map(str::to_string);
+        if !api::channels::telegram_secret_matches(ctx.store.as_ref(), secret.as_deref()) {
+            send_json_error(request, 401, "Invalid Telegram webhook secret.", None);
+            return;
+        }
+        if let Some(secret) = secret {
+            query.insert("secret".to_string(), secret);
         }
     }
 
@@ -1243,6 +1257,45 @@ mod tests {
             ))
             .call();
         assert_eq!(get.unwrap_err().into_response().unwrap().status(), 403);
+    }
+
+    #[test]
+    fn telegram_webhook_bypasses_the_owner_token_only_with_its_secret() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let secret = "telegram-test-secret";
+        store.set_setting(
+            "channel_telegram",
+            &json!({
+                "enabled": true,
+                "tokenEnc": crate::api::vault::encrypt_secret("123:token").unwrap(),
+                "webhookSecretEnc": crate::api::vault::encrypt_secret(secret).unwrap(),
+                "allowedUserId": "42"
+            }),
+        );
+        let server = LocalServer::start_with_store(store).unwrap();
+        let port = server.port;
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+
+        let unsigned = agent
+            .post(&format!("http://127.0.0.1:{port}/api/webhooks/telegram"))
+            .set("Content-Type", "application/json")
+            .send_string("{\"update_id\":1}");
+        assert_eq!(unsigned.unwrap_err().into_response().unwrap().status(), 401);
+
+        let wrong = agent
+            .post(&format!("http://127.0.0.1:{port}/api/webhooks/telegram"))
+            .set("Content-Type", "application/json")
+            .set("X-Telegram-Bot-Api-Secret-Token", "wrong")
+            .send_string("{\"update_id\":1}");
+        assert_eq!(wrong.unwrap_err().into_response().unwrap().status(), 401);
+
+        let signed = agent
+            .post(&format!("http://127.0.0.1:{port}/api/webhooks/telegram"))
+            .set("Content-Type", "application/json")
+            .set("X-Telegram-Bot-Api-Secret-Token", secret)
+            .send_string("{\"update_id\":1}")
+            .unwrap();
+        assert_eq!(signed.status(), 200);
     }
 
     #[test]
