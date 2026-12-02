@@ -334,6 +334,7 @@ fn begin_run(
                 true,
                 Some(&sid),
                 false,
+                false,
                 &worker_prompt,
                 sched_model.as_ref(),
                 None,

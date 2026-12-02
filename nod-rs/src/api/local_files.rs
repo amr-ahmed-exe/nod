@@ -3368,7 +3368,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         crate::api::seed(&store);
         let names = |scoped: bool| -> Vec<String> {
-            crate::api::chat::build_turn_tools(&store, scoped, "main")
+            crate::api::chat::build_turn_tools(&store, scoped, false, "main")
                 .0
                 .into_iter()
                 .map(|spec| spec.name)
@@ -3596,7 +3596,7 @@ mod tests {
         );
 
         let names = |scoped: bool| -> Vec<String> {
-            chat::build_turn_tools(&store, scoped, bots::MAIN_BOT_ID)
+            chat::build_turn_tools(&store, scoped, false, bots::MAIN_BOT_ID)
                 .0
                 .into_iter()
                 .map(|spec| spec.name)
@@ -3616,6 +3616,7 @@ mod tests {
                 scheduled,
                 if scheduled { Some("sched-1") } else { None },
                 owner_started,
+                false,
                 prompt,
                 None,
                 None,

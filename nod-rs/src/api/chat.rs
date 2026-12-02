@@ -1,4 +1,6 @@
-use super::{Ctx, Reply, agents, bots, configuration_for_bot, flag, provider_name, tasks, text};
+use super::{
+    Ctx, Reply, agents, bots, configuration_for_bot, flag, interactions, provider_name, tasks, text,
+};
 use crate::db::Store;
 use crate::llm::StreamEvent;
 use crate::runtime::workspace::WorkspaceQuery;
@@ -75,6 +77,29 @@ fn non_empty_field(body: &Value, key: &str) -> Option<String> {
         .map(String::from)
 }
 
+fn asked_option_ids(body: &Value) -> Result<Option<Vec<String>>, String> {
+    let value = body
+        .get("optionIds")
+        .or_else(|| body.pointer("/questionAnswer/choiceIds"));
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(items) = value.as_array() else {
+        return Err("Send the chosen option ids as a list.".to_string());
+    };
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(id) = item.as_str().map(str::trim).filter(|id| !id.is_empty()) else {
+            return Err("A chosen option id is not valid.".to_string());
+        };
+        ids.push(id.to_string());
+    }
+    Ok(Some(ids))
+}
+
 fn room_for_ctx(ctx: &Ctx, force_group: bool) -> bots::ActiveRoom {
     let req_bot = ctx
         .param("botId")
@@ -145,6 +170,8 @@ pub fn turns(store: &Store, thread: &str) -> Vec<Value> {
 
 fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let room = room_for_ctx(ctx, force_group);
+    let pending_answer_choices =
+        interactions::pending_message_ids(ctx.store, ctx.owner, &room.thread_id);
     let messages: Vec<Value> = messages(ctx.store, &room.thread_id)
         .iter()
         .map(message_view)
@@ -169,7 +196,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "hasEarlierMessages": false,
         "hiddenMessageCount": 0,
         "hiddenMessageIds": [],
-        "pendingAnswerChoiceMessageIds": [],
+        "pendingAnswerChoiceMessageIds": pending_answer_choices,
         "planningTasks": false,
         "configuration": configuration_for_bot(ctx.store, ctx.runtime.is_ready(), cfg_bot)
     }))
@@ -315,9 +342,6 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         .filter_map(|id| ctx.store.get("artifacts", id))
         .map(|artifact| artifact_view(&artifact))
         .collect();
-    if message_text.is_empty() && attachments.is_empty() {
-        return Reply::error(400, "Type a message first.");
-    }
 
     let message_id = super::text(&ctx.body, "clientMessageId");
     let message_id = if message_id.trim().is_empty() {
@@ -341,6 +365,46 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let new_chat = flag(&ctx.body, "newChat", false) || clear;
     let room = room_for_ctx(ctx, force_group);
     let current = room.thread_id.clone();
+    let option_ids = match asked_option_ids(&ctx.body) {
+        Ok(ids) => ids,
+        Err(error) => return Reply::error(400, error),
+    };
+    let interaction_id = non_empty_field(&ctx.body, "interactionId");
+    let reply_target = super::text(&ctx.body, "replyToMessageId");
+    let reply_message = if reply_target.trim().is_empty() {
+        None
+    } else {
+        Some(reply_target.as_str())
+    };
+    let choice = if let Some(ids) = option_ids {
+        match interactions::accept(
+            ctx.store,
+            ctx.owner,
+            &current,
+            interaction_id.as_deref(),
+            reply_message,
+            &ids,
+        ) {
+            Ok(choice) => Some(choice),
+            Err((status, body)) => return Reply::json(status, body),
+        }
+    } else {
+        None
+    };
+    let message_text = if message_text.is_empty() {
+        choice
+            .as_ref()
+            .map(|choice| choice.text.clone())
+            .unwrap_or_default()
+    } else {
+        message_text
+    };
+    if message_text.is_empty() && attachments.is_empty() {
+        return Reply::error(400, "Type a message first.");
+    }
+    if choice.is_some() && new_chat {
+        return Reply::error(400, "Answer this choice in its own chat.");
+    }
     let requested = super::text(&ctx.body, "threadId");
     if !new_chat && !requested.is_empty() && requested != current {
         return Reply::error(
@@ -412,7 +476,10 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let turn_id = uuid();
     let now = iso_now();
 
-    let reply_id = super::text(&ctx.body, "replyToMessageId");
+    let reply_id = match &choice {
+        Some(choice) => choice.message_id.clone(),
+        None => super::text(&ctx.body, "replyToMessageId"),
+    };
     let reply_quote = super::text(&ctx.body, "replyQuote");
     let mut reply = Value::Null;
     if !reply_id.is_empty() {
@@ -460,8 +527,15 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             user["replyTo"] = reply;
         }
     }
-    if ctx.body.get("questionAnswer").is_some() || ctx.body.get("approvalAnswer").is_some() {
+    if ctx.body.get("questionAnswer").is_some()
+        || ctx.body.get("approvalAnswer").is_some()
+        || choice.is_some()
+    {
         user["cardAnswer"] = json!(true);
+    }
+    if let Some(choice) = &choice {
+        user["cardChoice"] = json!(true);
+        user["questionAnswer"] = json!({ "choiceIds": choice.chosen });
     }
 
     if clear {
@@ -526,12 +600,30 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "botId": target_bot_id.clone(),
         "status": "running",
         "source": "user",
+        "sessionId": choice
+            .as_ref()
+            .and_then(|choice| choice.session_id.clone())
+            .unwrap_or_else(|| thread.clone()),
+        "parentTurnId": choice
+            .as_ref()
+            .and_then(|choice| choice.turn_id.clone())
+            .map(Value::from)
+            .unwrap_or(Value::Null),
         "createdAt": now.clone(),
         "finishedAt": Value::Null,
         "error": Value::Null
     });
     if let Err(error) = ctx.store.put("turns", &turn_id, &turn) {
         return Reply::error(500, error);
+    }
+    if let Some(choice) = &choice {
+        interactions::supersede_thread(ctx.store, ctx.owner, &thread, Some(&choice.id));
+        if let Err((status, body)) = interactions::fulfill(ctx.store, ctx.owner, &choice.id) {
+            return Reply::json(status, body);
+        }
+    } else {
+        interactions::expire_thread(ctx.store, ctx.owner, &thread);
+        interactions::supersede_thread(ctx.store, ctx.owner, &thread, None);
     }
 
     let active_model = model_override
@@ -600,6 +692,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
 
     let worker_store = Arc::clone(ctx.store);
     let worker_live = Arc::clone(ctx.live);
+    let worker_owner = ctx.owner.to_string();
     let thread_for_worker = thread.clone();
     let worker_turn = turn_id.clone();
     let worker_bot_id = target_bot_id.clone();
@@ -785,6 +878,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
 
         let mut directive_filter = DirectiveStreamFilter::default();
         let mut streamed_any = false;
+        let mut pending_question: Option<PendingQuestion> = None;
         let result = match run_agent_with_tools(
             worker_store.as_ref(),
             worker_live.as_ref(),
@@ -793,6 +887,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             &worker_bot_id,
             false,
             None,
+            true,
             true,
             &prompt,
             model_override.as_ref(),
@@ -825,6 +920,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             },
         ) {
             Ok(agent_run) => {
+                pending_question = agent_run.question;
                 let outcome = agent_run.outcome;
                 let tail = directive_filter.finish();
                 if !tail.is_empty() {
@@ -970,6 +1066,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         complete_turn_for_bot(
             &worker_store,
             TurnOutcomeTarget {
+                owner: &worker_owner,
                 thread: &thread_for_worker,
                 turn_id: &worker_turn,
                 bot_id: &worker_bot_id,
@@ -979,18 +1076,28 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             },
             &tracker.completed,
             processed_result,
+            pending_question,
         );
         worker_live.broadcast(&json!({ "type": "refresh" }));
     });
 
-    Reply::ok(json!({
+    let mut receipt = json!({
         "threadId": thread,
         "botId": target_bot_id,
         "turnId": turn_id,
         "messageId": message_id,
         "messageText": message_text,
         "attachments": []
-    }))
+    });
+    if let Some(choice) = &choice {
+        receipt["interaction"] = json!({
+            "id": choice.id,
+            "messageId": choice.message_id,
+            "status": "fulfilled",
+            "selectedOptionIds": choice.chosen,
+        });
+    }
+    Reply::ok(receipt)
 }
 
 fn run_room_agents(
@@ -1026,6 +1133,8 @@ fn run_room_agents(
                 "botId": bot_id,
                 "status": "running",
                 "source": "user",
+                "sessionId": thread.clone(),
+                "parentTurnId": Value::Null,
                 "createdAt": iso_now(),
                 "finishedAt": Value::Null,
                 "error": Value::Null
@@ -1064,6 +1173,7 @@ fn run_room_agents(
             false,
             None,
             true,
+            false,
             &prompt,
             model_override.as_ref(),
             backups_override.as_deref(),
@@ -1112,6 +1222,7 @@ fn run_room_agents(
         complete_turn_for_bot(
             &store,
             TurnOutcomeTarget {
+                owner: super::OWNER,
                 thread: &thread,
                 turn_id: &turn_id,
                 bot_id: &bot_id,
@@ -1121,6 +1232,7 @@ fn run_room_agents(
             },
             &[],
             result,
+            None,
         );
         if !reply.is_empty() && extra_turns < 4 {
             let mentioned: Vec<Value> = member_ids
@@ -1240,10 +1352,16 @@ fn tail_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
+pub struct PendingQuestion {
+    pub text: String,
+    pub choices: Value,
+}
+
 pub struct AgentRunResult {
     pub outcome: crate::llm::CompletionOutcome,
     pub attachments: Vec<Value>,
     pub notes: Vec<String>,
+    pub question: Option<PendingQuestion>,
 }
 
 fn sanitize_tool_ident(raw: &str) -> String {
@@ -1380,6 +1498,8 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             "botId": agent_id,
             "status": "running",
             "source": "user",
+            "sessionId": thread.clone(),
+            "parentTurnId": Value::Null,
             "createdAt": now,
             "finishedAt": Value::Null,
             "error": Value::Null
@@ -1400,6 +1520,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
         &agent_id,
         false,
         None,
+        false,
         false,
         brief,
         model_override.as_ref(),
@@ -1428,6 +1549,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
+                    owner: super::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,
@@ -1437,6 +1559,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
                 },
                 &[],
                 Ok((answer.clone(), result.outcome.thinking, result.attachments)),
+                None,
             );
             Ok(json!({ "bot": text(&agent, "name"), "chatId": thread, "reply": answer }))
         }
@@ -1444,6 +1567,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
+                    owner: super::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,
@@ -1453,6 +1577,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
                 },
                 &[],
                 Err(error.clone()),
+                None,
             );
             Err(error)
         }
@@ -1553,6 +1678,7 @@ fn workspace_tool(
 pub fn build_turn_tools(
     store: &Store,
     owner_started: bool,
+    allow_question: bool,
     bot_id: &str,
 ) -> (
     Vec<crate::llm::ToolSpec>,
@@ -1645,6 +1771,41 @@ pub fn build_turn_tools(
             }),
         },
     ];
+
+    if allow_question {
+        specs.push(crate::llm::ToolSpec {
+            name: "ask_user".to_string(),
+            description: "Ask the owner one necessary question and pause the turn until they answer. Use choices only for concrete, bounded options. Omit choices for an open-ended question. Never use this to ask for approval, a password, a code or card data.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "The question, ending with a question mark."
+                    },
+                    "choices": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 6,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string", "description": "Short option label." },
+                                "description": { "type": "string", "description": "Optional detail that distinguishes this option." }
+                            },
+                            "required": ["label"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "multiple": {
+                        "type": "boolean",
+                        "description": "Let the owner choose more than one option."
+                    }
+                },
+                "required": ["question"]
+            }),
+        });
+    }
 
     specs.push(crate::llm::ToolSpec {
         name: "workspace_ls".to_string(),
@@ -1975,6 +2136,62 @@ pub fn build_turn_tools(
     (specs, alias_map)
 }
 
+fn ask_question_tool(
+    pending: &Arc<Mutex<Option<PendingQuestion>>>,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let question = text(args, "question").trim().to_string();
+    if question.is_empty() {
+        return tool_error("The question is empty.");
+    }
+    let Some(items) = args.get("choices").and_then(Value::as_array) else {
+        return tool_error("Add 1 to 6 concrete choices.");
+    };
+    if items.is_empty() || items.len() > 6 {
+        return tool_error("Add 1 to 6 concrete choices.");
+    }
+    let mut options: Vec<Value> = Vec::with_capacity(items.len());
+    for item in items {
+        let label = text(item, "label").trim().to_string();
+        if label.is_empty() || label.chars().count() > 120 {
+            return tool_error("Each choice needs a label of 1 to 120 characters.");
+        }
+        let description = text(item, "description").trim().to_string();
+        if description.chars().count() > 400 {
+            return tool_error("A choice description needs at most 400 characters.");
+        }
+        let mut option = json!({ "id": uuid(), "label": label });
+        if !description.is_empty() {
+            option["description"] = json!(description);
+        }
+        options.push(option);
+    }
+    let multiple = args
+        .get("multiple")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let Ok(mut slot) = pending.lock() else {
+        return tool_error("The question could not be saved.");
+    };
+    if slot.is_some() {
+        return tool_error("One question is already waiting.");
+    }
+    *slot = Some(PendingQuestion {
+        text: question,
+        choices: json!({ "options": options, "multiple": multiple }),
+    });
+    drop(slot);
+    crate::llm::ToolExecResult {
+        content: json!({
+            "ok": true,
+            "paused": true,
+            "note": "The owner sees this question and its choices. End the turn now; do not repeat it."
+        })
+        .to_string(),
+        is_error: false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_agent_with_tools<E>(
     store: &Store,
@@ -1985,6 +2202,7 @@ pub fn run_agent_with_tools<E>(
     is_schedule_run: bool,
     schedule_id: Option<&str>,
     owner_started: bool,
+    allow_question: bool,
     owner_prompt: &str,
     primary_override: Option<&Value>,
     backups_override: Option<&[Value]>,
@@ -1998,9 +2216,10 @@ where
     let trace_started = iso_now();
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
-    let (tools, mcp_aliases) = build_turn_tools(store, owner_started, bot_id);
+    let (tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
     let mut tool_attachments: Vec<Value> = Vec::new();
     let mut tool_notes: Vec<String> = Vec::new();
+    let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
     let mut imported_files = 0usize;
     let mut exported_files = 0usize;
     let mut changed_files = 0usize;
@@ -2043,6 +2262,7 @@ where
     };
 
     let mut run_tool = |req: &crate::llm::ToolCallRequest| match req.name.as_str() {
+        "ask_user" if allow_question => ask_question_tool(&pending_question, &req.arguments),
         "create_page" => {
             let title = text(&req.arguments, "title");
             let filename = text(&req.arguments, "filename");
@@ -2479,14 +2699,20 @@ where
         }
     };
 
+    let question = pending_question
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
     Ok(AgentRunResult {
         outcome,
         attachments: tool_attachments,
         notes: tool_notes,
+        question,
     })
 }
 
 struct TurnOutcomeTarget<'a> {
+    owner: &'a str,
     thread: &'a str,
     turn_id: &'a str,
     bot_id: &'a str,
@@ -2595,6 +2821,7 @@ fn complete_turn_for_bot(
     target: TurnOutcomeTarget<'_>,
     process_steps: &[Value],
     result: Result<(String, String, Vec<Value>), String>,
+    question: Option<PendingQuestion>,
 ) {
     if store.exists("stopped-turns", target.turn_id) {
         finish_turn(store, target.turn_id, "cancelled", Some("Stopped."));
@@ -2602,6 +2829,33 @@ fn complete_turn_for_bot(
     }
     match result {
         Ok((answer, thinking, attachments)) => {
+            if let Some(question) = question {
+                let message = json!({
+                    "id": uuid(),
+                    "threadId": target.thread,
+                    "botId": target.bot_id,
+                    "botName": target.bot_name,
+                    "botRole": target.bot_role,
+                    "role": "assistant",
+                    "text": question.text,
+                    "answerChoices": question.choices,
+                    "answerChoicesPending": true,
+                    "processSteps": process_steps,
+                    "streamId": target.stream_id,
+                    "turnId": target.turn_id,
+                    "createdAt": iso_now(),
+                    "attachments": attachments,
+                    "reaction": Value::Null
+                });
+                let message_id = text(&message, "id");
+                let valid_until = interactions::default_valid_until();
+                if let Err(error) = interactions::open(store, target.owner, &message, &valid_until)
+                {
+                    let _ = store.delete("messages", &message_id);
+                    finish_turn(store, target.turn_id, "failed", Some(&error));
+                }
+                return;
+            }
             let assistant_id = uuid();
             let message = json!({
                 "id": assistant_id,
@@ -2709,6 +2963,8 @@ fn stop_thread(ctx: &Ctx) -> Reply {
 
 fn reset(ctx: &Ctx) -> Reply {
     let room = room_for_ctx(ctx, false);
+    let previous = room.thread_id.clone();
+    interactions::supersede_thread(ctx.store, ctx.owner, &previous, None);
     let thread = new_thread(ctx.store);
     if room.is_group {
         bots::set_group_thread(ctx.store, &thread);
@@ -2823,10 +3079,10 @@ mod tests {
     fn agent_delegation_tools_are_only_available_to_main() {
         let store = Store::open_in_memory().unwrap();
         crate::api::seed(&store);
-        let (main_tools, _) = build_turn_tools(&store, true, bots::MAIN_BOT_ID);
+        let (main_tools, _) = build_turn_tools(&store, true, false, bots::MAIN_BOT_ID);
         assert!(main_tools.iter().any(|tool| tool.name == "agent_send"));
         assert!(main_tools.iter().any(|tool| tool.name == "agent_list"));
-        let (secondary, _) = build_turn_tools(&store, true, "secondary");
+        let (secondary, _) = build_turn_tools(&store, true, false, "secondary");
         assert!(!secondary.iter().any(|tool| tool.name == "agent_send"));
         assert!(!secondary.iter().any(|tool| tool.name == "agent_list"));
     }
@@ -2954,6 +3210,7 @@ mod tests {
             true,
             Some("sched-1"),
             false,
+            false,
             "search secret and build status page",
             None,
             None,
@@ -2970,5 +3227,200 @@ mod tests {
         assert_eq!(store.all("pages")[0]["source"]["kind"], json!("schedule"));
         assert_eq!(store.all("pages")[0]["source"]["id"], json!("sched-1"));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_waiting_question_stores_choices_and_an_open_card() {
+        let store = Store::open_in_memory().unwrap();
+        let turn = json!({
+            "id": "turn-1",
+            "threadId": "thread-1",
+            "botId": "bot",
+            "status": "running",
+            "source": "user",
+            "sessionId": "thread-1",
+            "createdAt": iso_now(),
+            "finishedAt": Value::Null,
+            "error": Value::Null
+        });
+        store.put("turns", "turn-1", &turn).unwrap();
+        let first = uuid();
+        let second = uuid();
+        let question = PendingQuestion {
+            text: "Which mailbox should I use?".to_string(),
+            choices: json!({
+                "options": [
+                    { "id": first, "label": "Work", "description": "The shared inbox" },
+                    { "id": second, "label": "Personal" }
+                ],
+                "multiple": false
+            }),
+        };
+        complete_turn_for_bot(
+            &store,
+            TurnOutcomeTarget {
+                owner: "owner",
+                thread: "thread-1",
+                turn_id: "turn-1",
+                bot_id: "bot",
+                bot_name: "Bot",
+                bot_role: "main",
+                stream_id: "turn:turn-1",
+            },
+            &[],
+            Ok((
+                "This text is not the question.".to_string(),
+                String::new(),
+                Vec::new(),
+            )),
+            Some(question),
+        );
+
+        let stored_turn = store.get("turns", "turn-1").unwrap();
+        assert_eq!(stored_turn["status"], json!("waiting"));
+        assert_eq!(stored_turn["waitingReason"], json!("question"));
+        assert_eq!(
+            stored_turn["answerChoices"]["options"][0]["label"],
+            json!("Work")
+        );
+        assert!(parse_iso(&text(&stored_turn, "validUntil")).is_some());
+        let message = store
+            .all("messages")
+            .into_iter()
+            .find(|message| text(message, "turnId") == "turn-1")
+            .unwrap();
+        assert_eq!(message["text"], json!("Which mailbox should I use?"));
+        assert_eq!(message["answerChoicesPending"], json!(true));
+        assert_eq!(message["interaction"]["status"], json!("open"));
+        let message_id = text(&message, "id");
+        assert_eq!(
+            interactions::pending_message_ids(&store, "owner", "thread-1"),
+            vec![message_id]
+        );
+    }
+
+    #[test]
+    fn ask_user_rejects_an_unbounded_choice_list() {
+        let pending = Arc::new(Mutex::new(None));
+        let accepted = ask_question_tool(
+            &pending,
+            &json!({
+                "question": "Which one?",
+                "choices": [{ "label": "Alpha" }, { "label": "Beta" }],
+                "multiple": true
+            }),
+        );
+        assert!(!accepted.is_error);
+        let question = pending.lock().unwrap().take().unwrap();
+        assert_eq!(question.text, "Which one?");
+        assert_eq!(question.choices["multiple"], json!(true));
+        assert_eq!(question.choices["options"].as_array().unwrap().len(), 2);
+        let missing = ask_question_tool(
+            &pending,
+            &json!({ "question": "Which one?", "choices": [] }),
+        );
+        assert!(missing.is_error);
+        let too_many = ask_question_tool(
+            &pending,
+            &json!({
+                "question": "Which one?",
+                "choices": [
+                    { "label": "A" }, { "label": "B" }, { "label": "C" },
+                    { "label": "D" }, { "label": "E" }, { "label": "F" },
+                    { "label": "G" }
+                ]
+            }),
+        );
+        assert!(too_many.is_error);
+    }
+
+    #[test]
+    fn posting_option_ids_resumes_the_question_turn() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        crate::api::bots::set_bot_thread(&store, crate::api::bots::MAIN_BOT_ID, "thread-choice");
+        store
+            .put(
+                "turns",
+                "question-turn",
+                &json!({
+                    "id": "question-turn",
+                    "threadId": "thread-choice",
+                    "botId": crate::api::bots::MAIN_BOT_ID,
+                    "status": "running",
+                    "source": "user",
+                    "sessionId": "thread-choice",
+                    "createdAt": iso_now(),
+                    "finishedAt": Value::Null,
+                    "error": Value::Null
+                }),
+            )
+            .unwrap();
+        let choices = json!({
+            "options": [
+                { "id": "a", "label": "Work" },
+                { "id": "b", "label": "Personal" }
+            ],
+            "multiple": false
+        });
+        let card_id = crate::api::interactions::open(
+            &store,
+            "owner-test",
+            &json!({
+                "id": "question-message",
+                "threadId": "thread-choice",
+                "turnId": "question-turn",
+                "botId": crate::api::bots::MAIN_BOT_ID,
+                "botName": "Main Bot",
+                "botRole": "main",
+                "role": "assistant",
+                "text": "Which mailbox?",
+                "answerChoices": choices,
+                "createdAt": iso_now(),
+                "attachments": []
+            }),
+            &crate::api::interactions::default_valid_until(),
+        )
+        .unwrap();
+
+        let query = std::collections::HashMap::new();
+        let reply = crate::api::dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages",
+            query: &query,
+            body: json!({
+                "threadId": "thread-choice",
+                "text": "Work",
+                "clientMessageId": "answer-message",
+                "interactionId": card_id,
+                "optionIds": ["a"]
+            }),
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        });
+
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        assert_eq!(reply.body["messageText"], json!("Work"));
+        assert_eq!(reply.body["interaction"]["status"], json!("fulfilled"));
+        let card = store.get("card_interactions", &card_id).unwrap();
+        assert_eq!(card["status"], json!("fulfilled"));
+        let question = store.get("messages", "question-message").unwrap();
+        assert_eq!(question["choiceAnswer"]["choiceIds"], json!(["a"]));
+        assert_eq!(question["answerChoicesPending"], json!(false));
+        let answer_turn = text(&reply.body, "turnId");
+        let turn = store.get("turns", &answer_turn).unwrap();
+        assert_eq!(turn["parentTurnId"], json!("question-turn"));
+        assert_eq!(turn["sessionId"], json!("thread-choice"));
+        assert_eq!(turn["source"], json!("user"));
+        assert!(
+            crate::api::interactions::pending_message_ids(&store, "owner-test", "thread-choice")
+                .is_empty()
+        );
     }
 }
