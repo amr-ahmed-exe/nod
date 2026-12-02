@@ -710,15 +710,28 @@ pub fn search_accessible_memories(
         .collect();
 
     let mut out = Vec::new();
-    for note in store.all("memories") {
-        let owner_id = {
-            let raw = text(&note, "botId");
-            if raw.is_empty() {
-                MAIN_BOT_ID.to_string()
-            } else {
-                raw
-            }
-        };
+    let mut candidates: Vec<(String, Value)> = store
+        .all("memories")
+        .into_iter()
+        .map(|note| {
+            let owner_id = {
+                let raw = text(&note, "botId");
+                if raw.is_empty() {
+                    MAIN_BOT_ID.to_string()
+                } else {
+                    raw
+                }
+            };
+            (owner_id, note)
+        })
+        .collect();
+    for note in store.all("agent_memories") {
+        let agent_id = text(&note, "agent");
+        if !agent_id.is_empty() {
+            candidates.push((agent_id, note));
+        }
+    }
+    for (owner_id, note) in candidates {
         if !viewer_is_main
             && owner_id != viewer_bot_id
             && !(reads_shared && owner_id == MAIN_BOT_ID)
@@ -885,9 +898,14 @@ fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
         .all("memories")
         .into_iter()
         .filter(|note| note_belongs_to_bot(note, bot_id))
-        .filter(|note| !note_expired(note, &today))
-        .filter(|note| !text(note, "text").trim().is_empty())
         .collect();
+    notes.extend(
+        store
+            .all("agent_memories")
+            .into_iter()
+            .filter(|note| bot_id == MAIN_BOT_ID || text(note, "agent") == bot_id),
+    );
+    notes.retain(|note| !note_expired(note, &today) && !text(note, "text").trim().is_empty());
     notes.sort_by(|left, right| {
         text(right, "updated")
             .cmp(&text(left, "updated"))
