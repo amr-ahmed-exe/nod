@@ -12,6 +12,7 @@ Each server has one assistant and one owner. Everyone with its access token can 
 ## In this section
 
 - [Host your own server](/deploy/self-host/): install the Docker stack and connect to it.
+- [Run Nod on a cloud VM](/deploy/cloud-vm/): put the same server on a Linux VM and connect your devices.
 - [Choose a cloud server](/deploy/providers/): compare persistent VPS hosting and the limits of trial and disposable VM offers.
 - [Deploy on boxd](/deploy/boxd/): use a community guide with its test scope, managed HTTPS setup, and operating limits.
 - [Back up and update a server](/deploy/server-operations/): preserve your data, restore it, and manage updates.
