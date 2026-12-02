@@ -382,11 +382,12 @@ fn test_database_url() -> String {
 }
 
 fn pool_size() -> u32 {
+    let default = if cfg!(test) { 4 } else { 12 };
     std::env::var("DATABASE_POOL_MAX")
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|size| *size > 0)
-        .unwrap_or(12)
+        .unwrap_or(default)
         .min(64)
 }
 

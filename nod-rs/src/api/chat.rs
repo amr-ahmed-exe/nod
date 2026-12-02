@@ -15,10 +15,19 @@ use std::thread;
 use std::time::{Duration as StdDuration, Instant};
 
 static ACTIVE_ACTIVITIES: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
+static TURN_GATES: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
 const ARABIC_SCHEDULE_CUES: &str = include_str!("../../assets/locale/ar/schedule-cues.txt");
 
 fn active_activities() -> &'static Mutex<HashMap<String, Vec<Value>>> {
     ACTIVE_ACTIVITIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn turn_gate(thread: &str) -> Arc<Mutex<()>> {
+    let mut gates = TURN_GATES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    Arc::clone(gates.entry(thread.to_string()).or_default())
 }
 
 fn set_thread_activity(live: &Live, thread_id: &str, items: Vec<Value>) {
@@ -130,13 +139,69 @@ pub fn new_thread(store: &Store) -> String {
     id
 }
 
+pub fn thread_meta(store: &Store, thread: &str) -> Value {
+    store.get("threads", thread).unwrap_or_else(|| json!({}))
+}
+
+fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
+    let mut meta = thread_meta(store, thread);
+    if !meta.is_object() {
+        meta = json!({});
+    }
+    crate::db::merge(&mut meta, &patch);
+    meta["id"] = json!(thread);
+    let _ = store.put("threads", thread, &meta);
+}
+
+fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
+    let mut cancelled = 0;
+    for mut turn in store.all("turns") {
+        if turn.get("threadId").and_then(Value::as_str) != Some(thread) {
+            continue;
+        }
+        let status = turn
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if status != "queued" && status != "running" {
+            continue;
+        }
+        let Some(id) = turn.get("id").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
+        if let Some(object) = turn.as_object_mut() {
+            object.insert("status".to_string(), json!("cancelled"));
+            object.insert("finishedAt".to_string(), json!(iso_now()));
+            object.insert("error".to_string(), json!("Stopped."));
+        }
+        if store.put("turns", &id, &turn).is_ok() {
+            cancelled += 1;
+        }
+    }
+    cancelled
+}
+
 pub fn messages(store: &Store, thread: &str) -> Vec<Value> {
+    let cleared = text(&thread_meta(store, thread), "chatClearedAt");
     store
         .all("messages")
         .into_iter()
         .filter(|message| {
-            message.get("threadId").and_then(Value::as_str) == Some(thread)
-                && message.get("hiddenAt").map(Value::is_null).unwrap_or(true)
+            if message.get("threadId").and_then(Value::as_str) != Some(thread) {
+                return false;
+            }
+            if message
+                .get("hiddenAt")
+                .map(|value| !value.is_null())
+                .unwrap_or(false)
+            {
+                return false;
+            }
+            if cleared.is_empty() || !text(message, "taskId").is_empty() {
+                return true;
+            }
+            text(message, "createdAt") >= cleared
         })
         .collect()
 }
@@ -182,7 +247,8 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     } else {
         Some(room.bot_id.as_str())
     };
-    Reply::ok(json!({
+    let cleared = text(&thread_meta(ctx.store, &room.thread_id), "chatClearedAt");
+    let mut body = json!({
         "threadId": room.thread_id,
         "botId": room.bot_id,
         "room": if room.is_group { "group" } else { "1on1" },
@@ -201,7 +267,11 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "phoneOffer": phone_offer::pending(ctx.store).unwrap_or(Value::Null),
         "planningTasks": false,
         "configuration": configuration_for_bot(ctx.store, ctx.runtime.is_ready(), cfg_bot)
-    }))
+    });
+    if !cleared.is_empty() {
+        body["chatClearedAt"] = json!(cleared);
+    }
+    Reply::ok(body)
 }
 
 fn list(ctx: &Ctx) -> Reply {
@@ -355,7 +425,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let clear = message_text.eq_ignore_ascii_case("/clear")
         && attachments.is_empty()
         && super::text(&ctx.body, "displayText").is_empty();
-    let new_chat = flag(&ctx.body, "newChat", false) || clear;
+    let new_chat = flag(&ctx.body, "newChat", false);
     let room = room_for_ctx(ctx, force_group);
     let current = room.thread_id.clone();
     let option_ids = match asked_option_ids(&ctx.body) {
@@ -532,6 +602,12 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     }
 
     if clear {
+        cancel_thread_turns(ctx.store, &thread);
+        set_thread_meta(
+            ctx.store,
+            &thread,
+            json!({ "chatClearedAt": now.clone(), "chatRestartedAt": now.clone() }),
+        );
         let notice = "Started a fresh chat. Your tasks, files, accounts and memory are still here. Previous messages are available in search.";
         let assistant_id = uuid();
         if let Err(error) = ctx.store.put("messages", &message_id, &user) {
@@ -570,19 +646,6 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     }
 
     let prompt = user_prompt(&message_text, &attachments);
-    let history = if room.is_group {
-        bots::visible_group_history(
-            ctx.store.as_ref(),
-            &thread,
-            &target_bot_id,
-            &message_id,
-            &prompt,
-        )
-    } else {
-        conversation(ctx.store.as_ref(), &thread, &message_id, &prompt)
-    };
-    let system_prompt =
-        bots::build_system_prompt(ctx.store.as_ref(), &target_bot_id, room.is_group);
     let (model_override, backups_override) = bots::bot_model_override(&responding_bot);
     if let Err(error) = ctx.store.put("messages", &message_id, &user) {
         return Reply::error(500, error);
@@ -591,7 +654,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "id": turn_id.clone(),
         "threadId": thread.clone(),
         "botId": target_bot_id.clone(),
-        "status": "running",
+        "status": "queued",
         "source": "user",
         "sessionId": choice
             .as_ref()
@@ -636,23 +699,6 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     } else {
         "Preparing memory & conversation…".to_string()
     };
-    set_thread_activity(
-        ctx.live.as_ref(),
-        &thread,
-        vec![json!({
-            "turnId": turn_id.clone(),
-            "taskId": Value::Null,
-            "title": target_bot_name.clone(),
-            "step": initial_step.clone(),
-            "thinking": Value::Null,
-            "site": active_model.clone(),
-            "since": started_at.clone(),
-            "doing": "model",
-            "quietSince": started_at.clone(),
-            "model": active_model.clone(),
-            "recent": []
-        })],
-    );
     ctx.refresh();
 
     if room.room_id.is_some() {
@@ -691,7 +737,41 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let worker_bot_id = target_bot_id.clone();
     let worker_bot_name = target_bot_name.clone();
     let worker_bot_role = target_bot_role.clone();
+    let worker_message_id = message_id.clone();
+    let room_is_group = room.is_group;
     thread::spawn(move || {
+        let gate = turn_gate(&thread_for_worker);
+        let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
+        if worker_store.exists("stopped-turns", &worker_turn) {
+            finish_turn(&worker_store, &worker_turn, "cancelled", Some("Stopped."));
+            worker_live.broadcast(&json!({ "type": "refresh" }));
+            return;
+        }
+        if let Some(mut running) = worker_store.get("turns", &worker_turn) {
+            running["status"] = json!("running");
+            running["startedAt"] = json!(iso_now());
+            let _ = worker_store.put("turns", &worker_turn, &running);
+        }
+        worker_live.broadcast(&json!({ "type": "refresh" }));
+
+        let history = if room_is_group {
+            bots::visible_group_history(
+                worker_store.as_ref(),
+                &thread_for_worker,
+                &worker_bot_id,
+                &worker_message_id,
+                &prompt,
+            )
+        } else {
+            conversation(
+                worker_store.as_ref(),
+                &thread_for_worker,
+                &worker_message_id,
+                &prompt,
+            )
+        };
+        let system_prompt =
+            bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group);
         struct ProcessTracker<'a> {
             live: &'a Live,
             thread_id: &'a str,
@@ -1102,6 +1182,18 @@ fn run_room_agents(
     member_ids: Vec<String>,
     first_turn: String,
 ) {
+    let gate = turn_gate(&thread);
+    let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
+    if store.exists("stopped-turns", &first_turn) {
+        finish_turn(&store, &first_turn, "cancelled", Some("Stopped."));
+        live.broadcast(&json!({ "type": "refresh" }));
+        return;
+    }
+    if let Some(mut running) = store.get("turns", &first_turn) {
+        running["status"] = json!("running");
+        running["startedAt"] = json!(iso_now());
+        let _ = store.put("turns", &first_turn, &running);
+    }
     let mut queue = targets;
     let mut responded: Vec<String> = Vec::new();
     let mut extra_turns = 0;
@@ -1314,9 +1406,15 @@ fn conversation(
     excluding: &str,
     prompt: &str,
 ) -> Vec<(String, String)> {
+    let restarted = text(&thread_meta(store, thread), "chatRestartedAt");
     let mut history: Vec<(String, String)> = messages(store, thread)
         .iter()
         .filter(|message| text(message, "id") != excluding)
+        .filter(|message| {
+            restarted.is_empty()
+                || !text(message, "taskId").is_empty()
+                || text(message, "createdAt") >= restarted
+        })
         .filter_map(|message| {
             let role = text(message, "role");
             if role != "user" && role != "assistant" {
@@ -3070,33 +3168,7 @@ fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) 
 
 fn stop_thread(ctx: &Ctx) -> Reply {
     let thread = room_for_ctx(ctx, false).thread_id;
-    let mut cancelled = 0;
-    for mut turn in ctx.store.all("turns") {
-        if turn.get("threadId").and_then(Value::as_str) != Some(thread.as_str()) {
-            continue;
-        }
-        let status = turn
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if status != "queued" && status != "running" {
-            continue;
-        }
-        let Some(id) = turn.get("id").and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
-        let _ = ctx
-            .store
-            .put("stopped-turns", &id, &json!({ "at": iso_now() }));
-        if let Some(object) = turn.as_object_mut() {
-            object.insert("status".to_string(), json!("cancelled"));
-            object.insert("finishedAt".to_string(), json!(iso_now()));
-            object.insert("error".to_string(), json!("Stopped."));
-        }
-        if ctx.store.put("turns", &id, &turn).is_ok() {
-            cancelled += 1;
-        }
-    }
+    let cancelled = cancel_thread_turns(ctx.store, &thread);
     set_thread_activity(ctx.live.as_ref(), &thread, Vec::new());
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "cancelled": cancelled }))
@@ -3105,6 +3177,8 @@ fn stop_thread(ctx: &Ctx) -> Reply {
 fn reset(ctx: &Ctx) -> Reply {
     let room = room_for_ctx(ctx, false);
     let previous = room.thread_id.clone();
+    cancel_thread_turns(ctx.store, &previous);
+    set_thread_meta(ctx.store, &previous, json!({ "archivedAt": iso_now() }));
     interactions::supersede_thread(ctx.store, ctx.owner, &previous, None);
     let thread = new_thread(ctx.store);
     if room.is_group {
@@ -3113,7 +3187,7 @@ fn reset(ctx: &Ctx) -> Reply {
         bots::set_bot_thread(ctx.store, &room.bot_id, &thread);
     }
     ctx.refresh();
-    Reply::ok(json!({ "ok": true, "threadId": thread }))
+    Reply::ok(json!({ "ok": true, "threadId": thread, "previousThreadId": previous }))
 }
 
 fn restart(ctx: &Ctx) -> Reply {
@@ -3125,6 +3199,7 @@ fn restart(ctx: &Ctx) -> Reply {
             "This conversation was reset. Reload it before restarting the chat.",
         );
     }
+    set_thread_meta(ctx.store, &thread, json!({ "chatRestartedAt": iso_now() }));
     ctx.refresh();
     Reply::ok(json!({ "ok": true }))
 }
@@ -3469,6 +3544,156 @@ mod tests {
             }),
         );
         assert!(too_many.is_error);
+    }
+
+    #[test]
+    fn a_busy_thread_queues_the_next_turn_until_the_first_finishes() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-queue");
+        let query = std::collections::HashMap::new();
+        let send = |body: Value| {
+            crate::api::dispatch(&Ctx {
+                method: "POST",
+                path: "/api/messages",
+                query: &query,
+                body,
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: "owner-test",
+            })
+        };
+
+        let first = send(
+            json!({ "threadId": "thread-queue", "text": "first", "clientMessageId": "queue-1" }),
+        );
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        let second = send(
+            json!({ "threadId": "thread-queue", "text": "second", "clientMessageId": "queue-2" }),
+        );
+        assert_eq!(second.status, 200, "{:?}", second.body);
+        let first_turn_id = text(&first.body, "turnId");
+        let second_turn_id = text(&second.body, "turnId");
+        for _ in 0..50 {
+            if store.get("turns", &first_turn_id).unwrap()["status"] == json!("running") {
+                break;
+            }
+            std::thread::sleep(StdDuration::from_millis(10));
+        }
+        assert_eq!(
+            store.get("turns", &first_turn_id).unwrap()["status"],
+            json!("running")
+        );
+        assert_eq!(
+            store.get("turns", &second_turn_id).unwrap()["status"],
+            json!("queued")
+        );
+
+        std::thread::sleep(StdDuration::from_millis(1400));
+        assert_eq!(
+            store.get("turns", &first_turn_id).unwrap()["status"],
+            json!("succeeded")
+        );
+        assert_eq!(
+            store.get("turns", &second_turn_id).unwrap()["status"],
+            json!("succeeded")
+        );
+    }
+
+    #[test]
+    fn clearing_the_chat_hides_old_messages_but_keeps_them_searchable() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-clear");
+        let mut query = std::collections::HashMap::new();
+        query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        assert_eq!(
+            crate::api::bots::active_room_context(&store, Some(bots::MAIN_BOT_ID), None).thread_id,
+            "thread-clear"
+        );
+        store
+            .put(
+                "messages",
+                "old-1",
+                &json!({
+                    "id": "old-1",
+                    "threadId": "thread-clear",
+                    "role": "user",
+                    "text": "old-secret",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "attachments": []
+                }),
+            )
+            .unwrap();
+        let reply = crate::api::dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages",
+            query: &query,
+            body: json!({ "text": "/clear", "clientMessageId": "clear-1" }),
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        });
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        assert!(
+            store.get("threads", "thread-clear").is_some(),
+            "{:?}",
+            store.pairs("threads")
+        );
+
+        let state = crate::api::dispatch(&Ctx {
+            method: "GET",
+            path: "/api/state",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        });
+        assert_eq!(state.status, 200, "{:?}", state.body);
+        assert!(state.body.get("chatClearedAt").is_some());
+        let texts: Vec<String> = state.body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| text(message, "text"))
+            .collect();
+        assert!(
+            !texts.iter().any(|value| value == "old-secret"),
+            "{texts:?}"
+        );
+
+        let mut search_query = std::collections::HashMap::new();
+        search_query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        search_query.insert("q".to_string(), "old-secret".to_string());
+        let found = crate::api::dispatch(&Ctx {
+            method: "GET",
+            path: "/api/messages/search",
+            query: &search_query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        });
+        assert_eq!(found.status, 200, "{:?}", found.body);
+        assert_eq!(found.body.as_array().unwrap().len(), 1);
+        assert_eq!(found.body[0]["id"], json!("old-1"), "{}", found.body);
     }
 
     #[test]
