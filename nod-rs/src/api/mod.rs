@@ -8,6 +8,7 @@ pub mod channels;
 pub mod chat;
 pub mod computer_use;
 pub mod interactions;
+pub mod job_mail;
 pub mod jobs;
 pub mod local_files;
 pub mod memory;
@@ -135,6 +136,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| approvals::handle(ctx))
         .or_else(|| traces::handle(ctx))
         .or_else(|| interactions::handle(ctx))
+        .or_else(|| job_mail::handle(ctx))
         .or_else(|| onboarding::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
