@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod local_files;
 pub mod memory;
 pub mod misc;
+pub mod onboarding;
 pub mod pages;
 mod schedule_runner;
 pub mod schedules;
@@ -133,6 +134,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| approvals::handle(ctx))
         .or_else(|| traces::handle(ctx))
         .or_else(|| interactions::handle(ctx))
+        .or_else(|| onboarding::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| vault::handle(ctx))
