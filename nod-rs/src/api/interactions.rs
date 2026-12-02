@@ -559,6 +559,50 @@ pub fn supersede_thread(store: &Store, owner: &str, thread_id: &str, except: Opt
     }
 }
 
+pub fn match_reply(store: &Store, owner: &str, thread_id: &str, reply: &str) -> Option<Accepted> {
+    let reply = reply.trim();
+    if reply.is_empty() {
+        return None;
+    }
+    let records: Vec<Value> = records_for(store, owner, thread_id)
+        .into_iter()
+        .filter(|record| text_of(record, "status") == "open")
+        .collect();
+    for record in records.iter().rev() {
+        let id = text_of(record, "id");
+        let options = record
+            .get("options")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let Some(index) = reply
+            .parse::<usize>()
+            .ok()
+            .filter(|value| *value >= 1 && *value <= options.len())
+            .map(|value| value - 1)
+            .or_else(|| {
+                options
+                    .iter()
+                    .position(|option| text_of(option, "label").eq_ignore_ascii_case(reply))
+            })
+            .or_else(|| {
+                options
+                    .iter()
+                    .position(|option| text_of(option, "id") == reply)
+            })
+        else {
+            continue;
+        };
+        let Some(option_id) = options.get(index).map(|option| text_of(option, "id")) else {
+            continue;
+        };
+        if let Ok(accepted) = accept(store, owner, thread_id, Some(&id), None, &[option_id]) {
+            return Some(accepted);
+        }
+    }
+    None
+}
+
 pub fn pending_message_ids(store: &Store, owner: &str, thread_id: &str) -> Vec<String> {
     expire_thread(store, owner, thread_id);
     let mut ids = Vec::new();
@@ -683,7 +727,8 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 #[cfg(test)]
 mod tests {
     use super::{
-        COLLECTION, accept, dismiss, fulfill, open, pending_message_ids, select, supersede_thread,
+        COLLECTION, accept, dismiss, fulfill, match_reply, open, pending_message_ids, select,
+        supersede_thread,
     };
     use crate::db::Store;
     use crate::util::iso_now;
@@ -923,6 +968,29 @@ mod tests {
         let shown = store.get("messages", "m1").unwrap();
         assert_eq!(shown["interaction"]["status"], json!("fulfilled"));
         assert_eq!(shown["choiceAnswer"]["choiceIds"], json!(["a"]));
+    }
+
+    #[test]
+    fn a_channel_reply_selects_an_open_option() {
+        let store = Store::open_in_memory().unwrap();
+        let card_id = card(&store, "m1", "t1", "th1", false);
+        let matched = match_reply(&store, OWNER, "th1", " 2 ").unwrap();
+        assert_eq!(matched.chosen, vec!["b".to_string()]);
+        assert_eq!(matched.text, "Beta");
+        assert_eq!(
+            store.get(COLLECTION, &card_id).unwrap()["status"],
+            json!("selected")
+        );
+        assert!(match_reply(&store, OWNER, "th1", "Beta").is_none());
+
+        let second = card(&store, "m2", "t2", "th2", false);
+        let by_label = match_reply(&store, OWNER, "th2", " beta ").unwrap();
+        assert_eq!(by_label.chosen, vec!["b".to_string()]);
+        assert_eq!(
+            store.get(COLLECTION, &second).unwrap()["status"],
+            json!("selected")
+        );
+        assert!(match_reply(&store, OWNER, "th2", "1").is_none());
     }
 
     #[test]

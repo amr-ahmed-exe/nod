@@ -1,6 +1,6 @@
 //! Telegram and WhatsApp messaging channel configuration, pairing, and live bot routing.
 
-use super::{Ctx, Reply, bots, text, vault};
+use super::{Ctx, Reply, bots, chat, text, vault};
 use crate::db::Store;
 use crate::runtime::storage;
 use crate::server::Live;
@@ -485,6 +485,16 @@ fn reply_whatsapp(
     to: String,
     message: String,
 ) {
+    if let Some(reply) =
+        chat::accept_channel_reply(store.as_ref(), live.as_ref(), &message, "whatsapp")
+    {
+        let reply: String = reply.trim().chars().take(4096).collect();
+        if !reply.is_empty() {
+            let result = whatsapp_send_message(&access_token, &phone_number_id, &to, &reply);
+            update_whatsapp_error(store.as_ref(), live.as_ref(), result.err());
+        }
+        return;
+    }
     let bot_id = bots::main_bot(store.as_ref())
         .map(|bot| text(&bot, "id"))
         .filter(|value| !value.is_empty())
@@ -759,6 +769,15 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                     }
                     let allowed = text(&cfg, "allowedUserId");
                     if !allowed.is_empty() && allowed == from_id && !text_msg.is_empty() {
+                        if let Some(reply) = chat::accept_channel_reply(
+                            store.as_ref(),
+                            live.as_ref(),
+                            text_msg,
+                            "telegram",
+                        ) {
+                            telegram_send_message(&token, chat_id, &reply);
+                            continue;
+                        }
                         let main_bot = bots::main_bot(store.as_ref());
                         let bot_id = main_bot
                             .as_ref()

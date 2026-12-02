@@ -1366,6 +1366,149 @@ pub struct AgentRunResult {
     pub question: Option<PendingQuestion>,
 }
 
+pub fn accept_channel_reply(
+    store: &Store,
+    live: &Live,
+    reply: &str,
+    channel: &str,
+) -> Option<String> {
+    let bot_id = bots::get_bot(store, bots::MAIN_BOT_ID)
+        .map(|bot| text(&bot, "id"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| bots::MAIN_BOT_ID.to_string());
+    let bot = bots::get_bot(store, &bot_id).unwrap_or_else(
+        || json!({ "id": bots::MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }),
+    );
+    let thread = text(&bot, "threadId");
+    if thread.is_empty() {
+        return None;
+    }
+    let accepted = interactions::match_reply(store, super::OWNER, &thread, reply)?;
+    if accepted.already_selected {
+        return None;
+    }
+    let chosen = accepted.chosen.clone();
+    let source_id = format!(
+        "interaction:{}:{}",
+        accepted.id,
+        chosen.first().cloned().unwrap_or_default()
+    );
+    let message_id = uuid();
+    let turn_id = uuid();
+    let now = iso_now();
+    let user = json!({
+        "id": message_id,
+        "threadId": thread,
+        "role": "user",
+        "text": accepted.text,
+        "turnId": turn_id,
+        "createdAt": now,
+        "attachments": [],
+        "reaction": Value::Null,
+        "botId": bot_id,
+        "cardAnswer": true,
+        "cardChoice": true,
+        "questionAnswer": { "choiceIds": chosen },
+        "sourceId": source_id,
+        "channel": channel
+    });
+    store.put("messages", &message_id, &user).ok()?;
+    let turn = json!({
+        "id": turn_id,
+        "threadId": thread,
+        "botId": bot_id,
+        "status": "running",
+        "source": "user",
+        "sessionId": accepted.session_id.clone().unwrap_or_else(|| thread.clone()),
+        "parentTurnId": accepted.turn_id.clone().map(Value::from).unwrap_or(Value::Null),
+        "sourceId": source_id,
+        "channel": channel,
+        "createdAt": now,
+        "finishedAt": Value::Null,
+        "error": Value::Null
+    });
+    store.put("turns", &turn_id, &turn).ok()?;
+    interactions::fulfill(store, super::OWNER, &accepted.id).ok()?;
+    let history = conversation(store, &thread, &message_id, &accepted.text);
+    let system_prompt = bots::build_system_prompt(store, &bot_id, false);
+    let (model_override, backups_override) = bots::bot_model_override(&bot);
+    let mut pending_question: Option<PendingQuestion> = None;
+    let result = match run_agent_with_tools(
+        store,
+        live,
+        &turn_id,
+        &thread,
+        &bot_id,
+        false,
+        None,
+        true,
+        true,
+        &accepted.text,
+        model_override.as_ref(),
+        backups_override.as_deref(),
+        Some(&system_prompt),
+        &history,
+        |_| {},
+    ) {
+        Ok(agent_run) => {
+            pending_question = agent_run.question;
+            let outcome = agent_run.outcome;
+            super::usage::record_llm_usage(
+                store,
+                live,
+                &outcome.provider,
+                &outcome.model_id,
+                "chat",
+                &accepted.text,
+                outcome.input_tokens,
+                outcome.output_tokens,
+                outcome.cost_usd,
+                None,
+            );
+            let (answer, extra, _) =
+                apply_workspace_directives(store, live, &turn_id, &outcome.text);
+            let mut attachments = agent_run.attachments;
+            attachments.extend(extra);
+            let answer = if answer.trim().is_empty() && !attachments.is_empty() {
+                "Saved the result.".to_string()
+            } else {
+                answer
+            };
+            Ok((answer, outcome.thinking, attachments))
+        }
+        Err(error) if error == crate::llm::DEMO => Ok((
+            crate::llm::demo_reply(&accepted.text),
+            String::new(),
+            Vec::new(),
+        )),
+        Err(error) => Err(error),
+    };
+    let reply = match &result {
+        Ok((answer, _, _)) => answer.clone(),
+        Err(error) => format!("Could not answer right now: {error}"),
+    };
+    let bot_name = text(&bot, "name");
+    let bot_role = text(&bot, "role");
+    let stream_id = format!("channel:{turn_id}");
+    complete_turn_for_bot(
+        store,
+        TurnOutcomeTarget {
+            owner: super::OWNER,
+            thread: &thread,
+            turn_id: &turn_id,
+            bot_id: &bot_id,
+            bot_name: &bot_name,
+            bot_role: &bot_role,
+            stream_id: &stream_id,
+        },
+        &[],
+        result,
+        pending_question,
+    );
+    live.broadcast(&json!({ "type": "refresh" }));
+    Some(reply.trim().chars().take(4096).collect())
+}
+
 fn sanitize_tool_ident(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
@@ -3425,5 +3568,80 @@ mod tests {
             crate::api::interactions::pending_message_ids(&store, "owner-test", "thread-choice")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_channel_reply_resumes_the_waiting_turn() {
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-channel");
+        store
+            .put(
+                "turns",
+                "question-turn",
+                &json!({
+                    "id": "question-turn",
+                    "threadId": "thread-channel",
+                    "botId": bots::MAIN_BOT_ID,
+                    "status": "running",
+                    "source": "user",
+                    "sessionId": "thread-channel",
+                    "createdAt": iso_now(),
+                    "finishedAt": Value::Null,
+                    "error": Value::Null
+                }),
+            )
+            .unwrap();
+        let choices = json!({
+            "options": [
+                { "id": "a", "label": "Alpha" },
+                { "id": "b", "label": "Beta" }
+            ],
+            "multiple": false
+        });
+        let card_id = crate::api::interactions::open(
+            &store,
+            crate::api::OWNER,
+            &json!({
+                "id": "question-message",
+                "threadId": "thread-channel",
+                "turnId": "question-turn",
+                "botId": bots::MAIN_BOT_ID,
+                "botName": "Main Bot",
+                "botRole": "main",
+                "role": "assistant",
+                "text": "Which one?",
+                "answerChoices": choices,
+                "createdAt": iso_now(),
+                "attachments": []
+            }),
+            &crate::api::interactions::default_valid_until(),
+        )
+        .unwrap();
+        let live = Live::default();
+        let reply = accept_channel_reply(&store, &live, "2", "telegram").unwrap();
+        assert!(!reply.trim().is_empty());
+        assert_eq!(
+            store.get("card_interactions", &card_id).unwrap()["status"],
+            json!("fulfilled")
+        );
+        let user = store
+            .all("messages")
+            .into_iter()
+            .find(|message| text(message, "sourceId") == format!("interaction:{card_id}:b"))
+            .unwrap();
+        assert_eq!(user["text"], json!("Beta"));
+        assert_eq!(user["channel"], json!("telegram"));
+        let answer_turn = store
+            .all("turns")
+            .into_iter()
+            .find(|turn| text(turn, "parentTurnId") == "question-turn")
+            .unwrap();
+        assert_eq!(answer_turn["sessionId"], json!("thread-channel"));
+        assert_eq!(
+            answer_turn["sourceId"],
+            json!(format!("interaction:{card_id}:b"))
+        );
+        assert!(accept_channel_reply(&store, &live, "2", "telegram").is_none());
     }
 }
