@@ -25,7 +25,7 @@ Select **New bot** in the **New chat** menu, at the end of the **Your bots** lis
 | Field             | Default                                    | What it does                                                                     |
 | ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------- |
 | **Name**          | **New bot**, or **New bot 2** if it's used | Up to 60 characters. Its chat takes this name. No two bots share a name.         |
-| **Picture**       | A color and the name's initials            | See [Pictures](#pictures).                                                       |
+| **Picture**       | An emoji on a color, picked for you        | See [Pictures](#pictures).                                                       |
 | **What it's for** | Empty                                      | One line, up to 200 characters.                                                  |
 | **Instructions**  | None                                       | Up to 4,000 characters. Nod follows them for focus, tone and method in its chat. |
 | **Model**         | Your model                                 | The model its chat runs on. You can also change it under **Model** in the chat.  |
@@ -47,9 +47,9 @@ A bot's chat shows its picture, name and purpose under the chat's card. To chang
 
 ## Pictures
 
-Each bot has a picture: an uploaded image, or the first two initials of its name on one of 8 colors. Select the picture in the bot's form to upload one, replace it, or go back to the initials.
+Each bot has a picture: an emoji on a color, picked for you when you make it. Select the picture in the bot's form to choose another emoji, type any emoji, pick one of 8 colors, or upload an image.
 
-An image can be a PNG, JPEG, WebP or GIF. Nod crops it to a square of at most 256 pixels before it uploads it. The server keeps it as one of your private files and refuses another type or a file over 2 MB, so an SVG image is never used.
+An image can be a PNG, JPEG, WebP or GIF. Nod crops it to a square of at most 256 pixels before it uploads it. The server keeps it as one of your private files and refuses another type or a file over 2 MB, so an SVG image is never used. **Use the emoji** goes back to the emoji.
 
 The picture shows in the chat list, the bot's chat, beside its name in a room and on the Bots page.
 
@@ -84,7 +84,7 @@ The Bots page has:
 ## Limits
 
 - A name is up to 60 characters, a description up to 200, and instructions up to 4,000.
-- A picture is a PNG, JPEG, WebP or GIF cropped to at most 256 pixels and 2 MB.
+- A picture is an emoji on a color, or a PNG, JPEG, WebP or GIF cropped to at most 256 pixels and 2 MB.
 - A room holds up to 8 bots and a message chains through at most 4 bots.
 - A room runs at most 30 bot turns an hour.
 
