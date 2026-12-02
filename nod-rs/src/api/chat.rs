@@ -1,5 +1,6 @@
 use super::{
-    Ctx, Reply, agents, bots, configuration_for_bot, flag, interactions, provider_name, tasks, text,
+    Ctx, Reply, agents, bots, configuration_for_bot, flag, interactions, phone_offer,
+    provider_name, tasks, text,
 };
 use crate::db::Store;
 use crate::llm::StreamEvent;
@@ -197,6 +198,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "hiddenMessageCount": 0,
         "hiddenMessageIds": [],
         "pendingAnswerChoiceMessageIds": pending_answer_choices,
+        "phoneOffer": phone_offer::pending(ctx.store).unwrap_or(Value::Null),
         "planningTasks": false,
         "configuration": configuration_for_bot(ctx.store, ctx.runtime.is_ready(), cfg_bot)
     }))
@@ -1024,7 +1026,7 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
                     apply_workspace_directives(
                         worker_store.as_ref(),
                         worker_live.as_ref(),
-                        &prompt,
+                        &worker_turn,
                         &raw_answer,
                     );
                 let mut seen_att_ids: std::collections::HashSet<String> = tool_attachments
@@ -1198,7 +1200,7 @@ fn run_room_agents(
                 let (answer, directive_attachments, _) = apply_workspace_directives(
                     store.as_ref(),
                     live.as_ref(),
-                    &prompt,
+                    &turn_id,
                     &agent_run.outcome.text,
                 );
                 let mut attachments = agent_run.attachments;
@@ -2447,7 +2449,11 @@ where
                     c
                 }
             };
-            match super::schedules::create_from_chat(store, live, &title, &cron, &prompt) {
+            let created = super::schedules::create_from_chat(store, live, &title, &cron, &prompt);
+            if created.is_some() {
+                phone_offer::remember(store, turn_id);
+            }
+            match created {
                     Some(created) => {
                         tool_notes.push(format!("Scheduled \"{}\"", text(&created, "title")));
                         crate::llm::ToolExecResult {
@@ -2724,7 +2730,7 @@ struct TurnOutcomeTarget<'a> {
 fn apply_workspace_directives(
     store: &Store,
     live: &Live,
-    _user_prompt: &str,
+    turn_id: &str,
     raw: &str,
 ) -> (String, Vec<Value>, Vec<String>) {
     let (without_pages, mut attachments, saved_pages) =
@@ -2763,6 +2769,7 @@ fn apply_workspace_directives(
         if let Some(saved) =
             super::schedules::create_from_chat(store, live, &title, &cron, sched_prompt)
         {
+            phone_offer::remember(store, turn_id);
             notes.push(format!("Created schedule \"{}\"", text(&saved, "title")));
         }
     }
@@ -3100,12 +3107,8 @@ mod tests {
             "Update the Reading List page with today's picks.\n",
             "</nod-schedule>"
         );
-        let (clean, attachments, notes) = apply_workspace_directives(
-            &store,
-            &live,
-            "make a page that tracks my reading list and update it every morning",
-            raw,
-        );
+        let (clean, attachments, notes) =
+            apply_workspace_directives(&store, &live, "turn-test", raw);
         assert_eq!(clean, "Here is your reading tracker.");
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0]["name"], "reading-list.html");

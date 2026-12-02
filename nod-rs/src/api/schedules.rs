@@ -134,7 +134,11 @@ fn create(ctx: &Ctx) -> Reply {
     });
     let _ = ctx.store.put("schedules", &id, &schedule);
     ctx.refresh();
-    Reply::ok(schedule_view(&schedule))
+    let mut view = schedule_view(&schedule);
+    if let Some(offer) = super::phone_offer::offer(ctx.store) {
+        view["phoneOffer"] = offer;
+    }
+    Reply::ok(view)
 }
 
 fn by_id(ctx: &Ctx, rest: &str) -> Reply {
