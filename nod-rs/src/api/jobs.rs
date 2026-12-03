@@ -1,23 +1,51 @@
-use super::{Ctx, Reply, text};
+use super::{Ctx, Reply, preferences_state, text};
 use crate::db::Store;
-use crate::util::{iso_now, uuid};
-use serde_json::{Value, json};
+use crate::util::{iso_now, parse_iso, uuid};
+use chrono::{Duration, TimeZone, Timelike, Utc};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-/// Handles all `/api/jobs/*` endpoints (CVs, profile, templates, postings, companies, people, sources, helper).
-pub fn handle(ctx: &Ctx) -> Option<Reply> {
-    let method = ctx.method;
-    let path = ctx.path;
+const CV_FOLDER: &str = "shared/career-ops";
+const CV_MIME_PDF: &str = "application/pdf";
+const CV_MIME_DOCX: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const KEPT_REVISIONS: usize = 20;
+const DAY_MS: i64 = 86_400_000;
+const JOB_PLACEHOLDERS: &[&str] = &[
+    "greeting",
+    "first_name",
+    "company",
+    "programme",
+    "track",
+    "role",
+    "my_name",
+    "my_intro",
+];
+const SWITCH_KEYS: [&str; 3] = ["scan", "scan:full", "email"];
+const PERSON_STATUSES: [&str; 6] = [
+    "invited", "accepted", "asked", "replied", "referred", "declined",
+];
+const COMPANY_FILTERS: [&str; 7] = [
+    "all",
+    "waiting",
+    "to_ask",
+    "asked",
+    "replied",
+    "next_wave",
+    "no_luck",
+];
+const POSTING_STATUSES: [&str; 4] = ["new", "shortlisted", "skipped", "applied"];
 
-    match (method, path) {
+pub fn handle(ctx: &Ctx) -> Option<Reply> {
+    match (ctx.method, ctx.path) {
         ("GET", "/api/jobs/setup") => Some(setup(ctx)),
         ("GET", "/api/jobs/cvs") => Some(cvs(ctx)),
         ("POST", "/api/jobs/cvs") => Some(upload_cv(ctx)),
         ("GET", "/api/jobs/profile") => Some(profile(ctx)),
-        ("PATCH", "/api/jobs/profile") | ("PUT", "/api/jobs/profile") => Some(update_profile(ctx)),
+        ("PUT", "/api/jobs/profile") | ("POST", "/api/jobs/profile") => Some(update_profile(ctx)),
         ("GET", "/api/jobs/profile/revisions") => Some(profile_revisions(ctx)),
         ("GET", "/api/jobs/templates") => Some(templates(ctx)),
-        ("PUT", "/api/jobs/templates") | ("PATCH", "/api/jobs/templates") => {
+        ("PUT", "/api/jobs/templates") | ("POST", "/api/jobs/templates") => {
             Some(update_templates(ctx))
         }
         ("GET", "/api/jobs/companies") => Some(list_companies(ctx)),
@@ -32,33 +60,32 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 }
 
 fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
-    let method = ctx.method;
-    let path = ctx.path;
-
-    if let Some(rev) = path
+    if let Some(rev) = ctx
+        .path
         .strip_prefix("/api/jobs/profile/revisions/")
-        .and_then(|s| s.strip_suffix("/restore"))
-        && method == "POST"
+        .and_then(|value| value.strip_suffix("/restore"))
+        && ctx.method == "POST"
     {
-        return Some(restore_profile_revision(ctx, rev));
+        return Some(restore_profile_revision(ctx, rev.trim_matches('/')));
     }
 
-    if let Some(rest) = path.strip_prefix("/api/jobs/cvs/") {
+    if let Some(rest) = ctx.path.strip_prefix("/api/jobs/cvs/") {
         return Some(cv_by_id(ctx, rest));
     }
 
-    if let Some(rest) = path.strip_prefix("/api/jobs/companies/") {
-        let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        return match (method, parts.as_slice()) {
+    if let Some(rest) = ctx.path.strip_prefix("/api/jobs/companies/") {
+        let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+        return match (ctx.method, parts.as_slice()) {
             ("GET", [id]) => Some(get_company(ctx, id)),
             ("PUT", [id, "no-luck"]) => Some(set_company_no_luck(ctx, id)),
+            ("POST", [id, "no-luck"]) => Some(set_company_no_luck(ctx, id)),
             _ => None,
         };
     }
 
-    if let Some(rest) = path.strip_prefix("/api/jobs/people/") {
-        let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        return match (method, parts.as_slice()) {
+    if let Some(rest) = ctx.path.strip_prefix("/api/jobs/people/") {
+        let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+        return match (ctx.method, parts.as_slice()) {
             ("PATCH", [id]) => Some(update_person(ctx, id)),
             ("POST", [id, "draft"]) => Some(remake_person_draft(ctx, id)),
             ("PUT", [id, "draft"]) => Some(save_person_draft(ctx, id)),
@@ -66,23 +93,26 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
         };
     }
 
-    if let Some(id) = path.strip_prefix("/api/jobs/postings/")
-        && method == "PATCH"
-    {
-        return Some(update_posting(ctx, id.trim_matches('/')));
-    }
-
-    if let Some(name) = path.strip_prefix("/api/jobs/sources/telegram/") {
-        let clean = url_decode_simple(name.trim_matches('/'));
-        return match method {
-            "PATCH" => Some(update_telegram_channel(ctx, &clean)),
-            "DELETE" => Some(delete_telegram_channel(ctx, &clean)),
+    if let Some(rest) = ctx.path.strip_prefix("/api/jobs/postings/") {
+        let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+        return match (ctx.method, parts.as_slice()) {
+            ("GET", [id]) => Some(get_posting(ctx, id)),
+            ("PATCH", [id]) => Some(update_posting(ctx, id)),
             _ => None,
         };
     }
 
-    if let Some(key) = path.strip_prefix("/api/jobs/sources/switches/")
-        && method == "PUT"
+    if let Some(name) = ctx.path.strip_prefix("/api/jobs/sources/telegram/") {
+        let name = url_decode_simple(name.trim_matches('/'));
+        return match ctx.method {
+            "PATCH" => Some(update_telegram_channel(ctx, &name)),
+            "DELETE" => Some(delete_telegram_channel(ctx, &name)),
+            _ => None,
+        };
+    }
+
+    if let Some(key) = ctx.path.strip_prefix("/api/jobs/sources/switches/")
+        && ctx.method == "PUT"
     {
         return Some(update_source_switch(
             ctx,
@@ -90,19 +120,35 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
         ));
     }
 
-    if let Some(id) = path
+    if let Some(id) = ctx
+        .path
         .strip_prefix("/api/jobs/helper/")
-        .and_then(|s| s.strip_suffix("/revoke"))
-        && method == "POST"
+        .and_then(|value| value.strip_suffix("/revoke"))
+        && ctx.method == "POST"
     {
-        return Some(revoke_helper(ctx, id));
+        return Some(revoke_helper(ctx, id.trim_matches('/')));
     }
 
     None
 }
 
 fn url_decode_simple(input: &str) -> String {
-    input.replace("%3A", ":").replace("%3a", ":")
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = &input[index + 1..index + 3];
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(if value == b'+' { ' ' } else { value as char });
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index] as char);
+        index += 1;
+    }
+    out
 }
 
 fn notify_jobs(ctx: &Ctx) {
@@ -110,385 +156,231 @@ fn notify_jobs(ctx: &Ctx) {
     ctx.refresh();
 }
 
-fn setup(ctx: &Ctx) -> Reply {
-    let has_cv = ctx.store.count("cvs") > 0;
-    let profile_doc = normalized_profile_doc(ctx.store.as_ref());
-    let has_profile = profile_doc
-        .pointer("/profile/name")
-        .and_then(Value::as_str)
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    let templates = ctx.store.setting("job_templates");
-    let has_templates = templates
-        .map(|t| {
-            !t.get("examples").and_then(Value::as_bool).unwrap_or(true)
-                && t.get("templates")
-                    .and_then(Value::as_array)
-                    .map(|a| !a.is_empty())
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false);
-
-    let main_cv = ctx
-        .store
-        .all("cvs")
-        .into_iter()
-        .find(|cv| cv.get("isMain").and_then(Value::as_bool).unwrap_or(false));
-
-    Reply::ok(json!({
-        "items": [
-            {"key": "cv", "done": has_cv},
-            {"key": "profile", "done": has_profile},
-            {"key": "templates", "done": has_templates}
-        ],
-        "mainCv": main_cv.map(|cv| json!({
-            "id": text(&cv, "id"),
-            "label": text(&cv, "label"),
-            "status": text(&cv, "status")
-        }))
-    }))
-}
-
-fn cvs(ctx: &Ctx) -> Reply {
-    let cvs: Vec<Value> = ctx
-        .store
-        .all("cvs")
-        .into_iter()
-        .filter(|cv| !cv.get("archived").and_then(Value::as_bool).unwrap_or(false))
-        .collect();
-    Reply::ok(Value::Array(cvs))
-}
-
-const CV_MIME_PDF: &str = "application/pdf";
-const CV_MIME_DOCX: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
-fn is_allowed_cv_mime(mime: &str) -> bool {
-    let base = mime.split(';').next().unwrap_or("").trim();
-    base == CV_MIME_PDF || base == CV_MIME_DOCX
-}
-
-fn upload_cv(ctx: &Ctx) -> Reply {
-    let id = uuid();
-    let label = text(&ctx.body, "label").trim().to_string();
-    if label.chars().count() > 160 {
-        return Reply::error(400, "CV label must be 160 characters or fewer.");
-    }
-    let markdown = text(&ctx.body, "markdown");
-    if markdown.chars().count() > 200_000 {
-        return Reply::error(400, "CV markdown content is too large.");
-    }
-    let upload_id = text(&ctx.body, "uploadId");
-    let file_meta = if !upload_id.is_empty() {
-        ctx.store.get("artifacts", &upload_id)
-    } else {
-        ctx.body.get("file").cloned()
-    };
-    if let Some(ref meta) = file_meta {
-        let mime = text(meta, "mimeType");
-        if !mime.is_empty() && !is_allowed_cv_mime(&mime) {
-            return Reply::error(400, "Upload a PDF or DOCX CV.");
-        }
-    }
-    if file_meta.is_none() && markdown.trim().is_empty() {
-        return Reply::error(400, "Provide a PDF/DOCX file or CV text.");
-    }
-    let now = iso_now();
-    let cv = json!({
-        "id": id,
-        "label": if label.is_empty() { "Uploaded CV".to_string() } else { label },
-        "isMain": ctx.store.all("cvs").into_iter().filter(|c| !c.get("archived").and_then(Value::as_bool).unwrap_or(false)).count() == 0,
-        "status": "ready",
-        "revision": 1,
-        "markdown": markdown,
-        "file": file_meta.unwrap_or(Value::Null),
-        "pdf": null,
-        "pdfFile": "",
-        "converting": false,
-        "createdAt": now,
-        "updatedAt": now
-    });
-    let _ = ctx.store.put("cvs", &id, &cv);
-    record_cv_revision(ctx.store, &id, &cv);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "cv": cv, "conversion": "ready" }))
-}
-
-fn record_cv_revision(store: &Store, cv_id: &str, cv: &Value) {
-    let rev_id = uuid();
-    let _ = store.put(
-        "job_cv_revisions",
-        &rev_id,
-        &json!({
-            "id": rev_id,
-            "cvId": cv_id,
-            "revision": cv.get("revision").cloned().unwrap_or(json!(1)),
-            "actor": "owner",
-            "createdAt": iso_now(),
-            "data": {
-                "label": cv.get("label").cloned().unwrap_or(json!("")),
-                "markdown": cv.get("markdown").cloned().unwrap_or(json!(""))
-            }
-        }),
-    );
-}
-
-fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
-    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-    let id = parts.first().copied().unwrap_or("");
-    let action = parts.get(1).copied();
-    match (
-        ctx.method,
-        action,
-        parts.get(2).copied(),
-        parts.get(3).copied(),
-    ) {
-        ("GET", None, _, _) => match ctx.store.get("cvs", id) {
-            Some(cv) => Reply::ok(cv),
-            None => Reply::error(404, "CV not found."),
-        },
-        ("PATCH", None, _, _) => match ctx.store.patch("cvs", id, &ctx.body) {
-            Some(mut cv) => {
-                if let Some(obj) = cv.as_object_mut() {
-                    let rev = obj.get("revision").and_then(Value::as_i64).unwrap_or(1);
-                    obj.insert("revision".to_string(), json!(rev + 1));
-                    obj.insert("updatedAt".to_string(), json!(iso_now()));
-                }
-                let _ = ctx.store.put("cvs", id, &cv);
-                record_cv_revision(ctx.store, id, &cv);
-                notify_jobs(ctx);
-                Reply::ok(cv)
-            }
-            None => Reply::error(404, "CV not found."),
-        },
-        ("POST", Some("main"), _, _) => {
-            let Some(_) = ctx.store.get("cvs", id) else {
-                return Reply::error(404, "CV not found.");
-            };
-            for mut item in ctx.store.all("cvs") {
-                let item_id = text(&item, "id");
-                if let Some(obj) = item.as_object_mut() {
-                    obj.insert("isMain".to_string(), json!(item_id == id));
-                }
-                let _ = ctx.store.put("cvs", &item_id, &item);
-            }
-            notify_jobs(ctx);
-            Reply::ok(json!({ "ok": true }))
-        }
-        ("POST", Some("archive"), _, _) => {
-            let Some(mut cv) = ctx.store.get("cvs", id) else {
-                return Reply::error(404, "CV not found.");
-            };
-            if let Some(obj) = cv.as_object_mut() {
-                obj.insert("archived".to_string(), json!(true));
-                obj.insert("isMain".to_string(), json!(false));
-            }
-            let _ = ctx.store.put("cvs", id, &cv);
-            notify_jobs(ctx);
-            Reply::ok(json!({ "ok": true }))
-        }
-        ("POST", Some("convert"), _, _) => Reply::ok(json!({ "ok": true, "conversion": "ready" })),
-        ("GET", Some("revisions"), _, _) => {
-            let mut revs: Vec<Value> = ctx
-                .store
-                .all("job_cv_revisions")
-                .into_iter()
-                .filter(|r| r.get("cvId").and_then(Value::as_str) == Some(id))
-                .collect();
-            revs.reverse();
-            Reply::ok(Value::Array(revs))
-        }
-        ("POST", Some("revisions"), Some(rev_id), Some("restore")) => {
-            let Some(rev) = ctx.store.get("job_cv_revisions", rev_id) else {
-                return Reply::error(404, "Revision not found.");
-            };
-            let Some(mut cv) = ctx.store.get("cvs", id) else {
-                return Reply::error(404, "CV not found.");
-            };
-            if let Some(obj) = cv.as_object_mut() {
-                if let Some(lbl) = rev.pointer("/data/label") {
-                    obj.insert("label".to_string(), lbl.clone());
-                }
-                if let Some(md) = rev.pointer("/data/markdown") {
-                    obj.insert("markdown".to_string(), md.clone());
-                }
-                let next_rev = obj.get("revision").and_then(Value::as_i64).unwrap_or(1) + 1;
-                obj.insert("revision".to_string(), json!(next_rev));
-                obj.insert("updatedAt".to_string(), json!(iso_now()));
-            }
-            let _ = ctx.store.put("cvs", id, &cv);
-            notify_jobs(ctx);
-            Reply::ok(cv)
-        }
-        ("DELETE", None, _, _) => {
-            ctx.store.delete("cvs", id);
-            notify_jobs(ctx);
-            Reply::ok(json!({ "ok": true }))
-        }
-        _ => Reply::error(404, "CV not found."),
-    }
-}
-
-fn default_job_profile() -> Value {
-    json!({
-        "profile": {
-            "name": "",
-            "intro": "",
-            "location": "",
-            "targetRoles": [],
-            "regions": [],
-            "languages": [],
-            "languageRule": {"default": "en", "byCountry": {}},
-            "programmes": [],
-            "workAuthorization": "",
-            "links": [],
-            "inviteLimits": {"daily": 15, "weekly": 80},
-            "noLuck": {"noAcceptDays": 7, "noReplyDays": 5},
-            "waves": {"size": 5, "max": 10}
-        },
-        "portals": {},
-        "revision": 1
-    })
-}
-
-fn merge_missing_json(target: &mut Value, defaults: &Value) {
-    if let (Some(t), Some(d)) = (target.as_object_mut(), defaults.as_object()) {
-        for (key, default_val) in d {
-            match t.get_mut(key) {
-                None => {
-                    t.insert(key.clone(), default_val.clone());
-                }
-                Some(existing) if existing.is_object() && default_val.is_object() => {
-                    merge_missing_json(existing, default_val);
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn normalized_profile_doc(store: &Store) -> Value {
-    let mut doc = store
-        .setting("job_profile")
-        .unwrap_or_else(default_job_profile);
-    merge_missing_json(&mut doc, &default_job_profile());
-    doc
-}
-
-fn limits_from_profile(store: &Store) -> Value {
-    let doc = normalized_profile_doc(store);
-    let no_accept = doc
-        .pointer("/profile/noLuck/noAcceptDays")
-        .and_then(Value::as_i64)
-        .unwrap_or(7);
-    let no_reply = doc
-        .pointer("/profile/noLuck/noReplyDays")
-        .and_then(Value::as_i64)
-        .unwrap_or(5);
-    let wave_size = doc
-        .pointer("/profile/waves/size")
-        .and_then(Value::as_i64)
-        .unwrap_or(5);
-    let wave_max = doc
-        .pointer("/profile/waves/max")
-        .and_then(Value::as_i64)
-        .unwrap_or(10);
-    json!({
-        "noAcceptDays": no_accept,
-        "noReplyDays": no_reply,
-        "waves": { "size": wave_size, "max": wave_max }
-    })
-}
-
-fn profile(ctx: &Ctx) -> Reply {
-    Reply::ok(normalized_profile_doc(ctx.store.as_ref()))
-}
-
-const JOB_PLACEHOLDERS: &[&str] = &[
-    "greeting",
-    "first_name",
-    "company",
-    "programme",
-    "track",
-    "role",
-    "my_name",
-    "my_intro",
-];
-
-fn is_valid_language_tag(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    let mut parts = trimmed.split('-');
-    let Some(first) = parts.next() else {
-        return false;
-    };
-    if !(2..=3).contains(&first.len()) || !first.bytes().all(|b| b.is_ascii_lowercase()) {
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
         return false;
     }
-    for sub in parts {
-        if !(2..=8).contains(&sub.len()) || !sub.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    for (index, byte) in bytes.iter().enumerate() {
+        if [8, 13, 18, 23].contains(&index) {
+            if *byte != b'-' {
+                return false;
+            }
+        } else if !byte.is_ascii_hexdigit() {
             return false;
         }
     }
     true
 }
 
-fn is_valid_country_code(code: &str) -> bool {
-    code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase())
+#[allow(clippy::result_large_err)]
+fn parse_uuid(value: &str, what: &str) -> Result<String, Reply> {
+    let trimmed = value.trim();
+    if is_uuid(trimmed) {
+        Ok(trimmed.to_ascii_lowercase())
+    } else {
+        Err(Reply::error(400, format!("{what} must be a UUID.")))
+    }
 }
 
-fn is_valid_greeting_key(key: &str) -> bool {
-    (1..=30).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+fn owner_matches(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.is_empty() || value == owner)
 }
 
-fn check_trimmed_text(val: &Value, field: &str, max_len: usize) -> Result<String, String> {
-    let Some(raw) = val.as_str() else {
+fn artifact_visible(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value == owner)
+        && doc
+            .get("deletingAt")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        && doc.get("deletingAt").is_none_or(Value::is_null)
+}
+
+fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
+    store
+        .all(collection)
+        .into_iter()
+        .filter(|doc| owner_matches(doc, owner))
+        .collect()
+}
+
+fn owned_get(store: &Store, collection: &str, owner: &str, id: &str) -> Option<Value> {
+    store
+        .get(collection, id)
+        .filter(|doc| owner_matches(doc, owner))
+}
+
+fn int_field(value: &Value, key: &str) -> Option<i64> {
+    value.get(key).and_then(Value::as_i64)
+}
+
+fn bool_field(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn string_field(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|entry| !entry.is_empty())
+}
+
+fn now_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+fn iso_ms(value: i64) -> String {
+    iso_now_from_millis(value)
+}
+
+fn iso_now_from_millis(value: i64) -> String {
+    chrono::DateTime::<Utc>::from_timestamp_millis(value)
+        .map(crate::util::iso)
+        .unwrap_or_else(iso_now)
+}
+
+fn millis(value: Option<&str>) -> Option<i64> {
+    value
+        .and_then(parse_iso)
+        .map(|date| date.timestamp_millis())
+}
+
+fn time_zone(store: &Store) -> chrono_tz::Tz {
+    let preferences = preferences_state(store);
+    crate::util::zone(
+        preferences
+            .get("timeZone")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    )
+}
+
+fn local_day_start(store: &Store, days_back: i64) -> i64 {
+    let zone = time_zone(store);
+    let today = Utc::now().with_timezone(&zone).date_naive() - Duration::days(days_back);
+    today
+        .and_hms_opt(0, 0, 0)
+        .and_then(|naive| zone.from_local_datetime(&naive).earliest())
+        .map(|date| date.timestamp_millis())
+        .unwrap_or_else(now_ms)
+}
+
+fn strict_keys(object: &Map<String, Value>, allowed: &[&str], what: &str) -> Result<(), String> {
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("Unexpected field '{key}' in {what}."));
+        }
+    }
+    Ok(())
+}
+
+fn required_object<'a>(body: &'a Value, what: &str) -> Result<&'a Map<String, Value>, String> {
+    body.as_object()
+        .ok_or_else(|| format!("{what} must be an object."))
+}
+
+fn trimmed_text(value: &Value, field: &str, max: usize) -> Result<String, String> {
+    let Some(raw) = value.as_str() else {
         return Err(format!("{field} must be a string."));
     };
     let trimmed = raw.trim();
-    if trimmed.chars().count() > max_len {
-        return Err(format!("{field} must be at most {max_len} characters."));
+    if trimmed.chars().count() > max {
+        return Err(format!("{field} must be at most {max} characters."));
     }
     Ok(trimmed.to_string())
 }
 
-fn check_trimmed_item_list(
-    val: &Value,
+fn bounded_int(value: &Value, field: &str, min: i64, max: i64) -> Result<i64, String> {
+    let Some(number) = value.as_i64() else {
+        return Err(format!("{field} must be a whole number."));
+    };
+    if number < min || number > max {
+        return Err(format!("{field} must be between {min} and {max}."));
+    }
+    Ok(number)
+}
+
+fn item_list(
+    value: &Value,
     field: &str,
     max_items: usize,
     max_len: usize,
 ) -> Result<Vec<Value>, String> {
-    let Some(arr) = val.as_array() else {
+    let Some(items) = value.as_array() else {
         return Err(format!("{field} must be a list."));
     };
-    if arr.len() > max_items {
+    if items.len() > max_items {
         return Err(format!("{field} accepts at most {max_items} items."));
     }
-    let mut out = Vec::with_capacity(arr.len());
-    for entry in arr {
-        let s = check_trimmed_text(entry, field, max_len)?;
-        if s.is_empty() {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let text = trimmed_text(item, field, max_len)?;
+        if text.is_empty() {
             return Err(format!("{field} items cannot be empty."));
         }
-        out.push(json!(s));
+        out.push(json!(text));
     }
     Ok(out)
 }
 
-fn check_int_bound(val: &Value, field: &str, min: i64, max: i64) -> Result<i64, String> {
-    let Some(n) = val.as_i64() else {
-        return Err(format!("{field} must be a whole number."));
-    };
-    if n < min || n > max {
-        return Err(format!("{field} must be between {min} and {max}."));
-    }
-    Ok(n)
+fn clean_word(value: &str, max: usize) -> String {
+    value
+        .chars()
+        .filter(|character| {
+            !character.is_control()
+                && *character != '{'
+                && *character != '}'
+                && *character != '\u{2028}'
+                && *character != '\u{2029}'
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
-fn is_valid_http_url(raw: &str) -> bool {
-    let trimmed = raw.trim();
+fn cv_label(value: &str) -> String {
+    clean_word(value, 80)
+}
+
+fn is_language_tag(value: &str) -> bool {
+    let trimmed = value.trim();
+    let mut parts = trimmed.split('-');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if !(2..=3).contains(&first.len()) || !first.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return false;
+    }
+    for part in parts {
+        if !(2..=8).contains(&part.len())
+            || !part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return false;
+        }
+    }
+    !trimmed.is_empty()
+}
+
+fn is_http_url(value: &str) -> bool {
+    let trimmed = value.trim();
     if trimmed.is_empty()
         || trimmed.chars().count() > 500
-        || trimmed.chars().any(char::is_whitespace)
+        || trimmed
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
     {
         return false;
     }
@@ -502,25 +394,763 @@ fn is_valid_http_url(raw: &str) -> bool {
     !host.is_empty() && !host.contains('\\')
 }
 
-fn validate_strict_keys(
-    obj: &serde_json::Map<String, Value>,
-    allowed: &[&str],
-    scope: &str,
-) -> Result<(), String> {
-    for k in obj.keys() {
-        if !allowed.contains(&k.as_str()) {
-            return Err(format!("Unexpected field '{k}' in {scope}."));
+fn unknown_placeholders(body: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        let candidate = &after[..end];
+        if !candidate.contains('{') {
+            if !JOB_PLACEHOLDERS.contains(&candidate) && !bad.iter().any(|name| name == candidate) {
+                bad.push(candidate.to_string());
+            }
+            rest = &after[end + 1..];
+        } else {
+            rest = after;
         }
     }
-    Ok(())
+    bad
 }
 
-fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
-    let Some(obj) = raw.as_object() else {
-        return Err("Profile patch must be an object.".to_string());
+fn cv_kind(name: &str, mime: &str) -> Option<&'static str> {
+    let base = mime.split(';').next().unwrap_or("").trim();
+    if base == CV_MIME_PDF {
+        return Some(CV_MIME_PDF);
+    }
+    if base == CV_MIME_DOCX {
+        return Some(CV_MIME_DOCX);
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".pdf") {
+        Some(CV_MIME_PDF)
+    } else if lower.ends_with(".docx") {
+        Some(CV_MIME_DOCX)
+    } else {
+        None
+    }
+}
+
+fn cv_pdf_path(id: &str) -> String {
+    format!("{CV_FOLDER}/output/cv-{id}.pdf")
+}
+
+fn archived(cv: &Value) -> bool {
+    cv.get("archivedAt")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+}
+
+fn is_main(cv: &Value) -> bool {
+    bool_field(cv, "isMain")
+}
+
+fn cv_rows(store: &Store, owner: &str, include_archived: bool, id: Option<&str>) -> Vec<Value> {
+    let mut rows: Vec<Value> = owned_docs(store, "cvs", owner)
+        .into_iter()
+        .filter(|cv| include_archived || !archived(cv))
+        .filter(|cv| id.is_none_or(|wanted| text(cv, "id") == wanted))
+        .collect();
+    rows.sort_by(|left, right| {
+        is_main(right)
+            .cmp(&is_main(left))
+            .then_with(|| text(right, "createdAt").cmp(&text(left, "createdAt")))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    rows
+}
+
+#[allow(clippy::result_large_err)]
+fn one_cv(store: &Store, owner: &str, id: &str, include_archived: bool) -> Result<Value, Reply> {
+    let id = parse_uuid(id, "The CV id")?;
+    cv_rows(store, owner, include_archived, Some(&id))
+        .into_iter()
+        .next()
+        .ok_or_else(|| Reply::error(404, "CV not found."))
+}
+
+fn cv_artifact(store: &Store, owner: &str, id: &str) -> Option<Value> {
+    if id.is_empty() {
+        return None;
+    }
+    store
+        .get("artifacts", id)
+        .filter(|artifact| artifact_visible(artifact, owner))
+}
+
+fn cv_uploaded_pdf(artifact: Option<&Value>) -> bool {
+    let Some(artifact) = artifact else {
+        return false;
     };
-    validate_strict_keys(
-        obj,
+    let name = text(artifact, "name");
+    !name.is_empty() && cv_kind(&name, &text(artifact, "mimeType")) == Some(CV_MIME_PDF)
+}
+
+fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
+    let artifact_id = text(cv, "artifactId");
+    let artifact = cv_artifact(store, owner, &artifact_id);
+    let original = match artifact.as_ref() {
+        Some(artifact) if !text(artifact, "name").is_empty() => json!({
+            "id": artifact_id,
+            "name": text(artifact, "name"),
+            "mimeType": text(artifact, "mimeType"),
+            "url": format!("/api/artifacts/{artifact_id}")
+        }),
+        _ => Value::Null,
+    };
+    let pdf_artifact_id = text(cv, "pdfArtifactId");
+    let pdf = if cv_uploaded_pdf(artifact.as_ref()) {
+        json!({
+            "id": artifact_id,
+            "name": text(artifact.as_ref().unwrap_or(&Value::Null), "name"),
+            "url": format!("/api/artifacts/{artifact_id}")
+        })
+    } else if int_field(cv, "pdfRevision") == int_field(cv, "revision").or(Some(0))
+        && !pdf_artifact_id.is_empty()
+    {
+        match cv_artifact(store, owner, &pdf_artifact_id) {
+            Some(pdf) if !text(&pdf, "name").is_empty() => json!({
+                "id": pdf_artifact_id,
+                "name": text(&pdf, "name"),
+                "url": format!("/api/artifacts/{pdf_artifact_id}")
+            }),
+            _ => Value::Null,
+        }
+    } else {
+        Value::Null
+    };
+    let markdown = text(cv, "markdown");
+    json!({
+        "id": text(cv, "id"),
+        "label": text(cv, "label"),
+        "isMain": is_main(cv),
+        "status": if markdown.is_empty() { "converting" } else { "ready" },
+        "revision": int_field(cv, "revision").unwrap_or(0),
+        "markdown": markdown,
+        "file": original,
+        "pdf": pdf,
+        "pdfFile": cv_pdf_path(&text(cv, "id")),
+        "converting": cv_converting(store, owner, cv),
+        "createdAt": text(cv, "createdAt"),
+        "updatedAt": text(cv, "updatedAt")
+    })
+}
+
+fn cv_converting(store: &Store, owner: &str, cv: &Value) -> bool {
+    let session = text(cv, "conversionSession");
+    if session.is_empty() {
+        return false;
+    }
+    let task = owned_get(store, "tasks", owner, &session);
+    let open = task
+        .as_ref()
+        .is_some_and(|task| text(task, "state") == "open");
+    let started = millis(Some(&text(cv, "conversionStartedAt")))
+        .is_some_and(|value| value > now_ms() - 120_000);
+    open || (task.is_none() && started)
+}
+
+fn keep_revisions(store: &Store, collection: &str, owner: &str, kind: &str, cv_id: Option<&str>) {
+    let mut rows: Vec<(String, String, i64)> = store
+        .pairs(collection)
+        .into_iter()
+        .filter(|(_, doc)| owner_matches(doc, owner) && text(doc, "kind") == kind)
+        .filter(|(_, doc)| {
+            cv_id.is_none_or(|wanted| doc.get("cvId").and_then(Value::as_str) == Some(wanted))
+        })
+        .map(|(id, doc)| {
+            (
+                id,
+                text(&doc, "createdAt"),
+                int_field(&doc, "revision").unwrap_or(0),
+            )
+        })
+        .collect();
+    rows.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| right.2.cmp(&left.2)));
+    for (id, _, _) in rows.into_iter().skip(KEPT_REVISIONS) {
+        store.delete(collection, &id);
+    }
+}
+
+fn compare_revisions(left: &Value, right: &Value) -> std::cmp::Ordering {
+    text(right, "createdAt")
+        .cmp(&text(left, "createdAt"))
+        .then_with(|| {
+            int_field(right, "revision")
+                .unwrap_or(0)
+                .cmp(&int_field(left, "revision").unwrap_or(0))
+        })
+        .then_with(|| text(left, "id").cmp(&text(right, "id")))
+}
+
+fn snapshot_cv(
+    store: &Store,
+    owner: &str,
+    cv_id: &str,
+    revision: i64,
+    markdown: &str,
+    actor: &str,
+) {
+    let id = uuid();
+    let _ = store.put(
+        "job_cv_revisions",
+        &id,
+        &json!({
+            "id": id,
+            "owner": owner,
+            "kind": "cv",
+            "cvId": cv_id,
+            "revision": revision,
+            "actor": actor,
+            "createdAt": iso_now(),
+            "data": { "markdown": markdown }
+        }),
+    );
+    keep_revisions(store, "job_cv_revisions", owner, "cv", Some(cv_id));
+}
+
+fn cv_revisions(store: &Store, owner: &str, cv_id: &str) -> Vec<Value> {
+    let mut rows: Vec<Value> = owned_docs(store, "job_cv_revisions", owner)
+        .into_iter()
+        .filter(|doc| text(doc, "kind") == "cv")
+        .filter(|doc| doc.get("cvId").and_then(Value::as_str) == Some(cv_id))
+        .collect();
+    rows.sort_by(compare_revisions);
+    rows.into_iter()
+        .map(|doc| {
+            json!({
+                "id": text(&doc, "id"),
+                "revision": int_field(&doc, "revision").unwrap_or(0),
+                "actor": text(&doc, "actor"),
+                "createdAt": text(&doc, "createdAt"),
+                "data": doc.get("data").cloned().unwrap_or_else(|| json!({}))
+            })
+        })
+        .collect()
+}
+
+fn expire_artifacts(store: &Store, owner: &str, ids: &[Option<String>], cv_id: &str) {
+    for id in ids.iter().flatten() {
+        let referenced = owned_docs(store, "cvs", owner).iter().any(|cv| {
+            text(cv, "id") != cv_id
+                && (text(cv, "artifactId") == *id || text(cv, "pdfArtifactId") == *id)
+        });
+        if referenced {
+            continue;
+        }
+        if let Some(mut artifact) = cv_artifact(store, owner, id) {
+            artifact["expiresAt"] = json!(iso_now());
+            let _ = store.put("artifacts", id, &artifact);
+        }
+    }
+}
+
+fn promote_main(store: &Store, owner: &str) {
+    let mut active = owned_docs(store, "cvs", owner)
+        .into_iter()
+        .filter(|cv| !archived(cv))
+        .collect::<Vec<Value>>();
+    if active.iter().any(is_main) {
+        return;
+    }
+    active.sort_by(|left, right| {
+        text(right, "updatedAt")
+            .cmp(&text(left, "updatedAt"))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    if let Some(first) = active.first_mut() {
+        first["isMain"] = json!(true);
+        let _ = store.put("cvs", &text(first, "id"), first);
+    }
+}
+
+fn setup(ctx: &Ctx) -> Reply {
+    let main = cv_rows(ctx.store, ctx.owner, false, None)
+        .into_iter()
+        .find(is_main);
+    let state = profile_state(ctx.store);
+    let templates = saved_templates(ctx.store);
+    let profile_revision = int_field(&state, "revision").unwrap_or(0);
+    Reply::ok(json!({
+        "items": [
+            { "key": "cv", "done": main.as_ref().is_some_and(|cv| !text(cv, "markdown").is_empty()) },
+            { "key": "profile", "done": profile_revision > 0 },
+            { "key": "templates", "done": !templates.is_empty() }
+        ],
+        "mainCv": main.map(|cv| json!({
+            "id": text(&cv, "id"),
+            "label": text(&cv, "label"),
+            "status": if text(&cv, "markdown").is_empty() { "converting" } else { "ready" }
+        }))
+    }))
+}
+
+fn cvs(ctx: &Ctx) -> Reply {
+    Reply::ok(Value::Array(
+        cv_rows(ctx.store, ctx.owner, false, None)
+            .iter()
+            .map(|cv| cv_view(ctx.store, ctx.owner, cv))
+            .collect(),
+    ))
+}
+
+fn upload_cv(ctx: &Ctx) -> Reply {
+    let object = match required_object(&ctx.body, "The new CV") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["uploadId", "label"], "The new CV") {
+        return Reply::error(400, error);
+    }
+    let upload_id = match parse_uuid(&text(&ctx.body, "uploadId"), "The upload id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let label = match object.get("label") {
+        None => None,
+        Some(value) => {
+            let Some(raw) = value.as_str() else {
+                return Reply::error(400, "The CV label must be a string.");
+            };
+            if raw.chars().count() > 1000 {
+                return Reply::error(400, "The CV label must be at most 1000 characters.");
+            }
+            let label = cv_label(raw);
+            if label.is_empty() {
+                return Reply::error(400, "A CV label needs at least one visible character.");
+            }
+            Some(label)
+        }
+    };
+    let Some(artifact) = ctx.store.get("artifacts", &upload_id) else {
+        return Reply::error(400, "The upload is unavailable. Choose the file again.");
+    };
+    if !artifact_visible(&artifact, ctx.owner) {
+        return Reply::error(400, "The upload is unavailable. Choose the file again.");
+    }
+    let file_name = text(&artifact, "name");
+    if cv_kind(&file_name, &text(&artifact, "mimeType")).is_none() {
+        return Reply::error(400, "A CV must be a PDF or a Word (.docx) file.");
+    }
+    let active = cv_rows(ctx.store, ctx.owner, false, None);
+    if active.iter().any(|cv| text(cv, "artifactId") == upload_id) {
+        return Reply::error(409, "This file is already in your CVs.");
+    }
+    let id = uuid();
+    let now = iso_now();
+    let label = label.unwrap_or_else(|| {
+        let without_extension = file_name
+            .rsplit_once('.')
+            .map_or(file_name.as_str(), |(base, _)| base);
+        let cleaned = cv_label(without_extension);
+        if cleaned.is_empty() {
+            "CV".to_string()
+        } else {
+            cleaned
+        }
+    });
+    let cv = json!({
+        "id": id,
+        "owner": ctx.owner,
+        "label": label,
+        "artifactId": upload_id,
+        "pdfArtifactId": Value::Null,
+        "pdfRevision": Value::Null,
+        "markdown": "",
+        "revision": 0,
+        "isMain": active.is_empty(),
+        "conversionSession": Value::Null,
+        "conversionStartedAt": Value::Null,
+        "createdAt": now,
+        "updatedAt": now,
+        "archivedAt": Value::Null
+    });
+    if let Err(error) = ctx.store.put("cvs", &id, &cv) {
+        return Reply::error(500, error);
+    }
+    notify_jobs(ctx);
+    let view = cv_view(ctx.store, ctx.owner, &cv);
+    Reply::ok(json!({
+        "cv": view,
+        "conversion": "New chats are unavailable on this server."
+    }))
+}
+
+fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
+    let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    match (ctx.method, parts.as_slice()) {
+        ("GET", [id]) => match one_cv(ctx.store, ctx.owner, id, false) {
+            Ok(cv) => Reply::ok(cv_view(ctx.store, ctx.owner, &cv)),
+            Err(reply) => reply,
+        },
+        ("PATCH", [id]) => patch_cv(ctx, id),
+        ("POST", [id, "main"]) => match one_cv(ctx.store, ctx.owner, id, false) {
+            Ok(cv) if is_main(&cv) => {
+                notify_jobs(ctx);
+                Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
+            }
+            Ok(cv) => {
+                for existing in owned_docs(ctx.store, "cvs", ctx.owner) {
+                    let existing_id = text(&existing, "id");
+                    if existing_id == text(&cv, "id") || is_main(&existing) {
+                        let mut updated = existing.clone();
+                        updated["isMain"] = json!(existing_id == text(&cv, "id"));
+                        if existing_id == text(&cv, "id") {
+                            updated["updatedAt"] = json!(iso_now());
+                        }
+                        let _ = ctx.store.put("cvs", &existing_id, &updated);
+                    }
+                }
+                match one_cv(ctx.store, ctx.owner, id, false) {
+                    Ok(cv) => {
+                        notify_jobs(ctx);
+                        Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
+                    }
+                    Err(reply) => reply,
+                }
+            }
+            Err(reply) => reply,
+        },
+        ("POST", [id, "archive"]) => match one_cv(ctx.store, ctx.owner, id, false) {
+            Ok(cv) => {
+                let was_main = is_main(&cv);
+                let mut updated = cv.clone();
+                updated["archivedAt"] = json!(iso_now());
+                updated["isMain"] = json!(false);
+                updated["updatedAt"] = json!(iso_now());
+                let _ = ctx.store.put("cvs", &text(&cv, "id"), &updated);
+                if was_main {
+                    promote_main(ctx.store, ctx.owner);
+                }
+                notify_jobs(ctx);
+                Reply::ok(json!({ "ok": true }))
+            }
+            Err(reply) => reply,
+        },
+        ("POST", [_id, "convert"]) => {
+            Reply::error(503, "New chats are unavailable on this server.")
+        }
+        ("GET", [id, "revisions"]) => match one_cv(ctx.store, ctx.owner, id, false) {
+            Ok(cv) => Reply::ok(Value::Array(cv_revisions(
+                ctx.store,
+                ctx.owner,
+                &text(&cv, "id"),
+            ))),
+            Err(reply) => reply,
+        },
+        ("POST", [id, "revisions", revision, "restore"]) => {
+            match one_cv(ctx.store, ctx.owner, id, false) {
+                Ok(cv) => {
+                    let revision = match parse_uuid(revision, "The revision id") {
+                        Ok(revision) => revision,
+                        Err(reply) => return reply,
+                    };
+                    let Some(earlier) =
+                        owned_get(ctx.store, "job_cv_revisions", ctx.owner, &revision)
+                            .filter(|doc| text(doc, "kind") == "cv")
+                            .filter(|doc| {
+                                doc.get("cvId").and_then(Value::as_str) == Some(&text(&cv, "id"))
+                            })
+                    else {
+                        return Reply::error(404, "That earlier version is no longer kept.");
+                    };
+                    let markdown = earlier
+                        .pointer("/data/markdown")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    match edit_cv(ctx.store, ctx.owner, &cv, None, Some(markdown), None) {
+                        Ok(cv) => {
+                            notify_jobs(ctx);
+                            Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
+                        }
+                        Err(reply) => reply,
+                    }
+                }
+                Err(reply) => reply,
+            }
+        }
+        ("DELETE", [id]) => match one_cv(ctx.store, ctx.owner, id, true) {
+            Ok(cv) => {
+                let was_main = is_main(&cv);
+                expire_artifacts(
+                    ctx.store,
+                    ctx.owner,
+                    &[
+                        string_field(&cv, "artifactId"),
+                        string_field(&cv, "pdfArtifactId"),
+                    ],
+                    &text(&cv, "id"),
+                );
+                for revision in owned_docs(ctx.store, "job_cv_revisions", ctx.owner)
+                    .into_iter()
+                    .filter(|doc| doc.get("cvId").and_then(Value::as_str) == Some(&text(&cv, "id")))
+                {
+                    ctx.store.delete("job_cv_revisions", &text(&revision, "id"));
+                }
+                ctx.store.delete("cvs", &text(&cv, "id"));
+                if was_main {
+                    promote_main(ctx.store, ctx.owner);
+                }
+                notify_jobs(ctx);
+                Reply::ok(json!({ "ok": true }))
+            }
+            Err(reply) => reply,
+        },
+        _ => Reply::error(404, "CV not found."),
+    }
+}
+
+fn patch_cv(ctx: &Ctx, id: &str) -> Reply {
+    let object = match required_object(&ctx.body, "The CV change") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["label", "markdown", "revision"], "The CV change") {
+        return Reply::error(400, error);
+    }
+    if object.get("label").is_none() && object.get("markdown").is_none() {
+        return Reply::error(400, "Send a label, markdown or both.");
+    }
+    let label = match object.get("label") {
+        None => None,
+        Some(value) => {
+            let Some(raw) = value.as_str() else {
+                return Reply::error(400, "The CV label must be a string.");
+            };
+            if raw.chars().count() > 1000 {
+                return Reply::error(400, "The CV label must be at most 1000 characters.");
+            }
+            let label = cv_label(raw);
+            if label.is_empty() {
+                return Reply::error(400, "A CV label needs at least one visible character.");
+            }
+            Some(label)
+        }
+    };
+    let markdown = match object.get("markdown") {
+        None => None,
+        Some(value) => {
+            let Some(raw) = value.as_str() else {
+                return Reply::error(400, "The CV text must be a string.");
+            };
+            let trimmed = raw.trim();
+            if trimmed.chars().count() > 200_000 {
+                return Reply::error(400, "The CV text must be at most 200000 characters.");
+            }
+            Some(trimmed.to_string())
+        }
+    };
+    let revision = match object.get("revision") {
+        None => None,
+        Some(value) => match value.as_i64() {
+            Some(number) if number >= 0 => Some(number),
+            _ => return Reply::error(400, "The CV revision must be a whole number of 0 or more."),
+        },
+    };
+    let cv = match one_cv(ctx.store, ctx.owner, id, false) {
+        Ok(cv) => cv,
+        Err(reply) => return reply,
+    };
+    match edit_cv(ctx.store, ctx.owner, &cv, label, markdown, revision) {
+        Ok(cv) => {
+            notify_jobs(ctx);
+            Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
+        }
+        Err(reply) => reply,
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn edit_cv(
+    store: &Store,
+    owner: &str,
+    cv: &Value,
+    label: Option<String>,
+    markdown: Option<String>,
+    revision: Option<i64>,
+) -> Result<Value, Reply> {
+    let current_revision = int_field(cv, "revision").unwrap_or(0);
+    if revision.is_some_and(|value| value != current_revision) {
+        return Err(Reply::error(
+            409,
+            format!(
+                "This CV's text changed while you were editing it; it is now at version {current_revision}. Load the newer version, then make your change again."
+            ),
+        ));
+    }
+    let mut updated = cv.clone();
+    if let Some(label) = label
+        && label != text(cv, "label")
+    {
+        updated["label"] = json!(label);
+        updated["updatedAt"] = json!(iso_now());
+    }
+    if let Some(markdown) = markdown
+        && markdown != text(cv, "markdown")
+    {
+        let next_revision = current_revision + 1;
+        updated["markdown"] = json!(markdown);
+        updated["revision"] = json!(next_revision);
+        updated["pdfArtifactId"] = Value::Null;
+        updated["pdfRevision"] = Value::Null;
+        updated["updatedAt"] = json!(iso_now());
+        expire_artifacts(
+            store,
+            owner,
+            &[string_field(cv, "pdfArtifactId")],
+            &text(cv, "id"),
+        );
+        snapshot_cv(
+            store,
+            owner,
+            &text(cv, "id"),
+            next_revision,
+            &markdown,
+            "owner",
+        );
+    }
+    if let Err(error) = store.put("cvs", &text(cv, "id"), &updated) {
+        return Err(Reply::error(500, error));
+    }
+    Ok(updated)
+}
+
+fn default_profile() -> Value {
+    json!({
+        "name": "",
+        "intro": "",
+        "location": "",
+        "targetRoles": [],
+        "regions": [],
+        "languages": [],
+        "languageRule": { "default": "en", "byCountry": {} },
+        "programmes": [],
+        "workAuthorization": "",
+        "links": [],
+        "followUpDays": 3,
+        "inviteLimits": { "daily": 15, "weekly": 80 },
+        "noLuck": { "noAcceptDays": 7, "noReplyDays": 5 },
+        "waves": { "size": 5, "max": 10 },
+        "applyLimits": { "daily": 3, "perCompany": 2 }
+    })
+}
+
+fn merge_missing(target: &mut Value, defaults: &Value) {
+    if let (Some(target), Some(defaults)) = (target.as_object_mut(), defaults.as_object()) {
+        for (key, value) in defaults {
+            match target.get_mut(key) {
+                None => {
+                    target.insert(key.clone(), value.clone());
+                }
+                Some(existing) if existing.is_object() && value.is_object() => {
+                    merge_missing(existing, value);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn profile_state(store: &Store) -> Value {
+    let stored = store.setting("job_profile").unwrap_or_else(|| json!({}));
+    let mut profile = stored
+        .get("profile")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    merge_missing(&mut profile, &default_profile());
+    let profile = validate_profile(&profile).unwrap_or_else(|_| default_profile());
+    let portals = stored
+        .get("portals")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    json!({
+        "profile": profile,
+        "portals": portals,
+        "revision": int_field(&stored, "revision").unwrap_or(0),
+        "templatesRevision": int_field(&stored, "templatesRevision").unwrap_or(0)
+    })
+}
+
+#[allow(clippy::result_large_err)]
+fn save_profile(
+    store: &Store,
+    owner: &str,
+    profile: &Value,
+    portals: Option<&Value>,
+    actor: &str,
+    expected: Option<i64>,
+) -> Result<i64, Reply> {
+    let current = profile_state(store);
+    let current_revision = int_field(&current, "revision").unwrap_or(0);
+    if expected.is_some_and(|value| value != current_revision) {
+        return Err(Reply::error(
+            409,
+            format!(
+                "The profile changed while you were editing it; it is now at version {current_revision}. Reload it, then make your change again."
+            ),
+        ));
+    }
+    let portals = portals
+        .cloned()
+        .unwrap_or_else(|| current["portals"].clone());
+    if current_revision > 0 && profile == &current["profile"] && portals == current["portals"] {
+        return Ok(current_revision);
+    }
+    let revision = current_revision + 1;
+    let mut stored = store
+        .setting("job_profile")
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    stored["profile"] = profile.clone();
+    stored["portals"] = portals.clone();
+    stored["revision"] = json!(revision);
+    if stored.get("templatesRevision").is_none() {
+        stored["templatesRevision"] = json!(0);
+    }
+    store.set_setting("job_profile", &stored);
+    let id = uuid();
+    let _ = store.put(
+        "job_profile_revisions",
+        &id,
+        &json!({
+            "id": id,
+            "owner": owner,
+            "kind": "profile",
+            "cvId": Value::Null,
+            "revision": revision,
+            "actor": actor,
+            "createdAt": iso_now(),
+            "data": { "profile": profile, "portals": portals }
+        }),
+    );
+    keep_revisions(store, "job_profile_revisions", owner, "profile", None);
+    Ok(revision)
+}
+
+fn profile_view_data(store: &Store) -> Value {
+    let state = profile_state(store);
+    json!({
+        "profile": state["profile"].clone(),
+        "portals": state["portals"].clone(),
+        "revision": int_field(&state, "revision").unwrap_or(0)
+    })
+}
+
+fn profile(ctx: &Ctx) -> Reply {
+    Reply::ok(profile_view_data(ctx.store))
+}
+
+fn validate_profile(body: &Value) -> Result<Value, String> {
+    let object = body
+        .as_object()
+        .ok_or_else(|| "The profile must be an object.".to_string())?;
+    strict_keys(
+        object,
         &[
             "name",
             "intro",
@@ -532,208 +1162,1591 @@ fn validate_and_normalize_profile_patch(raw: &Value) -> Result<Value, String> {
             "programmes",
             "workAuthorization",
             "links",
+            "followUpDays",
             "inviteLimits",
             "noLuck",
             "waves",
+            "applyLimits",
         ],
-        "profile",
+        "The profile",
     )?;
-    let mut clean = serde_json::Map::new();
-    for (k, v) in obj {
-        match k.as_str() {
-            "name" => {
-                clean.insert(k.clone(), json!(check_trimmed_text(v, "name", 120)?));
-            }
-            "intro" => {
-                clean.insert(k.clone(), json!(check_trimmed_text(v, "intro", 600)?));
-            }
-            "location" => {
-                clean.insert(k.clone(), json!(check_trimmed_text(v, "location", 200)?));
-            }
-            "workAuthorization" => {
-                clean.insert(
-                    k.clone(),
-                    json!(check_trimmed_text(v, "workAuthorization", 400)?),
-                );
-            }
-            "targetRoles" => {
-                clean.insert(
-                    k.clone(),
-                    Value::Array(check_trimmed_item_list(v, "targetRoles", 30, 120)?),
-                );
-            }
-            "regions" => {
-                clean.insert(
-                    k.clone(),
-                    Value::Array(check_trimmed_item_list(v, "regions", 30, 120)?),
-                );
-            }
-            "languages" => {
-                clean.insert(
-                    k.clone(),
-                    Value::Array(check_trimmed_item_list(v, "languages", 20, 60)?),
-                );
-            }
-            "languageRule" => {
-                let Some(lr) = v.as_object() else {
-                    return Err("languageRule must be an object.".to_string());
-                };
-                validate_strict_keys(lr, &["default", "byCountry"], "languageRule")?;
-                let mut lr_clean = serde_json::Map::new();
-                if let Some(def_val) = lr.get("default") {
-                    let s = check_trimmed_text(def_val, "languageRule.default", 32)?;
-                    if !is_valid_language_tag(&s) {
-                        return Err("Use a language tag such as en or fr-CA.".to_string());
-                    }
-                    lr_clean.insert("default".to_string(), json!(s));
-                }
-                if let Some(bc_val) = lr.get("byCountry") {
-                    let Some(bc_map) = bc_val.as_object() else {
-                        return Err("languageRule.byCountry must be an object.".to_string());
-                    };
-                    let mut bc_clean = serde_json::Map::new();
-                    for (cc, lang_val) in bc_map {
-                        if !is_valid_country_code(cc) {
-                            return Err("Use a two-letter country code such as CA.".to_string());
-                        }
-                        let lang = check_trimmed_text(lang_val, "languageRule.byCountry", 32)?;
-                        if !is_valid_language_tag(&lang) {
-                            return Err("Use a language tag such as en or fr-CA.".to_string());
-                        }
-                        bc_clean.insert(cc.clone(), json!(lang));
-                    }
-                    lr_clean.insert("byCountry".to_string(), Value::Object(bc_clean));
-                }
-                clean.insert(k.clone(), Value::Object(lr_clean));
-            }
-            "programmes" => {
-                let Some(arr) = v.as_array() else {
-                    return Err("programmes must be a list.".to_string());
-                };
-                if arr.len() > 50 {
-                    return Err("programmes accepts at most 50 items.".to_string());
-                }
-                let mut items = Vec::with_capacity(arr.len());
-                for p in arr {
-                    let Some(po) = p.as_object() else {
-                        return Err("Each programme must be an object.".to_string());
-                    };
-                    validate_strict_keys(po, &["name", "tracks"], "programme")?;
-                    let pname = check_trimmed_text(
-                        po.get("name").unwrap_or(&Value::Null),
-                        "programme.name",
-                        160,
-                    )?;
-                    if pname.is_empty() {
-                        return Err("Programme name cannot be empty.".to_string());
-                    }
-                    let tracks = check_trimmed_item_list(
-                        po.get("tracks").unwrap_or(&Value::Null),
-                        "programme.tracks",
-                        50,
-                        160,
-                    )?;
-                    items.push(json!({ "name": pname, "tracks": tracks }));
-                }
-                clean.insert(k.clone(), Value::Array(items));
-            }
-            "links" => {
-                let Some(arr) = v.as_array() else {
-                    return Err("links must be a list.".to_string());
-                };
-                if arr.len() > 20 {
-                    return Err("links accepts at most 20 items.".to_string());
-                }
-                let mut items = Vec::with_capacity(arr.len());
-                for l in arr {
-                    let Some(lo) = l.as_object() else {
-                        return Err("Each link must be an object.".to_string());
-                    };
-                    validate_strict_keys(lo, &["label", "url"], "link")?;
-                    let label = check_trimmed_text(
-                        lo.get("label").unwrap_or(&Value::Null),
-                        "link.label",
-                        60,
-                    )?;
-                    if label.is_empty() {
-                        return Err("Link label cannot be empty.".to_string());
-                    }
-                    let url_raw = lo.get("url").and_then(Value::as_str).unwrap_or("");
-                    if !is_valid_http_url(url_raw) {
-                        return Err("Enter a valid URL for link.".to_string());
-                    }
-                    items.push(json!({ "label": label, "url": url_raw.trim() }));
-                }
-                clean.insert(k.clone(), Value::Array(items));
-            }
-            "inviteLimits" => {
-                let Some(il) = v.as_object() else {
-                    return Err("inviteLimits must be an object.".to_string());
-                };
-                validate_strict_keys(il, &["daily", "weekly"], "inviteLimits")?;
-                let mut il_clean = serde_json::Map::new();
-                if let Some(d) = il.get("daily") {
-                    il_clean.insert(
-                        "daily".to_string(),
-                        json!(check_int_bound(d, "inviteLimits.daily", 0, 100)?),
-                    );
-                }
-                if let Some(w) = il.get("weekly") {
-                    il_clean.insert(
-                        "weekly".to_string(),
-                        json!(check_int_bound(w, "inviteLimits.weekly", 0, 500)?),
-                    );
-                }
-                clean.insert(k.clone(), Value::Object(il_clean));
-            }
-            "noLuck" => {
-                let Some(nl) = v.as_object() else {
-                    return Err("noLuck must be an object.".to_string());
-                };
-                validate_strict_keys(nl, &["noAcceptDays", "noReplyDays"], "noLuck")?;
-                let mut nl_clean = serde_json::Map::new();
-                if let Some(a) = nl.get("noAcceptDays") {
-                    nl_clean.insert(
-                        "noAcceptDays".to_string(),
-                        json!(check_int_bound(a, "noLuck.noAcceptDays", 1, 90)?),
-                    );
-                }
-                if let Some(r) = nl.get("noReplyDays") {
-                    nl_clean.insert(
-                        "noReplyDays".to_string(),
-                        json!(check_int_bound(r, "noLuck.noReplyDays", 1, 90)?),
-                    );
-                }
-                clean.insert(k.clone(), Value::Object(nl_clean));
-            }
-            "waves" => {
-                let Some(wv) = v.as_object() else {
-                    return Err("waves must be an object.".to_string());
-                };
-                validate_strict_keys(wv, &["size", "max"], "waves")?;
-                let mut wv_clean = serde_json::Map::new();
-                if let Some(s) = wv.get("size") {
-                    wv_clean.insert(
-                        "size".to_string(),
-                        json!(check_int_bound(s, "waves.size", 1, 50)?),
-                    );
-                }
-                if let Some(m) = wv.get("max") {
-                    wv_clean.insert(
-                        "max".to_string(),
-                        json!(check_int_bound(m, "waves.max", 1, 200)?),
-                    );
-                }
-                clean.insert(k.clone(), Value::Object(wv_clean));
-            }
-            _ => {}
+    for required in [
+        "name",
+        "intro",
+        "location",
+        "targetRoles",
+        "regions",
+        "languages",
+        "languageRule",
+        "programmes",
+        "workAuthorization",
+        "links",
+        "inviteLimits",
+        "noLuck",
+        "waves",
+    ] {
+        if object.get(required).is_none() {
+            return Err(format!("The profile needs {required}."));
         }
     }
+    let mut clean = Map::new();
+    clean.insert(
+        "name".to_string(),
+        json!(trimmed_text(&object["name"], "name", 120)?),
+    );
+    clean.insert(
+        "intro".to_string(),
+        json!(trimmed_text(&object["intro"], "intro", 600)?),
+    );
+    clean.insert(
+        "location".to_string(),
+        json!(trimmed_text(&object["location"], "location", 200)?),
+    );
+    clean.insert(
+        "targetRoles".to_string(),
+        Value::Array(item_list(&object["targetRoles"], "targetRoles", 30, 120)?),
+    );
+    clean.insert(
+        "regions".to_string(),
+        Value::Array(item_list(&object["regions"], "regions", 30, 120)?),
+    );
+    clean.insert(
+        "languages".to_string(),
+        Value::Array(item_list(&object["languages"], "languages", 20, 60)?),
+    );
+    let rule = object["languageRule"]
+        .as_object()
+        .ok_or_else(|| "languageRule must be an object.".to_string())?;
+    strict_keys(rule, &["default", "byCountry"], "languageRule")?;
+    let default = trimmed_text(
+        rule.get("default").unwrap_or(&Value::Null),
+        "languageRule.default",
+        32,
+    )?;
+    if !is_language_tag(&default) {
+        return Err("Use a language tag such as en or fr-CA.".to_string());
+    }
+    let countries = rule
+        .get("byCountry")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "languageRule.byCountry must be an object.".to_string())?;
+    let mut by_country = Map::new();
+    for (country, language) in countries {
+        if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
+            return Err("Use a two-letter country code such as CA.".to_string());
+        }
+        let language = trimmed_text(language, "languageRule.byCountry", 32)?;
+        if !is_language_tag(&language) {
+            return Err("Use a language tag such as en or fr-CA.".to_string());
+        }
+        by_country.insert(country.clone(), json!(language));
+    }
+    clean.insert(
+        "languageRule".to_string(),
+        json!({ "default": default, "byCountry": by_country }),
+    );
+    let programmes = object["programmes"]
+        .as_array()
+        .ok_or_else(|| "programmes must be a list.".to_string())?;
+    if programmes.len() > 50 {
+        return Err("programmes accepts at most 50 items.".to_string());
+    }
+    let mut clean_programmes = Vec::with_capacity(programmes.len());
+    for programme in programmes {
+        let programme = programme
+            .as_object()
+            .ok_or_else(|| "Each programme must be an object.".to_string())?;
+        strict_keys(programme, &["name", "tracks"], "programme")?;
+        let name = trimmed_text(
+            programme.get("name").unwrap_or(&Value::Null),
+            "programme.name",
+            160,
+        )?;
+        if name.is_empty() {
+            return Err("Programme name cannot be empty.".to_string());
+        }
+        let tracks = item_list(
+            programme.get("tracks").unwrap_or(&Value::Null),
+            "programme.tracks",
+            50,
+            160,
+        )?;
+        clean_programmes.push(json!({ "name": name, "tracks": tracks }));
+    }
+    clean.insert("programmes".to_string(), Value::Array(clean_programmes));
+    clean.insert(
+        "workAuthorization".to_string(),
+        json!(trimmed_text(
+            &object["workAuthorization"],
+            "workAuthorization",
+            400
+        )?),
+    );
+    let links = object["links"]
+        .as_array()
+        .ok_or_else(|| "links must be a list.".to_string())?;
+    if links.len() > 20 {
+        return Err("links accepts at most 20 items.".to_string());
+    }
+    let mut clean_links = Vec::with_capacity(links.len());
+    for link in links {
+        let link = link
+            .as_object()
+            .ok_or_else(|| "Each link must be an object.".to_string())?;
+        strict_keys(link, &["label", "url"], "link")?;
+        let label = trimmed_text(link.get("label").unwrap_or(&Value::Null), "link.label", 60)?;
+        if label.is_empty() {
+            return Err("Link label cannot be empty.".to_string());
+        }
+        let url = link.get("url").and_then(Value::as_str).unwrap_or("");
+        if !is_http_url(url) {
+            return Err("Enter a valid URL for link.".to_string());
+        }
+        clean_links.push(json!({ "label": label, "url": url.trim() }));
+    }
+    clean.insert("links".to_string(), Value::Array(clean_links));
+    let follow_up_days = match object.get("followUpDays") {
+        None => 3,
+        Some(value) => bounded_int(value, "followUpDays", 1, 30)?,
+    };
+    clean.insert("followUpDays".to_string(), json!(follow_up_days));
+    let invite_limits = object["inviteLimits"]
+        .as_object()
+        .ok_or_else(|| "inviteLimits must be an object.".to_string())?;
+    strict_keys(invite_limits, &["daily", "weekly"], "inviteLimits")?;
+    clean.insert(
+        "inviteLimits".to_string(),
+        json!({
+            "daily": bounded_int(invite_limits.get("daily").unwrap_or(&Value::Null), "inviteLimits.daily", 0, 100)?,
+            "weekly": bounded_int(invite_limits.get("weekly").unwrap_or(&Value::Null), "inviteLimits.weekly", 0, 500)?
+        }),
+    );
+    let no_luck = object["noLuck"]
+        .as_object()
+        .ok_or_else(|| "noLuck must be an object.".to_string())?;
+    strict_keys(no_luck, &["noAcceptDays", "noReplyDays"], "noLuck")?;
+    clean.insert(
+        "noLuck".to_string(),
+        json!({
+            "noAcceptDays": bounded_int(no_luck.get("noAcceptDays").unwrap_or(&Value::Null), "noLuck.noAcceptDays", 1, 90)?,
+            "noReplyDays": bounded_int(no_luck.get("noReplyDays").unwrap_or(&Value::Null), "noLuck.noReplyDays", 1, 90)?
+        }),
+    );
+    let waves = object["waves"]
+        .as_object()
+        .ok_or_else(|| "waves must be an object.".to_string())?;
+    strict_keys(waves, &["size", "max"], "waves")?;
+    clean.insert(
+        "waves".to_string(),
+        json!({
+            "size": bounded_int(waves.get("size").unwrap_or(&Value::Null), "waves.size", 1, 50)?,
+            "max": bounded_int(waves.get("max").unwrap_or(&Value::Null), "waves.max", 1, 200)?
+        }),
+    );
+    let apply_limits = match object.get("applyLimits") {
+        None => json!({ "daily": 3, "perCompany": 2 }),
+        Some(value) => {
+            let value = value
+                .as_object()
+                .ok_or_else(|| "applyLimits must be an object.".to_string())?;
+            strict_keys(value, &["daily", "perCompany"], "applyLimits")?;
+            json!({
+                "daily": bounded_int(value.get("daily").unwrap_or(&Value::Null), "applyLimits.daily", 0, 20)?,
+                "perCompany": bounded_int(value.get("perCompany").unwrap_or(&Value::Null), "applyLimits.perCompany", 1, 10)?
+            })
+        }
+    };
+    clean.insert("applyLimits".to_string(), apply_limits);
     Ok(Value::Object(clean))
 }
 
-fn unknown_placeholders(body: &str) -> Vec<String> {
-    let mut bad = Vec::new();
+fn update_profile(ctx: &Ctx) -> Reply {
+    let object = match required_object(&ctx.body, "The profile") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["profile", "portals", "revision"], "The profile") {
+        return Reply::error(400, error);
+    }
+    let Some(profile) = object.get("profile") else {
+        return Reply::error(400, "The profile needs profile.");
+    };
+    let profile = match validate_profile(profile) {
+        Ok(profile) => profile,
+        Err(error) => return Reply::error(400, error),
+    };
+    let portals = match object.get("portals") {
+        None => None,
+        Some(value) => {
+            let Some(portals) = value.as_object() else {
+                return Reply::error(400, "portals must be an object.");
+            };
+            for key in portals.keys() {
+                if key.is_empty() || key.chars().count() > 80 {
+                    return Reply::error(400, "Portal keys must be 1 to 80 characters.");
+                }
+            }
+            Some(value)
+        }
+    };
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The profile revision must be a whole number.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The profile revision must be 0 or more.");
+    }
+    if let Err(reply) = save_profile(
+        ctx.store,
+        ctx.owner,
+        &profile,
+        portals,
+        "owner",
+        Some(revision),
+    ) {
+        return reply;
+    }
+    notify_jobs(ctx);
+    Reply::ok(profile_view_data(ctx.store))
+}
+
+fn profile_revisions(ctx: &Ctx) -> Reply {
+    let mut rows = owned_docs(ctx.store, "job_profile_revisions", ctx.owner)
+        .into_iter()
+        .filter(|doc| text(doc, "kind") == "profile")
+        .collect::<Vec<Value>>();
+    rows.sort_by(compare_revisions);
+    Reply::ok(Value::Array(
+        rows.into_iter()
+            .map(|doc| {
+                json!({
+                    "id": text(&doc, "id"),
+                    "revision": int_field(&doc, "revision").unwrap_or(0),
+                    "actor": text(&doc, "actor"),
+                    "createdAt": text(&doc, "createdAt"),
+                    "data": doc.get("data").cloned().unwrap_or_else(|| json!({}))
+                })
+            })
+            .collect(),
+    ))
+}
+
+fn restore_profile_revision(ctx: &Ctx, revision: &str) -> Reply {
+    let revision = match parse_uuid(revision, "The revision id") {
+        Ok(revision) => revision,
+        Err(reply) => return reply,
+    };
+    let Some(earlier) = owned_get(ctx.store, "job_profile_revisions", ctx.owner, &revision)
+        .filter(|doc| text(doc, "kind") == "profile")
+    else {
+        return Reply::error(404, "That earlier version is no longer kept.");
+    };
+    let mut profile = earlier
+        .pointer("/data/profile")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    merge_missing(&mut profile, &default_profile());
+    let profile = match validate_profile(&profile) {
+        Ok(profile) => profile,
+        Err(error) => return Reply::error(400, error),
+    };
+    let portals = earlier.pointer("/data/portals").cloned();
+    if let Err(reply) = save_profile(
+        ctx.store,
+        ctx.owner,
+        &profile,
+        portals.as_ref(),
+        "owner",
+        None,
+    ) {
+        return reply;
+    }
+    notify_jobs(ctx);
+    Reply::ok(profile_view_data(ctx.store))
+}
+
+fn example_templates() -> Vec<Value> {
+    vec![
+        json!({
+            "language": "en",
+            "body": "{greeting} {first_name},\n\nI'm {my_name}, {my_intro}. I'm applying for the {role} role at {company} through {programme} ({track}), and I'd be grateful for a referral if you're comfortable giving one.\n\nI can send my CV whenever it helps. Thank you for your time.",
+            "greetings": {
+                "morning": "Good morning",
+                "afternoon": "Good afternoon",
+                "evening": "Good evening",
+                "default": "Hi"
+            }
+        }),
+        json!({
+            "language": "ar",
+            "body": "{greeting} {first_name}،\n\nأنا {my_name}، {my_intro}. أتقدم لوظيفة {role} في {company} ضمن {programme} (مسار {track})، وسيسعدني كثيرًا ترشيحكم لي إن كان ذلك مناسبًا.\n\nيمكنني إرسال سيرتي الذاتية في أي وقت. شكرًا جزيلًا على وقتكم.",
+            "greetings": { "morning": "صباح الخير", "evening": "مساء الخير", "default": "أهلاً" }
+        }),
+    ]
+}
+
+fn saved_templates(store: &Store) -> Vec<Value> {
+    store
+        .setting("job_templates")
+        .and_then(|doc| doc.get("templates").and_then(Value::as_array).cloned())
+        .filter(|items| !items.is_empty())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut template| {
+            if template.get("revision").and_then(Value::as_i64).is_none() && template.is_object() {
+                template["revision"] = json!(1);
+            }
+            template
+        })
+        .collect()
+}
+
+fn templates_view(store: &Store) -> Value {
+    let saved = saved_templates(store);
+    let revision = int_field(&profile_state(store), "templatesRevision").unwrap_or(0);
+    if saved.is_empty() {
+        let mut examples = example_templates();
+        for example in &mut examples {
+            example["revision"] = json!(0);
+        }
+        return json!({ "templates": examples, "examples": true, "revision": revision });
+    }
+    let mut templates = saved;
+    templates.sort_by_key(|left| text(left, "language"));
+    json!({ "templates": templates, "examples": false, "revision": revision })
+}
+
+fn templates(ctx: &Ctx) -> Reply {
+    Reply::ok(templates_view(ctx.store))
+}
+
+fn validate_template(value: &Value) -> Result<Value, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "Each template must be an object.".to_string())?;
+    strict_keys(object, &["language", "body", "greetings"], "template")?;
+    let language = trimmed_text(
+        object.get("language").unwrap_or(&Value::Null),
+        "template.language",
+        32,
+    )?;
+    if !is_language_tag(&language) {
+        return Err("Use a language tag such as en or fr-CA.".to_string());
+    }
+    let body = trimmed_text(
+        object.get("body").unwrap_or(&Value::Null),
+        "template.body",
+        4000,
+    )?;
+    if body.is_empty() {
+        return Err("Enter template text.".to_string());
+    }
+    let unknown = unknown_placeholders(&body);
+    if !unknown.is_empty() {
+        return Err(format!(
+            "The {language} template uses {}, which Nod can't fill. Use only {}.",
+            unknown
+                .iter()
+                .map(|name| format!("{{{name}}}"))
+                .collect::<Vec<String>>()
+                .join(", "),
+            JOB_PLACEHOLDERS
+                .iter()
+                .map(|name| format!("{{{name}}}"))
+                .collect::<Vec<String>>()
+                .join(" ")
+        ));
+    }
+    let greetings = object
+        .get("greetings")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "template.greetings must be an object.".to_string())?;
+    let mut clean_greetings = Map::new();
+    for (key, value) in greetings {
+        let valid_key = (1..=30).contains(&key.len())
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+        if !valid_key {
+            return Err("Greeting keys must use lowercase letters or underscores.".to_string());
+        }
+        let greeting = trimmed_text(value, "greeting", 80)?;
+        if greeting.is_empty() {
+            return Err("Greeting value cannot be empty.".to_string());
+        }
+        clean_greetings.insert(key.clone(), json!(greeting));
+    }
+    Ok(json!({
+        "language": language,
+        "body": body,
+        "greetings": clean_greetings
+    }))
+}
+
+fn update_templates(ctx: &Ctx) -> Reply {
+    let object = match required_object(&ctx.body, "The templates") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["templates", "revision"], "The templates") {
+        return Reply::error(400, error);
+    }
+    let Some(list) = object.get("templates").and_then(Value::as_array) else {
+        return Reply::error(400, "templates must be a list.");
+    };
+    if list.len() > 20 {
+        return Reply::error(400, "templates accepts at most 20 items.");
+    }
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The templates revision must be a whole number.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The templates revision must be 0 or more.");
+    }
+    let mut clean = Vec::with_capacity(list.len());
+    let mut languages = BTreeSet::new();
+    for item in list {
+        let template = match validate_template(item) {
+            Ok(template) => template,
+            Err(error) => return Reply::error(400, error),
+        };
+        let language = text(&template, "language");
+        if !languages.insert(language.clone()) {
+            return Reply::error(
+                400,
+                format!("There are two {language} templates. Keep one per language."),
+            );
+        }
+        clean.push(template);
+    }
+    let state = profile_state(ctx.store);
+    let current_revision = int_field(&state, "templatesRevision").unwrap_or(0);
+    if revision != current_revision {
+        return Reply::error(
+            409,
+            "The templates changed while you were editing them. Reload them, then make your change again.",
+        );
+    }
+    let previous = saved_templates(ctx.store);
+    let mut next = Vec::with_capacity(clean.len());
+    for template in clean {
+        let language = text(&template, "language");
+        let existing = previous
+            .iter()
+            .find(|entry| text(entry, "language").eq_ignore_ascii_case(&language));
+        let next_revision = match existing {
+            Some(existing) => {
+                let same = existing.get("body") == template.get("body")
+                    && existing.get("greetings") == template.get("greetings");
+                if same {
+                    int_field(existing, "revision").unwrap_or(1)
+                } else {
+                    int_field(existing, "revision").unwrap_or(1) + 1
+                }
+            }
+            None => 1,
+        };
+        next.push(json!({
+            "language": language,
+            "body": template["body"].clone(),
+            "greetings": template["greetings"].clone(),
+            "revision": next_revision
+        }));
+    }
+    ctx.store.set_setting(
+        "job_templates",
+        &json!({ "templates": next, "examples": false, "revision": current_revision + 1 }),
+    );
+    let mut stored = ctx
+        .store
+        .setting("job_profile")
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    stored["templatesRevision"] = json!(current_revision + 1);
+    ctx.store.set_setting("job_profile", &stored);
+    notify_jobs(ctx);
+    Reply::ok(templates_view(ctx.store))
+}
+
+#[derive(Clone)]
+struct JobLimits {
+    no_accept_days: i64,
+    no_reply_days: i64,
+    wave_size: i64,
+    wave_max: i64,
+    daily_invites: i64,
+    weekly_invites: i64,
+    apply_daily: i64,
+    apply_per_company: i64,
+    follow_up_days: i64,
+}
+
+impl JobLimits {
+    fn from_state(state: &Value) -> Self {
+        let profile = &state["profile"];
+        let int = |pointer: &str, fallback: i64| {
+            profile
+                .pointer(pointer)
+                .and_then(Value::as_i64)
+                .unwrap_or(fallback)
+        };
+        Self {
+            no_accept_days: int("/noLuck/noAcceptDays", 7),
+            no_reply_days: int("/noLuck/noReplyDays", 5),
+            wave_size: int("/waves/size", 5),
+            wave_max: int("/waves/max", 10),
+            daily_invites: int("/inviteLimits/daily", 15),
+            weekly_invites: int("/inviteLimits/weekly", 80),
+            apply_daily: int("/applyLimits/daily", 3),
+            apply_per_company: int("/applyLimits/perCompany", 2),
+            follow_up_days: int("/followUpDays", 3),
+        }
+    }
+
+    fn value(&self) -> Value {
+        json!({
+            "noAcceptDays": self.no_accept_days,
+            "noReplyDays": self.no_reply_days,
+            "waves": { "size": self.wave_size, "max": self.wave_max },
+            "apply": { "daily": self.apply_daily, "perCompany": self.apply_per_company }
+        })
+    }
+}
+
+fn company_key(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    let mut words: Vec<String> = lower
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect();
+    const LEGAL: [&str; 30] = [
+        "inc",
+        "incorporated",
+        "corp",
+        "corporation",
+        "co",
+        "company",
+        "ltd",
+        "limited",
+        "llc",
+        "llp",
+        "lp",
+        "plc",
+        "gmbh",
+        "ag",
+        "sa",
+        "sas",
+        "sarl",
+        "srl",
+        "spa",
+        "bv",
+        "nv",
+        "ab",
+        "as",
+        "oy",
+        "pty",
+        "pvt",
+        "sae",
+        "sal",
+        "fze",
+        "fzco",
+    ];
+    while words.len() > 1
+        && words
+            .last()
+            .is_some_and(|word| LEGAL.contains(&word.as_str()))
+    {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+fn person_times(person: &Value) -> Map<String, Value> {
+    person
+        .get("times")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn person_time(person: &Value, status: &str) -> Option<i64> {
+    let times = person_times(person);
+    millis(
+        times
+            .get(status)
+            .and_then(Value::as_str)
+            .or_else(|| person.get(format!("{status}At")).and_then(Value::as_str)),
+    )
+}
+
+fn person_status(person: &Value) -> String {
+    text(person, "status")
+}
+
+fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
+    let today = local_day_start(store, 0);
+    let week = local_day_start(store, 6);
+    let mut today_count = 0;
+    let mut week_count = 0;
+    for person in owned_docs(store, "job_people", owner) {
+        if let Some(invited) = person_time(&person, "invited") {
+            if invited >= week {
+                week_count += 1;
+            }
+            if invited >= today {
+                today_count += 1;
+            }
+        }
+    }
+    (today_count, week_count)
+}
+
+fn chance_end(person: &Value, limits: &JobLimits) -> Option<i64> {
+    match person_status(person).as_str() {
+        "invited" => person_time(person, "invited").map(|at| at + limits.no_accept_days * DAY_MS),
+        "asked" => person_time(person, "asked").map(|at| at + limits.no_reply_days * DAY_MS),
+        "declined" => Some(person_time(person, "declined").unwrap_or(0)),
+        _ => None,
+    }
+}
+
+fn automatic_no_luck(people: &[Value], limits: &JobLimits, now: i64) -> Option<i64> {
+    if (people.len() as i64) < limits.wave_max
+        || people
+            .iter()
+            .any(|person| person_status(person) == "referred")
+    {
+        return None;
+    }
+    let mut since = 0;
+    for person in people {
+        let end = chance_end(person, limits)?;
+        if end > now {
+            return None;
+        }
+        since = since.max(end);
+    }
+    Some(since)
+}
+
+fn company_waves(people: &[Value], limits: &JobLimits, invites: (i64, i64), now: i64) -> Value {
+    let size = limits.wave_size.max(1);
+    let max = limits.wave_max;
+    let invited = people.len() as i64;
+    let ends: Vec<Option<i64>> = people
+        .iter()
+        .map(|person| chance_end(person, limits))
+        .collect();
+    let within: Vec<Option<i64>> = ends
+        .iter()
+        .filter(|end| end.is_none_or(|value| value > now))
+        .cloned()
+        .collect();
+    let allowance = (limits.daily_invites - invites.0)
+        .min(limits.weekly_invites - invites.1)
+        .max(0);
+    let in_wave = invited % size;
+    let full = invited > 0 && in_wave == 0;
+    let wave = ((invited + size - 1) / size).max(1);
+    let owed = people
+        .iter()
+        .enumerate()
+        .filter(|(index, person)| {
+            ends[*index].is_none()
+                && matches!(person_status(person).as_str(), "accepted" | "replied")
+        })
+        .count() as i64;
+    let over = if invites.0 > limits.daily_invites {
+        json!("day")
+    } else if invites.1 > limits.weekly_invites {
+        json!("week")
+    } else {
+        Value::Null
+    };
+    let base = |state: &str, wave: i64, in_wave: i64, left: i64, more: i64, until: Value| {
+        json!({
+            "state": state,
+            "wave": wave,
+            "inWave": in_wave,
+            "left": left,
+            "more": more,
+            "invited": invited,
+            "size": size,
+            "max": max,
+            "today": invites.0,
+            "week": invites.1,
+            "daily": limits.daily_invites,
+            "weekly": limits.weekly_invites,
+            "over": over,
+            "until": until,
+            "owed": owed
+        })
+    };
+    if people
+        .iter()
+        .any(|person| person_status(person) == "referred")
+    {
+        return base(
+            "stopped",
+            wave,
+            if full { size } else { in_wave },
+            0,
+            0,
+            Value::Null,
+        );
+    }
+    if !full && invited < max {
+        let left = (size - in_wave).min(max - invited);
+        return base(
+            "open",
+            invited / size + 1,
+            in_wave,
+            left,
+            left.min(allowance),
+            Value::Null,
+        );
+    }
+    if !within.is_empty() {
+        let until = if within.iter().all(Option::is_some) {
+            json!(iso_ms(
+                within.iter().flatten().copied().max().unwrap_or(now)
+            ))
+        } else {
+            Value::Null
+        };
+        return base(
+            "waiting",
+            wave,
+            if full { size } else { in_wave },
+            0,
+            0,
+            until,
+        );
+    }
+    if invited < max {
+        let left = size.min(max - invited);
+        return base("next", wave + 1, 0, left, left.min(allowance), Value::Null);
+    }
+    base(
+        "done",
+        wave,
+        if full { size } else { in_wave },
+        0,
+        0,
+        Value::Null,
+    )
+}
+
+fn apply_chat(store: &Store, owner: &str, company: &Value) -> Value {
+    let session = text(company, "applySessionId");
+    if session.is_empty() {
+        return Value::Null;
+    }
+    let task = owned_get(store, "tasks", owner, &session);
+    let state = if task.is_some() {
+        "open"
+    } else if millis(Some(&text(company, "applyStartedAt")))
+        .is_some_and(|value| value > now_ms() - 120_000)
+    {
+        "starting"
+    } else {
+        "lost"
+    };
+    let progress = if let Some(task) = task.as_ref().filter(|_| state == "open") {
+        let session_id = text(task, "sessionId");
+        let working_turn = owned_docs(store, "turns", owner).iter().any(|turn| {
+            text(turn, "sessionId") == session_id
+                && matches!(text(turn, "status").as_str(), "queued" | "running")
+        });
+        let waiting = task
+            .get("waitingFor")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty());
+        let next_check =
+            millis(Some(&text(task, "nextCheck"))).is_some_and(|value| value > now_ms());
+        if text(task, "state") != "open" {
+            json!("done")
+        } else if working_turn || waiting || next_check {
+            json!("working")
+        } else {
+            json!("needs_you")
+        }
+    } else {
+        Value::Null
+    };
+    json!({
+        "id": session,
+        "state": state,
+        "progress": progress,
+        "by": company.get("applyBy").cloned().unwrap_or(Value::Null)
+    })
+}
+
+struct CompanySummary {
+    company: Value,
+    filters: BTreeSet<String>,
+    active: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn company_summary(
+    store: &Store,
+    owner: &str,
+    company: &Value,
+    people: &[Value],
+    postings: &[Value],
+    limits: &JobLimits,
+    invites: (i64, i64),
+    now: i64,
+) -> CompanySummary {
+    let id = text(company, "id");
+    let status = text(company, "status");
+    let open_postings = postings
+        .iter()
+        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
+        .count() as i64;
+    let best_score = postings
+        .iter()
+        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
+        .filter_map(|posting| posting.get("score").and_then(Value::as_f64))
+        .reduce(f64::max);
+    let rule = if status == "auto" {
+        automatic_no_luck(people, limits, now)
+    } else {
+        None
+    };
+    let no_luck = if status == "no_luck" {
+        json!({
+            "value": true,
+            "by": company.get("noLuckBy").and_then(Value::as_str).unwrap_or("owner"),
+            "since": company.get("noLuckAt").cloned().unwrap_or(Value::Null),
+            "choice": "no_luck"
+        })
+    } else if status == "auto" && rule.is_some() {
+        json!({
+            "value": true,
+            "by": "rule",
+            "since": rule.map(iso_ms),
+            "choice": "auto"
+        })
+    } else {
+        json!({
+            "value": false,
+            "by": Value::Null,
+            "since": Value::Null,
+            "choice": if status.is_empty() { "auto" } else { status.as_str() }
+        })
+    };
+    let mut counts = [0_i64; 5];
+    for person in people {
+        let index = match person_status(person).as_str() {
+            "invited" => 0,
+            "accepted" => 1,
+            "asked" => 2,
+            "replied" => 3,
+            "referred" => 4,
+            _ => continue,
+        };
+        counts[index] += 1;
+    }
+    let stage = |person: &Value| match person_status(person).as_str() {
+        "invited" => 0,
+        "accepted" => 1,
+        "asked" => 2,
+        "replied" | "declined" => 3,
+        "referred" => 4,
+        _ => 0,
+    };
+    let reached = |from: i64| people.iter().filter(|person| stage(person) >= from).count() as i64;
+    let waves = company_waves(people, limits, invites, now);
+    let active = people
+        .iter()
+        .filter_map(|person| millis(Some(&text(person, "updatedAt"))))
+        .max()
+        .unwrap_or(0)
+        .max(if status == "auto" {
+            0
+        } else {
+            millis(Some(&text(company, "updatedAt"))).unwrap_or(0)
+        });
+    let outcome = company
+        .get("outcome")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .and_then(|label| {
+            company
+                .get("outcomeAt")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(|at| json!({ "label": label, "at": at }))
+        })
+        .unwrap_or(Value::Null);
+    let follow_ups = people
+        .iter()
+        .filter(|person| {
+            person_status(person) == "asked"
+                && person
+                    .get("followUp")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                && person_time(person, "asked")
+                    .is_some_and(|at| at + limits.follow_up_days * DAY_MS <= now)
+        })
+        .count() as i64;
+    let mut filters = BTreeSet::new();
+    let no_luck_value = bool_field(&no_luck, "value");
+    if !people.is_empty() || open_postings > 0 || status != "auto" {
+        filters.insert("all".to_string());
+    }
+    if no_luck_value {
+        filters.insert("no_luck".to_string());
+    } else {
+        if people
+            .iter()
+            .any(|person| person_status(person) == "invited")
+        {
+            filters.insert("waiting".to_string());
+        }
+        if people
+            .iter()
+            .any(|person| person_status(person) == "accepted")
+        {
+            filters.insert("to_ask".to_string());
+        }
+        if people.iter().any(|person| person_status(person) == "asked") {
+            filters.insert("asked".to_string());
+        }
+        if text(&waves, "state") == "next" {
+            filters.insert("next_wave".to_string());
+        }
+    }
+    if people
+        .iter()
+        .any(|person| person_status(person) == "replied")
+        || !outcome.is_null()
+    {
+        filters.insert("replied".to_string());
+        filters.insert("all".to_string());
+    }
+    CompanySummary {
+        company: json!({
+            "id": id,
+            "name": text(company, "name"),
+            "linkedinUrl": company.get("linkedinSlug").and_then(Value::as_str).filter(|slug| !slug.is_empty()).map(|slug| format!("https://www.linkedin.com/company/{}/", crate::util::url_encode_component(slug))),
+            "careersUrl": company.get("careersUrl").cloned().unwrap_or(Value::Null),
+            "openPostings": open_postings,
+            "bestScore": best_score,
+            "counts": {
+                "invited": people.len() as i64,
+                "accepted": reached(1),
+                "asked": reached(2),
+                "replied": reached(3),
+                "referred": counts[4]
+            },
+            "noLuck": no_luck,
+            "applyChat": apply_chat(store, owner, company),
+            "waves": waves,
+            "revision": int_field(company, "revision").unwrap_or(0),
+            "lastActivityAt": if active > 0 { json!(iso_ms(active)) } else { Value::Null },
+            "outcome": outcome,
+            "followUps": follow_ups
+        }),
+        filters,
+        active,
+    }
+}
+
+fn parse_company_query(ctx: &Ctx) -> Result<(String, Option<String>, usize), String> {
+    let mut filter = "all".to_string();
+    let mut search = None;
+    let mut limit = 100_usize;
+    for (key, value) in ctx.query {
+        match key.as_str() {
+            "filter" => {
+                if !COMPANY_FILTERS.contains(&value.as_str()) {
+                    return Err("Choose a valid companies filter.".to_string());
+                }
+                filter = value.clone();
+            }
+            "search" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() || trimmed.chars().count() > 80 {
+                    return Err("The search must be 1 to 80 characters.".to_string());
+                }
+                search = Some(trimmed.to_string());
+            }
+            "limit" => {
+                let parsed = value
+                    .parse::<i64>()
+                    .map_err(|_| "The limit must be a whole number.".to_string())?;
+                if !(1..=500).contains(&parsed) {
+                    return Err("The limit must be between 1 and 500.".to_string());
+                }
+                limit = parsed as usize;
+            }
+            other => {
+                return Err(format!(
+                    "Unexpected field '{other}' in the companies filter."
+                ));
+            }
+        }
+    }
+    Ok((filter, search, limit))
+}
+
+fn summaries(
+    store: &Store,
+    owner: &str,
+    id: Option<&str>,
+    search: Option<&str>,
+) -> Vec<CompanySummary> {
+    let state = profile_state(store);
+    let limits = JobLimits::from_state(&state);
+    let invites = invite_counts(store, owner);
+    let now = now_ms();
+    let search = search.map(str::to_lowercase);
+    let people = owned_docs(store, "job_people", owner);
+    let postings = owned_docs(store, "job_postings", owner);
+    owned_docs(store, "job_companies", owner)
+        .into_iter()
+        .filter(|company| id.is_none_or(|wanted| text(company, "id") == wanted))
+        .filter(|company| {
+            let Some(search) = search.as_deref() else {
+                return true;
+            };
+            text(company, "name").to_lowercase().contains(search)
+                || (!company_key(search).is_empty()
+                    && text(company, "key").contains(&company_key(search)))
+        })
+        .map(|company| {
+            let company_id = text(&company, "id");
+            let company_people: Vec<Value> = people
+                .iter()
+                .filter(|person| text(person, "companyId") == company_id)
+                .cloned()
+                .collect();
+            let company_postings: Vec<Value> = postings
+                .iter()
+                .filter(|posting| text(posting, "companyId") == company_id)
+                .cloned()
+                .collect();
+            company_summary(
+                store,
+                owner,
+                &company,
+                &company_people,
+                &company_postings,
+                &limits,
+                invites,
+                now,
+            )
+        })
+        .collect()
+}
+
+fn list_companies(ctx: &Ctx) -> Reply {
+    let (filter, search, limit) = match parse_company_query(ctx) {
+        Ok(query) => query,
+        Err(error) => return Reply::error(400, error),
+    };
+    let state = profile_state(ctx.store);
+    let limits = JobLimits::from_state(&state);
+    let invites = invite_counts(ctx.store, ctx.owner);
+    let list = summaries(ctx.store, ctx.owner, None, search.as_deref());
+    let mut counts = Map::new();
+    for name in COMPANY_FILTERS {
+        counts.insert(name.to_string(), json!(0));
+    }
+    for entry in &list {
+        for name in &entry.filters {
+            if let Some(value) = counts.get_mut(name) {
+                let count = value.as_i64().unwrap_or(0) + 1;
+                *value = json!(count);
+            }
+        }
+    }
+    let mut chosen: Vec<&CompanySummary> = list
+        .iter()
+        .filter(|entry| entry.filters.contains(&filter))
+        .collect();
+    chosen.sort_by(|left, right| {
+        right
+            .active
+            .cmp(&left.active)
+            .then_with(|| {
+                let left_score = left
+                    .company
+                    .get("bestScore")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(-1.0);
+                let right_score = right
+                    .company
+                    .get("bestScore")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(-1.0);
+                right_score
+                    .partial_cmp(&left_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| {
+                int_field(&right.company, "openPostings")
+                    .unwrap_or(0)
+                    .cmp(&int_field(&left.company, "openPostings").unwrap_or(0))
+            })
+            .then_with(|| {
+                text(&left.company, "name")
+                    .to_lowercase()
+                    .cmp(&text(&right.company, "name").to_lowercase())
+            })
+    });
+    Reply::ok(json!({
+        "companies": chosen.iter().take(limit).map(|entry| entry.company.clone()).collect::<Vec<Value>>(),
+        "total": chosen.len(),
+        "counts": counts,
+        "limits": limits.value(),
+        "invites": {
+            "today": invites.0,
+            "week": invites.1,
+            "daily": limits.daily_invites,
+            "weekly": limits.weekly_invites
+        }
+    }))
+}
+
+fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
+    let found = summaries(store, owner, Some(id), None).into_iter().next()?;
+    let state = profile_state(store);
+    let limits = JobLimits::from_state(&state);
+    let mut people: Vec<Value> = owned_docs(store, "job_people", owner)
+        .into_iter()
+        .filter(|person| text(person, "companyId") == id)
+        .collect();
+    people.sort_by(|left, right| {
+        let order = |person: &Value| match person_status(person).as_str() {
+            "accepted" => 0,
+            "replied" => 1,
+            "asked" => 2,
+            "invited" => 3,
+            "referred" => 4,
+            "declined" => 5,
+            _ => 6,
+        };
+        order(left)
+            .cmp(&order(right))
+            .then_with(|| text(right, "updatedAt").cmp(&text(left, "updatedAt")))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    let mut postings: Vec<Value> = owned_docs(store, "job_postings", owner)
+        .into_iter()
+        .filter(|posting| text(posting, "companyId") == id)
+        .collect();
+    postings.sort_by(|left, right| {
+        let left_score = left.get("score").and_then(Value::as_f64);
+        let right_score = right.get("score").and_then(Value::as_f64);
+        let order = match (left_score, right_score) {
+            (Some(left), Some(right)) => right
+                .partial_cmp(&left)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        order
+            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    let mut detail = found.company;
+    detail["people"] = Value::Array(
+        people
+            .iter()
+            .map(|person| person_view(store, person))
+            .collect(),
+    );
+    detail["postings"] = Value::Array(
+        postings
+            .iter()
+            .map(|posting| posting_view(store, owner, posting))
+            .collect(),
+    );
+    detail["limits"] = limits.value();
+    Some(detail)
+}
+
+fn get_company(ctx: &Ctx, id: &str) -> Reply {
+    let id = match parse_uuid(id, "The company id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    match company_detail(ctx.store, ctx.owner, &id) {
+        Some(detail) => Reply::ok(detail),
+        None => Reply::error(404, "Company not found."),
+    }
+}
+
+fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
+    let object = match required_object(&ctx.body, "The no-luck choice") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["noLuck", "revision"], "The no-luck choice") {
+        return Reply::error(400, error);
+    }
+    let Some(choice) = object.get("noLuck") else {
+        return Reply::error(400, "The no-luck choice needs noLuck.");
+    };
+    if !choice.is_boolean() && !choice.is_null() {
+        return Reply::error(400, "The no-luck choice must be true, false or null.");
+    }
+    let revision = match object.get("revision") {
+        None => None,
+        Some(value) => match value.as_i64() {
+            Some(number) if number >= 0 => Some(number),
+            _ => {
+                return Reply::error(
+                    400,
+                    "The company revision must be a whole number of 0 or more.",
+                );
+            }
+        },
+    };
+    if choice.as_bool() != Some(true) && revision.is_none() {
+        return Reply::error(
+            400,
+            "Unticking or handing the choice back to Nod needs the company's revision.",
+        );
+    }
+    if choice.as_bool() == Some(true) {
+        return Reply::error(503, "New chats are unavailable on this server.");
+    }
+    let id = match parse_uuid(id, "The company id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let Some(mut company) = owned_get(ctx.store, "job_companies", ctx.owner, &id) else {
+        return Reply::error(404, "Company not found.");
+    };
+    let current_revision = int_field(&company, "revision").unwrap_or(0);
+    if choice.as_bool() != Some(true) && revision != Some(current_revision) {
+        return Reply::error(
+            409,
+            "This company changed since you loaded it. Reload it, then make your choice again.",
+        );
+    }
+    let status = if choice.as_bool() == Some(false) {
+        "keep_trying"
+    } else {
+        "auto"
+    };
+    if text(&company, "status") != status {
+        company["status"] = json!(status);
+        company["noLuckAt"] = if status == "no_luck" {
+            json!(iso_now())
+        } else {
+            Value::Null
+        };
+        company["noLuckBy"] = if status == "no_luck" {
+            json!("owner")
+        } else {
+            Value::Null
+        };
+        company["revision"] = json!(current_revision + 1);
+        company["updatedAt"] = json!(iso_now());
+        if let Err(error) = ctx.store.put("job_companies", &id, &company) {
+            return Reply::error(500, error);
+        }
+    }
+    notify_jobs(ctx);
+    Reply::ok(json!({
+        "company": get_company_view(ctx.store, ctx.owner, &id),
+        "apply": Value::Null
+    }))
+}
+
+fn get_company_view(store: &Store, owner: &str, id: &str) -> Value {
+    company_detail(store, owner, id).unwrap_or(Value::Null)
+}
+
+fn person_view(store: &Store, person: &Value) -> Value {
+    let times = person_times(person);
+    let mut clean_times = Map::new();
+    for status in PERSON_STATUSES {
+        if let Some(time) = times
+            .get(status)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            clean_times.insert(status.to_string(), json!(time));
+        }
+    }
+    let status = person_status(person);
+    let draft = text(person, "draft");
+    let draft_state = text(person, "draftState");
+    let draft_info = if draft.is_empty() && draft_state.is_empty() {
+        Value::Null
+    } else {
+        let language = text(person, "draftLanguage");
+        let chosen = language_or(&language, &text(person, "language"));
+        let templates = saved_templates(store);
+        let profile = profile_state(store);
+        let fallback = profile
+            .pointer("/profile/languageRule/default")
+            .and_then(Value::as_str)
+            .unwrap_or("en");
+        let greeting = template_for(&templates, &chosen, fallback)
+            .map(|template| greeting_for(&template, store))
+            .unwrap_or_default();
+        json!({
+            "text": show_draft(&draft, &greeting),
+            "raw": draft,
+            "state": if draft_state.is_empty() { "edited" } else { draft_state.as_str() },
+            "reason": text(person, "draftReason"),
+            "note": text(person, "draftNote"),
+            "early": bool_field(person, "draftEarly"),
+            "language": language,
+            "languageBy": person.get("draftLanguageBy").cloned().unwrap_or(Value::Null),
+            "templateRevision": person.get("draftTemplateRevision").cloned().unwrap_or(Value::Null),
+            "missing": person.get("draftMissing").cloned().unwrap_or_else(|| json!([])),
+            "editedBy": if draft_state == "edited" {
+                let edited_by = text(person, "draftEditedBy");
+                json!(if edited_by.is_empty() { "owner".to_string() } else { edited_by })
+            } else {
+                Value::Null
+            },
+            "at": person.get("draftAt").cloned().unwrap_or(Value::Null)
+        })
+    };
+    let limits = JobLimits::from_state(&profile_state(store));
+    let follow_up = if status == "asked" {
+        match person_time(person, "asked") {
+            Some(asked) => {
+                let follow_up_state = text(person, "followUp");
+                let follow_up_at = text(person, "followUpAt");
+                if !follow_up_state.is_empty() && !follow_up_at.is_empty() {
+                    json!({ "state": follow_up_state, "at": follow_up_at })
+                } else {
+                    let due = asked + limits.follow_up_days * DAY_MS;
+                    json!({
+                        "state": if due <= now_ms() { "due" } else { "waiting" },
+                        "at": iso_ms(due)
+                    })
+                }
+            }
+            None => Value::Null,
+        }
+    } else {
+        Value::Null
+    };
+    let profile_key = text(person, "profileKey");
+    json!({
+        "id": text(person, "id"),
+        "companyId": text(person, "companyId"),
+        "name": text(person, "name"),
+        "headline": text(person, "headline"),
+        "language": text(person, "language"),
+        "profileKey": profile_key,
+        "profileUrl": format!("https://www.linkedin.com/in/{}/", crate::util::url_encode_component(&profile_key)),
+        "messageUrl": person.get("memberUrn").and_then(Value::as_str).filter(|urn| !urn.is_empty()).map(|urn| format!("https://www.linkedin.com/messaging/compose/?recipient={}", crate::util::url_encode_component(urn))),
+        "status": status,
+        "statusAt": clean_times.get(&person_status(person)).cloned().unwrap_or(Value::Null),
+        "times": clean_times,
+        "draft": draft,
+        "draftRevision": int_field(person, "draftRevision").unwrap_or(0),
+        "draftInfo": draft_info,
+        "revision": int_field(person, "revision").unwrap_or(0),
+        "updatedAt": text(person, "updatedAt"),
+        "followUp": follow_up
+    })
+}
+
+fn language_or(value: &str, fallback: &str) -> String {
+    if value.is_empty() {
+        fallback.to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+fn update_person(ctx: &Ctx, id: &str) -> Reply {
+    let object = match required_object(&ctx.body, "The person change") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(
+        object,
+        &["name", "headline", "language", "status", "revision"],
+        "The person change",
+    ) {
+        return Reply::error(400, error);
+    }
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The person change needs revision.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The person revision must be 0 or more.");
+    }
+    let name = match object.get("name") {
+        None => None,
+        Some(value) => match trimmed_text(value, "name", 4000) {
+            Ok(value) => Some(clean_word(&value, 160)),
+            Err(error) => return Reply::error(400, error),
+        },
+    };
+    let headline = match object.get("headline") {
+        None => None,
+        Some(value) => match trimmed_text(value, "headline", 4000) {
+            Ok(value) => Some(clean_word(&value, 300)),
+            Err(error) => return Reply::error(400, error),
+        },
+    };
+    let language = match object.get("language") {
+        None => None,
+        Some(value) => match trimmed_text(value, "language", 32) {
+            Ok(value) if value.is_empty() || is_language_tag(&value) => Some(value),
+            Ok(_) => return Reply::error(400, "Use a language tag such as en or fr-CA."),
+            Err(error) => return Reply::error(400, error),
+        },
+    };
+    let status = match object.get("status") {
+        None => None,
+        Some(value) => match value.as_str() {
+            Some(value) if PERSON_STATUSES.contains(&value) => Some(value.to_string()),
+            _ => return Reply::error(400, "Choose a valid person status."),
+        },
+    };
+    if name.is_none() && headline.is_none() && language.is_none() && status.is_none() {
+        return Reply::error(400, "Send a status, name, headline or language.");
+    }
+    let id = match parse_uuid(id, "The person id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let Some(current) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
+        return Reply::error(404, "Person not found.");
+    };
+    let current_revision = int_field(&current, "revision").unwrap_or(0);
+    if revision != current_revision {
+        return Reply::error(
+            409,
+            "This person changed since you loaded the company. Reload it, then make your change again.",
+        );
+    }
+    let next_status = status.clone().unwrap_or_else(|| person_status(&current));
+    let status_changed = next_status != person_status(&current);
+    let language_changed = language
+        .as_deref()
+        .is_some_and(|value| value != text(&current, "language"));
+    let mut updated = current.clone();
+    let mut changed = false;
+    if let Some(name) = name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        && name != text(&current, "name")
+    {
+        updated["name"] = json!(name);
+        changed = true;
+    }
+    if let Some(headline) = headline
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        && headline != text(&current, "headline")
+    {
+        updated["headline"] = json!(headline);
+        changed = true;
+    }
+    if let Some(language) = language
+        && language_changed
+    {
+        updated["language"] = json!(language);
+        changed = true;
+    }
+    if status_changed {
+        let now = iso_now();
+        updated["status"] = json!(next_status);
+        let mut times = person_times(&current);
+        times.insert(next_status.clone(), json!(now));
+        updated["times"] = Value::Object(times);
+        changed = true;
+    }
+    if !changed {
+        return Reply::ok(person_view(ctx.store, &current));
+    }
+    updated["revision"] = json!(current_revision + 1);
+    updated["updatedAt"] = json!(iso_now());
+    if let Err(error) = ctx.store.put("job_people", &id, &updated) {
+        return Reply::error(500, error);
+    }
+    if (status_changed && next_status == "accepted")
+        || (language_changed
+            && (!text(&current, "draft").is_empty()
+                || !text(&current, "draftState").is_empty()
+                || next_status == "accepted"))
+    {
+        maybe_make_draft(ctx.store, ctx.owner, &updated, true, Map::new());
+    }
+    notify_jobs(ctx);
+    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
+        Some(person) => Reply::ok(person_view(ctx.store, &person)),
+        None => Reply::error(404, "Person not found."),
+    }
+}
+
+fn template_for(templates: &[Value], language: &str, fallback: &str) -> Option<Value> {
+    let find = |tag: &str| {
+        templates
+            .iter()
+            .find(|entry| text(entry, "language").eq_ignore_ascii_case(tag))
+            .or_else(|| {
+                let base = tag.split('-').next().unwrap_or(tag);
+                templates
+                    .iter()
+                    .find(|entry| text(entry, "language").eq_ignore_ascii_case(base))
+            })
+            .cloned()
+    };
+    let chosen = if language.is_empty() {
+        None
+    } else {
+        find(language)
+    };
+    chosen
+        .or_else(|| find(fallback))
+        .or_else(|| templates.first().cloned())
+}
+
+fn greeting_for(template: &Value, store: &Store) -> String {
+    let zone = time_zone(store);
+    let hour = Utc::now().with_timezone(&zone).hour();
+    let key = if (5..12).contains(&hour) {
+        "morning"
+    } else if (12..17).contains(&hour) {
+        "afternoon"
+    } else {
+        "evening"
+    };
+    template
+        .pointer(&format!("/greetings/{key}"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            template
+                .pointer("/greetings/default")
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("")
+        .to_string()
+}
+
+fn show_draft(raw: &str, greeting: &str) -> String {
+    if greeting.is_empty() {
+        raw.replace("{greeting}", "").trim().to_string()
+    } else {
+        raw.replace("{greeting}", greeting).trim().to_string()
+    }
+}
+
+fn used_placeholders(body: &str) -> Vec<String> {
+    let mut names = Vec::new();
     let mut rest = body;
     while let Some(start) = rest.find('{') {
         let after = &rest[start + 1..];
@@ -742,914 +2755,927 @@ fn unknown_placeholders(body: &str) -> Vec<String> {
         };
         let candidate = &after[..end];
         if !candidate.contains('{') {
-            if !JOB_PLACEHOLDERS.contains(&candidate) && !bad.iter().any(|s| s == candidate) {
-                bad.push(candidate.to_string());
+            if JOB_PLACEHOLDERS.contains(&candidate) && !names.iter().any(|name| name == candidate)
+            {
+                names.push(candidate.to_string());
             }
             rest = &after[end + 1..];
         } else {
             rest = after;
         }
     }
-    bad
+    names
 }
 
-fn update_profile(ctx: &Ctx) -> Reply {
-    let Some(body_obj) = ctx.body.as_object() else {
-        return Reply::error(400, "Invalid profile payload.");
-    };
-    if let Err(err) =
-        validate_strict_keys(body_obj, &["profile", "portals", "revision"], "job_profile")
-    {
-        return Reply::error(400, err);
-    }
-    let mut validated_patch = serde_json::Map::new();
-    if let Some(profile_val) = body_obj.get("profile") {
-        match validate_and_normalize_profile_patch(profile_val) {
-            Ok(clean) => {
-                validated_patch.insert("profile".to_string(), clean);
-            }
-            Err(err) => return Reply::error(400, err),
-        }
-    }
-    if let Some(portals_val) = body_obj.get("portals") {
-        let Some(portals_map) = portals_val.as_object() else {
-            return Reply::error(400, "portals must be an object.");
+fn fill_template(body: &str, values: &Map<String, Value>) -> (String, Vec<String>) {
+    let used = used_placeholders(body);
+    let missing = used
+        .iter()
+        .filter(|name| name.as_str() != "greeting")
+        .filter(|name| {
+            values
+                .get(name.as_str())
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        })
+        .cloned()
+        .collect::<Vec<String>>();
+    let mut text = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(start) = rest.find('{') {
+        text.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            text.push_str(&rest[start..]);
+            rest = "";
+            break;
         };
-        for key in portals_map.keys() {
-            if key.is_empty() || key.chars().count() > 80 {
-                return Reply::error(400, "Portal keys must be 1 to 80 characters.");
-            }
+        let candidate = &after[..end];
+        if candidate.contains('{') {
+            text.push('{');
+            rest = after;
+            continue;
         }
-        validated_patch.insert("portals".to_string(), portals_val.clone());
+        if candidate == "greeting" {
+            text.push_str("{greeting}");
+        } else if let Some(value) = values.get(candidate).and_then(Value::as_str) {
+            if value.is_empty() {
+                text.push('{');
+                text.push_str(candidate);
+                text.push('}');
+            } else {
+                text.push_str(value);
+            }
+        } else {
+            text.push('{');
+            text.push_str(candidate);
+            text.push('}');
+        }
+        rest = &after[end + 1..];
     }
+    text.push_str(rest);
+    (text.trim().to_string(), missing)
+}
 
-    let current = normalized_profile_doc(ctx.store.as_ref());
-    let next_rev = current.get("revision").and_then(Value::as_i64).unwrap_or(1) + 1;
-    let mut updated = ctx
-        .store
-        .update_setting("job_profile", &Value::Object(validated_patch));
-    merge_missing_json(&mut updated, &default_job_profile());
-    if let Some(obj) = updated.as_object_mut() {
-        obj.insert("revision".to_string(), json!(next_rev));
-    }
-    ctx.store.set_setting("job_profile", &updated);
-    let rev_id = uuid();
-    let _ = ctx.store.put(
-        "job_profile_revisions",
-        &rev_id,
-        &json!({
-            "id": rev_id,
-            "revision": next_rev,
-            "actor": "owner",
-            "createdAt": iso_now(),
-            "data": { "profile": updated.get("profile").cloned().unwrap_or_else(|| json!({})) }
+fn draft_inputs(person: &Value) -> Map<String, Value> {
+    person
+        .get("draftInputs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[allow(clippy::result_large_err)]
+fn draft_values(
+    store: &Store,
+    owner: &str,
+    person: &Value,
+    inputs: &Map<String, Value>,
+) -> Result<Map<String, Value>, Reply> {
+    let company_id = text(person, "companyId");
+    let all_postings = owned_docs(store, "job_postings", owner);
+    let posting_id = inputs
+        .get("postingId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let posting = if posting_id.is_empty() {
+        let mut candidates: Vec<Value> = all_postings
+            .iter()
+            .filter(|posting| text(posting, "companyId") == company_id)
+            .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
+            .cloned()
+            .collect();
+        let uses_programme = inputs.contains_key("programme");
+        let uses_track = inputs.contains_key("track");
+        candidates.sort_by(|left, right| {
+            let score = |posting: &Value| {
+                let programme = !text(posting, "programme").is_empty();
+                let track = !text(posting, "track").is_empty();
+                (
+                    if uses_programme { programme } else { false },
+                    if uses_track { track } else { false },
+                )
+            };
+            score(right)
+                .cmp(&score(left))
+                .then_with(|| {
+                    right
+                        .get("score")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(-1.0)
+                        .partial_cmp(&left.get("score").and_then(Value::as_f64).unwrap_or(-1.0))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
+                .then_with(|| text(left, "id").cmp(&text(right, "id")))
+        });
+        candidates.into_iter().next()
+    } else {
+        let posting = all_postings.into_iter().find(|posting| {
+            text(posting, "id") == posting_id && text(posting, "companyId") == company_id
+        });
+        if posting.is_none() {
+            return Err(Reply::error(
+                404,
+                "That posting isn't one of this person's company's postings.",
+            ));
+        }
+        posting
+    };
+    let state = profile_state(store);
+    let profile = &state["profile"];
+    let only_programme = profile
+        .get("programmes")
+        .and_then(Value::as_array)
+        .filter(|items| items.len() == 1)
+        .and_then(|items| items.first())
+        .cloned();
+    let pick = |key: &str, fallback: String| {
+        inputs
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|value| clean_word(value, 160))
+            .filter(|value| !value.is_empty())
+            .unwrap_or(fallback)
+    };
+    let posting = posting.unwrap_or(Value::Null);
+    let programme = pick(
+        "programme",
+        string_field(&posting, "programme").unwrap_or_else(|| {
+            only_programme
+                .as_ref()
+                .map(|programme| clean_word(&text(programme, "name"), 160))
+                .unwrap_or_default()
         }),
     );
-    notify_jobs(ctx);
-    Reply::ok(updated)
-}
-
-fn profile_revisions(ctx: &Ctx) -> Reply {
-    let mut revs = ctx.store.all("job_profile_revisions");
-    revs.reverse();
-    Reply::ok(Value::Array(revs))
-}
-
-fn restore_profile_revision(ctx: &Ctx, rev_id: &str) -> Reply {
-    let Some(rev) = ctx.store.get("job_profile_revisions", rev_id) else {
-        return Reply::error(404, "Revision not found.");
-    };
-    let mut current = normalized_profile_doc(ctx.store.as_ref());
-    let next_rev = current.get("revision").and_then(Value::as_i64).unwrap_or(1) + 1;
-    if let Some(obj) = current.as_object_mut() {
-        if let Some(p) = rev.pointer("/data/profile") {
-            obj.insert("profile".to_string(), p.clone());
-        }
-        obj.insert("revision".to_string(), json!(next_rev));
-    }
-    merge_missing_json(&mut current, &default_job_profile());
-    ctx.store.set_setting("job_profile", &current);
-    notify_jobs(ctx);
-    Reply::ok(current)
-}
-
-fn templates(ctx: &Ctx) -> Reply {
-    let templates = ctx
-        .store
-        .setting("job_templates")
-        .unwrap_or_else(|| json!({"templates": [], "examples": true, "revision": 1}));
-    Reply::ok(templates)
-}
-
-fn update_templates(ctx: &Ctx) -> Reply {
-    let current = ctx
-        .store
-        .setting("job_templates")
-        .unwrap_or_else(|| json!({"templates": [], "examples": true, "revision": 1}));
-    let next_rev = current.get("revision").and_then(Value::as_i64).unwrap_or(1) + 1;
-    let Some(list) = ctx.body.get("templates").and_then(Value::as_array) else {
-        return Reply::error(400, "templates must be a list.");
-    };
-    let mut cleaned = Vec::with_capacity(list.len());
-    for item in list {
-        let Some(obj) = item.as_object() else {
-            return Reply::error(400, "Each template must be an object.");
-        };
-        if let Err(err) = validate_strict_keys(obj, &["language", "body", "greetings"], "template")
-        {
-            return Reply::error(400, err);
-        }
-        let lang = match check_trimmed_text(
-            obj.get("language").unwrap_or(&Value::Null),
-            "template.language",
-            32,
-        ) {
-            Ok(s) if is_valid_language_tag(&s) => s,
-            Ok(_) => return Reply::error(400, "Use a language tag such as en or fr-CA."),
-            Err(err) => return Reply::error(400, err),
-        };
-        let body = match check_trimmed_text(
-            obj.get("body").unwrap_or(&Value::Null),
-            "template.body",
-            4000,
-        ) {
-            Ok(s) if !s.is_empty() => s,
-            Ok(_) => return Reply::error(400, "Enter template text."),
-            Err(err) => return Reply::error(400, err),
-        };
-        let bad_placeholders = unknown_placeholders(&body);
-        if !bad_placeholders.is_empty() {
-            return Reply::error(
-                400,
-                format!(
-                    "Unknown template placeholders: {}",
-                    bad_placeholders.join(", ")
-                ),
-            );
-        }
-        let Some(gmap) = obj.get("greetings").and_then(Value::as_object) else {
-            return Reply::error(400, "template.greetings must be an object.");
-        };
-        let mut gclean = serde_json::Map::new();
-        for (gk, gv) in gmap {
-            if !is_valid_greeting_key(gk) {
-                return Reply::error(
-                    400,
-                    "Greeting keys must use lowercase letters or underscores.",
-                );
-            }
-            match check_trimmed_text(gv, "greeting", 80) {
-                Ok(s) if !s.is_empty() => {
-                    gclean.insert(gk.clone(), json!(s));
-                }
-                Ok(_) => return Reply::error(400, "Greeting value cannot be empty."),
-                Err(err) => return Reply::error(400, err),
-            }
-        }
-        cleaned.push(json!({
-            "language": lang,
-            "body": body,
-            "greetings": Value::Object(gclean),
-        }));
-    }
-    let updated = json!({
-        "templates": cleaned,
-        "examples": false,
-        "revision": next_rev
-    });
-    ctx.store.set_setting("job_templates", &updated);
-    notify_jobs(ctx);
-    Reply::ok(updated)
-}
-
-fn invite_budget(store: &Store) -> (i64, i64) {
-    let doc = normalized_profile_doc(store);
-    let daily = doc
-        .pointer("/profile/inviteLimits/daily")
-        .and_then(Value::as_i64)
-        .unwrap_or(15);
-    let weekly = doc
-        .pointer("/profile/inviteLimits/weekly")
-        .and_then(Value::as_i64)
-        .unwrap_or(80);
-    (daily, weekly)
-}
-
-fn compute_company_view_fields(
-    store: &Store,
-    company: &Value,
-    all_people: &[Value],
-    all_postings: &[Value],
-) -> Value {
-    let id = text(company, "id");
-    let company_name_lower = text(company, "name").trim().to_ascii_lowercase();
-    let mut invited = 0_i64;
-    let mut accepted = 0_i64;
-    let mut asked = 0_i64;
-    let mut replied = 0_i64;
-    let mut referred = 0_i64;
-    let mut last_activity: Option<String> = company
-        .get("lastActivityAt")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-
-    for person in all_people {
-        if text(person, "companyId") != id {
-            continue;
-        }
-        let status = text(person, "status");
-        match status.as_str() {
-            "invited" => invited += 1,
-            "accepted" => accepted += 1,
-            "asked" => asked += 1,
-            "replied" => replied += 1,
-            "referred" => referred += 1,
-            _ => {}
-        }
-        let updated = text(person, "updatedAt");
-        if !updated.is_empty()
-            && last_activity
-                .as_deref()
-                .map(|l| updated.as_str() > l)
-                .unwrap_or(true)
-        {
-            last_activity = Some(updated);
-        }
-    }
-
-    let mut open_postings = 0_i64;
-    let mut best_score: Option<f64> = None;
-    for posting in all_postings {
-        let same_company = text(posting, "companyId") == id
-            || text(posting, "company").trim().to_ascii_lowercase() == company_name_lower;
-        if !same_company || text(posting, "status") == "skipped" {
-            continue;
-        }
-        open_postings += 1;
-        if let Some(score) = posting.get("score").and_then(Value::as_f64) {
-            best_score = Some(best_score.map_or(score, |b| b.max(score)));
-        }
-    }
-
-    let (daily, weekly) = invite_budget(store);
-    let limits = limits_from_profile(store);
-    let size = limits
-        .pointer("/waves/size")
-        .and_then(Value::as_i64)
-        .unwrap_or(5);
-    let max = limits
-        .pointer("/waves/max")
-        .and_then(Value::as_i64)
-        .unwrap_or(10);
-    let total_people = invited + accepted + asked + replied + referred;
-    let wave = if total_people == 0 || size <= 0 {
-        1
-    } else {
-        ((total_people - 1) / size) + 1
-    };
-    let in_wave = if total_people == 0 || size <= 0 {
-        0
-    } else {
-        let rem = total_people % size;
-        if rem == 0 { size } else { rem }
-    };
-    let left = (max - total_people).max(0);
-    let more = (size - in_wave).max(0).min(left);
-
-    let choice = company
-        .pointer("/noLuck/choice")
-        .and_then(Value::as_str)
-        .unwrap_or("auto");
-    let explicit_val = company
-        .pointer("/noLuck/value")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let no_luck_value = match choice {
-        "no_luck" => true,
-        "keep_trying" => false,
-        _ => explicit_val && referred == 0,
-    };
-    let wave_state = if no_luck_value {
-        "stopped"
-    } else if total_people >= max {
-        "done"
-    } else if total_people > 0 && in_wave >= size && invited > 0 {
-        "waiting"
-    } else if total_people > 0 && in_wave >= size && invited == 0 {
-        "next"
-    } else {
-        "open"
-    };
-
-    json!({
-        "id": id,
-        "name": text(company, "name"),
-        "linkedinUrl": company.get("linkedinUrl").cloned().unwrap_or(Value::Null),
-        "careersUrl": company.get("careersUrl").cloned().unwrap_or(Value::Null),
-        "openPostings": open_postings,
-        "bestScore": best_score,
-        "counts": {
-            "invited": invited,
-            "accepted": accepted,
-            "asked": asked,
-            "replied": replied,
-            "referred": referred,
+    let matching = profile
+        .get("programmes")
+        .and_then(Value::as_array)
+        .and_then(|programmes| {
+            programmes
+                .iter()
+                .find(|entry| text(entry, "name").eq_ignore_ascii_case(&programme))
+        });
+    let same_posting = !posting.is_null()
+        && (text(&posting, "programme").is_empty()
+            || text(&posting, "programme").eq_ignore_ascii_case(&programme));
+    let track = pick(
+        "track",
+        if same_posting {
+            string_field(&posting, "track")
+                .map(|value| clean_word(&value, 160))
+                .unwrap_or_default()
+        } else {
+            matching
+                .and_then(|entry| entry.get("tracks").and_then(Value::as_array))
+                .filter(|tracks| tracks.len() == 1)
+                .and_then(|tracks| tracks.first())
+                .and_then(Value::as_str)
+                .map(|value| clean_word(value, 160))
+                .unwrap_or_default()
         },
-        "noLuck": {
-            "value": no_luck_value,
-            "by": company.pointer("/noLuck/by").cloned().unwrap_or(Value::Null),
-            "since": company.pointer("/noLuck/since").cloned().unwrap_or(Value::Null),
-            "choice": choice,
-        },
-        "applyChat": company.get("applyChat").cloned().unwrap_or(Value::Null),
-        "waves": {
-            "state": wave_state,
-            "wave": wave,
-            "inWave": in_wave,
-            "left": left,
-            "more": more,
-            "invited": invited,
-            "size": size,
-            "max": max,
-            "today": 0,
-            "week": total_people,
-            "daily": daily,
-            "weekly": weekly,
-            "over": Value::Null,
-            "until": Value::Null,
-            "owed": 0
-        },
-        "revision": company.get("revision").and_then(Value::as_i64).unwrap_or(1),
-        "lastActivityAt": last_activity,
-    })
-}
-
-fn company_matches_filter(company: &Value, filter: &str) -> bool {
-    let no_luck = company
-        .pointer("/noLuck/value")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let invited = company
-        .pointer("/counts/invited")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let accepted = company
-        .pointer("/counts/accepted")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let asked = company
-        .pointer("/counts/asked")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let wave_state = company
-        .pointer("/waves/state")
-        .and_then(Value::as_str)
-        .unwrap_or("open");
-    match filter {
-        "waiting" => invited > 0 && !no_luck,
-        "to_ask" => accepted > 0 && !no_luck,
-        "asked" => asked > 0 && !no_luck,
-        "next_wave" => wave_state == "next" && !no_luck,
-        "no_luck" => no_luck,
-        _ => true,
-    }
-}
-
-fn list_companies(ctx: &Ctx) -> Reply {
-    let filter = ctx.param("filter").unwrap_or_else(|| "all".to_string());
-    let limit = ctx
-        .param("limit")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(100)
-        .clamp(1, 500);
-    let all_companies = ctx.store.all("job_companies");
-    let all_people = ctx.store.all("job_people");
-    let all_postings = ctx.store.all("job_postings");
-
-    let mut hydrated: Vec<Value> = all_companies
-        .iter()
-        .map(|c| compute_company_view_fields(ctx.store.as_ref(), c, &all_people, &all_postings))
-        .collect();
-    hydrated.sort_by_key(|a| std::cmp::Reverse(text(a, "lastActivityAt")));
-
-    let counts = json!({
-        "all": hydrated.len(),
-        "waiting": hydrated.iter().filter(|c| company_matches_filter(c, "waiting")).count(),
-        "to_ask": hydrated.iter().filter(|c| company_matches_filter(c, "to_ask")).count(),
-        "asked": hydrated.iter().filter(|c| company_matches_filter(c, "asked")).count(),
-        "next_wave": hydrated.iter().filter(|c| company_matches_filter(c, "next_wave")).count(),
-        "no_luck": hydrated.iter().filter(|c| company_matches_filter(c, "no_luck")).count(),
-    });
-    let filtered: Vec<Value> = hydrated
-        .into_iter()
-        .filter(|c| company_matches_filter(c, &filter))
-        .collect();
-    let total = filtered.len();
-    let visible: Vec<Value> = filtered.into_iter().take(limit).collect();
-    let (daily, weekly) = invite_budget(ctx.store.as_ref());
-
-    Reply::ok(json!({
-        "companies": visible,
-        "total": total,
-        "counts": counts,
-        "limits": limits_from_profile(ctx.store.as_ref()),
-        "invites": {
-            "today": 0,
-            "week": all_people.len(),
-            "daily": daily,
-            "weekly": weekly
-        }
-    }))
-}
-
-fn build_company_detail(store: &Store, company: &Value) -> Value {
-    let all_people = store.all("job_people");
-    let all_postings = store.all("job_postings");
-    let mut detail = compute_company_view_fields(store, company, &all_people, &all_postings);
-    let cid = text(company, "id");
-    let cname_lower = text(company, "name").trim().to_ascii_lowercase();
-    let people: Vec<Value> = all_people
-        .into_iter()
-        .filter(|p| text(p, "companyId") == cid)
-        .collect();
-    let postings: Vec<Value> = all_postings
-        .into_iter()
-        .filter(|p| {
-            text(p, "companyId") == cid
-                || text(p, "company").trim().to_ascii_lowercase() == cname_lower
-        })
-        .collect();
-    if let Some(obj) = detail.as_object_mut() {
-        obj.insert("people".to_string(), Value::Array(people));
-        obj.insert("postings".to_string(), Value::Array(postings));
-        obj.insert("limits".to_string(), limits_from_profile(store));
-    }
-    detail
-}
-
-fn get_company(ctx: &Ctx, id: &str) -> Reply {
-    let Some(company) = ctx.store.get("job_companies", id) else {
-        return Reply::error(404, "Company not found.");
-    };
-    Reply::ok(build_company_detail(ctx.store.as_ref(), &company))
-}
-
-fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
-    let Some(mut company) = ctx.store.get("job_companies", id) else {
-        return Reply::error(404, "Company not found.");
-    };
-    let current_rev = company.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(expected_rev) = ctx.body.get("revision").and_then(Value::as_i64)
-        && expected_rev != current_rev
-    {
-        return Reply::error(409, "This company changed elsewhere. Reload and try again.");
-    }
-
-    let now = iso_now();
-    let (choice, value, by, since) = match ctx.body.get("noLuck") {
-        Some(Value::Bool(true)) => ("no_luck", true, json!("owner"), json!(now)),
-        Some(Value::Bool(false)) => ("keep_trying", false, json!("owner"), Value::Null),
-        _ => ("auto", false, Value::Null, Value::Null),
-    };
-    if let Some(obj) = company.as_object_mut() {
-        obj.insert(
-            "noLuck".to_string(),
-            json!({
-                "value": value,
-                "by": by,
-                "since": since,
-                "choice": choice
-            }),
-        );
-        obj.insert("revision".to_string(), json!(current_rev + 1));
-        obj.insert("lastActivityAt".to_string(), json!(now));
-    }
-    if let Err(err) = ctx.store.put("job_companies", id, &company) {
-        return Reply::error(500, err);
-    }
-    notify_jobs(ctx);
-    Reply::ok(json!({
-        "company": build_company_detail(ctx.store.as_ref(), &company),
-        "apply": Value::Null
-    }))
-}
-
-fn update_person(ctx: &Ctx, id: &str) -> Reply {
-    let Some(mut person) = ctx.store.get("job_people", id) else {
-        return Reply::error(404, "Person not found.");
-    };
-    let current_rev = person.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(expected_rev) = ctx.body.get("revision").and_then(Value::as_i64)
-        && expected_rev != current_rev
-    {
-        return Reply::error(409, "This person changed elsewhere. Reload and try again.");
-    }
-
-    if let Some(status) = ctx.body.get("status").and_then(Value::as_str)
-        && !matches!(
-            status,
-            "invited" | "accepted" | "asked" | "replied" | "referred" | "declined"
-        )
-    {
-        return Reply::error(400, "Choose a valid person status.");
-    }
-    if let Some(lang) = ctx.body.get("language").and_then(Value::as_str)
-        && !lang.trim().is_empty()
-        && !is_valid_language_tag(lang)
-    {
-        return Reply::error(400, "Use a language tag such as en or fr-CA.");
-    }
-
-    let now = iso_now();
-    if let Some(obj) = person.as_object_mut() {
-        if let Some(status) = ctx.body.get("status").and_then(Value::as_str) {
-            obj.insert("status".to_string(), json!(status));
-            obj.insert("statusAt".to_string(), json!(now));
-            let mut times = obj
-                .get("times")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            times.insert(status.to_string(), json!(now));
-            obj.insert("times".to_string(), Value::Object(times));
-        }
-        if let Some(lang) = ctx.body.get("language").and_then(Value::as_str) {
-            obj.insert("language".to_string(), json!(lang.trim()));
-        }
-        if let Some(name) = ctx.body.get("name").and_then(Value::as_str) {
-            obj.insert("name".to_string(), json!(name));
-        }
-        if let Some(headline) = ctx.body.get("headline").and_then(Value::as_str) {
-            obj.insert("headline".to_string(), json!(headline));
-        }
-        obj.insert("revision".to_string(), json!(current_rev + 1));
-        obj.insert("updatedAt".to_string(), json!(now));
-    }
-    if let Err(err) = ctx.store.put("job_people", id, &person) {
-        return Reply::error(500, err);
-    }
-    notify_jobs(ctx);
-    Reply::ok(person)
-}
-
-fn build_person_draft(store: &Store, person: &Value) -> (Value, Vec<String>) {
-    let templates_doc = store
-        .setting("job_templates")
-        .unwrap_or_else(|| json!({ "templates": [], "examples": true, "revision": 1 }));
-    let list = templates_doc
-        .get("templates")
+    );
+    let target_roles = profile
+        .get("targetRoles")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let profile_doc = normalized_profile_doc(store);
-    let default_lang = profile_doc
-        .pointer("/profile/languageRule/default")
+    let role = pick(
+        "role",
+        if !text(&posting, "title").is_empty() {
+            clean_word(&text(&posting, "title"), 160)
+        } else if target_roles.len() == 1 {
+            target_roles
+                .first()
+                .and_then(Value::as_str)
+                .map(|value| clean_word(value, 160))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        },
+    );
+    let mut values = Map::new();
+    values.insert(
+        "first_name".to_string(),
+        json!(
+            clean_word(&text(person, "name"), 160)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+        ),
+    );
+    values.insert(
+        "company".to_string(),
+        json!(
+            owned_get(store, "job_companies", owner, &company_id)
+                .map(|company| clean_word(&text(&company, "name"), 160))
+                .unwrap_or_default()
+        ),
+    );
+    values.insert(
+        "my_name".to_string(),
+        json!(clean_word(&text(profile, "name"), 120)),
+    );
+    values.insert(
+        "my_intro".to_string(),
+        json!(clean_word(&text(profile, "intro"), 600)),
+    );
+    values.insert("programme".to_string(), json!(programme));
+    values.insert("track".to_string(), json!(track));
+    values.insert("role".to_string(), json!(role));
+    Ok(values)
+}
+
+#[allow(clippy::result_large_err)]
+fn make_draft(
+    store: &Store,
+    owner: &str,
+    person: &Value,
+    replace: bool,
+    extra: Map<String, Value>,
+) -> Result<(bool, Vec<String>, Option<String>), Reply> {
+    if text(person, "draftState") == "edited" && text(person, "draftEditedBy") != "nod" && !replace
+    {
+        return Ok((false, Vec::new(), Some("edited".to_string())));
+    }
+    let state = profile_state(store);
+    let profile = &state["profile"];
+    let fallback = profile
+        .pointer("/languageRule/default")
         .and_then(Value::as_str)
         .unwrap_or("en");
-    let person_lang = text(person, "language");
-    let chosen_lang = if person_lang.is_empty() {
-        default_lang.to_string()
-    } else {
-        person_lang
-    };
-    let template = list
-        .iter()
-        .find(|t| text(t, "language").eq_ignore_ascii_case(&chosen_lang))
-        .or_else(|| list.first())
-        .cloned();
-
-    let Some(tmpl) = template else {
-        let missing = vec!["template".to_string()];
-        return (
-            json!({
-                "text": "",
-                "raw": "",
-                "state": "missing",
-                "reason": "Save a referral message template first.",
-                "note": "",
-                "early": false,
-                "language": chosen_lang,
-                "languageBy": "default",
-                "templateRevision": templates_doc.get("revision").cloned().unwrap_or(json!(1)),
-                "missing": missing,
-                "editedBy": Value::Null,
-                "at": iso_now(),
-            }),
-            missing,
-        );
-    };
-
-    let body = text(&tmpl, "body");
-    let first_name = text(person, "name")
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_string();
-    let company_name = store
-        .get("job_companies", &text(person, "companyId"))
-        .map(|c| text(&c, "name"))
-        .unwrap_or_default();
-    let my_name = profile_doc
-        .pointer("/profile/name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let my_intro = profile_doc
-        .pointer("/profile/intro")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let role = profile_doc
-        .pointer("/profile/targetRoles/0")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let greeting = tmpl
-        .pointer("/greetings/default")
-        .and_then(Value::as_str)
-        .or_else(|| tmpl.pointer("/greetings/morning").and_then(Value::as_str))
-        .unwrap_or("Hi")
-        .to_string();
-
-    let rendered = body
-        .replace("{greeting}", &greeting)
-        .replace("{first_name}", &first_name)
-        .replace("{company}", &company_name)
-        .replace("{role}", &role)
-        .replace("{my_name}", &my_name)
-        .replace("{my_intro}", &my_intro);
-
-    let mut missing = Vec::new();
-    for key in ["first_name", "company", "role", "my_name", "my_intro"] {
-        if rendered.contains(&format!("{{{key}}}")) {
-            missing.push(key.to_string());
+    let mut inputs = draft_inputs(person);
+    for (key, value) in extra {
+        if value.as_str().is_some_and(|text| !text.is_empty()) {
+            inputs.insert(key, value);
         }
     }
-
-    let state = if missing.is_empty() {
-        "filled"
-    } else {
-        "missing"
+    if inputs
+        .get("postingId")
+        .and_then(Value::as_str)
+        .is_some_and(|posting| {
+            !owned_docs(store, "job_postings", owner).iter().any(|row| {
+                text(row, "id") == posting && text(row, "companyId") == text(person, "companyId")
+            })
+        })
+    {
+        inputs.remove("postingId");
+    }
+    let templates = saved_templates(store);
+    let template = template_for(&templates, &text(person, "language"), fallback);
+    let Some(template) = template else {
+        let missing = vec!["template".to_string()];
+        if text(person, "draft").is_empty() {
+            let mut updated = person.clone();
+            updated["draftState"] = json!("missing");
+            updated["draftMissing"] = json!(missing);
+            updated["draftInputs"] = Value::Object(inputs);
+            updated["draftReason"] = json!("");
+            updated["draftNote"] = json!("");
+            let _ = store.put("job_people", &text(person, "id"), &updated);
+        }
+        return Ok((
+            false,
+            missing,
+            Some(if text(person, "draft").is_empty() {
+                "missing".to_string()
+            } else {
+                text(person, "draftState")
+            }),
+        ));
     };
-    (
-        json!({
-            "text": rendered,
-            "raw": rendered,
-            "state": state,
-            "reason": "",
-            "note": "",
-            "early": false,
-            "language": text(&tmpl, "language"),
-            "languageBy": if text(person, "language").is_empty() { "default" } else { "owner" },
-            "templateRevision": templates_doc.get("revision").cloned().unwrap_or(json!(1)),
-            "missing": missing,
-            "editedBy": "nod",
-            "at": iso_now(),
-        }),
-        missing,
-    )
+    let values = draft_values(store, owner, person, &inputs)?;
+    let (body_text, missing) = fill_template(&text(&template, "body"), &values);
+    if !missing.is_empty() {
+        if text_is_empty(person) {
+            let mut updated = person.clone();
+            updated["draftState"] = json!("missing");
+            updated["draftMissing"] = json!(missing);
+            updated["draftInputs"] = Value::Object(inputs);
+            updated["draftReason"] = json!("");
+            updated["draftNote"] = json!("");
+            let _ = store.put("job_people", &text(person, "id"), &updated);
+        }
+        return Ok((
+            false,
+            missing,
+            Some(if text_is_empty(person) {
+                "missing".to_string()
+            } else {
+                text(person, "draftState")
+            }),
+        ));
+    }
+    let mut updated = person.clone();
+    updated["draft"] = json!(body_text);
+    updated["draftLanguage"] = json!(text(&template, "language"));
+    updated["draftLanguageBy"] = json!(if text(person, "language").is_empty() {
+        "default"
+    } else {
+        "owner"
+    });
+    updated["draftTemplateRevision"] = template.get("revision").cloned().unwrap_or(json!(1));
+    updated["draftNote"] = json!("");
+    updated["draftState"] = json!("filled");
+    updated["draftReason"] =
+        json!("No small model is set up, so this is your template filled in as it is.");
+    updated["draftMissing"] = json!([]);
+    updated["draftInputs"] = Value::Object(inputs);
+    updated["draftAt"] = json!(iso_now());
+    updated["draftEditedBy"] = Value::Null;
+    let revision = int_field(person, "draftRevision").unwrap_or(0) + 1;
+    updated["draftRevision"] = json!(revision);
+    if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
+        return Err(Reply::error(500, error));
+    }
+    Ok((true, Vec::new(), Some("filled".to_string())))
+}
+
+fn text_is_empty(person: &Value) -> bool {
+    text(person, "draft").is_empty()
+}
+
+fn maybe_make_draft(
+    store: &Store,
+    owner: &str,
+    person: &Value,
+    replace: bool,
+    extra: Map<String, Value>,
+) {
+    if !text(person, "draft").is_empty() {
+        return;
+    }
+    let _ = make_draft(store, owner, person, replace, extra);
 }
 
 fn remake_person_draft(ctx: &Ctx, id: &str) -> Reply {
-    let Some(mut person) = ctx.store.get("job_people", id) else {
+    let object = match required_object(&ctx.body, "The remake") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["draftRevision"], "The remake") {
+        return Reply::error(400, error);
+    }
+    let Some(draft_revision) = object.get("draftRevision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The remake needs draftRevision.");
+    };
+    if draft_revision < 0 {
+        return Reply::error(400, "The draft revision must be 0 or more.");
+    }
+    let id = match parse_uuid(id, "The person id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let Some(person) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
         return Reply::error(404, "Person not found.");
     };
-    let current_draft_rev = person
-        .get("draftRevision")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    if let Some(expected) = ctx.body.get("draftRevision").and_then(Value::as_i64)
-        && expected != current_draft_rev
-    {
-        return Reply::error(409, "This draft changed elsewhere. Reload and try again.");
-    }
-
-    let (draft_info, missing) = build_person_draft(ctx.store.as_ref(), &person);
-    let now = iso_now();
-    if let Some(obj) = person.as_object_mut() {
-        obj.insert(
-            "draft".to_string(),
-            json!(draft_info.get("text").and_then(Value::as_str).unwrap_or("")),
+    if int_field(&person, "draftRevision").unwrap_or(0) != draft_revision {
+        return Reply::error(
+            409,
+            "This message changed since you opened it. Reload the company, then remake it again.",
         );
-        obj.insert("draftInfo".to_string(), draft_info);
-        obj.insert("draftRevision".to_string(), json!(current_draft_rev + 1));
-        obj.insert("updatedAt".to_string(), json!(now));
     }
-    if let Err(err) = ctx.store.put("job_people", id, &person) {
-        return Reply::error(500, err);
-    }
+    let (_, missing, _) = match make_draft(ctx.store, ctx.owner, &person, true, Map::new()) {
+        Ok(made) => made,
+        Err(reply) => return reply,
+    };
     notify_jobs(ctx);
-    Reply::ok(json!({ "person": person, "missing": missing }))
+    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
+        Some(person) => Reply::ok(json!({
+            "person": person_view(ctx.store, &person),
+            "missing": missing
+        })),
+        None => Reply::error(404, "Person not found."),
+    }
 }
 
 fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
-    let Some(mut person) = ctx.store.get("job_people", id) else {
+    let object = match required_object(&ctx.body, "The message") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["text", "draftRevision"], "The message") {
+        return Reply::error(400, error);
+    }
+    let Some(draft_revision) = object.get("draftRevision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The message needs draftRevision.");
+    };
+    if draft_revision < 0 {
+        return Reply::error(400, "The draft revision must be 0 or more.");
+    }
+    let body = match trimmed_text(object.get("text").unwrap_or(&Value::Null), "text", 8000) {
+        Ok(body) => body,
+        Err(error) => return Reply::error(400, error),
+    };
+    let id = match parse_uuid(id, "The person id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let Some(person) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
         return Reply::error(404, "Person not found.");
     };
-    let current_draft_rev = person
-        .get("draftRevision")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    if let Some(expected) = ctx.body.get("draftRevision").and_then(Value::as_i64)
-        && expected != current_draft_rev
-    {
-        return Reply::error(409, "This draft changed elsewhere. Reload and try again.");
+    if int_field(&person, "draftRevision").unwrap_or(0) != draft_revision {
+        return Reply::error(
+            409,
+            "This message changed since you opened it. Reload the company, then make your edit again.",
+        );
     }
-
-    let body_text = text(&ctx.body, "text");
-    let now = iso_now();
-    let lang = {
-        let existing = text(&person, "language");
-        if existing.is_empty() {
-            "en".to_string()
+    let body_text = body.replace("\r\n", "\n").replace('\r', "\n");
+    let body_text = body_text.trim().to_string();
+    if body_text.is_empty() {
+        return Reply::error(400, "The message is empty.");
+    }
+    if body_text.chars().count() > 4000 {
+        return Reply::error(400, "The message is longer than 4,000 characters.");
+    }
+    let leftover = used_placeholders(&body_text)
+        .into_iter()
+        .filter(|name| name != "greeting")
+        .collect::<Vec<String>>();
+    if !leftover.is_empty() {
+        return Reply::error(
+            400,
+            format!(
+                "The message uses {}, which Nod doesn't fill in a saved message. Write the words themselves; only {{greeting}} stays a field.",
+                leftover
+                    .iter()
+                    .map(|name| format!("{{{}}}", name.chars().take(30).collect::<String>()))
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            ),
+        );
+    }
+    let profile = profile_state(ctx.store);
+    let fallback = profile
+        .pointer("/profile/languageRule/default")
+        .and_then(Value::as_str)
+        .unwrap_or("en");
+    let mut updated = person.clone();
+    updated["draft"] = json!(body_text);
+    updated["draftNote"] = json!("");
+    updated["draftState"] = json!("edited");
+    updated["draftReason"] = json!("");
+    updated["draftMissing"] = json!([]);
+    if text(&person, "draftLanguage").is_empty() {
+        updated["draftLanguage"] = json!(if text(&person, "language").is_empty() {
+            fallback.to_string()
         } else {
-            existing
-        }
-    };
-    let mut draft_info = person
-        .get("draftInfo")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    if let Some(d) = draft_info.as_object_mut() {
-        d.insert("text".to_string(), json!(body_text));
-        d.insert("raw".to_string(), json!(body_text));
-        d.insert("state".to_string(), json!("edited"));
-        d.insert("editedBy".to_string(), json!("owner"));
-        d.insert("language".to_string(), json!(lang));
-        d.insert("at".to_string(), json!(now));
+            text(&person, "language")
+        });
     }
-    if let Some(obj) = person.as_object_mut() {
-        obj.insert("draft".to_string(), json!(body_text));
-        obj.insert("draftInfo".to_string(), draft_info);
-        obj.insert("draftRevision".to_string(), json!(current_draft_rev + 1));
-        obj.insert("updatedAt".to_string(), json!(now));
+    if person.get("draftLanguageBy").is_none_or(Value::is_null) {
+        updated["draftLanguageBy"] = json!(if text(&person, "language").is_empty() {
+            "default"
+        } else {
+            "owner"
+        });
     }
-    if let Err(err) = ctx.store.put("job_people", id, &person) {
-        return Reply::error(500, err);
+    updated["draftEditedBy"] = json!("owner");
+    updated["draftAt"] = json!(iso_now());
+    updated["draftRevision"] = json!(draft_revision + 1);
+    if let Err(error) = ctx.store.put("job_people", &id, &updated) {
+        return Reply::error(500, error);
     }
     notify_jobs(ctx);
-    Reply::ok(person)
+    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
+        Some(person) => Reply::ok(person_view(ctx.store, &person)),
+        None => Reply::error(404, "Person not found."),
+    }
+}
+
+fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
+    let id = text(posting, "id");
+    let status = text(posting, "status");
+    let tailored_id = text(posting, "tailoredCvId");
+    let tailored = if tailored_id.is_empty() {
+        Value::Null
+    } else {
+        cv_artifact(store, owner, &tailored_id)
+            .map(|artifact| {
+                json!({
+                    "id": tailored_id,
+                    "name": text(&artifact, "name"),
+                    "url": format!("/api/artifacts/{tailored_id}")
+                })
+            })
+            .unwrap_or(Value::Null)
+    };
+    json!({
+        "id": id,
+        "title": text(posting, "title"),
+        "company": text(posting, "company"),
+        "location": text(posting, "location"),
+        "url": text(posting, "url"),
+        "sources": posting.get("sources").cloned().unwrap_or_else(|| json!([])),
+        "postedAt": posting.get("postedAt").cloned().unwrap_or(Value::Null),
+        "score": posting.get("score").cloned().unwrap_or(Value::Null),
+        "scoreKind": posting.get("scoreKind").cloned().unwrap_or(Value::Null),
+        "summary": text(posting, "summary"),
+        "excerpt": text(posting, "excerpt"),
+        "status": status,
+        "programme": text(posting, "programme"),
+        "track": text(posting, "track"),
+        "appliedAt": if status == "applied" { posting.get("appliedAt").cloned().unwrap_or(Value::Null) } else { Value::Null },
+        "applicationRef": text(posting, "applicationRef"),
+        "tailoredCv": tailored,
+        "applyChatId": posting.get("applySessionId").cloned().unwrap_or(Value::Null),
+        "revision": int_field(posting, "revision").unwrap_or(0),
+        "firstSeenAt": text(posting, "firstSeenAt"),
+        "lastSeenAt": text(posting, "lastSeenAt")
+    })
+}
+
+fn posting_rows(
+    store: &Store,
+    owner: &str,
+    status: &str,
+    min_score: Option<f64>,
+    source: Option<&str>,
+    limit: usize,
+) -> Vec<Value> {
+    let mut rows: Vec<Value> = owned_docs(store, "job_postings", owner)
+        .into_iter()
+        .filter(|posting| status == "all" || text(posting, "status") == status)
+        .filter(|posting| {
+            min_score.is_none_or(|minimum| {
+                posting
+                    .get("score")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|score| score >= minimum)
+            })
+        })
+        .filter(|posting| {
+            source.is_none_or(|wanted| {
+                posting
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| items.iter().any(|item| text(item, "kind") == wanted))
+            })
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        let left_score = left.get("score").and_then(Value::as_f64);
+        let right_score = right.get("score").and_then(Value::as_f64);
+        let order = match (left_score, right_score) {
+            (Some(left), Some(right)) => right
+                .partial_cmp(&left)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        order
+            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    rows.into_iter().take(limit).collect()
+}
+
+fn posting_counts(store: &Store, owner: &str) -> Map<String, Value> {
+    let mut counts = Map::new();
+    for status in POSTING_STATUSES {
+        counts.insert(status.to_string(), json!(0));
+    }
+    for posting in owned_docs(store, "job_postings", owner) {
+        let status = text(&posting, "status");
+        if let Some(value) = counts.get_mut(&status) {
+            let count = value.as_i64().unwrap_or(0) + 1;
+            *value = json!(count);
+        }
+    }
+    counts
+}
+
+fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>, usize), String> {
+    let mut status = "new".to_string();
+    let mut min_score = None;
+    let mut source = None;
+    let mut limit = 100_usize;
+    for (key, value) in ctx.query {
+        match key.as_str() {
+            "status" => {
+                if value != "all" && !POSTING_STATUSES.contains(&value.as_str()) {
+                    return Err("Choose a valid posting status.".to_string());
+                }
+                status = value.clone();
+            }
+            "minScore" => {
+                let parsed = value
+                    .parse::<f64>()
+                    .map_err(|_| "The minimum score must be a number.".to_string())?;
+                if !(0.0..=5.0).contains(&parsed) {
+                    return Err("The minimum score must be between 0 and 5.".to_string());
+                }
+                min_score = Some(parsed);
+            }
+            "source" => {
+                if !["career-ops", "telegram", "email", "web"].contains(&value.as_str()) {
+                    return Err("Choose a valid posting source.".to_string());
+                }
+                source = Some(value.clone());
+            }
+            "limit" => {
+                let parsed = value
+                    .parse::<i64>()
+                    .map_err(|_| "The limit must be a whole number.".to_string())?;
+                if !(1..=500).contains(&parsed) {
+                    return Err("The limit must be between 1 and 500.".to_string());
+                }
+                limit = parsed as usize;
+            }
+            other => {
+                return Err(format!(
+                    "Unexpected field '{other}' in the postings filter."
+                ));
+            }
+        }
+    }
+    Ok((status, min_score, source, limit))
 }
 
 fn list_postings(ctx: &Ctx) -> Reply {
-    let status = ctx.param("status").unwrap_or_else(|| "new".to_string());
-    let source = ctx.param("source").unwrap_or_default();
-    let min_score = ctx.param("minScore").and_then(|s| s.parse::<f64>().ok());
-    let limit = ctx
-        .param("limit")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(100)
-        .clamp(1, 500);
-
-    let mut all = ctx.store.all("job_postings");
-    all.sort_by_key(|a| std::cmp::Reverse(text(a, "firstSeenAt")));
-
-    let counts = json!({
-        "new": all.iter().filter(|p| text(p, "status") == "new").count(),
-        "shortlisted": all.iter().filter(|p| text(p, "status") == "shortlisted").count(),
-        "skipped": all.iter().filter(|p| text(p, "status") == "skipped").count(),
-    });
-
-    let filtered: Vec<Value> = all
-        .into_iter()
-        .filter(|p| status == "all" || text(p, "status") == status)
-        .filter(|p| {
-            min_score
-                .map(|min| {
-                    p.get("score")
-                        .and_then(Value::as_f64)
-                        .map(|s| s >= min)
-                        .unwrap_or(false)
-                })
-                .unwrap_or(true)
-        })
-        .filter(|p| {
-            source.is_empty()
-                || p.get("sources")
-                    .and_then(Value::as_array)
-                    .map(|arr| arr.iter().any(|s| text(s, "kind") == source))
-                    .unwrap_or(false)
-        })
-        .collect();
-    let total = filtered.len();
-    let visible: Vec<Value> = filtered.into_iter().take(limit).collect();
-
+    let (status, min_score, source, limit) = match parse_posting_query(ctx) {
+        Ok(query) => query,
+        Err(error) => return Reply::error(400, error),
+    };
+    let counts = posting_counts(ctx.store, ctx.owner);
+    let total = if status == "all" {
+        counts.values().filter_map(Value::as_i64).sum::<i64>()
+    } else {
+        counts.get(&status).and_then(Value::as_i64).unwrap_or(0)
+    };
     Reply::ok(json!({
-        "postings": visible,
+        "postings": posting_rows(ctx.store, ctx.owner, &status, min_score, source.as_deref(), limit)
+            .iter()
+            .map(|posting| posting_view(ctx.store, ctx.owner, posting))
+            .collect::<Vec<Value>>(),
         "total": total,
-        "counts": counts,
+        "counts": counts
     }))
+}
+
+fn get_posting(ctx: &Ctx, id: &str) -> Reply {
+    let id = match parse_uuid(id, "The posting id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    match owned_get(ctx.store, "job_postings", ctx.owner, &id) {
+        Some(posting) => Reply::ok(posting_view(ctx.store, ctx.owner, &posting)),
+        None => Reply::error(404, "Posting not found."),
+    }
 }
 
 fn update_posting(ctx: &Ctx, id: &str) -> Reply {
-    let Some(mut posting) = ctx.store.get("job_postings", id) else {
-        return Reply::error(404, "Posting not found.");
+    let object = match required_object(&ctx.body, "The posting change") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
     };
-    let current_rev = posting.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(expected_rev) = ctx.body.get("revision").and_then(Value::as_i64)
-        && expected_rev != current_rev
-    {
-        return Reply::error(409, "This posting changed elsewhere. Reload and try again.");
+    if let Err(error) = strict_keys(object, &["status", "revision"], "The posting change") {
+        return Reply::error(400, error);
     }
-    let next_status = text(&ctx.body, "status");
-    if !matches!(next_status.as_str(), "new" | "shortlisted" | "skipped") {
+    let Some(status) = object.get("status").and_then(Value::as_str) else {
+        return Reply::error(400, "The posting change needs status.");
+    };
+    if !POSTING_STATUSES.contains(&status) {
         return Reply::error(400, "Choose a valid posting status.");
     }
-    if let Some(obj) = posting.as_object_mut() {
-        obj.insert("status".to_string(), json!(next_status));
-        obj.insert("revision".to_string(), json!(current_rev + 1));
-        obj.insert("lastSeenAt".to_string(), json!(iso_now()));
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The posting change needs revision.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The posting revision must be 0 or more.");
     }
-    if let Err(err) = ctx.store.put("job_postings", id, &posting) {
-        return Reply::error(500, err);
+    let id = match parse_uuid(id, "The posting id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    let Some(mut posting) = owned_get(ctx.store, "job_postings", ctx.owner, &id) else {
+        return Reply::error(404, "Posting not found.");
+    };
+    let current_revision = int_field(&posting, "revision").unwrap_or(0);
+    if current_revision != revision {
+        return Reply::error(
+            409,
+            "This posting changed since you loaded it. Reload the list, then make your change again.",
+        );
+    }
+    if text(&posting, "status") != status {
+        posting["status"] = json!(status);
+        posting["appliedAt"] = if status == "applied" {
+            json!(iso_now())
+        } else {
+            Value::Null
+        };
+        posting["revision"] = json!(current_revision + 1);
+        posting["updatedAt"] = json!(iso_now());
+        if let Err(error) = ctx.store.put("job_postings", &id, &posting) {
+            return Reply::error(500, error);
+        }
     }
     notify_jobs(ctx);
-    Reply::ok(posting)
+    Reply::ok(posting_view(ctx.store, ctx.owner, &posting))
 }
 
 fn sources_state(store: &Store) -> Value {
-    let defaults = json!({
-        "channels": [],
-        "switches": [
-            { "key": "scan", "enabled": true, "revision": 1 },
-            { "key": "scan:full", "enabled": false, "revision": 1 },
-            { "key": "email", "enabled": true, "revision": 1 },
-        ],
-        "boards": []
+    let stored = store.setting("job_sources").unwrap_or_else(|| json!({}));
+    let channels = stored
+        .get("channels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let switches = stored
+        .get("switches")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    json!({ "channels": channels, "switches": switches })
+}
+
+fn switch_default(key: &str) -> bool {
+    key != "scan:full"
+}
+
+fn scan_summary(store: &Store) -> (Vec<String>, i64) {
+    let state = profile_state(store);
+    let profile = &state["profile"];
+    let portals = &state["portals"];
+    let has_config = !profile
+        .get("targetRoles")
+        .and_then(Value::as_array)
+        .is_none_or(|items| items.is_empty())
+        || portals.as_object().is_some_and(|object| !object.is_empty());
+    if !has_config {
+        return (Vec::new(), 0);
+    }
+    let default_boards = vec![
+        "Remotive".to_string(),
+        "Himalayas".to_string(),
+        "Jobicy".to_string(),
+        "Remote OK".to_string(),
+        "We Work Remotely".to_string(),
+        "Working Nomads".to_string(),
+    ];
+    let boards = match portals.get("job_boards").and_then(Value::as_array) {
+        Some(items) => items
+            .iter()
+            .filter(|board| board.get("enabled").and_then(Value::as_bool) != Some(false))
+            .filter_map(|board| board.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect(),
+        None => default_boards,
+    };
+    let companies = portals
+        .get("tracked_companies")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|entry| entry.get("enabled").and_then(Value::as_bool) != Some(false))
+                .filter(|entry| entry.get("name").and_then(Value::as_str).is_some())
+                .count() as i64
+        })
+        .unwrap_or(0);
+    (boards, companies)
+}
+
+fn sources_view(store: &Store) -> Value {
+    let state = sources_state(store);
+    let mut channels: Vec<Value> = state
+        .get("channels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|channel| {
+            json!({
+                "name": text(&channel, "name"),
+                "enabled": channel.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                "revision": int_field(&channel, "revision").unwrap_or(1),
+                "lastPostId": channel.get("lastPostId").cloned().filter(|value| !value.is_null()),
+                "lastReadAt": channel.get("lastReadAt").cloned().filter(|value| !value.is_null()),
+                "lastError": channel.get("lastError").cloned().filter(|value| !value.is_null())
+            })
+        })
+        .collect();
+    channels.sort_by(|left, right| {
+        text(left, "name")
+            .to_lowercase()
+            .cmp(&text(right, "name").to_lowercase())
     });
-    let mut state = store.setting("job_sources").unwrap_or(defaults.clone());
-    merge_missing_json(&mut state, &defaults);
-    state
+    let saved = state
+        .get("switches")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let switches: Vec<Value> = SWITCH_KEYS
+        .iter()
+        .map(|key| {
+            match saved.iter().find(|entry| text(entry, "key") == *key) {
+                Some(entry) => json!({
+                    "key": key,
+                    "enabled": entry.get("enabled").and_then(Value::as_bool).unwrap_or(switch_default(key)),
+                    "revision": int_field(entry, "revision").unwrap_or(0),
+                    "lastRunAt": entry.get("lastRunAt").cloned().filter(|value| !value.is_null())
+                }),
+                None => json!({
+                    "key": key,
+                    "enabled": switch_default(key),
+                    "revision": 0,
+                    "lastRunAt": Value::Null
+                }),
+            }
+        })
+        .collect();
+    let sweep = switches
+        .iter()
+        .find(|entry| text(entry, "key") == "scan:full");
+    let sweep_due = sweep.is_some_and(|entry| {
+        bool_field(entry, "enabled")
+            && entry
+                .get("lastRunAt")
+                .and_then(Value::as_str)
+                .and_then(parse_iso)
+                .map(|value| value.timestamp_millis() <= now_ms() - 7 * DAY_MS)
+                .unwrap_or(true)
+    });
+    let (boards, companies) = scan_summary(store);
+    json!({
+        "channels": channels,
+        "switches": switches,
+        "sweepDue": sweep_due,
+        "boards": boards,
+        "companies": companies
+    })
 }
 
 fn list_sources(ctx: &Ctx) -> Reply {
-    let state = sources_state(ctx.store.as_ref());
-    let mut companies: BTreeSet<String> = BTreeSet::new();
-    for company in ctx.store.all("job_companies") {
-        companies.insert(text(&company, "id"));
-    }
-    Reply::ok(json!({
-        "channels": state.get("channels").cloned().unwrap_or_else(|| json!([])),
-        "switches": state.get("switches").cloned().unwrap_or_else(|| json!([])),
-        "boards": state.get("boards").cloned().unwrap_or_else(|| json!([])),
-        "companies": companies.len()
-    }))
+    Reply::ok(sources_view(ctx.store))
 }
 
-fn parse_telegram_channel_name(raw: &str) -> Result<String, &'static str> {
+fn telegram_channel(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.contains("joinchat") || trimmed.contains("/+") || trimmed.starts_with('+') {
-        return Err("That's an invite link. Nod reads public channels only, by their name.");
+    if trimmed.chars().count() > 200 {
+        return Err("Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.".to_string());
     }
     let lower = trimmed.to_ascii_lowercase();
-    let stripped = [
-        "https://t.me/s/",
-        "http://t.me/s/",
-        "https://telegram.me/s/",
-        "http://telegram.me/s/",
-        "https://t.me/",
-        "http://t.me/",
-        "https://telegram.me/",
-        "http://telegram.me/",
-        "t.me/s/",
-        "t.me/",
-        "telegram.me/",
-    ]
-    .iter()
-    .find_map(|prefix| lower.strip_prefix(prefix).map(|_| &trimmed[prefix.len()..]))
-    .unwrap_or(trimmed);
-    let no_at = stripped.strip_prefix('@').unwrap_or(stripped);
+    if lower.contains("joinchat") || lower.contains("/+") || trimmed.starts_with('+') {
+        return Err(
+            "That's an invite link. Nod reads public channels only, by their name.".to_string(),
+        );
+    }
+    let after_scheme = if lower.starts_with("https://") {
+        &trimmed[8..]
+    } else if lower.starts_with("http://") {
+        &trimmed[7..]
+    } else {
+        trimmed
+    };
+    let after_www = if after_scheme.to_ascii_lowercase().starts_with("www.") {
+        &after_scheme[4..]
+    } else {
+        after_scheme
+    };
+    let after_host = ["t.me/", "telegram.me/"]
+        .iter()
+        .find_map(|prefix| {
+            after_www
+                .to_ascii_lowercase()
+                .strip_prefix(prefix)
+                .map(|_| &after_www[prefix.len()..])
+        })
+        .unwrap_or(after_www);
+    let after_public = if after_host.to_ascii_lowercase().starts_with("s/") {
+        &after_host[2..]
+    } else {
+        after_host
+    };
+    let no_at = after_public.strip_prefix('@').unwrap_or(after_public);
     let clean = no_at.split(['/', '?', '#']).next().unwrap_or("").trim();
-    let valid = clean.len() >= 5
-        && clean.len() <= 32
-        && clean.starts_with(|c: char| c.is_ascii_alphabetic())
-        && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let valid = (5..=32).contains(&clean.len())
+        && clean.starts_with(|character: char| character.is_ascii_alphabetic())
+        && clean
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_');
     if valid {
         Ok(clean.to_string())
     } else {
-        Err(
-            "Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.",
-        )
+        Err("Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.".to_string())
     }
 }
 
-fn add_telegram_channel(ctx: &Ctx) -> Reply {
-    let name = match parse_telegram_channel_name(&text(&ctx.body, "name")) {
-        Ok(name) => name,
-        Err(msg) => return Reply::error(400, msg),
-    };
-    let mut state = sources_state(ctx.store.as_ref());
-    let channels = state.get_mut("channels").and_then(Value::as_array_mut);
-    let Some(list) = channels else {
-        return Reply::error(500, "Could not update job sources.");
-    };
-    if list
+fn add_channel(store: &Store, name: &str) -> bool {
+    let mut state = sources_state(store);
+    let channels = state
+        .get_mut("channels")
+        .and_then(Value::as_array_mut)
+        .expect("channels");
+    if channels
         .iter()
-        .any(|c| text(c, "name").eq_ignore_ascii_case(&name))
+        .any(|channel| text(channel, "name").eq_ignore_ascii_case(name))
     {
-        return Reply::error(409, format!("@{name} is already in your channels."));
+        return false;
     }
-    list.push(json!({
+    channels.push(json!({
         "name": name,
         "enabled": true,
         "revision": 1,
@@ -1657,89 +3683,167 @@ fn add_telegram_channel(ctx: &Ctx) -> Reply {
         "lastReadAt": Value::Null,
         "lastError": Value::Null
     }));
-    ctx.store.set_setting("job_sources", &state);
+    store.set_setting("job_sources", &state);
+    true
+}
+
+fn remove_channel(store: &Store, name: &str) -> bool {
+    let mut state = sources_state(store);
+    let channels = state
+        .get_mut("channels")
+        .and_then(Value::as_array_mut)
+        .expect("channels");
+    let before = channels.len();
+    channels.retain(|channel| !text(channel, "name").eq_ignore_ascii_case(name));
+    if channels.len() == before {
+        return false;
+    }
+    store.set_setting("job_sources", &state);
+    true
+}
+
+#[allow(clippy::result_large_err)]
+fn set_source(
+    store: &Store,
+    kind: &str,
+    name: &str,
+    enabled: bool,
+    expected: Option<i64>,
+) -> Result<(), Reply> {
+    let mut state = sources_state(store);
+    let key = if kind == "switch" {
+        "switches"
+    } else {
+        "channels"
+    };
+    let rows = state
+        .get_mut(key)
+        .and_then(Value::as_array_mut)
+        .expect("sources");
+    let found = rows.iter().position(|entry| {
+        let value = if kind == "switch" {
+            text(entry, "key")
+        } else {
+            text(entry, "name")
+        };
+        value.eq_ignore_ascii_case(name)
+    });
+    let current_revision = found
+        .and_then(|index| int_field(&rows[index], "revision"))
+        .unwrap_or(0);
+    if expected.is_some_and(|value| value != current_revision) {
+        return Err(Reply::error(
+            409,
+            "This source changed since you opened the Sources tab. Reload it, then make your change again.",
+        ));
+    }
+    match found {
+        None if kind == "telegram" => {
+            return Err(Reply::error(404, "That channel is not on your list."));
+        }
+        None => {
+            rows.push(json!({
+                "key": name,
+                "enabled": enabled,
+                "revision": 1,
+                "lastRunAt": Value::Null
+            }));
+        }
+        Some(index) => {
+            if rows[index].get("enabled").and_then(Value::as_bool) != Some(enabled) {
+                rows[index]["enabled"] = json!(enabled);
+                rows[index]["revision"] = json!(current_revision + 1);
+            }
+        }
+    }
+    store.set_setting("job_sources", &state);
+    Ok(())
+}
+
+fn add_telegram_channel(ctx: &Ctx) -> Reply {
+    let object = match required_object(&ctx.body, "The channel") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["name"], "The channel") {
+        return Reply::error(400, error);
+    }
+    let name = match telegram_channel(&text(&ctx.body, "name")) {
+        Ok(name) => name,
+        Err(error) => return Reply::error(400, error),
+    };
+    if !add_channel(ctx.store, &name) {
+        return Reply::error(409, format!("{name} is already on your list."));
+    }
     notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    Reply::ok(sources_view(ctx.store))
 }
 
 fn update_telegram_channel(ctx: &Ctx, name: &str) -> Reply {
-    let mut state = sources_state(ctx.store.as_ref());
-    let enabled = ctx
-        .body
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let Some(list) = state.get_mut("channels").and_then(Value::as_array_mut) else {
-        return Reply::error(404, "Channel not found.");
+    let object = match required_object(&ctx.body, "The channel change") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
     };
-    let Some(channel) = list
-        .iter_mut()
-        .find(|c| text(c, "name").eq_ignore_ascii_case(name))
-    else {
-        return Reply::error(404, "Channel not found.");
+    if let Err(error) = strict_keys(object, &["enabled", "revision"], "The channel change") {
+        return Reply::error(400, error);
+    }
+    let Some(enabled) = object.get("enabled").and_then(Value::as_bool) else {
+        return Reply::error(400, "The channel change needs enabled.");
     };
-    let rev = channel.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(expected) = ctx.body.get("revision").and_then(Value::as_i64)
-        && expected != rev
-    {
-        return Reply::error(
-            409,
-            "Channel settings changed elsewhere. Reload and try again.",
-        );
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The channel change needs revision.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The channel revision must be 0 or more.");
     }
-    if let Some(obj) = channel.as_object_mut() {
-        obj.insert("enabled".to_string(), json!(enabled));
-        obj.insert("revision".to_string(), json!(rev + 1));
+    let name = match telegram_channel(name) {
+        Ok(name) => name,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(reply) = set_source(ctx.store, "telegram", &name, enabled, Some(revision)) {
+        return reply;
     }
-    ctx.store.set_setting("job_sources", &state);
     notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    Reply::ok(sources_view(ctx.store))
 }
 
 fn delete_telegram_channel(ctx: &Ctx, name: &str) -> Reply {
-    let mut state = sources_state(ctx.store.as_ref());
-    let Some(list) = state.get_mut("channels").and_then(Value::as_array_mut) else {
-        return Reply::error(404, "Channel not found.");
+    let name = match telegram_channel(name) {
+        Ok(name) => name,
+        Err(error) => return Reply::error(400, error),
     };
-    let before = list.len();
-    list.retain(|c| !text(c, "name").eq_ignore_ascii_case(name));
-    if list.len() == before {
-        return Reply::error(404, "Channel not found.");
+    if !remove_channel(ctx.store, &name) {
+        return Reply::error(404, "That channel is not on your list.");
     }
-    ctx.store.set_setting("job_sources", &state);
     notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    Reply::ok(sources_view(ctx.store))
 }
 
 fn update_source_switch(ctx: &Ctx, key: &str) -> Reply {
-    let mut state = sources_state(ctx.store.as_ref());
-    let enabled = ctx
-        .body
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let Some(list) = state.get_mut("switches").and_then(Value::as_array_mut) else {
-        return Reply::error(404, "Scanner switch not found.");
-    };
-    let Some(entry) = list.iter_mut().find(|s| text(s, "key") == key) else {
-        return Reply::error(404, "Scanner switch not found.");
-    };
-    let rev = entry.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(expected) = ctx.body.get("revision").and_then(Value::as_i64)
-        && expected != rev
-    {
-        return Reply::error(
-            409,
-            "Scanner settings changed elsewhere. Reload and try again.",
-        );
+    if !SWITCH_KEYS.contains(&key) {
+        return Reply::error(400, "Choose a valid source.");
     }
-    if let Some(obj) = entry.as_object_mut() {
-        obj.insert("enabled".to_string(), json!(enabled));
-        obj.insert("revision".to_string(), json!(rev + 1));
+    let object = match required_object(&ctx.body, "The source change") {
+        Ok(object) => object,
+        Err(error) => return Reply::error(400, error),
+    };
+    if let Err(error) = strict_keys(object, &["enabled", "revision"], "The source change") {
+        return Reply::error(400, error);
     }
-    ctx.store.set_setting("job_sources", &state);
+    let Some(enabled) = object.get("enabled").and_then(Value::as_bool) else {
+        return Reply::error(400, "The source change needs enabled.");
+    };
+    let Some(revision) = object.get("revision").and_then(Value::as_i64) else {
+        return Reply::error(400, "The source change needs revision.");
+    };
+    if revision < 0 {
+        return Reply::error(400, "The source revision must be 0 or more.");
+    }
+    if let Err(reply) = set_source(ctx.store, "switch", key, enabled, Some(revision)) {
+        return reply;
+    }
     notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    Reply::ok(sources_view(ctx.store))
 }
 
 fn helper_state(store: &Store) -> Value {
@@ -1749,19 +3853,19 @@ fn helper_state(store: &Store) -> Value {
 }
 
 fn get_helper(ctx: &Ctx) -> Reply {
-    let state = helper_state(ctx.store.as_ref());
+    let state = helper_state(ctx.store);
     Reply::ok(json!({
         "helpers": state.get("helpers").cloned().unwrap_or_else(|| json!([])),
         "pairing": state
             .get("pairing")
-            .and_then(|p| p.get("expiresAt").cloned())
+            .and_then(|pairing| pairing.get("expiresAt").cloned())
             .map(|expires| json!({ "expiresAt": expires }))
-            .unwrap_or(Value::Null),
+            .unwrap_or(Value::Null)
     }))
 }
 
 fn create_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store.as_ref());
+    let mut state = helper_state(ctx.store);
     let raw = uuid().replace('-', "");
     let code = format!(
         "{}-{}",
@@ -1770,8 +3874,8 @@ fn create_helper_pairing(ctx: &Ctx) -> Reply {
     );
     let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(10))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    if let Some(obj) = state.as_object_mut() {
-        obj.insert(
+    if let Some(object) = state.as_object_mut() {
+        object.insert(
             "pairing".to_string(),
             json!({ "code": code, "expiresAt": expires_at }),
         );
@@ -1782,9 +3886,9 @@ fn create_helper_pairing(ctx: &Ctx) -> Reply {
 }
 
 fn cancel_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store.as_ref());
-    if let Some(obj) = state.as_object_mut() {
-        obj.insert("pairing".to_string(), Value::Null);
+    let mut state = helper_state(ctx.store);
+    if let Some(object) = state.as_object_mut() {
+        object.insert("pairing".to_string(), Value::Null);
     }
     ctx.store.set_setting("job_helper", &state);
     notify_jobs(ctx);
@@ -1792,12 +3896,12 @@ fn cancel_helper_pairing(ctx: &Ctx) -> Reply {
 }
 
 fn revoke_helper(ctx: &Ctx, id: &str) -> Reply {
-    let mut state = helper_state(ctx.store.as_ref());
+    let mut state = helper_state(ctx.store);
     let Some(helpers) = state.get_mut("helpers").and_then(Value::as_array_mut) else {
         return Reply::error(404, "Helper not found.");
     };
     let before = helpers.len();
-    helpers.retain(|h| text(h, "id") != id);
+    helpers.retain(|helper| text(helper, "id") != id);
     if helpers.len() == before {
         return Reply::error(404, "Helper not found.");
     }
@@ -1829,7 +3933,29 @@ mod tests {
         path: &str,
         body: Value,
     ) -> Reply {
-        let query = HashMap::new();
+        call_as(
+            store,
+            live,
+            runtime,
+            "owner",
+            method,
+            path,
+            body,
+            HashMap::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_as(
+        store: &Arc<Store>,
+        live: &Arc<Live>,
+        runtime: &Arc<RuntimeManager>,
+        owner: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+        query: HashMap<String, String>,
+    ) -> Reply {
         let ctx = Ctx {
             method,
             path,
@@ -1840,15 +3966,279 @@ mod tests {
             store,
             live,
             runtime,
-            owner: "owner",
+            owner,
         };
-        handle(&ctx).expect("handled")
+        crate::api::dispatch(&ctx)
+    }
+
+    fn artifact(store: &Store, id: &str, name: &str, mime: &str) {
+        store
+            .put(
+                "artifacts",
+                id,
+                &json!({ "id": id, "name": name, "mimeType": mime, "size": 10 }),
+            )
+            .unwrap();
+    }
+
+    fn cv(store: &Store, id: &str, label: &str, main: bool) {
+        store
+            .put(
+                "cvs",
+                id,
+                &json!({
+                    "id": id,
+                    "owner": "owner",
+                    "label": label,
+                    "artifactId": Value::Null,
+                    "markdown": "text",
+                    "revision": 1,
+                    "isMain": main,
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
     }
 
     #[test]
-    fn jobs_sources_and_companies_routes_work() {
+    fn cvs_upload_edit_archive_main_and_delete() {
         let (store, live, runtime) = test_env();
-        let prof = call(
+        artifact(
+            &store,
+            "10000000-0000-4000-8000-000000000001",
+            "Ada CV.pdf",
+            "application/pdf",
+        );
+        let uploaded = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/cvs",
+            json!({ "uploadId": "10000000-0000-4000-8000-000000000001" }),
+        );
+        assert_eq!(uploaded.status, 200, "{:?}", uploaded.body);
+        let id = uploaded.body["cv"]["id"].as_str().unwrap().to_string();
+        assert_eq!(uploaded.body["cv"]["label"], json!("Ada CV"));
+        assert_eq!(uploaded.body["cv"]["isMain"], json!(true));
+        assert_eq!(uploaded.body["cv"]["status"], json!("converting"));
+        assert_eq!(uploaded.body["cv"]["file"]["name"], json!("Ada CV.pdf"));
+        assert_eq!(
+            uploaded.body["conversion"],
+            json!("New chats are unavailable on this server.")
+        );
+
+        let duplicate = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/cvs",
+            json!({ "uploadId": "10000000-0000-4000-8000-000000000001" }),
+        );
+        assert_eq!(duplicate.status, 409);
+
+        let listed = call(&store, &live, &runtime, "GET", "/api/jobs/cvs", Value::Null);
+        assert_eq!(listed.body.as_array().unwrap().len(), 1);
+
+        let edited = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            &format!("/api/jobs/cvs/{id}"),
+            json!({ "label": "Main CV", "markdown": "## Ada\n\nEngineer", "revision": 0 }),
+        );
+        assert_eq!(edited.status, 200, "{:?}", edited.body);
+        assert_eq!(edited.body["label"], json!("Main CV"));
+        assert_eq!(edited.body["revision"], json!(1));
+        assert_eq!(edited.body["status"], json!("ready"));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            &format!("/api/jobs/cvs/{id}"),
+            json!({ "markdown": "stale", "revision": 0 }),
+        );
+        assert_eq!(stale.status, 409);
+
+        let revisions = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            &format!("/api/jobs/cvs/{id}/revisions"),
+            Value::Null,
+        );
+        assert_eq!(revisions.body.as_array().unwrap().len(), 1);
+        let revision_id = revisions.body[0]["id"].as_str().unwrap().to_string();
+
+        let second = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            &format!("/api/jobs/cvs/{id}"),
+            json!({ "markdown": "newer text", "revision": 1 }),
+        );
+        assert_eq!(second.status, 200);
+        assert_eq!(second.body["revision"], json!(2));
+
+        let restored = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/jobs/cvs/{id}/revisions/{revision_id}/restore"),
+            Value::Null,
+        );
+        assert_eq!(restored.status, 200, "{:?}", restored.body);
+        assert_eq!(restored.body["markdown"], json!("## Ada\n\nEngineer"));
+        assert_eq!(restored.body["revision"], json!(3));
+
+        artifact(
+            &store,
+            "10000000-0000-4000-8000-000000000002",
+            "Other.docx",
+            CV_MIME_DOCX,
+        );
+        let other = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/cvs",
+            json!({
+                "uploadId": "10000000-0000-4000-8000-000000000002",
+                "label": "Other"
+            }),
+        );
+        let other_id = other.body["cv"]["id"].as_str().unwrap().to_string();
+        assert_eq!(other.body["cv"]["isMain"], json!(false));
+
+        let main = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/jobs/cvs/{other_id}/main"),
+            Value::Null,
+        );
+        assert_eq!(main.status, 200);
+        assert_eq!(main.body["isMain"], json!(true));
+
+        let archived = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/jobs/cvs/{other_id}/archive"),
+            Value::Null,
+        );
+        assert_eq!(archived.status, 200);
+        let after_archive = call(&store, &live, &runtime, "GET", "/api/jobs/cvs", Value::Null);
+        assert_eq!(after_archive.body.as_array().unwrap().len(), 1);
+        assert_eq!(after_archive.body[0]["id"], json!(id));
+        assert_eq!(after_archive.body[0]["isMain"], json!(true));
+
+        let deleted = call(
+            &store,
+            &live,
+            &runtime,
+            "DELETE",
+            &format!("/api/jobs/cvs/{id}"),
+            Value::Null,
+        );
+        assert_eq!(deleted.status, 200);
+        assert_eq!(
+            call(&store, &live, &runtime, "GET", "/api/jobs/cvs", Value::Null)
+                .body
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn cvs_reject_bad_uploads_and_foreign_owners() {
+        let (store, live, runtime) = test_env();
+        artifact(
+            &store,
+            "10000000-0000-4000-8000-000000000003",
+            "notes.txt",
+            "text/plain",
+        );
+        let rejected = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/cvs",
+            json!({ "uploadId": "10000000-0000-4000-8000-000000000003" }),
+        );
+        assert_eq!(rejected.status, 400);
+
+        artifact(
+            &store,
+            "10000000-0000-4000-8000-000000000004",
+            "Owner CV.pdf",
+            "application/pdf",
+        );
+        store
+            .patch(
+                "artifacts",
+                "10000000-0000-4000-8000-000000000004",
+                &json!({ "owner": "someone-else" }),
+            )
+            .unwrap();
+        let foreign = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/cvs",
+            json!({ "uploadId": "10000000-0000-4000-8000-000000000004" }),
+        );
+        assert_eq!(foreign.status, 400);
+
+        cv(&store, "20000000-0000-4000-8000-000000000001", "Mine", true);
+        store
+            .put(
+                "cvs",
+                "20000000-0000-4000-8000-000000000002",
+                &json!({
+                    "id": "20000000-0000-4000-8000-000000000002",
+                    "owner": "someone-else",
+                    "label": "Theirs",
+                    "markdown": "secret",
+                    "revision": 1,
+                    "isMain": true
+                }),
+            )
+            .unwrap();
+        let listed = call(&store, &live, &runtime, "GET", "/api/jobs/cvs", Value::Null);
+        assert_eq!(listed.body.as_array().unwrap().len(), 1);
+        assert_eq!(listed.body[0]["label"], json!("Mine"));
+
+        let missing = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/cvs/20000000-0000-4000-8000-000000000002",
+            Value::Null,
+        );
+        assert_eq!(missing.status, 404);
+    }
+
+    #[test]
+    fn profile_is_revision_checked_snapshotted_and_restored() {
+        let (store, live, runtime) = test_env();
+        let defaults = call(
             &store,
             &live,
             &runtime,
@@ -1856,8 +4246,666 @@ mod tests {
             "/api/jobs/profile",
             Value::Null,
         );
-        assert_eq!(prof.status, 200);
-        assert_eq!(prof.body["profile"]["waves"]["size"], 5);
+        assert_eq!(defaults.status, 200);
+        assert_eq!(defaults.body["revision"], json!(0));
+        assert_eq!(defaults.body["profile"]["waves"]["size"], json!(5));
+        assert_eq!(defaults.body["profile"]["followUpDays"], json!(3));
+
+        let mut profile = defaults.body["profile"].clone();
+        profile["name"] = json!("Ada");
+        let saved = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/profile",
+            json!({ "profile": profile, "revision": 0 }),
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(saved.body["revision"], json!(1));
+        assert_eq!(saved.body["profile"]["name"], json!("Ada"));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/profile",
+            json!({ "profile": profile, "revision": 0 }),
+        );
+        assert_eq!(stale.status, 409);
+
+        let revisions = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/profile/revisions",
+            Value::Null,
+        );
+        assert_eq!(revisions.body.as_array().unwrap().len(), 1);
+        let revision_id = revisions.body[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(revisions.body[0]["data"]["portals"], json!({}));
+
+        let mut later = profile.clone();
+        later["name"] = json!("Ada Lovelace");
+        let saved_later = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/profile",
+            json!({ "profile": later, "revision": 1 }),
+        );
+        assert_eq!(saved_later.status, 200);
+
+        let restored = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/jobs/profile/revisions/{revision_id}/restore"),
+            Value::Null,
+        );
+        assert_eq!(restored.status, 200, "{:?}", restored.body);
+        assert_eq!(restored.body["profile"]["name"], json!("Ada"));
+
+        let bad_country = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/profile",
+            json!({
+                "profile": {
+                    "name": "", "intro": "", "location": "", "targetRoles": [],
+                    "regions": [], "languages": [],
+                    "languageRule": { "default": "en", "byCountry": { "usa": "en" } },
+                    "programmes": [], "workAuthorization": "", "links": [],
+                    "inviteLimits": { "daily": 15, "weekly": 80 },
+                    "noLuck": { "noAcceptDays": 7, "noReplyDays": 5 },
+                    "waves": { "size": 5, "max": 10 }
+                },
+                "revision": 3
+            }),
+        );
+        assert_eq!(bad_country.status, 400);
+
+        let bad_limit = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/profile",
+            json!({
+                "profile": {
+                    "name": "", "intro": "", "location": "", "targetRoles": [],
+                    "regions": [], "languages": [],
+                    "languageRule": { "default": "en", "byCountry": {} },
+                    "programmes": [], "workAuthorization": "", "links": [],
+                    "inviteLimits": { "daily": 150, "weekly": 80 },
+                    "noLuck": { "noAcceptDays": 7, "noReplyDays": 5 },
+                    "waves": { "size": 5, "max": 10 }
+                },
+                "revision": 3
+            }),
+        );
+        assert_eq!(bad_limit.status, 400);
+    }
+
+    #[test]
+    fn templates_start_as_examples_and_validate_saved_changes() {
+        let (store, live, runtime) = test_env();
+        let examples = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/templates",
+            Value::Null,
+        );
+        assert_eq!(examples.status, 200);
+        assert_eq!(examples.body["examples"], json!(true));
+        assert_eq!(examples.body["templates"].as_array().unwrap().len(), 2);
+
+        let bad = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/templates",
+            json!({
+                "templates": [{
+                    "language": "en",
+                    "body": "Hi {first_name} {unknown}",
+                    "greetings": { "default": "Hi" }
+                }],
+                "revision": 0
+            }),
+        );
+        assert_eq!(bad.status, 400);
+
+        let duplicate = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/templates",
+            json!({
+                "templates": [
+                    { "language": "en", "body": "{greeting} {first_name}", "greetings": { "default": "Hi" } },
+                    { "language": "en", "body": "Again", "greetings": { "default": "Hi" } }
+                ],
+                "revision": 0
+            }),
+        );
+        assert_eq!(duplicate.status, 400);
+
+        let saved = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/templates",
+            json!({
+                "templates": [{
+                    "language": "en",
+                    "body": "{greeting} {first_name} at {company}",
+                    "greetings": { "default": "Hello" }
+                }],
+                "revision": 0
+            }),
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(saved.body["examples"], json!(false));
+        assert_eq!(saved.body["templates"][0]["revision"], json!(1));
+        assert_eq!(saved.body["revision"], json!(1));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/templates",
+            json!({ "templates": [], "revision": 0 }),
+        );
+        assert_eq!(stale.status, 409);
+    }
+
+    #[test]
+    fn companies_list_detail_and_filters_follow_people_and_postings() {
+        let (store, live, runtime) = test_env();
+        store
+            .put(
+                "job_companies",
+                "30000000-0000-4000-8000-000000000001",
+                &json!({
+                    "id": "30000000-0000-4000-8000-000000000001",
+                    "owner": "owner",
+                    "name": "Acme Ltd",
+                    "key": "acme",
+                    "status": "auto",
+                    "revision": 1,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "job_people",
+                "40000000-0000-4000-8000-000000000001",
+                &json!({
+                    "id": "40000000-0000-4000-8000-000000000001",
+                    "owner": "owner",
+                    "companyId": "30000000-0000-4000-8000-000000000001",
+                    "profileKey": "ada",
+                    "name": "Ada Lovelace",
+                    "headline": "Engineer",
+                    "language": "",
+                    "status": "accepted",
+                    "times": { "invited": "2026-01-01T00:00:00.000Z", "accepted": "2026-01-02T00:00:00.000Z" },
+                    "revision": 1,
+                    "updatedAt": "2026-01-02T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "job_postings",
+                "50000000-0000-4000-8000-000000000001",
+                &json!({
+                    "id": "50000000-0000-4000-8000-000000000001",
+                    "owner": "owner",
+                    "companyId": "30000000-0000-4000-8000-000000000001",
+                    "title": "Engineer",
+                    "status": "new",
+                    "score": 4.0,
+                    "firstSeenAt": "2026-01-03T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+
+        let mut query = HashMap::new();
+        query.insert("filter".to_string(), "to_ask".to_string());
+        let list = call_as(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/jobs/companies",
+            Value::Null,
+            query,
+        );
+        assert_eq!(list.status, 200, "{:?}", list.body);
+        assert_eq!(list.body["total"], json!(1));
+        assert_eq!(list.body["companies"][0]["name"], json!("Acme Ltd"));
+        assert_eq!(list.body["companies"][0]["counts"]["accepted"], json!(1));
+        assert_eq!(list.body["companies"][0]["openPostings"], json!(1));
+
+        let detail = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/companies/30000000-0000-4000-8000-000000000001",
+            Value::Null,
+        );
+        assert_eq!(detail.status, 200);
+        assert_eq!(
+            detail.body["people"][0]["profileUrl"],
+            json!("https://www.linkedin.com/in/ada/")
+        );
+        assert_eq!(detail.body["people"][0]["draftRevision"], json!(0));
+        assert_eq!(detail.body["postings"][0]["title"], json!("Engineer"));
+
+        let no_luck = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/companies/30000000-0000-4000-8000-000000000001/no-luck",
+            json!({ "noLuck": false, "revision": 1 }),
+        );
+        assert_eq!(no_luck.status, 200, "{:?}", no_luck.body);
+        assert_eq!(
+            no_luck.body["company"]["noLuck"]["choice"],
+            json!("keep_trying")
+        );
+        assert_eq!(no_luck.body["company"]["revision"], json!(2));
+        assert_eq!(
+            no_luck.body["company"]["people"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            no_luck.body["company"]["postings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(no_luck.body["apply"], Value::Null);
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/companies/30000000-0000-4000-8000-000000000001/no-luck",
+            json!({ "noLuck": false, "revision": 1 }),
+        );
+        assert_eq!(stale.status, 409);
+
+        let no_revision = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/companies/30000000-0000-4000-8000-000000000001/no-luck",
+            json!({ "noLuck": null }),
+        );
+        assert_eq!(no_revision.status, 400);
+    }
+
+    #[test]
+    fn people_change_status_keep_revisions_and_build_a_draft() {
+        let (store, live, runtime) = test_env();
+        store
+            .put(
+                "job_companies",
+                "30000000-0000-4000-8000-000000000002",
+                &json!({
+                    "id": "30000000-0000-4000-8000-000000000002",
+                    "owner": "owner",
+                    "name": "Globex",
+                    "key": "globex",
+                    "status": "auto",
+                    "revision": 1,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "job_people",
+                "40000000-0000-4000-8000-000000000002",
+                &json!({
+                    "id": "40000000-0000-4000-8000-000000000002",
+                    "owner": "owner",
+                    "companyId": "30000000-0000-4000-8000-000000000002",
+                    "profileKey": "grace",
+                    "name": "Grace Hopper",
+                    "headline": "Admiral",
+                    "language": "",
+                    "status": "invited",
+                    "times": { "invited": "2026-01-01T00:00:00.000Z" },
+                    "revision": 1,
+                    "draftRevision": 0,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let templates = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/templates",
+            json!({
+                "templates": [{
+                    "language": "en",
+                    "body": "{greeting} {first_name}, welcome to {company}",
+                    "greetings": { "default": "Hi" }
+                }],
+                "revision": 0
+            }),
+        );
+        assert_eq!(templates.status, 200);
+
+        let changed = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000002",
+            json!({ "status": "accepted", "revision": 1 }),
+        );
+        assert_eq!(changed.status, 200, "{:?}", changed.body);
+        assert_eq!(changed.body["status"], json!("accepted"));
+        assert_eq!(changed.body["revision"], json!(2));
+        assert_eq!(changed.body["draftRevision"], json!(1));
+        assert!(changed.body["draft"].as_str().unwrap().contains("Globex"));
+
+        let unchanged = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000002",
+            json!({ "status": "accepted", "revision": 2 }),
+        );
+        assert_eq!(unchanged.status, 200);
+        assert_eq!(unchanged.body["revision"], json!(2));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000002",
+            json!({ "status": "asked", "revision": 1 }),
+        );
+        assert_eq!(stale.status, 409);
+
+        let saved = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000002/draft",
+            json!({ "text": "Hi Grace, edited.", "draftRevision": 1 }),
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(saved.body["draft"], json!("Hi Grace, edited."));
+        assert_eq!(saved.body["draftInfo"]["state"], json!("edited"));
+        assert_eq!(saved.body["draftRevision"], json!(2));
+
+        let remake = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000002/draft",
+            json!({ "draftRevision": 2 }),
+        );
+        assert_eq!(remake.status, 200, "{:?}", remake.body);
+        assert_eq!(remake.body["person"]["draftRevision"], json!(3));
+        assert!(
+            remake.body["person"]["draft"]
+                .as_str()
+                .unwrap()
+                .contains("welcome")
+        );
+    }
+
+    #[test]
+    fn follow_up_only_applies_to_asked_people_and_is_revision_scoped() {
+        let (store, live, runtime) = test_env();
+        store
+            .put(
+                "job_companies",
+                "30000000-0000-4000-8000-000000000003",
+                &json!({
+                    "id": "30000000-0000-4000-8000-000000000003",
+                    "owner": "owner",
+                    "name": "Initech",
+                    "key": "initech",
+                    "status": "auto",
+                    "revision": 1,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "job_people",
+                "40000000-0000-4000-8000-000000000003",
+                &json!({
+                    "id": "40000000-0000-4000-8000-000000000003",
+                    "owner": "owner",
+                    "companyId": "30000000-0000-4000-8000-000000000003",
+                    "profileKey": "linus",
+                    "name": "Linus",
+                    "status": "asked",
+                    "times": { "invited": "2025-12-01T00:00:00.000Z", "asked": "2025-12-02T00:00:00.000Z" },
+                    "revision": 1,
+                    "draftRevision": 0,
+                    "updatedAt": "2025-12-02T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let asked = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/companies/30000000-0000-4000-8000-000000000003",
+            Value::Null,
+        );
+        assert_eq!(asked.status, 200);
+        assert_eq!(asked.body["people"][0]["followUp"]["state"], json!("due"));
+
+        let done = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000003/follow-up",
+            json!({ "state": "done" }),
+        );
+        assert_eq!(done.status, 200, "{:?}", done.body);
+        assert_eq!(done.body["ok"], json!(true));
+        let after = store
+            .get("job_people", "40000000-0000-4000-8000-000000000003")
+            .unwrap();
+        assert_eq!(after["followUp"], json!("done"));
+        assert_eq!(after["revision"], json!(2));
+
+        let not_asked = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000003",
+            json!({ "status": "invited", "revision": 2 }),
+        );
+        assert_eq!(not_asked.status, 200);
+        let rejected = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000003/follow-up",
+            json!({ "state": "dismissed" }),
+        );
+        assert_eq!(rejected.status, 409);
+    }
+
+    #[test]
+    fn postings_filter_sort_and_revision_checked_status() {
+        let (store, live, runtime) = test_env();
+        store
+            .put(
+                "job_postings",
+                "50000000-0000-4000-8000-000000000002",
+                &json!({
+                    "id": "50000000-0000-4000-8000-000000000002",
+                    "owner": "owner",
+                    "title": "Senior Engineer",
+                    "company": "Acme",
+                    "status": "new",
+                    "score": 3.0,
+                    "sources": [{ "kind": "telegram", "detail": "example_jobs", "url": "https://e.x/1" }],
+                    "firstSeenAt": "2026-01-02T00:00:00.000Z",
+                    "lastSeenAt": "2026-01-02T00:00:00.000Z",
+                    "revision": 1
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "job_postings",
+                "50000000-0000-4000-8000-000000000003",
+                &json!({
+                    "id": "50000000-0000-4000-8000-000000000003",
+                    "owner": "owner",
+                    "title": "Staff Engineer",
+                    "company": "Acme",
+                    "status": "shortlisted",
+                    "score": 5.0,
+                    "firstSeenAt": "2026-01-01T00:00:00.000Z",
+                    "lastSeenAt": "2026-01-01T00:00:00.000Z",
+                    "revision": 1
+                }),
+            )
+            .unwrap();
+        let list = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/postings",
+            Value::Null,
+        );
+        assert_eq!(list.status, 200, "{:?}", list.body);
+        assert_eq!(list.body["total"], json!(1));
+        assert_eq!(
+            list.body["postings"][0]["id"],
+            json!("50000000-0000-4000-8000-000000000002")
+        );
+        assert_eq!(list.body["counts"]["shortlisted"], json!(1));
+
+        let mut query = HashMap::new();
+        query.insert("status".to_string(), "all".to_string());
+        query.insert("source".to_string(), "telegram".to_string());
+        let sourced = call_as(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/jobs/postings",
+            Value::Null,
+            query,
+        );
+        assert_eq!(sourced.body["total"], json!(2));
+        assert_eq!(sourced.body["postings"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            sourced.body["postings"][0]["title"],
+            json!("Senior Engineer")
+        );
+
+        let patched = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/postings/50000000-0000-4000-8000-000000000002",
+            json!({ "status": "shortlisted", "revision": 1 }),
+        );
+        assert_eq!(patched.status, 200, "{:?}", patched.body);
+        assert_eq!(patched.body["status"], json!("shortlisted"));
+        assert_eq!(patched.body["revision"], json!(2));
+
+        let detail = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/postings/50000000-0000-4000-8000-000000000002",
+            Value::Null,
+        );
+        assert_eq!(detail.status, 200);
+        assert_eq!(detail.body["title"], json!("Senior Engineer"));
+        assert_eq!(detail.body["revision"], json!(2));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/postings/50000000-0000-4000-8000-000000000002",
+            json!({ "status": "skipped", "revision": 1 }),
+        );
+        assert_eq!(stale.status, 409);
+
+        let missing = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/postings/50000000-0000-4000-8000-000000000004",
+            Value::Null,
+        );
+        assert_eq!(missing.status, 404);
+    }
+
+    #[test]
+    fn sources_add_toggle_and_remove_telegram_and_switches() {
+        let (store, live, runtime) = test_env();
+        let defaults = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/sources",
+            Value::Null,
+        );
+        assert_eq!(defaults.status, 200);
+        assert_eq!(defaults.body["switches"].as_array().unwrap().len(), 3);
+        assert_eq!(defaults.body["switches"][0]["enabled"], json!(true));
+        assert_eq!(defaults.body["switches"][1]["enabled"], json!(false));
+        assert_eq!(defaults.body["boards"], json!([]));
 
         let added = call(
             &store,
@@ -1867,117 +4915,91 @@ mod tests {
             "/api/jobs/sources/telegram",
             json!({ "name": "https://t.me/s/example_jobs" }),
         );
-        assert_eq!(added.status, 200);
+        assert_eq!(added.status, 200, "{:?}", added.body);
+        assert_eq!(added.body["channels"][0]["name"], json!("example_jobs"));
+        assert_eq!(added.body["channels"][0]["revision"], json!(1));
 
-        let sources = call(
+        let duplicate = call(
             &store,
             &live,
             &runtime,
-            "GET",
-            "/api/jobs/sources",
-            Value::Null,
+            "POST",
+            "/api/jobs/sources/telegram",
+            json!({ "name": "@example_jobs" }),
         );
-        assert_eq!(sources.body["channels"][0]["name"], "example_jobs");
+        assert_eq!(duplicate.status, 409);
 
         let toggled = call(
             &store,
             &live,
             &runtime,
-            "PUT",
-            "/api/jobs/sources/switches/scan%3Afull",
+            "PATCH",
+            "/api/jobs/sources/telegram/example_jobs",
+            json!({ "enabled": false, "revision": 1 }),
+        );
+        assert_eq!(toggled.status, 200, "{:?}", toggled.body);
+        assert_eq!(toggled.body["channels"][0]["enabled"], json!(false));
+        assert_eq!(toggled.body["channels"][0]["revision"], json!(2));
+
+        let stale = call(
+            &store,
+            &live,
+            &runtime,
+            "PATCH",
+            "/api/jobs/sources/telegram/example_jobs",
             json!({ "enabled": true, "revision": 1 }),
         );
-        assert_eq!(toggled.status, 200);
+        assert_eq!(stale.status, 409);
 
-        let companies = call(
+        let switched = call(
             &store,
             &live,
             &runtime,
-            "GET",
-            "/api/jobs/companies",
+            "PUT",
+            "/api/jobs/sources/switches/scan%3Afull",
+            json!({ "enabled": true, "revision": 0 }),
+        );
+        assert_eq!(switched.status, 200, "{:?}", switched.body);
+        assert_eq!(switched.body["switches"][1]["enabled"], json!(true));
+        assert_eq!(switched.body["switches"][1]["revision"], json!(1));
+
+        let removed = call(
+            &store,
+            &live,
+            &runtime,
+            "DELETE",
+            "/api/jobs/sources/telegram/example_jobs",
             Value::Null,
         );
-        assert_eq!(companies.status, 200);
-        assert_eq!(companies.body["total"], 0);
-    }
+        assert_eq!(removed.status, 200);
+        assert_eq!(removed.body["channels"].as_array().unwrap().len(), 0);
 
-    #[test]
-    fn jobs_zod_validation_rejects_invalid_profile_templates_and_cv_mime() {
-        let (store, live, runtime) = test_env();
-
-        let bad_profile = call(
-            &store,
-            &live,
-            &runtime,
-            "PATCH",
-            "/api/jobs/profile",
-            json!({ "profile": { "unexpectedField": true } }),
-        );
-        assert_eq!(bad_profile.status, 400);
-
-        let bad_country = call(
-            &store,
-            &live,
-            &runtime,
-            "PATCH",
-            "/api/jobs/profile",
-            json!({ "profile": { "languageRule": { "byCountry": { "usa": "en" } } } }),
-        );
-        assert_eq!(bad_country.status, 400);
-
-        let bad_limits = call(
-            &store,
-            &live,
-            &runtime,
-            "PATCH",
-            "/api/jobs/profile",
-            json!({ "profile": { "inviteLimits": { "daily": 150 } } }),
-        );
-        assert_eq!(bad_limits.status, 400);
-
-        let bad_tpl = call(
-            &store,
-            &live,
-            &runtime,
-            "PUT",
-            "/api/jobs/templates",
-            json!({
-                "templates": [{
-                    "language": "en",
-                    "body": "Hi {first_name}, check {unknown_var}",
-                    "greetings": { "default": "Hi" }
-                }]
-            }),
-        );
-        assert_eq!(bad_tpl.status, 400);
-
-        let ok_tpl = call(
-            &store,
-            &live,
-            &runtime,
-            "PUT",
-            "/api/jobs/templates",
-            json!({
-                "templates": [{
-                    "language": "en-US",
-                    "body": "{greeting} {first_name} at {company}",
-                    "greetings": { "default": "Hello" }
-                }]
-            }),
-        );
-        assert_eq!(ok_tpl.status, 200);
-
-        let bad_cv = call(
+        let invite = call(
             &store,
             &live,
             &runtime,
             "POST",
-            "/api/jobs/cvs",
-            json!({
-                "label": "Malicious",
-                "file": { "id": "f1", "name": "x.exe", "mimeType": "application/x-msdownload" }
-            }),
+            "/api/jobs/sources/telegram",
+            json!({ "name": "https://t.me/+secret" }),
         );
-        assert_eq!(bad_cv.status, 400);
+        assert_eq!(invite.status, 400);
+    }
+
+    #[test]
+    fn setup_reports_each_missing_piece() {
+        let (store, live, runtime) = test_env();
+        let initial = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/jobs/setup",
+            Value::Null,
+        );
+        assert_eq!(initial.status, 200);
+        assert_eq!(initial.body["items"][0]["done"], json!(false));
+        assert_eq!(initial.body["items"][1]["done"], json!(false));
+        assert_eq!(initial.body["items"][2]["done"], json!(false));
+        assert_eq!(initial.body["mainCv"], Value::Null);
     }
 }

@@ -7,10 +7,94 @@ const SETTING: &str = "job_mail";
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (ctx.method, ctx.path) {
-        ("GET", "/api/jobs/mail") => Some(Reply::ok(view(ctx.store))),
+        ("GET", "/api/jobs/mail") => Some(Reply::ok(view(ctx.store, ctx.owner))),
         ("PUT", "/api/jobs/mail") => Some(put(ctx)),
-        _ => None,
+        _ => follow_up(ctx),
     }
+}
+
+fn follow_up(ctx: &Ctx) -> Option<Reply> {
+    let id = ctx
+        .path
+        .strip_prefix("/api/jobs/people/")
+        .and_then(|value| value.strip_suffix("/follow-up"))?
+        .trim_matches('/');
+    if ctx.method != "PUT" {
+        return None;
+    }
+    let id = if is_uuid(id) {
+        id.to_ascii_lowercase()
+    } else {
+        return Some(Reply::error(400, "The person id must be a UUID."));
+    };
+    let object = match ctx.body.as_object() {
+        Some(object) => object,
+        None => return Some(Reply::error(400, "The follow-up must be an object.")),
+    };
+    if let Some(key) = object.keys().find(|key| key.as_str() != "state") {
+        return Some(Reply::error(
+            400,
+            format!("Unexpected field '{key}' in The follow-up."),
+        ));
+    }
+    let Some(state) = object.get("state").and_then(Value::as_str) else {
+        return Some(Reply::error(400, "The follow-up needs state."));
+    };
+    if !matches!(state, "done" | "dismissed") {
+        return Some(Reply::error(400, "Choose a valid follow-up state."));
+    }
+    let Some(mut person) = owned_get(ctx.store, ctx.owner, &id) else {
+        return Some(Reply::error(404, "Person not found."));
+    };
+    if text_of(&person, "status") != "asked" {
+        return Some(Reply::error(
+            409,
+            "Only someone the owner asked, who hasn't replied yet, has a follow-up.",
+        ));
+    }
+    if !text_of(&person, "followUp").is_empty() {
+        return Some(Reply::ok(json!({ "ok": true })));
+    }
+    let revision = person.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    person["followUp"] = json!(state);
+    person["followUpAt"] = json!(iso_now());
+    person["revision"] = json!(revision + 1);
+    person["updatedAt"] = json!(iso_now());
+    if let Err(error) = ctx.store.put("job_people", &id, &person) {
+        return Some(Reply::error(500, error));
+    }
+    ctx.live.notify("jobs");
+    ctx.refresh();
+    Some(Reply::ok(json!({ "ok": true })))
+}
+
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        if [8, 13, 18, 23].contains(&index) {
+            if *byte != b'-' {
+                return false;
+            }
+        } else if !byte.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+fn owned_get(store: &Store, owner: &str, id: &str) -> Option<Value> {
+    store
+        .get("job_people", id)
+        .filter(|person| visible(person, owner))
+}
+
+fn visible(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.is_empty() || value == owner)
 }
 
 fn text_of(value: &Value, key: &str) -> String {
@@ -22,21 +106,27 @@ fn text_of(value: &Value, key: &str) -> String {
 }
 
 fn state(store: &Store) -> Value {
-    store.setting(SETTING).unwrap_or_else(|| {
-        json!({
-            "account": Value::Null,
-            "scheduleId": Value::Null,
-            "revision": 0,
-            "offeredAt": Value::Null,
-            "reportOfferedAt": Value::Null,
-            "run": Value::Null
+    store
+        .setting(SETTING)
+        .filter(Value::is_object)
+        .unwrap_or_else(|| {
+            json!({
+                "account": Value::Null,
+                "scheduleId": Value::Null,
+                "revision": 0,
+                "offeredAt": Value::Null,
+                "reportOfferedAt": Value::Null,
+                "run": Value::Null
+            })
         })
-    })
 }
 
-fn accounts(store: &Store) -> Vec<Value> {
+fn accounts(store: &Store, owner: &str) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for app in store.all("apps") {
+        if !visible(&app, owner) {
+            continue;
+        }
         if text_of(&app, "slug") != "gmail" || text_of(&app, "status") != "connected" {
             continue;
         }
@@ -60,11 +150,11 @@ fn find_account(accounts: &[Value], id: &str) -> Option<Value> {
         .cloned()
 }
 
-fn schedule(store: &Store, id: &str) -> Value {
+fn schedule(store: &Store, owner: &str, id: &str) -> Value {
     if id.is_empty() {
         return Value::Null;
     }
-    let Some(row) = store.get("schedules", id) else {
+    let Some(row) = store.get("schedules", id).filter(|row| visible(row, owner)) else {
         return Value::Null;
     };
     json!({
@@ -72,6 +162,13 @@ fn schedule(store: &Store, id: &str) -> Value {
         "title": text_of(&row, "title"),
         "enabled": row.get("enabled").and_then(Value::as_bool).unwrap_or(false)
     })
+}
+
+fn counts_from(run: &Value) -> Value {
+    run.get("counts")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}))
 }
 
 fn last_run(state: &Value) -> Value {
@@ -82,11 +179,6 @@ fn last_run(state: &Value) -> Value {
     if at.is_empty() {
         return Value::Null;
     }
-    let counts = run
-        .get("counts")
-        .filter(|value| value.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
     let reasons = run
         .get("reasons")
         .and_then(Value::as_array)
@@ -98,19 +190,19 @@ fn last_run(state: &Value) -> Value {
                 .collect::<Vec<String>>()
         })
         .unwrap_or_default();
-    json!({ "at": at, "counts": counts, "reasons": reasons })
+    json!({ "at": at, "counts": counts_from(run), "reasons": reasons })
 }
 
-fn view(store: &Store) -> Value {
+fn view(store: &Store, owner: &str) -> Value {
     let saved = state(store);
-    let accounts = accounts(store);
+    let accounts = accounts(store, owner);
     let chosen_id = text_of(&saved, "account");
     let chosen = if chosen_id.is_empty() {
         None
     } else {
         find_account(&accounts, &chosen_id)
     };
-    let schedule = schedule(store, &text_of(&saved, "scheduleId"));
+    let schedule = schedule(store, owner, &text_of(&saved, "scheduleId"));
     let account_gone = !chosen_id.is_empty() && chosen.is_none();
     json!({
         "accounts": accounts,
@@ -156,20 +248,20 @@ fn put(ctx: &Ctx) -> Reply {
         );
     }
     if let Some(id) = account.as_deref()
-        && find_account(&accounts(ctx.store), id).is_none()
+        && find_account(&accounts(ctx.store, ctx.owner), id).is_none()
     {
         return Reply::error(
             404,
             "That isn't one of the owner's connected Gmail accounts. Use an id from mail_status accounts.",
         );
     }
-    saved["account"] = account.map(|value| json!(value)).unwrap_or(Value::Null);
+    saved["account"] = account.map_or(Value::Null, |value| json!(value));
     saved["revision"] = json!(current + 1);
     saved["updatedAt"] = json!(iso_now());
     ctx.store.set_setting(SETTING, &saved);
     ctx.live.notify("jobs");
     ctx.refresh();
-    Reply::ok(view(ctx.store))
+    Reply::ok(view(ctx.store, ctx.owner))
 }
 
 #[cfg(test)]
@@ -201,12 +293,16 @@ mod tests {
     }
 
     fn send(store: &Arc<Store>, method: &str, body: Value) -> Reply {
+        send_as(store, "owner-test", method, "/api/jobs/mail", body)
+    }
+
+    fn send_as(store: &Arc<Store>, owner: &str, method: &str, path: &str, body: Value) -> Reply {
         let live = Arc::new(Live::default());
         let runtime = RuntimeManager::new(live.clone());
         let query = HashMap::new();
         dispatch(&Ctx {
             method,
-            path: "/api/jobs/mail",
+            path,
             query: &query,
             body,
             body_bytes: &[],
@@ -214,7 +310,7 @@ mod tests {
             store,
             live: &live,
             runtime: &runtime,
-            owner: "owner-test",
+            owner,
         })
     }
 
@@ -333,5 +429,141 @@ mod tests {
             reply.body["lastRun"]["reasons"],
             json!(["Two LinkedIn accept emails."])
         );
+    }
+
+    #[test]
+    fn mail_accounts_and_schedules_are_owner_scoped() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        store
+            .put(
+                "apps",
+                "foreign",
+                &json!({
+                    "id": "foreign",
+                    "connectionId": "foreign",
+                    "slug": "gmail",
+                    "status": "connected",
+                    "accountName": "other@example.com",
+                    "owner": "someone-else"
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "schedules",
+                "s-foreign",
+                &json!({
+                    "id": "s-foreign",
+                    "title": "Theirs",
+                    "kind": "recurring",
+                    "enabled": true,
+                    "owner": "someone-else"
+                }),
+            )
+            .unwrap();
+        store.set_setting(
+            SETTING,
+            &json!({
+                "account": "foreign",
+                "scheduleId": "s-foreign",
+                "revision": 2,
+                "run": Value::Null
+            }),
+        );
+        let reply = send(&store, "GET", Value::Null);
+        assert_eq!(reply.body["accounts"], json!([]));
+        assert_eq!(reply.body["account"], Value::Null);
+        assert_eq!(reply.body["accountGone"], json!(true));
+        assert_eq!(reply.body["schedule"], Value::Null);
+    }
+
+    #[test]
+    fn follow_up_needs_an_asked_person_and_keeps_its_revision() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        store
+            .put(
+                "job_people",
+                "40000000-0000-4000-8000-000000000009",
+                &json!({
+                    "id": "40000000-0000-4000-8000-000000000009",
+                    "owner": "owner-test",
+                    "companyId": "30000000-0000-4000-8000-000000000009",
+                    "profileKey": "ada",
+                    "status": "asked",
+                    "revision": 3
+                }),
+            )
+            .unwrap();
+        let done = send_as(
+            &store,
+            "owner-test",
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000009/follow-up",
+            json!({ "state": "done" }),
+        );
+        assert_eq!(done.status, 200, "{:?}", done.body);
+        let person = store
+            .get("job_people", "40000000-0000-4000-8000-000000000009")
+            .unwrap();
+        assert_eq!(person["followUp"], json!("done"));
+        assert_eq!(person["revision"], json!(4));
+
+        let repeated = send_as(
+            &store,
+            "owner-test",
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000009/follow-up",
+            json!({ "state": "dismissed" }),
+        );
+        assert_eq!(repeated.status, 200);
+        assert_eq!(
+            store
+                .get("job_people", "40000000-0000-4000-8000-000000000009")
+                .unwrap()["followUp"],
+            json!("done")
+        );
+
+        store
+            .put(
+                "job_people",
+                "40000000-0000-4000-8000-000000000010",
+                &json!({
+                    "id": "40000000-0000-4000-8000-000000000010",
+                    "owner": "owner-test",
+                    "companyId": "30000000-0000-4000-8000-000000000009",
+                    "profileKey": "grace",
+                    "status": "accepted",
+                    "revision": 1
+                }),
+            )
+            .unwrap();
+        let refused = send_as(
+            &store,
+            "owner-test",
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000010/follow-up",
+            json!({ "state": "done" }),
+        );
+        assert_eq!(refused.status, 409);
+
+        let foreign = send_as(
+            &store,
+            "someone-else",
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000009/follow-up",
+            json!({ "state": "done" }),
+        );
+        assert_eq!(foreign.status, 404);
+
+        let bad_state = send_as(
+            &store,
+            "owner-test",
+            "PUT",
+            "/api/jobs/people/40000000-0000-4000-8000-000000000009/follow-up",
+            json!({ "state": "later" }),
+        );
+        assert_eq!(bad_state.status, 400);
     }
 }
