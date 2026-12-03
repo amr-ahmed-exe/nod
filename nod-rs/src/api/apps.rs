@@ -959,10 +959,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/speech")
         | ("POST", "/api/speech/prepare")
         | ("POST", "/api/speech/voices/refresh") => Some(speech(ctx)),
-        ("POST", "/api/speech/preview") => Some(Reply::error(
-            501,
-            "Voice preview is not available in the native build.",
-        )),
+        ("POST", "/api/speech/preview") => Some(speech_preview(ctx)),
         _ => dispatch_dynamic(ctx),
     }
 }
@@ -3213,6 +3210,40 @@ fn toggle_triggers(ctx: &Ctx, slug: &str) -> Reply {
 }
 
 fn speech(ctx: &Ctx) -> Reply {
+    if ctx.method == "POST" {
+        match ctx.path {
+            "/api/speech/prepare" => {
+                if !ctx.body.is_null() {
+                    let Some(body) = ctx.body.as_object() else {
+                        return Reply::error(400, "Check the supplied values.");
+                    };
+                    if body.keys().any(|key| key != "locale" && key != "inputOnly") {
+                        return Reply::error(400, "Check the supplied values.");
+                    }
+                    if let Some(locale) = body.get("locale")
+                        && locale
+                            .as_str()
+                            .is_none_or(|value| value.chars().count() > 35)
+                    {
+                        return Reply::error(400, "Check the supplied values.");
+                    }
+                    if let Some(input_only) = body.get("inputOnly")
+                        && !input_only.is_boolean()
+                    {
+                        return Reply::error(400, "Check the supplied values.");
+                    }
+                }
+                return Reply::error(404, "On-device audio is unavailable.");
+            }
+            "/api/speech/voices/refresh"
+                if !ctx.body.is_null()
+                    && !ctx.body.as_object().is_some_and(|body| body.is_empty()) =>
+            {
+                return Reply::error(400, "Check the supplied values.");
+            }
+            _ => {}
+        }
+    }
     let prefs = preferences_state(ctx.store);
     let speech_voice = prefs.get("speechVoice").cloned().unwrap_or(Value::Null);
     let speech_reply = prefs
@@ -3224,10 +3255,35 @@ fn speech(ctx: &Ctx) -> Reply {
         "synthesis": false,
         "voices": [],
         "speechVoice": speech_voice,
-        "defaultVoice": "local:af_heart",
-        "speechReply": speech_reply,
-        "transcriptionFormat": "wav"
+        "speechReply": speech_reply
     }))
+}
+
+fn speech_preview(ctx: &Ctx) -> Reply {
+    let Some(body) = ctx.body.as_object() else {
+        return Reply::error(400, "Check the supplied values.");
+    };
+    if body.keys().any(|key| key != "voice" && key != "locale") {
+        return Reply::error(400, "Check the supplied values.");
+    }
+    let Some(voice) = body.get("voice") else {
+        return Reply::error(400, "Check the supplied values.");
+    };
+    if !voice.is_null()
+        && voice
+            .as_str()
+            .is_none_or(|value| value.chars().count() > 128)
+    {
+        return Reply::error(400, "Check the supplied values.");
+    }
+    if let Some(locale) = body.get("locale")
+        && locale
+            .as_str()
+            .is_none_or(|value| value.chars().count() > 35)
+    {
+        return Reply::error(400, "Check the supplied values.");
+    }
+    Reply::error(400, "Choose an available voice.")
 }
 
 fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, String), String> {
@@ -3868,6 +3924,68 @@ mod tests {
         });
         assert!(never_ends.is_err());
         assert!(never_ends.unwrap_err().contains("every page"));
+    }
+
+    #[test]
+    fn speech_reports_an_unconfigured_provider_without_fake_audio() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+
+        let view = call(&store, &live, &runtime, "GET", "/api/speech", Value::Null);
+        assert_eq!(view.status, 200, "{:?}", view.body);
+        assert_eq!(view.body["synthesis"], json!(false));
+        assert_eq!(view.body["transcription"], json!(false));
+        assert_eq!(view.body["voices"], json!([]));
+        assert!(view.body.get("defaultVoice").is_none());
+        assert!(view.body.get("transcriptionFormat").is_none());
+
+        let prepare = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/prepare",
+            json!({ "inputOnly": true }),
+        );
+        assert_eq!(prepare.status, 404);
+        assert_eq!(
+            prepare.body["error"],
+            json!("On-device audio is unavailable.")
+        );
+
+        let preview = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/preview",
+            json!({ "voice": null }),
+        );
+        assert_eq!(preview.status, 400);
+        assert_eq!(preview.body["error"], json!("Choose an available voice."));
+
+        let refresh = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/voices/refresh",
+            json!({}),
+        );
+        assert_eq!(refresh.status, 200);
+        assert_eq!(refresh.body["voices"], json!([]));
+
+        let bad = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/voices/refresh",
+            json!({ "extra": true }),
+        );
+        assert_eq!(bad.status, 400);
     }
 
     use super::*;
