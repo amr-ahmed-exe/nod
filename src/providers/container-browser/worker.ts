@@ -64,6 +64,8 @@ async function dispatch(
       return computer.deleteProfile(request.profileId);
     case 'act':
       return computer.act(request.threadId, request.input, signal);
+    case 'control':
+      return computer.control(request.threadId, request.input, signal);
     case 'download': {
       const file = await computer.download(request.threadId, request.input, signal);
       signal.throwIfAborted();

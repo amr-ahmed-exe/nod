@@ -197,6 +197,14 @@ export const browserRequest = z.discriminatedUnion('method', [
   z
     .object({
       ...identity,
+      method: z.literal('control'),
+      threadId: thread,
+      input: browserHandoffInput,
+    })
+    .strict(),
+  z
+    .object({
+      ...identity,
       method: z.literal('currentPage'),
       threadId: thread,
       input: browserAction.optional(),
