@@ -1,7 +1,7 @@
 use super::{bots, chat, models_internal, pages, text, usage};
 use crate::db::Store;
 use crate::server::Live;
-use crate::util::{Cron, iso, iso_now, parse_iso, uuid, zone};
+use crate::util::{Cron, iso, iso_now, parse_iso, sha256_hex, uuid, zone};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -12,9 +12,10 @@ use std::time::Duration;
 const DEFAULT_TICK_SECONDS: u64 = 20;
 const MIN_TICK_SECONDS: u64 = 5;
 const MAX_TICK_SECONDS: u64 = 300;
-const DEFAULT_LATE_SECONDS: u64 = 15 * 60;
+const DEFAULT_LATE_SECONDS: u64 = 10 * 60;
 const MIN_LATE_SECONDS: u64 = 60;
 const MAX_LATE_SECONDS: u64 = 6 * 60 * 60;
+const SKIPPED_LIMIT: usize = 100;
 
 static SCHEDULER_STARTED: OnceLock<()> = OnceLock::new();
 static RUNNING_SCHEDULES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -48,7 +49,6 @@ impl Drop for ScheduleClaim {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DueAction {
     Run,
-    Missed,
     Disabled,
 }
 
@@ -67,9 +67,22 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
     });
 }
 
-pub fn begin_now(store: Arc<Store>, live: Arc<Live>, id: &str, schedule: Value) -> Option<Value> {
+pub struct RunInput<'a> {
+    pub scheduled_for: Option<&'a str>,
+    pub note: &'a str,
+    pub job_id: Option<&'a str>,
+    pub skipped: &'a [String],
+}
+
+pub fn begin_now(
+    store: Arc<Store>,
+    live: Arc<Live>,
+    id: &str,
+    schedule: Value,
+    input: RunInput<'_>,
+) -> Option<Value> {
     let claim = ScheduleClaim::acquire(id)?;
-    begin_run(&store, &live, id, schedule, claim, None).map(|(_, active)| active)
+    begin_run(&store, &live, id, schedule, claim, input, None).map(|(_, active)| active)
 }
 
 fn run_due(store: &Arc<Store>, live: &Arc<Live>, now: DateTime<Utc>) -> usize {
@@ -77,8 +90,21 @@ fn run_due(store: &Arc<Store>, live: &Arc<Live>, now: DateTime<Utc>) -> usize {
         store.as_ref(),
         now,
         late_window(),
-        |id, schedule, claim, due| {
-            begin_run(store, live, id, schedule, claim, Some(due));
+        |id, schedule, claim, due, note, skipped| {
+            begin_run(
+                store,
+                live,
+                id,
+                schedule,
+                claim,
+                RunInput {
+                    scheduled_for: Some(&due),
+                    note: &note,
+                    job_id: None,
+                    skipped: &skipped,
+                },
+                Some(now),
+            );
         },
     )
 }
@@ -87,7 +113,7 @@ fn run_due_with(
     store: &Store,
     now: DateTime<Utc>,
     late: ChronoDuration,
-    mut start: impl FnMut(&str, Value, ScheduleClaim, String),
+    mut start: impl FnMut(&str, Value, ScheduleClaim, String, String, Vec<String>),
 ) -> usize {
     let mut started = 0;
     for mut schedule in store.all("schedules") {
@@ -108,18 +134,32 @@ fn run_due_with(
         else {
             continue;
         };
-        let Some(action) = advance(&mut schedule, now, late) else {
+        let marker = watch_marker(store, &schedule);
+        let Some(action) = advance(&mut schedule, now) else {
             continue;
         };
         match action {
             DueAction::Run => {
+                if let Some(marker) = marker {
+                    let unchanged = schedule
+                        .get("watchMarker")
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| value == marker);
+                    let succeeded = last_run_status(store, &id).as_deref() == Some("succeeded");
+                    if unchanged && succeeded {
+                        let _ = store.put("schedules", &id, &schedule);
+                        continue;
+                    }
+                    schedule["watchMarker"] = json!(marker);
+                }
+                let missed = missed_fires(&schedule, &due_at, now, late);
+                let note = late_note(&schedule, &due_at, now, missed.len(), late);
                 if store.put("schedules", &id, &schedule).is_err() {
                     continue;
                 }
-                start(&id, schedule, claim, due_at);
+                start(&id, schedule, claim, due_at, note, missed);
                 started += 1;
             }
-            DueAction::Missed => record_skipped(store, &id, &mut schedule, &due_at),
             DueAction::Disabled => {
                 let _ = store.put("schedules", &id, &schedule);
             }
@@ -146,13 +186,9 @@ fn due(schedule: &Value, now: DateTime<Utc>) -> bool {
             .is_some_and(|next| next <= now)
 }
 
-fn advance(schedule: &mut Value, now: DateTime<Utc>, late: ChronoDuration) -> Option<DueAction> {
+fn advance(schedule: &mut Value, now: DateTime<Utc>) -> Option<DueAction> {
     let object = schedule.as_object_mut()?;
     let kind = object.get("kind").and_then(Value::as_str)?.to_string();
-    let due_at = object
-        .get("nextRun")
-        .and_then(Value::as_str)
-        .and_then(parse_iso)?;
     if kind == "once" {
         object.insert("enabled".to_string(), json!(false));
         object.insert("nextRun".to_string(), Value::Null);
@@ -174,11 +210,7 @@ fn advance(schedule: &mut Value, now: DateTime<Utc>, late: ChronoDuration) -> Op
     match next_run_at(&cron, &time_zone, now) {
         Some(next) => {
             object.insert("nextRun".to_string(), json!(next));
-            Some(if now.signed_duration_since(due_at) <= late {
-                DueAction::Run
-            } else {
-                DueAction::Missed
-            })
+            Some(DueAction::Run)
         }
         None => {
             object.insert("enabled".to_string(), json!(false));
@@ -188,47 +220,162 @@ fn advance(schedule: &mut Value, now: DateTime<Utc>, late: ChronoDuration) -> Op
     }
 }
 
-fn record_skipped(store: &Store, id: &str, schedule: &mut Value, due_at: &str) {
-    let Some(object) = schedule.as_object_mut() else {
-        return;
+fn last_run_status(store: &Store, schedule_id: &str) -> Option<String> {
+    store
+        .all("schedule-runs")
+        .into_iter()
+        .filter(|run| text(run, "scheduleId") == schedule_id)
+        .max_by(|a, b| {
+            text(a, "scheduledFor")
+                .cmp(&text(b, "scheduledFor"))
+                .then_with(|| text(a, "createdAt").cmp(&text(b, "createdAt")))
+                .then_with(|| text(a, "id").cmp(&text(b, "id")))
+        })
+        .map(|run| text(&run, "status"))
+}
+
+fn watch_marker(store: &Store, schedule: &Value) -> Option<String> {
+    if text(schedule, "kind") != "recurring" {
+        return None;
+    }
+    let ids = schedule
+        .get("watch")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    watch_state(store, &ids).map(|state| {
+        format!(
+            "{}:{}",
+            schedule
+                .get("revision")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            state
+        )
+    })
+}
+
+pub fn watchable(store: &Store, ids: &[String]) -> bool {
+    !ids.is_empty()
+        && ids.iter().all(|id| {
+            store
+                .get("apps", id)
+                .is_some_and(|app| text(&app, "status") == "connected")
+        })
+}
+
+pub fn watch_state(store: &Store, ids: &[String]) -> Option<String> {
+    if !watchable(store, ids) {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        let app = store.get("apps", id)?;
+        rows.push(json!([
+            id,
+            text(&app, "status"),
+            field(&app, "revision"),
+            field(&app, "updatedAt"),
+            field(&app, "watchRevision"),
+            field(&app, "lastActivityAt"),
+            field(&app, "lastEventAt"),
+            field(&app, "lastMessageAt"),
+            field(&app, "lastSyncAt"),
+            field(&app, "inboxCursor"),
+            field(&app, "activityToken"),
+            field(&app, "changeToken")
+        ]));
+    }
+    Some(sha256_hex(Value::Array(rows).to_string().as_bytes()))
+}
+
+fn field(value: &Value, key: &str) -> Value {
+    value.get(key).cloned().unwrap_or(Value::Null)
+}
+
+fn missed_fires(
+    schedule: &Value,
+    due: &str,
+    started: DateTime<Utc>,
+    late: ChronoDuration,
+) -> Vec<String> {
+    let mut fires = Vec::new();
+    let Some(due) = parse_iso(due) else {
+        return fires;
     };
-    let title = object
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let time_zone = object
-        .get("timeZone")
+    if text(schedule, "kind") != "recurring" || started.signed_duration_since(due) <= late {
+        return fires;
+    }
+    let cron = text(schedule, "cron");
+    let time_zone = text(schedule, "timeZone");
+    let mut cursor = due;
+    while fires.len() < SKIPPED_LIMIT {
+        let Some(next) = next_run_at(&cron, &time_zone, cursor) else {
+            break;
+        };
+        let Some(parsed) = parse_iso(&next) else {
+            break;
+        };
+        if parsed > started {
+            break;
+        }
+        fires.push(next);
+        cursor = parsed;
+    }
+    fires
+}
+
+fn late_note(
+    schedule: &Value,
+    due: &str,
+    started: DateTime<Utc>,
+    skipped: usize,
+    late: ChronoDuration,
+) -> String {
+    let Some(due) = parse_iso(due) else {
+        return String::new();
+    };
+    if started.signed_duration_since(due) <= late {
+        return String::new();
+    }
+    let time_zone = zone(&text(schedule, "timeZone"));
+    let format = |value: DateTime<Utc>| {
+        value
+            .with_timezone(&time_zone)
+            .format("%a, %-d %b %Y, %H:%M %Z")
+            .to_string()
+    };
+    let gap = if skipped == 0 {
+        String::new()
+    } else {
+        let count = if skipped >= SKIPPED_LIMIT {
+            format!("{SKIPPED_LIMIT} or more")
+        } else {
+            skipped.to_string()
+        };
+        let plural = if skipped == 1 { "run was" } else { "runs were" };
+        format!(" {count} later {plural} skipped.")
+    };
+    format!(
+        "\nThis run was due at {} and started at {}.{gap}",
+        format(due),
+        format(started)
+    )
+}
+
+fn schedule_owner(schedule: &Value) -> String {
+    schedule
+        .get("owner")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .unwrap_or("UTC")
-        .to_string();
-    let run_id = uuid();
-    let run = json!({
-        "id": run_id,
-        "scheduleId": id,
-        "title": title,
-        "turnId": uuid(),
-        "scheduledFor": due_at,
-        "timeZone": time_zone,
-        "createdAt": iso_now(),
-        "status": "skipped",
-        "error": "Missed while Nod was not running.",
-        "observation": null,
-        "messageId": null,
-        "messagePreview": null,
-        "messageText": null,
-        "attachmentMessageId": null,
-        "costUsd": null
-    });
-    if store.put("schedule-runs", &run_id, &run).is_err() {
-        return;
-    }
-    object.insert("activeRun".to_string(), Value::Null);
-    object.insert("lastRun".to_string(), run);
-    let revision = object.get("revision").and_then(Value::as_i64).unwrap_or(0);
-    object.insert("revision".to_string(), json!(revision + 1));
-    let _ = store.put("schedules", id, &*schedule);
+        .unwrap_or(super::OWNER)
+        .to_string()
 }
 
 fn begin_run(
@@ -237,7 +384,8 @@ fn begin_run(
     id: &str,
     mut schedule: Value,
     claim: ScheduleClaim,
-    scheduled_for: Option<String>,
+    input: RunInput<'_>,
+    now: Option<DateTime<Utc>>,
 ) -> Option<(String, Value)> {
     if schedule
         .get("activeRun")
@@ -258,23 +406,31 @@ fn begin_run(
         .to_string();
     let turn_id = uuid();
     let run_id = uuid();
-    let created_at = iso_now();
-    let scheduled_for = scheduled_for
+    let job_id = input.job_id.map(str::to_string).unwrap_or_else(uuid);
+    let created_at = iso(now.unwrap_or_else(Utc::now));
+    let scheduled_for = input
+        .scheduled_for
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| created_at.clone());
+        .unwrap_or(&created_at)
+        .to_string();
+    let note = input.note;
+    let skipped = input.skipped;
+    let owner = schedule_owner(&schedule);
     let active = json!({
         "turnId": turn_id,
         "status": "running",
         "questionMessageId": null
     });
-    if let Some(object) = schedule.as_object_mut() {
-        object.insert("activeRun".to_string(), active.clone());
-    }
+    schedule["activeRun"] = active.clone();
+    schedule["jobId"] = json!(job_id);
     store.put("schedules", id, &schedule).ok()?;
 
     let initial_run = json!({
         "id": run_id,
+        "owner": owner,
         "scheduleId": id,
+        "scheduleRevision": schedule.get("revision").cloned().unwrap_or(json!(0)),
+        "jobId": job_id,
         "title": title,
         "turnId": turn_id,
         "scheduledFor": scheduled_for,
@@ -283,16 +439,15 @@ fn begin_run(
         "status": "running",
         "error": null,
         "observation": null,
+        "observedAt": null,
         "messageId": null,
         "messagePreview": null,
         "messageText": null,
         "attachmentMessageId": null,
-        "costUsd": null
+        "skipped": skipped
     });
     if store.put("schedule-runs", &run_id, &initial_run).is_err() {
-        if let Some(object) = schedule.as_object_mut() {
-            object.insert("activeRun".to_string(), Value::Null);
-        }
+        schedule["activeRun"] = Value::Null;
         let _ = store.put("schedules", id, &schedule);
         return None;
     }
@@ -302,9 +457,9 @@ fn begin_run(
     let sid = id.to_string();
     let worker_turn = turn_id.clone();
     let worker_title = title.clone();
-    let worker_prompt = prompt.clone();
-    let worker_time_zone = time_zone.clone();
-    let worker_scheduled_for = scheduled_for.clone();
+    let worker_task = format!(
+        "Scheduled task: {title}\n{prompt}\nDo this run now; the schedule already decided its timing. Deliver what this schedule asks for in this run, even when an earlier message covered the same ground. When it asks for nothing to be sent, message the owner only about a useful result, a problem or a necessary question.{note}"
+    );
     let sched_model = resolve_schedule_model(worker_store.as_ref(), &schedule);
     let agent_id = text(&schedule, "agentId");
     let worker_agent = if agent_id.is_empty() || !worker_store.exists("bots", &agent_id) {
@@ -312,6 +467,7 @@ fn begin_run(
     } else {
         agent_id
     };
+    let worker_run = initial_run.clone();
 
     thread::spawn(move || {
         let _claim = claim;
@@ -324,7 +480,7 @@ fn begin_run(
                 If the task creates or updates a Page, call `create_page` with complete self-contained HTML or output <nod-page> HTML. \
                 A scheduled run cannot create schedules."
             ));
-            let history = vec![("user".to_string(), worker_prompt.clone())];
+            let history = vec![("user".to_string(), worker_task.clone())];
             match chat::run_agent_with_tools(
                 worker_store.as_ref(),
                 &worker_live,
@@ -335,7 +491,7 @@ fn begin_run(
                 Some(&sid),
                 false,
                 false,
-                &worker_prompt,
+                &worker_task,
                 sched_model.as_ref(),
                 None,
                 Some(&system),
@@ -381,54 +537,124 @@ fn begin_run(
                 Err(error) => Err(error),
             }
         };
-
-        let cancelled = worker_store.exists("stopped-turns", &worker_turn);
-        let status = if cancelled {
-            "cancelled"
-        } else if model_res.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        };
-        let (message_text, error_text) = match model_res {
-            Ok(value) if !cancelled => (Some(value), None),
-            Ok(_) => (None, Some("Stopped.".to_string())),
-            Err(error) => (None, Some(error)),
-        };
-        let preview = message_text
-            .as_ref()
-            .map(|value| value.chars().take(160).collect::<String>());
-        let final_run = json!({
-            "id": run_id,
-            "scheduleId": sid,
-            "title": worker_title,
-            "turnId": worker_turn,
-            "scheduledFor": worker_scheduled_for,
-            "timeZone": worker_time_zone,
-            "createdAt": created_at,
-            "status": status,
-            "error": error_text,
-            "observation": null,
-            "messageId": null,
-            "messagePreview": preview,
-            "messageText": message_text,
-            "attachmentMessageId": null,
-            "costUsd": null
-        });
-        let _ = worker_store.put("schedule-runs", &run_id, &final_run);
-        if let Some(mut updated) = worker_store.get("schedules", &sid) {
-            if let Some(object) = updated.as_object_mut() {
-                object.insert("activeRun".to_string(), Value::Null);
-                object.insert("lastRun".to_string(), final_run);
-                let revision = object.get("revision").and_then(Value::as_i64).unwrap_or(0);
-                object.insert("revision".to_string(), json!(revision + 1));
-            }
-            let _ = worker_store.put("schedules", &sid, &updated);
-        }
-        worker_live.broadcast(&json!({ "type": "refresh" }));
+        finish_run(worker_store.as_ref(), &worker_live, &worker_run, model_res);
     });
 
     Some((turn_id, active))
+}
+
+fn finish_run(store: &Store, live: &Live, initial: &Value, result: Result<String, String>) {
+    let run_id = text(initial, "id");
+    let turn_id = text(initial, "turnId");
+    let schedule_id = text(initial, "scheduleId");
+    let mut run = store
+        .get("schedule-runs", &run_id)
+        .unwrap_or_else(|| initial.clone());
+    let stopped = store.exists("stopped-turns", &turn_id)
+        || run.get("status").and_then(Value::as_str) == Some("cancelled");
+    let (status, message_text, error_text) = if stopped {
+        ("cancelled", None, Some("Stopped.".to_string()))
+    } else {
+        match result {
+            Ok(text) => ("succeeded", Some(text), None),
+            Err(error) => ("failed", None, Some(error)),
+        }
+    };
+    run["status"] = json!(status);
+    run["error"] = error_text.map(|value| json!(value)).unwrap_or(Value::Null);
+    run["messageId"] = Value::Null;
+    run["messageText"] = message_text
+        .as_deref()
+        .map(|value| json!(value))
+        .unwrap_or(Value::Null);
+    run["messagePreview"] = message_text
+        .as_deref()
+        .map(|value| json!(preview(value)))
+        .unwrap_or(Value::Null);
+    run["attachmentMessageId"] = Value::Null;
+    let _ = store.put("schedule-runs", &run_id, &run);
+    if let Some(mut schedule) = store.get("schedules", &schedule_id)
+        && schedule
+            .get("activeRun")
+            .and_then(|active| active.get("turnId"))
+            .and_then(Value::as_str)
+            == Some(turn_id.as_str())
+    {
+        schedule["activeRun"] = Value::Null;
+        let _ = store.put("schedules", &schedule_id, &schedule);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn preview(value: &str) -> String {
+    let characters: Vec<char> = value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    if characters.len() > 160 {
+        let mut preview: String = characters.into_iter().take(159).collect();
+        preview = preview.trim_end().to_string();
+        preview.push('…');
+        preview
+    } else {
+        characters.into_iter().collect()
+    }
+}
+
+pub fn stop(
+    store: &Arc<Store>,
+    live: &Arc<Live>,
+    owner: &str,
+    id: &str,
+    turn_id: &str,
+) -> Result<(), String> {
+    let Some(schedule) = store.get("schedules", id).filter(|schedule| {
+        schedule
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_none_or(|value| value == owner)
+    }) else {
+        return Err("Schedule run not found.".to_string());
+    };
+    let Some(mut run) = store.all("schedule-runs").into_iter().find(|run| {
+        text(run, "scheduleId") == id
+            && text(run, "turnId") == turn_id
+            && run
+                .get("owner")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value == owner)
+    }) else {
+        return Err("Schedule run not found.".to_string());
+    };
+    let status = text(&run, "status");
+    if matches!(
+        status.as_str(),
+        "succeeded" | "failed" | "cancelled" | "skipped"
+    ) {
+        return Ok(());
+    }
+    let _ = store.put(
+        "stopped-turns",
+        turn_id,
+        &json!({ "at": iso_now(), "owner": owner }),
+    );
+    run["status"] = json!("cancelled");
+    run["error"] = json!("Stopped.");
+    let _ = store.put("schedule-runs", &text(&run, "id"), &run);
+    let mut schedule = schedule;
+    if schedule
+        .get("activeRun")
+        .and_then(|active| active.get("turnId"))
+        .and_then(Value::as_str)
+        == Some(turn_id)
+    {
+        schedule["activeRun"] = Value::Null;
+        let _ = store.put("schedules", id, &schedule);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+    Ok(())
 }
 
 fn recover_interrupted(store: &Store) {
@@ -463,11 +689,7 @@ fn recover_interrupted(store: &Store) {
         else {
             continue;
         };
-        if let Some(object) = schedule.as_object_mut() {
-            object.insert("activeRun".to_string(), Value::Null);
-            let revision = object.get("revision").and_then(Value::as_i64).unwrap_or(0);
-            object.insert("revision".to_string(), json!(revision + 1));
-        }
+        schedule["activeRun"] = Value::Null;
         let _ = store.put("schedules", &id, &schedule);
     }
 }
@@ -557,10 +779,24 @@ mod tests {
             "cron": "0 8 * * *",
             "timeZone": "UTC",
             "enabled": true,
-            "revision": 1,
+            "revision": 0,
             "nextRun": next,
             "activeRun": null
         })
+    }
+
+    fn ready_app(store: &Store, id: &str, activity: &str) {
+        store
+            .put(
+                "apps",
+                id,
+                &json!({
+                    "id": id,
+                    "status": "connected",
+                    "lastActivityAt": activity
+                }),
+            )
+            .unwrap();
     }
 
     #[test]
@@ -594,27 +830,21 @@ mod tests {
     #[test]
     fn once_disables_itself_and_recurring_moves_past_now() {
         let now = at("2026-01-01T09:00:00Z");
-        let late = ChronoDuration::minutes(15);
 
         let mut once = schedule("schedule-1", "2026-01-01T08:00:00Z");
         once["kind"] = json!("once");
-        assert_eq!(advance(&mut once, now, late), Some(DueAction::Run));
+        assert_eq!(advance(&mut once, now), Some(DueAction::Run));
         assert_eq!(once["enabled"], json!(false));
         assert!(once["nextRun"].is_null());
 
-        let mut recent = schedule("schedule-1", "2026-01-01T08:55:00Z");
-        assert_eq!(advance(&mut recent, now, late), Some(DueAction::Run));
-        assert_eq!(recent["enabled"], json!(true));
-        assert_eq!(recent["nextRun"], json!("2026-01-02T08:00:00.000Z"));
-
-        let mut stale = schedule("schedule-1", "2026-01-01T08:00:00Z");
-        assert_eq!(advance(&mut stale, now, late), Some(DueAction::Missed));
-        assert_eq!(stale["enabled"], json!(true));
-        assert_eq!(stale["nextRun"], json!("2026-01-02T08:00:00.000Z"));
+        let mut recurring = schedule("schedule-1", "2026-01-01T08:55:00Z");
+        assert_eq!(advance(&mut recurring, now), Some(DueAction::Run));
+        assert_eq!(recurring["enabled"], json!(true));
+        assert_eq!(recurring["nextRun"], json!("2026-01-02T08:00:00.000Z"));
     }
 
     #[test]
-    fn missed_recurring_run_is_recorded_in_history() {
+    fn late_recurring_run_fires_once_and_reports_the_skipped_occurrences() {
         let store = Store::open_in_memory().expect("store");
         store
             .put(
@@ -624,26 +854,103 @@ mod tests {
             )
             .expect("schedule");
 
+        let mut starts = Vec::new();
+        let started = run_due_with(
+            &store,
+            at("2026-01-03T09:00:00Z"),
+            ChronoDuration::minutes(10),
+            |_, _, claim, due, note, skipped| {
+                starts.push((due, note, skipped));
+                drop(claim);
+            },
+        );
+        assert_eq!(started, 1);
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].0, "2026-01-01T08:00:00Z");
+        assert!(starts[0].1.contains("This run was due at"));
+        assert_eq!(starts[0].2.len(), 2);
+        assert_eq!(starts[0].2[0], "2026-01-02T08:00:00.000Z");
+        assert_eq!(starts[0].2[1], "2026-01-03T08:00:00.000Z");
+        assert!(store.all("schedule-runs").is_empty());
+
+        let updated = store.get("schedules", "daily").expect("schedule");
+        assert_eq!(updated["nextRun"], json!("2026-01-04T08:00:00.000Z"));
+        assert_eq!(updated["enabled"], json!(true));
+    }
+
+    #[test]
+    fn watch_schedule_runs_once_and_skips_until_the_signal_changes() {
+        let store = Store::open_in_memory().expect("store");
+        let app = "11111111-1111-4111-8111-111111111111";
+        ready_app(&store, app, "2026-01-01T07:00:00.000Z");
+        let mut watched = schedule("watch", "2026-01-01T08:00:00Z");
+        watched["watch"] = json!([app]);
+        store.put("schedules", "watch", &watched).expect("watch");
+
+        let now = at("2026-01-01T08:01:00Z");
         let mut starts = 0;
         let started = run_due_with(
             &store,
-            at("2026-01-01T09:00:00Z"),
-            ChronoDuration::minutes(15),
-            |_, _, _, _| starts += 1,
+            now,
+            ChronoDuration::minutes(10),
+            |_, _, claim, _, _, _| {
+                starts += 1;
+                drop(claim);
+            },
+        );
+        assert_eq!(started, 1);
+        assert_eq!(starts, 1);
+        let marker = store.get("schedules", "watch").expect("watch")["watchMarker"].clone();
+        assert!(marker.is_string());
+        store
+            .put(
+                "schedule-runs",
+                "first",
+                &json!({
+                    "id": "first",
+                    "scheduleId": "watch",
+                    "status": "succeeded",
+                    "scheduledFor": "2026-01-01T08:00:00.000Z",
+                    "createdAt": "2026-01-01T08:01:00.000Z"
+                }),
+            )
+            .unwrap();
+
+        let mut due_again = store.get("schedules", "watch").expect("watch");
+        due_again["nextRun"] = json!("2026-01-02T08:00:00.000Z");
+        store.put("schedules", "watch", &due_again).unwrap();
+        let started = run_due_with(
+            &store,
+            at("2026-01-02T08:01:00Z"),
+            ChronoDuration::minutes(10),
+            |_, _, claim, _, _, _| {
+                starts += 1;
+                drop(claim);
+            },
         );
         assert_eq!(started, 0);
-        assert_eq!(starts, 0);
+        assert_eq!(starts, 1);
+        assert_eq!(
+            store.get("schedules", "watch").expect("watch")["watchMarker"],
+            marker
+        );
 
-        let runs = store.all("schedule-runs");
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0]["status"], json!("skipped"));
-        assert_eq!(runs[0]["scheduledFor"], json!("2026-01-01T08:00:00Z"));
-        assert_eq!(runs[0]["error"], json!("Missed while Nod was not running."));
-
-        let updated = store.get("schedules", "daily").expect("schedule");
-        assert_eq!(updated["lastRun"]["status"], json!("skipped"));
-        assert_eq!(updated["nextRun"], json!("2026-01-02T08:00:00.000Z"));
-        assert_eq!(updated["enabled"], json!(true));
+        ready_app(&store, app, "2026-01-02T08:30:00.000Z");
+        let mut due_changed = store.get("schedules", "watch").expect("watch");
+        due_changed["nextRun"] = json!("2026-01-03T08:00:00.000Z");
+        store.put("schedules", "watch", &due_changed).unwrap();
+        let started = run_due_with(
+            &store,
+            at("2026-01-03T08:01:00Z"),
+            ChronoDuration::minutes(10),
+            |_, _, claim, _, _, _| {
+                starts += 1;
+                drop(claim);
+            },
+        );
+        assert_eq!(started, 1);
+        assert_eq!(starts, 2);
+        assert_eq!(store.all("schedule-runs").len(), 1);
     }
 
     #[test]
@@ -651,11 +958,7 @@ mod tests {
         let mut invalid = schedule("schedule-1", "2026-01-01T08:00:00Z");
         invalid["cron"] = json!("not a cron");
         assert_eq!(
-            advance(
-                &mut invalid,
-                at("2026-01-01T09:00:00Z"),
-                ChronoDuration::minutes(15)
-            ),
+            advance(&mut invalid, at("2026-01-01T09:00:00Z")),
             Some(DueAction::Disabled)
         );
         assert_eq!(invalid["enabled"], json!(false));
@@ -693,8 +996,8 @@ mod tests {
         let started = run_due_with(
             &store,
             now,
-            ChronoDuration::minutes(15),
-            |id, _, claim, due| {
+            ChronoDuration::minutes(10),
+            |id, _, claim, due, _, _| {
                 seen.push(format!("{id}@{due}"));
                 drop(claim);
             },
@@ -706,9 +1009,64 @@ mod tests {
             json!("2026-01-02T08:00:00.000Z")
         );
         assert_eq!(
-            run_due_with(&store, now, ChronoDuration::minutes(15), |_, _, _, _| {}),
+            run_due_with(
+                &store,
+                now,
+                ChronoDuration::minutes(10),
+                |_, _, _, _, _, _| {}
+            ),
             0
         );
+    }
+
+    #[test]
+    fn stop_fences_a_running_run_and_clears_the_active_run() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        store
+            .put(
+                "schedules",
+                "orphan",
+                &json!({
+                    "id": "orphan",
+                    "owner": "owner-test",
+                    "title": "Daily",
+                    "prompt": "Summarize",
+                    "kind": "recurring",
+                    "enabled": true,
+                    "revision": 0,
+                    "nextRun": "2026-01-02T08:00:00.000Z",
+                    "activeRun": { "turnId": "turn-1", "status": "running" }
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "schedule-runs",
+                "run-1",
+                &json!({
+                    "id": "run-1",
+                    "owner": "owner-test",
+                    "scheduleId": "orphan",
+                    "turnId": "turn-1",
+                    "status": "running",
+                    "error": null
+                }),
+            )
+            .unwrap();
+
+        stop(&store, &live, "owner-test", "orphan", "turn-1").expect("stop");
+        let schedule = store.get("schedules", "orphan").expect("schedule");
+        assert!(schedule["activeRun"].is_null());
+        let run = store.get("schedule-runs", "run-1").expect("run");
+        assert_eq!(run["status"], json!("cancelled"));
+        assert_eq!(run["error"], json!("Stopped."));
+
+        finish_run(&store, &live, &run, Ok("late output".to_string()));
+        let run = store.get("schedule-runs", "run-1").expect("run");
+        assert_eq!(run["status"], json!("cancelled"));
+        assert!(run["messageText"].is_null());
+        assert!(stop(&store, &live, "other-owner", "orphan", "turn-1").is_err());
     }
 
     #[test]
@@ -748,7 +1106,7 @@ mod tests {
 
         let schedule = store.get("schedules", "orphan").expect("schedule");
         assert!(schedule["activeRun"].is_null());
-        assert_eq!(schedule["revision"], json!(4));
+        assert_eq!(schedule["revision"], json!(3));
         let run = store.get("schedule-runs", "run-1").expect("run");
         assert_eq!(run["status"], json!("failed"));
         assert_eq!(

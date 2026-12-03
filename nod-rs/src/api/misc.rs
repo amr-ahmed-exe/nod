@@ -1,4 +1,5 @@
-use super::{Ctx, Reply};
+use super::{Ctx, Reply, text};
+use crate::util::iso_now;
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -14,7 +15,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/surveys") => Some(Reply::ok(json!({ "surveys": [] }))),
         ("POST", "/api/surveys") => Some(Reply::ok(json!({ "ok": true }))),
         ("GET", "/api/skills") => Some(Reply::ok(json!([]))),
-        ("GET", "/api/prepared") => Some(Reply::ok(json!([]))),
+        ("GET", "/api/prepared") => Some(prepared_index(ctx)),
         ("GET", "/api/access") => Some(Reply::ok(json!({ "rules": [], "enabled": true }))),
         ("POST", "/api/messages/audio") => Some(audio(ctx)),
         ("GET", "/api/artifacts") => Some(artifacts(ctx)),
@@ -30,13 +31,232 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
             if let Some(id) = path.strip_prefix("/api/prepared/")
                 && method == "GET"
             {
-                return Some(match ctx.store.get("prepared", id.trim_matches('/')) {
-                    Some(item) => Reply::ok(item),
-                    None => Reply::error(404, "Prepared work item not found."),
-                });
+                return Some(prepared_item(ctx, id.trim_matches('/')));
             }
             None
         }
+    }
+}
+
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.as_bytes()[8] == b'-'
+        && value.as_bytes()[13] == b'-'
+        && value.as_bytes()[18] == b'-'
+        && value.as_bytes()[23] == b'-'
+        && value
+            .chars()
+            .all(|character| character == '-' || character.is_ascii_hexdigit())
+}
+
+fn owned(value: &Value, owner: &str) -> bool {
+    value
+        .get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|stored| stored == owner)
+}
+
+fn prepared_documents(ctx: &Ctx) -> Vec<Value> {
+    let mut documents = ctx
+        .store
+        .all("prepared")
+        .into_iter()
+        .filter(|document| owned(document, ctx.owner))
+        .filter(|document| valid_uuid(&text(document, "id")))
+        .collect::<Vec<_>>();
+    documents.sort_by(|a, b| {
+        let a_open = matches!(text(a, "state").as_str(), "open" | "offered");
+        let b_open = matches!(text(b, "state").as_str(), "open" | "offered");
+        b_open
+            .cmp(&a_open)
+            .then_with(|| prepared_updated(b).cmp(&prepared_updated(a)))
+            .then_with(|| text(a, "id").cmp(&text(b, "id")))
+    });
+    documents
+}
+
+fn prepared_proposal(document: &Value) -> &Value {
+    document
+        .get("proposal")
+        .filter(|value| value.is_object())
+        .unwrap_or(document)
+}
+
+fn prepared_updated(document: &Value) -> String {
+    ["updatedAt", "createdAt"]
+        .iter()
+        .find_map(|key| {
+            document
+                .get(*key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(iso_now)
+}
+
+fn prepared_sources(document: &Value) -> Vec<Value> {
+    document
+        .get("sources")
+        .and_then(Value::as_array)
+        .map(|sources| {
+            sources
+                .iter()
+                .filter(|source| source.is_object())
+                .take(6)
+                .map(|source| {
+                    let mut value = json!({
+                        "sourceId": text(source, "sourceId"),
+                        "id": text(source, "id"),
+                        "version": text(source, "version"),
+                        "label": text(source, "label"),
+                        "checkedAt": text(source, "checkedAt")
+                    });
+                    if let Some(url) = source
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                    {
+                        value["url"] = json!(url);
+                    }
+                    value
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn prepared_text(value: &Value, key: &str, limit: usize) -> String {
+    text(value, key).chars().take(limit).collect()
+}
+
+fn prepared_unknowns(proposal: &Value) -> Vec<Value> {
+    proposal
+        .get("unknowns")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .take(8)
+                .map(|value| json!(value.chars().take(500).collect::<String>()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn prepared_issue(document: &Value, full: bool) -> Value {
+    let proposal = prepared_proposal(document);
+    let id = text(document, "id");
+    let mut issue = json!({
+        "id": id,
+        "url": format!("/prepared/{id}"),
+        "matterKey": prepared_text(proposal, "matterKey", 200),
+        "primary": proposal.get("primary").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({ "sourceId": "", "id": "" })),
+        "category": prepared_text(proposal, "category", 60),
+        "title": prepared_text(proposal, "title", 120),
+        "summary": prepared_text(proposal, "summary", 600),
+        "sources": prepared_sources(document),
+        "state": text(document, "state"),
+        "impact": text(proposal, "impact"),
+        "deadline": proposal.get("deadline").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "nextCheck": document.get("nextCheck").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "snoozedUntil": document.get("snoozedUntil").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "notifiedAt": document.get("notifiedAt").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "feedback": document.get("feedback").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "updatedAt": prepared_updated(document)
+    });
+    if full {
+        issue["benefit"] = json!(prepared_text(proposal, "benefit", 600));
+        issue["delayCost"] = json!(prepared_text(proposal, "delayCost", 600));
+        issue["draft"] = json!(prepared_text(proposal, "draft", 20_000));
+        issue["unknowns"] = json!(prepared_unknowns(proposal));
+    }
+    issue
+}
+
+fn prepared_index_view(document: &Value) -> Value {
+    let full = prepared_issue(document, false);
+    json!({
+        "id": full["id"].clone(),
+        "url": full["url"].clone(),
+        "matterKey": full["matterKey"].clone(),
+        "primary": full["primary"].clone(),
+        "category": full["category"].clone(),
+        "title": full["title"].clone(),
+        "summary": full["summary"].clone(),
+        "state": full["state"].clone(),
+        "feedback": full["feedback"].clone(),
+        "sources": full["sources"].clone(),
+        "deadline": full["deadline"].clone(),
+        "nextCheck": full["nextCheck"].clone(),
+        "snoozedUntil": full["snoozedUntil"].clone()
+    })
+}
+
+fn prepared_filter(ctx: &Ctx) -> Result<(Option<String>, Option<String>), String> {
+    let id = match ctx.param("id") {
+        None => None,
+        Some(value) if valid_uuid(&value) => Some(value),
+        Some(_) => return Err("Check the prepared work identifier.".to_string()),
+    };
+    let query = match ctx.param("query") {
+        None => None,
+        Some(value) => {
+            let value = value.trim().to_string();
+            if value.is_empty() || value.chars().count() > 200 {
+                return Err("Check the prepared work search.".to_string());
+            }
+            Some(value)
+        }
+    };
+    Ok((id, query))
+}
+
+fn prepared_index(ctx: &Ctx) -> Reply {
+    let (id, query) = match prepared_filter(ctx) {
+        Ok(filter) => filter,
+        Err(error) => return Reply::error(400, error),
+    };
+    let documents = prepared_documents(ctx);
+    if id.is_none() && query.is_none() {
+        let index = documents
+            .iter()
+            .filter(|document| {
+                matches!(text(document, "state").as_str(), "open" | "offered")
+                    || !text(document, "feedback").is_empty()
+            })
+            .take(30)
+            .map(prepared_index_view)
+            .collect::<Vec<_>>();
+        return Reply::ok(Value::Array(index));
+    }
+    let matches = documents
+        .into_iter()
+        .filter(|document| id.as_deref().is_none_or(|id| text(document, "id") == id))
+        .filter(|document| {
+            query.as_deref().is_none_or(|query| {
+                text(prepared_proposal(document), "title")
+                    .to_lowercase()
+                    .contains(&query.to_lowercase())
+            })
+        })
+        .take(3)
+        .map(|document| prepared_issue(&document, true))
+        .collect::<Vec<_>>();
+    Reply::ok(Value::Array(matches))
+}
+
+fn prepared_item(ctx: &Ctx, id: &str) -> Reply {
+    if !valid_uuid(id) {
+        return Reply::error(400, "Check the prepared work identifier.");
+    }
+    let item = prepared_documents(ctx)
+        .into_iter()
+        .find(|document| text(document, "id") == id);
+    match item {
+        Some(document) => Reply::ok(prepared_issue(&document, true)),
+        None => Reply::error(404, "This prepared work is unavailable."),
     }
 }
 
@@ -319,5 +539,111 @@ mod tests {
             send(json!({ "url": too_long, "source": "text" })).status,
             400
         );
+    }
+
+    fn request(store: &Arc<Store>, method: &str, path: &str, body: Value) -> crate::api::Reply {
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        let (path, raw_query) = path.split_once('?').unwrap_or((path, ""));
+        let query = raw_query
+            .split('&')
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.split_once('='))
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<HashMap<_, _>>();
+        dispatch(&Ctx {
+            method,
+            path,
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        })
+    }
+
+    #[test]
+    fn prepared_items_use_the_upstream_payload_and_stay_owner_scoped() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let id = "11111111-1111-4111-8111-111111111111";
+        let hot = json!({
+            "id": id,
+            "owner": "owner-test",
+            "state": "open",
+            "updatedAt": "2026-01-02T08:00:00.000Z",
+            "nextCheck": "2026-01-03T08:00:00.000Z",
+            "proposal": {
+                "matterKey": "invoice",
+                "primary": { "sourceId": "mail", "id": "m1" },
+                "category": "Payment",
+                "title": "Review the invoice",
+                "summary": "A payment is due.",
+                "benefit": "Avoid a late fee",
+                "delayCost": "A late fee",
+                "draft": "Hello",
+                "unknowns": ["Due date"],
+                "impact": "high",
+                "deadline": "2026-01-04T08:00:00.000Z"
+            },
+            "sources": [{
+                "sourceId": "mail",
+                "id": "m1",
+                "version": "v1",
+                "revision": "mail-v1",
+                "label": "Mail",
+                "checkedAt": "2026-01-02T08:00:00.000Z"
+            }]
+        });
+        store.put("prepared", id, &hot).unwrap();
+        store
+            .put(
+                "prepared",
+                "22222222-2222-4222-8222-222222222222",
+                &json!({
+                    "id": "22222222-2222-4222-8222-222222222222",
+                    "owner": "other-owner",
+                    "state": "open",
+                    "updatedAt": "2026-01-03T08:00:00.000Z",
+                    "title": "Foreign"
+                }),
+            )
+            .unwrap();
+
+        let index = request(&store, "GET", "/api/prepared", Value::Null);
+        assert_eq!(index.status, 200);
+        assert_eq!(index.body.as_array().unwrap().len(), 1);
+        assert_eq!(index.body[0]["id"], json!(id));
+        assert_eq!(index.body[0]["url"], json!(format!("/prepared/{id}")));
+        assert!(index.body[0].get("draft").is_none());
+
+        let item = request(&store, "GET", &format!("/api/prepared/{id}"), Value::Null);
+        assert_eq!(item.status, 200);
+        assert_eq!(item.body["title"], json!("Review the invoice"));
+        assert_eq!(item.body["draft"], json!("Hello"));
+        assert_eq!(item.body["unknowns"], json!(["Due date"]));
+        assert_eq!(item.body["sources"][0]["label"], json!("Mail"));
+        assert!(item.body["sources"][0].get("revision").is_none());
+
+        assert_eq!(
+            request(
+                &store,
+                "GET",
+                "/api/prepared/22222222-2222-4222-8222-222222222222",
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            request(&store, "GET", "/api/prepared/not-an-id", Value::Null).status,
+            400
+        );
+        let search = request(&store, "GET", "/api/prepared?query=invoice", Value::Null);
+        assert_eq!(search.status, 200);
+        assert_eq!(search.body.as_array().unwrap().len(), 1);
+        assert_eq!(search.body[0]["draft"], json!("Hello"));
     }
 }
