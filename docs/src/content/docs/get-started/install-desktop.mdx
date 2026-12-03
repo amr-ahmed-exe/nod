@@ -105,7 +105,7 @@ Updating a connected desktop client does not update its server. Follow [Server o
 
 ## Where your data lives
 
-For a local assistant, Nod's PostgreSQL database, workspace and browser run on your computer. When connected to a server, the server stores them along with model credentials and the Composio identity. Every client using the same server reaches the same assistant and connected accounts. Your device keeps its server address, encrypted access token, preferences and client data, such as unsent drafts and downloaded files.
+For a local assistant, Nod's PostgreSQL database, workspace and browser run on your computer. Local mode does not install PostgreSQL: start a PostgreSQL server and set `DATABASE_URL` before opening Nod. When connected to a server, the server stores them along with model credentials and the Composio identity. Every client using the same server reaches the same assistant and connected accounts. Your device keeps its server address, encrypted access token, preferences and client data, such as unsent drafts and downloaded files.
 
 | What                         | Where                                                      |
 | ---------------------------- | ---------------------------------------------------------- |
