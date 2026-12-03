@@ -86,6 +86,12 @@ const shell = (...args) => command(args, undefined, 'sh');
 
 async function writeEnvironment(path, token, projectName, listenPort, vault) {
   const example = await readFile(join(directory, '.env.example'), 'utf8');
+  let database = randomBytes(24).toString('hex');
+  try {
+    const existing = await readFile(path, 'utf8');
+    const saved = existing.match(/^NOD_DATABASE_PASSWORD=(.+)$/m)?.[1];
+    if (saved) database = saved;
+  } catch {}
   const managed = new Set([
     'COMPOSE_PROJECT_NAME',
     'PORT',
@@ -93,6 +99,7 @@ async function writeEnvironment(path, token, projectName, listenPort, vault) {
     'NOD_PUBLIC_URL',
     'NOD_AUTH_TOKEN',
     'NOD_VAULT_KEY',
+    'NOD_DATABASE_PASSWORD',
     'NOD_IMAGE_TAG',
     'NOD_ANALYTICS_ENABLED',
     'NOD_FEEDBACK_ENABLED',
@@ -109,6 +116,7 @@ async function writeEnvironment(path, token, projectName, listenPort, vault) {
     `NOD_PUBLIC_URL=http://localhost:${listenPort}`,
     `NOD_AUTH_TOKEN=${token}`,
     `NOD_VAULT_KEY=${vault}`,
+    `NOD_DATABASE_PASSWORD=${database}`,
     `NOD_IMAGE_TAG=${environment.NOD_IMAGE_TAG}`,
     'NOD_ANALYTICS_ENABLED=false',
     'NOD_FEEDBACK_ENABLED=false',
