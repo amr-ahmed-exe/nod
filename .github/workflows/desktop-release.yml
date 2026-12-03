@@ -155,7 +155,9 @@ jobs:
       - name: Start PostgreSQL
         shell: pwsh
         run: |
-          Get-Service postgresql* | Start-Service
+          $service = Get-Service postgresql* | Select-Object -First 1
+          Set-Service -Name $service.Name -StartupType Manual
+          Start-Service $service
           & (Join-Path $env:PGBIN 'pg_isready.exe') -h 127.0.0.1 -p 5432
 
       - name: Verify the release build
