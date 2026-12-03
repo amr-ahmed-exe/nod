@@ -1,4 +1,4 @@
-use super::{Ctx, Reply, text};
+use super::{Ctx, Reply, chat, text};
 use crate::util::iso_now;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -310,14 +310,65 @@ fn link_opened(ctx: &Ctx) -> Reply {
     Reply::text(204, String::new(), "application/json; charset=utf-8")
 }
 
-fn audio(_ctx: &Ctx) -> Reply {
-    Reply::json(
-        501,
-        json!({
-            "error": "Voice messages are not available in the native build.",
-            "status": "setup_required"
-        }),
-    )
+fn audio(ctx: &Ctx) -> Reply {
+    let parts = match crate::multipart::parse(ctx.body_bytes, ctx.content_type, 34 * 1024 * 1024) {
+        Ok(parts) => parts,
+        Err(error) => return Reply::error(400, error),
+    };
+    let mut recording = None;
+    let mut message = None;
+    for part in parts {
+        match part.name.as_str() {
+            "file" => {
+                let mime = part.content_type.unwrap_or_default();
+                if !mime.starts_with("audio/") {
+                    return Reply::error(400, "Choose an audio recording.");
+                }
+                if part.body.is_empty() || part.body.len() > 25 * 1024 * 1024 {
+                    return Reply::error(400, "Choose an audio recording smaller than 25 MB.");
+                }
+                recording = Some((
+                    part.body,
+                    mime,
+                    part.filename.unwrap_or_else(|| "voice.webm".to_string()),
+                ));
+            }
+            "message" => {
+                let Ok(raw) = String::from_utf8(part.body) else {
+                    return Reply::error(400, "Check the voice message details.");
+                };
+                let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+                    return Reply::error(400, "Check the voice message details.");
+                };
+                message = Some(value);
+            }
+            _ => return Reply::error(400, "Check the voice message details."),
+        }
+    }
+    let (Some((bytes, mime, name)), Some(mut body)) = (recording, message) else {
+        return Reply::error(400, "Choose an audio recording.");
+    };
+    let text = match crate::speech::transcribe(ctx.store, &bytes, &mime, &name) {
+        Ok(text) => text,
+        Err(error) => return Reply::error(400, error),
+    };
+    if text.trim().eq_ignore_ascii_case("/clear") {
+        return Reply::error(400, "Send /clear as a text message without a recording.");
+    }
+    body["text"] = json!(text);
+    let api = Ctx {
+        method: "POST",
+        path: "/api/messages",
+        query: ctx.query,
+        body,
+        body_bytes: &[],
+        content_type: "application/json",
+        store: ctx.store,
+        live: ctx.live,
+        runtime: ctx.runtime,
+        owner: ctx.owner,
+    };
+    chat::send_for_room(&api, false)
 }
 
 fn artifacts(ctx: &Ctx) -> Reply {

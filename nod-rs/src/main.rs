@@ -7,6 +7,7 @@
 mod api;
 mod db;
 mod llm;
+mod multipart;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;

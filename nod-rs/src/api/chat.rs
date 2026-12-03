@@ -376,7 +376,7 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(Value::Array(views))
 }
 
-fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
+pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
     let attachment_ids: Vec<String> = ctx
