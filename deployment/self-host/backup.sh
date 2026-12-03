@@ -68,4 +68,6 @@ archive_volume "$server_volume" server-data
 archive_volume "$workspace_volume" workspace-data
 archive_volume "$tools_volume" workspace-tools
 archive_volume "$browser_volume" browser-data
-printf 'nod-self-host-backup-v2\n' > "$backup/complete"
+docker compose --file compose.yaml --env-file .env exec -T postgres \
+  pg_dump --username nod --dbname nod --format=custom --no-owner > "$backup/postgres.dump"
+printf 'nod-self-host-backup-v3\n' > "$backup/complete"

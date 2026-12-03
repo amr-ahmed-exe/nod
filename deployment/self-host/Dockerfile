@@ -27,7 +27,7 @@ RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-feature
 FROM alpine:3.21
 ARG NOD_SOURCE_REVISION=""
 LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
-RUN apk add --no-cache ca-certificates libstdc++ sqlite-libs tzdata curl docker-cli
+RUN apk add --no-cache ca-certificates libstdc++ tzdata curl docker-cli
 WORKDIR /app
 COPY --from=rs-build /app/nod-rs/target/release/nod /usr/local/bin/nod
 RUN addgroup -S nod && adduser -S -G nod nod && mkdir -p /var/lib/nod && chown -R nod:nod /var/lib/nod

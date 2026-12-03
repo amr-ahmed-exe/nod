@@ -309,9 +309,22 @@ try {
   await compose('exec', '-T', 'workspace', 'sh', '-c', networkScript);
   await compose('exec', '-T', 'browser', 'sh', '-c', networkScript);
   await assert.rejects(compose('exec', '-T', 'server', 'sh', '-c', 'touch /app/nod-write-probe'));
-  await compose('exec', '-T', 'server', 'sh', '-c', 'test -s /var/lib/nod/nod.sqlite3');
+  await compose('exec', '-T', 'server', 'sh', '-c', 'test -d /var/lib/nod');
+  await compose(
+    'exec',
+    '-T',
+    'postgres',
+    'psql',
+    '--username',
+    'nod',
+    '--dbname',
+    'nod',
+    '--tuples-only',
+    '--command',
+    'select 1',
+  );
   console.log(
-    'Workspace isolation, server read-only root, private runtime network, and SQLite storage passed.',
+    'Workspace isolation, server read-only root, private runtime network, and PostgreSQL storage passed.',
   );
 
   const id = randomUUID();
@@ -520,7 +533,7 @@ try {
       'synthetic-persistence',
     );
     console.log(
-      'Standalone bundle backup and fresh-project restore preserve authentication, workspace, server state, and SQLite.',
+      'Standalone bundle backup and fresh-project restore preserve authentication, workspace, server state, and PostgreSQL.',
     );
   }
 } finally {

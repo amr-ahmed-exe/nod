@@ -20,6 +20,7 @@ services:
       NOD_PUBLIC_URL: ${NOD_PUBLIC_URL:-http://localhost:${PORT:-4310}}
       NOD_AUTH_TOKEN: ${NOD_AUTH_TOKEN:?Run sh setup.sh first}
       NOD_VAULT_KEY: ${NOD_VAULT_KEY:?Run sh setup.sh first}
+      DATABASE_URL: postgres://nod:${NOD_DATABASE_PASSWORD:?Run sh setup.sh first}@postgres:5432/nod
       DOCKER_HOST: tcp://runtime:2375
       DOCKER_CONFIG: /tmp/docker
       WORKSPACE_CONTAINER: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
@@ -44,6 +45,8 @@ services:
         condition: service_healthy
       workspace:
         condition: service_started
+      postgres:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -54,6 +57,25 @@ services:
       timeout: 6s
       retries: 10
       start_period: 60s
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nod
+      POSTGRES_PASSWORD: ${NOD_DATABASE_PASSWORD:?Run sh setup.sh first}
+      POSTGRES_DB: nod
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [control]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 512m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nod -d nod']
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   runtime:
     image: node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
@@ -206,5 +228,6 @@ volumes:
   workspace-data:
   workspace-tools:
   browser-data:
+  postgres-data:
   https-data:
   https-config:
