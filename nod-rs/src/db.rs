@@ -3,6 +3,7 @@ use postgres::NoTls;
 use r2d2::{Pool, PooledConnection};
 use r2d2_postgres::PostgresConnectionManager;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -13,6 +14,20 @@ pub struct Store {
     pool: Pool<Manager>,
     pub directory: PathBuf,
     schema: Option<String>,
+    url: String,
+}
+
+pub struct TurnLease {
+    client: postgres::Client,
+    key: i64,
+}
+
+impl Drop for TurnLease {
+    fn drop(&mut self) {
+        let _ = self
+            .client
+            .query_one("SELECT pg_advisory_unlock($1)", &[&self.key]);
+    }
 }
 
 impl Store {
@@ -60,6 +75,7 @@ impl Store {
             pool,
             directory,
             schema,
+            url: url.clone(),
         };
         store.init_schema()?;
         Ok(store)
@@ -335,6 +351,28 @@ impl Store {
 
     pub fn document_path(&self, name: &str) -> PathBuf {
         self.directory.join(name)
+    }
+
+    pub fn lock_turn(&self, key: &str) -> Result<TurnLease, String> {
+        let scope = match &self.schema {
+            Some(schema) => format!("{schema}:{key}"),
+            None => key.to_string(),
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(scope.as_bytes());
+        let digest = hasher.finalize();
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&digest[..8]);
+        let advisory = i64::from_be_bytes(bytes) & i64::MAX;
+        let mut client = postgres::Client::connect(&self.url, NoTls)
+            .map_err(|error| format!("The database is unavailable: {}", describe(&error)))?;
+        client
+            .query_one("SELECT pg_advisory_lock($1)", &[&advisory])
+            .map_err(|error| format!("Could not lock the conversation: {}", describe(&error)))?;
+        Ok(TurnLease {
+            client,
+            key: advisory,
+        })
     }
 }
 

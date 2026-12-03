@@ -15,19 +15,10 @@ use std::thread;
 use std::time::{Duration as StdDuration, Instant};
 
 static ACTIVE_ACTIVITIES: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
-static TURN_GATES: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
 const ARABIC_SCHEDULE_CUES: &str = include_str!("../../assets/locale/ar/schedule-cues.txt");
 
 fn active_activities() -> &'static Mutex<HashMap<String, Vec<Value>>> {
     ACTIVE_ACTIVITIES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn turn_gate(thread: &str) -> Arc<Mutex<()>> {
-    let mut gates = TURN_GATES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    Arc::clone(gates.entry(thread.to_string()).or_default())
 }
 
 fn set_thread_activity(live: &Live, thread_id: &str, items: Vec<Value>) {
@@ -740,8 +731,14 @@ fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let worker_message_id = message_id.clone();
     let room_is_group = room.is_group;
     thread::spawn(move || {
-        let gate = turn_gate(&thread_for_worker);
-        let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
+        let _lease = match worker_store.lock_turn(&thread_for_worker) {
+            Ok(lease) => lease,
+            Err(error) => {
+                finish_turn(&worker_store, &worker_turn, "failed", Some(&error));
+                worker_live.broadcast(&json!({ "type": "refresh" }));
+                return;
+            }
+        };
         if worker_store.exists("stopped-turns", &worker_turn) {
             finish_turn(&worker_store, &worker_turn, "cancelled", Some("Stopped."));
             worker_live.broadcast(&json!({ "type": "refresh" }));
@@ -1182,8 +1179,14 @@ fn run_room_agents(
     member_ids: Vec<String>,
     first_turn: String,
 ) {
-    let gate = turn_gate(&thread);
-    let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
+    let _lease = match store.lock_turn(&thread) {
+        Ok(lease) => lease,
+        Err(error) => {
+            finish_turn(&store, &first_turn, "failed", Some(&error));
+            live.broadcast(&json!({ "type": "refresh" }));
+            return;
+        }
+    };
     if store.exists("stopped-turns", &first_turn) {
         finish_turn(&store, &first_turn, "cancelled", Some("Stopped."));
         live.broadcast(&json!({ "type": "refresh" }));
