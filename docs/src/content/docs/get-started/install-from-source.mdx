@@ -47,7 +47,7 @@ The Windows app is `nod-rs\target\release\nod.exe`. The Linux headless server is
 
 ## Run the headless server
 
-The server stores its SQLite database, profiles, workspace files and logs in `NOD_DATA_DIR`. It needs two existing containers named by `WORKSPACE_CONTAINER` and `BROWSER_CONTAINER`; they run the workspace and private browser. The server reaches Docker through a proxy, normally `DOCKER_HOST=tcp://runtime:2375`.
+The server stores profiles, workspace files and logs in `NOD_DATA_DIR` and its documents in the PostgreSQL database named by `DATABASE_URL`. It needs two existing containers named by `WORKSPACE_CONTAINER` and `BROWSER_CONTAINER`; they run the workspace and private browser. The server reaches Docker through a proxy, normally `DOCKER_HOST=tcp://runtime:2375`.
 
 The supported way to run those containers is the [self-hosted Compose stack](/deploy/self-host/). It builds this binary, starts the proxy, workspace and browser, and waits for health. Use it for a real server.
 
@@ -68,7 +68,7 @@ The server starts, but its runtime stays unavailable until both named containers
 
 The Windows app encrypts a saved Vault value with Windows DPAPI for the current Windows user. Another Windows account or computer can't decrypt it, so keep the profile with its data.
 
-A Linux source or headless server has no Windows DPAPI. Its saved values live in `NOD_DATA_DIR/nod.sqlite3` and rely on file ownership and permissions. Run the server as a dedicated account, keep the data folder out of the repository, and restrict the volume and its backups. `NOD_VAULT_KEY` is reserved by the Compose setup; this build does not read it. There is no separate `master-key` file.
+A Linux source or headless server has no Windows DPAPI. Its saved values live in the PostgreSQL database and rely on its access controls and backups. Run the server as a dedicated account, keep the data folder out of the repository, and restrict the volume and its backups. `NOD_VAULT_KEY` is reserved by the Compose setup; this build does not read it. There is no separate `master-key` file.
 
 See [Vault](/trust/vault/) and [Configuration](/deploy/configuration/#vault). Never commit the data folder or a secret.
 

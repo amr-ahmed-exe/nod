@@ -21,7 +21,7 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 - the connected apps and skills the bot may use, when the bot limits them;
 - for the main bot, a read-only list of secondary bots and their saved summaries.
 
-One chat room has its own thread. A group room has one thread shared by the bots addressed in it. The runtime keeps the transcript in SQLite and gives the model the recent messages for that thread with each turn.
+One chat room has its own thread. A group room has one thread shared by the bots addressed in it. The runtime keeps the transcript in PostgreSQL and gives the model the recent messages for that thread with each turn.
 
 ## Model loop
 

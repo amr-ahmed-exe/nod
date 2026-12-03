@@ -45,7 +45,8 @@ For a direct source install, stop and start the Nod process. The desktop app doe
 | `PORT`                    | The local port for the app and API.                                                                                                                                  | `4310`                                              |
 | `NOD_HOST`                | The address the server listens on. Use `0.0.0.0` inside the self-hosting container. A non-loopback address requires `NOD_AUTH_TOKEN`.                                | `127.0.0.1`                                         |
 | `NOD_AUTH_TOKEN`          | The access token for the web and desktop clients: at least 43 letters, digits, `_`, or `-`. Required for a remote bind or public URL. Never printed in startup logs. | Unset; local installs generate a private access key |
-| `NOD_DATA_DIR`            | The folder for local data: SQLite, profiles and workspace files.                                                                                                     | OS app data folder                                  |
+| `NOD_DATA_DIR`            | The folder for local data: profiles, workspace files, logs and uploaded files.                                                                                       | OS app data folder                                  |
+| `DATABASE_URL`            | PostgreSQL connection string for the document store. Required. Every chat, task, schedule, memory note and Vault entry is stored there.                              | None; Nod refuses to start without it               |
 | `NOD_PUBLIC_URL`          | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.   | `http://localhost:<PORT>`                           |
 | `NOD_PRIVACY_NOTICE_FILE` | A Markdown privacy notice served at `/privacy`.                                                                                                                      | No notice                                           |
 
@@ -115,9 +116,9 @@ The service operator configures the Composio project and app authorization setti
 | --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------- |
 | `NOD_VAULT_KEY` | Reserved for a future Vault key. The self-hosting stack generates one, but this Rust build does not read it. | Unset for source installs |
 
-The Windows app protects saved values with Windows DPAPI for the current Windows user. A Linux desktop or headless server has no OS key store in this build: its saved values rely on the permissions of `NOD_DATA_DIR/nod.sqlite3` and of the `server-data` volume. Run the server as a dedicated account and restrict that folder and its backups. To generate the reserved value, use `openssl rand -base64 32`.
+The Windows app protects saved values with Windows DPAPI before they are written to the PostgreSQL database. A Linux desktop or headless server has no OS key store in this build: saved values are stored as-is and rely on the PostgreSQL role, network exposure, volume permissions and database backups. Run the server as a dedicated account and restrict the database and its backups. `NOD_VAULT_KEY` is reserved and is not read by this Rust build.
 
-Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup includes the saved values in plaintext inside the database file; protect the backup as carefully as the server.
+Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup includes the saved values in plaintext inside the database dump; protect the backup as carefully as the server.
 
 :::danger[Back up the Vault key]
 Saved credentials can't be read without it. Keep a copy somewhere safe, outside the repository.
@@ -254,9 +255,9 @@ These values belong in `deployment/self-host/.env` and control Compose. They are
 | `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                        | `3g`                                                   |
 | `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                      | `2g`                                                   |
 
-Compose sets `NOD_SERVER`, `NOD_HOST`, `PORT`, `NOD_DATA_DIR`, `NOD_PUBLIC_URL`, `NOD_AUTH_TOKEN`, `NOD_VAULT_KEY`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `DOCKER_HOST`, `DOCKER_CONFIG` and `NODE_ENV` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
+Compose sets `NOD_SERVER`, `NOD_HOST`, `PORT`, `NOD_DATA_DIR`, `DATABASE_URL`, `NOD_PUBLIC_URL`, `NOD_AUTH_TOKEN`, `NOD_VAULT_KEY`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `DOCKER_HOST`, `DOCKER_CONFIG` and `NODE_ENV` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
 
-Back up and restore the whole stack with `sh backup.sh` and `sh restore.sh`. The server keeps its SQLite database, profiles and workspace files in the named volumes; there is no separate database service to back up.
+Back up and restore the whole stack with `sh backup.sh` and `sh restore.sh`. The server keeps profiles and workspace files in the named volumes and its documents in a PostgreSQL volume; `backup.sh` dumps the database before copying the files.
 
 ## Advanced source installs
 

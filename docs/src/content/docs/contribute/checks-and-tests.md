@@ -40,7 +40,7 @@ pnpm run build
 
 `pnpm run check` runs `pnpm run typecheck`, `pnpm run lint` and `pnpm run rust:check`. `typecheck` runs `tsc --noEmit` over the React client and build scripts. `lint` runs Oxlint. `rust:check` runs Clippy on every Rust target and treats warnings as errors.
 
-`pnpm test` runs `cargo test` for `nod-rs`. Tests use in-memory SQLite and synthetic values. They don't call a model, a connected account or a real recipient.
+`pnpm test` runs `cargo test` for `nod-rs`. Set `NOD_TEST_DATABASE_URL` to a disposable PostgreSQL database first; each test store creates and drops its own schema. Tests use synthetic values. They don't call a model, a connected account or a real recipient.
 
 `pnpm run build` type-checks the web client, builds it into `dist/web`, and builds the setup UI into `dist/desktop-ui` with the setup files at the top level. It does not copy those files into `nod-rs/web`. The Rust build embeds `nod-rs/web`, and CI stages the built files there before compiling. After a UI change, copy the same files CI stages or set `NOD_WEB_ROOT` to `dist/web` (with `setup.html` in that folder) before `cargo run`.
 
@@ -67,7 +67,7 @@ node deployment/self-host/bundle.mjs .local/server-bundles
 node deployment/self-host/check.mjs .local/server-bundles/nod-server-linux-amd64
 ```
 
-The source check starts from `deployment/self-host/`, builds the stack, and checks authentication, host and origin rules, provider isolation, the runtime proxy, the missing Docker socket, SQLite persistence, workspace and browser volumes, browser actions, a second install, token rotation, and backup and restore. The bundle check adds image loading, `install.sh`, and a fresh project restore.
+The source check starts from `deployment/self-host/`, builds the stack, and checks authentication, host and origin rules, provider isolation, the runtime proxy, the missing Docker socket, PostgreSQL persistence, workspace and browser volumes, browser actions, a second install, token rotation, and backup and restore. The bundle check adds image loading, `install.sh`, and a fresh project restore.
 
 Use a disposable project and synthetic data. Stop any other stack on the same port first. The checks remove only the project and volumes they create.
 
@@ -113,7 +113,7 @@ Leave out tautological tests, mocks that return what they were told, and tests o
 ## Keep test data synthetic
 
 - Use made-up names, addresses such as `example.com` values and fake keys.
-- Use disposable SQLite files or in-memory stores. Never reset or write to your normal local database.
+- Use a disposable PostgreSQL database and schema. Never reset or write to your normal local database.
 - Never call a live model, a connected account or a real recipient from a test.
 - Keep keys, real accounts and private content out of fixtures, logs and screenshots.
 

@@ -34,7 +34,7 @@ See [Host your own server](/deploy/self-host/) for setup. The rest of this page 
 ```mermaid
 flowchart LR
   window[Nod window<br/>WebView2]:::accent -- per-launch token --> server[Nod server<br/>Rust]:::accent
-  server --> db[(SQLite)]
+  server --> db[(PostgreSQL)]
   server --> provider[Model provider]:::muted
   subgraph computer [Private Linux computer]
     workspace[Workspace container]
@@ -46,7 +46,7 @@ flowchart LR
 
 - `nod.exe` runs the native window, the local HTTP server and the runtime manager.
 - The server listens on `127.0.0.1` at a port chosen for the process. The window receives a token created at each launch; websites in your normal browser can't reach the server.
-- SQLite keeps profiles, chats, settings, schedules, traces and Vault values in `%APPDATA%\Nod`. On Windows, DPAPI encrypts a saved secret before it is written.
+- PostgreSQL keeps profiles, chats, settings, schedules, traces and Vault values. Point `DATABASE_URL` at the database before starting Nod. The profile in `%APPDATA%\Nod` keeps workspace files and logs; the database is separate. On Windows, DPAPI encrypts a saved secret before it is written.
 - The private computer is an Alpine 3.21 distribution in WSL 2, named `nod-<12 hex>`. Nod imports its own root filesystem; it is not a Store distribution named Alpine.
 - Docker runs only inside that distribution. The workspace and browser are sibling containers on separate networks, with no Docker socket and no provider keys. The workspace reaches the network through its firewall container.
 - Nod doesn't change your default WSL distribution or global WSL settings.
@@ -94,7 +94,7 @@ A remote server uses its own `NOD_AUTH_TOKEN`. The desktop app encrypts that tok
 | What                                   | Where                                          |
 | -------------------------------------- | ---------------------------------------------- |
 | App settings, profile and Vault        | `%APPDATA%\Nod`                                |
-| SQLite database                        | `%APPDATA%\Nod\nod.sqlite3`                    |
+| PostgreSQL database                    | The database named by `DATABASE_URL`           |
 | Logs                                   | `%APPDATA%\Nod\logs`                           |
 | Private computer disk                  | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`  |
 | Runtime download and verified manifest | `%APPDATA%\Nod\desktop-runtime\runtime-assets` |
@@ -104,7 +104,7 @@ Windows file permissions protect the profile. **Remove all data** stops Nod and 
 
 The profile names the private computer and holds its settings. Keep the profile and the private computer together; copying only one doesn't restore the assistant.
 
-Your installation is the SQLite database, private computer disk, workspace files, browser data, Nod sessions and encrypted settings. Copying only the database isn't a backup.
+Your installation is the PostgreSQL database, private computer disk, workspace files, browser data, Nod sessions and encrypted settings. Copying only one part isn't a backup.
 
 :::caution[No tested backup yet]
 There's no supported backup, restore or downgrade. Don't delete the profile, WSL distribution or runtime cache to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).

@@ -5,7 +5,7 @@ sidebar:
   order: 7
 ---
 
-This Rust build has no `check:apps` command, no app test runner and no PostgreSQL fixture. An app folder is validated when the Rust server loads it.
+This Rust build has no `check:apps` command, no app test runner, but the tests run against a disposable PostgreSQL database. An app folder is validated when the Rust server loads it.
 
 ## Check the folder
 

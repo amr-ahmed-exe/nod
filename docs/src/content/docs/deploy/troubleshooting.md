@@ -37,7 +37,7 @@ If `DOCKER_BUILDKIT=0` is set in your environment, remove it or set it to `1`, t
 
 On Windows, DPAPI is tied to the Windows account that saved the value. Sign in to that account and retry; another account or computer can't decrypt it.
 
-On a Linux source or self-hosted server, check that the server user owns and can read `NOD_DATA_DIR/nod.sqlite3` or the `server-data` volume. This build doesn't use a separate Vault key, and `NOD_VAULT_KEY` is reserved but not read.
+On a Linux source or self-hosted server, check that the server user owns and can read the PostgreSQL database or the `server-data` volume. This build doesn't use a separate Vault key, and `NOD_VAULT_KEY` is reserved but not read.
 
 ### The port is in use
 
@@ -130,11 +130,11 @@ The container names in `.env` must match the Compose project. Use the generated 
 
 ### The server data volume is not writable
 
-The server runs as an unprivileged user and writes SQLite, profiles, logs and workspace files to `/var/lib/nod`. Keep the `server-data` and `workspace-data` volumes from this stack. Don't replace them with a host folder owned by another user. If you restored a copy by hand, preserve ownership and permissions.
+The server runs as an unprivileged user and writes profiles, logs and workspace files to `/var/lib/nod` and its documents to PostgreSQL. Keep the `server-data`, `workspace-data` and `postgres-data` volumes from this stack. Don't replace them with a host folder owned by another user. If you restored a copy by hand, preserve ownership and permissions.
 
 ### The database or a saved credential is missing
 
-The SQLite database and saved Vault values are in `server-data`. Restore that volume with the same owner and permissions it had. On Linux the values are not re-encrypted with a separate key, so a database copy is as sensitive as the live server.
+The PostgreSQL database is in `postgres-data`; saved Vault values are inside it. Restore that volume with the same owner and permissions it had. On Linux the values are not re-encrypted with a separate key, so a database copy is as sensitive as the live server.
 
 There's no tested downgrade. Keep the source revision with the data and [back up both](/deploy/server-operations/#back-up) before updating.
 
@@ -252,7 +252,7 @@ The `nod-feedback-report-v3` JSON attachment connects the steps before a failure
 | Section                 | What it shows                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Runtime                 | App version, release, platform, known model provider, model family, selected model ID, reasoning effort, model routes, and the trust check mode.                                                       |
-| System                  | The report time, time zone, operating system, CPU count, memory, Nod version, WSL and Alpine versions, runtime uptime, container state, and SQLite database size.                                      |
+| System                  | The report time, time zone, operating system, CPU count, memory, Nod version, WSL and Alpine versions, runtime uptime, container state, and PostgreSQL database size.                                  |
 | Settings                | Locale, time zone, quiet hours, whether automatic preparation, local files, a notification rule or rules are set, spending limits, and each chat app's mode and link state. Rule text isn't included.  |
 | Chat                    | Recent user and assistant message text, roles, character and attachment counts, and reply metadata.                                                                                                    |
 | Turns and agent work    | Request source, channel, outcome, waiting state, queue and run duration, tool category, parent-child relationships, and whether a background check stopped at screening (its outcome shows the rest).  |

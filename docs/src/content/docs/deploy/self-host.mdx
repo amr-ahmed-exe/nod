@@ -60,7 +60,7 @@ Choose a [cloud server](/deploy/providers/) or prepare a Linux machine. The sugg
 
 </Steps>
 
-This option compiles the application and its browser tools on the server. Nod keeps its data in SQLite in the server volume, so you do not need to install a database separately.
+This option compiles the application and its browser tools on the server. Nod starts a PostgreSQL service in the stack and keeps its documents there; `setup.sh` generates the database password. Profiles and workspace files stay in the server volume.
 
 ### Open a remote server without a domain
 
@@ -159,7 +159,7 @@ flowchart LR
   client[Web or desktop app]:::accent --> proxy[HTTPS proxy]
   proxy --> server[Nod server]:::accent
   channels[Telegram or WhatsApp] --> server
-  server --> db[(SQLite)]
+  server --> db[(PostgreSQL)]
   server --> runtime[Restricted Docker connection]
   runtime --> workspace[Workspace container]
   runtime --> browser[Browser container]

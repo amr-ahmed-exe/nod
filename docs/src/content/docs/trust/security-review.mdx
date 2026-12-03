@@ -40,18 +40,18 @@ Model requests go to the provider the user connects. Managed app requests and re
 
 ## What Nod stores
 
-| Data                               | Where                                     | Protection                                                                                    | Kept                                     |
-| ---------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Conversations, tasks and schedules | SQLite `nod.sqlite3`                      | Every query scoped to the owner                                                               | No automatic expiry                      |
-| Saved logins and cards             | SQLite in the Vault collections           | Windows DPAPI for the current user; other builds rely on data-folder permissions              | Until removed                            |
-| Model keys users save              | SQLite in the connection collections      | Same as Vault                                                                                 | Until removed                            |
-| MCP, API and channel credentials   | SQLite in the app and channel collections | Same as Vault                                                                                 | Until removed                            |
-| Server-managed model keys          | Server environment                        | Not stored by Nod; never sent to the workspace                                                | Until unset                              |
-| Vault activity                     | SQLite `vault_activity`                   | Owner-scoped, no secret values                                                                | No automatic expiry                      |
-| Model costs and app actions        | SQLite `model_usage` and related records  | Owner-scoped                                                                                  | Permanent                                |
-| Memory                             | SQLite `memories` and bot records         | From owner messages, Settings and chosen imports; no facts from websites or app data          | Until forgotten                          |
-| Diagnostic journal                 | Private files outside the workspace       | Redaction before storage and export; owner-specific directory and restricted file permissions | Last 24 hours when active; at most 3 MiB |
-| Workspace files, browser profile   | Named Docker volumes                      | Separate containers per owner                                                                 | Until removed                            |
+| Data                               | Where                                         | Protection                                                                                    | Kept                                     |
+| ---------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Conversations, tasks and schedules | PostgreSQL PostgreSQL                         | Every query scoped to the owner                                                               | No automatic expiry                      |
+| Saved logins and cards             | PostgreSQL in the Vault collections           | Windows DPAPI for the current user; other builds rely on data-folder permissions              | Until removed                            |
+| Model keys users save              | PostgreSQL in the connection collections      | Same as Vault                                                                                 | Until removed                            |
+| MCP, API and channel credentials   | PostgreSQL in the app and channel collections | Same as Vault                                                                                 | Until removed                            |
+| Server-managed model keys          | Server environment                            | Not stored by Nod; never sent to the workspace                                                | Until unset                              |
+| Vault activity                     | PostgreSQL `vault_activity`                   | Owner-scoped, no secret values                                                                | No automatic expiry                      |
+| Model costs and app actions        | PostgreSQL `model_usage` and related records  | Owner-scoped                                                                                  | Permanent                                |
+| Memory                             | PostgreSQL `memories` and bot records         | From owner messages, Settings and chosen imports; no facts from websites or app data          | Until forgotten                          |
+| Diagnostic journal                 | Private files outside the workspace           | Redaction before storage and export; owner-specific directory and restricted file permissions | Last 24 hours when active; at most 3 MiB |
+| Workspace files, browser profile   | Named Docker volumes                          | Separate containers per owner                                                                 | Until removed                            |
 
 ## Threats and controls
 
@@ -65,7 +65,7 @@ Model requests go to the provider the user connects. Managed app requests and re
 | The browser reaches the host or a private address | The tool accepts public HTTP and HTTPS only and refuses embedded credentials; Docker networks isolate both containers                | [`browser_bridge.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/browser_bridge.rs), [`runtime/mod.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/mod.rs) |
 | Another local process calls the API               | Loopback isn't identity. The server needs its per-launch token or `NOD_AUTH_TOKEN`, and checks `Host` and `Origin` on a server       | [`server.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/server.rs)                                                                                                                       |
 
-Tests use synthetic data and in-memory or disposable SQLite stores. They never call a live model, a connected account or a real recipient. See [Checks and tests](/contribute/checks-and-tests/).
+Tests use synthetic data and disposable PostgreSQL databases and schemas. They never call a live model, a connected account or a real recipient. See [Checks and tests](/contribute/checks-and-tests/).
 
 ## Built on published research
 

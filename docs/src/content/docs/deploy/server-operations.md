@@ -36,15 +36,16 @@ sh backup.sh /absolute/path/to/nod-backup-2026-10-23
 
 The command stops the server, browser, and workspace while it copies data. It resumes only the services that were running beforehand, including if the backup fails.
 
-| Backup item              | What it preserves                                                   |
-| ------------------------ | ------------------------------------------------------------------- |
-| `.env`                   | Server access token and your environment settings.                  |
-| `server-data.tar.gz`     | SQLite database, server state, transcripts, and local profile data. |
-| `workspace-data.tar.gz`  | Files created in Nod's workspace.                                   |
-| `workspace-tools.tar.gz` | Installed workspace tools and their files.                          |
-| `browser-data.tar.gz`    | Browser profiles and saved browser state.                           |
-| `source-commit`          | The source checkout revision to restore before starting Nod.        |
-| `complete`               | The marker required by the restore command.                         |
+| Backup item              | What it preserves                                                                 |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| `.env`                   | Server access token and your environment settings.                                |
+| `postgres.dump`          | PostgreSQL dump: chats, tasks, schedules, memory, Vault values, traces and usage. |
+| `server-data.tar.gz`     | Profiles, server state, logs and local profile data.                              |
+| `workspace-data.tar.gz`  | Files created in Nod's workspace.                                                 |
+| `workspace-tools.tar.gz` | Installed workspace tools and their files.                                        |
+| `browser-data.tar.gz`    | Browser profiles and saved browser state.                                         |
+| `source-commit`          | The source checkout revision to restore before starting Nod.                      |
+| `complete`               | The marker required by the restore command.                                       |
 
 The destination must not exist. The command creates private files.
 
@@ -126,7 +127,7 @@ docker compose up -d --wait server
 
 Reconnect web and desktop clients with the new token. The previous token no longer grants access. Channel credentials are separate.
 
-`NOD_VAULT_KEY` is reserved and not read by this build. Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, protect the `server-data` volume.
+`NOD_VAULT_KEY` is reserved and not read by this build. Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, protect the `postgres-data` volume and its backups.
 
 ## Related resources
 

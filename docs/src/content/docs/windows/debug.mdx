@@ -15,7 +15,7 @@ When setup fails, the error screen offers **Show startup log** and **Report bug*
 - The bug report names the failed step, the error code, the exit code and any WSL code. It doesn't include the log itself.
 - The report may contain an access token or a private path. Read it before sharing. See [Report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
 
-The profile is `%APPDATA%\Nod`. The SQLite database is `%APPDATA%\Nod\nod.sqlite3`. The private computer disk is under `%APPDATA%\Nod\desktop-runtime\wsl`.
+The profile is `%APPDATA%\Nod`. The PostgreSQL database is the one named by `DATABASE_URL`. The private computer disk is under `%APPDATA%\Nod\desktop-runtime\wsl`.
 
 ## Match the failed step
 

@@ -11,7 +11,7 @@ The short version: one thread holds the chat for one bot or room. Sending a mess
 
 ## One thread per bot
 
-The active thread ID is a setting in SQLite. Each bot, and each group room, has its own ID. Web, Telegram and WhatsApp use the same bot record, so they reach the same thread.
+The active thread ID is a setting in PostgreSQL. Each bot, and each group room, has its own ID. Web, Telegram and WhatsApp use the same bot record, so they reach the same thread.
 
 A thread holds:
 
@@ -53,7 +53,7 @@ flowchart TD
 
 A turn runs at most eight model rounds. After a round with no tool call, the reply is saved and the turn succeeds. A model error, a tool error that the model doesn't recover from, or a Stop ends it. The error keeps the provider's specific reason and status; Nod doesn't replace it with a generic message.
 
-The worker writes the turn status and the reply to SQLite. The web client reads that state through `/api/chat` and an SSE refresh; it doesn't receive the model session itself.
+The worker writes the turn status and the reply to PostgreSQL. The web client reads that state through `/api/chat` and an SSE refresh; it doesn't receive the model session itself.
 
 ## Stop and failures
 
@@ -67,9 +67,9 @@ A tool result that arrives after Stop is not added to the reply. A browser step 
 
 ## Reset
 
-`/clear` in chat creates a new thread ID for the bot, so the next turn uses a new workspace folder and browser state. Previous messages remain in SQLite and chat search, and schedules stay configured. The next message starts a fresh model history.
+`/clear` in chat starts a fresh history in the same thread: running turns are cancelled, older messages are hidden from the chat but stay in search, and the workspace folder and browser state stay. Schedules stay configured.
 
-`POST /api/thread/reset` does the same from the app. `/api/thread/stop` stops the current thread's active work.
+`POST /api/thread/reset` starts a new thread for the bot and archives the previous one. `/api/thread/stop` stops the current thread's active work.
 
 ## Related resources
 

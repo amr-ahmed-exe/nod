@@ -93,7 +93,7 @@ The Rust process owns policy, storage, the model loop and the private computer. 
 - nod-rs/
   - src/main.rs starts the window or the headless server and parses options
   - src/server.rs serves the built client, SSE and `/api` over loopback
-  - src/db.rs keeps documents, settings, counters and blobs in SQLite
+  - src/db.rs keeps documents, settings, counters and blobs in PostgreSQL
   - src/llm.rs holds model providers and tool-call types
   - src/updater.rs checks releases, downloads the installer and applies the update
   - src/tray.rs holds the Windows notification-area menu

@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-Nod keeps memory notes in its SQLite database. A note belongs to one bot and one area:
+Nod keeps memory notes in its PostgreSQL database. A note belongs to one bot and one area:
 
 | Area          | What it holds                                          |
 | ------------- | ------------------------------------------------------ |

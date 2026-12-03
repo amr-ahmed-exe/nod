@@ -388,7 +388,7 @@ flowchart LR
   server -. no key .-> sandbox
 ```
 
-Saved keys, logins and cards stay in Nod's SQLite database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict their data folder or `server-data` volume to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
+Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
 
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
 - Keys from `.env` stay in server memory and aren't copied into the database.

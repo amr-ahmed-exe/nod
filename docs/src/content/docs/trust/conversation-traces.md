@@ -17,7 +17,7 @@ Set `NOD_DEVTOOLS` in the environment Nod starts from. Then open **Settings → 
 
 ## What a trace contains
 
-Each captured model request writes one row to the `turn_traces` collection in `nod.sqlite3`. A row is keyed to its turn and contains:
+Each captured model request writes one row to the `turn_traces` collection in PostgreSQL. A row is keyed to its turn and contains:
 
 - the prompt, the system prompt, and up to the last 16 history messages;
 - the tool names, descriptions and schemas the model could use, and up to 24 tool calls;

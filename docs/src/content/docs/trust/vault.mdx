@@ -41,7 +41,7 @@ Open **Vault**, select **Add**, then **Card**. Enter the name, number, expiry an
 
 ## How Vault stores secrets
 
-Saved logins, their authenticator keys and cards are stored in Nod's SQLite database. The server protects each secret before it writes.
+Saved logins, their authenticator keys and cards are stored in Nod's PostgreSQL database. On Windows, DPAPI protects each secret before it is written. On Linux, the database's access controls, network exposure and backups protect it.
 
 - The Windows desktop app encrypts it with Windows Data Protection API (DPAPI) for the current Windows account. Another Windows account or computer can't decrypt it.
 - The Linux desktop client and headless server store the value as entered. The database, `.env` and `NOD_DATA_DIR` rely on their file permissions. This build has no OS key store or separate Vault encryption key.
@@ -69,7 +69,7 @@ Saved credentials are encrypted at rest only in the Windows desktop app. A Linux
 
 ## Where this is enforced
 
-[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (SQLite storage)
+[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (PostgreSQL storage)
 
 ## Related resources
 

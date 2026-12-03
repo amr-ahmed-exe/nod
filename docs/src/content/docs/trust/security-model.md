@@ -28,7 +28,7 @@ flowchart LR
   server <--> model[Model provider]
   server --> sandbox[Workspace<br/>no keys]:::muted
   server --> browser[Browser<br/>no Vault fill]
-  server --> db[(SQLite<br/>DPAPI on Windows)]
+  server --> db[(PostgreSQL<br/>DPAPI on Windows)]
   browser --> sites[Websites]
   server --> apps[Connected apps]
 ```

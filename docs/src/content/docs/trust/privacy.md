@@ -10,7 +10,7 @@ Nod keeps your data on your computer, or on your server if you self-host.
 ## At a glance
 
 - **Nod sends no usage analytics in this build.** The **Share usage data** switch stays off and does nothing. There is no PostHog project, survey, feature flag or session replay.
-- **Conversation traces are local.** They stay off until a developer sets `NOD_DEVTOOLS` and turns them on, and they are stored only in Nod's SQLite database for at most 14 days. Nod does not send them to n8n or LangSmith.
+- **Conversation traces are local.** They stay off until a developer sets `NOD_DEVTOOLS` and turns them on, and they are stored only in Nod's PostgreSQL database for at most 14 days. Nod does not send them to n8n or LangSmith.
 - **Connected services process content.** Your model services receive the conversation and what Nod reads for your work. Managed app calls pass through n8n's connection service and Composio; this includes email content when Nod reads mail through a managed Gmail connection. Connecting an account grants access, and a connected app tool runs only when it declares itself read-only.
 - **Saved passwords and cards are in Vault.** The Windows app encrypts them with Windows DPAPI for the current Windows user. A Linux desktop or headless server stores them in its private data folder, protected by file ownership and permissions. Nod's browser never fills a saved value.
 - **Feedback leaves only when you send it.** See [Feedback](#feedback).
@@ -42,12 +42,12 @@ For what Nod stores and for how long, see the [Security review guide](/trust/sec
 
 ## Conversation traces
 
-The trace switch is for development. With `NOD_DEVTOOLS` set, it stores a turn's request, system prompt, tool calls, reply, provider, model, token counts, cost and fixed error classes in the local SQLite database. The view is at `/api/traces`, and Nod deletes a record 14 days after it is written.
+The trace switch is for development. With `NOD_DEVTOOLS` set, it stores a turn's request, system prompt, tool calls, reply, provider, model, token counts, cost and fixed error classes in the local PostgreSQL database. The view is at `/api/traces`, and Nod deletes a record 14 days after it is written.
 
 Nod removes known secret values. It can't remove every name, address or identifying detail, so a trace is pseudonymised, not anonymous. A server operator can turn traces off, and the API is unavailable without `NOD_DEVTOOLS`.
 
 - Setting: **Share conversation traces**
-- Stored in: the local `nod.sqlite3`
+- Stored in: the local PostgreSQL
 - Kept: 14 days
 - Sent elsewhere: never
 
@@ -71,7 +71,7 @@ See [Report contents and limits](/deploy/troubleshooting/#report-contents-and-li
 
 ## Memory
 
-Memory notes live in SQLite. They come only from what you add: a message you ask Nod to keep, an answer in **Settings → Memory**, or **Import**. Nod doesn't learn notes from its replies, pages, app data or sent email. The model can search notes with a read-only tool; it can't write, delete or change the memory setting.
+Memory notes live in PostgreSQL. They come only from what you add: a message you ask Nod to keep, an answer in **Settings → Memory**, or **Import**. Nod doesn't learn notes from its replies, pages, app data or sent email. The model can search notes with a read-only tool; it can't write, delete or change the memory setting.
 
 ## Delete your data
 

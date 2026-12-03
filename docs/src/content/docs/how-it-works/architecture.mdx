@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: How Nod's Rust host, SQLite store, browser bridge and private computer fit together.
+description: How Nod's Rust host, PostgreSQL store, browser bridge and private computer fit together.
 sidebar:
   order: 1
 ---
@@ -9,7 +9,7 @@ import { Card, CardGrid, FileTree } from '@astrojs/starlight/components';
 
 This page shows how Nod's parts fit together and where each one lives in the code. Start here before you change Nod or evaluate how it works.
 
-The short version: one Rust process serves the web client, keeps Nod's state in SQLite and runs the assistant. On Windows, it also manages a private Alpine Linux computer in WSL 2, where the workspace and browser containers run. A self-hosted server runs the same Rust process in a container and reaches two sibling containers through a restricted Docker proxy.
+The short version: one Rust process serves the web client, keeps Nod's state in PostgreSQL and runs the assistant. On Windows, it also manages a private Alpine Linux computer in WSL 2, where the workspace and browser containers run. A self-hosted server runs the same Rust process in a container and reaches two sibling containers through a restricted Docker proxy.
 
 ## One conversation per bot
 
@@ -19,13 +19,13 @@ A schedule has its own prompt, thread and workspace folder. It uses the bot's in
 
 ## One process, a database and two containers
 
-One Rust process serves the React client and the HTTP API, runs the agent runtime, the job worker and the schedules, and owns the SQLite database. The workspace and browser are separate containers reached through a narrow runtime proxy. On Windows, WSL 2 and Docker run inside a distribution Nod imports; on a server, the same containers run beside the Nod server container.
+One Rust process serves the React client and the HTTP API, runs the agent runtime, the job worker and the schedules, and owns the PostgreSQL database. The workspace and browser are separate containers reached through a narrow runtime proxy. On Windows, WSL 2 and Docker run inside a distribution Nod imports; on a server, the same containers run beside the Nod server container.
 
 ```mermaid
 flowchart TD
   web([Web or desktop client]):::accent --> api[Single Rust process]
   channels([Telegram · WhatsApp]) --> api
-  api --> db[(SQLite<br/>and job queue)]
+  api --> db[(PostgreSQL<br/>documents and turns)]
   db --> worker[Job worker]
   worker --> runtime[Agent runtime]
   runtime --> pi[Model session]:::accent
@@ -34,7 +34,7 @@ flowchart TD
   api --> updater[Updater and updater state]
 ```
 
-Messages and schedule fires become turns in SQLite with a job. App events and source checks feed one observer through a saved source queue. The worker picks up the job and asks the runtime to run a turn. The runtime calls the selected model, and the model calls tools that act in the workspace, the browser and your connected apps.
+Messages and schedule fires become turns in PostgreSQL. App events and source checks feed one observer through a saved source queue. A per-conversation gate lets one turn run at a time; the worker asks the runtime to run it. The runtime calls the selected model, and the model calls tools that act in the workspace, the browser and your connected apps.
 
 The web client reads saved chat state after a server update. A new update during a read queues one more read. It does not cancel the active read, so frequent updates cannot keep saved replies or approval cards from appearing. A read stops after 15 seconds and shows a timeout error. A queued read can then run. A conversation reset or account change still blocks old replies.
 
@@ -67,7 +67,7 @@ Nod does not run a background observer in this build. A scheduled run is the onl
   - build.rs reads `desktop/release.json` and embeds `nod-rs/web`
   - src/main.rs parses options and starts the desktop window or headless server
   - src/server.rs runs the loopback HTTP server, SSE stream and owner access checks
-  - src/db.rs stores documents, settings, counters and blobs in SQLite
+  - src/db.rs stores documents, settings, counters and blobs in PostgreSQL
   - src/llm.rs holds model connections and provider requests
   - src/api/ serves chats, tasks, schedules, apps, Vault, browser and local files
     - chat.rs runs turns and tool calls

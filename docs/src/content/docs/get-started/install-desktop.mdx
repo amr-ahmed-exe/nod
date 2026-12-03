@@ -105,16 +105,16 @@ Updating a connected desktop client does not update its server. Follow [Server o
 
 ## Where your data lives
 
-For a local assistant, Nod's SQLite database, workspace and browser run on your computer. When connected to a server, the server stores them along with model credentials and the Composio identity. Every client using the same server reaches the same assistant and connected accounts. Your device keeps its server address, encrypted access token, preferences and client data, such as unsent drafts and downloaded files.
+For a local assistant, Nod's PostgreSQL database, workspace and browser run on your computer. When connected to a server, the server stores them along with model credentials and the Composio identity. Every client using the same server reaches the same assistant and connected accounts. Your device keeps its server address, encrypted access token, preferences and client data, such as unsent drafts and downloaded files.
 
-| What                     | Where                                             |
-| ------------------------ | ------------------------------------------------- |
-| App settings and profile | `%APPDATA%\Nod`                                   |
-| SQLite database and logs | `%APPDATA%\Nod\nod.sqlite3`, `%APPDATA%\Nod\logs` |
-| Private computer         | WSL 2 distribution `nod-<id>`                     |
-| Private computer disk    | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`     |
-| Runtime download cache   | `%APPDATA%\Nod\desktop-runtime\runtime-assets`    |
-| Saved keys               | Encrypted with Windows DPAPI                      |
+| What                         | Where                                                      |
+| ---------------------------- | ---------------------------------------------------------- |
+| App settings and profile     | `%APPDATA%\Nod`                                            |
+| PostgreSQL database and logs | The database named by `DATABASE_URL`, `%APPDATA%\Nod\logs` |
+| Private computer             | WSL 2 distribution `nod-<id>`                              |
+| Private computer disk        | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`              |
+| Runtime download cache       | `%APPDATA%\Nod\desktop-runtime\runtime-assets`             |
+| Saved keys                   | Encrypted with Windows DPAPI                               |
 
 If you selected **Choose folder**, its `ext4.vhdx` is the private computer disk; the rest stays in `%APPDATA%\Nod`.
 

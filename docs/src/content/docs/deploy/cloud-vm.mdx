@@ -52,7 +52,7 @@ Connecting the desktop app doesn't move its local assistant or its data to the s
 
 - Don't expose Nod over plain HTTP on a public address. Use the SSH tunnel or HTTPS.
 - Keep the access token private. It gives full access to your assistant and connected accounts. If it leaks, [rotate it](/deploy/server-operations/#rotate-access).
-- Use your provider's firewall too. Don't publish SQLite, the browser, the workspace, or the Docker API. See [Finish the network setup](/deploy/providers/#finish-the-network-setup).
+- Use your provider's firewall too. Don't publish PostgreSQL, the browser, the workspace, or the Docker API. See [Finish the network setup](/deploy/providers/#finish-the-network-setup).
 - [Back up](/deploy/server-operations/#back-up) the server and keep a copy outside the VM. The backup needs the Vault key to restore saved credentials.
 
 ## Related resources

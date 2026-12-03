@@ -39,7 +39,7 @@ Use Nod's [backup procedure](/deploy/server-operations/#back-up) to preserve the
 4. Connect through SSH, [install Docker Engine with Compose](https://docs.docker.com/engine/install/ubuntu/), and follow [Host your own server](/deploy/self-host/).
 5. For a disposable test, export a backup and remove the Droplet and related resources before the credit expires or runs out.
 
-The normal Nod stack keeps its data in SQLite inside the server volume. You don't need a managed database for this setup.
+The normal Nod stack keeps its documents in a PostgreSQL service and volume in the stack. You don't need a managed database for this setup.
 
 ## Railway: understand the VM limits
 
