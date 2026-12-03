@@ -65,7 +65,7 @@ fn view(ctx: &Ctx) -> Reply {
         .unwrap_or("auto");
     let configured = crate::speech::configured(ctx.store);
     let mut body = json!({
-        "transcription": false,
+        "transcription": crate::speech::transcription_configured(ctx.store),
         "synthesis": configured,
         "voices": if configured { crate::speech::voices() } else { Vec::new() },
         "speechVoice": speech_voice,
@@ -97,6 +97,15 @@ fn prepare(ctx: &Ctx) -> Reply {
         {
             return Reply::error(400, "Check the supplied values.");
         }
+    }
+    if ctx
+        .body
+        .get("inputOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && crate::speech::transcription_configured(ctx.store)
+    {
+        return Reply::ok(json!({ "transcription": true, "transcriptionFormat": "wav" }));
     }
     Reply::error(404, "On-device audio is unavailable.")
 }
@@ -246,7 +255,50 @@ mod tests {
         let (bytes, mime) = preview.raw.expect("audio");
         assert_eq!(mime, "audio/mpeg");
         assert_eq!(bytes, vec![0xff, 0xfb, 0x90, 0x64]);
+
+        let prepare = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/prepare",
+            json!({ "inputOnly": true }),
+        );
+        assert_eq!(prepare.status, 200, "{:?}", prepare.body);
+        assert_eq!(prepare.body["transcription"], json!(true));
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let audio_handle = std::thread::spawn(move || {
+            let mut request = server.recv().unwrap();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            assert!(body.contains("whisper-1"), "{body}");
+            let mut response = Response::from_string("{\"text\":\"hello from audio\"}");
+            response.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = request.respond(response);
+        });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "c",
+                    "provider": "openai",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "key": "sk-test",
+                    "status": "connected",
+                    "models": []
+                }],
+                "selection": null,
+                "routes": {},
+                "backups": [],
+                "light": null
+            }),
+        );
+        let audio = crate::speech::transcribe(&store, b"audio-bytes", "audio/wav", "a.wav");
         handle.join().unwrap();
+        audio_handle.join().unwrap();
+        assert_eq!(audio.unwrap(), "hello from audio");
     }
 
     #[test]

@@ -61,6 +61,78 @@ pub fn configured(store: &Store) -> bool {
     provider(store).is_some()
 }
 
+pub fn transcription_configured(store: &Store) -> bool {
+    provider(store).is_some()
+}
+
+#[allow(dead_code)]
+pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, _name: &str) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 || !mime.starts_with("audio/") {
+        return Err("The voice message cannot be transcribed.".to_string());
+    }
+    let Some(provider) = provider(store) else {
+        return Err(
+            "Set up audio in Settings. Choose free voices or connect a voice service.".to_string(),
+        );
+    };
+    let boundary = format!("nod{}", crate::runtime::storage::random_hex(16));
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio\"\r\nContent-Type: {mime}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(TIMEOUT)
+        .build();
+    let url = format!("{}/audio/transcriptions", provider.base_url);
+    let response = agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {}", provider.key))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .send_bytes(&body);
+    let response = match response {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, response)) => {
+            let detail = response.into_string().unwrap_or_default();
+            return Err(format!(
+                "The recording could not be transcribed ({status}): {detail}"
+            ));
+        }
+        Err(error) => return Err(format!("The recording could not be transcribed: {error}")),
+    };
+    let raw = response
+        .into_string()
+        .map_err(|error| format!("The recording could not be transcribed: {error}"))?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|_| "The recording could not be transcribed.".to_string())?;
+    let text = parsed
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if text.is_empty() {
+        return Err("No speech was detected. Check your microphone and record again.".to_string());
+    }
+    if text.chars().count() > 100_000 {
+        return Err("This voice message is too long. Record a shorter message.".to_string());
+    }
+    Ok(text.to_string())
+}
+
 pub fn voices() -> Vec<Value> {
     VOICES
         .iter()
