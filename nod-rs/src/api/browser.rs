@@ -1,13 +1,16 @@
 use super::computer_use::{TrustCheckInput, TrustGuard};
-use super::{Ctx, Reply};
+use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::llm::ToolExecResult;
 use crate::runtime::browser_bridge::BridgeError;
 use crate::runtime::errors::Redactor;
 use crate::runtime::storage;
 use crate::server::Live;
+use crate::util::url_encode_component;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const READING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -55,14 +58,110 @@ const MUTATING_ACTIONS: &[&str] = &[
 ];
 
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
+const HANDOFF_CLOSED: &str = "The browser opens here when Nod hands it to you.";
+const FRAME_MIN_BYTES: usize = 8;
+const HANDOFF_INPUT_BYTES: usize = 64 * 1024;
+const HANDOFF_INPUT_COUNT: usize = 200;
+const HANDOFF_TEXT_CHARS: usize = 4000;
+const HANDOFF_VIEW_CHARS: usize = 120;
+const ARTIFACT_NAME_CHARS: usize = 200;
+
+struct PendingFrame {
+    turn_id: String,
+    browser_id: String,
+    origin: Option<String>,
+    created_at: Instant,
+}
+
+fn pending_frames() -> &'static Mutex<HashMap<String, PendingFrame>> {
+    static FRAMES: OnceLock<Mutex<HashMap<String, PendingFrame>>> = OnceLock::new();
+    FRAMES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
+    let Some(object) = body.as_object() else {
+        return Err("Check the browser request.".to_string());
+    };
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("Unknown field '{key}'."));
+    }
+    Ok(())
+}
+
+fn browser_error_message(code: Option<&str>) -> Option<&'static str> {
+    match code? {
+        "browser_not_open" => Some("No page is open in the browser. Open the website first."),
+        "browser_navigation_failed" => Some(
+            "The website did not load successfully. Open another public page or retry navigation later; taking screenshots cannot recover a failed page.",
+        ),
+        "browser_action_failed" => Some(
+            "The page did not accept that browser action. Take a fresh snapshot and use a current control.",
+        ),
+        "browser_target_changed" => Some(
+            "Nod could not confirm it was still on the page and control it checked, so nothing was done. Take a fresh snapshot and choose the control again.",
+        ),
+        "browser_dialog_open" => Some(
+            "A JavaScript dialog blocks the page, so the action did not run. Take a snapshot to read it, then use accept_dialog or dismiss_dialog.",
+        ),
+        "locked" => Some("The private browser is locked."),
+        "cancelled" => Some("The browser action was cancelled."),
+        _ => None,
+    }
+}
+
+fn handoff_failure(error: BridgeError, fallback: &str) -> Reply {
+    let redactor = Redactor::default();
+    let message = browser_error_message(error.code.as_deref())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if error.uncertain {
+                "The browser did not finish that input. Check the page before trying again."
+                    .to_string()
+            } else {
+                redactor.message(fallback)
+            }
+        });
+    let mut body = json!({ "ok": false, "error": message });
+    if let Some(code) = error.code {
+        body["code"] = json!(code);
+    }
+    if let Some(detail) = error.detail {
+        let detail = redactor.message(&detail);
+        if !detail.is_empty() {
+            body["detail"] = json!(detail);
+        }
+    }
+    if error.uncertain {
+        body["uncertain"] = json!(true);
+    }
+    Reply::json(409, body)
+}
 
 /// Handles `/api/browser` and `/api/browser-handoff` routes strictly against live runtime health.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;
 
-    if path == "/api/browser" && method == "GET" {
-        return Some(status(ctx));
+    if path == "/api/browser" {
+        return Some(match method {
+            "GET" => status(ctx),
+            _ => Reply::json(
+                405,
+                json!({ "error": "Use GET /api/browser to read the current browser." }),
+            ),
+        });
     }
     if path == "/api/browser/screen" && method == "GET" {
         return Some(screenshot(ctx));
@@ -71,19 +170,34 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(action(ctx));
     }
     if path == "/api/browser-handoff" && method == "POST" {
-        return Some(handoff_request(ctx));
+        return Some(handoff_control(ctx));
     }
-    if path == "/api/browser-handoff/complete" && method == "POST" {
-        return Some(handoff_complete(ctx));
+    if path == "/api/browser-handoff/done" && method == "POST" {
+        return Some(handoff_done(ctx));
+    }
+    if path == "/api/browser-handoff/frame-ack" && method == "POST" {
+        return Some(handoff_frame_ack(ctx));
+    }
+    if path == "/api/browser-handoff/navigate" && method == "POST" {
+        return Some(handoff_navigate(ctx));
+    }
+    if path == "/api/browser-handoff/stream" && method == "GET" {
+        return Some(handoff_stream(ctx));
+    }
+    if let Some(rest) = path.strip_prefix("/api/artifacts/")
+        && method == "GET"
+    {
+        let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+        return match parts.as_slice() {
+            [id] => Some(artifact_file(ctx, id)),
+            [id, "metadata"] => Some(artifact_metadata(ctx, id)),
+            _ => None,
+        };
     }
     if path.starts_with("/api/browser") || path.starts_with("/api/browser-handoff") {
         return Some(Reply::json(
-            501,
-            json!({
-                "error": "This private browser operation is not available yet.",
-                "status": "setup_required",
-                "ready": false
-            }),
+            405,
+            json!({ "error": "That private browser route is not available." }),
         ));
     }
     None
@@ -105,6 +219,185 @@ fn requested_thread(ctx: &Ctx) -> Option<String> {
         return None;
     }
     Some(thread.to_string())
+}
+
+fn owned_doc(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.is_empty() || value == owner)
+}
+
+fn thread_archived(store: &Store, thread: &str) -> bool {
+    store
+        .get("threads", thread)
+        .and_then(|doc| doc.get("archivedAt").cloned())
+        .is_some_and(|value| !value.is_null())
+}
+
+fn latest_browser_turn(ctx: &Ctx, browser: &str) -> Option<Value> {
+    ctx.store
+        .all("turns")
+        .into_iter()
+        .filter(|turn| owned_doc(turn, ctx.owner))
+        .filter(|turn| {
+            let session = text(turn, "sessionId");
+            session == browser || text(turn, "threadId") == browser
+        })
+        .filter(|turn| !thread_archived(ctx.store, &text(turn, "threadId")))
+        .max_by_key(|turn| text(turn, "createdAt"))
+}
+
+#[allow(clippy::result_large_err)]
+fn task_browser_scope(ctx: &Ctx) -> Result<Option<(String, String)>, Reply> {
+    let Some(task_id) = ctx.param("task") else {
+        return Ok(None);
+    };
+    if !is_uuid(&task_id) {
+        return Err(Reply::error(400, "Invalid task identifier."));
+    }
+    let Some(task) = ctx.store.get("tasks", &task_id) else {
+        return Err(Reply::error(404, "Task not found."));
+    };
+    if !owned_doc(&task, ctx.owner) {
+        return Err(Reply::error(404, "Task not found."));
+    }
+    let thread = text(&task, "threadId");
+    let turn_id = text(&task, "turnId");
+    let turn = if turn_id.is_empty() {
+        None
+    } else {
+        ctx.store.get("turns", &turn_id)
+    };
+    let browser = turn
+        .as_ref()
+        .filter(|turn| owned_doc(turn, ctx.owner))
+        .filter(|turn| thread.is_empty() || text(turn, "threadId") == thread)
+        .map(|turn| text(turn, "sessionId"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| thread.clone());
+    if browser.is_empty() {
+        return Err(Reply::error(404, "Task not found."));
+    }
+    Ok(Some((thread, browser)))
+}
+
+fn credential_entry_open(store: &Store, thread: &str, browser: &str) -> bool {
+    store
+        .all("turns")
+        .into_iter()
+        .filter(|turn| text(turn, "threadId") == thread)
+        .filter(|turn| text(turn, "sessionId") == browser)
+        .filter(|turn| text(turn, "status") != "queued")
+        .max_by_key(|turn| text(turn, "createdAt"))
+        .is_some_and(|turn| {
+            text(&turn, "status") == "waiting" && text(&turn, "waitingReason") == "credentials"
+        })
+}
+
+fn active_handoff_browser(ctx: &Ctx, turn_id: &str) -> Option<String> {
+    if !is_uuid(turn_id) {
+        return None;
+    }
+    let turn = ctx.store.get("turns", turn_id)?;
+    if !owned_doc(&turn, ctx.owner) {
+        return None;
+    }
+    let thread = text(&turn, "threadId");
+    if thread.is_empty() || thread_archived(ctx.store, &thread) {
+        return None;
+    }
+    let declared = text(&turn, "handoffBrowserId");
+    let session = text(&turn, "sessionId");
+    let browser = if !declared.is_empty() {
+        declared.clone()
+    } else if !session.is_empty() {
+        session.clone()
+    } else {
+        thread.clone()
+    };
+    let recorded = ctx
+        .store
+        .get("browser_handoffs", turn_id)
+        .map(|doc| text(&doc, "status") == "pending" && owned_doc(&doc, ctx.owner))
+        .unwrap_or(false);
+    if let Some(live) = ctx.live.browser_thread()
+        && (live == thread || live == session || live == browser)
+    {
+        return Some(live);
+    }
+    if recorded { Some(browser) } else { None }
+}
+
+fn origin_for(runtime: &crate::runtime::RuntimeManager, browser: &str) -> Option<String> {
+    runtime
+        .browser_request(browser, "currentPage", None, READING_TIMEOUT)
+        .ok()
+        .and_then(|page| {
+            page.get("origin")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .filter(|origin| !origin.is_empty())
+}
+
+fn browser_snapshot(
+    runtime: &crate::runtime::RuntimeManager,
+    browser: &str,
+    runtime_status: Option<&Value>,
+) -> Reply {
+    match runtime.browser_request(browser, "screenshot", None, SCREENSHOT_TIMEOUT) {
+        Ok(Value::Null) => Reply::error(404, "No browser view is available yet."),
+        Ok(Value::String(encoded)) => match decode_base64(&encoded) {
+            Some(bytes) if valid_png(&bytes) => Reply::bytes(200, bytes, "image/png".to_string()),
+            _ => Reply::json(
+                502,
+                json!({ "error": "The private browser screen could not be read.", "status": "setup_required" }),
+            ),
+        },
+        Ok(_) => Reply::json(
+            502,
+            json!({ "error": "The private browser screen had an unexpected shape.", "status": "setup_required" }),
+        ),
+        Err(error) => match browser_error_message(error.code.as_deref()) {
+            Some(message) => {
+                let mut body = json!({ "error": message });
+                if let Some(code) = error.code {
+                    body["code"] = json!(code);
+                }
+                Reply::json(409, body)
+            }
+            None => unready_from(runtime_status, error.message),
+        },
+    }
+}
+
+fn valid_png(bytes: &[u8]) -> bool {
+    !bytes.is_empty()
+        && bytes.len() <= SCREEN_BYTES
+        && bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+fn unready_from(runtime_status: Option<&Value>, fallback: String) -> Reply {
+    let runtime_status = runtime_status.cloned().unwrap_or(Value::Null);
+    let msg = runtime_status
+        .get("error")
+        .and_then(Value::as_str)
+        .or_else(|| runtime_status.get("message").and_then(Value::as_str))
+        .map(str::to_string)
+        .unwrap_or(fallback);
+    Reply::json(
+        503,
+        json!({
+            "error": msg,
+            "status": "setup_required",
+            "ready": false,
+            "connected": false,
+            "running": false,
+            "tabs": [],
+            "activeTabId": Value::Null,
+            "runtime": runtime_status
+        }),
+    )
 }
 
 fn unready_reply(ctx: &Ctx) -> Reply {
@@ -170,41 +463,105 @@ fn status(ctx: &Ctx) -> Reply {
     if !ctx.runtime.browser_ready() {
         return unready_reply(ctx);
     }
-    Reply::ok(json!({
-        "currentBrowser": ctx.live.browser_state(),
-    }))
+    let scope = match task_browser_scope(ctx) {
+        Ok(scope) => scope,
+        Err(reply) => return reply,
+    };
+    let Some((thread, browser)) = scope else {
+        let current = ctx.live.browser_state().filter(|state| {
+            state
+                .get("browserId")
+                .and_then(Value::as_str)
+                .and_then(|browser| latest_browser_turn(ctx, browser))
+                .is_some()
+        });
+        return Reply::ok(json!({ "currentBrowser": current }));
+    };
+    let browser_id = browser.clone();
+    let mut current = ctx
+        .live
+        .browser_state()
+        .filter(|state| state.get("browserId").and_then(Value::as_str) == Some(browser_id.as_str()))
+        .unwrap_or_else(|| {
+            json!({
+                "browserId": browser_id,
+                "title": "",
+                "status": "running",
+                "lastActivityAt": storage::now_iso(),
+            })
+        });
+    if current
+        .get("title")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        let title = ctx
+            .store
+            .all("turns")
+            .into_iter()
+            .filter(|turn| text(turn, "threadId") == thread)
+            .max_by_key(|turn| text(turn, "createdAt"))
+            .map(|turn| {
+                ctx.store
+                    .get("messages", &text(&turn, "messageId"))
+                    .map(|message| text(&message, "text"))
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| text(&turn, "prompt"))
+            })
+            .unwrap_or_default();
+        current["title"] = json!(title.chars().take(100).collect::<String>());
+    }
+    Reply::ok(json!({ "currentBrowser": current }))
 }
 
 fn screenshot(ctx: &Ctx) -> Reply {
     if !ctx.runtime.browser_ready() {
         return unready_reply(ctx);
     }
-    let Some(thread) = requested_thread(ctx) else {
-        return Reply::error(404, "No browser view is available yet.");
+    let scope = match task_browser_scope(ctx) {
+        Ok(scope) => scope,
+        Err(reply) => return reply,
     };
-    match ctx
-        .runtime
-        .browser_request(&thread, "screenshot", None, SCREENSHOT_TIMEOUT)
-    {
-        Ok(Value::Null) => Reply::error(404, "No browser view is available yet."),
-        Ok(Value::String(encoded)) => match decode_base64(&encoded) {
-            Some(bytes) if !bytes.is_empty() => {
-                ctx.live.set_browser_thread(&thread);
-                Reply::bytes(200, bytes, "image/png".to_string())
-                    .with_header("X-Screen-Captured-At", storage::now_iso())
-                    .with_header("Cache-Control", "no-store")
-            }
-            _ => Reply::json(
-                502,
-                json!({ "error": "The private browser screen could not be read.", "status": "setup_required" }),
-            ),
-        },
-        Ok(_) => Reply::json(
-            502,
-            json!({ "error": "The private browser screen had an unexpected shape.", "status": "setup_required" }),
-        ),
-        Err(error) => bridge_reply(error),
+    let (thread, browser) = match scope {
+        Some(scope) => scope,
+        None => {
+            let Some(browser) = ctx.live.browser_thread() else {
+                return Reply::error(404, "No browser view is available yet.");
+            };
+            let thread = latest_browser_turn(ctx, &browser)
+                .map(|turn| text(&turn, "threadId"))
+                .unwrap_or_default();
+            (thread, browser)
+        }
+    };
+    if credential_entry_open(ctx.store, &thread, &browser) {
+        return Reply::json(
+            423,
+            json!({ "error": "Browser observations are paused during credential entry." }),
+        );
     }
+    let runtime_status = ctx.runtime.status_json();
+    let mut reply = browser_snapshot(ctx.runtime.as_ref(), &browser, Some(&runtime_status));
+    if reply.status == 200 {
+        if let Some(live) = ctx.live.browser_thread()
+            && live != browser
+        {
+            return Reply::json(
+                409,
+                json!({ "error": "The browser session changed. Request a new view." }),
+            );
+        }
+        if credential_entry_open(ctx.store, &thread, &browser) {
+            return Reply::json(
+                423,
+                json!({ "error": "Browser observations are paused during credential entry." }),
+            );
+        }
+        reply = reply
+            .with_header("X-Screen-State", "live")
+            .with_header("X-Screen-Captured-At", storage::now_iso());
+    }
+    reply
 }
 
 fn action(ctx: &Ctx) -> Reply {
@@ -941,45 +1298,469 @@ pub fn tool(
     }
 }
 
-fn handoff_request(ctx: &Ctx) -> Reply {
-    if !ctx.runtime.browser_ready() {
-        return unready_reply(ctx);
+fn handoff_inputs(body: &Value) -> Result<Vec<Value>, String> {
+    only_keys(body, &["turnId", "inputs"])?;
+    let Some(turn_id) = body.get("turnId").and_then(Value::as_str) else {
+        return Err("Choose a browser handoff.".to_string());
+    };
+    if !is_uuid(turn_id) {
+        return Err("Choose a browser handoff.".to_string());
     }
-    let reason = ctx
-        .body
-        .get("reason")
-        .and_then(Value::as_str)
-        .unwrap_or("Manual confirmation required");
-    let id = storage::random_hex(12);
-    let record = json!({
-        "id": id,
-        "owner": ctx.owner,
-        "reason": reason,
-        "status": "pending",
-        "createdAt": storage::now_iso()
-    });
-    ctx.store.put("browser_handoffs", &id, &record).ok();
-    Reply::ok(record)
+    let Some(inputs) = body.get("inputs").and_then(Value::as_array) else {
+        return Err("Send pointer, wheel, key, text or copy input.".to_string());
+    };
+    if inputs.is_empty() || inputs.len() > HANDOFF_INPUT_COUNT {
+        return Err("Send pointer, wheel, key, text or copy input.".to_string());
+    }
+    let mut cleaned = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        cleaned.push(validate_handoff_input(input)?);
+    }
+    if serde_json::to_vec(&cleaned)
+        .map(|bytes| bytes.len() > HANDOFF_INPUT_BYTES)
+        .unwrap_or(true)
+    {
+        return Err("The browser input is too large.".to_string());
+    }
+    Ok(cleaned)
 }
 
-fn handoff_complete(ctx: &Ctx) -> Reply {
-    let Some(id) = ctx.body.get("id").and_then(Value::as_str) else {
-        return Reply::error(400, "Missing browser handoff id.");
+fn validate_handoff_input(input: &Value) -> Result<Value, String> {
+    let kind = input
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Send pointer, wheel, key, text or copy input.".to_string())?;
+    match kind {
+        "mouse" => {
+            only_keys(input, &["type", "event", "x", "y", "button"])?;
+            let event = input
+                .get("event")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Choose a pointer event.".to_string())?;
+            if !matches!(event, "move" | "down" | "up") {
+                return Err("Choose a pointer event.".to_string());
+            }
+            let x = fraction(input, "x")?;
+            let y = fraction(input, "y")?;
+            let mut clean = json!({ "type": "mouse", "event": event, "x": x, "y": y });
+            if let Some(button) = input.get("button") {
+                let button = button
+                    .as_str()
+                    .filter(|value| matches!(*value, "left" | "middle" | "right"))
+                    .ok_or_else(|| "Choose a pointer button.".to_string())?;
+                clean["button"] = json!(button);
+            }
+            Ok(clean)
+        }
+        "wheel" => {
+            only_keys(input, &["type", "deltaX", "deltaY"])?;
+            let delta_x = input
+                .get("deltaX")
+                .and_then(Value::as_i64)
+                .filter(|value| value.abs() <= 1_000_000)
+                .ok_or_else(|| "The wheel movement is out of range.".to_string())?;
+            let delta_y = input
+                .get("deltaY")
+                .and_then(Value::as_i64)
+                .filter(|value| value.abs() <= 1_000_000)
+                .ok_or_else(|| "The wheel movement is out of range.".to_string())?;
+            Ok(json!({ "type": "wheel", "deltaX": delta_x, "deltaY": delta_y }))
+        }
+        "text" => {
+            only_keys(input, &["type", "text"])?;
+            let value = input
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .filter(|value| value.chars().count() <= HANDOFF_TEXT_CHARS)
+                .filter(|value| !value.chars().any(|ch| ch == '\0'))
+                .ok_or_else(|| "The browser text is too long.".to_string())?;
+            Ok(json!({ "type": "text", "text": value }))
+        }
+        "copy" => {
+            only_keys(input, &["type"])?;
+            Ok(json!({ "type": "copy" }))
+        }
+        "key" => {
+            only_keys(input, &["type", "key"])?;
+            let value = input
+                .get("key")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty() && value.len() <= 50)
+                .filter(|value| {
+                    value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+')
+                })
+                .ok_or_else(|| "The browser key is not valid.".to_string())?;
+            Ok(json!({ "type": "key", "key": value }))
+        }
+        _ => Err("Send pointer, wheel, key, text or copy input.".to_string()),
+    }
+}
+
+fn fraction(input: &Value, key: &str) -> Result<f64, String> {
+    input
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|value| (0.0..=1.0).contains(value))
+        .ok_or_else(|| format!("Each pointer point needs {key} between 0 and 1."))
+}
+
+fn handoff_control(ctx: &Ctx) -> Reply {
+    let inputs = match handoff_inputs(&ctx.body) {
+        Ok(inputs) => inputs,
+        Err(error) => return Reply::error(400, error),
     };
-    let Some(mut existing) = ctx.store.get("browser_handoffs", id) else {
-        return Reply::error(404, "Browser handoff request not found.");
+    if !ctx.runtime.browser_ready() {
+        return Reply::error(404, "The browser is unavailable.");
+    }
+    let turn_id = text(&ctx.body, "turnId");
+    let Some(browser) = active_handoff_browser(ctx, &turn_id) else {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
-    if existing.get("owner").and_then(Value::as_str) != Some(ctx.owner) {
-        return Reply::error(403, "Handoff request belongs to a different owner.");
+    let mut copied = None;
+    for input in inputs {
+        if active_handoff_browser(ctx, &turn_id).as_deref() != Some(browser.as_str()) {
+            return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+        }
+        match ctx
+            .runtime
+            .browser_request(&browser, "control", Some(input.clone()), ACTION_TIMEOUT)
+        {
+            Ok(result) => {
+                if input.get("type").and_then(Value::as_str) == Some("copy") {
+                    copied = result.as_str().map(str::to_string);
+                }
+            }
+            Err(error) => {
+                return handoff_failure(
+                    error,
+                    "The browser did not finish that input. Check the page before trying again.",
+                );
+            }
+        }
     }
-    if let Some(obj) = existing.as_object_mut() {
-        obj.insert("status".to_string(), json!("completed"));
-        obj.insert("completedAt".to_string(), json!(storage::now_iso()));
+    if active_handoff_browser(ctx, &turn_id).as_deref() != Some(browser.as_str()) {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     }
-    if let Err(err) = ctx.store.put("browser_handoffs", id, &existing) {
-        return Reply::error(500, format!("Could not update handoff: {err}"));
+    let mut body = json!({ "ok": true });
+    if let Some(copied) = copied {
+        body["copiedText"] = json!(copied);
     }
-    Reply::ok(existing)
+    Reply::ok(body)
+}
+
+fn handoff_done(ctx: &Ctx) -> Reply {
+    if let Err(error) = only_keys(&ctx.body, &["turnId"]) {
+        return Reply::error(400, error);
+    }
+    let Some(turn_id) = ctx.body.get("turnId").and_then(Value::as_str) else {
+        return Reply::error(400, "Choose a browser handoff.");
+    };
+    if !is_uuid(turn_id) {
+        return Reply::error(400, "Choose a browser handoff.");
+    }
+    let Some(browser) = active_handoff_browser(ctx, turn_id) else {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+    };
+    let record = json!({
+        "id": turn_id,
+        "owner": ctx.owner,
+        "browserId": browser,
+        "status": "completed",
+        "completedAt": storage::now_iso(),
+    });
+    if let Err(error) = ctx.store.put("browser_handoffs", turn_id, &record) {
+        return Reply::error(500, format!("Could not update handoff: {error}"));
+    }
+    if let Ok(mut frames) = pending_frames().lock() {
+        frames.retain(|_, frame| frame.turn_id != turn_id);
+    }
+    ctx.refresh();
+    Reply::ok(json!({ "ok": true }))
+}
+
+fn handoff_frame_ack(ctx: &Ctx) -> Reply {
+    if let Err(error) = only_keys(&ctx.body, &["turnId", "view"]) {
+        return Reply::error(400, error);
+    }
+    let Some(turn_id) = ctx.body.get("turnId").and_then(Value::as_str) else {
+        return Reply::error(400, "Choose a browser frame.");
+    };
+    let view = ctx
+        .body
+        .get("view")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= HANDOFF_VIEW_CHARS)
+        .ok_or_else(|| json!({ "error": "Choose a browser frame." }));
+    let view = match view {
+        Ok(view) => view.to_string(),
+        Err(body) => return Reply::json(400, body),
+    };
+    if !is_uuid(turn_id) {
+        return Reply::error(400, "Choose a browser frame.");
+    }
+    let pending = pending_frames()
+        .lock()
+        .ok()
+        .and_then(|mut frames| frames.remove(&view));
+    let Some(pending) = pending.filter(|pending| pending.turn_id == turn_id) else {
+        return Reply::error(409, "The browser frame is no longer waiting.");
+    };
+    if active_handoff_browser(ctx, turn_id).as_deref() != Some(pending.browser_id.as_str()) {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+    }
+    let mut body = json!({ "ok": true });
+    if let Some(origin) = pending.origin {
+        body["origin"] = json!(origin);
+    }
+    Reply::ok(body)
+}
+
+fn handoff_navigate(ctx: &Ctx) -> Reply {
+    if only_keys(&ctx.body, &["turnId", "action"]).is_err() {
+        return Reply::error(400, "Choose back or reload.");
+    }
+    let Some(turn_id) = ctx.body.get("turnId").and_then(Value::as_str) else {
+        return Reply::error(400, "Choose back or reload.");
+    };
+    if !is_uuid(turn_id) {
+        return Reply::error(400, "Choose back or reload.");
+    }
+    let action = ctx
+        .body
+        .get("action")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "back" | "reload"));
+    let Some(action) = action else {
+        return Reply::error(400, "Choose back or reload.");
+    };
+    if !ctx.runtime.browser_ready() {
+        return Reply::error(404, "The browser is unavailable.");
+    }
+    let Some(browser) = active_handoff_browser(ctx, turn_id) else {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+    };
+    match ctx.runtime.browser_request(
+        &browser,
+        "act",
+        Some(json!({ "action": action })),
+        ACTION_TIMEOUT,
+    ) {
+        Ok(_) => Reply::ok(json!({ "ok": true })),
+        Err(error) => handoff_failure(error, "The page did not finish loading."),
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn capture_png(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
+    match ctx
+        .runtime
+        .browser_request(browser, "screenshot", None, SCREENSHOT_TIMEOUT)
+    {
+        Ok(Value::String(encoded)) => match decode_base64(&encoded) {
+            Some(bytes) if bytes.len() >= FRAME_MIN_BYTES && valid_png(&bytes) => Ok(bytes),
+            _ => Err(Reply::json(
+                502,
+                json!({ "error": "The private browser screen could not be read." }),
+            )),
+        },
+        Ok(Value::Null) => Err(Reply::error(404, "There is no browser screen yet.")),
+        Ok(_) => Err(Reply::json(
+            502,
+            json!({ "error": "The private browser screen had an unexpected shape." }),
+        )),
+        Err(error) => Err(match browser_error_message(error.code.as_deref()) {
+            Some(message) => {
+                let mut body = json!({ "error": message });
+                if let Some(code) = error.code {
+                    body["code"] = json!(code);
+                }
+                Reply::json(409, body)
+            }
+            None => Reply::json(
+                502,
+                json!({ "error": "Nod's browser is not showing a page." }),
+            ),
+        }),
+    }
+}
+
+fn handoff_stream(ctx: &Ctx) -> Reply {
+    let Some(turn_id) = ctx.param("turnId") else {
+        return Reply::error(400, "Choose a browser handoff.");
+    };
+    if !is_uuid(&turn_id) {
+        return Reply::error(400, "Choose a browser handoff.");
+    }
+    let view = match ctx.param("view") {
+        None => None,
+        Some(view) => {
+            let view = view.trim();
+            if view.is_empty()
+                || view.chars().count() > HANDOFF_VIEW_CHARS
+                || view.chars().any(char::is_control)
+            {
+                return Reply::error(400, "Choose a browser frame.");
+            }
+            Some(view.to_string())
+        }
+    };
+    if !ctx.runtime.browser_ready() {
+        return Reply::error(404, "The browser is unavailable.");
+    }
+    let Some(browser) = active_handoff_browser(ctx, &turn_id) else {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+    };
+    if let Some(view) = view.as_deref()
+        && let Ok(frames) = pending_frames().lock()
+        && let Some(pending) = frames.get(view)
+        && pending.created_at.elapsed() < Duration::from_secs(10)
+    {
+        return Reply::error(409, "The browser frame is still waiting.");
+    }
+    let bytes = match capture_png(ctx, &browser) {
+        Ok(bytes) => bytes,
+        Err(reply) => return reply,
+    };
+    if active_handoff_browser(ctx, &turn_id).as_deref() != Some(browser.as_str()) {
+        return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
+    }
+    let origin = origin_for(ctx.runtime.as_ref(), &browser);
+    if let Some(view) = view
+        && let Ok(mut frames) = pending_frames().lock()
+    {
+        frames.insert(
+            view,
+            PendingFrame {
+                turn_id: turn_id.clone(),
+                browser_id: browser.clone(),
+                origin: origin.clone(),
+                created_at: Instant::now(),
+            },
+        );
+    }
+    let length = match u32::try_from(bytes.len()) {
+        Ok(length) => length,
+        Err(_) => return Reply::error(502, "The browser frame is too large."),
+    };
+    let mut body = Vec::with_capacity(bytes.len() + 4);
+    body.extend_from_slice(&length.to_be_bytes());
+    body.extend_from_slice(&bytes);
+    let mut reply = Reply::bytes(200, body, "application/octet-stream".to_string())
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("X-Accel-Buffering", "no");
+    if let Some(origin) = origin {
+        reply = reply.with_header("X-Frame-Origin", origin);
+    }
+    reply
+}
+
+fn artifact_view(doc: &Value, owner: &str) -> Option<Value> {
+    if !owned_doc(doc, owner) {
+        return None;
+    }
+    let mut view = doc.clone();
+    if let Some(object) = view.as_object_mut() {
+        object.remove("owner");
+    }
+    Some(view)
+}
+
+fn artifact_metadata(ctx: &Ctx, id: &str) -> Reply {
+    if !is_uuid(id) {
+        return Reply::error(400, "Check the supplied values.");
+    }
+    match ctx
+        .store
+        .get("artifacts", id)
+        .and_then(|doc| artifact_view(&doc, ctx.owner))
+    {
+        Some(view) => Reply::ok(view),
+        None => Reply::error(404, "File not found."),
+    }
+}
+
+fn artifact_file(ctx: &Ctx, id: &str) -> Reply {
+    if !is_uuid(id) {
+        return Reply::error(400, "Check the supplied values.");
+    }
+    let Some(doc) = ctx
+        .store
+        .get("artifacts", id)
+        .filter(|doc| owned_doc(doc, ctx.owner))
+    else {
+        return Reply::error(404, "File not found.");
+    };
+    let Some(bytes) = ctx.store.get_blob(id) else {
+        return Reply::error(404, "File not found.");
+    };
+    let mime = text(&doc, "mimeType");
+    let mime = if mime.is_empty() {
+        "application/octet-stream".to_string()
+    } else {
+        mime
+    };
+    let inline = matches!(
+        mime.as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/webp"
+            | "image/gif"
+            | "image/avif"
+            | "image/bmp"
+            | "image/svg+xml"
+            | "audio/mpeg"
+            | "audio/wav"
+            | "audio/x-wav"
+            | "audio/webm"
+            | "audio/ogg"
+            | "audio/mp4"
+            | "audio/aac"
+            | "audio/flac"
+            | "video/mp4"
+            | "video/webm"
+            | "video/ogg"
+            | "application/pdf"
+    );
+    let name = text(&doc, "name");
+    let name: String = name
+        .chars()
+        .take(ARTIFACT_NAME_CHARS)
+        .filter(|ch| !ch.is_control())
+        .collect();
+    let name = if name.is_empty() {
+        "file".to_string()
+    } else {
+        name
+    };
+    let ascii: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let disposition = format!(
+        "{}; filename=\"{}\"; filename*=UTF-8''{}",
+        if inline { "inline" } else { "attachment" },
+        ascii,
+        url_encode_component(&name)
+    );
+    let content_type = if mime == "text/html" {
+        "text/html; charset=utf-8".to_string()
+    } else {
+        mime
+    };
+    Reply::bytes(200, bytes, content_type)
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Disposition", disposition)
+        .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
 }
 
 fn sanitize_browser_result(mut value: Value) -> Value {
@@ -1251,5 +2032,399 @@ mod tests {
     fn the_nonce_wrapped_offline_payload_is_reversible() {
         let bytes = decode_base64("c3ludGhldGljLXBheWxvYWQ=").expect("decoded");
         assert_eq!(bytes, b"synthetic-payload");
+    }
+
+    fn reply_for(
+        store: &std::sync::Arc<Store>,
+        live: &std::sync::Arc<Live>,
+        runtime: &std::sync::Arc<crate::runtime::RuntimeManager>,
+        owner: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> Reply {
+        let query = std::collections::HashMap::new();
+        handle(&Ctx {
+            method,
+            path,
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live,
+            runtime,
+            owner,
+        })
+        .expect("handled")
+    }
+
+    #[test]
+    fn handoff_bodies_are_validated_before_the_runtime_is_consulted() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let live = std::sync::Arc::new(Live::default());
+        let runtime = std::sync::Arc::new(crate::runtime::RuntimeManager::new(live.clone()));
+        let turn = "10000000-0000-4000-8000-000000000001";
+
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff",
+                json!({})
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff",
+                json!({ "turnId": turn, "inputs": [], "extra": true })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff",
+                json!({ "turnId": turn, "inputs": [{ "type": "text", "text": " " }] })
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff",
+                json!({ "turnId": turn, "inputs": [{ "type": "mouse", "event": "down", "x": 1.5, "y": 0 }] })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff/done",
+                json!({ "turnId": turn, "extra": true })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff/navigate",
+                json!({ "turnId": turn, "action": "forward" })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/browser-handoff/stream",
+                Value::Null
+            )
+            .status,
+            400
+        );
+    }
+
+    #[test]
+    fn frame_ack_refuses_unknown_and_foreign_frames() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let live = std::sync::Arc::new(Live::default());
+        let runtime = std::sync::Arc::new(crate::runtime::RuntimeManager::new(live.clone()));
+        let turn = "10000000-0000-4000-8000-000000000001";
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff/frame-ack",
+                json!({ "turnId": turn, "view": "view-a" })
+            )
+            .status,
+            409
+        );
+
+        pending_frames().lock().unwrap().insert(
+            "view-a".to_string(),
+            PendingFrame {
+                turn_id: turn.to_string(),
+                browser_id: "browser-a".to_string(),
+                origin: Some("https://example.com".to_string()),
+                created_at: Instant::now(),
+            },
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "someone-else",
+                "POST",
+                "/api/browser-handoff/frame-ack",
+                json!({ "turnId": turn, "view": "view-a" })
+            )
+            .status,
+            423
+        );
+        assert!(pending_frames().lock().unwrap().get("view-a").is_none());
+
+        store
+            .put(
+                "turns",
+                turn,
+                &json!({ "id": turn, "threadId": "thread-a", "sessionId": "browser-a", "status": "running", "owner": "owner" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "browser_handoffs",
+                turn,
+                &json!({ "id": turn, "owner": "owner", "browserId": "browser-a", "status": "pending" }),
+            )
+            .unwrap();
+        pending_frames().lock().unwrap().insert(
+            "view-b".to_string(),
+            PendingFrame {
+                turn_id: turn.to_string(),
+                browser_id: "browser-a".to_string(),
+                origin: Some("https://example.com".to_string()),
+                created_at: Instant::now(),
+            },
+        );
+        let acked = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/browser-handoff/frame-ack",
+            json!({ "turnId": turn, "view": "view-b" }),
+        );
+        assert_eq!(acked.status, 200);
+        assert_eq!(acked.body["origin"], json!("https://example.com"));
+        assert!(pending_frames().lock().unwrap().get("view-b").is_none());
+
+        let done = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/browser-handoff/done",
+            json!({ "turnId": turn }),
+        );
+        assert_eq!(done.status, 200);
+        assert_eq!(
+            store.get("browser_handoffs", turn).unwrap()["status"],
+            json!("completed")
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/browser-handoff/done",
+                json!({ "turnId": turn })
+            )
+            .status,
+            423
+        );
+    }
+
+    #[test]
+    fn credential_entry_blocks_only_the_latest_browser_turn() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "turns",
+                "turn-old",
+                &json!({ "id": "turn-old", "threadId": "thread-a", "sessionId": "browser-a", "status": "waiting", "waitingReason": "credentials", "createdAt": "2026-01-01T00:00:00Z" }),
+            )
+            .unwrap();
+        assert!(credential_entry_open(&store, "thread-a", "browser-a"));
+        store
+            .put(
+                "turns",
+                "turn-new",
+                &json!({ "id": "turn-new", "threadId": "thread-a", "sessionId": "browser-a", "status": "running", "createdAt": "2026-01-02T00:00:00Z" }),
+            )
+            .unwrap();
+        assert!(!credential_entry_open(&store, "thread-a", "browser-a"));
+        assert!(!credential_entry_open(&store, "thread-a", "browser-b"));
+    }
+
+    #[test]
+    fn handoff_inputs_bound_text_keys_and_coordinates() {
+        assert!(validate_handoff_input(&json!({ "type": "text", "text": "hello" })).is_ok());
+        assert!(validate_handoff_input(&json!({ "type": "text", "text": "" })).is_err());
+        assert!(
+            validate_handoff_input(
+                &json!({ "type": "text", "text": "x".repeat(HANDOFF_TEXT_CHARS + 1) })
+            )
+            .is_err()
+        );
+        assert!(
+            validate_handoff_input(&json!({ "type": "key", "key": "Control+Shift+t" })).is_ok()
+        );
+        assert!(validate_handoff_input(&json!({ "type": "key", "key": "Enter\n" })).is_err());
+        assert!(
+            validate_handoff_input(&json!({ "type": "wheel", "deltaX": 0, "deltaY": 10 })).is_ok()
+        );
+        assert!(
+            validate_handoff_input(&json!({ "type": "wheel", "deltaX": 0, "deltaY": 1_000_001 }))
+                .is_err()
+        );
+        assert!(validate_handoff_input(&json!({ "type": "copy", "text": "extra" })).is_err());
+        assert!(
+            validate_handoff_input(
+                &json!({ "type": "mouse", "event": "move", "x": 0.25, "y": 0.75 })
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_handoff_input(
+                &json!({ "type": "mouse", "event": "move", "x": 0.25, "y": 0.75, "button": "side" })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn artifacts_are_owner_scoped_and_served_without_script_execution() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let live = std::sync::Arc::new(Live::default());
+        let runtime = std::sync::Arc::new(crate::runtime::RuntimeManager::new(live.clone()));
+        let id = "20000000-0000-4000-8000-000000000001";
+        let blob = store.put_blob(b"synthetic-image").unwrap();
+        store
+            .put(
+                "artifacts",
+                &blob,
+                &json!({
+                    "id": blob,
+                    "name": "screen shot.png",
+                    "mimeType": "image/png",
+                    "size": 14,
+                    "url": format!("/api/artifacts/{blob}"),
+                    "owner": "owner",
+                }),
+            )
+            .unwrap();
+
+        let metadata = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            &format!("/api/artifacts/{blob}/metadata"),
+            Value::Null,
+        );
+        assert_eq!(metadata.status, 200);
+        assert_eq!(metadata.body["name"], json!("screen shot.png"));
+        assert!(metadata.body.get("owner").is_none());
+
+        let file = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            &format!("/api/artifacts/{blob}"),
+            Value::Null,
+        );
+        assert_eq!(file.status, 200);
+        let (bytes, mime) = file.raw.unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, b"synthetic-image");
+        let headers = file.extra_headers;
+        assert!(
+            headers
+                .iter()
+                .any(|(name, value)| name == "Content-Disposition" && value.starts_with("inline;"))
+        );
+        assert!(
+            headers
+                .iter()
+                .any(|(name, value)| name == "Content-Security-Policy"
+                    && value.contains("default-src 'none'"))
+        );
+
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "other",
+                "GET",
+                &format!("/api/artifacts/{blob}"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                &format!("/api/artifacts/{id}"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            reply_for(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/artifacts/not-a-uuid/metadata",
+                Value::Null
+            )
+            .status,
+            400
+        );
     }
 }

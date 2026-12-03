@@ -723,6 +723,37 @@ fn is_valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
 }
 
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn is_lower_hex_64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9'))
+}
+
+fn only_keys(body: &Value, allowed: &[&str]) -> bool {
+    body.as_object()
+        .map(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
+        .unwrap_or(false)
+}
+
+fn owned_doc(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.is_empty() || value == owner)
+}
+
 fn is_valid_app_name(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty() && trimmed.chars().count() <= 80 && !trimmed.chars().any(char::is_control)
@@ -917,6 +948,8 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (method, path) {
         ("GET", "/api/apps") => Some(list_connected(ctx)),
         ("GET", "/api/apps/catalog") => Some(catalog(ctx)),
+        ("GET", "/api/apps/mcp") => Some(list_mcp_servers(ctx)),
+        ("GET", "/api/discovered") => Some(discovered(ctx)),
         ("POST", "/api/apps/mcp") => Some(create_mcp_discovery(ctx)),
         ("POST", "/api/apps/setup-status") => Some(setup_status(ctx)),
         ("POST", "/api/apps/setup-return") => Some(setup_return(ctx)),
@@ -951,6 +984,11 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
 
     if let Some(rest) = path.strip_prefix("/api/apps/discovery/") {
         let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        if let Some(id) = parts.first()
+            && !is_uuid(id)
+        {
+            return Some(Reply::error(400, "Check the connection request."));
+        }
         return match (method, parts.as_slice()) {
             ("GET", [id]) => Some(get_discovery(ctx, id)),
             ("POST", [id, "instance"]) => Some(set_discovery_instance(ctx, id)),
@@ -960,10 +998,13 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
         };
     }
 
-    if let Some(service) = path.strip_prefix("/api/apps/mcp/")
-        && method == "PATCH"
-    {
-        return Some(rename_mcp(ctx, service.trim_matches('/')));
+    if let Some(service) = path.strip_prefix("/api/apps/mcp/") {
+        let service = service.trim_matches('/');
+        return match method {
+            "PATCH" => Some(rename_mcp(ctx, service)),
+            "GET" => Some(get_mcp_server(ctx, service)),
+            _ => None,
+        };
     }
 
     let rest = path.strip_prefix("/api/apps/")?;
@@ -999,6 +1040,7 @@ fn list_connected(ctx: &Ctx) -> Reply {
         .store
         .all("apps")
         .into_iter()
+        .filter(|doc| owned_doc(doc, ctx.owner))
         .filter(|doc| {
             !doc.get("accessPaths")
                 .and_then(Value::as_array)
@@ -1010,26 +1052,121 @@ fn list_connected(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(list))
 }
 
+fn mcp_server_view(app: &Value) -> Value {
+    let path = app
+        .get("accessPaths")
+        .and_then(Value::as_array)
+        .and_then(|paths| paths.first())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let tools = app
+        .get("toolSchemas")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    json!({
+        "connectionId": text(app, "id"),
+        "pathId": text(&path, "id"),
+        "service": text(app, "slug"),
+        "name": text(app, "name"),
+        "accountName": text(app, "accountName"),
+        "tools": tools,
+    })
+}
+
+fn list_mcp_servers(ctx: &Ctx) -> Reply {
+    let servers: Vec<Value> = ctx
+        .store
+        .all("apps")
+        .into_iter()
+        .filter(|app| owned_doc(app, ctx.owner))
+        .filter(|app| text(app, "status") == "connected")
+        .filter(|app| app.pointer("/accessPaths/0/kind").and_then(Value::as_str) == Some("mcp"))
+        .map(|app| mcp_server_view(&app))
+        .collect();
+    Reply::ok(Value::Array(servers))
+}
+
+fn get_mcp_server(ctx: &Ctx, service: &str) -> Reply {
+    if !is_valid_slug(service) {
+        return Reply::error(404, "This custom MCP server is unavailable.");
+    }
+    match ctx.store.all("apps").into_iter().find(|app| {
+        owned_doc(app, ctx.owner)
+            && text(app, "slug") == service
+            && text(app, "status") == "connected"
+            && app.pointer("/accessPaths/0/kind").and_then(Value::as_str) == Some("mcp")
+    }) {
+        Some(app) => Reply::ok(mcp_server_view(&app)),
+        None => Reply::error(404, "This custom MCP server is unavailable."),
+    }
+}
+
+fn discovered(ctx: &Ctx) -> Reply {
+    let connections: Vec<Value> = ctx
+        .store
+        .all("apps")
+        .into_iter()
+        .filter(|app| owned_doc(app, ctx.owner))
+        .filter(|app| {
+            !app.get("accessPaths")
+                .and_then(Value::as_array)
+                .map(|paths| paths.iter().any(|path| text(path, "kind") == "browser"))
+                .unwrap_or(false)
+        })
+        .map(|app| {
+            json!({
+                "connectionId": text(&app, "id"),
+                "slug": text(&app, "slug"),
+                "name": text(&app, "name"),
+                "accountName": text(&app, "accountName"),
+                "status": text(&app, "status"),
+                "description": text(&app, "description"),
+                "accessPaths": app.get("accessPaths").cloned().unwrap_or_else(|| json!([])),
+            })
+        })
+        .collect();
+    Reply::ok(json!({
+        "connections": connections,
+        "ready": ctx.runtime.is_ready(),
+    }))
+}
+
 fn catalog_icon(slug: &str) -> Reply {
+    if !is_valid_slug(slug) {
+        return Reply::error(404, "The app icon is unavailable.");
+    }
     if let Some(app) = bundled_app(slug) {
         return Reply::bytes(
             200,
             app.icon_svg.as_bytes().to_vec(),
             "image/svg+xml".to_string(),
-        );
+        )
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .with_header("Cross-Origin-Resource-Policy", "same-origin");
     }
     Reply::error(404, "The app icon is unavailable.")
 }
 
 fn app_icon(ctx: &Ctx, id: &str) -> Reply {
+    if !is_uuid(id) {
+        return Reply::error(404, "The app icon is unavailable.");
+    }
     if let Some(conn) = ctx.store.get("apps", id) {
-        let slug = text(&conn, "slug");
-        if let Some(app) = bundled_app(&slug) {
+        if !owned_doc(&conn, ctx.owner) {
+            return Reply::error(404, "The app icon is unavailable.");
+        }
+        if let Some(app) = bundled_app(&text(&conn, "slug")) {
             return Reply::bytes(
                 200,
                 app.icon_svg.as_bytes().to_vec(),
                 "image/svg+xml".to_string(),
-            );
+            )
+            .with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
+            .with_header("Cross-Origin-Resource-Policy", "same-origin")
+            .with_header("Referrer-Policy", "no-referrer");
         }
     }
     Reply::error(404, "The app icon is unavailable.")
@@ -1063,6 +1200,7 @@ fn catalog(ctx: &Ctx) -> Reply {
         .store
         .all("apps")
         .into_iter()
+        .filter(|a| owned_doc(a, ctx.owner))
         .map(|a| text(&a, "slug"))
         .collect();
 
@@ -1123,28 +1261,42 @@ fn catalog(ctx: &Ctx) -> Reply {
 }
 
 fn setup_status(ctx: &Ctx) -> Reply {
-    let hashes: HashSet<String> = ctx
-        .body
-        .get("hashes")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let conn_ids: HashSet<String> = ctx
-        .body
-        .get("connectionIds")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    if !only_keys(&ctx.body, &["hashes", "connectionIds", "pairingUrl"]) {
+        return Reply::error(400, "Check the connection request.");
+    }
+    let Some(hash_values) = ctx.body.get("hashes").and_then(Value::as_array) else {
+        return Reply::error(400, "Check the connection request.");
+    };
+    if hash_values.is_empty() || hash_values.len() > 100 {
+        return Reply::error(400, "Check the connection request.");
+    }
+    let mut hashes = HashSet::new();
+    for value in hash_values {
+        let Some(hash) = value.as_str().filter(|value| is_lower_hex_64(value)) else {
+            return Reply::error(400, "Check the connection request.");
+        };
+        hashes.insert(hash.to_string());
+    }
+    let mut conn_ids = HashSet::new();
+    if let Some(values) = ctx.body.get("connectionIds") {
+        let Some(values) = values.as_array().filter(|values| values.len() <= 100) else {
+            return Reply::error(400, "Check the connection request.");
+        };
+        for value in values {
+            let Some(id) = value.as_str().filter(|value| is_uuid(value)) else {
+                return Reply::error(400, "Check the connection request.");
+            };
+            conn_ids.insert(id.to_string());
+        }
+    }
+    if let Some(pairing) = ctx.body.get("pairingUrl") {
+        let Some(pairing) = pairing.as_str() else {
+            return Reply::error(400, "Check the connection request.");
+        };
+        if pairing.len() > 16_000 || parse_url(pairing).is_err() {
+            return Reply::error(400, "Check the connection request.");
+        }
+    }
 
     let mut completed = Vec::new();
     let mut apps_out = Vec::new();
@@ -1185,11 +1337,17 @@ fn setup_status(ctx: &Ctx) -> Reply {
             if let Some(err) = disc.get("oauthError").and_then(Value::as_str) {
                 row["error"] = json!(err);
             }
+            if bundled_app(&slug).is_some() {
+                row["logoUrl"] = json!(format!("/api/apps/catalog/{slug}/icon"));
+            }
             apps_out.push(row);
         }
     }
 
     for conn in ctx.store.all("apps") {
+        if !owned_doc(&conn, ctx.owner) {
+            continue;
+        }
         let id = text(&conn, "id");
         let link_hash = text(&conn, "setupLinkHash");
         if !link_hash.is_empty()
@@ -1209,13 +1367,21 @@ fn setup_status(ctx: &Ctx) -> Reply {
 }
 
 fn setup_return(ctx: &Ctx) -> Reply {
+    if !only_keys(&ctx.body, &["hash", "returnTo"]) {
+        return Reply::error(400, "Invalid setup return payload.");
+    }
     let hash = text(&ctx.body, "hash");
     let return_to = text(&ctx.body, "returnTo");
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || return_to != "desktop" {
+    if !is_lower_hex_64(&hash) || return_to != "desktop" {
         return Reply::error(400, "Invalid setup return payload.");
     }
     for mut disc in ctx.store.all("app_discoveries") {
-        if text(&disc, "linkHash") == hash {
+        if text(&disc, "linkHash") == hash
+            && text(&disc, "oauthStatus") == "pending"
+            && !parse_iso(&text(&disc, "expiresAt"))
+                .map(|exp| exp <= crate::util::now())
+                .unwrap_or(false)
+        {
             let id = text(&disc, "id");
             if let Some(obj) = disc.as_object_mut() {
                 obj.insert("callbackReturnTo".to_string(), json!(return_to));
@@ -1228,8 +1394,11 @@ fn setup_return(ctx: &Ctx) -> Reply {
 }
 
 fn setup_cancel(ctx: &Ctx) -> Reply {
+    if !only_keys(&ctx.body, &["hash"]) {
+        return Reply::error(400, "Invalid setup cancel hash.");
+    }
     let hash = text(&ctx.body, "hash");
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_lower_hex_64(&hash) {
         return Reply::error(400, "Invalid setup cancel hash.");
     }
     for mut disc in ctx.store.all("app_discoveries") {
@@ -1283,12 +1452,69 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
     if !is_valid_slug(slug) {
         return Reply::error(400, "Invalid app identifier.");
     }
-    let return_to = match text(&ctx.body, "returnTo").as_str() {
-        "onboarding" => "onboarding",
-        "window" => "window",
-        "desktop" => "desktop",
-        _ => "apps",
+    let body = if ctx.body.is_null() {
+        json!({})
+    } else {
+        ctx.body.clone()
     };
+    if !only_keys(
+        &body,
+        &["returnTo", "connectionId", "newAccount", "restartAttempt"],
+    ) {
+        return Reply::error(400, "Check the connection request.");
+    }
+    let return_to = match body.get("returnTo").and_then(Value::as_str) {
+        None => "apps",
+        Some("apps") => "apps",
+        Some("onboarding") => "onboarding",
+        Some("window") => "window",
+        Some("desktop") => "desktop",
+        Some(_) => return Reply::error(400, "Check the connection request."),
+    };
+    let connection_id = match body.get("connectionId") {
+        None => None,
+        Some(value) => match value.as_str().filter(|value| is_uuid(value)) {
+            Some(value) => Some(value.to_string()),
+            None => return Reply::error(400, "Check the connection request."),
+        },
+    };
+    let new_account = match body.get("newAccount") {
+        None => false,
+        Some(value) => match value.as_bool() {
+            Some(value) => value,
+            None => return Reply::error(400, "Check the connection request."),
+        },
+    };
+    let restart_attempt = match body.get("restartAttempt") {
+        None => None,
+        Some(value) => match value
+            .as_str()
+            .filter(|value| value.len() == 43 && is_b64url_43(value))
+        {
+            Some(value) => Some(value.to_string()),
+            None => return Reply::error(400, "Check the connection request."),
+        },
+    };
+    if connection_id.is_some() && new_account {
+        return Reply::error(400, "An additional account cannot replace a saved account.");
+    }
+    if let Some(connection_id) = connection_id.as_deref() {
+        let found = ctx.store.all("apps").into_iter().any(|app| {
+            owned_doc(&app, ctx.owner)
+                && text(&app, "id") == connection_id
+                && text(&app, "slug") == slug
+        });
+        if !found {
+            return if restart_attempt.is_some() {
+                Reply::error(
+                    409,
+                    "This sign-in changed. Use the newest window or try again.",
+                )
+            } else {
+                Reply::error(404, "This connected account is unavailable.")
+            };
+        }
+    }
     if let Some(def) = bundled_app(slug) {
         let discovery = build_bundled_discovery(def, return_to);
         let id = text(&discovery, "id");
@@ -1711,6 +1937,9 @@ fn start_composio_link(
 }
 
 fn create_mcp_discovery(ctx: &Ctx) -> Reply {
+    if !only_keys(&ctx.body, &["name", "endpoint", "auth", "clientIdRequired"]) {
+        return Reply::error(400, "Enter a name, server URL and authentication method.");
+    }
     let raw_name = match ctx.body.get("name").and_then(Value::as_str) {
         Some(n) => n.trim().to_string(),
         None => return Reply::error(400, "Enter a name of 1 to 80 characters."),
@@ -1719,7 +1948,7 @@ fn create_mcp_discovery(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Enter a name of 1 to 80 characters.");
     }
     let raw_endpoint = match ctx.body.get("endpoint").and_then(Value::as_str) {
-        Some(e) if !e.trim().is_empty() => {
+        Some(e) if !e.trim().is_empty() && e.trim().len() <= 2048 => {
             let t = e.trim();
             if t.contains("://") {
                 t.to_string()
@@ -1738,11 +1967,15 @@ fn create_mcp_discovery(ctx: &Ctx) -> Reply {
         Some(a @ ("oauth" | "bearer" | "x-api-key")) => a.to_string(),
         _ => return Reply::error(400, "Enter a name, server URL and authentication method."),
     };
-    let client_id_required = ctx
-        .body
-        .get("clientIdRequired")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let client_id_required = match ctx.body.get("clientIdRequired") {
+        None => false,
+        Some(value) => match value.as_bool() {
+            Some(value) => value,
+            None => {
+                return Reply::error(400, "Enter a name, server URL and authentication method.");
+            }
+        },
+    };
     if client_id_required && auth != "oauth" {
         return Reply::error(400, "Enter a name, server URL and authentication method.");
     }
@@ -1791,8 +2024,19 @@ fn create_mcp_discovery(ctx: &Ctx) -> Reply {
     Reply::ok(json!({ "id": id }))
 }
 
+fn discovery_expired(disc: &Value) -> bool {
+    parse_iso(&text(disc, "expiresAt"))
+        .map(|exp| exp <= crate::util::now())
+        .unwrap_or(false)
+}
+
 fn get_discovery(ctx: &Ctx, id: &str) -> Reply {
-    let Some(disc) = ctx.store.get("app_discoveries", id) else {
+    let Some(disc) = ctx
+        .store
+        .get("app_discoveries", id)
+        .filter(|disc| owned_doc(disc, ctx.owner))
+        .filter(|disc| !discovery_expired(disc))
+    else {
         return Reply::error(404, "App setup session not found.");
     };
     let grant = ctx.store.get("app_discovery_grants", id);
@@ -1834,12 +2078,19 @@ fn get_discovery(ctx: &Ctx, id: &str) -> Reply {
         "hints": disc.get("hints").cloned().unwrap_or_else(|| json!({})),
         "needsAddress": needs_address,
         "localAddress": disc.get("localAddress").cloned().unwrap_or(Value::Null),
-        "oauthStatus": disc.get("oauthStatus").cloned().unwrap_or(Value::Null),
+        "oauthStatus": match text(&disc, "oauthStatus").as_str() {
+            "completing" => json!("pending"),
+            "" => Value::Null,
+            other => json!(other),
+        },
         "oauthError": disc.get("oauthError").cloned().unwrap_or(Value::Null),
         "authorizationUrl": authorization_url,
         "attempt": attempt,
+        "setupUrl": disc.get("setupUrl").cloned().unwrap_or(Value::Null),
+        "setupText": disc.get("setupText").cloned().unwrap_or(Value::Null),
         "paths": paths,
     });
+
     if client_id_required {
         reply["callbackUrl"] = json!(format!("{}/api/apps/callback", ctx.live.origin()));
     }
@@ -1847,12 +2098,54 @@ fn get_discovery(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
+    if !only_keys(&ctx.body, &["instanceUrl", "token", "returnTo"]) {
+        return Reply::error(400, "Check the connection request.");
+    }
     let Some(mut disc) = ctx.store.get("app_discoveries", id) else {
         return Reply::error(404, "App setup session expired. Start again.");
     };
+    if !owned_doc(&disc, ctx.owner) || discovery_expired(&disc) {
+        return Reply::error(404, "App setup session expired. Start again.");
+    }
     let raw_instance = text(&ctx.body, "instanceUrl").trim().to_string();
-    if raw_instance.is_empty() {
+    let has_address_paths = disc
+        .get("paths")
+        .and_then(Value::as_array)
+        .is_some_and(|paths| !paths.is_empty());
+    if !disc
+        .get("needsAddress")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || has_address_paths
+    {
+        return Reply::error(400, "This connection does not take an address.");
+    }
+
+    if raw_instance.chars().count() < 3 || raw_instance.chars().count() > 2048 {
         return Reply::error(400, "Enter your instance URL first.");
+    }
+    if raw_instance.contains('?') || raw_instance.contains('#') {
+        return Reply::error(400, "Enter your instance address without ? or #.");
+    }
+    if ctx.body.get("token").is_some() {
+        let token = ctx.body.get("token").and_then(Value::as_str);
+        let valid = token
+            .map(|value| {
+                let value = value.trim();
+                value.chars().count() >= 8 && value.chars().count() <= 8192
+            })
+            .unwrap_or(false);
+        if !valid {
+            return Reply::error(400, "Check the connection request.");
+        }
+    }
+    if let Some(return_to) = ctx.body.get("returnTo") {
+        let valid = return_to
+            .as_str()
+            .is_some_and(|value| matches!(value, "apps" | "onboarding" | "window" | "desktop"));
+        if !valid {
+            return Reply::error(400, "Check the connection request.");
+        }
     }
     let normalized_base = if raw_instance.contains("://") {
         raw_instance
@@ -1947,9 +2240,59 @@ fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn authorize_discovery(ctx: &Ctx, id: &str) -> Reply {
+    if !only_keys(
+        &ctx.body,
+        &["clientId", "returnTo", "restart", "restartAttempt"],
+    ) {
+        return Reply::error(400, "Check the connection request.");
+    }
     let Some(disc) = ctx.store.get("app_discoveries", id) else {
         return Reply::error(404, "App setup session expired. Start again.");
     };
+    if !owned_doc(&disc, ctx.owner) || discovery_expired(&disc) {
+        return Reply::error(404, "App setup session expired. Start again.");
+    }
+    match text(&disc, "oauthStatus").as_str() {
+        "connected" => return Reply::error(409, "This app is already connected."),
+        "completing" => return Reply::error(409, "Sign-in is finishing. Wait a moment."),
+        _ => {}
+    }
+    let path = disc.pointer("/paths/0");
+    if path
+        .and_then(|path| path.get("auth"))
+        .and_then(Value::as_str)
+        != Some("oauth")
+    {
+        return Reply::error(400, "This connection uses a token.");
+    }
+    if let Some(client) = ctx.body.get("clientId") {
+        let valid = client.as_str().is_some_and(|value| {
+            let value = value.trim();
+            !value.is_empty() && value.chars().count() <= 500
+        });
+        if !valid {
+            return Reply::error(400, "Check the connection request.");
+        }
+    }
+    if let Some(return_to) = ctx.body.get("returnTo") {
+        let valid = return_to
+            .as_str()
+            .is_some_and(|value| matches!(value, "apps" | "onboarding" | "window" | "desktop"));
+        if !valid {
+            return Reply::error(400, "Check the connection request.");
+        }
+    }
+    if let Some(restart) = ctx.body.get("restart")
+        && !restart.is_boolean()
+    {
+        return Reply::error(400, "Check the connection request.");
+    }
+    if let Some(attempt) = ctx.body.get("restartAttempt")
+        && !attempt.is_null()
+        && !attempt.as_str().is_some_and(is_b64url_43)
+    {
+        return Reply::error(400, "Check the connection request.");
+    }
     let client_id = ctx
         .body
         .get("clientId")
@@ -2399,9 +2742,15 @@ fn save_mcp_connection(
 }
 
 fn complete_discovery(ctx: &Ctx, id: &str) -> Reply {
+    if !only_keys(&ctx.body, &["token", "accountName"]) {
+        return Reply::error(400, "Check the connection request.");
+    }
     let Some(disc) = ctx.store.get("app_discoveries", id) else {
         return Reply::error(404, "App setup session expired. Start again.");
     };
+    if !owned_doc(&disc, ctx.owner) || discovery_expired(&disc) {
+        return Reply::error(404, "App setup session expired. Start again.");
+    }
     let slug = text(&disc, "service");
     let name = text(&disc, "name");
     let is_manual_mcp = disc.get("isMcp").and_then(Value::as_bool).unwrap_or(false);
@@ -2420,7 +2769,7 @@ fn complete_discovery(ctx: &Ctx, id: &str) -> Reply {
         Some(Value::String(s)) => s.trim().to_string(),
         _ => String::new(),
     };
-    if token_raw.is_empty() {
+    if token_raw.is_empty() || token_raw.chars().count() > 8192 {
         return Reply::error(400, "Enter an access token or API key.");
     }
 
@@ -2776,6 +3125,12 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
     if !is_manual_mcp_service(service) || bundled_app(service).is_some() {
         return Reply::error(404, "This custom MCP server is unavailable.");
     }
+    if !only_keys(&ctx.body, &["name"]) {
+        return Reply::error(
+            400,
+            "To rename this server, enter a name of 1 to 80 characters.",
+        );
+    }
     let Some(next_name) = ctx
         .body
         .get("name")
@@ -2791,7 +3146,12 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
 
     let mut updated = 0;
     for mut app in ctx.store.all("apps") {
-        if text(&app, "slug") == service {
+        if text(&app, "slug") == service
+            && app
+                .get("accessPaths")
+                .and_then(Value::as_array)
+                .is_some_and(|paths| paths.iter().any(|path| text(path, "kind") == "mcp"))
+        {
             let id = text(&app, "id");
             if let Some(obj) = app.as_object_mut() {
                 obj.insert("name".to_string(), json!(next_name));
@@ -2809,10 +3169,16 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
 }
 
 fn disconnect_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
+    if !is_valid_slug(slug) {
+        return Reply::error(404, "This connected account is unavailable.");
+    }
+    if !is_uuid(conn_id) {
+        return Reply::error(400, "Check the connection request.");
+    }
     let Some(doc) = ctx.store.get("apps", conn_id) else {
         return Reply::error(404, "This connected account is unavailable.");
     };
-    if text(&doc, "slug") != slug {
+    if text(&doc, "slug") != slug || !owned_doc(&doc, ctx.owner) {
         return Reply::error(404, "This connected account is unavailable.");
     }
     ctx.store.delete("apps", conn_id);
@@ -3924,5 +4290,605 @@ mod tests {
         assert_eq!(executed["successful"], json!(true));
 
         let _ = srv_handle.join();
+    }
+
+    fn route(
+        store: &Arc<Store>,
+        live: &Arc<Live>,
+        runtime: &Arc<RuntimeManager>,
+        owner: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> Reply {
+        let query = HashMap::new();
+        let ctx = Ctx {
+            method,
+            path,
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live,
+            runtime,
+            owner,
+        };
+        handle(&ctx).expect("handled")
+    }
+
+    #[test]
+    fn setup_status_validates_hashes_connection_ids_and_unknown_fields() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let hash = "a".repeat(64);
+        let connection = "30000000-0000-4000-8000-000000000001";
+
+        for body in [
+            json!({}),
+            json!({ "hashes": [] }),
+            json!({ "hashes": ["A".repeat(64)] }),
+            json!({ "hashes": [hash.clone()], "extra": true }),
+            json!({ "hashes": [hash.clone()], "connectionIds": ["not-a-uuid"] }),
+            json!({ "hashes": [hash.clone()], "pairingUrl": "not a url" }),
+        ] {
+            let reply = route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-status",
+                body,
+            );
+            assert_eq!(reply.status, 400, "{:?}", reply.body);
+        }
+
+        let too_many: Vec<String> = (0..101).map(|index| format!("{index:064x}")).collect();
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-status",
+                json!({ "hashes": too_many })
+            )
+            .status,
+            400
+        );
+
+        let ok = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/setup-status",
+            json!({
+                "hashes": [hash.clone()],
+                "connectionIds": [connection],
+                "pairingUrl": "https://example.com/pair"
+            }),
+        );
+        assert_eq!(ok.status, 200);
+        assert_eq!(ok.body["completed"], json!([]));
+        assert_eq!(ok.body["apps"], json!([]));
+    }
+
+    #[test]
+    fn setup_return_and_cancel_require_live_pending_links() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let id = "40000000-0000-4000-8000-000000000001";
+        let hash = "b".repeat(64);
+        let expires = iso(crate::util::now() + ChronoDuration::minutes(5));
+        store
+            .put(
+                "app_discoveries",
+                id,
+                &json!({
+                    "id": id,
+                    "service": "linear",
+                    "name": "Linear",
+                    "linkHash": hash,
+                    "oauthStatus": "pending",
+                    "oauthStateHash": "c".repeat(64),
+                    "expiresAt": expires,
+                }),
+            )
+            .unwrap();
+        store
+            .put("app_discovery_grants", id, &json!({ "id": id }))
+            .unwrap();
+
+        for body in [
+            json!({ "hash": hash, "returnTo": "apps" }),
+            json!({ "hash": hash, "returnTo": "desktop", "extra": true }),
+        ] {
+            assert_eq!(
+                route(
+                    &store,
+                    &live,
+                    &runtime,
+                    "owner",
+                    "POST",
+                    "/api/apps/setup-return",
+                    body
+                )
+                .status,
+                400
+            );
+        }
+        let returned = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/setup-return",
+            json!({ "hash": hash, "returnTo": "desktop" }),
+        );
+        assert_eq!(returned.status, 200);
+        assert_eq!(
+            store.get("app_discoveries", id).unwrap()["callbackReturnTo"],
+            json!("desktop")
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-return",
+                json!({ "hash": "e".repeat(64), "returnTo": "desktop" })
+            )
+            .status,
+            409
+        );
+
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-cancel",
+                json!({ "hash": "F".repeat(64) })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-cancel",
+                json!({ "hash": hash })
+            )
+            .status,
+            200
+        );
+        let cancelled = store.get("app_discoveries", id).unwrap();
+        assert_eq!(cancelled["oauthStatus"], json!("cancelled"));
+        assert!(cancelled["oauthStateHash"].is_null());
+        assert!(store.get("app_discovery_grants", id).is_none());
+    }
+
+    #[test]
+    fn discovery_routes_validate_ids_and_expire_sessions() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/apps/discovery/not-a-uuid",
+                Value::Null
+            )
+            .status,
+            400
+        );
+
+        let expired = "50000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "app_discoveries",
+                expired,
+                &json!({
+                    "id": expired,
+                    "service": "linear",
+                    "name": "Linear",
+                    "expiresAt": iso(crate::util::now() - ChronoDuration::minutes(1)),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                &format!("/api/apps/discovery/{expired}"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+
+        let live_id = "50000000-0000-4000-8000-000000000002";
+        store
+            .put(
+                "app_discoveries",
+                live_id,
+                &json!({
+                    "id": live_id,
+                    "service": "linear",
+                    "name": "Linear",
+                    "oauthStatus": "completing",
+                    "catalogApp": true,
+                    "paths": [],
+                    "expiresAt": iso(crate::util::now() + ChronoDuration::minutes(5)),
+                }),
+            )
+            .unwrap();
+        let reply = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            &format!("/api/apps/discovery/{live_id}"),
+            Value::Null,
+        );
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body["oauthStatus"], json!("pending"));
+        assert_eq!(reply.body["service"], json!("linear"));
+    }
+
+    #[test]
+    fn mcp_servers_list_only_connected_owned_mcp_connections() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let server = "60000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "apps",
+                server,
+                &json!({
+                    "id": server,
+                    "slug": "mcp-0123456789abcdef01234567",
+                    "name": "Local Docs",
+                    "accountName": "Docs",
+                    "status": "connected",
+                    "accessPaths": [{ "id": "70000000-0000-4000-8000-000000000001", "kind": "mcp" }],
+                    "toolSchemas": [{ "name": "ping_tool", "description": "Ping", "inputSchema": { "type": "object" } }],
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "apps",
+                "60000000-0000-4000-8000-000000000002",
+                &json!({ "id": "60000000-0000-4000-8000-000000000002", "slug": "mcp-dead", "status": "disconnected", "accessPaths": [{ "kind": "mcp" }] }),
+            )
+            .unwrap();
+        store
+            .put(
+                "apps",
+                "60000000-0000-4000-8000-000000000003",
+                &json!({ "id": "60000000-0000-4000-8000-000000000003", "slug": "mcp-owned-elsewhere", "status": "connected", "owner": "other", "accessPaths": [{ "kind": "mcp" }] }),
+            )
+            .unwrap();
+
+        let listed = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps/mcp",
+            Value::Null,
+        );
+        assert_eq!(listed.status, 200);
+        let servers = listed.body.as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["connectionId"], json!(server));
+        assert_eq!(servers[0]["tools"][0]["name"], json!("ping_tool"));
+
+        let detail = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps/mcp/mcp-0123456789abcdef01234567",
+            Value::Null,
+        );
+        assert_eq!(detail.status, 200);
+        assert_eq!(detail.body["name"], json!("Local Docs"));
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/apps/mcp/mcp-ffffffffffffffffffffffff",
+                Value::Null
+            )
+            .status,
+            404
+        );
+    }
+
+    #[test]
+    fn discovered_lists_owned_non_browser_connections() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        store
+            .put(
+                "apps",
+                "80000000-0000-4000-8000-000000000001",
+                &json!({ "id": "80000000-0000-4000-8000-000000000001", "slug": "linear", "name": "Linear", "status": "connected", "accessPaths": [{ "kind": "mcp" }] }),
+            )
+            .unwrap();
+        store
+            .put(
+                "apps",
+                "80000000-0000-4000-8000-000000000002",
+                &json!({ "id": "80000000-0000-4000-8000-000000000002", "slug": "browser-app", "name": "Browser", "owner": "owner", "status": "connected", "accessPaths": [{ "kind": "browser" }] }),
+            )
+            .unwrap();
+        let reply = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/discovered",
+            Value::Null,
+        );
+        assert_eq!(reply.status, 200);
+        let connections = reply.body["connections"].as_array().unwrap();
+        assert_eq!(connections.len(), 1);
+        assert_eq!(connections[0]["slug"], json!("linear"));
+        assert_eq!(reply.body["ready"], json!(false));
+    }
+
+    #[test]
+    fn connect_validates_body_slug_and_saved_account() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let connection = "90000000-0000-4000-8000-000000000001";
+        let attempt = "A".repeat(43);
+
+        for body in [
+            json!({ "returnTo": "email" }),
+            json!({ "unknown": true }),
+            json!({ "connectionId": "not-a-uuid" }),
+            json!({ "restartAttempt": "short" }),
+            json!({ "connectionId": connection, "newAccount": true }),
+        ] {
+            assert_eq!(
+                route(
+                    &store,
+                    &live,
+                    &runtime,
+                    "owner",
+                    "POST",
+                    "/api/apps/linear/connect",
+                    body
+                )
+                .status,
+                400
+            );
+        }
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/linear/connect",
+                json!({ "connectionId": connection })
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/linear/connect",
+                json!({ "connectionId": connection, "restartAttempt": attempt })
+            )
+            .status,
+            409
+        );
+
+        let started = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/linear/connect",
+            Value::Null,
+        );
+        assert_eq!(started.status, 200);
+        assert!(
+            started.body["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("/apps?connect=")
+        );
+    }
+
+    #[test]
+    fn app_icons_are_owner_scoped_with_hardening_headers() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let id = "a0000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "apps",
+                id,
+                &json!({ "id": id, "slug": "linear", "name": "Linear", "status": "connected", "owner": "owner" }),
+            )
+            .unwrap();
+
+        let icon = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            &format!("/api/apps/{id}/icon"),
+            Value::Null,
+        );
+        assert_eq!(icon.status, 200);
+        assert!(
+            icon.extra_headers
+                .iter()
+                .any(|(name, value)| name == "Content-Security-Policy"
+                    && value.contains("default-src 'none'"))
+        );
+        assert!(
+            icon.extra_headers
+                .iter()
+                .any(|(name, _)| name == "X-Content-Type-Options")
+        );
+
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "other",
+                "GET",
+                &format!("/api/apps/{id}/icon"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/apps/catalog/linear/icon",
+                Value::Null
+            )
+            .status,
+            200
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "GET",
+                "/api/apps/catalog/not a slug/icon",
+                Value::Null
+            )
+            .status,
+            404
+        );
+    }
+
+    #[test]
+    fn disconnect_requires_uuid_slug_and_owner() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let id = "b0000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "apps",
+                id,
+                &json!({ "id": id, "slug": "linear", "name": "Linear", "owner": "owner" }),
+            )
+            .unwrap();
+
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                &format!("/api/apps/notion/accounts/{id}/disconnect"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "other",
+                "POST",
+                &format!("/api/apps/linear/accounts/{id}/disconnect"),
+                Value::Null
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/linear/accounts/not-a-uuid/disconnect",
+                Value::Null
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                &format!("/api/apps/linear/accounts/{id}/disconnect"),
+                Value::Null
+            )
+            .status,
+            200
+        );
+        assert!(store.get("apps", id).is_none());
     }
 }
