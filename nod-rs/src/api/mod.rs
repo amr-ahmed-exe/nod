@@ -16,6 +16,7 @@ pub mod memory;
 pub mod misc;
 pub mod onboarding;
 pub mod pages;
+pub mod payments;
 pub mod phone_offer;
 mod schedule_runner;
 pub mod schedules;
@@ -141,6 +142,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| onboarding::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
+        .or_else(|| payments::handle(ctx))
         .or_else(|| phone_offer::handle(ctx))
         .or_else(|| vault::handle(ctx))
         .or_else(|| channels::handle(ctx))
