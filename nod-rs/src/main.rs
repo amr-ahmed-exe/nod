@@ -10,6 +10,7 @@ mod llm;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;
+mod speech;
 #[cfg(feature = "desktop")]
 mod tray;
 mod updater;

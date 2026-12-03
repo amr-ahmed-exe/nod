@@ -20,6 +20,7 @@ pub mod payments;
 pub mod phone_offer;
 mod schedule_runner;
 pub mod schedules;
+pub mod speech;
 pub mod tasks;
 pub mod traces;
 pub mod usage;
@@ -162,6 +163,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| phone_offer::handle(ctx))
         .or_else(|| vault::handle(ctx))
         .or_else(|| channels::handle(ctx))
+        .or_else(|| speech::handle(ctx))
         .or_else(|| apps::handle(ctx))
         .or_else(|| feedback::handle(ctx))
         .or_else(|| misc::handle(ctx))
