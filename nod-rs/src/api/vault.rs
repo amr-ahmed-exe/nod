@@ -149,6 +149,16 @@ pub fn encrypt_secret(plain: &str) -> Result<String, String> {
     dpapi::protect(plain)
 }
 
+pub(crate) fn save_login_from_browser(
+    store: &Store,
+    owner: &str,
+    raw: &Value,
+) -> Result<(), (u16, String)> {
+    save_login(store, owner, raw)
+        .map(|_| ())
+        .map_err(|failure| (failure.status, failure.message))
+}
+
 pub fn decrypt_secret(encoded: &str) -> Result<String, String> {
     dpapi::unprotect(encoded)
 }

@@ -15,6 +15,7 @@ import type {
   CardExpiryField,
   CredentialInput,
   CredentialSubmission,
+  TypedLogin,
   BrowserControl,
   BrowserPage,
 } from '../../ports/computer.ts';
@@ -54,7 +55,8 @@ interface BrowserState {
   secrets: Set<string>;
   refs: Map<string, BrowserControl>;
   refVersions: Map<string, number>;
-  typed?: { value: string; origin: string; field: number; fresh: boolean };
+  typed?: { value: string; origin: string; field: number; fresh: boolean; at: number };
+  accounts?: { value: string; origin: string; at: number }[];
   pageSize?: [number, number];
   signInMethods?: { document: string; origin: string; controls: Map<string, BoundSignInControl> };
   privateDocument?: string;
@@ -2172,36 +2174,60 @@ export function createAgentBrowserComputer(options: {
           { action: 'wheel', deltaX: input.deltaX, deltaY: input.deltaY },
           signal,
         );
-      if (input.type === 'text') {
+      if (input.type === 'text')
         await requestDaemon(
           socket,
           { action: 'keyboard', subaction: 'type', text: input.text },
           signal,
         );
-        const typed = await evaluate(
-          state,
-          "(() => { const field = document.activeElement; return field instanceof HTMLInputElement && field.type === 'password' ? [field.value, [...document.querySelectorAll('input[type=\"password\"]')].indexOf(field)] : null; })()",
-          signal,
-        );
-        const [secret, field] = z.tuple([z.string(), z.number()]).catch(['', -1]).parse(typed);
-        if (secret) {
-          const origin = new URL(await currentUrl(state, signal)).origin;
-          const earlier = state.typed;
-          if (
-            earlier?.fresh &&
-            earlier.origin === origin &&
-            earlier.field === field &&
-            secret.startsWith(earlier.value)
-          )
-            state.secrets.delete(earlier.value);
-          state.typed = { value: secret, origin, field, fresh: !state.secrets.has(secret) };
-          state.secrets.add(secret);
-          await saveState(state);
-        }
-      }
       if (input.type === 'key')
         await requestDaemon(socket, { action: 'press', key: input.key }, signal);
+      if (input.type !== 'text' && input.type !== 'key') return;
+      const read = z
+        .tuple([z.string(), z.string(), z.number().nullable()])
+        .nullable()
+        .catch(null)
+        .parse(
+          await evaluate(
+            state,
+            "(() => { const field = document.activeElement; if (!(field instanceof HTMLInputElement)) return null; if (field.type === 'password') return [location.origin, field.value, [...document.querySelectorAll('input[type=\"password\"]')].indexOf(field)]; return ['email', 'text', 'tel'].includes(field.type) ? [location.origin, field.value, null] : null; })()",
+            signal,
+          ).catch(() => null),
+        );
+      if (!read?.[1]) return;
+      const [origin, value, field] = read;
+      if (field === null) {
+        state.accounts = [...(state.accounts ?? []), { value, origin, at: Date.now() }].slice(-5);
+        return;
+      }
+      const earlier = state.typed;
+      if (
+        earlier?.fresh &&
+        earlier.origin === origin &&
+        earlier.field === field &&
+        value.startsWith(earlier.value)
+      )
+        state.secrets.delete(earlier.value);
+      state.typed = {
+        value,
+        origin,
+        field,
+        fresh: !state.secrets.has(value),
+        at: Date.now(),
+      };
+      state.secrets.add(value);
+      await saveState(state);
     });
+  }
+
+  async function typedLogin(id: string, since: number): Promise<TypedLogin | undefined> {
+    const state = browsers.get(threadIdentity(id));
+    const typed = state?.typed;
+    if (!typed || typed.at < since) return undefined;
+    const account = state.accounts?.findLast(
+      (entry) => entry.origin === typed.origin && entry.at >= since && entry.at <= typed.at,
+    );
+    return { origin: typed.origin, username: account?.value ?? '', password: typed.value };
   }
 
   async function* view(id: string, signal: AbortSignal): AsyncGenerator<Buffer> {
@@ -2408,6 +2434,7 @@ export function createAgentBrowserComputer(options: {
     download: tracked(download),
     screenshot: tracked(getScreenshot),
     control: tracked(control),
+    typedLogin,
     view,
     screenStatus: (id) => screenStatuses.get(threadIdentity(id)) ?? { state: 'unavailable' },
     injectCredentials: tracked(injectCredentials),

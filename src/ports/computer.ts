@@ -143,6 +143,11 @@ export interface CardEntry {
 export interface CredentialSubmission {
   status: 'submitted';
 }
+export interface TypedLogin {
+  origin: string;
+  username: string;
+  password: string;
+}
 export interface Computer {
   bindProfile(threadId: string, profileId: string): Promise<void>;
   deleteProfile(profileId: string): Promise<void>;
@@ -164,6 +169,7 @@ export interface Computer {
     signal?: AbortSignal,
   ): Promise<string | void>;
   view(threadId: string, signal: AbortSignal): AsyncIterable<Buffer>;
+  typedLogin?(threadId: string, since: number): Promise<TypedLogin | undefined>;
   screenStatus(threadId: string): {
     state: 'live' | 'last_known' | 'unavailable';
     capturedAt?: string;

@@ -6,7 +6,7 @@ use crate::runtime::browser_bridge::BridgeError;
 use crate::runtime::errors::Redactor;
 use crate::runtime::storage;
 use crate::server::Live;
-use crate::util::url_encode_component;
+use crate::util::{parse_iso, url_encode_component};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,6 +71,19 @@ struct PendingFrame {
     browser_id: String,
     origin: Option<String>,
     created_at: Instant,
+}
+
+#[derive(Clone)]
+struct SavableLogin {
+    origin: String,
+    username: String,
+    password: String,
+    created_at: Instant,
+}
+
+fn savable_logins() -> &'static Mutex<HashMap<String, SavableLogin>> {
+    static LOGINS: OnceLock<Mutex<HashMap<String, SavableLogin>>> = OnceLock::new();
+    LOGINS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn pending_frames() -> &'static Mutex<HashMap<String, PendingFrame>> {
@@ -177,6 +190,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if path == "/api/browser-handoff/frame-ack" && method == "POST" {
         return Some(handoff_frame_ack(ctx));
+    }
+    if path == "/api/browser-handoff/save-login" && method == "POST" {
+        return Some(handoff_save_login(ctx));
     }
     if path == "/api/browser-handoff/navigate" && method == "POST" {
         return Some(handoff_navigate(ctx));
@@ -1464,6 +1480,7 @@ fn handoff_done(ctx: &Ctx) -> Reply {
     let Some(browser) = active_handoff_browser(ctx, turn_id) else {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
+    let login = typed_login(ctx, turn_id, &browser);
     let record = json!({
         "id": turn_id,
         "owner": ctx.owner,
@@ -1477,8 +1494,108 @@ fn handoff_done(ctx: &Ctx) -> Reply {
     if let Ok(mut frames) = pending_frames().lock() {
         frames.retain(|_, frame| frame.turn_id != turn_id);
     }
+    let mut body = json!({ "ok": true });
+    if let Some(login) = login {
+        let host = login_host(&login.origin);
+        if let Ok(mut logins) = savable_logins().lock() {
+            logins.retain(|_, entry| entry.created_at.elapsed() < Duration::from_secs(600));
+            logins.insert(turn_id.to_string(), login);
+        }
+        body["savableLogin"] = json!({ "host": host });
+    }
     ctx.refresh();
-    Reply::ok(json!({ "ok": true }))
+    Reply::ok(body)
+}
+
+fn typed_login(ctx: &Ctx, turn_id: &str, browser: &str) -> Option<SavableLogin> {
+    let turn = ctx.store.get("turns", turn_id)?;
+    let since = parse_iso(&text(&turn, "finishedAt"))
+        .map(|at| at.timestamp_millis())
+        .unwrap_or(0);
+    let result = ctx
+        .runtime
+        .browser_request(
+            browser,
+            "typedLogin",
+            Some(json!({ "since": since })),
+            ACTION_TIMEOUT,
+        )
+        .ok()?;
+    let origin = text(&result, "origin");
+    let password = text(&result, "password");
+    if origin.is_empty() || password.is_empty() || !savable_origin(&origin) {
+        return None;
+    }
+    Some(SavableLogin {
+        origin,
+        username: text(&result, "username"),
+        password,
+        created_at: Instant::now(),
+    })
+}
+
+fn savable_origin(origin: &str) -> bool {
+    let lower = origin.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return lower.len() > 8;
+    }
+    let Some(rest) = lower.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest.split(['/', ':']).next().unwrap_or("");
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+fn login_host(origin: &str) -> String {
+    origin
+        .split("://")
+        .nth(1)
+        .unwrap_or(origin)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(100)
+        .collect()
+}
+
+fn handoff_save_login(ctx: &Ctx) -> Reply {
+    if only_keys(&ctx.body, &["turnId"]).is_err() {
+        return Reply::error(400, "Choose a browser handoff.");
+    }
+    let Some(turn_id) = ctx.body.get("turnId").and_then(Value::as_str) else {
+        return Reply::error(400, "Choose a browser handoff.");
+    };
+    if !is_uuid(turn_id) {
+        return Reply::error(400, "Choose a browser handoff.");
+    }
+    let login = savable_logins().lock().ok().and_then(|mut logins| {
+        logins.retain(|_, entry| entry.created_at.elapsed() < Duration::from_secs(600));
+        logins.get(turn_id).cloned()
+    });
+    let Some(login) = login else {
+        return Reply::error(
+            409,
+            "This login is no longer available to save. Sign in again and save it right after you return.",
+        );
+    };
+    let raw = json!({
+        "kind": "login",
+        "label": login_host(&login.origin),
+        "origin": login.origin,
+        "username": login.username,
+        "password": login.password,
+    });
+    match super::vault::save_login_from_browser(ctx.store, ctx.owner, &raw) {
+        Ok(()) => {
+            if let Ok(mut logins) = savable_logins().lock() {
+                logins.remove(turn_id);
+            }
+            ctx.refresh();
+            Reply::ok(json!({ "ok": true }))
+        }
+        Err((status, message)) => Reply::error(status, message),
+    }
 }
 
 fn handoff_frame_ack(ctx: &Ctx) -> Reply {
@@ -2559,5 +2676,70 @@ mod tests {
             .status,
             400
         );
+    }
+
+    #[test]
+    fn save_login_stores_one_entry_and_never_lists_the_password() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let live = std::sync::Arc::new(Live::default());
+        let runtime = std::sync::Arc::new(crate::runtime::RuntimeManager::new(live.clone()));
+        let turn = "10000000-0000-4000-8000-000000000001";
+        savable_logins().lock().unwrap().insert(
+            turn.to_string(),
+            SavableLogin {
+                origin: "https://example.com".to_string(),
+                username: "ada@example.com".to_string(),
+                password: "correct horse battery".to_string(),
+                created_at: Instant::now(),
+            },
+        );
+        let bad = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/browser-handoff/save-login",
+            json!({ "turnId": turn, "extra": true }),
+        );
+        assert_eq!(bad.status, 400);
+        let saved = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/browser-handoff/save-login",
+            json!({ "turnId": turn }),
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert!(savable_logins().lock().unwrap().get(turn).is_none());
+        let again = reply_for(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/browser-handoff/save-login",
+            json!({ "turnId": turn }),
+        );
+        assert_eq!(again.status, 409);
+        let query = std::collections::HashMap::new();
+        let list = crate::api::dispatch(&Ctx {
+            method: "GET",
+            path: "/api/vault",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        });
+        assert_eq!(list.status, 200);
+        let body = list.body.to_string();
+        assert!(body.contains("ada@example.com"));
+        assert!(!body.contains("correct horse battery"));
     }
 }

@@ -83,6 +83,8 @@ async function dispatch(
     }
     case 'currentPage':
       return computer.currentPage(request.threadId, request.input);
+    case 'typedLogin':
+      return (await computer.typedLogin?.(request.threadId, request.since)) ?? null;
     case 'signInMethods':
       if (!computer.signInMethods) throw new Error('Sign-in choices are not available.');
       return computer.signInMethods(request.threadId, request.origin, request.methods, signal);

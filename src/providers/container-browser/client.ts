@@ -553,6 +553,12 @@ export function createBridgeComputer(options: {
           ...(step ? { input: step } : {}),
         }),
       ),
+    typedLogin: async (id, since) =>
+      z
+        .object({ origin: z.string(), username: z.string(), password: z.string() })
+        .nullable()
+        .parse(await call({ method: 'typedLogin', threadId: threadIdentity(id), since })) ??
+      undefined,
     signInMethods: async (id, origin, methods, signal) =>
       z
         .object({
