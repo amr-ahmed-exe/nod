@@ -613,24 +613,43 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
 }
 
 fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&str>) {
-    let (bytes, content_type) = reply.raw.unwrap_or_else(|| {
+    let Reply {
+        status,
+        body,
+        raw,
+        stream,
+        location,
+        extra_headers,
+    } = reply;
+    let mut headers = Vec::new();
+    if let Some(location) = location.as_deref() {
+        push_header(&mut headers, "Location", location);
+    }
+    if let Some((reader, content_type)) = stream {
+        push_header(&mut headers, "Content-Type", &content_type);
+        push_header(&mut headers, "Cache-Control", "no-store");
+        for (name, val) in &extra_headers {
+            push_header(&mut headers, name, val);
+        }
+        let mut response = Response::new(StatusCode(status), headers, reader, None, None);
+        add_security_headers(&mut response, cors_origin);
+        let _ = request.respond(response);
+        return;
+    }
+    let (bytes, content_type) = raw.unwrap_or_else(|| {
         (
-            reply.body.to_string().into_bytes(),
+            body.to_string().into_bytes(),
             "application/json; charset=utf-8".to_string(),
         )
     });
     let length = bytes.len();
-    let mut headers = Vec::new();
-    if let Some(location) = reply.location.as_deref() {
-        push_header(&mut headers, "Location", location);
-    }
     push_header(&mut headers, "Content-Type", &content_type);
     push_header(&mut headers, "Cache-Control", "no-store");
-    for (name, val) in &reply.extra_headers {
+    for (name, val) in &extra_headers {
         push_header(&mut headers, name, val);
     }
     let mut response = Response::new(
-        StatusCode(reply.status),
+        StatusCode(status),
         headers,
         std::io::Cursor::new(bytes),
         Some(length),

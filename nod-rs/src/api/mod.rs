@@ -51,6 +51,7 @@ pub struct Reply {
     pub status: u16,
     pub body: Value,
     pub raw: Option<(Vec<u8>, String)>,
+    pub stream: Option<(Box<dyn std::io::Read + Send>, String)>,
     pub location: Option<String>,
     pub extra_headers: Vec<(String, String)>,
 }
@@ -61,6 +62,7 @@ impl Reply {
             status,
             body,
             raw: None,
+            stream: None,
             location: None,
             extra_headers: Vec::new(),
         }
@@ -79,6 +81,7 @@ impl Reply {
             status,
             body: Value::Null,
             raw: Some((body.into_bytes(), content_type.to_string())),
+            stream: None,
             location: None,
             extra_headers: Vec::new(),
         }
@@ -89,6 +92,18 @@ impl Reply {
             status,
             body: Value::Null,
             raw: Some((body, content_type)),
+            stream: None,
+            location: None,
+            extra_headers: Vec::new(),
+        }
+    }
+
+    pub fn stream(status: u16, reader: Box<dyn std::io::Read + Send>, content_type: &str) -> Self {
+        Self {
+            status,
+            body: Value::Null,
+            raw: None,
+            stream: Some((reader, content_type.to_string())),
             location: None,
             extra_headers: Vec::new(),
         }
@@ -99,6 +114,7 @@ impl Reply {
             status: 302,
             body: Value::Null,
             raw: Some((Vec::new(), "text/html; charset=utf-8".to_string())),
+            stream: None,
             location: Some(location.into()),
             extra_headers: Vec::new(),
         }

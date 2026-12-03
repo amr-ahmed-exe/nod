@@ -9,7 +9,7 @@ use crate::server::Live;
 use crate::util::url_encode_component;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1588,6 +1588,130 @@ fn capture_png(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
     }
 }
 
+struct FrameStream {
+    store: Arc<Store>,
+    live: Arc<Live>,
+    runtime: Arc<crate::runtime::RuntimeManager>,
+    owner: String,
+    turn_id: String,
+    browser: String,
+    view: Option<String>,
+    origin: Option<String>,
+    buffer: Vec<u8>,
+    offset: usize,
+    done: bool,
+}
+
+impl FrameStream {
+    fn open(&self) -> bool {
+        let query = HashMap::new();
+        let ctx = Ctx {
+            method: "GET",
+            path: "",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "",
+            store: &self.store,
+            live: &self.live,
+            runtime: &self.runtime,
+            owner: &self.owner,
+        };
+        active_handoff_browser(&ctx, &self.turn_id).as_deref() == Some(self.browser.as_str())
+    }
+
+    fn acknowledge(&self) -> bool {
+        let Some(view) = &self.view else {
+            return true;
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let waiting = pending_frames()
+                .lock()
+                .ok()
+                .and_then(|frames| {
+                    frames.get(view).map(|pending| {
+                        pending.turn_id == self.turn_id
+                            && pending.created_at.elapsed() < Duration::from_secs(10)
+                    })
+                })
+                .unwrap_or(false);
+            if !waiting {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn publish(&self) {
+        if let Some(view) = &self.view
+            && let Ok(mut frames) = pending_frames().lock()
+        {
+            frames.insert(
+                view.clone(),
+                PendingFrame {
+                    turn_id: self.turn_id.clone(),
+                    browser_id: self.browser.clone(),
+                    origin: self.origin.clone(),
+                    created_at: Instant::now(),
+                },
+            );
+        }
+    }
+}
+
+impl std::io::Read for FrameStream {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        while self.offset >= self.buffer.len() {
+            if self.done {
+                return Ok(0);
+            }
+            if !self.acknowledge() {
+                self.done = true;
+                return Ok(0);
+            }
+            self.buffer.clear();
+            self.offset = 0;
+            if !self.open() {
+                self.done = true;
+                return Ok(0);
+            }
+            let frame = match self.runtime.browser_request(
+                &self.browser,
+                "screenshot",
+                None,
+                SCREENSHOT_TIMEOUT,
+            ) {
+                Ok(Value::String(encoded)) => decode_base64(&encoded)
+                    .filter(|bytes| bytes.len() >= FRAME_MIN_BYTES && valid_png(bytes)),
+                _ => None,
+            };
+            let Some(frame) = frame else {
+                self.done = true;
+                return Ok(0);
+            };
+            let Ok(length) = u32::try_from(frame.len()) else {
+                self.done = true;
+                return Ok(0);
+            };
+            self.buffer.extend_from_slice(&length.to_be_bytes());
+            self.buffer.extend_from_slice(&frame);
+            self.publish();
+            std::thread::sleep(Duration::from_millis(350));
+        }
+        let count = out.len().min(self.buffer.len() - self.offset);
+        out[..count].copy_from_slice(&self.buffer[self.offset..self.offset + count]);
+        self.offset += count;
+        Ok(count)
+    }
+}
+
 fn handoff_stream(ctx: &Ctx) -> Reply {
     let Some(turn_id) = ctx.param("turnId") else {
         return Reply::error(400, "Choose a browser handoff.");
@@ -1614,13 +1738,6 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
     let Some(browser) = active_handoff_browser(ctx, &turn_id) else {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
-    if let Some(view) = view.as_deref()
-        && let Ok(frames) = pending_frames().lock()
-        && let Some(pending) = frames.get(view)
-        && pending.created_at.elapsed() < Duration::from_secs(10)
-    {
-        return Reply::error(409, "The browser frame is still waiting.");
-    }
     let bytes = match capture_png(ctx, &browser) {
         Ok(bytes) => bytes,
         Err(reply) => return reply,
@@ -1629,11 +1746,11 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     }
     let origin = origin_for(ctx.runtime.as_ref(), &browser);
-    if let Some(view) = view
+    if let Some(view) = &view
         && let Ok(mut frames) = pending_frames().lock()
     {
         frames.insert(
-            view,
+            view.clone(),
             PendingFrame {
                 turn_id: turn_id.clone(),
                 browser_id: browser.clone(),
@@ -1646,12 +1763,28 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
         Ok(length) => length,
         Err(_) => return Reply::error(502, "The browser frame is too large."),
     };
-    let mut body = Vec::with_capacity(bytes.len() + 4);
-    body.extend_from_slice(&length.to_be_bytes());
-    body.extend_from_slice(&bytes);
-    let mut reply = Reply::bytes(200, body, "application/octet-stream".to_string())
-        .with_header("X-Content-Type-Options", "nosniff")
-        .with_header("X-Accel-Buffering", "no");
+    let mut buffer = Vec::with_capacity(bytes.len() + 4);
+    buffer.extend_from_slice(&length.to_be_bytes());
+    buffer.extend_from_slice(&bytes);
+    let mut reply = Reply::stream(
+        200,
+        Box::new(FrameStream {
+            store: Arc::clone(ctx.store),
+            live: Arc::clone(ctx.live),
+            runtime: Arc::clone(ctx.runtime),
+            owner: ctx.owner.to_string(),
+            turn_id,
+            browser,
+            view,
+            origin: origin.clone(),
+            buffer,
+            offset: 0,
+            done: false,
+        }),
+        "application/octet-stream",
+    )
+    .with_header("X-Content-Type-Options", "nosniff")
+    .with_header("X-Accel-Buffering", "no");
     if let Some(origin) = origin {
         reply = reply.with_header("X-Frame-Origin", origin);
     }
