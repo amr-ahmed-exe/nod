@@ -182,6 +182,197 @@
   --border: var(--gray-80);
 }
 
+:root[data-theme='amoled'] {
+  color-scheme: dark;
+  --link-hover: var(--pink-20);
+  --background: #000000;
+  --sidebar: #050507;
+  --surface: #0b0b0e;
+  --surface-overlay: #141418;
+  --surface-subtle: #09090c;
+  --surface-inset: #121216;
+  --hover: #18181d;
+  --foreground: #fafafa;
+  --text-secondary: #d4d4d8;
+  --muted-foreground: #a1a1aa;
+  --accent: var(--brand-pink);
+  --accent-soft: #4d0020;
+  --accent-border: var(--pink-70);
+  --chat-sent: #4d0020;
+  --chat-sent-foreground: #ffffff;
+  --control: color-mix(in srgb, #ffffff 11%, transparent);
+  --control-hover: color-mix(in srgb, #ffffff 19%, transparent);
+  --control-active: color-mix(in srgb, #ffffff 15%, transparent);
+  --input-background: #050507;
+  --input: #27272a;
+  --input-hover: #3f3f46;
+  --switch-off: #71717a;
+  --switch-thumb: #000000;
+  --border: #242429;
+  --ring: var(--brand-pink);
+  --selection: #5a0026;
+  --dot-grid: #27272a;
+  --error: #ffacb9;
+  --error-soft: #361822;
+  --success: #96d6b0;
+  --success-soft: #162b21;
+  --warning: #e8c38e;
+  --warning-soft: #302516;
+  --info: #c5b5f5;
+  --info-soft: #262038;
+  --chart-2: #a1a1aa;
+  --chart-3: var(--pink-30);
+  --chart-4: #52525b;
+  --chart-5: var(--pink-70);
+  --chart-6: #e4e4e7;
+  --chart-7: var(--pink-20);
+  --chart-9: var(--pink-80);
+  --chart-10: #d4d4d8;
+  --chart-11: var(--pink-10);
+  --chart-12: #71717a;
+  --chart-line-1: var(--brand-pink);
+  --chart-line-2: #71717a;
+  --chart-line-3: var(--pink-10);
+  --overlay: rgba(0, 0, 0, 0.82);
+  --shadow-overlay: rgba(0, 0, 0, 0.65);
+  --shadow-color: rgba(0, 0, 0, 0.45);
+  --shadow-composer: 0 4px 18px var(--shadow-color), 0 0 0 1px var(--border);
+}
+
+:root[data-theme='amoled'] .dialog-content {
+  --border: #2e2e35;
+}
+
+:root[data-theme='semi-amoled'] {
+  color-scheme: dark;
+  --link-hover: var(--pink-20);
+  --background: #0b0c0e;
+  --sidebar: #07080a;
+  --surface: #131518;
+  --surface-overlay: #1c1f24;
+  --surface-subtle: #101215;
+  --surface-inset: #191c21;
+  --hover: #21252c;
+  --foreground: #f4f5f7;
+  --text-secondary: #cfd4dc;
+  --muted-foreground: #9aa2b1;
+  --accent: var(--brand-pink);
+  --accent-soft: #52102c;
+  --accent-border: var(--pink-70);
+  --chat-sent: #52102c;
+  --chat-sent-foreground: #ffffff;
+  --control: color-mix(in srgb, #f4f5f7 12%, transparent);
+  --control-hover: color-mix(in srgb, #f4f5f7 20%, transparent);
+  --control-active: color-mix(in srgb, #f4f5f7 16%, transparent);
+  --input-background: #090a0c;
+  --input: #2c313a;
+  --input-hover: #424a57;
+  --switch-off: #7a8394;
+  --switch-thumb: #0b0c0e;
+  --border: #262b33;
+  --ring: var(--brand-pink);
+  --selection: #5a0026;
+  --dot-grid: #2c313a;
+  --error: #ffacb9;
+  --error-soft: #3a1f29;
+  --success: #96d6b0;
+  --success-soft: #1b3127;
+  --warning: #e8c38e;
+  --warning-soft: #352b1d;
+  --info: #c5b5f5;
+  --info-soft: #2a253d;
+  --chart-2: #9aa2b1;
+  --chart-3: var(--pink-30);
+  --chart-4: #565e6d;
+  --chart-5: var(--pink-70);
+  --chart-6: #e5e7eb;
+  --chart-7: var(--pink-20);
+  --chart-9: var(--pink-80);
+  --chart-10: #cfd4dc;
+  --chart-11: var(--pink-10);
+  --chart-12: #7a8394;
+  --chart-line-1: var(--brand-pink);
+  --chart-line-2: #7a8394;
+  --chart-line-3: var(--pink-10);
+  --overlay: rgba(5, 6, 8, 0.78);
+  --shadow-overlay: rgba(0, 0, 0, 0.55);
+  --shadow-color: rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 4px 16px var(--shadow-color), 0 1px 3px var(--shadow-color);
+}
+
+:root[data-theme='semi-amoled'] .dialog-content {
+  --border: #343b46;
+}
+
+:root[data-theme='cmlk'] {
+  color-scheme: dark;
+  --link-hover: #f5e0dc;
+  --background: #1e1e2e;
+  --sidebar: #181825;
+  --surface: #262637;
+  --surface-overlay: #313244;
+  --surface-subtle: #232334;
+  --surface-inset: #2b2b3d;
+  --hover: #313244;
+  --foreground: #cdd6f4;
+  --text-secondary: #bac2de;
+  --muted-foreground: #a6adc8;
+  --accent: #f5c2e7;
+  --accent-soft: #3e2845;
+  --accent-border: #7f4978;
+  --primary: #f5c2e7;
+  --primary-hover: #f2cdcd;
+  --primary-pressed: #eba0ac;
+  --primary-foreground: #11111b;
+  --chat-sent: #3c2a4d;
+  --chat-sent-foreground: #cdd6f4;
+  --control: color-mix(in srgb, #cdd6f4 12%, transparent);
+  --control-hover: color-mix(in srgb, #cdd6f4 20%, transparent);
+  --control-active: color-mix(in srgb, #cdd6f4 16%, transparent);
+  --input-background: #181825;
+  --input: #45475a;
+  --input-hover: #585b70;
+  --switch-off: #7f849c;
+  --switch-thumb: #1e1e2e;
+  --border: #3b3d52;
+  --ring: #f5c2e7;
+  --selection: #4c335e;
+  --dot-grid: #45475a;
+  --destructive: #f38ba8;
+  --destructive-hover: #eba0ac;
+  --on-solid: #11111b;
+  --error: #f38ba8;
+  --error-soft: #3a2334;
+  --success: #a6e3a1;
+  --success-soft: #22372c;
+  --warning: #f9e2af;
+  --warning-soft: #3a3426;
+  --info: #89b4fa;
+  --info-soft: #252f49;
+  --chart-1: #f5c2e7;
+  --chart-2: #a6adc8;
+  --chart-3: #eba0ac;
+  --chart-4: #585b70;
+  --chart-5: #cba6f7;
+  --chart-6: #cdd6f4;
+  --chart-7: #f2cdcd;
+  --chart-9: #7f4978;
+  --chart-10: #bac2de;
+  --chart-11: #f5e0dc;
+  --chart-12: #7f849c;
+  --chart-line-1: #f5c2e7;
+  --chart-line-2: #89b4fa;
+  --chart-line-3: #a6e3a1;
+  --overlay: rgba(17, 17, 27, 0.76);
+  --shadow-overlay: rgba(11, 11, 18, 0.55);
+  --shadow-color: rgba(11, 11, 18, 0.3);
+  --shadow-composer: 0 4px 16px var(--shadow-color), 0 1px 3px var(--shadow-color);
+}
+
+:root[data-theme='cmlk'] .dialog-content {
+  --border: #45475a;
+}
+
 @media (max-width: 640px) {
   :root {
     --page-inline: 16px;

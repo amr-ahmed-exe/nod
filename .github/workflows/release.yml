@@ -30,21 +30,15 @@ jobs:
       - name: Build web & setup UI
         run: pnpm run build
 
-      - name: Stage nod-rs web assets
-        run: |
-          mkdir -p nod-rs-web
-          cp -a dist/web/. nod-rs-web/
-          cp dist/desktop-ui/index.html nod-rs-web/setup.html
-          cp dist/desktop-ui/setup.css nod-rs-web/setup.css
-          cp dist/desktop-ui/setup.js nod-rs-web/setup.js
-          cp dist/desktop-ui/styles.css nod-rs-web/styles.css
-          cp dist/desktop-ui/Geist-Variable.woff2 nod-rs-web/Geist-Variable.woff2
+      - name: Assemble nod-rs web assets
+        run: pnpm run assemble:rust-web
 
       - uses: actions/upload-artifact@v4
         with:
           name: nod-web-assets
-          path: nod-rs-web
+          path: nod-rs/web
           retention-days: 1
+          if-no-files-found: error
 
   build-windows:
     needs: build-ui

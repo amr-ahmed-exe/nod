@@ -14,7 +14,13 @@
   animation: artifact-drawer-open 260ms var(--ease-reveal);
 }
 
-:root[data-theme='dark'] .artifact-drawer {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  .artifact-drawer {
   --artifact-stage: var(--background);
 }
 
@@ -447,7 +453,14 @@
   color: var(--shiki-light);
 }
 
-:root[data-theme='dark'] .artifact-code-line span {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  .artifact-code-line
+  span {
   color: var(--shiki-dark);
 }
 

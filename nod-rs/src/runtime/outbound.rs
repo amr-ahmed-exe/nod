@@ -220,7 +220,10 @@ fn parse_raw_url(raw: &str) -> Result<RawParsedUrl, OutboundError> {
         ));
     }
     let (scheme_raw, rest) = trimmed.split_once("://").ok_or_else(|| {
-        OutboundError::new(OutboundErrorClass::InvalidUrl, "Server address must include scheme.")
+        OutboundError::new(
+            OutboundErrorClass::InvalidUrl,
+            "Server address must include scheme.",
+        )
     })?;
     let scheme = scheme_raw.to_ascii_lowercase();
     if scheme != "https" && scheme != "http" {
@@ -279,9 +282,9 @@ fn parse_raw_url(raw: &str) -> Result<RawParsedUrl, OutboundError> {
         };
         (format!("[{ip_part}]"), port)
     } else if let Some((h, p)) = authority_clean.rsplit_once(':') {
-        let port_num = p.parse::<u16>().map_err(|_| {
-            OutboundError::new(OutboundErrorClass::InvalidUrl, "Invalid URL port.")
-        })?;
+        let port_num = p
+            .parse::<u16>()
+            .map_err(|_| OutboundError::new(OutboundErrorClass::InvalidUrl, "Invalid URL port."))?;
         if port_num == 0 {
             return Err(OutboundError::new(
                 OutboundErrorClass::InvalidUrl,
@@ -395,7 +398,9 @@ pub fn resolve_and_validate_with(
                     "Local endpoint did not resolve to loopback.",
                 ));
             }
-            ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
+            ips.into_iter()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect()
         };
         return Ok(OutboundTarget {
             scheme: parsed.scheme,
@@ -461,7 +466,10 @@ pub fn resolve_and_validate_with(
             ));
         }
     }
-    let resolved_ips = ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect();
+    let resolved_ips = ips
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .collect();
     Ok(OutboundTarget {
         scheme: parsed.scheme,
         host: bare_host,
@@ -506,13 +514,8 @@ pub fn get_with_redirects(
     resolver: &dyn DnsResolver,
 ) -> Result<(OutboundTarget, u16, String, Vec<u8>), OutboundError> {
     let hops = max_redirects.min(3);
-    let mut current = resolve_and_validate_with(
-        raw_url,
-        class,
-        allow_local_loopback,
-        true,
-        resolver,
-    )?;
+    let mut current =
+        resolve_and_validate_with(raw_url, class, allow_local_loopback, true, resolver)?;
     for _ in 0..=hops {
         let agent = current.pinned_agent(Duration::from_secs(8), Duration::from_secs(15));
         let resp = agent
@@ -603,7 +606,10 @@ mod tests {
     fn rejects_userinfo_ipv6_loopback_mapped_and_mixed_answers() {
         let resolver = FlippingResolver {
             calls: AtomicUsize::new(0),
-            first: vec!["93.184.216.34".parse().unwrap(), "10.0.0.5".parse().unwrap()],
+            first: vec![
+                "93.184.216.34".parse().unwrap(),
+                "10.0.0.5".parse().unwrap(),
+            ],
             second: vec![],
         };
         let userinfo = resolve_and_validate_with(
@@ -700,7 +706,7 @@ mod tests {
         };
         let err = resolve_and_validate_with(
             &format!("https://rebind.example.io:{}/", addr.port()),
-            RequestClass::AppCatalog,
+            RequestClass::ModelProvider,
             false,
             false,
             &resolver,
@@ -722,7 +728,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rebind_resolver.calls.load(Ordering::SeqCst), 1);
-        assert_eq!(target.resolved_ips, vec![SocketAddr::new("93.184.216.34".parse().unwrap(), addr.port())]);
+        assert_eq!(
+            target.resolved_ips,
+            vec![SocketAddr::new(
+                "93.184.216.34".parse().unwrap(),
+                addr.port()
+            )]
+        );
         let _ = target
             .pinned_agent(Duration::from_millis(80), Duration::from_millis(80))
             .get(&target.normalized_url)

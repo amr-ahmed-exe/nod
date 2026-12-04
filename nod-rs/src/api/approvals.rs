@@ -187,7 +187,10 @@ fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
     let reason = clip(&text(&ctx.body, "reason"), REASON_CHARS);
     let reason_opt = (!reason.is_empty()).then_some(reason.as_str());
     if decision == "deny" {
-        return match ctx.store.deny_approval_tx(id, crate::api::OWNER, reason_opt) {
+        return match ctx
+            .store
+            .deny_approval_tx(id, crate::api::OWNER, reason_opt)
+        {
             Ok(denied) => {
                 ctx.refresh();
                 Ok(public_view(&denied))
@@ -197,25 +200,19 @@ fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
             Err(ApprovalClaimError::Internal(msg)) => Err((500, msg)),
         };
     }
-    let receipt = match ctx.store.claim_approval_tx(
-        id,
-        crate::api::OWNER,
-        None,
-        None,
-        None,
-        reason_opt,
-    ) {
-        Ok(receipt) => receipt,
-        Err(ApprovalClaimError::NotFound) => return Err((404, "Approval not found.".to_string())),
-        Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
-        Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
-    };
-    let result = execute(
-        ctx.store,
-        ctx.runtime.as_ref(),
-        ctx.live.as_ref(),
-        &receipt,
-    );
+    let receipt =
+        match ctx
+            .store
+            .claim_approval_tx(id, crate::api::OWNER, None, None, None, reason_opt)
+        {
+            Ok(receipt) => receipt,
+            Err(ApprovalClaimError::NotFound) => {
+                return Err((404, "Approval not found.".to_string()));
+            }
+            Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
+            Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
+        };
+    let result = execute(ctx.store, ctx.runtime.as_ref(), ctx.live.as_ref(), &receipt);
     let achieved = result
         .as_ref()
         .is_ok_and(|value| value.get("ok").and_then(Value::as_bool).unwrap_or(false));

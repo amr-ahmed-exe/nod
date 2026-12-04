@@ -124,7 +124,6 @@ fn account_update(ctx: &Ctx) -> Reply {
         "name",
         "email",
         "avatarUrl",
-        "theme",
         "usageData",
         "traces",
         "onboardingCompleted",
@@ -132,6 +131,15 @@ fn account_update(ctx: &Ctx) -> Reply {
         if let Some(value) = ctx.body.get(key) {
             patch.insert(key.to_string(), value.clone());
         }
+    }
+    if let Some(theme_val) = ctx.body.get("theme") {
+        let Some(raw) = theme_val.as_str() else {
+            return Reply::error(400, "Unsupported theme preference.");
+        };
+        let Some(canonical) = super::normalize_theme(raw) else {
+            return Reply::error(400, "Unsupported theme preference.");
+        };
+        patch.insert("theme".to_string(), json!(canonical));
     }
     ctx.store.update_setting("session", &Value::Object(patch));
     ctx.refresh();

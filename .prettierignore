@@ -3,5 +3,9 @@ node_modules
 .env
 .env.*
 dist
+nod-rs/web
+docs/dist
+docs/.astro
+out
 pnpm-lock.yaml
 src/server/trust-jev-model.json

@@ -66,15 +66,54 @@ body {
   background: #c42b1c;
   color: #fff;
 }
-.desktop-resize-edge { position: fixed; z-index: 70; }
-.desktop-resize-edge-n { inset: 0 8px auto 8px; height: 4px; cursor: ns-resize; }
-.desktop-resize-edge-s { inset: auto 8px 0 8px; height: 4px; cursor: ns-resize; }
-.desktop-resize-edge-e { inset: 8px 0 8px auto; width: 4px; cursor: ew-resize; }
-.desktop-resize-edge-w { inset: 8px auto 8px 0; width: 4px; cursor: ew-resize; }
-.desktop-resize-edge-nw { inset: 0 auto auto 0; width: 8px; height: 8px; cursor: nwse-resize; }
-.desktop-resize-edge-ne { inset: 0 0 auto auto; width: 8px; height: 8px; cursor: nesw-resize; }
-.desktop-resize-edge-sw { inset: auto auto 0 0; width: 8px; height: 8px; cursor: nesw-resize; }
-.desktop-resize-edge-se { inset: auto 0 0 auto; width: 8px; height: 8px; cursor: nwse-resize; }
+.desktop-resize-edge {
+  position: fixed;
+  z-index: 70;
+}
+.desktop-resize-edge-n {
+  inset: 0 8px auto 8px;
+  height: 4px;
+  cursor: ns-resize;
+}
+.desktop-resize-edge-s {
+  inset: auto 8px 0 8px;
+  height: 4px;
+  cursor: ns-resize;
+}
+.desktop-resize-edge-e {
+  inset: 8px 0 8px auto;
+  width: 4px;
+  cursor: ew-resize;
+}
+.desktop-resize-edge-w {
+  inset: 8px auto 8px 0;
+  width: 4px;
+  cursor: ew-resize;
+}
+.desktop-resize-edge-nw {
+  inset: 0 auto auto 0;
+  width: 8px;
+  height: 8px;
+  cursor: nwse-resize;
+}
+.desktop-resize-edge-ne {
+  inset: 0 0 auto auto;
+  width: 8px;
+  height: 8px;
+  cursor: nesw-resize;
+}
+.desktop-resize-edge-sw {
+  inset: auto auto 0 0;
+  width: 8px;
+  height: 8px;
+  cursor: nesw-resize;
+}
+.desktop-resize-edge-se {
+  inset: auto 0 0 auto;
+  width: 8px;
+  height: 8px;
+  cursor: nwse-resize;
+}
 button {
   font: inherit;
   cursor: pointer;

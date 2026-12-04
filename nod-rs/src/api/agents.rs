@@ -16,8 +16,6 @@ const AGENT_COLORS: [&str; 8] = [
     "blush", "rose", "pink", "berry", "mist", "stone", "slate", "ink",
 ];
 
-const AGENT_EMOJI: [&str; 8] = ["🤖", "🧠", "🛠️", "🔎", "🎨", "📚", "⚡", "🌱"];
-
 const AGENT_SKILLS: [(&str, &str); 6] = [
     ("web", "Read public web pages"),
     ("pages", "Make and update Pages"),
@@ -152,7 +150,7 @@ fn agent_view(bot: &Value) -> Value {
                 json!(thread)
             },
         );
-        object.insert("emoji".to_string(), json!(fallback_emoji(bot)));
+        object.insert("emoji".to_string(), json!(""));
         object.insert("color".to_string(), json!(fallback_color(bot)));
         object.insert(
             "imageId".to_string(),
@@ -181,15 +179,6 @@ fn agent_view(bot: &Value) -> Value {
         );
     }
     view
-}
-
-fn fallback_emoji(bot: &Value) -> String {
-    let saved = text(bot, "emoji");
-    if !saved.trim().is_empty() {
-        return saved;
-    }
-    let seed = hash_seed(&text(bot, "id"));
-    AGENT_EMOJI[seed % AGENT_EMOJI.len()].to_string()
 }
 
 fn fallback_color(bot: &Value) -> String {
@@ -397,12 +386,7 @@ fn create(ctx: &Ctx) -> Reply {
     let memory_mode = valid_memory_mode(&ctx.body);
     let apps = string_list(&ctx.body, "apps");
     let skills = string_list(&ctx.body, "skills");
-    let emoji = text(&ctx.body, "emoji").trim().to_string();
-    let emoji = if emoji.is_empty() {
-        "🤖".to_string()
-    } else {
-        emoji
-    };
+    let emoji = "";
     let color = text(&ctx.body, "color").trim().to_string();
     let color = if AGENT_COLORS.contains(&color.as_str()) {
         color
@@ -475,9 +459,6 @@ fn update_agent(ctx: &Ctx, id: &str) -> Reply {
     }
     if ctx.body.get("skills").is_some() {
         bot["skills"] = json!(string_list(&ctx.body, "skills"));
-    }
-    if let Some(emoji) = ctx.body.get("emoji").and_then(Value::as_str) {
-        bot["emoji"] = json!(emoji.trim());
     }
     if let Some(color) = ctx.body.get("color").and_then(Value::as_str)
         && AGENT_COLORS.contains(&color)
@@ -910,6 +891,38 @@ mod tests {
     }
 
     #[test]
+    fn bot_identity_ignores_emoji_on_create_and_update() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let created = call(
+            "POST",
+            "/api/agents",
+            json!({ "name": "Analyst", "emoji": "\u{1f916}" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(created.status, 200);
+        assert_eq!(created.body["emoji"], json!(""));
+        let id = created.body["id"].as_str().unwrap().to_string();
+        let revision = created.body["revision"].clone();
+
+        let updated = call(
+            "PATCH",
+            &format!("/api/agents/{id}"),
+            json!({ "emoji": "\u{2728}", "revision": revision }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(updated.status, 200);
+        assert_eq!(updated.body["emoji"], json!(""));
+    }
+
+    #[test]
     fn agents_and_rooms_lifecycle_is_owner_scoped() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed_all(&store);
@@ -927,6 +940,7 @@ mod tests {
         assert_eq!(created.status, 200);
         let id = created.body["id"].as_str().unwrap().to_string();
         assert_eq!(created.body["memoryMode"], json!("own"));
+        assert_eq!(created.body["emoji"], json!(""));
         assert!(created.body["chatId"].as_str().is_some());
 
         let list = call("GET", "/api/agents", Value::Null, &store, &live, &runtime);

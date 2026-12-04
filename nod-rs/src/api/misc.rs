@@ -382,8 +382,14 @@ fn uploads(ctx: &Ctx) -> Reply {
     {
         (file_name, file_mime, raw)
     } else if !ctx.body_bytes.is_empty() {
+        let suffix = match crate::runtime::storage::try_random_hex(4) {
+            Ok(suffix) => suffix,
+            Err(error) => {
+                return Reply::error(500, format!("Could not name the upload: {error}"));
+            }
+        };
         (
-            format!("upload-{}.bin", crate::runtime::storage::random_hex(4)),
+            format!("upload-{suffix}.bin"),
             if ctx.content_type.is_empty() {
                 "application/octet-stream".to_string()
             } else {

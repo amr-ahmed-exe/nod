@@ -70,7 +70,7 @@ Nod's app is Rust. The desktop host builds on Windows and then manages Windows f
    cargo run --manifest-path nod-rs/Cargo.toml
    ```
 
-   `pnpm run build` writes `dist/web` and `dist/desktop-ui`. The desktop binary embeds `nod-rs/web`. CI stages the built client there; after a UI change, copy the same files into that folder or set `NOD_WEB_ROOT` to `dist/web` before you run the app. Its data folder defaults to `%APPDATA%\Nod` on Windows. Set `NOD_DATA_DIR` to an absolute folder to use another profile.
+   `pnpm run build` writes `dist/web` and `dist/desktop-ui`. Run `pnpm run assemble:rust-web` to copy both into the generated `nod-rs/web` bundle and write its manifest; reassemble after a UI change. `NOD_WEB_ROOT` can point at `dist/web` instead. Its data folder defaults to `%APPDATA%\Nod` on Windows. Set `NOD_DATA_DIR` to an absolute folder to use another profile.
 
 5. Connect your own model key and accounts. Never use shared, production or customer credentials.
 

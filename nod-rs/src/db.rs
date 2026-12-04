@@ -136,13 +136,9 @@ impl Store {
 
     fn build(directory: PathBuf, schema: Option<String>) -> Result<Self, String> {
         let url = database_url()?;
-        if schema.is_some() {
-            #[cfg(test)]
-            prepare_test_database(&url)?;
-        }
-        let mut config: postgres::Config = url
-            .parse()
-            .map_err(|_| "DATABASE_URL is not a valid PostgreSQL connection string.".to_string())?;
+        let mut config: postgres::Config = url.parse().map_err(|_| {
+            "The database URL is not a valid PostgreSQL connection string.".to_string()
+        })?;
         config.application_name("nod");
         config.connect_timeout(Duration::from_secs(10));
         if let Some(schema) = &schema {
@@ -464,9 +460,7 @@ impl Store {
         owner: &str,
         reason: Option<&str>,
     ) -> Result<Value, ApprovalClaimError> {
-        let mut client = self
-            .connect()
-            .map_err(ApprovalClaimError::Internal)?;
+        let mut client = self.connect().map_err(ApprovalClaimError::Internal)?;
         let mut transaction = client
             .transaction()
             .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
@@ -551,9 +545,7 @@ impl Store {
         expected_thread: Option<&str>,
         reason: Option<&str>,
     ) -> Result<ApprovalReceipt, ApprovalClaimError> {
-        let mut client = self
-            .connect()
-            .map_err(ApprovalClaimError::Internal)?;
+        let mut client = self.connect().map_err(ApprovalClaimError::Internal)?;
         let mut transaction = client
             .transaction()
             .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
@@ -703,9 +695,7 @@ impl Store {
         result: Value,
     ) -> Result<Value, String> {
         let mut client = self.connect()?;
-        let mut transaction = client
-            .transaction()
-            .map_err(|error| describe(&error))?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
         let now = iso_now();
         let mut next = receipt.record.clone();
         next["status"] = json!(status);
@@ -737,9 +727,7 @@ impl Store {
         expires_at: &str,
     ) -> Result<(), String> {
         let mut client = self.connect()?;
-        let mut transaction = client
-            .transaction()
-            .map_err(|error| describe(&error))?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
         let row = transaction
             .query_opt(
                 "SELECT body FROM docs WHERE collection='trust_approvals' AND id=$1 FOR UPDATE",
@@ -793,9 +781,7 @@ impl Store {
 
     pub fn deny_trust_tx(&self, id: &str, owner: &str) -> Result<(), String> {
         let mut client = self.connect()?;
-        let mut transaction = client
-            .transaction()
-            .map_err(|error| describe(&error))?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
         let row = transaction
             .query_opt(
                 "SELECT body FROM docs WHERE collection='trust_approvals' AND id=$1 FOR UPDATE",
@@ -843,9 +829,7 @@ impl Store {
             return Err("Approval token is incomplete.".to_string());
         }
         let mut client = self.connect()?;
-        let mut transaction = client
-            .transaction()
-            .map_err(|error| describe(&error))?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
         let now = iso_now();
         let rows = transaction
             .query(
@@ -954,11 +938,24 @@ impl Drop for Store {
         let Some(schema) = &self.schema else {
             return;
         };
+        if !owns_test_schema(schema) {
+            return;
+        }
         if let Ok(mut client) = self.pool.get() {
             let _ =
                 client.batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(schema)));
         }
     }
+}
+
+fn owns_test_schema(schema: &str) -> bool {
+    let Some(rest) = schema.strip_prefix("nod_test_") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+        })
 }
 
 #[cfg(not(test))]
@@ -976,20 +973,27 @@ fn database_url() -> Result<String, String> {
 
 #[cfg(test)]
 fn database_url() -> Result<String, String> {
-    Ok(test_database_url())
+    test_database_url()
 }
 
 #[cfg(test)]
-fn test_database_url() -> String {
-    std::env::var("NOD_TEST_DATABASE_URL")
-        .ok()
+fn test_database_url() -> Result<String, String> {
+    resolve_test_database_url(std::env::var("NOD_TEST_DATABASE_URL").ok())
+}
+
+#[cfg(test)]
+fn resolve_test_database_url(value: Option<String>) -> Result<String, String> {
+    let url = value
         .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            std::env::var("DATABASE_URL")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .unwrap_or_else(|| "postgres://postgres@127.0.0.1:5432/postgres".to_string())
+        .ok_or_else(|| {
+            "NOD_TEST_DATABASE_URL must point to a disposable PostgreSQL test database.".to_string()
+        })?;
+    if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+        return Err(
+            "NOD_TEST_DATABASE_URL must start with postgres:// or postgresql://.".to_string(),
+        );
+    }
+    Ok(url)
 }
 
 fn pool_size() -> u32 {
@@ -1000,42 +1004,6 @@ fn pool_size() -> u32 {
         .filter(|size| *size > 0)
         .unwrap_or(default)
         .min(64)
-}
-
-#[cfg(test)]
-fn prepare_test_database(url: &str) -> Result<(), String> {
-    use std::sync::OnceLock;
-    static READY: OnceLock<Result<(), String>> = OnceLock::new();
-    READY
-        .get_or_init(|| {
-            let mut client = postgres::Client::connect(url, NoTls).map_err(|error| {
-                format!("Could not reach the test database: {}", describe(&error))
-            })?;
-            client
-                .batch_execute("SELECT pg_advisory_lock(727274001)")
-                .map_err(|error| {
-                    format!("Could not lock the test database: {}", describe(&error))
-                })?;
-            let rows = client
-                .query(
-                    "SELECT nspname FROM pg_namespace WHERE left(nspname,9)='nod_test_'",
-                    &[],
-                )
-                .map_err(|error| {
-                    format!("Could not list the test schemas: {}", describe(&error))
-                })?;
-            for row in rows {
-                let name: String = row.get(0);
-                client
-                    .batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(&name)))
-                    .map_err(|error| {
-                        format!("Could not drop a test schema: {}", describe(&error))
-                    })?;
-            }
-            std::mem::forget(client);
-            Ok(())
-        })
-        .clone()
 }
 
 #[cfg(test)]
@@ -1099,6 +1067,27 @@ pub fn data_directory() -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn test_database_url_requires_an_explicit_disposable_database() {
+        assert!(resolve_test_database_url(None).is_err());
+        assert!(resolve_test_database_url(Some("   ".to_string())).is_err());
+        assert!(resolve_test_database_url(Some("sqlite://nod.db".to_string())).is_err());
+        assert_eq!(
+            resolve_test_database_url(Some("postgres://nod@127.0.0.1/nod_test".to_string()))
+                .unwrap(),
+            "postgres://nod@127.0.0.1/nod_test"
+        );
+    }
+
+    #[test]
+    fn teardown_only_owns_generated_test_schemas() {
+        assert!(owns_test_schema("nod_test_abc123"));
+        assert!(!owns_test_schema("public"));
+        assert!(!owns_test_schema("nod_test_"));
+        assert!(!owns_test_schema("nod_test_ABC"));
+        assert!(!owns_test_schema("nod_test_abc;drop"));
+    }
 
     #[test]
     fn put_once_claims_an_id_only_for_the_first_writer() {

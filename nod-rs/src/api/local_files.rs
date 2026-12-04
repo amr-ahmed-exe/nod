@@ -355,8 +355,11 @@ fn home_directory() -> Option<PathBuf> {
 }
 
 fn same_component(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
-    left.to_string_lossy()
-        .eq_ignore_ascii_case(&right.to_string_lossy())
+    let left = left.to_string_lossy();
+    let right = right.to_string_lossy();
+    let left = left.strip_prefix(r"\\?\").unwrap_or(&left);
+    let right = right.strip_prefix(r"\\?\").unwrap_or(&right);
+    left.eq_ignore_ascii_case(right)
 }
 
 fn inside(child: &Path, parent: &Path) -> bool {
@@ -568,12 +571,27 @@ fn relative_under_root(path: &Path, root: &Path) -> Option<String> {
                 }
                 rel_parts.push(text.to_string());
             }
-            Component::CurDir | Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+            Component::CurDir
+            | Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_) => {
                 return None;
             }
         }
     }
     Some(rel_parts.join("/"))
+}
+
+fn canonical_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canonical) = parent.canonicalize()
+    {
+        return canonical.join(name);
+    }
+    path.to_path_buf()
 }
 
 fn confine_under_roots(
@@ -585,14 +603,13 @@ fn confine_under_roots(
     if roots.is_empty() {
         return Err("Local files are not available in this build.".to_string());
     }
+    let compare_path = canonical_for_compare(path);
     let mut matched: Option<(&PathBuf, String)> = None;
     for root in roots {
-        if let Some(rel) = relative_under_root(path, root) {
-            matched = Some((root, rel));
-            break;
-        }
         let canon_root = canonical_or(root);
-        if let Some(rel) = relative_under_root(path, &canon_root) {
+        if let Some(rel) = relative_under_root(&compare_path, root)
+            .or_else(|| relative_under_root(&compare_path, &canon_root))
+        {
             matched = Some((root, rel));
             break;
         }
@@ -600,24 +617,20 @@ fn confine_under_roots(
     let Some((root, rel)) = matched else {
         return Err("That path is outside Desktop, Documents and Downloads.".to_string());
     };
-    if inside(path, data) || inside(path, &canonical_or(data)) {
+    if inside(&compare_path, data) || inside(&compare_path, &canonical_or(data)) {
         return Err("Nod's own data folder is not open to the model.".to_string());
     }
     if keep_out
         .iter()
-        .any(|kept| inside(path, kept) || inside(path, &canonical_or(kept)))
+        .any(|kept| inside(&compare_path, kept) || inside(&compare_path, &canonical_or(kept)))
     {
         return Err("The owner keeps Nod out of that folder.".to_string());
     }
-    if !rel.is_empty()
-        && rel
-            .split('/')
-            .any(is_secret_component)
-    {
+    if !rel.is_empty() && rel.split('/').any(is_secret_component) {
         return Err("Access to sensitive files is blocked.".to_string());
     }
-    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", root)
-        .map_err(|err| match err {
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", root).map_err(
+        |err| match err {
             WorkspaceError::SymlinkOrReparseRejected => {
                 "Access to symbolic links or junctions is not permitted.".to_string()
             }
@@ -625,7 +638,8 @@ fn confine_under_roots(
                 "That folder no longer exists.".to_string()
             }
             other => other.to_string(),
-        })?;
+        },
+    )?;
     let resolved = if rel.is_empty() {
         root.clone()
     } else {
@@ -646,16 +660,14 @@ fn checked_folder(
 ) -> Result<PathBuf, String> {
     let (ws_root, rel, resolved) = confine_under_roots(roots, keep_out, data, &folder_input)?;
     let rel_opt = (!rel.is_empty()).then_some(rel.as_str());
-    ws_root
-        .open_dir_rel(rel_opt)
-        .map_err(|err| match err {
-            WorkspaceError::SymlinkOrReparseRejected => {
-                "Access to symbolic links or junctions is not permitted.".to_string()
-            }
-            WorkspaceError::NotDirectory => "Use an existing folder.".to_string(),
-            WorkspaceError::NotFound => "That folder no longer exists.".to_string(),
-            other => other.to_string(),
-        })?;
+    ws_root.open_dir_rel(rel_opt).map_err(|err| match err {
+        WorkspaceError::SymlinkOrReparseRejected => {
+            "Access to symbolic links or junctions is not permitted.".to_string()
+        }
+        WorkspaceError::NotDirectory => "Use an existing folder.".to_string(),
+        WorkspaceError::NotFound => "That folder no longer exists.".to_string(),
+        other => other.to_string(),
+    })?;
     Ok(resolved)
 }
 
@@ -769,15 +781,13 @@ fn resolve(
             .open_dir_rel(None)
             .map_err(|_| "That file or folder no longer exists.".to_string())?;
     } else {
-        ws_root
-            .metadata_no_follow(&rel)
-            .map_err(|err| match err {
-                WorkspaceError::SymlinkOrReparseRejected => {
-                    "Access to symbolic links or junctions is not permitted.".to_string()
-                }
-                WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
-                other => other.to_string(),
-            })?;
+        ws_root.metadata_no_follow(&rel).map_err(|err| match err {
+            WorkspaceError::SymlinkOrReparseRejected => {
+                "Access to symbolic links or junctions is not permitted.".to_string()
+            }
+            WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
+            other => other.to_string(),
+        })?;
     }
     if let Some(name) = resolved.file_name().and_then(|name| name.to_str())
         && is_secret_name(name)
@@ -1813,7 +1823,7 @@ fn place_bytes(
     target: &Path,
     name: &str,
     bytes: &[u8],
-    _permissions: Option<fs::Permissions>,
+    permissions: Option<fs::Permissions>,
 ) -> Result<(), PlaceIssue> {
     let Some(parent) = target.parent() else {
         return Err(PlaceIssue::Safe("Name where to save the file.".to_string()));
@@ -1821,7 +1831,14 @@ fn place_bytes(
     let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
         .map_err(|err| PlaceIssue::Safe(format!("Could not write \"{name}\": {err}")))?;
     match ws_root.atomic_write(name, bytes, true) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            if let Some(permissions) = permissions {
+                ws_root.set_permissions(name, permissions).map_err(|err| {
+                    PlaceIssue::Safe(format!("Could not set permissions on \"{name}\": {err}"))
+                })?;
+            }
+            Ok(())
+        }
         Err(WorkspaceError::AlreadyExists) => Err(PlaceIssue::Safe(format!(
             "There is already a file named \"{name}\". Choose another name."
         ))),
@@ -2716,12 +2733,13 @@ fn list_value(
         return Ok(json!({ "ok": true, "roots": roots }));
     }
     let path = resolve(roots, keep_out, data, home, requested)?;
-    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", &path)
-        .map_err(|err| match err {
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", &path).map_err(
+        |err| match err {
             WorkspaceError::NotDirectory => "That path is a file. Read it instead.".to_string(),
             WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
             other => other.to_string(),
-        })?;
+        },
+    )?;
     let dir = ws_root
         .open_dir_rel(None)
         .map_err(|_| "Could not read that folder.".to_string())?;
@@ -2882,15 +2900,13 @@ fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
             return Err("Nod only changes plain text files, not executable files.".to_string());
         }
     }
-    let bytes = ws_root
-        .read_bytes(name, limit)
-        .map_err(|err| match err {
-            WorkspaceError::TooLarge(_) => "That file changed while Nod was opening it.".to_string(),
-            WorkspaceError::SymlinkOrReparseRejected => {
-                "Nod changes regular text files, not folders or links.".to_string()
-            }
-            _ => "Could not read that file.".to_string(),
-        })?;
+    let bytes = ws_root.read_bytes(name, limit).map_err(|err| match err {
+        WorkspaceError::TooLarge(_) => "That file changed while Nod was opening it.".to_string(),
+        WorkspaceError::SymlinkOrReparseRejected => {
+            "Nod changes regular text files, not folders or links.".to_string()
+        }
+        _ => "Could not read that file.".to_string(),
+    })?;
     if bytes.iter().take(8_000).any(|byte| *byte == 0) {
         return Err("That file is not text.".to_string());
     }
@@ -3268,7 +3284,10 @@ mod tests {
             if made.is_ok_and(|status| status.success()) {
                 assert!(is_reparse(&fs::symlink_metadata(&junction).unwrap()));
                 let error = read("Documents/jump/out.txt").unwrap_err();
-                assert!(error.contains("outside"), "{error}");
+                assert!(
+                    error.contains("outside") || error.contains("junctions"),
+                    "{error}"
+                );
                 let inner = home.home.join("Documents").join("inner");
                 let linked = std::process::Command::new("cmd")
                     .args(["/C", "mklink", "/J"])
@@ -3279,7 +3298,10 @@ mod tests {
                     .status();
                 if linked.is_ok_and(|status| status.success()) {
                     let error = read("Documents/inner/plan.txt").unwrap_err();
-                    assert!(error.contains("keeps Nod out"), "{error}");
+                    assert!(
+                        error.contains("keeps Nod out") || error.contains("junctions"),
+                        "{error}"
+                    );
                 }
             }
         }
@@ -3959,11 +3981,11 @@ mod tests {
             return;
         }
 
-        let follows = open_regular(&link).is_ok_and(|file| {
-            file.metadata()
-                .is_ok_and(|metadata| metadata.is_file() && !is_reparse(&metadata))
-        });
-        assert!(!follows);
+        let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", &base).unwrap();
+        assert_eq!(
+            ws_root.read_bytes("link.txt", 1024).unwrap_err(),
+            WorkspaceError::SymlinkOrReparseRejected
+        );
 
         let store = Store::open_in_memory().unwrap();
         assert!(copy_file(&store, "thread", &link).is_err());

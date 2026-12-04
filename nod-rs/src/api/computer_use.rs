@@ -69,8 +69,13 @@ pub struct TrustCheckInput {
 pub enum TrustDecision {
     #[allow(dead_code)]
     Allowed,
-    ApprovalRequired { request_id: String, reason: String },
-    Denied { reason: String },
+    ApprovalRequired {
+        request_id: String,
+        reason: String,
+    },
+    Denied {
+        reason: String,
+    },
 }
 
 /// Shared security gate enforcing owner scoping, exact argument matching, and sensitive-target blocks.

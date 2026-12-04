@@ -4,7 +4,7 @@ import { Flag, Gamepad2, Heart, Leaf, Lightbulb, Plane, Plus, Smile, Utensils } 
 import { reactionEmoji } from '../../shared/emoji';
 import { reactionName } from '../lib/reactions';
 import { Loading } from './ui';
-import { currentTheme, subscribeTheme } from '../lib/theme';
+import { currentTheme, isDarkTheme, subscribeTheme } from '../lib/theme';
 
 const commonReactions = ['👍', '❤️', '😂', '🎉', '😮', '🙏'];
 
@@ -23,11 +23,11 @@ const EmojiCatalog = lazy(async () => {
   };
   return {
     default: function Catalog({ onSelect }: { onSelect(emoji: string, name: string): void }) {
-      const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light');
+      const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light' as const);
       return (
         <EmojiPicker
           emojiStyle={EmojiStyle.NATIVE}
-          theme={theme === 'dark' ? Theme.DARK : Theme.LIGHT}
+          theme={isDarkTheme(theme) ? Theme.DARK : Theme.LIGHT}
           width="100%"
           height="100%"
           categoryIcons={categoryIcons}

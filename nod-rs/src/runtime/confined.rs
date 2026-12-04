@@ -3,7 +3,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata, OpenOptions};
 use std::fmt;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceError {
@@ -33,7 +33,9 @@ impl fmt::Display for WorkspaceError {
             Self::IsDirectory => f.write_str("Expected a regular file, found a folder."),
             Self::NotDirectory => f.write_str("Expected a folder."),
             Self::TooLarge(limit) => write!(f, "File exceeds {limit} bytes."),
-            Self::CrossBoundary => f.write_str("Workspace access belongs to a different owner or thread."),
+            Self::CrossBoundary => {
+                f.write_str("Workspace access belongs to a different owner or thread.")
+            }
             Self::Io(msg) => f.write_str(msg),
         }
     }
@@ -43,12 +45,11 @@ impl std::error::Error for WorkspaceError {}
 
 pub struct WorkspaceRoot {
     dir: Dir,
+    write_gate: std::sync::Mutex<()>,
     #[cfg_attr(not(test), allow(dead_code))]
     owner: String,
     #[cfg_attr(not(test), allow(dead_code))]
     thread_id: String,
-    #[cfg_attr(not(test), allow(dead_code))]
-    root_path: PathBuf,
 }
 
 fn valid_id(value: &str) -> bool {
@@ -112,18 +113,22 @@ pub fn workspace_root(
         .map_err(|err| WorkspaceError::Io(err.to_string()))?;
     Ok(WorkspaceRoot {
         dir,
+        write_gate: std::sync::Mutex::new(()),
         owner: owner.to_string(),
         thread_id: thread_id.to_string(),
-        root_path: root.to_path_buf(),
     })
 }
 
 pub fn validate_relative_path(rel: &str) -> Result<Vec<String>, WorkspaceError> {
     if rel.is_empty() {
-        return Err(WorkspaceError::InvalidPath("Path cannot be empty.".to_string()));
+        return Err(WorkspaceError::InvalidPath(
+            "Path cannot be empty.".to_string(),
+        ));
     }
     if rel.contains('\0') {
-        return Err(WorkspaceError::InvalidPath("Path contains NUL byte.".to_string()));
+        return Err(WorkspaceError::InvalidPath(
+            "Path contains NUL byte.".to_string(),
+        ));
     }
     if rel.starts_with('/') || rel.starts_with('\\') {
         return Err(WorkspaceError::InvalidPath(
@@ -177,11 +182,6 @@ impl WorkspaceRoot {
             return Err(WorkspaceError::CrossBoundary);
         }
         Ok(())
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn root_path(&self) -> &Path {
-        &self.root_path
     }
 
     fn open_parent(&self, segments: &[String]) -> Result<(Dir, String), WorkspaceError> {
@@ -265,12 +265,29 @@ impl WorkspaceRoot {
         Ok(buf)
     }
 
+    pub fn set_permissions(
+        &self,
+        rel: &str,
+        permissions: std::fs::Permissions,
+    ) -> Result<(), WorkspaceError> {
+        let segments = validate_relative_path(rel)?;
+        let (parent, name) = self.open_parent(&segments)?;
+        check_no_symlink_or_reparse(&parent, &name)?;
+        parent
+            .set_permissions(&name, cap_std::fs::Permissions::from_std(permissions))
+            .map_err(map_io_err)
+    }
+
     pub fn atomic_write(
         &self,
         rel: &str,
         bytes: &[u8],
         create_only: bool,
     ) -> Result<(), WorkspaceError> {
+        let _write_guard = self
+            .write_gate
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let segments = validate_relative_path(rel)?;
         let (parent, name) = self.open_parent(&segments)?;
         validate_relative_path(&name)?;
@@ -289,11 +306,21 @@ impl WorkspaceRoot {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(map_io_err(err)),
         }
-        let suffix = storage::try_random_suffix(12)
-            .map_err(|err| WorkspaceError::Io(err.to_string()))?;
+        let suffix =
+            storage::try_random_suffix(12).map_err(|err| WorkspaceError::Io(err.to_string()))?;
         let temp_name = format!(".nod-write-{suffix}.tmp");
+        #[cfg(unix)]
+        let existing_mode = parent.symlink_metadata(&name).ok().map(|meta| {
+            use cap_std::fs::PermissionsExt;
+            meta.permissions().mode() & 0o7777
+        });
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = existing_mode {
+            use cap_std::fs::OpenOptionsExt;
+            opts.mode(mode);
+        }
         let mut temp = parent.open_with(&temp_name, &opts).map_err(map_io_err)?;
         let write_res = temp.write_all(bytes).and_then(|()| temp.sync_all());
         drop(temp);
@@ -319,9 +346,23 @@ impl WorkspaceRoot {
             }
         }
         let finish = if create_only {
-            parent.hard_link(&temp_name, &parent, &name).map(|()| {
-                let _ = parent.remove_file(&temp_name);
-            })
+            match parent.hard_link(&temp_name, &parent, &name) {
+                Ok(()) => {
+                    let _ = parent.remove_file(&temp_name);
+                    Ok(())
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(err),
+                Err(_) => match parent.symlink_metadata(&name) {
+                    Ok(_) => Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "already exists",
+                    )),
+                    Err(meta_err) if meta_err.kind() == std::io::ErrorKind::NotFound => {
+                        parent.rename(&temp_name, &parent, &name)
+                    }
+                    Err(meta_err) => Err(meta_err),
+                },
+            }
         } else {
             parent.rename(&temp_name, &parent, &name)
         };
@@ -395,13 +436,12 @@ impl WorkspaceRoot {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::{Arc, Barrier};
 
     fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nod-confined-{tag}-{}",
-            storage::random_suffix(10)
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nod-confined-{tag}-{}", storage::random_suffix(10)));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

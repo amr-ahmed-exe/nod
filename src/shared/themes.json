@@ -1,0 +1,12 @@
+{
+  "themes": [
+    { "id": "light", "label": "Light" },
+    { "id": "dark", "label": "Dark" },
+    { "id": "amoled", "label": "AMOLED" },
+    { "id": "semi-amoled", "label": "Semi-AMOLED" },
+    { "id": "cmlk", "label": "Catppuccin Mocha" }
+  ],
+  "legacy": {
+    "catppuccin-mocha": "cmlk"
+  }
+}

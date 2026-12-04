@@ -440,6 +440,63 @@
 .account-theme-scene.dark > span > em {
   border-color: #666;
 }
+.account-theme-scene.amoled {
+  background: #000;
+}
+.account-theme-scene.amoled > i {
+  background: #050507;
+}
+.account-theme-scene.amoled > i em:first-child {
+  border-color: #d4d4d8;
+}
+.account-theme-scene.amoled > i em,
+.account-theme-scene.amoled b {
+  background: #27272a;
+}
+.account-theme-scene.amoled b:first-child {
+  background: #5a0026;
+}
+.account-theme-scene.amoled > span > em {
+  border-color: #3f3f46;
+}
+.account-theme-scene.semi-amoled {
+  background: #0b0c0e;
+}
+.account-theme-scene.semi-amoled > i {
+  background: #07080a;
+}
+.account-theme-scene.semi-amoled > i em:first-child {
+  border-color: #cfd4dc;
+}
+.account-theme-scene.semi-amoled > i em,
+.account-theme-scene.semi-amoled b {
+  background: #2a2f37;
+}
+.account-theme-scene.semi-amoled b:first-child {
+  background: #6a1335;
+}
+.account-theme-scene.semi-amoled > span > em {
+  border-color: #3b424d;
+}
+.account-theme-scene.cmlk {
+  background: #1e1e2e;
+}
+.account-theme-scene.cmlk > i {
+  background: #181825;
+}
+.account-theme-scene.cmlk > i em:first-child {
+  border-color: #cdd6f4;
+}
+.account-theme-scene.cmlk > i em,
+.account-theme-scene.cmlk b {
+  background: #45475a;
+}
+.account-theme-scene.cmlk b:first-child {
+  background: #53315c;
+}
+.account-theme-scene.cmlk > span > em {
+  border-color: #585b70;
+}
 .account-theme-sample.system .account-theme-scene.dark {
   clip-path: polygon(55% 0, 100% 0, 100% 100%, 40% 100%);
 }

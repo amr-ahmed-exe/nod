@@ -38,11 +38,13 @@ pnpm test
 pnpm run build
 ```
 
-`pnpm run check` runs `pnpm run typecheck`, `pnpm run lint` and `pnpm run rust:check`. `typecheck` runs `tsc --noEmit` over the React client and build scripts. `lint` runs Oxlint. `rust:check` runs Clippy on every Rust target and treats warnings as errors.
+`pnpm run check` runs `pnpm run typecheck`, `pnpm run lint`, `pnpm run check:emoji` and `pnpm run rust:check`. `typecheck` runs `tsc --noEmit` over the React client and build scripts. `lint` runs Oxlint. `check:emoji` rejects emoji outside reactions and channel payloads. `rust:check` runs Clippy on every Rust target and treats warnings as errors.
 
-`pnpm test` runs `cargo test` for `nod-rs`. Set `NOD_TEST_DATABASE_URL` to a disposable PostgreSQL database first; each test store creates and drops its own schema. Tests use synthetic values. They don't call a model, a connected account or a real recipient.
+`pnpm test` runs `cargo test --locked` for `nod-rs`. Set `NOD_TEST_DATABASE_URL` to a disposable PostgreSQL database first. The tests refuse to start without it, never fall back to `DATABASE_URL`, and each test store creates and drops only its own schema. Tests use synthetic values. They don't call a model, a connected account or a real recipient.
 
-`pnpm run build` type-checks the web client, builds it into `dist/web`, and builds the setup UI into `dist/desktop-ui` with the setup files at the top level. It does not copy those files into `nod-rs/web`. The Rust build embeds `nod-rs/web`, and CI stages the built files there before compiling. After a UI change, copy the same files CI stages or set `NOD_WEB_ROOT` to `dist/web` (with `setup.html` in that folder) before `cargo run`.
+`pnpm run test:contracts` runs the contract route tests with the same disposable database. `pnpm run test:ui` runs the Vitest suite for shared UI contracts and the emoji policy.
+
+`pnpm run build` type-checks the web client, builds it into `dist/web`, and builds the setup UI into `dist/desktop-ui` with the setup files at the top level. `pnpm run assemble:rust-web` copies the two bundles into `nod-rs/web` and writes the asset manifest that the Rust build verifies. `nod-rs/web` is generated and not tracked, so run `pnpm run build:rust` or `pnpm run build && pnpm run assemble:rust-web` before `cargo run` or `cargo test`. `NOD_WEB_ROOT` can still point the server at `dist/web`.
 
 To build only the native app:
 
@@ -94,7 +96,7 @@ Secret scanning skips its generic keyword check in tests and fixtures. Known key
 
 The **Self-host bundle** workflow builds and checks the Linux AMD64 bundle on `main` when package, container, deployment, or bundled documentation inputs change. Pull requests do not export these release bundles. It also runs each Sunday and on request. To get a bundle for a specific revision, run that workflow on the revision.
 
-The **CI** workflow runs the web type check, Oxlint and build, then Clippy and the Rust tests on Windows and Linux. It also builds the headless Linux crate with no default features. The **Build desktop release** workflow repeats the Rust checks on the release commit before packaging.
+The **CI** workflow runs the web type check, Oxlint, the emoji policy check, the UI unit tests and the build, then verifies the Rust web manifest. On Windows and Linux it runs formatting, Clippy, the Rust tests and the contract tests against a disposable PostgreSQL database, then builds the headless crate with no default features. The **Security** workflow scans commits for secrets. The **Build desktop release** workflow repeats the Rust checks on the release commit before packaging.
 
 ## Write tests that catch real regressions
 

@@ -607,17 +607,13 @@ impl RuntimeManager {
         let theme = existing
             .get("theme")
             .and_then(Value::as_str)
-            .filter(|t| {
-                matches!(
-                    *t,
-                    "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
-                )
-            })
+            .and_then(crate::api::normalize_theme)
             .unwrap_or("system");
         let resolved_theme = match theme {
             "light" => "light",
             "amoled" => "amoled",
-            "catppuccin-mocha" => "catppuccin-mocha",
+            "semi-amoled" => "semi-amoled",
+            "cmlk" => "cmlk",
             _ => "dark",
         };
         json!({
@@ -641,14 +637,15 @@ impl RuntimeManager {
             .unwrap_or_default();
         if let Some(obj) = patch.as_object() {
             for (k, v) in obj {
-                if k == "theme"
-                    && let Some(t) = v.as_str()
-                    && !matches!(
-                        t,
-                        "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
-                    )
-                {
-                    return Err("Unsupported theme preference.".to_string());
+                if k == "theme" {
+                    let Some(raw) = v.as_str() else {
+                        return Err("Unsupported theme preference.".to_string());
+                    };
+                    let Some(canonical) = crate::api::normalize_theme(raw) else {
+                        return Err("Unsupported theme preference.".to_string());
+                    };
+                    current.insert(k.clone(), json!(canonical));
+                    continue;
                 }
                 current.insert(k.clone(), v.clone());
             }
@@ -1749,9 +1746,18 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
         });
-        assert!(manager.save_preferences(json!({ "theme": "dark" })).is_ok());
-        assert_eq!(manager.get_preferences()["theme"], json!("dark"));
-        assert_eq!(manager.get_preferences()["resolvedTheme"], json!("dark"));
+        for (theme, resolved) in [
+            ("light", "light"),
+            ("dark", "dark"),
+            ("amoled", "amoled"),
+            ("semi-amoled", "semi-amoled"),
+            ("cmlk", "cmlk"),
+            ("catppuccin-mocha", "cmlk"),
+        ] {
+            assert!(manager.save_preferences(json!({ "theme": theme })).is_ok());
+            assert_eq!(manager.get_preferences()["theme"], json!(resolved));
+            assert_eq!(manager.get_preferences()["resolvedTheme"], json!(resolved));
+        }
         assert!(
             manager
                 .save_preferences(json!({ "theme": "neon" }))

@@ -23,6 +23,8 @@ const JSON_BODY_BYTES: usize = 1024 * 1024;
 const FEEDBACK_BODY_BYTES: usize = 4 * 1024 * 1024;
 const UPLOAD_BODY_BYTES: usize = 16 * 1024 * 1024;
 const REQUEST_QUEUE: usize = 64;
+const HEALTH_QUEUE: usize = 8;
+const HEALTH_WORKERS: usize = 1;
 const SSE_SUBSCRIBERS: usize = 16;
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
@@ -202,8 +204,9 @@ impl LocalServer {
         )
         .map_err(std::io::Error::other)?;
         let auth_token = configured_auth_token(auth_env).map_err(std::io::Error::other)?;
-        let bootstrap_nonce = storage::try_random_hex(32)
-            .map_err(|error| std::io::Error::other(format!("Could not generate bootstrap token: {error}")))?;
+        let bootstrap_nonce = storage::try_random_hex(32).map_err(|error| {
+            std::io::Error::other(format!("Could not generate bootstrap token: {error}"))
+        })?;
 
         let web_root = find_web_root();
         let addr = format!("{bind_host}:{bind_port}");
@@ -245,26 +248,15 @@ impl LocalServer {
         });
 
         let (req_tx, req_rx) = mpsc::sync_channel::<tiny_http::Request>(REQUEST_QUEUE);
+        let (health_tx, health_rx) = mpsc::sync_channel::<tiny_http::Request>(HEALTH_QUEUE);
         let req_rx = Arc::new(Mutex::new(req_rx));
+        let health_rx = Arc::new(Mutex::new(health_rx));
         let worker_count = request_worker_count();
         for _ in 0..worker_count {
-            let rx = Arc::clone(&req_rx);
-            let ctx = Arc::clone(&shared);
-            thread::spawn(move || {
-                loop {
-                    let next = {
-                        let Ok(guard) = rx.lock() else {
-                            break;
-                        };
-                        guard.recv()
-                    };
-                    let Ok(request) = next else {
-                        break;
-                    };
-                    ctx.queue_depth.fetch_sub(1, Ordering::Relaxed);
-                    handle_request(request, &ctx);
-                }
-            });
+            spawn_worker(Arc::clone(&req_rx), Arc::clone(&shared));
+        }
+        for _ in 0..HEALTH_WORKERS {
+            spawn_worker(Arc::clone(&health_rx), Arc::clone(&shared));
         }
 
         thread::spawn(move || {
@@ -278,8 +270,10 @@ impl LocalServer {
                     let ctx = Arc::clone(&shared);
                     thread::spawn(move || handle_live_events(request, &ctx));
                 } else {
+                    let health = route_class_for(path) == "health";
+                    let sender = if health { &health_tx } else { &req_tx };
                     shared.queue_depth.fetch_add(1, Ordering::Relaxed);
-                    match req_tx.try_send(request) {
+                    match sender.try_send(request) {
                         Ok(()) => {}
                         Err(TrySendError::Full(req)) | Err(TrySendError::Disconnected(req)) => {
                             shared.queue_depth.fetch_sub(1, Ordering::Relaxed);
@@ -318,6 +312,24 @@ impl LocalServer {
             self.origin, self.bootstrap_nonce, safe_next
         )
     }
+}
+
+fn spawn_worker(rx: Arc<Mutex<Receiver<tiny_http::Request>>>, ctx: Arc<ServerContext>) {
+    thread::spawn(move || {
+        loop {
+            let next = {
+                let Ok(guard) = rx.lock() else {
+                    break;
+                };
+                guard.recv()
+            };
+            let Ok(request) = next else {
+                break;
+            };
+            ctx.queue_depth.fetch_sub(1, Ordering::Relaxed);
+            handle_request(request, &ctx);
+        }
+    });
 }
 
 fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
@@ -878,24 +890,16 @@ fn validate_bind_policy(
         );
     }
     if remote_opt_in.map(str::trim) != Some("1") {
-        return Err(
-            "Headless remote binding requires NOD_REMOTE_ACCESS=1.".to_string(),
-        );
+        return Err("Headless remote binding requires NOD_REMOTE_ACCESS=1.".to_string());
     }
     let Some(origin) = public_origin else {
-        return Err(
-            "Headless remote binding requires NOD_PUBLIC_ORIGIN=https://...".to_string(),
-        );
+        return Err("Headless remote binding requires NOD_PUBLIC_ORIGIN=https://...".to_string());
     };
     if !origin.to_ascii_lowercase().starts_with("https://") {
-        return Err(
-            "Headless remote binding requires an https:// NOD_PUBLIC_ORIGIN.".to_string(),
-        );
+        return Err("Headless remote binding requires an https:// NOD_PUBLIC_ORIGIN.".to_string());
     }
     let Some(token) = auth_token_env else {
-        return Err(
-            "Headless remote binding requires a strong NOD_AUTH_TOKEN.".to_string(),
-        );
+        return Err("Headless remote binding requires a strong NOD_AUTH_TOKEN.".to_string());
     };
     configured_auth_token(Some(token.to_string())).map(|_| ())
 }
@@ -1413,23 +1417,80 @@ mod tests {
         let strong = "a".repeat(32);
         assert!(validate_bind_policy(false, "127.0.0.1", None, None, None).is_ok());
         assert!(validate_bind_policy(false, "localhost", None, None, None).is_ok());
-        assert!(validate_bind_policy(false, "0.0.0.0", Some("1"), Some("https://nod.example.com"), Some(&strong)).is_err());
+        assert!(
+            validate_bind_policy(
+                false,
+                "0.0.0.0",
+                Some("1"),
+                Some("https://nod.example.com"),
+                Some(&strong)
+            )
+            .is_err()
+        );
 
-        assert!(validate_bind_policy(true, "0.0.0.0", None, Some("https://nod.example.com"), Some(&strong)).is_err());
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                None,
+                Some("https://nod.example.com"),
+                Some(&strong)
+            )
+            .is_err()
+        );
         assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), None, Some(&strong)).is_err());
-        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("http://nod.example.com"), Some(&strong)).is_err());
-        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("https://nod.example.com"), None).is_err());
-        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("https://nod.example.com"), Some(&strong)).is_ok());
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                Some("1"),
+                Some("http://nod.example.com"),
+                Some(&strong)
+            )
+            .is_err()
+        );
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                Some("1"),
+                Some("https://nod.example.com"),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                Some("1"),
+                Some("https://nod.example.com"),
+                Some(&strong)
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn body_limits_and_worker_counts_are_bounded() {
         let workers = request_worker_count();
         assert!((4..=16).contains(&workers));
-        assert_eq!(body_limit_for("/api/session", "application/json"), 1024 * 1024);
-        assert_eq!(body_limit_for("/api/feedback", "application/json"), 4 * 1024 * 1024);
-        assert_eq!(body_limit_for("/api/messages", "application/json"), 16 * 1024 * 1024);
-        assert_eq!(body_limit_for("/api/any", "multipart/form-data; boundary=x"), 16 * 1024 * 1024);
+        assert_eq!(
+            body_limit_for("/api/session", "application/json"),
+            1024 * 1024
+        );
+        assert_eq!(
+            body_limit_for("/api/feedback", "application/json"),
+            4 * 1024 * 1024
+        );
+        assert_eq!(
+            body_limit_for("/api/messages", "application/json"),
+            16 * 1024 * 1024
+        );
+        assert_eq!(
+            body_limit_for("/api/any", "multipart/form-data; boundary=x"),
+            16 * 1024 * 1024
+        );
         assert_eq!(route_class_for("/api/events"), "sse");
         assert_eq!(payload_size_bucket(512), "<=16KiB");
     }
@@ -1442,7 +1503,9 @@ mod tests {
         }
         assert!(!try_acquire_sse_slot(&live));
         {
-            let _guard = SseSlotGuard { live: Arc::clone(&live) };
+            let _guard = SseSlotGuard {
+                live: Arc::clone(&live),
+            };
         }
         assert!(try_acquire_sse_slot(&live));
     }
@@ -1451,6 +1514,39 @@ mod tests {
     fn entropy_failure_blocks_token_generation() {
         let _guard = crate::util::fail_entropy_for_test();
         assert!(configured_auth_token(None).is_err());
+    }
+
+    #[test]
+    fn slow_request_bodies_do_not_block_health_checks() {
+        use std::io::Write;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let server = LocalServer::start_with_store(store).unwrap();
+        let port = server.port;
+        let mut sockets = Vec::new();
+        for _ in 0..request_worker_count() {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(
+                stream,
+                "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 16000000\r\n\r\n"
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            sockets.push(stream);
+        }
+        thread::sleep(Duration::from_millis(250));
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(3))
+            .build();
+        let resp = agent
+            .get(&format!("http://127.0.0.1:{port}/api/health"))
+            .set(AUTH_HEADER_NAME, &server.auth_token)
+            .call()
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        drop(sockets);
     }
 
     #[test]

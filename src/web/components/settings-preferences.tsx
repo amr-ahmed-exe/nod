@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AccountPreferences, AccountTheme } from '../../shared/account';
+import { accountThemes, normalizeThemePreference, themeLabels } from '../../shared/account';
 import type { ModelsResponse } from '../../shared/models';
 import type { HourCycle } from '../../shared/contracts';
 import type { AccountControls } from './account-menu';
@@ -234,7 +235,7 @@ export function GeneralPreferences({
       }
     }
   }
-  const theme = desktop ? native.settings?.theme : account.theme;
+  const theme = normalizeThemePreference(desktop ? native.settings?.theme : account.theme);
   const themeBusy = desktop ? native.busy || !native.settings : account.saving;
   const region = data ? (localeRegion(data.locale) ?? 'auto') : 'auto';
   const names = new Intl.DisplayNames(['en'], { type: 'region' });
@@ -258,9 +259,9 @@ export function GeneralPreferences({
       <section className="account-region" aria-labelledby={`${id}-appearance`}>
         <h3 id={`${id}-appearance`}>Appearance</h3>
         <div className="account-theme-previews" role="group" aria-label="Theme">
-          {(['system', 'light', 'dark'] as AccountTheme[]).map((value) => {
+          {accountThemes.map((value) => {
             const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
-            const label = value[0].toUpperCase() + value.slice(1);
+            const label = themeLabels[value];
             return (
               <button
                 key={value}

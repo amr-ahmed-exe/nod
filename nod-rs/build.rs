@@ -87,10 +87,78 @@ fn embed_windows_resources() {
 }
 
 fn embed_web() {
+    use sha2::{Digest, Sha256};
+    use std::collections::HashSet;
+
     let root = PathBuf::from("web");
-    println!("cargo:rerun-if-changed=web");
-    let mut files = Vec::new();
-    collect(&root, &root, &mut files);
+    let manifest_path = root.join("manifest.json");
+    println!("cargo:rerun-if-changed=web/manifest.json");
+    let manifest_raw = std::fs::read_to_string(&manifest_path).expect(
+        "nod-rs/web/manifest.json is missing; run `pnpm run build && pnpm run assemble:rust-web`",
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_str(&manifest_raw).expect("invalid nod-rs/web/manifest.json");
+    assert_eq!(
+        manifest.get("version").and_then(serde_json::Value::as_u64),
+        Some(1),
+        "unsupported nod-rs/web/manifest.json version"
+    );
+    let entries = manifest
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .expect("nod-rs/web/manifest.json missing files array");
+    assert!(!entries.is_empty(), "nod-rs/web/manifest.json has no files");
+
+    let mut manifest_paths = HashSet::new();
+    let mut files = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let rel = entry
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .expect("manifest entry missing path");
+        let expected_hash = entry
+            .get("sha256")
+            .and_then(serde_json::Value::as_str)
+            .expect("manifest entry missing sha256");
+        let expected_bytes = entry
+            .get("bytes")
+            .and_then(serde_json::Value::as_u64)
+            .expect("manifest entry missing bytes");
+        assert!(
+            !rel.is_empty() && !rel.starts_with('/') && !rel.contains("..") && !rel.contains('\\'),
+            "invalid manifest asset path: {rel}"
+        );
+        let asset_path = root.join(rel);
+        let meta = std::fs::symlink_metadata(&asset_path)
+            .unwrap_or_else(|e| panic!("missing assembled asset {rel}: {e}"));
+        assert!(
+            !meta.file_type().is_symlink() && meta.is_file(),
+            "assembled asset must be a regular non-symlink file: {rel}"
+        );
+        let bytes = std::fs::read(&asset_path)
+            .unwrap_or_else(|e| panic!("could not read assembled asset {rel}: {e}"));
+        assert_eq!(
+            bytes.len() as u64,
+            expected_bytes,
+            "byte length mismatch for {rel}"
+        );
+        let digest = Sha256::digest(&bytes);
+        let actual_hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            actual_hash, expected_hash,
+            "SHA-256 mismatch for {rel}; run `pnpm run assemble:rust-web`"
+        );
+        manifest_paths.insert(rel.to_string());
+        files.push((rel.to_string(), asset_path));
+    }
+
+    let mut disk_files = Vec::new();
+    collect(&root, &root, &mut disk_files);
+    for (relative, _) in &disk_files {
+        if relative != "manifest.json" && !manifest_paths.contains(relative) {
+            panic!("unlisted file in nod-rs/web: {relative}; run `pnpm run assemble:rust-web`");
+        }
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut source = String::from("pub static EMBEDDED_WEB: &[(&str, &[u8])] = &[\n");

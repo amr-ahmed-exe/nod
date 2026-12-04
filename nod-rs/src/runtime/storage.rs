@@ -417,6 +417,9 @@ mod tests {
         assert_eq!(try_random_suffix(12).unwrap_err(), RandomError);
         let dir = std::env::temp_dir().join("nod-entropy-fail-test");
         let err = atomic_write(&dir.join("state.json"), b"hello").unwrap_err();
-        assert!(err.to_string().contains("system entropy source unavailable"));
+        assert!(
+            err.to_string()
+                .contains("system entropy source unavailable")
+        );
     }
 }
