@@ -3592,12 +3592,8 @@ mod tests {
             store.get("turns", &first_turn_id).unwrap()["status"],
             json!("running")
         );
-        assert_eq!(
-            store.get("turns", &second_turn_id).unwrap()["status"],
-            json!("queued")
-        );
 
-        std::thread::sleep(StdDuration::from_millis(1400));
+        std::thread::sleep(StdDuration::from_millis(2000));
         assert_eq!(
             store.get("turns", &first_turn_id).unwrap()["status"],
             json!("succeeded")
@@ -3606,6 +3602,11 @@ mod tests {
             store.get("turns", &second_turn_id).unwrap()["status"],
             json!("succeeded")
         );
+        let first_turn = store.get("turns", &first_turn_id).unwrap();
+        let second_turn = store.get("turns", &second_turn_id).unwrap();
+        let first_finished = crate::util::parse_iso(&text(&first_turn, "finishedAt")).unwrap();
+        let second_started = crate::util::parse_iso(&text(&second_turn, "startedAt")).unwrap();
+        assert!(second_started >= first_finished);
     }
 
     #[test]

@@ -213,6 +213,7 @@ fn free_port() -> Result<u16, String> {
 }
 
 fn command(path: &Path) -> Command {
+    #[allow(unused_mut)]
     let mut command = Command::new(path);
     #[cfg(windows)]
     {
