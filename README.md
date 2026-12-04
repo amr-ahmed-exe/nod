@@ -358,7 +358,7 @@ No. This fork builds the Windows app, a Linux x64 client preview and the Linux x
 <p align="center">Nod is open source. Read <a href="CONTRIBUTING.md">CONTRIBUTING</a> and <a href="AGENTS.md">AGENTS</a> to send your first change.<br />Create connectors with MCP, an HTTP API or a CLI, and document them in <a href="docs/"><code>docs/</code></a>.</p>
 
 <p align="center">
-  <a href="https://github.com/amr-ahmed-exe/nod/issues">Report a bug</a> · <a href="https://github.com/amr-ahmed-exe/nod/discussions">Share an idea</a> · <a href="SECURITY.md">Security</a>
+  <a href="SECURITY.md">Report a security problem</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="LICENSE">Apache License 2.0</a> · <a href="NOTICE">Notice</a>
 </p>
 
 <p align="center">

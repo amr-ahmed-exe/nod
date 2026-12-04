@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +19,11 @@ use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_web.rs"));
 
-const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+const JSON_BODY_BYTES: usize = 1024 * 1024;
+const FEEDBACK_BODY_BYTES: usize = 4 * 1024 * 1024;
+const UPLOAD_BODY_BYTES: usize = 16 * 1024 * 1024;
+const REQUEST_QUEUE: usize = 64;
+const SSE_SUBSCRIBERS: usize = 16;
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
 
@@ -39,6 +43,7 @@ pub struct LocalServer {
 /// Shared SSE broadcaster used by both API mutations and `RuntimeManager` transitions.
 pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
+    active_sse: AtomicUsize,
     next_id: AtomicU64,
     origin: OnceLock<String>,
     runtime: OnceLock<Weak<RuntimeManager>>,
@@ -56,6 +61,7 @@ impl Live {
     pub fn new() -> Self {
         Self {
             subscribers: Mutex::new(Vec::new()),
+            active_sse: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             origin: OnceLock::new(),
             runtime: OnceLock::new(),
@@ -153,7 +159,6 @@ impl Live {
 
 struct ServerContext {
     port: u16,
-    allow_remote_host: bool,
     auth_token: String,
     owner_id: String,
     bootstrap_nonce: String,
@@ -163,6 +168,7 @@ struct ServerContext {
     runtime: Arc<RuntimeManager>,
     web_root: Option<PathBuf>,
     public_origin: Option<String>,
+    queue_depth: AtomicUsize,
 }
 
 impl LocalServer {
@@ -183,6 +189,22 @@ impl LocalServer {
         bind_host: &str,
         bind_port: u16,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let public_origin = configured_public_origin();
+        let is_server = mode::server_runtime().is_some();
+        let auth_env = std::env::var("NOD_AUTH_TOKEN").ok();
+        let remote_opt_in = std::env::var("NOD_REMOTE_ACCESS").ok();
+        validate_bind_policy(
+            is_server,
+            bind_host,
+            remote_opt_in.as_deref(),
+            public_origin.as_deref(),
+            auth_env.as_deref(),
+        )
+        .map_err(std::io::Error::other)?;
+        let auth_token = configured_auth_token(auth_env).map_err(std::io::Error::other)?;
+        let bootstrap_nonce = storage::try_random_hex(32)
+            .map_err(|error| std::io::Error::other(format!("Could not generate bootstrap token: {error}")))?;
+
         let web_root = find_web_root();
         let addr = format!("{bind_host}:{bind_port}");
         let server =
@@ -192,8 +214,6 @@ impl LocalServer {
             .to_ip()
             .ok_or("No bound server address")?
             .port();
-        let public_origin = configured_public_origin();
-        let allow_remote_host = allow_remote_host_for(mode::server_runtime().is_some(), bind_host);
         let origin_host = if bind_host == "0.0.0.0" {
             "127.0.0.1"
         } else {
@@ -208,14 +228,10 @@ impl LocalServer {
         live.set_origin(origin.clone());
         api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let runtime = RuntimeManager::new(Arc::clone(&live));
-        let auth_token = configured_auth_token(std::env::var("NOD_AUTH_TOKEN").ok())
-            .map_err(std::io::Error::other)?;
-        let bootstrap_nonce = storage::random_hex(32);
         let owner_id = api::OWNER.to_string();
 
         let shared = Arc::new(ServerContext {
             port,
-            allow_remote_host,
             auth_token: auth_token.clone(),
             owner_id: owner_id.clone(),
             bootstrap_nonce: bootstrap_nonce.clone(),
@@ -225,16 +241,51 @@ impl LocalServer {
             runtime: Arc::clone(&runtime),
             web_root,
             public_origin,
+            queue_depth: AtomicUsize::new(0),
         });
+
+        let (req_tx, req_rx) = mpsc::sync_channel::<tiny_http::Request>(REQUEST_QUEUE);
+        let req_rx = Arc::new(Mutex::new(req_rx));
+        let worker_count = request_worker_count();
+        for _ in 0..worker_count {
+            let rx = Arc::clone(&req_rx);
+            let ctx = Arc::clone(&shared);
+            thread::spawn(move || {
+                loop {
+                    let next = {
+                        let Ok(guard) = rx.lock() else {
+                            break;
+                        };
+                        guard.recv()
+                    };
+                    let Ok(request) = next else {
+                        break;
+                    };
+                    ctx.queue_depth.fetch_sub(1, Ordering::Relaxed);
+                    handle_request(request, &ctx);
+                }
+            });
+        }
 
         thread::spawn(move || {
             for request in server.incoming_requests() {
-                let ctx = Arc::clone(&shared);
-                let path = request.url().split('?').next().unwrap_or("/").to_string();
+                let path = request.url().split('?').next().unwrap_or("/");
                 if path == "/api/events" {
+                    if !try_acquire_sse_slot(&shared.live) {
+                        send_json_error(request, 503, "SSE subscriber capacity exhausted", None);
+                        continue;
+                    }
+                    let ctx = Arc::clone(&shared);
                     thread::spawn(move || handle_live_events(request, &ctx));
                 } else {
-                    thread::spawn(move || handle_request(request, &ctx));
+                    shared.queue_depth.fetch_add(1, Ordering::Relaxed);
+                    match req_tx.try_send(request) {
+                        Ok(()) => {}
+                        Err(TrySendError::Full(req)) | Err(TrySendError::Disconnected(req)) => {
+                            shared.queue_depth.fetch_sub(1, Ordering::Relaxed);
+                            send_json_error(req, 503, "request capacity exhausted", None);
+                        }
+                    }
                 }
             }
         });
@@ -282,22 +333,20 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         query.insert("__x_nod_bridge".to_string(), bridge_hdr.to_string());
     }
 
-    let host_ok = ctx.allow_remote_host
-        || host_allowed_with_public(
-            request_header(&request, "Host"),
-            ctx.port,
-            ctx.public_origin.as_deref(),
-        );
+    let host_ok = host_allowed_with_public(
+        request_header(&request, "Host"),
+        ctx.port,
+        ctx.public_origin.as_deref(),
+    );
     let req_origin = request_header(&request, "Origin").map(str::to_string);
     if let Some(origin_hdr) = req_origin.as_deref() {
         query.insert("__req_origin".to_string(), origin_hdr.to_string());
     }
-    let origin_ok = ctx.allow_remote_host
-        || origin_allowed_with_public(
-            req_origin.as_deref(),
-            ctx.port,
-            ctx.public_origin.as_deref(),
-        );
+    let origin_ok = origin_allowed_with_public(
+        req_origin.as_deref(),
+        ctx.port,
+        ctx.public_origin.as_deref(),
+    );
 
     if !host_ok || !origin_ok {
         send_json_error(request, 403, "Request origin is not permitted.", None);
@@ -357,11 +406,10 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
             .unwrap_or(false);
     let whatsapp_webhook = path == "/api/webhooks/whatsapp";
     let telegram_webhook = path == "/api/webhooks/telegram";
-    let body_limit = if whatsapp_webhook {
-        1024 * 1024
-    } else {
-        MAX_BODY_BYTES
-    };
+    let content_type = request_header(&request, "Content-Type")
+        .unwrap_or_default()
+        .to_string();
+    let body_limit = body_limit_for(&path, &content_type);
 
     if !oauth_callback
         && !app_connect_bridge
@@ -375,6 +423,13 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
             "Desktop authentication required.",
             cors_origin,
         );
+        return;
+    }
+
+    if let Some(declared_len) = request.body_length()
+        && declared_len > body_limit
+    {
+        send_json_error(request, 413, "Request payload exceeds limit.", cors_origin);
         return;
     }
 
@@ -413,9 +468,6 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         }
     }
 
-    let content_type = request_header(&request, "Content-Type")
-        .unwrap_or_default()
-        .to_string();
     let body = if body_bytes.is_empty() {
         Value::Null
     } else {
@@ -436,6 +488,9 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         return;
     }
     let method = request.method().as_str().to_string();
+    let _route_class = route_class_for(&path);
+    let _payload_bucket = payload_size_bucket(body_bytes.len());
+    let _queue_depth = ctx.queue_depth.load(Ordering::Relaxed);
     let api_ctx = Ctx {
         method: &method,
         path: &path,
@@ -546,20 +601,109 @@ fn handle_access(mut request: tiny_http::Request, ctx: &ServerContext, cors_orig
     let _ = request.respond(response);
 }
 
+struct SseSlotGuard {
+    live: Arc<Live>,
+}
+
+impl Drop for SseSlotGuard {
+    fn drop(&mut self) {
+        self.live.active_sse.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn try_acquire_sse_slot(live: &Live) -> bool {
+    let mut current = live.active_sse.load(Ordering::Relaxed);
+    loop {
+        if current >= SSE_SUBSCRIBERS {
+            return false;
+        }
+        match live.active_sse.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn request_worker_count() -> usize {
+    thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(2)
+        .saturating_mul(2)
+        .clamp(4, 16)
+}
+
+fn body_limit_for(path: &str, content_type: &str) -> usize {
+    let ct_lower = content_type.to_ascii_lowercase();
+    if ct_lower.starts_with("multipart/form-data")
+        || path.starts_with("/api/uploads")
+        || path == "/api/messages"
+        || path.starts_with("/api/audio")
+        || path.starts_with("/api/speech")
+        || path.starts_with("/api/jobs/cvs")
+        || path.starts_with("/api/memory/import")
+        || path.starts_with("/api/local-files")
+        || path.starts_with("/api/pages")
+    {
+        UPLOAD_BODY_BYTES
+    } else if path.starts_with("/api/feedback") {
+        FEEDBACK_BODY_BYTES
+    } else {
+        JSON_BODY_BYTES
+    }
+}
+
+fn route_class_for(path: &str) -> &'static str {
+    if path == "/api/events" {
+        "sse"
+    } else if path == "/api/desktop/status" || path == "/api/health" {
+        "health"
+    } else if path.starts_with("/api/webhooks/") {
+        "webhook"
+    } else if path.starts_with("/api/approvals") || path.starts_with("/api/computer-use") {
+        "trust"
+    } else if path.starts_with("/api/feedback") {
+        "feedback"
+    } else {
+        "api"
+    }
+}
+
+fn payload_size_bucket(len: usize) -> &'static str {
+    if len == 0 {
+        "0"
+    } else if len <= 16 * 1024 {
+        "<=16KiB"
+    } else if len <= 256 * 1024 {
+        "<=256KiB"
+    } else if len <= JSON_BODY_BYTES {
+        "<=1MiB"
+    } else if len <= FEEDBACK_BODY_BYTES {
+        "<=4MiB"
+    } else {
+        ">4MiB"
+    }
+}
+
 fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
-    let host_ok = ctx.allow_remote_host
-        || host_allowed_with_public(
-            request_header(&request, "Host"),
-            ctx.port,
-            ctx.public_origin.as_deref(),
-        );
+    let _slot_guard = SseSlotGuard {
+        live: Arc::clone(&ctx.live),
+    };
+    let host_ok = host_allowed_with_public(
+        request_header(&request, "Host"),
+        ctx.port,
+        ctx.public_origin.as_deref(),
+    );
     let req_origin = request_header(&request, "Origin").map(str::to_string);
-    let origin_ok = ctx.allow_remote_host
-        || origin_allowed_with_public(
-            req_origin.as_deref(),
-            ctx.port,
-            ctx.public_origin.as_deref(),
-        );
+    let origin_ok = origin_allowed_with_public(
+        req_origin.as_deref(),
+        ctx.port,
+        ctx.public_origin.as_deref(),
+    );
     let cors_origin = req_origin.as_deref().filter(|value| {
         origin_allowed_with_public(Some(value), ctx.port, ctx.public_origin.as_deref())
     });
@@ -711,8 +855,49 @@ fn is_request_authorized(request: &tiny_http::Request, expected_token: &str) -> 
     false
 }
 
-fn allow_remote_host_for(server: bool, bind_host: &str) -> bool {
-    !server && bind_host != "127.0.0.1" && bind_host != "localhost"
+fn is_loopback_bind(bind_host: &str) -> bool {
+    matches!(
+        bind_host.trim().to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1" | "[::1]"
+    )
+}
+
+fn validate_bind_policy(
+    is_server: bool,
+    bind_host: &str,
+    remote_opt_in: Option<&str>,
+    public_origin: Option<&str>,
+    auth_token_env: Option<&str>,
+) -> Result<(), String> {
+    if is_loopback_bind(bind_host) {
+        return Ok(());
+    }
+    if !is_server {
+        return Err(
+            "Desktop mode only permits loopback bindings (127.0.0.1 or localhost).".to_string(),
+        );
+    }
+    if remote_opt_in.map(str::trim) != Some("1") {
+        return Err(
+            "Headless remote binding requires NOD_REMOTE_ACCESS=1.".to_string(),
+        );
+    }
+    let Some(origin) = public_origin else {
+        return Err(
+            "Headless remote binding requires NOD_PUBLIC_ORIGIN=https://...".to_string(),
+        );
+    };
+    if !origin.to_ascii_lowercase().starts_with("https://") {
+        return Err(
+            "Headless remote binding requires an https:// NOD_PUBLIC_ORIGIN.".to_string(),
+        );
+    }
+    let Some(token) = auth_token_env else {
+        return Err(
+            "Headless remote binding requires a strong NOD_AUTH_TOKEN.".to_string(),
+        );
+    };
+    configured_auth_token(Some(token.to_string())).map(|_| ())
 }
 
 fn authority_matches_origin(host: &str, origin: &str) -> bool {
@@ -1038,7 +1223,8 @@ fn add_security_headers<R: Read>(response: &mut Response<R>, cors_origin: Option
 
 fn configured_auth_token(value: Option<String>) -> Result<String, String> {
     let Some(value) = value else {
-        return Ok(storage::random_hex(32));
+        return storage::try_random_hex(32)
+            .map_err(|error| format!("Could not generate authentication token: {error}"));
     };
     let token = value.trim();
     if token.len() < 32 {
@@ -1054,7 +1240,10 @@ fn configured_auth_token(value: Option<String>) -> Result<String, String> {
 }
 
 fn configured_public_origin() -> Option<String> {
-    let value = std::env::var("NOD_PUBLIC_URL").ok()?;
+    let value = std::env::var("NOD_PUBLIC_ORIGIN")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("NOD_PUBLIC_URL").ok())?;
     valid_public_origin(&value)
 }
 
@@ -1220,12 +1409,66 @@ mod tests {
     }
 
     #[test]
-    fn server_binds_do_not_skip_host_and_origin_checks() {
-        assert!(!allow_remote_host_for(true, "0.0.0.0"));
-        assert!(!allow_remote_host_for(true, "127.0.0.1"));
-        assert!(allow_remote_host_for(false, "0.0.0.0"));
-        assert!(!allow_remote_host_for(false, "127.0.0.1"));
-        assert!(!allow_remote_host_for(false, "localhost"));
+    fn bind_policy_rejects_desktop_remote_and_headless_without_opt_in() {
+        let strong = "a".repeat(32);
+        assert!(validate_bind_policy(false, "127.0.0.1", None, None, None).is_ok());
+        assert!(validate_bind_policy(false, "localhost", None, None, None).is_ok());
+        assert!(validate_bind_policy(false, "0.0.0.0", Some("1"), Some("https://nod.example.com"), Some(&strong)).is_err());
+
+        assert!(validate_bind_policy(true, "0.0.0.0", None, Some("https://nod.example.com"), Some(&strong)).is_err());
+        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), None, Some(&strong)).is_err());
+        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("http://nod.example.com"), Some(&strong)).is_err());
+        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("https://nod.example.com"), None).is_err());
+        assert!(validate_bind_policy(true, "0.0.0.0", Some("1"), Some("https://nod.example.com"), Some(&strong)).is_ok());
+    }
+
+    #[test]
+    fn body_limits_and_worker_counts_are_bounded() {
+        let workers = request_worker_count();
+        assert!((4..=16).contains(&workers));
+        assert_eq!(body_limit_for("/api/session", "application/json"), 1024 * 1024);
+        assert_eq!(body_limit_for("/api/feedback", "application/json"), 4 * 1024 * 1024);
+        assert_eq!(body_limit_for("/api/messages", "application/json"), 16 * 1024 * 1024);
+        assert_eq!(body_limit_for("/api/any", "multipart/form-data; boundary=x"), 16 * 1024 * 1024);
+        assert_eq!(route_class_for("/api/events"), "sse");
+        assert_eq!(payload_size_bucket(512), "<=16KiB");
+    }
+
+    #[test]
+    fn sse_slot_limit_enforces_cap_and_releases_on_drop() {
+        let live = Arc::new(Live::new());
+        for _ in 0..SSE_SUBSCRIBERS {
+            assert!(try_acquire_sse_slot(&live));
+        }
+        assert!(!try_acquire_sse_slot(&live));
+        {
+            let _guard = SseSlotGuard { live: Arc::clone(&live) };
+        }
+        assert!(try_acquire_sse_slot(&live));
+    }
+
+    #[test]
+    fn entropy_failure_blocks_token_generation() {
+        let _guard = crate::util::fail_entropy_for_test();
+        assert!(configured_auth_token(None).is_err());
+    }
+
+    #[test]
+    fn oversized_json_body_returns_413() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let server = LocalServer::start_with_store(store).unwrap();
+        let port = server.port;
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let oversized = format!(r#"{{"text":"{}"}}"#, "x".repeat(JSON_BODY_BYTES + 1024));
+        let resp = agent
+            .post(&format!("http://127.0.0.1:{port}/api/memory/notes"))
+            .set(AUTH_HEADER_NAME, &server.auth_token)
+            .set("Content-Type", "application/json")
+            .send_string(&oversized)
+            .unwrap_err()
+            .into_response()
+            .unwrap();
+        assert_eq!(resp.status(), 413);
     }
 
     #[test]

@@ -1,9 +1,10 @@
 use super::{Ctx, Reply, text};
-use crate::db::Store;
+use crate::db::{ApprovalClaimError, ApprovalReceipt, Store};
 use crate::util::{iso_now, parse_iso, sha256_hex, uuid};
 use serde_json::{Value, json};
 
 const COLLECTION: &str = "approvals";
+#[cfg(test)]
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
 const TTL_MINUTES: i64 = 10;
@@ -183,67 +184,37 @@ fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
     if decision != "allow" && decision != "deny" {
         return Err((400, "Choose allow or deny.".to_string()));
     }
-    let Some(approval) = ctx.store.get(COLLECTION, id) else {
-        return Err((404, "Approval not found.".to_string()));
-    };
-    if text(&approval, "owner") != crate::api::OWNER {
-        return Err((404, "Approval not found.".to_string()));
-    }
-    let status = text(&approval, "status");
-    if status != "pending" {
-        return Err((
-            409,
-            format!("This approval is already {}.", status_label(&status)),
-        ));
-    }
-    if is_expired(&approval) {
-        let mut expired = approval.clone();
-        expired["status"] = json!("expired");
-        expired["decidedAt"] = json!(iso_now());
-        let _ = ctx.store.put(COLLECTION, id, &expired);
-        return Err((409, "This approval expired. Ask Nod again.".to_string()));
-    }
-    let at = iso_now();
     let reason = clip(&text(&ctx.body, "reason"), REASON_CHARS);
+    let reason_opt = (!reason.is_empty()).then_some(reason.as_str());
     if decision == "deny" {
-        let mut denied = approval.clone();
-        denied["status"] = json!("denied");
-        denied["decidedAt"] = json!(at);
-        denied["reason"] = if reason.is_empty() {
-            Value::Null
-        } else {
-            json!(reason)
+        return match ctx.store.deny_approval_tx(id, crate::api::OWNER, reason_opt) {
+            Ok(denied) => {
+                ctx.refresh();
+                Ok(public_view(&denied))
+            }
+            Err(ApprovalClaimError::NotFound) => Err((404, "Approval not found.".to_string())),
+            Err(ApprovalClaimError::Conflict(msg)) => Err((409, msg)),
+            Err(ApprovalClaimError::Internal(msg)) => Err((500, msg)),
         };
-        if let Err(error) = ctx.store.put(COLLECTION, id, &denied) {
-            return Err((500, error));
-        }
-        ctx.refresh();
-        return Ok(public_view(&denied));
     }
-    if ctx.store.exists(CLAIMS, id) {
-        let mut uncertain = approval.clone();
-        uncertain["status"] = json!("uncertain");
-        uncertain["decidedAt"] = json!(at);
-        let _ = ctx.store.put(COLLECTION, id, &uncertain);
-        return Err((
-            409,
-            "This approval was already used, and its outcome is uncertain.".to_string(),
-        ));
-    }
-    if !ctx.store.put_once(
-        CLAIMS,
+    let receipt = match ctx.store.claim_approval_tx(
         id,
-        &json!({ "approvalId": id, "at": at, "kind": text(&approval, "kind") }),
+        crate::api::OWNER,
+        None,
+        None,
+        None,
+        reason_opt,
     ) {
-        return Err((409, "This approval was already used.".to_string()));
-    }
-    let action = approval.get("action").cloned().unwrap_or(Value::Null);
+        Ok(receipt) => receipt,
+        Err(ApprovalClaimError::NotFound) => return Err((404, "Approval not found.".to_string())),
+        Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
+        Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
+    };
     let result = execute(
         ctx.store,
         ctx.runtime.as_ref(),
         ctx.live.as_ref(),
-        &text(&approval, "kind"),
-        &action,
+        &receipt,
     );
     let achieved = result
         .as_ref()
@@ -254,27 +225,21 @@ fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
             .and_then(Value::as_bool)
             .unwrap_or(false)
     });
-    let mut next = approval.clone();
-    next["status"] = json!(if uncertain {
+    let status = if uncertain {
         "uncertain"
     } else if achieved {
         "done"
     } else {
         "failed"
-    });
-    next["decidedAt"] = json!(at);
-    next["reason"] = if reason.is_empty() {
-        Value::Null
-    } else {
-        json!(reason)
     };
-    next["result"] = match &result {
+    let result_json = match &result {
         Ok(value) => value.clone(),
         Err(error) => json!({ "ok": false, "error": error }),
     };
-    if let Err(error) = ctx.store.put(COLLECTION, id, &next) {
-        return Err((500, error));
-    }
+    let next = ctx
+        .store
+        .finish_approval_tx(receipt, status, result_json)
+        .map_err(|error| (500, error))?;
     ctx.refresh();
     Ok(public_view(&next))
 }
@@ -283,9 +248,10 @@ fn execute(
     store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     live: &crate::server::Live,
-    kind: &str,
-    action: &Value,
+    receipt: &ApprovalReceipt,
 ) -> Result<Value, String> {
+    let kind = receipt.kind();
+    let action = receipt.action();
     match kind {
         "schedule_delete" => {
             let id = action
@@ -376,17 +342,6 @@ fn is_expired_at(approval: &Value, at: &str) -> bool {
     match (parse_iso(&expires), parse_iso(at)) {
         (Some(expires), Some(at)) => expires <= at,
         _ => false,
-    }
-}
-
-fn status_label(status: &str) -> String {
-    match status {
-        "done" => "done".to_string(),
-        "denied" => "denied".to_string(),
-        "expired" => "expired".to_string(),
-        "failed" => "closed".to_string(),
-        "uncertain" => "uncertain".to_string(),
-        other => other.to_string(),
     }
 }
 
@@ -728,5 +683,127 @@ mod tests {
         );
         assert!(missing.is_error);
         assert!(missing.content.contains("No schedule is named"));
+    }
+
+    #[test]
+    fn concurrent_approval_claims_allow_only_one_winner() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let live = std::sync::Arc::new(crate::server::Live::new());
+        let runtime = crate::runtime::RuntimeManager::new(std::sync::Arc::clone(&live));
+        let schedule =
+            schedules::create_from_chat(&store, &live, "Race target", "0 9 * * *", "Run").unwrap();
+        let pending = schedules::delete_tool(
+            &store,
+            &live,
+            "race-thread",
+            true,
+            "tidy up",
+            &json!({ "schedule": "Race target" }),
+        );
+        let payload: Value = serde_json::from_str(&pending.content).unwrap();
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let store = std::sync::Arc::clone(&store);
+            let live = std::sync::Arc::clone(&live);
+            let runtime = std::sync::Arc::clone(&runtime);
+            let barrier = std::sync::Arc::clone(&barrier);
+            let path = format!("/api/approvals/{approval_id}/decision");
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                dispatch(&request_ctx(
+                    "POST",
+                    &path,
+                    &HashMap::new(),
+                    json!({ "decision": "allow" }),
+                    &store,
+                    &live,
+                    &runtime,
+                ))
+                .status
+            }));
+        }
+        let statuses: Vec<u16> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ok_count = statuses.iter().filter(|&&s| s == 200).count();
+        let conflict_count = statuses.iter().filter(|&&s| s == 409).count();
+        assert_eq!(ok_count, 1, "statuses: {statuses:?}");
+        assert_eq!(conflict_count, 1, "statuses: {statuses:?}");
+        assert!(!store.exists("schedules", &text(&schedule, "id")));
+    }
+
+    #[test]
+    fn dropped_receipt_marks_approval_uncertain_without_reexecution() {
+        let store = Store::open_in_memory().unwrap();
+        let live = std::sync::Arc::new(crate::server::Live::new());
+        let schedule =
+            schedules::create_from_chat(&store, &live, "Crash target", "0 9 * * *", "Run").unwrap();
+        let pending = schedules::delete_tool(
+            &store,
+            &live,
+            "crash-thread",
+            true,
+            "tidy up",
+            &json!({ "schedule": "Crash target" }),
+        );
+        let payload: Value = serde_json::from_str(&pending.content).unwrap();
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let receipt = store
+            .claim_approval_tx(&approval_id, crate::api::OWNER, None, None, None, None)
+            .unwrap();
+        drop(receipt);
+        assert_eq!(
+            store.get(COLLECTION, &approval_id).unwrap()["status"],
+            "uncertain"
+        );
+        assert!(store.exists("schedules", &text(&schedule, "id")));
+        assert!(
+            store
+                .claim_approval_tx(&approval_id, crate::api::OWNER, None, None, None, None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn claim_approval_rejects_wrong_owner_and_mismatched_action_or_thread() {
+        let store = Store::open_in_memory().unwrap();
+        let live = std::sync::Arc::new(crate::server::Live::new());
+        let _ = schedules::create_from_chat(&store, &live, "Scoped", "0 9 * * *", "Run").unwrap();
+        let pending = schedules::delete_tool(
+            &store,
+            &live,
+            "thread-a",
+            true,
+            "tidy up",
+            &json!({ "schedule": "Scoped" }),
+        );
+        let payload: Value = serde_json::from_str(&pending.content).unwrap();
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        assert!(matches!(
+            store.claim_approval_tx(&approval_id, "other-owner", None, None, None, None),
+            Err(ApprovalClaimError::NotFound)
+        ));
+        assert!(matches!(
+            store.claim_approval_tx(
+                &approval_id,
+                crate::api::OWNER,
+                Some("wrong_kind"),
+                None,
+                None,
+                None
+            ),
+            Err(ApprovalClaimError::Conflict(_))
+        ));
+        assert!(matches!(
+            store.claim_approval_tx(
+                &approval_id,
+                crate::api::OWNER,
+                None,
+                None,
+                Some("thread-b"),
+                None
+            ),
+            Err(ApprovalClaimError::Conflict(_))
+        ));
     }
 }

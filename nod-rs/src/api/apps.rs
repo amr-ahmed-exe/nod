@@ -1,15 +1,14 @@
 use super::{Ctx, Reply, text, vault};
 use crate::db::Store;
+use crate::runtime::outbound::{self, RequestClass, SystemDnsResolver};
 use crate::util::{
-    base64url_encode, iso, iso_now, parse_iso, random_base64url, sha256_hex, url_encode_component,
-    uuid,
+    base64url_encode, iso, iso_now, parse_iso, sha256_hex, try_random_base64url,
+    url_encode_component, uuid,
 };
 use chrono::Duration as ChronoDuration;
 use ed25519_compact::{KeyPair, Seed};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -267,6 +266,19 @@ fn proxy_request_once(
     }
 }
 
+fn pinned_app_agent(
+    raw_url: &str,
+    class: RequestClass,
+    allow_local_loopback: bool,
+    allow_query: bool,
+    connect: Duration,
+    read: Duration,
+) -> Result<ureq::Agent, String> {
+    let target = outbound::resolve_and_validate(raw_url, class, allow_local_loopback, allow_query)
+        .map_err(|err| err.to_string())?;
+    Ok(target.pinned_agent(connect, read))
+}
+
 fn proxy_signed_request(
     store: &Store,
     origin: &str,
@@ -276,11 +288,14 @@ fn proxy_signed_request(
 ) -> Result<Value, String> {
     let origin = validated_proxy_origin(origin)?;
     let identity = load_or_create_proxy_identity(store)?;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(8))
-        .timeout(Duration::from_secs(20))
-        .build();
+    let agent = pinned_app_agent(
+        &origin,
+        RequestClass::AppCatalog,
+        true,
+        false,
+        Duration::from_secs(8),
+        Duration::from_secs(20),
+    )?;
     let payload_bytes = match body {
         Some(v) => v.to_string().into_bytes(),
         None => Vec::new(),
@@ -467,68 +482,8 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     })
 }
 
-fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
-    let o = ip.octets();
-    ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_documentation()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
-        || (o[0] == 0)
-}
-
-fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_disallowed_ipv4(v4);
-    }
-    let seg = ip.segments();
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || (seg[0] & 0xfe00) == 0xfc00
-        || (seg[0] & 0xffc0) == 0xfe80
-}
-
-fn is_disallowed_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_disallowed_ipv4(v4),
-        IpAddr::V6(v6) => is_disallowed_ipv6(v6),
-    }
-}
-
 fn is_loopback_hostname(host: &str) -> bool {
-    let bare = host
-        .trim_matches(|c| c == '[' || c == ']')
-        .trim_end_matches('.');
-    if bare.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    bare.parse::<IpAddr>()
-        .map(|ip| ip.is_loopback())
-        .unwrap_or(false)
-}
-
-fn is_reserved_hostname(host: &str) -> bool {
-    let clean = host.trim_end_matches('.').to_ascii_lowercase();
-    clean == "localhost"
-        || clean == "local"
-        || clean == "internal"
-        || clean == "invalid"
-        || clean == "test"
-        || clean == "example.com"
-        || clean == "example.org"
-        || clean == "example.net"
-        || clean.ends_with(".localhost")
-        || clean.ends_with(".local")
-        || clean.ends_with(".internal")
-        || clean.ends_with(".invalid")
-        || clean.ends_with(".test")
-        || clean.ends_with(".example.com")
-        || clean.ends_with(".example.org")
-        || clean.ends_with(".example.net")
+    outbound::is_loopback_hostname(host)
 }
 
 fn check_public_https_url(
@@ -537,39 +492,15 @@ fn check_public_https_url(
     allow_local_loopback: bool,
 ) -> Result<(ParsedUrl, bool), String> {
     let parsed = parse_url(raw)?;
-    if parsed.has_userinfo || parsed.has_fragment {
-        return Err("Remove credentials or fragments from the server address.".to_string());
-    }
-    if !allow_query && parsed.has_query {
-        return Err("Use a fixed address without a query string or fragment.".to_string());
-    }
-    let loopback = is_loopback_hostname(&parsed.host);
-    if loopback && allow_local_loopback {
-        return Ok((parsed, true));
-    }
-    if parsed.scheme != "https" {
-        return Err("Use a public HTTPS server address.".to_string());
-    }
-    if let Some(p) = parsed.port
-        && p != 443
-    {
-        return Err("Public HTTPS endpoints must use the standard port 443.".to_string());
-    }
-    let bare_host = parsed.host.trim_matches(|c| c == '[' || c == ']');
-    if bare_host.parse::<IpAddr>().is_ok() || is_reserved_hostname(bare_host) {
-        return Err(
-            "Use a fixed public HTTPS address rather than an IP or local/example domain."
-                .to_string(),
-        );
-    }
-    if let Ok(addrs) = (bare_host, 443_u16).to_socket_addrs() {
-        for addr in addrs {
-            if is_disallowed_ip(addr.ip()) {
-                return Err("Private or local network destinations are blocked.".to_string());
-            }
-        }
-    }
-    Ok((parsed, false))
+    let target = outbound::resolve_and_validate(
+        raw,
+        RequestClass::AppCatalog,
+        allow_local_loopback,
+        allow_query,
+    )
+    .map_err(|err| err.message)?;
+    let loopback = is_loopback_hostname(&target.host) && allow_local_loopback;
+    Ok((parsed, loopback))
 }
 
 fn check_manifest_app(
@@ -913,11 +844,14 @@ where
 }
 
 fn fetch_composio_catalog(api_key: &str) -> Result<Vec<Value>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = pinned_app_agent(
+        COMPOSIO_API_BASE,
+        RequestClass::AppCatalog,
+        false,
+        true,
+        Duration::from_secs(6),
+        Duration::from_secs(10),
+    )?;
     fetch_composio_pages(|query| {
         let url = format!("{COMPOSIO_API_BASE}/toolkits?{query}");
         let resp = agent
@@ -1520,7 +1454,12 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
     }
 
     if let Some(api_key) = composio_api_key(ctx.store) {
-        let state = random_base64url(32);
+        let state = match try_random_base64url(32) {
+            Ok(value) => value,
+            Err(error) => {
+                return Reply::error(500, format!("Could not start app connection: {error}"));
+            }
+        };
         let callback_url = format!(
             "{}/api/apps/callback?state={}",
             ctx.live.origin(),
@@ -1564,10 +1503,22 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
     };
 
     let (display_name, _, _) = catalog_metadata_for_slug(slug);
-    let capability = random_base64url(32);
-    let transaction_id = random_base64url(32);
-    let challenge = random_base64url(32);
-    let bridge_key = random_base64url(32);
+    let capability = match try_random_base64url(32) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, format!("Could not start app connection: {error}")),
+    };
+    let transaction_id = match try_random_base64url(32) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, format!("Could not start app connection: {error}")),
+    };
+    let challenge = match try_random_base64url(32) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, format!("Could not start app connection: {error}")),
+    };
+    let bridge_key = match try_random_base64url(32) {
+        Ok(value) => value,
+        Err(error) => return Reply::error(500, format!("Could not start app connection: {error}")),
+    };
     let disc_id = uuid();
     let connect_url = format!("{}/api/apps/connect/{capability}", ctx.live.origin());
     let state_hash = sha256_hex(transaction_id.as_bytes());
@@ -1720,7 +1671,9 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
     let Some(proxy_origin) = composio_proxy_origin() else {
         return Reply::error(403, "This app connection is unavailable.");
     };
-    let nonce = random_base64url(24);
+    let Ok(nonce) = try_random_base64url(24) else {
+        return Reply::error(500, "System entropy source unavailable.");
+    };
     let csp = format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
@@ -1873,10 +1826,14 @@ fn start_composio_link(
     callback_url: &str,
     owner_id: &str,
 ) -> Result<(String, String), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(12))
-        .build();
+    let agent = pinned_app_agent(
+        COMPOSIO_API_BASE,
+        RequestClass::AppCatalog,
+        false,
+        true,
+        Duration::from_secs(6),
+        Duration::from_secs(12),
+    )?;
     let auth_cfg_url = format!(
         "{COMPOSIO_API_BASE}/auth_configs?toolkit_slug={}",
         url_encode_component(slug)
@@ -2308,10 +2265,6 @@ fn authorize_discovery(ctx: &Ctx, id: &str) -> Reply {
 
 fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, String> {
     let parsed = parse_url(endpoint)?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(10))
-        .build();
 
     let mut auth_server_origin = parsed.origin.clone();
     let prm_path_specific = format!(
@@ -2326,15 +2279,22 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
     let prm_root = format!("{}/.well-known/oauth-protected-resource", parsed.origin);
 
     for candidate in [&prm_path_specific, &prm_root] {
-        if check_public_https_url(candidate, false, allow_local).is_err() {
+        let Ok(agent) = pinned_app_agent(
+            candidate,
+            RequestClass::OAuthCallback,
+            allow_local,
+            false,
+            Duration::from_secs(6),
+            Duration::from_secs(10),
+        ) else {
             continue;
-        }
+        };
         if let Ok(resp) = agent
             .get(candidate)
             .set("Accept", "application/json")
             .call()
-            && let Ok(body) = resp.into_string()
-            && let Ok(json_val) = serde_json::from_str::<Value>(&body)
+            && let Ok(bytes) = outbound::read_bounded_bytes(resp, 512 * 1024)
+            && let Ok(json_val) = serde_json::from_slice::<Value>(&bytes)
             && let Some(first_as) = json_val
                 .pointer("/authorization_servers/0")
                 .and_then(Value::as_str)
@@ -2349,10 +2309,17 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
         format!("{auth_server_origin}/.well-known/openid-configuration"),
     ];
     for url in &as_urls {
-        check_public_https_url(url, false, allow_local)?;
+        let agent = pinned_app_agent(
+            url,
+            RequestClass::OAuthCallback,
+            allow_local,
+            false,
+            Duration::from_secs(6),
+            Duration::from_secs(10),
+        )?;
         if let Ok(resp) = agent.get(url).set("Accept", "application/json").call()
-            && let Ok(body) = resp.into_string()
-            && let Ok(meta) = serde_json::from_str::<Value>(&body)
+            && let Ok(bytes) = outbound::read_bounded_bytes(resp, 512 * 1024)
+            && let Ok(meta) = serde_json::from_slice::<Value>(&bytes)
             && meta
                 .get("authorization_endpoint")
                 .and_then(Value::as_str)
@@ -2374,11 +2341,14 @@ fn dynamic_client_register(
     callback_url: &str,
     allow_local: bool,
 ) -> Result<String, String> {
-    check_public_https_url(registration_endpoint, true, allow_local)?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = pinned_app_agent(
+        registration_endpoint,
+        RequestClass::OAuthCallback,
+        allow_local,
+        true,
+        Duration::from_secs(6),
+        Duration::from_secs(10),
+    )?;
     let body = json!({
         "client_name": "Nod",
         "redirect_uris": [callback_url],
@@ -2450,8 +2420,10 @@ fn start_mcp_oauth(
         return Err("This OAuth server requires a Client ID.".to_string());
     };
 
-    let state = random_base64url(32);
-    let verifier = random_base64url(32);
+    let state = try_random_base64url(32)
+        .map_err(|error| format!("Could not generate OAuth state: {error}"))?;
+    let verifier = try_random_base64url(32)
+        .map_err(|error| format!("Could not generate PKCE verifier: {error}"))?;
     let challenge = {
         let mut hasher = sha2::Sha256::new();
         use sha2::Digest;
@@ -2594,10 +2566,14 @@ fn mcp_post(
 }
 
 fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<Value>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(15))
-        .build();
+    let agent = pinned_app_agent(
+        endpoint,
+        RequestClass::AppCatalog,
+        true,
+        false,
+        Duration::from_secs(6),
+        Duration::from_secs(15),
+    )?;
     let init_req = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -3011,12 +2987,14 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
             .get("allowLocal")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        check_public_https_url(&token_endpoint, true, allow_local)?;
-
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(6))
-            .timeout(Duration::from_secs(15))
-            .build();
+        let agent = pinned_app_agent(
+            &token_endpoint,
+            RequestClass::OAuthCallback,
+            allow_local,
+            true,
+            Duration::from_secs(6),
+            Duration::from_secs(15),
+        )?;
         let form_body = format!(
             "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&code_verifier={}",
             url_encode_component(&code),
@@ -3241,12 +3219,14 @@ fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, S
     if refresh_token.is_empty() || token_endpoint.is_empty() {
         return Err("Reconnect this account in Apps to refresh its sign-in.".to_string());
     }
-    check_public_https_url(&token_endpoint, true, allow_local)?;
-
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(15))
-        .build();
+    let agent = pinned_app_agent(
+        &token_endpoint,
+        RequestClass::OAuthCallback,
+        allow_local,
+        true,
+        Duration::from_secs(6),
+        Duration::from_secs(15),
+    )?;
     let body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
         url_encode_component(&refresh_token),
@@ -3426,13 +3406,15 @@ pub fn call_connected_mcp_tool(
         .pointer("/accessPaths/0/local")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    check_public_https_url(&endpoint, false, allow_local)?;
-
     let (auth, token) = access_token_for_connection(store, &conn)?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout(Duration::from_secs(30))
-        .build();
+    let agent = pinned_app_agent(
+        &endpoint,
+        RequestClass::AppCatalog,
+        allow_local,
+        false,
+        Duration::from_secs(6),
+        Duration::from_secs(30),
+    )?;
     let init_req = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -3696,82 +3678,46 @@ fn strip_html_to_text(raw: &str) -> String {
 }
 
 pub fn fetch_public_url_text(raw_url: &str, max_chars: usize) -> Result<(String, String), String> {
-    let mut current_url = check_public_https_url(raw_url, true, false)?.0;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(8))
-        .timeout(Duration::from_secs(15))
-        .user_agent("nod")
-        .build();
-
-    for _hop in 0..=3 {
-        let resp = agent
-            .get(&current_url.normalized)
-            .set("Accept", "text/html,application/json,text/plain,*/*;q=0.8")
-            .call();
-        match resp {
-            Ok(r) => {
-                if (300..400).contains(&r.status())
-                    && let Some(loc) = r.header("Location")
-                {
-                    let candidate = if loc.starts_with("https://") || loc.starts_with("http://") {
-                        loc.to_string()
-                    } else if loc.starts_with('/') {
-                        format!("{}{}", current_url.origin, loc)
-                    } else {
-                        return Err("Unsupported relative redirect from remote host.".to_string());
-                    };
-                    current_url = check_public_https_url(&candidate, true, false)?.0;
-                    continue;
-                }
-                let ctype = r.content_type().to_ascii_lowercase();
-                if !ctype.is_empty()
-                    && !ctype.contains("text")
-                    && !ctype.contains("json")
-                    && !ctype.contains("xml")
-                    && !ctype.contains("javascript")
-                {
-                    return Err(format!(
-                        "Unsupported content type from remote host: {ctype}"
-                    ));
-                }
-                let mut buf = Vec::new();
-                r.into_reader()
-                    .take(512 * 1024)
-                    .read_to_end(&mut buf)
-                    .map_err(|e| format!("Failed reading remote response: {e}"))?;
-                let raw_text = String::from_utf8_lossy(&buf).to_string();
-                let cleaned = if ctype.contains("html") {
-                    strip_html_to_text(&raw_text)
-                } else {
-                    raw_text.trim().to_string()
-                };
-                let limit = max_chars.clamp(500, 32_000);
-                let out: String = if cleaned.chars().count() > limit {
-                    format!(
-                        "{}\n\n[Truncated]",
-                        cleaned.chars().take(limit).collect::<String>()
-                    )
-                } else {
-                    cleaned
-                };
-                return Ok((current_url.normalized, out));
-            }
-            Err(ureq::Error::Status(code, r)) => {
-                let snippet: String = r
-                    .into_string()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(240)
-                    .collect();
-                return Err(format!("Remote host returned HTTP {code}: {snippet}"));
-            }
-            Err(ureq::Error::Transport(t)) => {
-                return Err(format!("Could not fetch {}: {t}", current_url.normalized));
-            }
-        }
+    let (final_target, status, ctype, buf) = outbound::get_with_redirects(
+        raw_url,
+        RequestClass::AppCatalog,
+        3,
+        512 * 1024,
+        "text/html,application/json,text/plain,*/*;q=0.8",
+        false,
+        &SystemDnsResolver,
+    )
+    .map_err(|err| err.to_string())?;
+    if status >= 400 {
+        let snippet: String = String::from_utf8_lossy(&buf).chars().take(240).collect();
+        return Err(format!("Remote host returned HTTP {status}: {snippet}"));
     }
-    Err("Too many redirects while fetching URL.".to_string())
+    if !ctype.is_empty()
+        && !ctype.contains("text")
+        && !ctype.contains("json")
+        && !ctype.contains("xml")
+        && !ctype.contains("javascript")
+    {
+        return Err(format!(
+            "Unsupported content type from remote host: {ctype}"
+        ));
+    }
+    let raw_text = String::from_utf8_lossy(&buf).to_string();
+    let cleaned = if ctype.contains("html") {
+        strip_html_to_text(&raw_text)
+    } else {
+        raw_text.trim().to_string()
+    };
+    let limit = max_chars.clamp(500, 32_000);
+    let out: String = if cleaned.chars().count() > limit {
+        format!(
+            "{}\n\n[Truncated]",
+            cleaned.chars().take(limit).collect::<String>()
+        )
+    } else {
+        cleaned
+    };
+    Ok((final_target.normalized_url, out))
 }
 
 pub fn connected_apps_summary(store: &Store) -> String {

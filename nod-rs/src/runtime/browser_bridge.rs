@@ -55,25 +55,21 @@ pub fn namespace(data_dir: &Path) -> String {
     format!("sk-{}", &digest[..24])
 }
 
-fn request_id() -> String {
-    let mut bytes = [0u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        let raw = storage::random_hex(16);
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16).unwrap_or(0);
-        }
-    }
+fn request_id() -> Result<String, BridgeError> {
+    let mut bytes = crate::util::secure_random_bytes::<16>().map_err(|error| {
+        BridgeError::unavailable(format!("Could not generate browser request ID: {error}"))
+    })?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex = storage::hex(&bytes);
-    format!(
+    Ok(format!(
         "{}-{}-{}-{}-{}",
         &hex[0..8],
         &hex[8..12],
         &hex[12..16],
         &hex[16..20],
         &hex[20..32]
-    )
+    ))
 }
 
 fn valid_thread(thread: &str) -> bool {
@@ -103,7 +99,7 @@ fn request_frame(
     if method == "act" && !input.is_some_and(Value::is_object) {
         return Err(BridgeError::unavailable("The browser action is missing."));
     }
-    let id = request_id();
+    let id = request_id()?;
     let mut request = serde_json::Map::new();
     request.insert("id".to_string(), json!(id.clone()));
     request.insert("namespace".to_string(), json!(namespace(data_dir)));
@@ -315,8 +311,8 @@ mod tests {
 
     #[test]
     fn request_ids_are_unique_uuids() {
-        let first = request_id();
-        let second = request_id();
+        let first = request_id().unwrap();
+        let second = request_id().unwrap();
         assert_ne!(first, second);
         assert_eq!(first.len(), 36);
         assert_eq!(first.as_bytes()[8], b'-');

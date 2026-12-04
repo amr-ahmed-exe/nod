@@ -1,11 +1,11 @@
 //! Owner-scoped local files routes adhering strictly to user preferences and path boundaries.
 
 use super::{Ctx, Reply, preferences_state, text};
+use crate::runtime::confined::{self, WorkspaceError, WorkspaceRoot};
 use crate::util::{iso_now, sha256_hex, uuid};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const SECRET_NAMES: &[&str] = &[
     ".env",
@@ -550,40 +550,113 @@ fn export_destination(
     Ok(target)
 }
 
+fn relative_under_root(path: &Path, root: &Path) -> Option<String> {
+    let mut path_parts = path.components();
+    for root_part in root.components() {
+        let next = path_parts.next()?;
+        if !same_component(next.as_os_str(), root_part.as_os_str()) {
+            return None;
+        }
+    }
+    let mut rel_parts = Vec::new();
+    for part in path_parts {
+        match part {
+            Component::Normal(name) => {
+                let text = name.to_str()?;
+                if text.is_empty() || text == "." || text == ".." || text.contains('\0') {
+                    return None;
+                }
+                rel_parts.push(text.to_string());
+            }
+            Component::CurDir | Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return None;
+            }
+        }
+    }
+    Some(rel_parts.join("/"))
+}
+
+fn confine_under_roots(
+    roots: &[PathBuf],
+    keep_out: &[PathBuf],
+    data: &Path,
+    path: &Path,
+) -> Result<(WorkspaceRoot, String, PathBuf), String> {
+    if roots.is_empty() {
+        return Err("Local files are not available in this build.".to_string());
+    }
+    let mut matched: Option<(&PathBuf, String)> = None;
+    for root in roots {
+        if let Some(rel) = relative_under_root(path, root) {
+            matched = Some((root, rel));
+            break;
+        }
+        let canon_root = canonical_or(root);
+        if let Some(rel) = relative_under_root(path, &canon_root) {
+            matched = Some((root, rel));
+            break;
+        }
+    }
+    let Some((root, rel)) = matched else {
+        return Err("That path is outside Desktop, Documents and Downloads.".to_string());
+    };
+    if inside(path, data) || inside(path, &canonical_or(data)) {
+        return Err("Nod's own data folder is not open to the model.".to_string());
+    }
+    if keep_out
+        .iter()
+        .any(|kept| inside(path, kept) || inside(path, &canonical_or(kept)))
+    {
+        return Err("The owner keeps Nod out of that folder.".to_string());
+    }
+    if !rel.is_empty()
+        && rel
+            .split('/')
+            .any(is_secret_component)
+    {
+        return Err("Access to sensitive files is blocked.".to_string());
+    }
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", root)
+        .map_err(|err| match err {
+            WorkspaceError::SymlinkOrReparseRejected => {
+                "Access to symbolic links or junctions is not permitted.".to_string()
+            }
+            WorkspaceError::NotFound | WorkspaceError::NotDirectory => {
+                "That folder no longer exists.".to_string()
+            }
+            other => other.to_string(),
+        })?;
+    let resolved = if rel.is_empty() {
+        root.clone()
+    } else {
+        let mut out = root.clone();
+        for seg in rel.split('/') {
+            out.push(seg);
+        }
+        out
+    };
+    Ok((ws_root, rel, resolved))
+}
+
 fn checked_folder(
     folder_input: PathBuf,
     roots: &[PathBuf],
     keep_out: &[PathBuf],
     data: &Path,
 ) -> Result<PathBuf, String> {
-    let folder = folder_input
-        .canonicalize()
-        .map_err(|_| "That folder no longer exists.".to_string())?;
-    if !folder.is_dir() {
-        return Err("Use an existing folder.".to_string());
-    }
-    if roots.is_empty() {
-        return Err("Local files are not available in this build.".to_string());
-    }
-    if !roots
-        .iter()
-        .any(|root| inside(&folder, &canonical_or(root)))
-    {
-        return Err("That path is outside Desktop, Documents and Downloads.".to_string());
-    }
-    if inside(&folder, &canonical_or(data)) {
-        return Err("Nod's own data folder is not open to the model.".to_string());
-    }
-    if keep_out
-        .iter()
-        .any(|kept| inside(&folder, &canonical_or(kept)))
-    {
-        return Err("The owner keeps Nod out of that folder.".to_string());
-    }
-    if secret_under_root(&folder, roots) {
-        return Err("Access to sensitive files is blocked.".to_string());
-    }
-    Ok(folder)
+    let (ws_root, rel, resolved) = confine_under_roots(roots, keep_out, data, &folder_input)?;
+    let rel_opt = (!rel.is_empty()).then_some(rel.as_str());
+    ws_root
+        .open_dir_rel(rel_opt)
+        .map_err(|err| match err {
+            WorkspaceError::SymlinkOrReparseRejected => {
+                "Access to symbolic links or junctions is not permitted.".to_string()
+            }
+            WorkspaceError::NotDirectory => "Use an existing folder.".to_string(),
+            WorkspaceError::NotFound => "That folder no longer exists.".to_string(),
+            other => other.to_string(),
+        })?;
+    Ok(resolved)
 }
 
 fn write_destination(
@@ -690,36 +763,28 @@ fn resolve(
             "Use the full path, starting from Desktop, Documents or Downloads.".to_string(),
         );
     }
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| "That file or folder no longer exists.".to_string())?;
-    if roots.is_empty() {
-        return Err("Local files are not available in this build.".to_string());
+    let (ws_root, rel, resolved) = confine_under_roots(roots, keep_out, data, &path)?;
+    if rel.is_empty() {
+        ws_root
+            .open_dir_rel(None)
+            .map_err(|_| "That file or folder no longer exists.".to_string())?;
+    } else {
+        ws_root
+            .metadata_no_follow(&rel)
+            .map_err(|err| match err {
+                WorkspaceError::SymlinkOrReparseRejected => {
+                    "Access to symbolic links or junctions is not permitted.".to_string()
+                }
+                WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
+                other => other.to_string(),
+            })?;
     }
-    if !roots
-        .iter()
-        .any(|root| inside(&canonical, &canonical_or(root)))
-    {
-        return Err("That path is outside Desktop, Documents and Downloads.".to_string());
-    }
-    if inside(&canonical, &canonical_or(data)) {
-        return Err("Nod's own data folder is not open to the model.".to_string());
-    }
-    if keep_out
-        .iter()
-        .any(|kept| inside(&canonical, &canonical_or(kept)))
-    {
-        return Err("The owner keeps Nod out of that folder.".to_string());
-    }
-    if secret_under_root(&canonical, roots) {
-        return Err("Access to sensitive files is blocked.".to_string());
-    }
-    if let Some(name) = canonical.file_name().and_then(|name| name.to_str())
+    if let Some(name) = resolved.file_name().and_then(|name| name.to_str())
         && is_secret_name(name)
     {
         return Err("Access to sensitive files is blocked.".to_string());
     }
-    Ok(canonical)
+    Ok(resolved)
 }
 
 fn argument_text(args: &Value, key: &str) -> String {
@@ -1314,29 +1379,23 @@ fn copy_file(
     let mime = import_mime(&name).ok_or_else(|| {
         "Nod copies documents, images, audio and video, not this file type.".to_string()
     })?;
-    let before =
-        fs::symlink_metadata(path).map_err(|_| "That file no longer exists.".to_string())?;
-    if before.file_type().is_symlink() || !before.is_file() {
-        return Err("Only a regular file can be copied.".to_string());
-    }
-    let size = before.len();
-    if size > IMPORT_BYTES {
-        return Err(format!("That file is larger than 16 MB ({} bytes).", size));
-    }
-    let file = open_regular(path).map_err(|_| "Could not open that file.".to_string())?;
-    let opened = file
-        .metadata()
-        .map_err(|_| "Could not read that file.".to_string())?;
-    if !opened.is_file() || is_reparse(&opened) || opened.len() != size {
-        return Err("That file changed while Nod was opening it.".to_string());
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.take(IMPORT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Could not read that file.".to_string())?;
-    if bytes.len() as u64 != size {
-        return Err("That file changed while Nod was opening it.".to_string());
-    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "That file no longer exists.".to_string())?;
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
+        .map_err(|_| "That file no longer exists.".to_string())?;
+    let bytes = ws_root
+        .read_bytes(&name, IMPORT_BYTES)
+        .map_err(|err| match err {
+            WorkspaceError::TooLarge(limit) => {
+                format!("That file is larger than 16 MB ({limit} bytes).")
+            }
+            WorkspaceError::SymlinkOrReparseRejected | WorkspaceError::IsDirectory => {
+                "Only a regular file can be copied.".to_string()
+            }
+            WorkspaceError::NotFound => "That file no longer exists.".to_string(),
+            other => other.to_string(),
+        })?;
     let blob_id = store.put_blob(&bytes)?;
     let artifact = serde_json::json!({
         "id": blob_id,
@@ -1568,12 +1627,25 @@ pub fn move_file(
     if target == source_path {
         return Err("That file is already in that folder.".to_string());
     }
-    if fs::symlink_metadata(&target).is_ok() {
+    let Some(src_parent_path) = source_path.parent() else {
+        return Err("That file no longer exists.".to_string());
+    };
+    let src_root = confined::workspace_root(crate::api::OWNER, "local-files", src_parent_path)
+        .map_err(|err| format!("Could not open source folder: {err}"))?;
+    let dst_root = confined::workspace_root(crate::api::OWNER, "local-files", &destination_path)
+        .map_err(|err| format!("Could not open destination folder: {err}"))?;
+    let src_dir = src_root
+        .open_dir_rel(None)
+        .map_err(|err| format!("Could not open source folder: {err}"))?;
+    let dst_dir = dst_root
+        .open_dir_rel(None)
+        .map_err(|err| format!("Could not open destination folder: {err}"))?;
+    if dst_dir.symlink_metadata(&file_name).is_ok() {
         return Err(format!(
             "There is already a file named \"{file_name}\" in \"{folder_name}\"."
         ));
     }
-    match fs::hard_link(&source_path, &target) {
+    match src_dir.hard_link(&file_name, &dst_dir, &file_name) {
         Ok(()) => {}
         Err(error) => {
             if matches!(error.raw_os_error(), Some(17) | Some(18)) {
@@ -1582,7 +1654,7 @@ pub fn move_file(
             return Err(format!("Could not move \"{file_name}\": {error}"));
         }
     }
-    if let Err(error) = fs::remove_file(&source_path) {
+    if let Err(error) = src_dir.remove_file(&file_name) {
         return Ok(json!({
             "ok": false,
             "uncertain": true,
@@ -1735,102 +1807,27 @@ fn plan_export(
 
 enum PlaceIssue {
     Safe(String),
-    Uncertain(String),
 }
 
 fn place_bytes(
     target: &Path,
     name: &str,
     bytes: &[u8],
-    permissions: Option<fs::Permissions>,
+    _permissions: Option<fs::Permissions>,
 ) -> Result<(), PlaceIssue> {
     let Some(parent) = target.parent() else {
         return Err(PlaceIssue::Safe("Name where to save the file.".to_string()));
     };
-    let temporary = parent.join(format!(".nod-write-{}.tmp", uuid()));
-    let mut file = match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-    {
-        Ok(file) => file,
-        Err(error) => {
-            return Err(PlaceIssue::Safe(format!(
-                "Could not write \"{name}\": {error}"
-            )));
-        }
-    };
-    let written = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        return Err(PlaceIssue::Safe(format!(
-            "Could not write \"{name}\": {error}"
-        )));
-    }
-    if let Some(permissions) = permissions.clone()
-        && let Err(error) = fs::set_permissions(&temporary, permissions)
-    {
-        let _ = fs::remove_file(&temporary);
-        return Err(PlaceIssue::Safe(format!(
-            "Could not write \"{name}\": {error}"
-        )));
-    }
-    match fs::hard_link(&temporary, target) {
-        Ok(()) => {
-            let _ = fs::remove_file(&temporary);
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&temporary);
-            Err(PlaceIssue::Safe(format!(
-                "There is already a file named \"{name}\". Choose another name."
-            )))
-        }
-        Err(_) => {
-            let mut direct = match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(target)
-            {
-                Ok(file) => file,
-                Err(error) => {
-                    let _ = fs::remove_file(&temporary);
-                    if fs::symlink_metadata(target).is_ok() {
-                        return Err(PlaceIssue::Safe(format!(
-                            "There is already a file named \"{name}\". Choose another name."
-                        )));
-                    }
-                    return Err(PlaceIssue::Safe(format!(
-                        "Could not write \"{name}\": {error}"
-                    )));
-                }
-            };
-            let direct_written = direct
-                .write_all(bytes)
-                .and_then(|_| direct.sync_all())
-                .and_then(|_| {
-                    if let Some(permissions) = permissions {
-                        fs::set_permissions(target, permissions)
-                    } else {
-                        Ok(())
-                    }
-                });
-            drop(direct);
-            let _ = fs::remove_file(&temporary);
-            if let Err(error) = direct_written {
-                let cleaned = fs::remove_file(target).is_ok();
-                if !cleaned {
-                    return Err(PlaceIssue::Uncertain(format!(
-                        "Could not finish \"{name}\" and could not remove the partial file: {error}"
-                    )));
-                }
-                return Err(PlaceIssue::Safe(format!(
-                    "Could not write \"{name}\": {error}"
-                )));
-            }
-            Ok(())
-        }
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
+        .map_err(|err| PlaceIssue::Safe(format!("Could not write \"{name}\": {err}")))?;
+    match ws_root.atomic_write(name, bytes, true) {
+        Ok(()) => Ok(()),
+        Err(WorkspaceError::AlreadyExists) => Err(PlaceIssue::Safe(format!(
+            "There is already a file named \"{name}\". Choose another name."
+        ))),
+        Err(err) => Err(PlaceIssue::Safe(format!(
+            "Could not write \"{name}\": {err}"
+        ))),
     }
 }
 
@@ -1843,11 +1840,6 @@ fn perform_export(plan: &ExportPlan) -> Result<Value, String> {
             "folder": plan.folder,
             "path": shown_path(&plan.target),
             "size": plan.bytes.len()
-        })),
-        Err(PlaceIssue::Uncertain(error)) => Ok(json!({
-            "ok": false,
-            "uncertain": true,
-            "error": error
         })),
         Err(PlaceIssue::Safe(error)) => Err(error),
     }
@@ -2045,12 +2037,6 @@ fn perform_write(store: &crate::db::Store, plan: &WritePlan) -> Result<Value, St
             "replaced": plan.before.is_some(),
             "trashId": trash_id
         })),
-        Err(PlaceIssue::Uncertain(error)) => Ok(json!({
-            "ok": false,
-            "uncertain": true,
-            "error": error,
-            "trashId": trash_id
-        })),
         Err(PlaceIssue::Safe(error)) => {
             if let Some(id) = trash_id {
                 match restore_trashed(store, &id) {
@@ -2212,7 +2198,13 @@ fn plan_folder(store: &crate::db::Store, requested: &str) -> Result<FolderPlan, 
 }
 
 fn perform_folder(plan: &FolderPlan) -> Result<Value, String> {
-    fs::create_dir(&plan.target)
+    let Some(parent) = plan.target.parent() else {
+        return Err("Use the full folder path.".to_string());
+    };
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
+        .map_err(|error| format!("Could not create \"{}\": {error}", plan.name))?;
+    ws_root
+        .create_dir(&plan.name)
         .map_err(|error| format!("Could not create \"{}\": {error}", plan.name))?;
     Ok(json!({
         "ok": true,
@@ -2652,27 +2644,6 @@ pub fn trash_approved(store: &crate::db::Store, action: &Value) -> Value {
     }
 }
 
-fn open_regular(path: &Path) -> std::io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(0x2_0000);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(0x100);
-    }
-    options.open(path)
-}
-
 fn is_reparse(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -2745,14 +2716,20 @@ fn list_value(
         return Ok(json!({ "ok": true, "roots": roots }));
     }
     let path = resolve(roots, keep_out, data, home, requested)?;
-    let metadata =
-        fs::metadata(&path).map_err(|_| "That file or folder no longer exists.".to_string())?;
-    if !metadata.is_dir() {
-        return Err("That path is a file. Read it instead.".to_string());
-    }
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", &path)
+        .map_err(|err| match err {
+            WorkspaceError::NotDirectory => "That path is a file. Read it instead.".to_string(),
+            WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
+            other => other.to_string(),
+        })?;
+    let dir = ws_root
+        .open_dir_rel(None)
+        .map_err(|_| "Could not read that folder.".to_string())?;
     let mut entries = Vec::new();
     let mut listed = 0;
-    let directory = fs::read_dir(&path).map_err(|_| "Could not read that folder.".to_string())?;
+    let directory = dir
+        .entries()
+        .map_err(|_| "Could not read that folder.".to_string())?;
     for entry in directory.flatten().take(LIST_LIMIT) {
         let name = entry.file_name().to_string_lossy().to_string();
         if is_secret_name(&name) {
@@ -2761,17 +2738,17 @@ fn list_value(
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        if metadata.file_type().is_symlink() {
+        if metadata.file_type().is_symlink() || confined::is_reparse_cap(&metadata) {
             continue;
         }
-        let path = entry.path().to_string_lossy().to_string();
-        listed += name.chars().count() + path.chars().count();
+        let entry_path = path.join(&name).to_string_lossy().to_string();
+        listed += name.chars().count() + entry_path.chars().count();
         if listed > 80_000 {
             break;
         }
         entries.push(json!({
             "name": name,
-            "path": path,
+            "path": entry_path,
             "isDirectory": metadata.is_dir(),
             "size": if metadata.is_dir() { 0 } else { metadata.len() }
         }));
@@ -2801,26 +2778,38 @@ fn list_value(
 }
 
 fn read_value(path: &Path) -> Result<Value, String> {
-    let metadata =
-        fs::metadata(path).map_err(|_| "That file or folder no longer exists.".to_string())?;
-    if metadata.is_dir() {
-        return Err("That path is a folder. List it instead.".to_string());
-    }
-    if metadata.len() > READ_BYTES {
-        return Err(format!(
-            "That file is larger than 256 KB ({} bytes), so Nod did not open it.",
-            metadata.len()
-        ));
-    }
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file")
         .to_string();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "That file or folder no longer exists.".to_string())?;
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
+        .map_err(|_| "That file or folder no longer exists.".to_string())?;
+    let meta = ws_root.metadata_no_follow(&name).map_err(|err| match err {
+        WorkspaceError::NotFound => "That file or folder no longer exists.".to_string(),
+        WorkspaceError::SymlinkOrReparseRejected => {
+            "Access to symbolic links or junctions is not permitted.".to_string()
+        }
+        other => other.to_string(),
+    })?;
+    if meta.is_dir() {
+        return Err("That path is a folder. List it instead.".to_string());
+    }
+    if meta.len() > READ_BYTES {
+        return Err(format!(
+            "That file is larger than 256 KB ({} bytes), so Nod did not open it.",
+            meta.len()
+        ));
+    }
     if is_binary_name(&name) {
         return Err("Nod reads text files only.".to_string());
     }
-    let bytes = fs::read(path).map_err(|_| "Could not read that file.".to_string())?;
+    let bytes = ws_root
+        .read_bytes(&name, READ_BYTES)
+        .map_err(|_| "Could not read that file.".to_string())?;
     if bytes.iter().take(8_000).any(|byte| *byte == 0) {
         return Err("That file is not text.".to_string());
     }
@@ -2852,7 +2841,7 @@ fn read_value(path: &Path) -> Result<Value, String> {
         "ok": true,
         "path": path.to_string_lossy(),
         "name": name,
-        "size": metadata.len(),
+        "size": meta.len(),
         "totalLines": total,
         "returnedLines": returned,
         "truncated": returned < total,
@@ -2861,9 +2850,23 @@ fn read_value(path: &Path) -> Result<Value, String> {
 }
 
 fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
-    let before =
-        fs::symlink_metadata(path).map_err(|_| "That file no longer exists.".to_string())?;
-    if before.file_type().is_symlink() || is_reparse(&before) || !before.is_file() {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "That file no longer exists.".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "That file no longer exists.".to_string())?;
+    let ws_root = confined::workspace_root(crate::api::OWNER, "local-files", parent)
+        .map_err(|_| "That file no longer exists.".to_string())?;
+    let before = ws_root.metadata_no_follow(name).map_err(|err| match err {
+        WorkspaceError::NotFound => "That file no longer exists.".to_string(),
+        WorkspaceError::SymlinkOrReparseRejected => {
+            "Nod changes regular text files, not folders or links.".to_string()
+        }
+        other => other.to_string(),
+    })?;
+    if !before.is_file() {
         return Err("Nod changes regular text files, not folders or links.".to_string());
     }
     if before.len() > limit {
@@ -2874,25 +2877,20 @@ fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use cap_std::fs::PermissionsExt;
         if before.permissions().mode() & 0o111 != 0 {
             return Err("Nod only changes plain text files, not executable files.".to_string());
         }
     }
-    let file = open_regular(path).map_err(|_| "Could not open that file.".to_string())?;
-    let opened = file
-        .metadata()
-        .map_err(|_| "Could not read that file.".to_string())?;
-    if !opened.is_file() || is_reparse(&opened) || opened.len() != before.len() {
-        return Err("That file changed while Nod was opening it.".to_string());
-    }
-    let mut bytes = Vec::with_capacity(opened.len() as usize);
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Could not read that file.".to_string())?;
-    if bytes.len() as u64 != opened.len() {
-        return Err("That file changed while Nod was opening it.".to_string());
-    }
+    let bytes = ws_root
+        .read_bytes(name, limit)
+        .map_err(|err| match err {
+            WorkspaceError::TooLarge(_) => "That file changed while Nod was opening it.".to_string(),
+            WorkspaceError::SymlinkOrReparseRejected => {
+                "Nod changes regular text files, not folders or links.".to_string()
+            }
+            _ => "Could not read that file.".to_string(),
+        })?;
     if bytes.iter().take(8_000).any(|byte| *byte == 0) {
         return Err("That file is not text.".to_string());
     }
