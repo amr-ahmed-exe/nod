@@ -38,7 +38,7 @@ flowchart TD
   computer --> containers[Workspace and browser]:::go
 ```
 
-1. **The profile and database open first.** PostgreSQL keeps chats, settings, schedules, traces and Vault values. Windows DPAPI encrypts saved secrets for the current Windows user.
+1. **The profile and database open first.** Nod starts its bundled PostgreSQL 17.12 in `%APPDATA%\Nod\database`, where chats, settings, schedules, traces and Vault values live. Windows DPAPI encrypts saved secrets for the current Windows user.
 2. **The loopback server starts.** The window receives a token created at each launch, after the server reports its port. A website in your normal browser can't use that token.
 3. **The private computer gets ready at the same time.** Nod checks WSL 2, then imports the runtime pack on first setup or after a runtime update. Later starts reuse it. Docker starts the workspace and browser containers.
 4. **Without WSL, chat still works.** Models, memory and schedules run in the Rust process. Commands, files and the browser wait until the private computer is ready. The setup screen offers **Install WSL**.
@@ -50,7 +50,7 @@ Nod doesn't change your default WSL distribution or global WSL settings. Closing
 | What                                   | Where                                          |
 | -------------------------------------- | ---------------------------------------------- |
 | App settings, profile and Vault        | `%APPDATA%\Nod`                                |
-| PostgreSQL database                    | The database named by `DATABASE_URL`           |
+| PostgreSQL database                    | `%APPDATA%\Nod\database`                       |
 | Logs, including the startup log        | `%APPDATA%\Nod\logs`                           |
 | Private computer disk                  | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`  |
 | Runtime download and verified manifest | `%APPDATA%\Nod\desktop-runtime\runtime-assets` |

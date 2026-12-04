@@ -466,6 +466,7 @@ mod desktop_app {
                     window.set_visible(false);
                 } else {
                     let _ = shutdown_runtime.stop();
+                    crate::database::stop();
                     *control_flow = ControlFlow::Exit;
                 }
             }
@@ -498,6 +499,7 @@ mod desktop_app {
                         window.set_visible(false);
                     } else {
                         let _ = shutdown_runtime.stop();
+                        crate::database::stop();
                         *control_flow = ControlFlow::Exit;
                     }
                 }
@@ -522,6 +524,7 @@ mod desktop_app {
                         t.shutdown();
                     }
                     let _ = shutdown_runtime.stop();
+                    crate::database::stop();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     window.set_minimized(false);
@@ -534,6 +537,7 @@ mod desktop_app {
                     if let Some(t) = loop_tray.as_ref() {
                         t.shutdown();
                     }
+                    crate::database::stop();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     window.set_minimized(false);

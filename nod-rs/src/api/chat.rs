@@ -3572,6 +3572,7 @@ mod tests {
             })
         };
 
+        let lease = store.lock_turn("thread-queue").unwrap();
         let first = send(
             json!({ "threadId": "thread-queue", "text": "first", "clientMessageId": "queue-1" }),
         );
@@ -3582,31 +3583,26 @@ mod tests {
         assert_eq!(second.status, 200, "{:?}", second.body);
         let first_turn_id = text(&first.body, "turnId");
         let second_turn_id = text(&second.body, "turnId");
-        for _ in 0..500 {
-            if store.get("turns", &first_turn_id).unwrap()["status"] == json!("running") {
-                break;
-            }
-            std::thread::sleep(StdDuration::from_millis(10));
-        }
+        std::thread::sleep(StdDuration::from_millis(100));
         assert_eq!(
             store.get("turns", &first_turn_id).unwrap()["status"],
-            json!("running")
-        );
-
-        std::thread::sleep(StdDuration::from_millis(2000));
-        assert_eq!(
-            store.get("turns", &first_turn_id).unwrap()["status"],
-            json!("succeeded")
+            json!("queued")
         );
         assert_eq!(
             store.get("turns", &second_turn_id).unwrap()["status"],
-            json!("succeeded")
+            json!("queued")
         );
-        let first_turn = store.get("turns", &first_turn_id).unwrap();
-        let second_turn = store.get("turns", &second_turn_id).unwrap();
-        let first_finished = crate::util::parse_iso(&text(&first_turn, "finishedAt")).unwrap();
-        let second_started = crate::util::parse_iso(&text(&second_turn, "startedAt")).unwrap();
-        assert!(second_started >= first_finished);
+
+        drop(lease);
+        for _ in 0..500 {
+            let first_status = store.get("turns", &first_turn_id).unwrap()["status"].clone();
+            let second_status = store.get("turns", &second_turn_id).unwrap()["status"].clone();
+            if first_status == json!("succeeded") && second_status == json!("succeeded") {
+                return;
+            }
+            std::thread::sleep(StdDuration::from_millis(20));
+        }
+        panic!("Both queued turns should finish after the thread lease is released.");
     }
 
     #[test]

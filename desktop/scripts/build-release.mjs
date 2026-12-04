@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -207,6 +206,7 @@ async function buildWindows(options) {
   assertFile(installer, 'Windows installer');
   signWindows([installer], out);
   rmSync(join(root, '.local', 'windows-signing.pfx'), { force: true });
+  rmSync(app, { recursive: true, force: true });
   const files = [installer, appBinary, zip];
   const cer = join(out, 'signing.cer');
   if (existsSync(cer)) files.push(cer);

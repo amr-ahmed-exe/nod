@@ -46,7 +46,7 @@ flowchart LR
 
 - `nod.exe` runs the native window, the local HTTP server and the runtime manager.
 - The server listens on `127.0.0.1` at a port chosen for the process. The window receives a token created at each launch; websites in your normal browser can't reach the server.
-- PostgreSQL keeps profiles, chats, settings, schedules, traces and Vault values. Point `DATABASE_URL` at the database before starting Nod. The profile in `%APPDATA%\Nod` keeps workspace files and logs; the database is separate. On Windows, DPAPI encrypts a saved secret before it is written.
+- PostgreSQL keeps profiles, chats, settings, schedules, traces and Vault values. The Windows app bundles PostgreSQL 17.12 and starts a private database in `%APPDATA%\Nod\database` on first launch. A headless server uses the database named by `DATABASE_URL`. On Windows, DPAPI encrypts a saved secret before it is written.
 - The private computer is an Alpine 3.21 distribution in WSL 2, named `nod-<12 hex>`. Nod imports its own root filesystem; it is not a Store distribution named Alpine.
 - Docker runs only inside that distribution. The workspace and browser are sibling containers on separate networks, with no Docker socket and no provider keys. The workspace reaches the network through its firewall container.
 - Nod doesn't change your default WSL distribution or global WSL settings.
@@ -94,7 +94,7 @@ A remote server uses its own `NOD_AUTH_TOKEN`. The desktop app encrypts that tok
 | What                                   | Where                                          |
 | -------------------------------------- | ---------------------------------------------- |
 | App settings, profile and Vault        | `%APPDATA%\Nod`                                |
-| PostgreSQL database                    | The database named by `DATABASE_URL`           |
+| PostgreSQL database                    | `%APPDATA%\Nod\database`                       |
 | Logs                                   | `%APPDATA%\Nod\logs`                           |
 | Private computer disk                  | `%APPDATA%\Nod\desktop-runtime\wsl\ext4.vhdx`  |
 | Runtime download and verified manifest | `%APPDATA%\Nod\desktop-runtime\runtime-assets` |
