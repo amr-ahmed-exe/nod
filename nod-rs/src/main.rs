@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+mod database;
 mod db;
 mod llm;
 mod multipart;
@@ -58,6 +59,10 @@ fn parse_cli_options() -> Result<CliOptions, String> {
                 eprintln!("{}", error.message);
                 std::process::exit(1);
             }
+            std::process::exit(0);
+        } else if arg == "--prepare-database" {
+            let url = crate::database::start()?;
+            println!("{url}");
             std::process::exit(0);
         } else if arg == "--version" || arg == "-V" {
             println!("nod {}", env!("NOD_DESKTOP_VERSION"));
@@ -211,6 +216,14 @@ mod desktop_app {
     }
 
     pub fn run_desktop(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
+        if std::env::var("DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .is_none()
+        {
+            let url = crate::database::start().map_err(std::io::Error::other)?;
+            unsafe { std::env::set_var("DATABASE_URL", url) };
+        }
         let server = server::LocalServer::start_bound(&opts.host, opts.port)?;
 
         let event_loop = EventLoopBuilder::<BridgeEvent>::with_user_event().build();

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { copyPostgres } from './postgres-binaries.mjs';
 
 const root = resolve(process.env.NOD_REPO_ROOT || process.cwd());
 
@@ -165,7 +167,7 @@ function signWindows(paths, out) {
   return cer;
 }
 
-function buildWindows(options) {
+async function buildWindows(options) {
   const version = adminVersion(options.version);
   const out = resolve(options.out || 'dist/windows');
   rmSync(out, { recursive: true, force: true });
@@ -181,6 +183,7 @@ function buildWindows(options) {
     assertFile(join(root, name), name);
     copyFileSync(join(root, name), join(app, name));
   }
+  await copyPostgres({ target: app });
   signWindows([join(app, 'nod.exe')], out);
   const appBinary = join(out, 'nod-windows-x86_64.exe');
   copyFileSync(join(app, 'nod.exe'), appBinary);
@@ -189,7 +192,7 @@ function buildWindows(options) {
   copyFileSync(installerScript, join(out, 'nod-install.ps1'));
   const sevenZip = findSevenZip();
   const zip = join(out, 'nod-windows-x86_64.zip');
-  run(sevenZip, ['a', '-tzip', '-mx=9', zip, 'nod.exe', 'README.md', 'LICENSE', 'NOTICE'], {
+  run(sevenZip, ['a', '-tzip', '-mx=9', zip, 'nod.exe', 'README.md', 'LICENSE', 'NOTICE', 'postgres'], {
     cwd: app,
   });
   const makensis = findMakensis();
@@ -219,7 +222,7 @@ function buildWindows(options) {
   };
 }
 
-function buildLinux(options) {
+async function buildLinux(options) {
   const version = adminVersion(options.version);
   const out = resolve(options.out || 'dist/linux');
   rmSync(out, { recursive: true, force: true });
@@ -237,8 +240,9 @@ function buildLinux(options) {
   copyFileSync(binary, join(packageDir, 'nod'));
   for (const name of ['README.md', 'LICENSE', 'NOTICE'])
     copyFileSync(join(root, name), join(packageDir, name));
+  await copyPostgres({ target: packageDir });
   const tarball = join(out, 'nod-linux-x86_64.tar.gz');
-  run('tar', ['-czf', tarball, '-C', packageDir, 'nod', 'README.md', 'LICENSE', 'NOTICE']);
+  run('tar', ['-czf', tarball, '-C', packageDir, 'nod', 'postgres', 'README.md', 'LICENSE', 'NOTICE']);
 
   const debRoot = join(out, 'deb');
   mkdirSync(join(debRoot, 'DEBIAN'), { recursive: true });
@@ -248,8 +252,10 @@ function buildLinux(options) {
     recursive: true,
   });
   mkdirSync(join(debRoot, 'usr', 'share', 'doc', 'nod'), { recursive: true });
+  mkdirSync(join(debRoot, 'usr', 'lib', 'nod'), { recursive: true });
   copyFileSync(binary, join(debRoot, 'usr', 'bin', 'nod'));
   run('chmod', ['0755', join(debRoot, 'usr', 'bin', 'nod')]);
+  await copyPostgres({ target: join(debRoot, 'usr', 'lib', 'nod') });
   copyFileSync(
     join(root, 'public', 'nod-logo.png'),
     join(debRoot, 'usr', 'share', 'icons', 'hicolor', '256x256', 'apps', 'nod.png'),
@@ -339,8 +345,8 @@ const manifest = JSON.parse(readFileSync(join(root, 'desktop', 'release.json'), 
 const version = args.version || manifest.version;
 const result =
   args.target === 'windows'
-    ? buildWindows({ ...args, version })
+    ? await buildWindows({ ...args, version })
     : args.target === 'linux'
-      ? buildLinux({ ...args, version })
+      ? await buildLinux({ ...args, version })
       : fail(`Unknown target ${args.target}. Use windows or linux.`);
 console.log(JSON.stringify(result, null, 2));

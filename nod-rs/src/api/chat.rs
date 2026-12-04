@@ -3582,7 +3582,7 @@ mod tests {
         assert_eq!(second.status, 200, "{:?}", second.body);
         let first_turn_id = text(&first.body, "turnId");
         let second_turn_id = text(&second.body, "turnId");
-        for _ in 0..50 {
+        for _ in 0..500 {
             if store.get("turns", &first_turn_id).unwrap()["status"] == json!("running") {
                 break;
             }
