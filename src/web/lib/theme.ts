@@ -1,4 +1,10 @@
 import {
+  normalizeThemeName,
+  normalizeThemePreference,
+  type AccountTheme,
+  type ThemeName,
+} from '../../shared/account';
+import {
   desktopPreferences,
   desktopSettingsAvailable,
   setDesktopTheme,
@@ -7,8 +13,8 @@ import {
 } from './desktop';
 import { analyticsForCurrentSession } from './analytics';
 
-type Theme = 'light' | 'dark';
-type ThemePreference = Theme | 'system';
+type Theme = ThemeName;
+type ThemePreference = AccountTheme;
 
 const storageKey = 'nod.theme';
 const changeEvent = 'nod:theme';
@@ -22,29 +28,35 @@ function resolvedTheme(): Theme {
   const preference = desktopSettingsAvailable()
     ? (desktopTheme ?? chosenTheme)
     : (accountTheme ?? chosenTheme);
-  return preference === 'light' || preference === 'dark'
-    ? preference
-    : window.matchMedia?.('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light';
+  const explicit = normalizeThemeName(preference);
+  return (
+    explicit ?? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  );
 }
 
 function savedTheme(): Theme | undefined {
   try {
-    const value = window.localStorage.getItem(storageKey);
-    return value === 'light' || value === 'dark' ? value : undefined;
+    const raw = window.localStorage.getItem(storageKey);
+    const normalized = normalizeThemeName(raw);
+    if (raw === 'catppuccin-mocha' && normalized)
+      window.localStorage.setItem(storageKey, normalized);
+    return normalized;
   } catch {
     return undefined;
   }
 }
 
 export function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  return normalizeThemeName(document.documentElement.dataset.theme) ?? 'light';
+}
+
+export function isDarkTheme(theme: Theme = currentTheme()): boolean {
+  return theme !== 'light';
 }
 
 function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
-  document.documentElement.style.colorScheme = theme;
+  document.documentElement.style.colorScheme = theme === 'light' ? 'light' : 'dark';
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', window.getComputedStyle(document.documentElement).backgroundColor);
@@ -52,44 +64,47 @@ function applyTheme(theme: Theme) {
 }
 
 function applyDesktopPreferences(preferences: DesktopPreferences) {
-  desktopPreference = preferences.theme;
-  desktopTheme = preferences.resolvedTheme;
-  chosenTheme = preferences.theme === 'system' ? undefined : preferences.theme;
+  const normalizedPref = normalizeThemePreference(preferences.theme) ?? 'system';
+  const normalizedResolved = normalizeThemeName(preferences.resolvedTheme);
+  desktopPreference = normalizedPref;
+  desktopTheme = normalizedResolved;
+  chosenTheme = normalizedPref === 'system' ? undefined : normalizedPref;
   try {
-    window.localStorage.setItem(storageKey, preferences.theme);
+    window.localStorage.setItem(storageKey, normalizedPref);
   } catch {}
   applyTheme(resolvedTheme());
 }
 
 export async function setTheme(theme: ThemePreference) {
+  const normalized = normalizeThemePreference(theme) ?? 'system';
   const capture = analyticsForCurrentSession();
   if (desktopSettingsAvailable()) {
     let previous = desktopPreference;
     if (previous === undefined) {
       const initial = await (desktopPreferencesReady ??
         desktopPreferences()?.catch(() => undefined));
-      previous = desktopPreference ?? initial?.theme;
+      previous = desktopPreference ?? normalizeThemePreference(initial?.theme);
     }
-    const preferences = await setDesktopTheme(theme);
+    const preferences = await setDesktopTheme(normalized);
     if (preferences) {
       applyDesktopPreferences(preferences);
-      if (previous !== undefined && previous !== theme && preferences.theme === theme)
-        capture('local_setting_changed', { setting: 'theme', value: theme });
+      if (previous !== undefined && previous !== normalized && preferences.theme === normalized)
+        capture('local_setting_changed', { setting: 'theme', value: normalized });
     }
     return;
   }
-  chosenTheme = theme === 'system' ? undefined : theme;
+  chosenTheme = normalized === 'system' ? undefined : normalized;
   try {
     const previous = window.localStorage.getItem(storageKey);
-    window.localStorage.setItem(storageKey, theme);
-    if (previous !== theme && window.localStorage.getItem(storageKey) === theme)
-      capture('local_setting_changed', { setting: 'theme', value: theme });
+    window.localStorage.setItem(storageKey, normalized);
+    if (previous !== normalized && window.localStorage.getItem(storageKey) === normalized)
+      capture('local_setting_changed', { setting: 'theme', value: normalized });
   } catch {}
   applyTheme(resolvedTheme());
 }
 
 export function applyAccountTheme(theme?: ThemePreference) {
-  accountTheme = theme;
+  accountTheme = theme === undefined ? undefined : (normalizeThemePreference(theme) ?? 'system');
   applyTheme(resolvedTheme());
 }
 

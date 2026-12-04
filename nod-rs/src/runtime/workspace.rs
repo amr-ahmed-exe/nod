@@ -10,65 +10,114 @@ target=$(readlink -f "$2") || exit 5
 case "$target" in "$root"|"$root"/*) ;; *) exit 6 ;; esac"#;
 
 const WRITE: &str = r#"python3 -I -c '
-import os, sys
+import os, secrets, stat, sys
 root = os.path.realpath(sys.argv[1])
-target = os.path.realpath(os.path.join(root, sys.argv[2]))
-try:
-    inside = os.path.commonpath([root, target]) == root
-except ValueError:
-    inside = False
-if not inside or target == root:
+parts = [p for p in sys.argv[2].split("/") if p]
+if not parts or any(p in (".", "..") for p in parts):
     sys.stderr.write("The path is outside this chat workspace.\n")
     sys.exit(6)
+flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+fd = os.open(root, flags)
 try:
-    os.makedirs(os.path.dirname(target), exist_ok=True)
+    for seg in parts[:-1]:
+        try:
+            nxt = os.open(seg, flags, dir_fd=fd)
+        except FileNotFoundError:
+            os.mkdir(seg, 0o755, dir_fd=fd)
+            nxt = os.open(seg, flags, dir_fd=fd)
+        except OSError:
+            sys.stderr.write("The path is outside this chat workspace.\n")
+            sys.exit(6)
+        os.close(fd)
+        fd = nxt
+    name = parts[-1]
+    try:
+        st = os.lstat(name, dir_fd=fd)
+        if stat.S_ISLNK(st.st_mode):
+            sys.stderr.write("The path is outside this chat workspace.\n")
+            sys.exit(6)
+    except FileNotFoundError:
+        pass
     data = sys.stdin.buffer.read()
-    with open(target, "wb") as handle:
-        handle.write(data)
-except OSError as error:
-    sys.stderr.write(str(error) + "\n")
-    sys.exit(5)
+    tmp = ".nod-tmp-" + secrets.token_hex(8)
+    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644, dir_fd=fd)
+    try:
+        with os.fdopen(tfd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+    except OSError as error:
+        try:
+            os.unlink(tmp, dir_fd=fd)
+        except OSError:
+            pass
+        sys.stderr.write(str(error) + "\n")
+        sys.exit(5)
+finally:
+    os.close(fd)
 print("Wrote %d bytes to %s" % (len(data), sys.argv[2]))
 ' "$1" "$2""#;
 
 const EDIT: &str = r#"python3 -I -c '
-import json, os, stat, sys, tempfile
+import json, os, secrets, stat, sys
 root = os.path.realpath(sys.argv[1])
-target = os.path.realpath(os.path.join(root, sys.argv[2]))
-try:
-    inside = os.path.commonpath([root, target]) == root
-except ValueError:
-    inside = False
-if not inside or target == root:
+parts = [p for p in sys.argv[2].split("/") if p]
+if not parts or any(p in (".", "..") for p in parts):
     sys.stderr.write("The path is outside this chat workspace.\n")
     sys.exit(6)
-if not os.path.isfile(target):
-    sys.stderr.write("The file does not exist.\n")
-    sys.exit(7)
+flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+fd = os.open(root, flags)
 try:
-    payload = json.load(sys.stdin)
-    old = payload["old"]
-    new = payload["new"]
-except (ValueError, KeyError, TypeError):
-    sys.stderr.write("The edit request is invalid.\n")
-    sys.exit(4)
-with open(target, "r", encoding="utf-8", newline="") as handle:
-    text = handle.read()
-count = text.count(old)
-if count != 1:
-    sys.stderr.write("The old text appears %d times; it must appear once.\n" % count)
-    sys.exit(8 if count == 0 else 9)
-updated = text.replace(old, new, 1)
-fd, path = tempfile.mkstemp(dir=os.path.dirname(target))
-try:
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-        handle.write(updated)
-    os.chmod(path, stat.S_IMODE(os.stat(target).st_mode))
-    os.replace(path, target)
-except OSError as error:
-    os.unlink(path)
-    sys.stderr.write(str(error) + "\n")
-    sys.exit(5)
+    for seg in parts[:-1]:
+        try:
+            nxt = os.open(seg, flags, dir_fd=fd)
+        except OSError:
+            sys.stderr.write("The path is outside this chat workspace.\n")
+            sys.exit(6)
+        os.close(fd)
+        fd = nxt
+    name = parts[-1]
+    try:
+        st = os.lstat(name, dir_fd=fd)
+    except FileNotFoundError:
+        sys.stderr.write("The file does not exist.\n")
+        sys.exit(7)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        sys.stderr.write("The file does not exist.\n")
+        sys.exit(7)
+    try:
+        payload = json.load(sys.stdin)
+        old = payload["old"]
+        new = payload["new"]
+    except (ValueError, KeyError, TypeError):
+        sys.stderr.write("The edit request is invalid.\n")
+        sys.exit(4)
+    rfd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=fd)
+    with os.fdopen(rfd, "r", encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    count = text.count(old)
+    if count != 1:
+        sys.stderr.write("The old text appears %d times; it must appear once.\n" % count)
+        sys.exit(8 if count == 0 else 9)
+    updated = text.replace(old, new, 1)
+    tmp = ".nod-tmp-" + secrets.token_hex(8)
+    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), stat.S_IMODE(st.st_mode), dir_fd=fd)
+    try:
+        with os.fdopen(tfd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(updated)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+    except OSError as error:
+        try:
+            os.unlink(tmp, dir_fd=fd)
+        except OSError:
+            pass
+        sys.stderr.write(str(error) + "\n")
+        sys.exit(5)
+finally:
+    os.close(fd)
 print("Updated %s" % sys.argv[2])
 ' "$1" "$2""#;
 

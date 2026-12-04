@@ -1,5 +1,6 @@
 target/
 target-verify/
+web/
 **/*.rs.bk
 *.pdb
 *.log

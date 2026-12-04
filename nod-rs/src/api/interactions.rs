@@ -395,8 +395,8 @@ pub fn accept(
     message_id: Option<&str>,
     ids: &[String],
 ) -> Result<Accepted, (u16, Value)> {
-    let mut record = if let Some(id) = interaction_id {
-        load(store, owner, id)?
+    let target_id = if let Some(id) = interaction_id {
+        id.to_string()
     } else {
         let Some(message_id) = message_id else {
             return Err(fail(
@@ -414,117 +414,224 @@ pub fn accept(
                     && text_of(record, "messageId") == message_id
             })
             .collect();
-        found.into_iter().last().ok_or_else(|| {
+        let last = found.into_iter().last().ok_or_else(|| {
             fail(
                 409,
                 "question_unavailable",
                 "That question is no longer waiting for an answer.",
             )
-        })?
+        })?;
+        text_of(&last, "id")
     };
-    if text_of(&record, "threadId") != thread_id {
-        return Err(fail(
-            409,
-            "question_unavailable",
-            "That question is no longer waiting for an answer.",
-        ));
-    }
     let chosen = normalize(ids)?;
-    let status = text_of(&record, "status");
-    if status == "selected" || status == "fulfilled" {
-        if same_selection(&selected_ids(&record), &chosen) {
-            return Ok(resolution(&record, true));
+    let mut err_payload: Option<(u16, Value)> = None;
+    let mut already_selected = false;
+    let tx_result = store.transition_doc_tx(COLLECTION, &target_id, |current| {
+        if text_of(current, "owner") != owner {
+            err_payload = Some(fail(
+                404,
+                "interaction_not_found",
+                "That choice is no longer in this chat.",
+            ));
+            return Err((404, "not_found".to_string()));
         }
-        return Err(fail(
-            409,
-            "interaction_closed",
-            "That choice is already closed.",
-        ));
-    }
-    if status != "open" {
-        return Err(closed_error(&status));
-    }
-    let now = iso_now();
-    if expired_at(&record, &now) {
-        set_status(store, record, "expired");
-        return Err(fail(409, "interaction_expired", "That choice has expired."));
-    }
-    if task_revision_moved(store, &record) {
-        set_status(store, record, "superseded");
-        return Err(fail(
-            409,
-            "interaction_closed",
-            "That choice was superseded by a newer task revision.",
-        ));
-    }
-    let multiple = record
-        .get("multiple")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if chosen.is_empty() || (!multiple && chosen.len() != 1) {
-        return Err(fail(
-            400,
-            "interaction_invalid_option",
-            if multiple {
-                "Choose at least one option."
+        if text_of(current, "threadId") != thread_id {
+            err_payload = Some(fail(
+                409,
+                "question_unavailable",
+                "That question is no longer waiting for an answer.",
+            ));
+            return Err((409, "wrong_thread".to_string()));
+        }
+        let status = text_of(current, "status");
+        if status == "selected" || status == "fulfilled" {
+            if same_selection(&selected_ids(current), &chosen) {
+                already_selected = true;
+                return Ok(None);
+            }
+            err_payload = Some(fail(
+                409,
+                "interaction_closed",
+                "That choice is already closed.",
+            ));
+            return Err((409, "closed".to_string()));
+        }
+        if status != "open" {
+            err_payload = Some(closed_error(&status));
+            return Err((409, "closed".to_string()));
+        }
+        let now = iso_now();
+        if expired_at(current, &now) {
+            let mut expired = current.clone();
+            expired["status"] = json!("expired");
+            expired["updatedAt"] = json!(now);
+            err_payload = Some(fail(409, "interaction_expired", "That choice has expired."));
+            return Ok(Some(expired));
+        }
+        if task_revision_moved(store, current) {
+            let mut superseded = current.clone();
+            superseded["status"] = json!("superseded");
+            superseded["updatedAt"] = json!(now);
+            err_payload = Some(fail(
+                409,
+                "interaction_closed",
+                "That choice was superseded by a newer task revision.",
+            ));
+            return Ok(Some(superseded));
+        }
+        let multiple = current
+            .get("multiple")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if chosen.is_empty() || (!multiple && chosen.len() != 1) {
+            err_payload = Some(fail(
+                400,
+                "interaction_invalid_option",
+                if multiple {
+                    "Choose at least one option."
+                } else {
+                    "Choose one option."
+                },
+            ));
+            return Err((400, "invalid_option".to_string()));
+        }
+        let options = option_ids(current);
+        if chosen.iter().any(|id| !options.contains(id)) {
+            err_payload = Some(fail(
+                400,
+                "interaction_invalid_option",
+                "One of those options is not on this card.",
+            ));
+            return Err((400, "invalid_option".to_string()));
+        }
+        let mut next = current.clone();
+        next["status"] = json!("selected");
+        next["selectedOptionIds"] = json!(chosen);
+        next["updatedAt"] = json!(now);
+        Ok(Some(next))
+    });
+    match tx_result {
+        Ok(record) => {
+            if let Some(err) = err_payload {
+                sync(store, &record);
+                return Err(err);
+            }
+            if !already_selected {
+                sync(store, &record);
+            }
+            Ok(resolution(&record, already_selected))
+        }
+        Err((status, msg)) => {
+            if let Some(err) = err_payload {
+                Err(err)
+            } else if status == 404 {
+                Err(fail(
+                    404,
+                    "interaction_not_found",
+                    "That choice is no longer in this chat.",
+                ))
             } else {
-                "Choose one option."
-            },
-        ));
+                Err(fail(status, "interaction_failed", &msg))
+            }
+        }
     }
-    let options = option_ids(&record);
-    if chosen.iter().any(|id| !options.contains(id)) {
-        return Err(fail(
-            400,
-            "interaction_invalid_option",
-            "One of those options is not on this card.",
-        ));
-    }
-    record["status"] = json!("selected");
-    record["selectedOptionIds"] = json!(chosen);
-    record["updatedAt"] = json!(now);
-    store
-        .put(COLLECTION, &text_of(&record, "id"), &record)
-        .map_err(|error| fail(500, "interaction_failed", &error))?;
-    sync(store, &record);
-    Ok(resolution(&record, false))
 }
 
 pub fn fulfill(store: &Store, owner: &str, id: &str) -> Result<(), (u16, Value)> {
-    let record = load(store, owner, id)?;
-    let status = text_of(&record, "status");
-    if status == "fulfilled" {
-        return Ok(());
+    let mut err_payload: Option<(u16, Value)> = None;
+    let tx_result = store.transition_doc_tx(COLLECTION, id, |current| {
+        if text_of(current, "owner") != owner {
+            err_payload = Some(fail(
+                404,
+                "interaction_not_found",
+                "That choice is no longer in this chat.",
+            ));
+            return Err((404, "not_found".to_string()));
+        }
+        let status = text_of(current, "status");
+        if status == "fulfilled" {
+            return Ok(None);
+        }
+        if status != "selected" {
+            err_payload = Some(closed_error(&status));
+            return Err((409, "closed".to_string()));
+        }
+        let mut next = current.clone();
+        next["status"] = json!("fulfilled");
+        next["updatedAt"] = json!(iso_now());
+        Ok(Some(next))
+    });
+    match tx_result {
+        Ok(record) => {
+            sync(store, &record);
+            Ok(())
+        }
+        Err((status, msg)) => {
+            if let Some(err) = err_payload {
+                Err(err)
+            } else if status == 404 {
+                Err(fail(
+                    404,
+                    "interaction_not_found",
+                    "That choice is no longer in this chat.",
+                ))
+            } else {
+                Err(fail(status, "interaction_failed", &msg))
+            }
+        }
     }
-    if status != "selected" {
-        return Err(closed_error(&status));
-    }
-    set_status(store, record, "fulfilled");
-    Ok(())
 }
 
 pub fn dismiss(store: &Store, owner: &str, id: &str) -> Result<Dismissed, (u16, Value)> {
-    let mut record = load(store, owner, id)?;
-    let status = text_of(&record, "status");
-    if status == "cancelled" {
-        return Ok(Dismissed {
-            already_cancelled: true,
-            interaction: view(&record),
-        });
+    let mut err_payload: Option<(u16, Value)> = None;
+    let mut already_cancelled = false;
+    let tx_result = store.transition_doc_tx(COLLECTION, id, |current| {
+        if text_of(current, "owner") != owner {
+            err_payload = Some(fail(
+                404,
+                "interaction_not_found",
+                "That choice is no longer in this chat.",
+            ));
+            return Err((404, "not_found".to_string()));
+        }
+        let status = text_of(current, "status");
+        if status == "cancelled" {
+            already_cancelled = true;
+            return Ok(None);
+        }
+        if status != "open" {
+            err_payload = Some(closed_error(&status));
+            return Err((409, "closed".to_string()));
+        }
+        let mut next = current.clone();
+        next["status"] = json!("cancelled");
+        next["updatedAt"] = json!(iso_now());
+        Ok(Some(next))
+    });
+    match tx_result {
+        Ok(record) => {
+            if !already_cancelled {
+                sync(store, &record);
+            }
+            Ok(Dismissed {
+                already_cancelled,
+                interaction: view(&record),
+            })
+        }
+        Err((status, msg)) => {
+            if let Some(err) = err_payload {
+                Err(err)
+            } else if status == 404 {
+                Err(fail(
+                    404,
+                    "interaction_not_found",
+                    "That choice is no longer in this chat.",
+                ))
+            } else {
+                Err(fail(status, "interaction_failed", &msg))
+            }
+        }
     }
-    if status != "open" {
-        return Err(closed_error(&status));
-    }
-    record["status"] = json!("cancelled");
-    record["updatedAt"] = json!(iso_now());
-    store
-        .put(COLLECTION, &text_of(&record, "id"), &record)
-        .map_err(|error| fail(500, "interaction_failed", &error))?;
-    sync(store, &record);
-    Ok(Dismissed {
-        already_cancelled: false,
-        interaction: view(&record),
-    })
 }
 
 fn records_for(store: &Store, owner: &str, thread_id: &str) -> Vec<Value> {

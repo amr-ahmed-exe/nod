@@ -33,11 +33,15 @@ pub fn start() -> Result<String, String> {
             data.display()
         ));
     }
-    let password = saved
+    let password = match saved
         .as_ref()
         .and_then(|state| state["password"].as_str())
         .map(str::to_string)
-        .unwrap_or_else(|| storage::random_hex(PASSWORD_BYTES));
+    {
+        Some(value) => value,
+        None => storage::try_random_hex(PASSWORD_BYTES)
+            .map_err(|error| format!("Could not generate database credentials: {error}"))?,
+    };
     let bin = native_path(&postgres_bin()?);
     let log = native_path(&root.join("postgres.log"));
     let mut last = String::new();

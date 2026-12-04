@@ -229,17 +229,23 @@ fn optional_text(value: &Value, key: &str) -> Value {
     }
 }
 
+pub const THEME_IDS: [&str; 5] = ["light", "dark", "amoled", "semi-amoled", "cmlk"];
+
+pub fn normalize_theme(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed == "system" {
+        return Some("system");
+    }
+    if trimmed == "catppuccin-mocha" {
+        return Some("cmlk");
+    }
+    THEME_IDS.iter().find(|id| **id == trimmed).copied()
+}
+
 pub fn session_view(store: &Store) -> Value {
     let session = session_state(store);
     let theme = text(&session, "theme");
-    let theme = if matches!(
-        theme.as_str(),
-        "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
-    ) {
-        theme
-    } else {
-        "dark".to_string()
-    };
+    let theme = normalize_theme(&theme).unwrap_or("dark").to_string();
     json!({
         "user": {
             "id": OWNER,
@@ -572,4 +578,183 @@ pub fn seed(store: &Store) {
 
 fn fallback(_ctx: &Ctx) -> Reply {
     Reply::error(404, "Unknown API endpoint.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_contract_matches_shared_theme_source() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../../../src/shared/themes.json")).unwrap();
+        let entries = shared["themes"].as_array().unwrap();
+        let ids: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, THEME_IDS);
+        assert_eq!(entries[4]["label"], json!("Catppuccin Mocha"));
+        assert_eq!(shared["legacy"]["catppuccin-mocha"], json!("cmlk"));
+        for id in THEME_IDS {
+            assert_eq!(normalize_theme(id), Some(id));
+        }
+        assert_eq!(normalize_theme("catppuccin-mocha"), Some("cmlk"));
+        assert_eq!(normalize_theme("system"), Some("system"));
+        assert_eq!(normalize_theme("sepia"), None);
+    }
+
+    fn contract_call(
+        method: &str,
+        path: &str,
+        body: Value,
+        store: &Arc<Store>,
+        live: &Arc<Live>,
+        runtime: &Arc<RuntimeManager>,
+    ) -> Reply {
+        dispatch(&Ctx {
+            method,
+            path,
+            query: &HashMap::new(),
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live,
+            runtime,
+            owner: OWNER,
+        })
+    }
+
+    #[test]
+    fn contract_session_preferences_and_themes_keep_status_and_shape() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let session = contract_call("GET", "/api/session", Value::Null, &store, &live, &runtime);
+        assert_eq!(session.status, 200);
+        assert_eq!(session.body["user"]["id"], json!(OWNER));
+        assert_eq!(session.body["settings"]["theme"], json!("dark"));
+
+        let updated = contract_call(
+            "PATCH",
+            "/api/account",
+            json!({ "theme": "cmlk" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(updated.status, 200);
+        assert_eq!(updated.body["settings"]["theme"], json!("cmlk"));
+
+        let legacy = contract_call(
+            "PATCH",
+            "/api/account",
+            json!({ "theme": "catppuccin-mocha" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(legacy.status, 200);
+        assert_eq!(legacy.body["settings"]["theme"], json!("cmlk"));
+
+        let invalid = contract_call(
+            "PATCH",
+            "/api/account",
+            json!({ "theme": "sepia" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(invalid.status, 400);
+        assert_eq!(
+            invalid.body["error"],
+            json!("Unsupported theme preference.")
+        );
+    }
+
+    #[test]
+    fn contract_agents_and_memory_reject_malformed_writes_and_persist_valid_ones() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let missing_name = contract_call(
+            "POST",
+            "/api/agents",
+            json!({ "name": "  " }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(missing_name.status, 400);
+
+        let created = contract_call(
+            "POST",
+            "/api/agents",
+            json!({ "name": "Contract Bot" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(created.status, 200);
+        let id = created.body["id"].as_str().unwrap().to_string();
+        let read = contract_call(
+            "GET",
+            &format!("/api/agents/{id}"),
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(read.status, 200);
+        assert_eq!(read.body["name"], json!("Contract Bot"));
+
+        let malformed_note = contract_call(
+            "POST",
+            "/api/memory/notes",
+            json!({ "area": "about", "text": "" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(malformed_note.status, 400);
+
+        let note = contract_call(
+            "POST",
+            "/api/memory/notes",
+            json!({ "area": "about", "text": "Synthetic contract note" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(note.status, 200);
+        let memory = contract_call("GET", "/api/memory", Value::Null, &store, &live, &runtime);
+        assert_eq!(memory.status, 200);
+        assert!(memory.body.to_string().contains("Synthetic contract note"));
+
+        let unknown = contract_call(
+            "POST",
+            "/api/approvals/missing/decision",
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(unknown.status, 404);
+
+        let missing_route = contract_call(
+            "GET",
+            "/api/does-not-exist",
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(missing_route.status, 404);
+        assert_eq!(missing_route.body["error"], json!("Unknown API endpoint."));
+    }
 }

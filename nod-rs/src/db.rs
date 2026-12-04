@@ -22,6 +22,89 @@ pub struct TurnLease {
     key: i64,
 }
 
+pub struct ApprovalReceipt {
+    id: String,
+    owner: String,
+    kind: String,
+    action: Value,
+    record: Value,
+    reason: Option<String>,
+    url: String,
+    schema: Option<String>,
+    finished: bool,
+}
+
+impl ApprovalReceipt {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub fn action(&self) -> &Value {
+        &self.action
+    }
+}
+
+impl Drop for ApprovalReceipt {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut config: postgres::Config = match self.url.parse() {
+            Ok(cfg) => cfg,
+            Err(_) => return,
+        };
+        if let Some(schema) = &self.schema {
+            config.options(&format!("-c search_path={}", quoted(schema)));
+        }
+        let Ok(mut client) = config.connect(NoTls) else {
+            return;
+        };
+        let now = iso_now();
+        let _ = client.execute(
+            "UPDATE docs SET body = body || jsonb_build_object('status', 'uncertain', 'decidedAt', $3::text), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'owner' = $2 AND body->>'status' = 'executing'",
+            &[&self.id, &self.owner, &now],
+        );
+    }
+}
+
+pub struct TrustApprovalReceipt {
+    id: String,
+    owner: String,
+    url: String,
+    schema: Option<String>,
+    finished: bool,
+}
+
+impl Drop for TrustApprovalReceipt {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut config: postgres::Config = match self.url.parse() {
+            Ok(cfg) => cfg,
+            Err(_) => return,
+        };
+        if let Some(schema) = &self.schema {
+            config.options(&format!("-c search_path={}", quoted(schema)));
+        }
+        let Ok(mut client) = config.connect(NoTls) else {
+            return;
+        };
+        let now = iso_now();
+        let _ = client.execute(
+            "UPDATE docs SET body = body || jsonb_build_object('status', 'uncertain', 'uncertainAt', $3::text), updated_at = $3 WHERE collection = 'trust_approvals' AND id = $1 AND body->>'owner' = $2 AND body->>'status' = 'executing'",
+            &[&self.id, &self.owner, &now],
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalClaimError {
+    NotFound,
+    Conflict(String),
+    Internal(String),
+}
+
 impl Drop for TurnLease {
     fn drop(&mut self) {
         let _ = self
@@ -53,13 +136,9 @@ impl Store {
 
     fn build(directory: PathBuf, schema: Option<String>) -> Result<Self, String> {
         let url = database_url()?;
-        if schema.is_some() {
-            #[cfg(test)]
-            prepare_test_database(&url)?;
-        }
-        let mut config: postgres::Config = url
-            .parse()
-            .map_err(|_| "DATABASE_URL is not a valid PostgreSQL connection string.".to_string())?;
+        let mut config: postgres::Config = url.parse().map_err(|_| {
+            "The database URL is not a valid PostgreSQL connection string.".to_string()
+        })?;
         config.application_name("nod");
         config.connect_timeout(Duration::from_secs(10));
         if let Some(schema) = &schema {
@@ -374,6 +453,484 @@ impl Store {
             key: advisory,
         })
     }
+
+    pub fn deny_approval_tx(
+        &self,
+        id: &str,
+        owner: &str,
+        reason: Option<&str>,
+    ) -> Result<Value, ApprovalClaimError> {
+        let mut client = self.connect().map_err(ApprovalClaimError::Internal)?;
+        let mut transaction = client
+            .transaction()
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        let row = transaction
+            .query_opt(
+                "SELECT body FROM docs WHERE collection='approvals' AND id=$1 FOR UPDATE",
+                &[&id],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        let Some(row) = row else {
+            return Err(ApprovalClaimError::NotFound);
+        };
+        let mut record: Value = row.get(0);
+        if record.get("owner").and_then(Value::as_str) != Some(owner) {
+            return Err(ApprovalClaimError::NotFound);
+        }
+        let status = record
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if status != "pending" {
+            return Err(ApprovalClaimError::Conflict(format!(
+                "This approval is already {status}."
+            )));
+        }
+        let now = iso_now();
+        if record
+            .get("expiresAt")
+            .and_then(Value::as_str)
+            .is_some_and(|exp| exp <= now.as_str())
+        {
+            record["status"] = json!("expired");
+            record["decidedAt"] = json!(now);
+            let updated = transaction
+                .execute(
+                    "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                    &[&id, &owner, &record, &now],
+                )
+                .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+            if updated != 1 {
+                return Err(ApprovalClaimError::Conflict(
+                    "This approval was already updated.".to_string(),
+                ));
+            }
+            transaction
+                .commit()
+                .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+            return Err(ApprovalClaimError::Conflict(
+                "This approval expired. Ask Nod again.".to_string(),
+            ));
+        }
+        record["status"] = json!("denied");
+        record["decidedAt"] = json!(now);
+        record["reason"] = match reason {
+            Some(value) if !value.is_empty() => json!(value),
+            _ => Value::Null,
+        };
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        if updated != 1 {
+            return Err(ApprovalClaimError::Conflict(
+                "This approval was already used.".to_string(),
+            ));
+        }
+        transaction
+            .commit()
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        Ok(record)
+    }
+
+    pub fn claim_approval_tx(
+        &self,
+        id: &str,
+        owner: &str,
+        expected_kind: Option<&str>,
+        expected_hash: Option<&str>,
+        expected_thread: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<ApprovalReceipt, ApprovalClaimError> {
+        let mut client = self.connect().map_err(ApprovalClaimError::Internal)?;
+        let mut transaction = client
+            .transaction()
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        let row = transaction
+            .query_opt(
+                "SELECT body FROM docs WHERE collection='approvals' AND id=$1 FOR UPDATE",
+                &[&id],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        let Some(row) = row else {
+            return Err(ApprovalClaimError::NotFound);
+        };
+        let mut record: Value = row.get(0);
+        if record.get("owner").and_then(Value::as_str) != Some(owner) {
+            return Err(ApprovalClaimError::NotFound);
+        }
+        let status = record
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if status != "pending" {
+            return Err(ApprovalClaimError::Conflict(format!(
+                "This approval is already {status}."
+            )));
+        }
+        let now = iso_now();
+        if record
+            .get("expiresAt")
+            .and_then(Value::as_str)
+            .is_some_and(|exp| exp <= now.as_str())
+        {
+            record["status"] = json!("expired");
+            record["decidedAt"] = json!(now);
+            let updated = transaction
+                .execute(
+                    "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                    &[&id, &owner, &record, &now],
+                )
+                .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+            if updated != 1 {
+                return Err(ApprovalClaimError::Conflict(
+                    "This approval was already updated.".to_string(),
+                ));
+            }
+            transaction
+                .commit()
+                .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+            return Err(ApprovalClaimError::Conflict(
+                "This approval expired. Ask Nod again.".to_string(),
+            ));
+        }
+        let kind = record
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let hash = record
+            .get("hash")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let thread = record
+            .get("threadId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if expected_kind.is_some_and(|k| k != kind)
+            || expected_hash.is_some_and(|h| h != hash)
+            || expected_thread.is_some_and(|t| t != thread)
+        {
+            return Err(ApprovalClaimError::Conflict(
+                "Approval does not match the requested action or conversation.".to_string(),
+            ));
+        }
+        let claim_exists = transaction
+            .query_opt(
+                "SELECT 1 FROM docs WHERE collection='approval_claims' AND id=$1 FOR UPDATE",
+                &[&id],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?
+            .is_some();
+        if claim_exists {
+            record["status"] = json!("uncertain");
+            record["decidedAt"] = json!(now);
+            let _ = transaction.execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            );
+            transaction
+                .commit()
+                .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+            return Err(ApprovalClaimError::Conflict(
+                "This approval was already used, and its outcome is uncertain.".to_string(),
+            ));
+        }
+        let claim = json!({ "approvalId": id, "at": now, "kind": kind });
+        let inserted = transaction
+            .execute(
+                "INSERT INTO docs(collection,id,body,updated_at) VALUES('approval_claims',$1,$2,$3) ON CONFLICT(collection,id) DO NOTHING",
+                &[&id, &claim, &now],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        if inserted != 1 {
+            return Err(ApprovalClaimError::Conflict(
+                "This approval was already used.".to_string(),
+            ));
+        }
+        record["status"] = json!("executing");
+        record["decidedAt"] = json!(now);
+        record["reason"] = match reason {
+            Some(value) if !value.is_empty() => json!(value),
+            _ => Value::Null,
+        };
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            )
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        if updated != 1 {
+            return Err(ApprovalClaimError::Conflict(
+                "This approval was already used.".to_string(),
+            ));
+        }
+        transaction
+            .commit()
+            .map_err(|error| ApprovalClaimError::Internal(describe(&error)))?;
+        let action = record.get("action").cloned().unwrap_or(Value::Null);
+        Ok(ApprovalReceipt {
+            id: id.to_string(),
+            owner: owner.to_string(),
+            kind,
+            action,
+            record,
+            reason: reason.map(str::to_string),
+            url: self.url.clone(),
+            schema: self.schema.clone(),
+            finished: false,
+        })
+    }
+
+    pub fn finish_approval_tx(
+        &self,
+        mut receipt: ApprovalReceipt,
+        status: &str,
+        result: Value,
+    ) -> Result<Value, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let now = iso_now();
+        let mut next = receipt.record.clone();
+        next["status"] = json!(status);
+        next["decidedAt"] = json!(now);
+        next["reason"] = match &receipt.reason {
+            Some(value) if !value.is_empty() => json!(value),
+            _ => Value::Null,
+        };
+        next["result"] = result;
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='executing'",
+                &[&receipt.id, &receipt.owner, &next, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        if updated != 1 {
+            return Err("Approval execution state could not be finalized.".to_string());
+        }
+        transaction.commit().map_err(|error| describe(&error))?;
+        receipt.finished = true;
+        Ok(next)
+    }
+
+    pub fn approve_trust_tx(
+        &self,
+        id: &str,
+        owner: &str,
+        token: &str,
+        expires_at: &str,
+    ) -> Result<(), String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let row = transaction
+            .query_opt(
+                "SELECT body FROM docs WHERE collection='trust_approvals' AND id=$1 FOR UPDATE",
+                &[&id],
+            )
+            .map_err(|error| describe(&error))?;
+        let Some(row) = row else {
+            return Err("Approval request not found.".to_string());
+        };
+        let mut record: Value = row.get(0);
+        if record.get("owner").and_then(Value::as_str) != Some(owner) {
+            return Err("Approval request belongs to a different owner.".to_string());
+        }
+        if record.get("status").and_then(Value::as_str) != Some("pending") {
+            return Err("Approval request is no longer pending.".to_string());
+        }
+        let now = iso_now();
+        if record
+            .get("expiresAt")
+            .and_then(Value::as_str)
+            .is_some_and(|exp| exp <= now.as_str())
+        {
+            record["status"] = json!("expired");
+            record["approved"] = json!(false);
+            let _ = transaction.execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='trust_approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            );
+            transaction.commit().map_err(|error| describe(&error))?;
+            return Err("Approval request has expired.".to_string());
+        }
+        if let Some(obj) = record.as_object_mut() {
+            obj.insert("status".to_string(), json!("approved"));
+            obj.insert("approved".to_string(), json!(true));
+            obj.insert("token".to_string(), json!(token));
+            obj.insert("approvedAt".to_string(), json!(now));
+            obj.insert("expiresAt".to_string(), json!(expires_at));
+        }
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='trust_approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        if updated != 1 {
+            return Err("Approval request is no longer pending.".to_string());
+        }
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(())
+    }
+
+    pub fn deny_trust_tx(&self, id: &str, owner: &str) -> Result<(), String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let row = transaction
+            .query_opt(
+                "SELECT body FROM docs WHERE collection='trust_approvals' AND id=$1 FOR UPDATE",
+                &[&id],
+            )
+            .map_err(|error| describe(&error))?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let mut record: Value = row.get(0);
+        if record.get("owner").and_then(Value::as_str) != Some(owner) {
+            return Err("Approval request belongs to a different owner.".to_string());
+        }
+        if record.get("status").and_then(Value::as_str) != Some("pending") {
+            return Err("Approval request is no longer pending.".to_string());
+        }
+        let now = iso_now();
+        if let Some(obj) = record.as_object_mut() {
+            obj.insert("status".to_string(), json!("denied"));
+            obj.insert("approved".to_string(), json!(false));
+            obj.insert("deniedAt".to_string(), json!(now));
+        }
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection='trust_approvals' AND id=$1 AND body->>'owner'=$2 AND body->>'status'='pending'",
+                &[&id, &owner, &record, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        if updated != 1 {
+            return Err("Approval request is no longer pending.".to_string());
+        }
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(())
+    }
+
+    pub fn consume_trust_approval_tx(
+        &self,
+        owner: &str,
+        token: &str,
+        action: &str,
+        digest: &str,
+        thread_id: Option<&str>,
+    ) -> Result<TrustApprovalReceipt, String> {
+        if owner.is_empty() || token.is_empty() || action.is_empty() || digest.is_empty() {
+            return Err("Approval token is incomplete.".to_string());
+        }
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let now = iso_now();
+        let rows = transaction
+            .query(
+                "UPDATE docs
+                 SET body = (body - 'token') || jsonb_build_object('status', 'executing', 'consumedAt', $5::text),
+                     updated_at = $5
+                 WHERE collection = 'trust_approvals'
+                   AND id = (
+                     SELECT id FROM docs
+                     WHERE collection = 'trust_approvals'
+                       AND body->>'owner' = $1
+                       AND body->>'token' = $2
+                       AND body->>'status' = 'approved'
+                       AND lower(coalesce(body->>'action', '')) = lower($3)
+                       AND body->>'digest' = $4
+                       AND (body->>'expiresAt' IS NULL OR body->>'expiresAt' > $5)
+                       AND ($6::text IS NULL OR body->>'threadId' = $6)
+                     LIMIT 1
+                     FOR UPDATE
+                   )
+                   AND body->>'status' = 'approved'
+                 RETURNING id",
+                &[&owner, &token, &action, &digest, &now, &thread_id],
+            )
+            .map_err(|error| describe(&error))?;
+        if rows.len() != 1 {
+            return Err("Approval token is invalid, expired, or already used.".to_string());
+        }
+        let id: String = rows[0].get(0);
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(TrustApprovalReceipt {
+            id,
+            owner: owner.to_string(),
+            url: self.url.clone(),
+            schema: self.schema.clone(),
+            finished: false,
+        })
+    }
+
+    pub fn finish_trust_approval_tx(
+        &self,
+        mut receipt: TrustApprovalReceipt,
+        status: &str,
+    ) -> Result<(), String> {
+        let mut client = self.connect()?;
+        let now = iso_now();
+        let updated = client
+            .execute(
+                "UPDATE docs SET body = body || jsonb_build_object('status', $3::text, 'finishedAt', $4::text), updated_at = $4 WHERE collection = 'trust_approvals' AND id = $1 AND body->>'owner' = $2 AND body->>'status' = 'executing'",
+                &[&receipt.id, &receipt.owner, &status, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        if updated != 1 {
+            return Err("Trust approval could not be finalized.".to_string());
+        }
+        receipt.finished = true;
+        Ok(())
+    }
+
+    pub fn transition_doc_tx<F>(
+        &self,
+        collection: &str,
+        id: &str,
+        mutator: F,
+    ) -> Result<Value, (u16, String)>
+    where
+        F: FnOnce(&Value) -> Result<Option<Value>, (u16, String)>,
+    {
+        let mut client = self.connect().map_err(|error| (500, error))?;
+        let mut transaction = client
+            .transaction()
+            .map_err(|error| (500, describe(&error)))?;
+        let row = transaction
+            .query_opt(
+                "SELECT body FROM docs WHERE collection=$1 AND id=$2 FOR UPDATE",
+                &[&collection, &id],
+            )
+            .map_err(|error| (500, describe(&error)))?;
+        let Some(row) = row else {
+            return Err((404, "Record not found.".to_string()));
+        };
+        let current: Value = row.get(0);
+        let next = match mutator(&current)? {
+            Some(updated_doc) => updated_doc,
+            None => return Ok(current),
+        };
+        let now = iso_now();
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body=$3, updated_at=$4 WHERE collection=$1 AND id=$2",
+                &[&collection, &id, &next, &now],
+            )
+            .map_err(|error| (500, describe(&error)))?;
+        if updated != 1 {
+            return Err((409, "Concurrent update detected.".to_string()));
+        }
+        transaction
+            .commit()
+            .map_err(|error| (500, describe(&error)))?;
+        Ok(next)
+    }
 }
 
 impl Drop for Store {
@@ -381,11 +938,24 @@ impl Drop for Store {
         let Some(schema) = &self.schema else {
             return;
         };
+        if !owns_test_schema(schema) {
+            return;
+        }
         if let Ok(mut client) = self.pool.get() {
             let _ =
                 client.batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(schema)));
         }
     }
+}
+
+fn owns_test_schema(schema: &str) -> bool {
+    let Some(rest) = schema.strip_prefix("nod_test_") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+        })
 }
 
 #[cfg(not(test))]
@@ -403,20 +973,27 @@ fn database_url() -> Result<String, String> {
 
 #[cfg(test)]
 fn database_url() -> Result<String, String> {
-    Ok(test_database_url())
+    test_database_url()
 }
 
 #[cfg(test)]
-fn test_database_url() -> String {
-    std::env::var("NOD_TEST_DATABASE_URL")
-        .ok()
+fn test_database_url() -> Result<String, String> {
+    resolve_test_database_url(std::env::var("NOD_TEST_DATABASE_URL").ok())
+}
+
+#[cfg(test)]
+fn resolve_test_database_url(value: Option<String>) -> Result<String, String> {
+    let url = value
         .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            std::env::var("DATABASE_URL")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .unwrap_or_else(|| "postgres://postgres@127.0.0.1:5432/postgres".to_string())
+        .ok_or_else(|| {
+            "NOD_TEST_DATABASE_URL must point to a disposable PostgreSQL test database.".to_string()
+        })?;
+    if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+        return Err(
+            "NOD_TEST_DATABASE_URL must start with postgres:// or postgresql://.".to_string(),
+        );
+    }
+    Ok(url)
 }
 
 fn pool_size() -> u32 {
@@ -427,42 +1004,6 @@ fn pool_size() -> u32 {
         .filter(|size| *size > 0)
         .unwrap_or(default)
         .min(64)
-}
-
-#[cfg(test)]
-fn prepare_test_database(url: &str) -> Result<(), String> {
-    use std::sync::OnceLock;
-    static READY: OnceLock<Result<(), String>> = OnceLock::new();
-    READY
-        .get_or_init(|| {
-            let mut client = postgres::Client::connect(url, NoTls).map_err(|error| {
-                format!("Could not reach the test database: {}", describe(&error))
-            })?;
-            client
-                .batch_execute("SELECT pg_advisory_lock(727274001)")
-                .map_err(|error| {
-                    format!("Could not lock the test database: {}", describe(&error))
-                })?;
-            let rows = client
-                .query(
-                    "SELECT nspname FROM pg_namespace WHERE left(nspname,9)='nod_test_'",
-                    &[],
-                )
-                .map_err(|error| {
-                    format!("Could not list the test schemas: {}", describe(&error))
-                })?;
-            for row in rows {
-                let name: String = row.get(0);
-                client
-                    .batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(&name)))
-                    .map_err(|error| {
-                        format!("Could not drop a test schema: {}", describe(&error))
-                    })?;
-            }
-            std::mem::forget(client);
-            Ok(())
-        })
-        .clone()
 }
 
 #[cfg(test)]
@@ -526,6 +1067,27 @@ pub fn data_directory() -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn test_database_url_requires_an_explicit_disposable_database() {
+        assert!(resolve_test_database_url(None).is_err());
+        assert!(resolve_test_database_url(Some("   ".to_string())).is_err());
+        assert!(resolve_test_database_url(Some("sqlite://nod.db".to_string())).is_err());
+        assert_eq!(
+            resolve_test_database_url(Some("postgres://nod@127.0.0.1/nod_test".to_string()))
+                .unwrap(),
+            "postgres://nod@127.0.0.1/nod_test"
+        );
+    }
+
+    #[test]
+    fn teardown_only_owns_generated_test_schemas() {
+        assert!(owns_test_schema("nod_test_abc123"));
+        assert!(!owns_test_schema("public"));
+        assert!(!owns_test_schema("nod_test_"));
+        assert!(!owns_test_schema("nod_test_ABC"));
+        assert!(!owns_test_schema("nod_test_abc;drop"));
+    }
 
     #[test]
     fn put_once_claims_an_id_only_for_the_first_writer() {

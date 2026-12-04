@@ -4,7 +4,7 @@ import { BrandMark } from './brand';
 import { Tooltip } from './tooltip';
 import { desktopSettingsAvailable } from '../lib/desktop';
 import type { AccountControls } from './account-menu';
-import { currentTheme, setTheme, subscribeTheme } from '../lib/theme';
+import { currentTheme, isDarkTheme, setTheme, subscribeTheme } from '../lib/theme';
 import {
   isEditingTarget,
   navigationShortcut,
@@ -65,10 +65,11 @@ export function Sidebar({
   ) : null;
   const mobileTrigger = useRef<HTMLButtonElement>(null);
   const mobileSheet = useRef<HTMLDialogElement>(null);
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light');
-  const ThemeIcon = theme === 'dark' ? Sun : Moon;
-  const themeLabel = theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
-  const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
+  const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light' as const);
+  const dark = isDarkTheme(theme);
+  const ThemeIcon = dark ? Sun : Moon;
+  const themeLabel = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  const toggleTheme = () => setTheme(dark ? 'light' : 'dark');
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const desktop = desktopSettingsAvailable();
   const navigate = useRef(onNavigate);

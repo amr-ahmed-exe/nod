@@ -6,6 +6,11 @@ import { Welcome, WelcomeNote } from '../../src/web/pages/onboarding/steps/welco
 import { OnboardingFrame } from '../../src/web/pages/onboarding/frame';
 import { startupMessage, type StartupStage } from '../../src/shared/desktop-startup';
 import { initializeFocusVisibility } from '../../src/web/lib/focus';
+import {
+  normalizeThemeName,
+  type AccountTheme as ThemeMode,
+  type ThemeName as ResolvedTheme,
+} from '../../src/shared/account';
 import { DesktopResizeEdges, DesktopTitlebar } from '../../src/web/components/desktop-toolbar';
 import { StartupFeedback, type StartupFeedbackDesktop } from './feedback';
 import '../../src/web/theme.css';
@@ -41,9 +46,6 @@ type Status = RuntimeStatus & {
   platform?: string;
   runtime?: RuntimeStatus;
 };
-
-type ThemeMode = 'system' | 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
-type ResolvedTheme = 'light' | 'dark' | 'amoled' | 'catppuccin-mocha';
 
 type Preferences = {
   theme: ThemeMode;
@@ -81,11 +83,12 @@ document.documentElement.dataset.theme = window.matchMedia?.('(prefers-color-sch
   : 'light';
 
 function applyPreferences(value: Preferences) {
+  const explicit = normalizeThemeName(value.theme);
   const resolved: ResolvedTheme =
     value.theme === 'system'
-      ? value.resolvedTheme ||
-        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      : value.theme;
+      ? (normalizeThemeName(value.resolvedTheme) ??
+        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+      : (explicit ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved === 'light' ? 'light' : 'dark';
 }

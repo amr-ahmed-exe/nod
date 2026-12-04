@@ -1,9 +1,9 @@
 use crate::runtime::errors::{RuntimeError, human_bytes};
+use crate::util::{RandomError, secure_random_vec};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const SPACE_MARGIN: u64 = 512 * 1024 * 1024;
 
@@ -181,34 +181,26 @@ pub fn hex(bytes: &[u8]) -> String {
     output
 }
 
+pub fn try_random_hex(bytes: usize) -> Result<String, RandomError> {
+    let buffer = secure_random_vec(bytes)?;
+    Ok(hex(&buffer))
+}
+
 pub fn random_hex(bytes: usize) -> String {
-    let mut buffer = vec![0u8; bytes];
-    if getrandom::fill(&mut buffer).is_ok() {
-        return hex(&buffer);
-    }
-    let seed = format!(
-        "{}:{}:{}:{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0),
-        std::thread::current().name().unwrap_or("nod"),
-        std::time::Instant::now().elapsed().as_nanos()
-    );
-    hex(&Sha256::digest(seed.as_bytes()))
+    try_random_hex(bytes).unwrap_or_else(|err| panic!("CSPRNG unavailable: {err}"))
+}
+
+pub fn try_random_suffix(length: usize) -> Result<String, RandomError> {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let buffer = secure_random_vec(length)?;
+    Ok(buffer
+        .iter()
+        .map(|byte| ALPHABET[(*byte as usize) % ALPHABET.len()] as char)
+        .collect())
 }
 
 pub fn random_suffix(length: usize) -> String {
-    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut buffer = vec![0u8; length];
-    if getrandom::fill(&mut buffer).is_err() {
-        return random_hex(length).chars().take(length).collect();
-    }
-    buffer
-        .iter()
-        .map(|byte| ALPHABET[(*byte as usize) % ALPHABET.len()] as char)
-        .collect()
+    try_random_suffix(length).unwrap_or_else(|err| panic!("CSPRNG unavailable: {err}"))
 }
 
 pub fn available_bytes(path: &Path) -> Option<u64> {
@@ -280,7 +272,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .and_then(|value| value.to_str())
         .unwrap_or("state");
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let temporary = parent.join(format!(".{name}.{}.tmp", random_suffix(12)));
+    let suffix = try_random_suffix(12).map_err(std::io::Error::other)?;
+    let temporary = parent.join(format!(".{name}.{suffix}.tmp"));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -415,5 +408,18 @@ mod tests {
         let value = random_hex(32);
         assert_eq!(value.len(), 64);
         assert!(value.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn entropy_failure_fails_closed_in_storage() {
+        let _guard = crate::util::fail_entropy_for_test();
+        assert_eq!(try_random_hex(32).unwrap_err(), RandomError);
+        assert_eq!(try_random_suffix(12).unwrap_err(), RandomError);
+        let dir = std::env::temp_dir().join("nod-entropy-fail-test");
+        let err = atomic_write(&dir.join("state.json"), b"hello").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("system entropy source unavailable")
+        );
     }
 }

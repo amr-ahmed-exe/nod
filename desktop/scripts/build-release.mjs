@@ -191,9 +191,13 @@ async function buildWindows(options) {
   copyFileSync(installerScript, join(out, 'nod-install.ps1'));
   const sevenZip = findSevenZip();
   const zip = join(out, 'nod-windows-x86_64.zip');
-  run(sevenZip, ['a', '-tzip', '-mx=9', zip, 'nod.exe', 'README.md', 'LICENSE', 'NOTICE', 'postgres'], {
-    cwd: app,
-  });
+  run(
+    sevenZip,
+    ['a', '-tzip', '-mx=9', zip, 'nod.exe', 'README.md', 'LICENSE', 'NOTICE', 'postgres'],
+    {
+      cwd: app,
+    },
+  );
   const makensis = findMakensis();
   const installer = join(out, 'nod-Setup-x64.exe');
   run(makensis, [
@@ -242,7 +246,17 @@ async function buildLinux(options) {
     copyFileSync(join(root, name), join(packageDir, name));
   await copyPostgres({ target: packageDir });
   const tarball = join(out, 'nod-linux-x86_64.tar.gz');
-  run('tar', ['-czf', tarball, '-C', packageDir, 'nod', 'postgres', 'README.md', 'LICENSE', 'NOTICE']);
+  run('tar', [
+    '-czf',
+    tarball,
+    '-C',
+    packageDir,
+    'nod',
+    'postgres',
+    'README.md',
+    'LICENSE',
+    'NOTICE',
+  ]);
 
   const debRoot = join(out, 'deb');
   mkdirSync(join(debRoot, 'DEBIAN'), { recursive: true });

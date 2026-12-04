@@ -1251,7 +1251,13 @@ pub fn tool(
                 return tool_failure(format!("The screenshot could not be saved: {error}"));
             }
         };
-        let name = format!("browser-{}.png", storage::random_hex(4));
+        let suffix = match storage::try_random_hex(4) {
+            Ok(suffix) => suffix,
+            Err(error) => {
+                return tool_failure(format!("The screenshot could not be saved: {error}"));
+            }
+        };
+        let name = format!("browser-{suffix}.png");
         let artifact = json!({
             "id": id,
             "name": name,

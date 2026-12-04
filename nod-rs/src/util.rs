@@ -3,8 +3,87 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RandomError;
+
+impl fmt::Display for RandomError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("system entropy source unavailable")
+    }
+}
+
+impl std::error::Error for RandomError {}
+
+#[cfg(test)]
+thread_local! {
+    static FORCE_ENTROPY_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub struct EntropyFailureGuard {
+    previous: bool,
+}
+
+#[cfg(test)]
+impl Drop for EntropyFailureGuard {
+    fn drop(&mut self) {
+        FORCE_ENTROPY_FAILURE.with(|flag| flag.set(self.previous));
+    }
+}
+
+#[cfg(test)]
+pub fn fail_entropy_for_test() -> EntropyFailureGuard {
+    let previous = FORCE_ENTROPY_FAILURE.with(|flag| {
+        let prev = flag.get();
+        flag.set(true);
+        prev
+    });
+    EntropyFailureGuard { previous }
+}
+
+fn fill_random_bytes(buf: &mut [u8]) -> Result<(), RandomError> {
+    #[cfg(test)]
+    if FORCE_ENTROPY_FAILURE.with(|flag| flag.get()) {
+        return Err(RandomError);
+    }
+    getrandom::fill(buf).map_err(|_| RandomError)
+}
+
+pub fn secure_random_bytes<const N: usize>() -> Result<[u8; N], RandomError> {
+    let mut buf = [0u8; N];
+    fill_random_bytes(&mut buf)?;
+    Ok(buf)
+}
+
+pub fn secure_random_vec(len: usize) -> Result<Vec<u8>, RandomError> {
+    let mut buf = vec![0u8; len];
+    fill_random_bytes(&mut buf)?;
+    Ok(buf)
+}
+
+#[cfg(test)]
+pub fn hex_encode(data: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(data.len() * 2);
+    for &byte in data {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[cfg(test)]
+pub fn try_random_hex(num_bytes: usize) -> Result<String, RandomError> {
+    let buf = secure_random_vec(num_bytes)?;
+    Ok(hex_encode(&buf))
+}
+
+pub fn try_random_base64url(num_bytes: usize) -> Result<String, RandomError> {
+    let buf = secure_random_vec(num_bytes)?;
+    Ok(base64url_encode(&buf))
+}
 
 pub fn sha256_hex(input: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -36,15 +115,6 @@ pub fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
-pub fn random_base64url(num_bytes: usize) -> String {
-    let mut buf = vec![0u8; num_bytes];
-    if getrandom::fill(&mut buf).is_err() {
-        let fallback = format!("{}{}", uuid(), uuid());
-        return base64url_encode(fallback.as_bytes());
-    }
-    base64url_encode(&buf)
-}
-
 pub fn url_encode_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 3);
     for &byte in input.as_bytes() {
@@ -70,25 +140,33 @@ pub fn url_encode_component(input: &str) -> String {
     out
 }
 
+pub fn try_uuid() -> Result<String, RandomError> {
+    let mut bytes = secure_random_bytes::<16>()?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    ))
+}
+
 pub fn uuid() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0);
-    let high = nanos ^ sequence.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let low = nanos.rotate_left(17)
-        ^ sequence.wrapping_mul(0xbf58_476d_1ce4_e5b9)
-        ^ u64::from(std::process::id());
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        high >> 32,
-        (high >> 16) & 0xffff,
-        high & 0x0fff,
-        0x8000 | ((low >> 48) & 0x3fff),
-        low & 0xffff_ffff_ffff
-    )
+    try_uuid().unwrap_or_else(|err| panic!("CSPRNG unavailable: {err}"))
 }
 
 pub fn now() -> DateTime<Utc> {
@@ -318,4 +396,29 @@ pub fn add_minutes(value: DateTime<Utc>, minutes: i64) -> DateTime<Utc> {
 #[allow(dead_code)]
 pub fn hour_of(value: DateTime<Utc>) -> u32 {
     value.hour()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secure_random_bytes_and_uuid_succeed() {
+        let bytes = secure_random_bytes::<32>().unwrap();
+        assert_eq!(bytes.len(), 32);
+        let id = try_uuid().unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4");
+    }
+
+    #[test]
+    fn entropy_failure_fails_closed_without_fallback() {
+        let _guard = fail_entropy_for_test();
+        let bytes_err = secure_random_bytes::<16>().unwrap_err();
+        assert_eq!(bytes_err, RandomError);
+        assert_eq!(bytes_err.to_string(), "system entropy source unavailable");
+        assert_eq!(try_random_base64url(32).unwrap_err(), RandomError);
+        assert_eq!(try_random_hex(32).unwrap_err(), RandomError);
+        assert_eq!(try_uuid().unwrap_err(), RandomError);
+    }
 }

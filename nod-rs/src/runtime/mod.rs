@@ -2,9 +2,11 @@
 
 pub mod assets;
 pub mod browser_bridge;
+pub mod confined;
 pub mod errors;
 pub mod health;
 pub mod mode;
+pub mod outbound;
 pub mod platform;
 pub mod state;
 pub mod storage;
@@ -277,7 +279,7 @@ impl RuntimeManager {
         let redactor = self.redactor();
         self.transition_status(
             Phase::CheckingWsl,
-            "Installing Windows Subsystem for LinuxΓÇª",
+            "Installing Windows Subsystem for Linux…",
             Some(0.05),
         );
         match wsl::install_wsl() {
@@ -329,7 +331,7 @@ impl RuntimeManager {
         };
         self.transition_status(
             Phase::VerifyingRuntime,
-            "Checking the selected runtime archiveΓÇª",
+            "Checking the selected runtime archive…",
             Some(0.35),
         );
         let paths = match self.paths.read() {
@@ -406,7 +408,7 @@ impl RuntimeManager {
             self.log_line("Server runtime left Docker containers running.");
             return Ok(self.status());
         }
-        self.transition_status(Phase::Stopping, "Stopping private computerΓÇª", None);
+        self.transition_status(Phase::Stopping, "Stopping private computer…", None);
         let (setup_lock, setup_cvar) = &self.setup_gate;
         let mut setup_active = match setup_lock.lock() {
             Ok(guard) => guard,
@@ -605,17 +607,13 @@ impl RuntimeManager {
         let theme = existing
             .get("theme")
             .and_then(Value::as_str)
-            .filter(|t| {
-                matches!(
-                    *t,
-                    "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
-                )
-            })
+            .and_then(crate::api::normalize_theme)
             .unwrap_or("system");
         let resolved_theme = match theme {
             "light" => "light",
             "amoled" => "amoled",
-            "catppuccin-mocha" => "catppuccin-mocha",
+            "semi-amoled" => "semi-amoled",
+            "cmlk" => "cmlk",
             _ => "dark",
         };
         json!({
@@ -639,14 +637,15 @@ impl RuntimeManager {
             .unwrap_or_default();
         if let Some(obj) = patch.as_object() {
             for (k, v) in obj {
-                if k == "theme"
-                    && let Some(t) = v.as_str()
-                    && !matches!(
-                        t,
-                        "system" | "light" | "dark" | "amoled" | "catppuccin-mocha"
-                    )
-                {
-                    return Err("Unsupported theme preference.".to_string());
+                if k == "theme" {
+                    let Some(raw) = v.as_str() else {
+                        return Err("Unsupported theme preference.".to_string());
+                    };
+                    let Some(canonical) = crate::api::normalize_theme(raw) else {
+                        return Err("Unsupported theme preference.".to_string());
+                    };
+                    current.insert(k.clone(), json!(canonical));
+                    continue;
                 }
                 current.insert(k.clone(), v.clone());
             }
@@ -705,7 +704,7 @@ impl RuntimeManager {
 
         self.transition_status(
             Phase::CheckingWsl,
-            "Checking Windows Subsystem for LinuxΓÇª",
+            "Checking Windows Subsystem for Linux…",
             Phase::CheckingWsl.progress_start(),
         );
         let wsl = Wsl::discover()?;
@@ -734,7 +733,7 @@ impl RuntimeManager {
 
         self.transition_status(
             Phase::PreparingStorage,
-            "Preparing private computer storageΓÇª",
+            "Preparing private computer storage…",
             Phase::PreparingStorage.progress_start(),
         );
         paths.ensure_roots().map_err(|err| {
@@ -810,7 +809,7 @@ impl RuntimeManager {
                         ));
                         self.transition_status(
                             Phase::PreparingStorage,
-                            "Fetching Nod Windows runtime informationΓÇª",
+                            "Fetching Nod Windows runtime information…",
                             Some(0.10),
                         );
                         assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
@@ -838,7 +837,7 @@ impl RuntimeManager {
                     self.log_line("Installing bundled Windows runtime archive.");
                     self.transition_status(
                         Phase::VerifyingRuntime,
-                        "Preparing bundled Alpine WSL2 runtimeΓÇª",
+                        "Preparing bundled Alpine WSL2 runtime…",
                         Some(0.25),
                     );
                     assets::install_runtime_archive(&archive_path, &paths, &redactor)?
@@ -846,7 +845,7 @@ impl RuntimeManager {
                     self.log_line("Local runtime manifest missing; checking official Windows runtime release.");
                     self.transition_status(
                         Phase::PreparingStorage,
-                        "Fetching Nod Windows runtime informationΓÇª",
+                        "Fetching Nod Windows runtime information…",
                         Some(0.10),
                     );
                     assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
@@ -863,7 +862,7 @@ impl RuntimeManager {
             self.log_line("Cached manifest has no guest archive metadata; fetching official Windows runtime release.");
             self.transition_status(
                 Phase::PreparingStorage,
-                "Fetching Nod Windows runtime informationΓÇª",
+                "Fetching Nod Windows runtime information…",
                 Some(0.10),
             );
             manifest = assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?;
@@ -953,7 +952,7 @@ impl RuntimeManager {
         if !manifest.guest_path().is_file() {
             self.transition_status(
                 Phase::DownloadingRuntime,
-                "Downloading private computer runtimeΓÇª",
+                "Downloading private computer runtime…",
                 Phase::DownloadingRuntime.progress_start(),
             );
             let dl_attempt = assets::download_guest(
@@ -962,7 +961,7 @@ impl RuntimeManager {
                 |fraction, seconds| {
                     self.update_progress(
                         Phase::DownloadingRuntime,
-                        "Downloading private computer runtimeΓÇª",
+                        "Downloading private computer runtime…",
                         0.16 + fraction * 0.18,
                         seconds,
                     );
@@ -981,7 +980,7 @@ impl RuntimeManager {
                     |fraction, seconds| {
                         self.update_progress(
                             Phase::DownloadingRuntime,
-                            "Downloading private computer runtimeΓÇª",
+                            "Downloading private computer runtime…",
                             0.16 + fraction * 0.18,
                             seconds,
                         );
@@ -992,7 +991,7 @@ impl RuntimeManager {
         }
         self.transition_status(
             Phase::VerifyingRuntime,
-            "Verifying runtime filesΓÇª",
+            "Verifying runtime files…",
             Phase::VerifyingRuntime.progress_start(),
         );
         assets::verify_runtime_files(&manifest, redactor, |p, msg| {
@@ -1008,7 +1007,7 @@ impl RuntimeManager {
     ) -> Result<String, RuntimeError> {
         self.transition_status(
             Phase::VerifyingRuntime,
-            "Preparing private computer imageΓÇª",
+            "Preparing private computer image…",
             Some(0.40),
         );
         assets::decompress_guest(
@@ -1017,7 +1016,7 @@ impl RuntimeManager {
             |p| {
                 self.update_progress(
                     Phase::VerifyingRuntime,
-                    "Preparing private computer imageΓÇª",
+                    "Preparing private computer image…",
                     0.35 + p * 0.10,
                     None,
                 );
@@ -1035,7 +1034,7 @@ impl RuntimeManager {
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::ImportingDistribution,
-            "Creating NodΓÇÖs private computerΓÇª",
+            "Creating Nod’s private computer…",
             Phase::ImportingDistribution.progress_start(),
         );
         let dir = paths.computer_root.to_string_lossy().to_string();
@@ -1052,7 +1051,7 @@ impl RuntimeManager {
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::StartingGuest,
-            "Starting private computerΓÇª",
+            "Starting private computer…",
             Phase::StartingGuest.progress_start(),
         );
         self.ensure_holder(wsl, distribution)?;
@@ -1118,7 +1117,7 @@ impl RuntimeManager {
         })?;
         self.transition_status(
             Phase::CheckingDocker,
-            "Checking Docker on this serverΓÇª",
+            "Checking Docker on this server…",
             Phase::CheckingDocker.progress_start(),
         );
         let docker = DockerTransport::host(server.workspace.clone(), server.browser.clone());
@@ -1131,7 +1130,7 @@ impl RuntimeManager {
         })?;
         self.transition_status(
             Phase::StartingServices,
-            "Waiting for the private workspace and browserΓÇª",
+            "Waiting for the private workspace and browser…",
             Phase::StartingServices.progress_start(),
         );
         let identity = storage::identity_for(&paths.distribution);
@@ -1210,7 +1209,7 @@ impl RuntimeManager {
     ) -> Result<(), RuntimeError> {
         self.transition_status(
             Phase::StartingServices,
-            "Starting workspace and private browser servicesΓÇª",
+            "Starting workspace and private browser services…",
             Phase::StartingServices.progress_start(),
         );
         for image in &manifest.images {
@@ -1747,9 +1746,18 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
         });
-        assert!(manager.save_preferences(json!({ "theme": "dark" })).is_ok());
-        assert_eq!(manager.get_preferences()["theme"], json!("dark"));
-        assert_eq!(manager.get_preferences()["resolvedTheme"], json!("dark"));
+        for (theme, resolved) in [
+            ("light", "light"),
+            ("dark", "dark"),
+            ("amoled", "amoled"),
+            ("semi-amoled", "semi-amoled"),
+            ("cmlk", "cmlk"),
+            ("catppuccin-mocha", "cmlk"),
+        ] {
+            assert!(manager.save_preferences(json!({ "theme": theme })).is_ok());
+            assert_eq!(manager.get_preferences()["theme"], json!(resolved));
+            assert_eq!(manager.get_preferences()["resolvedTheme"], json!(resolved));
+        }
         assert!(
             manager
                 .save_preferences(json!({ "theme": "neon" }))

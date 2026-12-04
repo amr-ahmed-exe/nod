@@ -41,7 +41,7 @@ cargo build --manifest-path nod-rs/Cargo.toml --release
 cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features
 ```
 
-`pnpm run build` writes the web app and setup UI to `dist/`. The Rust build embeds `nod-rs/web`. CI stages the built UI there with the commands in the release workflow. If you change the web UI, stage those files before building Rust.
+`pnpm run build` writes the web app and setup UI to `dist/`. Run `pnpm run assemble:rust-web` to copy both into the generated `nod-rs/web` bundle and write its asset manifest. If you change the web UI, reassemble before building Rust.
 
 The Windows app is `nod-rs\target\release\nod.exe`. The Linux headless server is `nod-rs/target/release/nod`.
 

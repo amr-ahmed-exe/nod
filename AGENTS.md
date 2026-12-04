@@ -17,6 +17,13 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.
 - Desktop releases follow [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx), including its video and highlights steps. Preparing a release does not authorize a merge or publication.
 
+## Code
+
+- Code is English only. Identifiers, comments, filenames, fixtures, test data, log and error text, and string literals outside a localization resource are English; no Chinese, Arabic or other non-English text. A stray non-English token is corruption: remove it, then rerun the checks.
+- Clean structure beats a working patch. One module owns one concept and exposes the smallest interface. One function does one job with explicit types at its boundaries. Reuse the existing seam or extract one; never add a parallel path, a placeholder module or dead code just to make a change fit.
+- Correct means correct for every accepted input, including empty, missing, malformed, cancelled, concurrent and repeated ones. Handle the failure where it happens, keep the specific cause, and add a test that fails if the behaviour regresses. A happy-path demo or a green build is not done.
+- Security is part of the design: validate untrusted data at the boundary, never interpolate input into a shell or a command string, keep secrets out of code, logs, errors, fixtures and child environments, run with the least privilege the job needs, and cap output, time, memory and paths.
+
 ## Architecture
 
 - `src/server/composition.ts` is the only place that selects providers and runtime implementations, apart from the startup feedback exception in [architecture](docs/src/content/docs/how-it-works/architecture.mdx). Capabilities are ports in `src/ports`; vendor SDKs stay in `src/providers`; product policy stays in `src/server`; `src/web` imports only web and shared code.

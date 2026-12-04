@@ -1,9 +1,10 @@
 import type { ChatReadCursor } from './chat-unread';
+import type { AccountTheme, ThemeName } from '../../shared/account';
 import type { StartupStage } from '../../shared/desktop-startup';
 
 export type DesktopPreferences = {
-  theme: 'system' | 'light' | 'dark';
-  resolvedTheme: 'light' | 'dark';
+  theme: AccountTheme;
+  resolvedTheme: ThemeName;
   notifications: boolean;
   notificationSound: boolean;
   launchAtLogin: boolean;

@@ -717,7 +717,7 @@ fn issue_pairing(provider: &str, address: &str) -> Option<(String, String, Strin
         }
         digits.to_string()
     };
-    let code = storage::random_hex(16);
+    let code = storage::try_random_hex(16).ok()?;
     let expires = now() + Duration::minutes(PAIRING_LIFETIME_MINUTES);
     let pairing_url = if provider == "telegram" {
         format!("https://t.me/{digits}?start={code}")
@@ -886,7 +886,12 @@ fn save_telegram(ctx: &Ctx) -> Reply {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let secret = storage::random_hex(32);
+    let secret = match storage::try_random_hex(32) {
+        Ok(value) => value,
+        Err(error) => {
+            return Reply::error(500, format!("Could not generate webhook secret: {error}"));
+        }
+    };
     let webhook_secret = match vault::encrypt_secret(&secret) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
@@ -3457,7 +3462,7 @@ mod tests {
     fn pairing_code_binds_the_owner_once() {
         let store = Store::open_in_memory().unwrap();
         configure_telegram(&store, "");
-        let code = storage::random_hex(16);
+        let code = storage::try_random_hex(16).expect("pairing code");
         patch_config(
             &store,
             "telegram",

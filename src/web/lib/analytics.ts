@@ -60,7 +60,10 @@ type AnalyticsEvents = {
   onboarding_community_opened: { channel: 'discord' | 'forum' };
   onboarding_updates_email_submitted: undefined;
   local_setting_changed:
-    | { setting: 'theme'; value: 'light' | 'dark' | 'system' }
+    | {
+        setting: 'theme';
+        value: 'light' | 'dark' | 'amoled' | 'semi-amoled' | 'cmlk' | 'system';
+      }
     | {
         setting: 'launch_at_login' | 'keep_awake' | 'desktop_notifications' | 'notification_sound';
         value: 'enabled' | 'disabled';
@@ -245,7 +248,17 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
       'notification_sound',
       'browser_notifications',
     ],
-    value: ['light', 'dark', 'system', 'enabled', 'disabled', 'dismissed'],
+    value: [
+      'light',
+      'dark',
+      'amoled',
+      'semi-amoled',
+      'cmlk',
+      'system',
+      'enabled',
+      'disabled',
+      'dismissed',
+    ],
   },
   notification_opened: { kind: ['reply'] },
   app_connection_completed: { entry: ['apps', 'chat', 'onboarding', 'manage', 'suggestions'] },

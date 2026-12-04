@@ -58,7 +58,13 @@
     border-color 120ms ease,
     box-shadow 120ms ease;
 }
-:root[data-theme='dark'] .sidebar-edge-face {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  .sidebar-edge-face {
   box-shadow:
     0 1px 3px #00000033,
     0 3px 10px #0000001a;

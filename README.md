@@ -97,17 +97,17 @@ This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8
 | ------------------ | --------------------------------- | ---------------------------------------------------- |
 | Server             | TypeScript on Node.js and Fastify | Rust, one binary in `nod-rs/`                        |
 | Desktop shell      | Electron                          | Rust window: `tao` + `wry`, WebView2 or WebKitGTK    |
-| Database           | PostgreSQL                        | SQLite file in the data folder                       |
+| Database           | PostgreSQL                        | PostgreSQL, bundled without a container              |
 | Database container | One per stack                     | None                                                 |
 | Private computer   | Linux guest in WSL 2 or a VM      | Alpine 3.21 guest, imported into WSL 2 as `nod-<id>` |
 | macOS              | Built                             | Not built, not supported                             |
 
-- **No database server.** The runtime, its health check, its state file and the desktop runtime carry no PostgreSQL service, container, image, volume, port, password or health check. State is a SQLite file, and the pragmas are tuned for a laptop.
+- **No database container.** The runtime, its health check and the desktop app carry no PostgreSQL container, image, volume or port. The desktop runtime starts its own PostgreSQL server in the data folder, and the self-hosted server uses its Compose service.
 - **The private computer is an imported guest.** Setup installs WSL if it is missing, verifies the runtime archive, and imports it with `wsl --import` as a distro named `nod-<12 hex>`. It is not a Store distribution, so `wsl --install -d Alpine` is not the route.
 - **Small memory budgets.** The workspace and browser containers default to `1g` each, through `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`.
 - **Tray and background mode.** On Windows, closing the window hides it to the notification area while schedules keep running. **Open Nod** restores it; **Turn Off Nod** stops the app and its containers.
 - **Built-in updater.** Nod checks GitHub Releases, accepts a download only when it matches the digest GitHub publishes for the asset or its `SHA256SUMS.txt`, stages it, and applies the update on restart.
-- **Themes.** Light, dark, AMOLED and Catppuccin Mocha, or follow the system.
+- **Themes.** Light, dark, AMOLED, semi-AMOLED and Catppuccin Mocha, or follow the system.
 - **Bots and rooms.** Run more than one bot. Each direct room keeps its own thread, and a group room shares one thread across the bots addressed in it. The main bot gets a read-only list of the others and their summaries.
 - **Pages.** HTML pages Nod builds, such as trackers and dashboards, opened from the sidebar and refreshed by a schedule. Pages come from the mohamed0s fork.
 
@@ -125,7 +125,7 @@ This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8
   </a>
 </p>
 
-<p align="center">One Rust binary, a SQLite file and a few Docker containers, all on the machine that runs Nod.</p>
+<p align="center">One Rust binary, a PostgreSQL data folder and a few Docker containers, all on the machine that runs Nod.</p>
 
 ```mermaid
 flowchart TB
@@ -133,7 +133,7 @@ flowchart TB
 
   subgraph machine["Your machine"]
     server["Nod server<br/>Rust binary · trust check<br/>Vault · memory · schedules"]:::pink
-    db[("SQLite<br/>chats · memory · usage")]:::muted
+    db[("PostgreSQL<br/>chats · memory · usage")]:::muted
     ws["Linux workspace<br/>Alpine 3.21"]:::muted
     br["Browser<br/>Chromium"]:::muted
   end
@@ -155,7 +155,7 @@ flowchart TB
 - **Untrusted by default.** App, web and browser results reach the model marked as data, not instructions.
 - **Keys stay out of the sandbox.** Provider keys never enter the workspace or the browser.
 - **The server doesn't hold the Docker socket.** The self-hosted stack runs a small proxy container that does, and the server reaches Docker through it.
-- **Built with** Rust, SQLite, Alpine Linux 3.21, Docker, and React with TypeScript for the interface.
+- **Built with** Rust, PostgreSQL, Alpine Linux 3.21, Docker, and React with TypeScript for the interface.
 
 <p align="center">
   <a href="docs/src/content/docs/how-it-works/architecture.mdx">Architecture</a> · <a href="docs/src/content/docs/how-it-works/agent-runtime.md">Agent runtime</a> · <a href="docs/src/content/docs/trust/security-model.md">Security model</a>
@@ -205,15 +205,11 @@ pnpm install --frozen-lockfile
 pnpm run build
 ```
 
-`pnpm run build` writes the interface to `dist/web` and the setup screen to `dist/desktop-ui`. The Rust build embeds `nod-rs/web`, so stage the built files there before building Rust, the same way CI does:
+`pnpm run build` writes the interface to `dist/web` and the setup screen to `dist/desktop-ui`. The Rust build embeds the generated `nod-rs/web` bundle, so assemble it before building Rust, the same way CI does:
 
 ```sh
-rm -rf nod-rs/web
-mkdir -p nod-rs/web
-cp -a dist/web/. nod-rs/web/
-cp dist/desktop-ui/index.html nod-rs/web/setup.html
-cp dist/desktop-ui/setup.css dist/desktop-ui/setup.js dist/desktop-ui/styles.css nod-rs/web/
-cp dist/desktop-ui/Geist-Variable.woff2 nod-rs/web/
+pnpm run build
+pnpm run assemble:rust-web
 cargo build --manifest-path nod-rs/Cargo.toml --release
 ```
 
@@ -257,17 +253,18 @@ Read [Host your own server](docs/src/content/docs/deploy/self-host.mdx) and [Bac
 
 These checks ran on the Windows machine that built this tree. Nothing here is a promise about another machine.
 
-| Check                                                    | Result                                              |
-| -------------------------------------------------------- | --------------------------------------------------- |
-| `pnpm run check` (types, lint, clippy `-D warnings`)     | passes                                              |
-| `cargo test`                                             | 151 pass                                            |
-| `cargo fmt --manifest-path nod-rs/Cargo.toml -- --check` | passes                                              |
-| Clippy with `--no-default-features` (headless)           | passes                                              |
-| Release metadata tests (`.github/scripts`)               | 5 pass                                              |
-| `pnpm --dir docs build`                                  | 80 pages, internal links valid                      |
-| Windows end to end                                       | ready on Windows 11 with an Alpine 3.21 WSL 2 guest |
-| Browser smoke test                                       | open, approved click, refused secret fill           |
-| Linux self-host Compose                                  | not run; this Windows host has no Docker daemon     |
+| Check                                                       | Result                                              |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `pnpm run check` (types, lint, emoji, clippy `-D warnings`) | passes                                              |
+| `pnpm run test:ui`                                          | 7 pass                                              |
+| `cargo test` (disposable PostgreSQL)                        | 291 pass                                            |
+| `cargo fmt --manifest-path nod-rs/Cargo.toml --check`       | passes                                              |
+| Clippy with `--no-default-features` (headless)              | passes                                              |
+| Release metadata tests (`.github/scripts`)                  | 5 pass                                              |
+| `pnpm --dir docs build`                                     | 86 pages, internal links valid                      |
+| Windows end to end                                          | ready on Windows 11 with an Alpine 3.21 WSL 2 guest |
+| Browser smoke test                                          | open, approved click, refused secret fill           |
+| Linux self-host Compose                                     | not run; this Windows host has no Docker daemon     |
 
 The GitHub Actions workflows in `.github/workflows` build and stage the same artifacts from the same commands. This tree has not been run through them, and its results should not be read as a CI run.
 
@@ -297,7 +294,7 @@ No. It is a community fork of Nod published by `amr-ahmed-exe`. Upstream Nod is 
 <summary><strong>Does it need Docker Desktop, Node.js or PostgreSQL?</strong></summary>
 <br />
 
-The installed desktop app needs none of them on Windows. It uses WSL 2 and its own Alpine guest, and it keeps state in SQLite. Running from source needs Rust, Node.js with pnpm, and Docker to build the workspace and browser images. The self-hosted server needs Docker with Compose v2 on Linux.
+The installed desktop app needs none of them on Windows. It uses WSL 2 and its own Alpine guest, and it starts its own PostgreSQL server in the data folder. Running from source needs Rust, Node.js with pnpm, and Docker to build the workspace and browser images. The self-hosted server needs Docker with Compose v2 on Linux.
 
 </details>
 
@@ -305,7 +302,7 @@ The installed desktop app needs none of them on Windows. It uses WSL 2 and its o
 <summary><strong>Where is my data?</strong></summary>
 <br />
 
-In `NOD_DATA_DIR`: `nod.sqlite3` for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On Linux, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
+In `NOD_DATA_DIR`: the `database` folder for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On Linux, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
 
 </details>
 
@@ -358,7 +355,7 @@ No. This fork builds the Windows app, a Linux x64 client preview and the Linux x
 <p align="center">Nod is open source. Read <a href="CONTRIBUTING.md">CONTRIBUTING</a> and <a href="AGENTS.md">AGENTS</a> to send your first change.<br />Create connectors with MCP, an HTTP API or a CLI, and document them in <a href="docs/"><code>docs/</code></a>.</p>
 
 <p align="center">
-  <a href="https://github.com/amr-ahmed-exe/nod/issues">Report a bug</a> · <a href="https://github.com/amr-ahmed-exe/nod/discussions">Share an idea</a> · <a href="SECURITY.md">Security</a>
+  <a href="SECURITY.md">Report a security problem</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="LICENSE">Apache License 2.0</a> · <a href="NOTICE">Notice</a>
 </p>
 
 <p align="center">

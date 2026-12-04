@@ -1,7 +1,7 @@
 use super::{Ctx, Reply};
 use crate::db::Store;
 use crate::util::{
-    base64url_encode, iso, iso_now, now, parse_iso, random_base64url, sha256_hex, uuid,
+    base64url_encode, iso, iso_now, now, parse_iso, sha256_hex, try_random_base64url, uuid,
 };
 use chrono::{DateTime, Datelike, Duration, Utc};
 use serde_json::{Map, Value, json};
@@ -2013,7 +2013,7 @@ fn request_key(store: &Store) -> Option<Vec<u8>> {
         Some(Value::String(value)) if !value.is_empty() => decrypt_secret(&value).ok()?,
         Some(_) => return None,
         None => {
-            let key = random_base64url(32);
+            let key = try_random_base64url(32).ok()?;
             let encrypted = encrypt_secret(&key).ok()?;
             store.set_setting(REQUEST_KEY, &json!(encrypted));
             key

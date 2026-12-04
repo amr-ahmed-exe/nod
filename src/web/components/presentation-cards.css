@@ -608,7 +608,13 @@ a.card-row {
   height: 100%;
   user-select: none;
 }
-:root[data-theme='dark'] .card-map-tiles {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  .card-map-tiles {
   filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9);
 }
 .card-map-pin {

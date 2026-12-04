@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import {
-  agentColors,
-  agentEmoji,
-  agentPictureTypes,
-  isAgentEmoji,
-  type Agent,
-  type AgentColor,
-} from '../../shared/agents';
+import { agentColors, agentPictureTypes, type Agent, type AgentColor } from '../../shared/agents';
 import type { Artifact } from '../../shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Bot, FileImage, Pencil } from './icons';
-import { Button, Input, Notice } from './ui';
+import { Button, Notice } from './ui';
 
-export type BotLook = Pick<Agent, 'emoji' | 'color' | 'imageId'>;
+export type BotLook = Pick<Agent, 'color' | 'imageId'>;
+
+const pictureIconSizes: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'hero', number> = {
+  xs: 10,
+  sm: 12,
+  md: 16,
+  lg: 22,
+  xl: 32,
+  hero: 44,
+};
 
 const colorNames: Record<AgentColor, string> = {
   blush: 'Blush',
@@ -55,7 +57,7 @@ export function BotPicture({
           onError={() => setBroken(image)}
         />
       ) : (
-        bot.emoji
+        <Bot size={pictureIconSizes[size]} />
       )}
     </span>
   );
@@ -140,7 +142,6 @@ export function PictureEditor({
   onChange(value: BotLook): void;
 }) {
   const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const file = useRef<HTMLInputElement>(null);
@@ -172,30 +173,6 @@ export function PictureEditor({
           sideOffset={8}
           collisionPadding={12}
         >
-          <div className="bot-emoji-grid" role="group" aria-label="Emoji">
-            {agentEmoji.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                className="bot-emoji"
-                aria-pressed={!value.imageId && value.emoji === emoji}
-                onClick={() => onChange({ ...value, emoji, imageId: null })}
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-          <Input
-            aria-label="Any emoji"
-            placeholder="Or type any emoji"
-            value={typed}
-            maxLength={16}
-            onChange={(event) => {
-              setTyped(event.target.value);
-              const emoji = event.target.value.trim();
-              if (isAgentEmoji(emoji)) onChange({ ...value, emoji, imageId: null });
-            }}
-          />
           <div className="bot-color-row" role="radiogroup" aria-label="Background">
             {agentColors.map((color) => (
               <button
@@ -230,7 +207,7 @@ export function PictureEditor({
                 disabled={busy}
                 onClick={() => onChange({ ...value, imageId: null })}
               >
-                Use the emoji
+                Use default icon
               </Button>
             )}
             <input

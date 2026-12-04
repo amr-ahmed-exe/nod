@@ -109,21 +109,26 @@ fn estimate_cost_usd(provider: &str, model_id: &str, input_tokens: u64, output_t
     ((input_tokens as f64) * in_per_m + (output_tokens as f64) * out_per_m) / 1_000_000.0
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout(Duration::from_secs(45))
-        .user_agent("nod")
-        .build()
+fn agent_for(url: &str) -> Result<ureq::Agent, String> {
+    let target = crate::runtime::outbound::resolve_and_validate(
+        url,
+        crate::runtime::outbound::RequestClass::ModelProvider,
+        true,
+        true,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(target.pinned_agent(Duration::from_secs(15), Duration::from_secs(30)))
 }
 
-fn stream_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_write(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(180))
-        .user_agent("nod")
-        .build()
+fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
+    let target = crate::runtime::outbound::resolve_and_validate(
+        url,
+        crate::runtime::outbound::RequestClass::ModelProvider,
+        true,
+        true,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(target.pinned_agent(Duration::from_secs(20), Duration::from_secs(180)))
 }
 
 fn is_rate_limit_status(code: u16) -> bool {
@@ -202,7 +207,12 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
 }
 
 fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, HttpFailure> {
-    let request = apply_headers(agent().get(url), url, headers);
+    let client = agent_for(url).map_err(|message| HttpFailure {
+        status: None,
+        message,
+        retryable: false,
+    })?;
+    let request = apply_headers(client.get(url), url, headers);
     let response = request
         .call()
         .map_err(|error| classify_http_error(url, error))?;
@@ -223,7 +233,8 @@ fn post_json_completion(
     headers: &[(&str, String)],
     body: &Value,
 ) -> Result<Value, String> {
-    let request = apply_headers(stream_agent().post(url), url, headers);
+    let client = stream_agent_for(url)?;
+    let request = apply_headers(client.post(url), url, headers);
     let response = request
         .send_string(&body.to_string())
         .map_err(|error| classify_http_error(url, error).message)?;
@@ -1242,7 +1253,8 @@ where
         body["tool_choice"] = json!("auto");
     }
     let headers = auth_headers(key);
-    let request = apply_headers(stream_agent().post(url), url, &headers);
+    let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
+    let request = apply_headers(client.post(url), url, &headers);
     let response = request.send_string(&body.to_string()).map_err(|err| {
         let f = classify_http_error(url, err);
         (f.message, f.retryable, false)
@@ -1517,7 +1529,8 @@ where
     let mut headers = auth_headers(key);
     headers.push(("Accept", "text/event-stream".to_string()));
     headers.push(("Cache-Control", "no-cache".to_string()));
-    let request = apply_headers(stream_agent().post(url), url, &headers);
+    let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
+    let request = apply_headers(client.post(url), url, &headers);
     let response = match request.send_string(&body.to_string()) {
         Ok(resp) => resp,
         Err(err) => {

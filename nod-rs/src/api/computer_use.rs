@@ -1,8 +1,10 @@
 //! Computer-use lifecycle, owner-scoped settings, and unified TrustGuard safety enforcement.
 
 use super::{Ctx, Reply};
-use crate::db::Store;
+use crate::db::{Store, TrustApprovalReceipt};
 use crate::runtime::storage;
+use crate::util::{iso, now};
+use chrono::Duration as ChronoDuration;
 use serde_json::{Value, json};
 
 const BLOCKED_APPS: &[&str] = &[
@@ -65,9 +67,15 @@ pub struct TrustCheckInput {
 /// Outcome returned by `TrustGuard::verify`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustDecision {
+    #[allow(dead_code)]
     Allowed,
-    ApprovalRequired { request_id: String, reason: String },
-    Denied { reason: String },
+    ApprovalRequired {
+        request_id: String,
+        reason: String,
+    },
+    Denied {
+        reason: String,
+    },
 }
 
 /// Shared security gate enforcing owner scoping, exact argument matching, and sensitive-target blocks.
@@ -112,10 +120,24 @@ impl TrustGuard {
         None
     }
 
-    /// Verifies trust policy for a browser or computer-use operation.
+    #[cfg(test)]
     pub fn verify(store: &Store, input: &TrustCheckInput) -> TrustDecision {
+        match Self::authorize(store, input) {
+            Ok(Some(receipt)) => {
+                let _ = store.finish_trust_approval_tx(receipt, "consumed");
+                TrustDecision::Allowed
+            }
+            Ok(None) => TrustDecision::Allowed,
+            Err(decision) => decision,
+        }
+    }
+
+    pub fn authorize(
+        store: &Store,
+        input: &TrustCheckInput,
+    ) -> Result<Option<TrustApprovalReceipt>, TrustDecision> {
         if let Some(reason) = Self::deny_reason(store, input) {
-            return TrustDecision::Denied { reason };
+            return Err(TrustDecision::Denied { reason });
         }
 
         let normalized_action = input.action.to_ascii_lowercase();
@@ -123,21 +145,39 @@ impl TrustGuard {
             .iter()
             .any(|kind| normalized_action == *kind || normalized_action.contains(kind));
         if !needs_approval {
-            return TrustDecision::Allowed;
+            return Ok(None);
         }
 
         let digest = Self::args_digest(input);
+        let thread_id = input.args.get("threadId").and_then(Value::as_str);
         if let Some(token) = &input.approval_token {
-            if consume_matching_approval(store, &input.owner, token, &digest) {
-                return TrustDecision::Allowed;
+            match store.consume_trust_approval_tx(
+                &input.owner,
+                token,
+                &input.action,
+                &digest,
+                thread_id,
+            ) {
+                Ok(receipt) => return Ok(Some(receipt)),
+                Err(_) => {
+                    return Err(TrustDecision::Denied {
+                        reason: "Approval token did not match the owner or exact action arguments."
+                            .into(),
+                    });
+                }
             }
-            return TrustDecision::Denied {
-                reason: "Approval token did not match the owner or exact action arguments.".into(),
-            };
         }
 
-        let request_id = storage::random_hex(12);
-        let req = json!({
+        let request_id = match storage::try_random_hex(12) {
+            Ok(id) => id,
+            Err(err) => {
+                return Err(TrustDecision::Denied {
+                    reason: format!("Could not issue approval request: {err}"),
+                });
+            }
+        };
+        let expires_at = iso(now() + ChronoDuration::minutes(10));
+        let mut req = json!({
             "id": request_id,
             "owner": input.owner,
             "surface": input.surface,
@@ -146,41 +186,33 @@ impl TrustGuard {
             "digest": digest,
             "status": "pending",
             "approved": false,
-            "createdAt": storage::now_iso()
+            "createdAt": storage::now_iso(),
+            "expiresAt": expires_at
         });
-        if let Err(err) = store.put("trust_approvals", &request_id, &req) {
-            return TrustDecision::Denied {
-                reason: format!("Could not record approval request: {err}"),
-            };
+        if let Some(tid) = thread_id
+            && let Some(obj) = req.as_object_mut()
+        {
+            obj.insert("threadId".to_string(), json!(tid));
         }
-        TrustDecision::ApprovalRequired {
+        if let Err(err) = store.put("trust_approvals", &request_id, &req) {
+            return Err(TrustDecision::Denied {
+                reason: format!("Could not record approval request: {err}"),
+            });
+        }
+        Err(TrustDecision::ApprovalRequired {
             request_id,
             reason: format!(
                 "Action '{}' requires explicit owner approval before proceeding.",
                 input.action
             ),
-        }
+        })
     }
 
-    /// Marks a pending approval request approved by the same owner, producing a single-use token.
     pub fn approve(store: &Store, owner: &str, request_id: &str) -> Result<String, String> {
-        let Some(mut req) = store.get("trust_approvals", request_id) else {
-            return Err("Approval request not found.".into());
-        };
-        if req.get("owner").and_then(Value::as_str) != Some(owner) {
-            return Err("Approval request belongs to a different owner.".into());
-        }
-        if req.get("status").and_then(Value::as_str) != Some("pending") {
-            return Err("Approval request is no longer pending.".into());
-        }
-        let token = storage::random_hex(24);
-        if let Some(obj) = req.as_object_mut() {
-            obj.insert("status".to_string(), json!("approved"));
-            obj.insert("approved".to_string(), json!(true));
-            obj.insert("token".to_string(), json!(token));
-            obj.insert("approvedAt".to_string(), json!(storage::now_iso()));
-        }
-        store.put("trust_approvals", request_id, &req)?;
+        let token = storage::try_random_hex(24)
+            .map_err(|err| format!("Could not generate approval token: {err}"))?;
+        let expires_at = iso(now() + ChronoDuration::minutes(10));
+        store.approve_trust_tx(request_id, owner, &token, &expires_at)?;
         Ok(token)
     }
 }
@@ -331,17 +363,8 @@ fn handle_permission(ctx: &Ctx) -> Reply {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if !approve {
-        if let Some(mut req) = ctx.store.get("trust_approvals", request_id) {
-            if req.get("owner").and_then(Value::as_str) != Some(ctx.owner) {
-                return Reply::error(403, "Approval request belongs to a different owner.");
-            }
-            if let Some(obj) = req.as_object_mut() {
-                obj.insert("status".to_string(), json!("denied"));
-                obj.insert("approved".to_string(), json!(false));
-            }
-            if let Err(err) = ctx.store.put("trust_approvals", request_id, &req) {
-                return Reply::error(500, err);
-            }
+        if let Err(msg) = ctx.store.deny_trust_tx(request_id, ctx.owner) {
+            return Reply::error(403, msg);
         }
         return Reply::ok(json!({ "approved": false, "requestId": request_id }));
     }
@@ -455,16 +478,21 @@ fn execute_action(ctx: &Ctx) -> Reply {
             .and_then(Value::as_bool)
             .unwrap_or(false),
     };
-    match TrustGuard::verify(ctx.store, &input) {
-        TrustDecision::Allowed => Reply::json(
-            501,
-            json!({
-                "error": "Desktop host pointer/keyboard driver is not connected in native preview.",
-                "status": "setup_required",
-                "retryable": false
-            }),
-        ),
-        TrustDecision::ApprovalRequired { request_id, reason } => Reply::json(
+    match TrustGuard::authorize(ctx.store, &input) {
+        Ok(receipt) => {
+            if let Some(receipt) = receipt {
+                let _ = ctx.store.finish_trust_approval_tx(receipt, "uncertain");
+            }
+            Reply::json(
+                501,
+                json!({
+                    "error": "Desktop host pointer/keyboard driver is not connected in native preview.",
+                    "status": "setup_required",
+                    "retryable": false
+                }),
+            )
+        }
+        Err(TrustDecision::ApprovalRequired { request_id, reason }) => Reply::json(
             403,
             json!({
                 "error": reason,
@@ -473,7 +501,7 @@ fn execute_action(ctx: &Ctx) -> Reply {
                 "retryable": false
             }),
         ),
-        TrustDecision::Denied { reason } => Reply::json(
+        Err(TrustDecision::Denied { reason }) => Reply::json(
             403,
             json!({
                 "error": reason,
@@ -481,33 +509,8 @@ fn execute_action(ctx: &Ctx) -> Reply {
                 "retryable": false
             }),
         ),
+        Err(TrustDecision::Allowed) => Reply::error(500, "Unexpected trust decision."),
     }
-}
-
-fn consume_matching_approval(store: &Store, owner: &str, token: &str, digest: &str) -> bool {
-    for mut item in store.all("trust_approvals") {
-        let same_owner = item.get("owner").and_then(Value::as_str) == Some(owner);
-        let is_approved = item.get("status").and_then(Value::as_str) == Some("approved");
-        let same_token = item.get("token").and_then(Value::as_str) == Some(token);
-        let same_digest = item.get("digest").and_then(Value::as_str) == Some(digest);
-        if same_owner
-            && is_approved
-            && same_token
-            && same_digest
-            && let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string)
-        {
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert("status".to_string(), json!("consumed"));
-                obj.remove("token");
-                obj.insert("consumedAt".to_string(), json!(storage::now_iso()));
-            }
-            if store.put("trust_approvals", &id, &item).is_ok() {
-                return true;
-            }
-            return false;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -669,5 +672,81 @@ mod tests {
             TrustGuard::verify(&store, &input),
             TrustDecision::Denied { .. }
         ));
+    }
+
+    #[test]
+    fn concurrent_trust_approval_consume_allows_only_one_winner() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let input = TrustCheckInput {
+            owner: "owner-race".into(),
+            surface: "browser".into(),
+            action: "commit".into(),
+            target: Some("https://example.com/pay".into()),
+            args: json!({ "action": "commit", "amount": 42 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        let req_id = match TrustGuard::verify(&store, &input) {
+            TrustDecision::ApprovalRequired { request_id, .. } => request_id,
+            other => panic!("Expected approval required, got {other:?}"),
+        };
+        let token = TrustGuard::approve(&store, "owner-race", &req_id).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let store = std::sync::Arc::clone(&store);
+            let barrier = std::sync::Arc::clone(&barrier);
+            let check = TrustCheckInput {
+                approval_token: Some(token.clone()),
+                ..input.clone()
+            };
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                matches!(TrustGuard::verify(&store, &check), TrustDecision::Allowed)
+            }));
+        }
+        let wins = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|&allowed| allowed)
+            .count();
+        assert_eq!(wins, 1);
+    }
+
+    #[test]
+    fn trust_approval_rejects_expired_and_entropy_failure() {
+        let store = Store::open_in_memory().unwrap();
+        let input = TrustCheckInput {
+            owner: "owner-exp".into(),
+            surface: "computer-use".into(),
+            action: "click".into(),
+            target: Some("notes".into()),
+            args: json!({ "action": "click", "x": 1 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        let req_id = match TrustGuard::verify(&store, &input) {
+            TrustDecision::ApprovalRequired { request_id, .. } => request_id,
+            other => panic!("Expected approval required, got {other:?}"),
+        };
+        let token = TrustGuard::approve(&store, "owner-exp", &req_id).unwrap();
+        let mut record = store.get("trust_approvals", &req_id).unwrap();
+        record["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
+        store.put("trust_approvals", &req_id, &record).unwrap();
+        let expired_check = TrustCheckInput {
+            approval_token: Some(token),
+            ..input.clone()
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &expired_check),
+            TrustDecision::Denied { .. }
+        ));
+
+        let _guard = crate::util::fail_entropy_for_test();
+        assert!(matches!(
+            TrustGuard::verify(&store, &input),
+            TrustDecision::Denied { .. }
+        ));
+        assert!(TrustGuard::approve(&store, "owner-exp", &req_id).is_err());
     }
 }
