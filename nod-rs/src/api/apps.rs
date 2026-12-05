@@ -3307,8 +3307,11 @@ fn ensure_composio_proxy_session(
 ) -> Result<(String, String), String> {
     let proxy_origin = composio_proxy_origin()
         .ok_or_else(|| "Composio proxy is not enabled in this environment.".to_string())?;
-    let proxy_apps: Vec<Value> = store
-        .all("apps")
+    let all_apps = store.all("apps");
+    let any_proxy_connected = all_apps
+        .iter()
+        .any(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy");
+    let proxy_apps: Vec<Value> = all_apps
         .into_iter()
         .filter(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy")
         .filter(|a| {
@@ -3318,7 +3321,11 @@ fn ensure_composio_proxy_session(
         })
         .collect();
     if proxy_apps.is_empty() {
-        return Err("No Composio apps are connected.".to_string());
+        return Err(if connection_filter.is_some() && any_proxy_connected {
+            "That app connection is no longer available.".to_string()
+        } else {
+            "No Composio apps are connected.".to_string()
+        });
     }
     let identity = load_or_create_proxy_identity(store)?;
     let mut toolkits = Vec::new();
@@ -3330,7 +3337,9 @@ fn ensure_composio_proxy_session(
             if !toolkits.contains(&slug) {
                 toolkits.push(slug.clone());
             }
-            connected_accounts.entry(slug).or_insert_with(|| json!(cid));
+            connected_accounts
+                .entry(slug)
+                .or_insert_with(|| json!([cid]));
         }
     }
     let cache_key = format!(
@@ -3353,9 +3362,9 @@ fn ensure_composio_proxy_session(
         "/v2/api/v3.1/tool_router/session",
         Some(&json!({
             "user_id": identity.user_id,
-            "toolkits": toolkits,
+            "toolkits": { "enable": toolkits },
             "connected_accounts": connected_accounts,
-            "manage_connections": false,
+            "manage_connections": { "enabled": false },
         })),
     )?;
     let sid = created
@@ -3541,8 +3550,7 @@ pub fn search_connected_tools(
                         "POST",
                         &format!("/v2/api/v3.1/tool_router/session/{sid}/search"),
                         Some(&json!({
-                            "query": query,
-                            "toolkits": toolkits,
+                            "queries": [{ "use_case": query }],
                         })),
                     );
                     match search_result {
@@ -4079,8 +4087,12 @@ mod tests {
                         "connectedAccountId": "ca-gmail-1"
                     })
                 } else if path == "/v2/api/v3.1/tool_router/session" {
+                    assert_eq!(parsed["toolkits"]["enable"], json!(["gmail"]));
+                    assert_eq!(parsed["connected_accounts"]["gmail"], json!(["ca-gmail-1"]));
+                    assert_eq!(parsed["manage_connections"]["enabled"], json!(false));
                     json!({ "session_id": "sess-1" })
                 } else if path == "/v2/api/v3.1/tool_router/session/sess-1/search" {
+                    assert_eq!(parsed["queries"][0]["use_case"], json!("emails"));
                     json!({
                         "tool_schemas": {
                             "GMAIL_FETCH_EMAILS": {
