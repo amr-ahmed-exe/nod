@@ -14,7 +14,7 @@ export function NewChatMenu({
 }: {
   agents: Agent[];
   fresh: boolean;
-  onChat(id: string): void;
+  onChat(id?: string, kind?: 'chat' | 'agent' | 'room'): void;
   onNewChat(agent?: string): void;
   onNewBot(): void;
 }) {
@@ -65,7 +65,7 @@ export function NewChatMenu({
               textValue={agent.name}
               onClick={() => {
                 close();
-                if (agent.chatId) onChat(agent.chatId);
+                if (agent.chatId) onChat(agent.chatId, 'agent');
                 else onNewChat(agent.id);
               }}
             >

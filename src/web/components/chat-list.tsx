@@ -27,6 +27,8 @@ export function ChatList({
   chat,
   fresh,
   freshAgent,
+  activeBotId,
+  activeRoomId,
   unread,
   onChat,
   onNewChat,
@@ -38,8 +40,10 @@ export function ChatList({
   chat?: string;
   fresh: boolean;
   freshAgent?: string;
+  activeBotId?: string | null;
+  activeRoomId?: string | null;
   unread: Record<string, number>;
-  onChat(id?: string): void;
+  onChat(id?: string, kind?: 'chat' | 'agent' | 'room'): void;
   onNewChat(agent?: string, model?: ModelSelection | null): void;
   refresh(): Promise<void>;
 }) {
@@ -139,8 +143,16 @@ export function ChatList({
       <button
         type="button"
         className="chat-list-item"
-        aria-current={!chat && !fresh && !freshAgent ? 'page' : undefined}
-        onClick={() => onChat()}
+        aria-current={
+          !chat &&
+          !fresh &&
+          !freshAgent &&
+          !activeRoomId &&
+          (!activeBotId || activeBotId === 'main')
+            ? 'page'
+            : undefined
+        }
+        onClick={() => onChat(undefined, 'agent')}
       >
         <MessageCircle size={16} aria-hidden="true" />
         <span className="chat-list-title">Main</span>
@@ -157,12 +169,15 @@ export function ChatList({
                   type="button"
                   className="chat-list-item"
                   aria-current={
-                    (agent.chatId ? chat === agent.chatId : freshAgent === agent.id)
+                    (agent.chatId ? chat === agent.chatId : freshAgent === agent.id) ||
+                    (!chat && !freshAgent && agent.id !== 'main' && activeBotId === agent.id)
                       ? 'page'
                       : undefined
                   }
                   title={agent.description || undefined}
-                  onClick={() => (agent.chatId ? onChat(agent.chatId) : onNewChat(agent.id))}
+                  onClick={() =>
+                    agent.chatId ? onChat(agent.chatId, 'agent') : onNewChat(agent.id)
+                  }
                 >
                   <span className="chat-list-bot">
                     <BotPicture bot={agent} />
@@ -204,9 +219,11 @@ export function ChatList({
                 <button
                   type="button"
                   className="chat-list-item"
-                  aria-current={chat === room.id ? 'page' : undefined}
+                  aria-current={
+                    chat === room.id || (!chat && activeRoomId === room.id) ? 'page' : undefined
+                  }
                   title={room.members.map(({ name }) => name).join(', ') || undefined}
-                  onClick={() => onChat(room.id)}
+                  onClick={() => onChat(room.id, 'room')}
                 >
                   <span className="chat-list-dot" data-status={task?.status} aria-hidden="true" />
                   <span className="chat-list-title">{room.name}</span>
@@ -237,7 +254,7 @@ export function ChatList({
                   onCreated={async (id) => {
                     await refresh();
                     setCreatingRoom(false);
-                    onChat(id);
+                    onChat(id, 'room');
                   }}
                   onNewBot={() => {
                     setCreatingRoom(false);

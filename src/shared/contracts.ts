@@ -261,6 +261,8 @@ export interface AppState {
   agents?: import('./agents').Agent[];
   rooms?: import('./rooms').Room[];
   threadId: string;
+  roomId?: string | null;
+  botId?: string | null;
   hasEarlierMessages?: boolean;
   hiddenMessageCount?: number;
   hiddenMessageIds?: string[];

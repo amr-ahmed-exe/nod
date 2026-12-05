@@ -29,6 +29,7 @@ import { SidebarToggle } from './components/sidebar-toggle';
 import { FeedbackDialog } from './components/feedback';
 import { createFeedbackCapture } from './lib/feedback-capture';
 import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
+import { api } from './lib/api';
 import { appPagePath, preparedWorkId } from '../shared/app-links';
 import { BrowserWindow } from './pages/browser';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
@@ -143,8 +144,43 @@ function Workspace({
   }>(() => ({
     focus: initialFocusMessageId,
   }));
-  const startChat = (agent?: string, model?: ModelSelection | null) =>
-    setChat({ fresh: true, ...(agent ? { agent } : {}), ...(model ? { model } : {}) });
+  async function selectChat(agentId?: string, roomId?: string) {
+    if (roomId) await api(`/api/rooms/${roomId}/select`, { method: 'POST' });
+    else await api(`/api/agents/${agentId ?? 'main'}/select`, { method: 'POST' });
+    await refresh();
+  }
+  const openChat = (id?: string, kind?: 'chat' | 'agent' | 'room') => {
+    void (async () => {
+      const agent = id ? state?.agents?.find((item) => item.chatId === id) : undefined;
+      const room = id ? state?.rooms?.find((item) => item.id === id) : undefined;
+      try {
+        if (kind === 'room') await selectChat(undefined, id);
+        else if (kind === 'agent' || !id) await selectChat(id);
+        else if (agent) await selectChat(agent.id);
+        else if (room) await selectChat(undefined, room.id);
+        else {
+          setChat({ id });
+          navigate('/');
+          return;
+        }
+      } catch {
+        return;
+      }
+      setChat({});
+      navigate('/');
+    })();
+  };
+  const startChat = (agent?: string, model?: ModelSelection | null) => {
+    void (async () => {
+      try {
+        await selectChat(agent);
+      } catch {
+        return;
+      }
+      setChat({ fresh: true, ...(agent ? { agent } : {}), ...(model ? { model } : {}) });
+      navigate('/');
+    })();
+  };
   const mainChat = !chat.id && !chat.fresh;
   const { markTaskRead } = unread;
   const readTask = useMemo(
@@ -174,8 +210,13 @@ function Workspace({
   const [chatRequests, setChatRequests] = useState<Array<{ id: string; text: string }>>([]);
   const askInChat = (text: string) => {
     setChatRequests((current) => [...current, { id: crypto.randomUUID(), text }]);
-    setChat({});
-    navigate('/');
+    void (async () => {
+      try {
+        await selectChat();
+      } catch {}
+      setChat({});
+      navigate('/');
+    })();
   };
   useEffect(() => subscribeDesktopFocusMessage(setNotificationTarget), []);
   useEffect(() => {
@@ -272,8 +313,10 @@ function Workspace({
                     chat={chat.id}
                     fresh={Boolean(chat.fresh) && !chat.agent}
                     freshAgent={chat.fresh ? chat.agent : undefined}
+                    activeBotId={state.botId}
+                    activeRoomId={state.roomId}
                     unread={unread.taskCounts}
-                    onChat={(id) => setChat({ id })}
+                    onChat={openChat}
                     onNewChat={startChat}
                     refresh={refresh}
                   />
@@ -350,10 +393,7 @@ function Workspace({
                 agents={state?.agents}
                 rooms={state?.rooms}
                 refresh={refresh}
-                onOpen={(id) => {
-                  setChat({ id });
-                  navigate('/');
-                }}
+                onOpen={openChat}
                 onStart={(agent, model) => {
                   startChat(agent, model);
                   navigate('/');

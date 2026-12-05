@@ -476,7 +476,9 @@ export function Chat({
 }) {
   const dateFormat = useDateFormat();
   const chatTask = chatId ? state.tasks?.find((task) => task.id === chatId) : undefined;
-  const chatRoom = chatId ? state.rooms?.find((room) => room.id === chatId) : undefined;
+  const chatRoom = chatId
+    ? state.rooms?.find((room) => room.id === chatId)
+    : state.rooms?.find((room) => room.id === state.roomId);
   const inChat = (message: Message) =>
     !startsChat &&
     (chatId ? message.taskId === chatId || message.id === chatTask?.messageId : !message.taskId);

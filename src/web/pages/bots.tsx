@@ -52,7 +52,7 @@ function AddToRoom({
   rooms: Room[];
   refresh(): Promise<void>;
   onClose(): void;
-  onOpen(id: string): void;
+  onOpen(id: string, kind?: 'room'): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -65,7 +65,7 @@ function AddToRoom({
         onCreated={async (id) => {
           await refresh();
           onClose();
-          onOpen(id);
+          onOpen(id, 'room');
         }}
         onNewBot={onClose}
       />
@@ -196,7 +196,7 @@ export function Bots({
   agents?: Agent[];
   rooms?: Room[];
   refresh(): Promise<void>;
-  onOpen(chatId: string): void;
+  onOpen(chatId: string, kind?: 'agent' | 'room'): void;
   onStart(agentId: string, model: ModelSelection | null): void;
 }) {
   const format = useDateFormat();
@@ -288,7 +288,7 @@ export function Bots({
                       ))}
                       {joined.map((room) => (
                         <li key={room.id}>
-                          <button type="button" onClick={() => onOpen(room.id)}>
+                          <button type="button" onClick={() => onOpen(room.id, 'room')}>
                             <Users size={14} aria-hidden="true" />
                             <span>{room.name}</span>
                           </button>
@@ -314,7 +314,7 @@ export function Bots({
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          agent.chatId ? onOpen(agent.chatId) : onStart(agent.id, null)
+                          agent.chatId ? onOpen(agent.chatId, 'agent') : onStart(agent.id, null)
                         }
                       >
                         <MessageCircle size={16} aria-hidden="true" />
@@ -378,7 +378,11 @@ export function Bots({
           <ul className="bots-room-list" role="list">
             {rooms.map((room) => (
               <li key={room.id}>
-                <button type="button" className="bots-room-row" onClick={() => onOpen(room.id)}>
+                <button
+                  type="button"
+                  className="bots-room-row"
+                  onClick={() => onOpen(room.id, 'room')}
+                >
                   <span className="bots-room-faces" aria-hidden="true">
                     {room.members.slice(0, 4).map((member) => {
                       const bot = agents?.find(({ id }) => id === member.id);
@@ -420,7 +424,7 @@ export function Bots({
             onCreated={async (id) => {
               await refresh();
               close();
-              onOpen(id);
+              onOpen(id, 'room');
             }}
             onNewBot={() => setOpen({ kind: 'new' })}
           />
