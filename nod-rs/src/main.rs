@@ -215,6 +215,36 @@ mod desktop_app {
         scheduled || connected
     }
 
+    #[cfg(target_os = "windows")]
+    fn attach_window_icon(hwnd: windows_sys::Win32::Foundation::HWND) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ExtractIconExW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, ICON_SMALL2, SendMessageW, WM_SETICON,
+        };
+
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let path: Vec<u16> = exe
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut large = std::ptr::null_mut();
+        let mut small = std::ptr::null_mut();
+        let count = unsafe { ExtractIconExW(path.as_ptr(), 0, &mut large, &mut small, 1) };
+        if count == 0 || large.is_null() {
+            return;
+        }
+        let small = if small.is_null() { large } else { small };
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, large as isize);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL2 as usize, small as isize);
+        }
+    }
+
     pub fn run_desktop(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
         if std::env::var("DATABASE_URL")
             .ok()
@@ -373,6 +403,7 @@ mod desktop_app {
                     std::mem::size_of::<i32>() as u32,
                 );
             }
+            attach_window_icon(hwnd);
         }
 
         let initial_path =
