@@ -1,7 +1,7 @@
 {
-  "version": "0.3.1",
-  "previousTag": "nod-v0.3.0",
-  "source": "c61c4bcca99c99c8f011dd735274e084ccb637c8",
-  "highlights": "## Fixed in this release\n\n- **Connected apps:** Gmail and other connected apps work again after you approve access. Try asking Nod to find a recent email.\n- **Window controls:** The minimize, maximize and close buttons keep their normal spacing, hover states and red close button.\n- **Taskbar preview:** The Nod icon now appears in the taskbar preview instead of an empty square.\n\nInstall the update when Nod offers it. Your connections and data stay as they are.\n",
+  "version": "0.3.2",
+  "previousTag": "nod-v0.3.1",
+  "source": "77c2f9e9e1d0749f666ffbb59ffa157a23d0c915",
+  "highlights": "## Fixed in this release\n\n- **Bots and rooms:** Choosing a bot or a room now opens its chat, and the active chat is highlighted.\n- **CV conversion:** Adding a PDF or Word CV extracts its text and converts it to Markdown. If conversion fails, the CV card shows the reason and **Convert again** retries it.\n- **Existing CVs:** Select **Convert again** on a CV added before this update.\n\nInstall the update when Nod offers it. Your connections and data stay as they are.\n",
   "video": null
 }
