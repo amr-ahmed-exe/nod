@@ -126,6 +126,44 @@ body {
   -webkit-app-region: no-drag;
   pointer-events: auto;
 }
+.desktop-titlebar-controls {
+  display: flex;
+  align-items: center;
+  -webkit-app-region: no-drag;
+}
+.desktop-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+.desktop-window-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+.desktop-window-btn:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.desktop-window-btn.is-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
 :root[data-desktop='true'] .day-divider span {
   border: 0;
   background: transparent;
