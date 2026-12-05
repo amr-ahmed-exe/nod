@@ -1,7 +1,7 @@
 {
-  "version": "0.3.0",
-  "previousTag": "nod-v0.2.6",
-  "source": "9b66ed60e3817b8aa3ff9e3b9a7becafe29c122b",
-  "highlights": "## Safer automation\n\nNod now checks an approval once and spends it once. Two actions cannot reuse the same approval, expired or mismatched approvals are refused, and an interrupted action is marked uncertain instead of retried. The local server caps concurrent requests and keeps health checks available under load. Workspace file access stays inside the folder you chose even if a link changes mid-operation, and outbound requests stay pinned to the address Nod checked, so a hostname cannot switch to your private network between checks.\n\n## New themes, plainer bots\n\nChoose AMOLED, semi-AMOLED or Catppuccin Mocha in Settings, next to light, dark and follow the system. Bots and onboarding no longer start with emoji. Reactions still use them.\n\n## Builds you can trust\n\nThe Rust build now refuses a stale or tampered interface bundle and verifies every asset hash. Tests require an explicit disposable PostgreSQL database, so they cannot touch your normal data. CI checks formatting, UI contracts, the emoji policy and secrets.\n\n**Also in this release**\n\n- The documentation now describes PostgreSQL storage and the current build steps.\n- The web and setup bundles come from one build instead of a checked-in copy.\n\nNo database change or manual migration is needed.\n",
+  "version": "0.3.1",
+  "previousTag": "nod-v0.3.0",
+  "source": "c61c4bcca99c99c8f011dd735274e084ccb637c8",
+  "highlights": "## Fixed in this release\n\n- **Connected apps:** Gmail and other connected apps work again after you approve access. Try asking Nod to find a recent email.\n- **Window controls:** The minimize, maximize and close buttons keep their normal spacing, hover states and red close button.\n- **Taskbar preview:** The Nod icon now appears in the taskbar preview instead of an empty square.\n\nInstall the update when Nod offers it. Your connections and data stay as they are.\n",
   "video": null
 }
