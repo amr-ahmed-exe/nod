@@ -129,6 +129,7 @@ export type JobCv = {
   pdf: { id: string; name: string; url: string } | null;
   pdfFile: string;
   converting: boolean;
+  conversionError?: string;
   createdAt: string;
   updatedAt: string;
 };

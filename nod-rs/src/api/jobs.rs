@@ -4,6 +4,8 @@ use crate::util::{iso_now, parse_iso, uuid};
 use chrono::{Duration, TimeZone, Timelike, Utc};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::thread;
 
 const CV_FOLDER: &str = "shared/career-ops";
 const CV_MIME_PDF: &str = "application/pdf";
@@ -11,6 +13,8 @@ const CV_MIME_DOCX: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const KEPT_REVISIONS: usize = 20;
 const DAY_MS: i64 = 86_400_000;
+const CV_TEXT_CHARS: usize = 200_000;
+const CV_CONVERSION_PROMPT: &str = "Convert the CV below into clean Markdown for the owner's job search. Preserve every fact, date, role, employer, skill, contact detail and link. Do not invent, summarize away or omit anything. Return only Markdown, without a code fence or commentary.";
 const JOB_PLACEHOLDERS: &[&str] = &[
     "greeting",
     "first_name",
@@ -154,6 +158,90 @@ fn url_decode_simple(input: &str) -> String {
 fn notify_jobs(ctx: &Ctx) {
     ctx.live.notify("jobs");
     ctx.refresh();
+}
+
+fn markdown_from_reply(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_open = trimmed
+        .strip_prefix("```markdown")
+        .or_else(|| trimmed.strip_prefix("```md"))
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim_start();
+    let without_close = without_open
+        .strip_suffix("```")
+        .unwrap_or(without_open)
+        .trim_end();
+    without_close.chars().take(CV_TEXT_CHARS).collect()
+}
+
+fn start_cv_conversion(
+    store: Arc<Store>,
+    live: Arc<crate::server::Live>,
+    cv_id: String,
+    source: String,
+) {
+    thread::spawn(move || {
+        let history = vec![(
+            "user".to_string(),
+            format!("{CV_CONVERSION_PROMPT}\n\n{source}"),
+        )];
+        let result = crate::llm::complete_with_selection(
+            store.as_ref(),
+            None,
+            None,
+            Some("You convert documents into faithful Markdown."),
+            &history,
+        );
+        let mut cv = store.get("cvs", &cv_id).unwrap_or(Value::Null);
+        if !cv.is_object() {
+            return;
+        }
+        let owner = text(&cv, "owner");
+        let (markdown, error) = match result {
+            Ok(outcome) => {
+                super::usage::record_llm_usage(
+                    store.as_ref(),
+                    &live,
+                    &outcome.provider,
+                    &outcome.model_id,
+                    "job",
+                    &text(&cv, "label"),
+                    outcome.input_tokens,
+                    outcome.output_tokens,
+                    outcome.cost_usd,
+                    None,
+                );
+                let clean = markdown_from_reply(&outcome.text);
+                if clean.trim().is_empty() {
+                    (
+                        String::new(),
+                        Some("The CV conversion returned no text.".to_string()),
+                    )
+                } else {
+                    (clean, None)
+                }
+            }
+            Err(error) => (String::new(), Some(error)),
+        };
+        cv["conversionStartedAt"] = Value::Null;
+        if markdown.trim().is_empty() {
+            cv["conversionError"] =
+                json!(error.unwrap_or_else(|| "The CV conversion failed. Try again.".to_string()));
+            cv["updatedAt"] = json!(iso_now());
+            let _ = store.put("cvs", &cv_id, &cv);
+        } else {
+            let revision = int_field(&cv, "revision").unwrap_or(0) + 1;
+            cv["markdown"] = json!(markdown);
+            cv["revision"] = json!(revision);
+            cv["updatedAt"] = json!(iso_now());
+            cv["conversionError"] = Value::Null;
+            if store.put("cvs", &cv_id, &cv).is_ok() {
+                snapshot_cv(store.as_ref(), &owner, &cv_id, revision, &markdown, "nod");
+            }
+        }
+        live.notify("jobs");
+    });
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -533,6 +621,7 @@ fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
         "pdf": pdf,
         "pdfFile": cv_pdf_path(&text(cv, "id")),
         "converting": cv_converting(store, owner, cv),
+        "conversionError": text(cv, "conversionError"),
         "createdAt": text(cv, "createdAt"),
         "updatedAt": text(cv, "updatedAt")
     })
@@ -540,15 +629,16 @@ fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
 
 fn cv_converting(store: &Store, owner: &str, cv: &Value) -> bool {
     let session = text(cv, "conversionSession");
-    if session.is_empty() {
-        return false;
-    }
-    let task = owned_get(store, "tasks", owner, &session);
+    let task = if session.is_empty() {
+        None
+    } else {
+        owned_get(store, "tasks", owner, &session)
+    };
     let open = task
         .as_ref()
         .is_some_and(|task| text(task, "state") == "open");
     let started = millis(Some(&text(cv, "conversionStartedAt")))
-        .is_some_and(|value| value > now_ms() - 120_000);
+        .is_some_and(|value| value > now_ms() - 600_000);
     open || (task.is_none() && started)
 }
 
@@ -701,12 +791,24 @@ fn upload_cv(ctx: &Ctx) -> Reply {
         Ok(object) => object,
         Err(error) => return Reply::error(400, error),
     };
-    if let Err(error) = strict_keys(object, &["uploadId", "label"], "The new CV") {
+    if let Err(error) = strict_keys(object, &["uploadId", "label", "sourceText"], "The new CV") {
         return Reply::error(400, error);
     }
     let upload_id = match parse_uuid(&text(&ctx.body, "uploadId"), "The upload id") {
         Ok(id) => id,
         Err(reply) => return reply,
+    };
+    let source_text = match object.get("sourceText") {
+        None => String::new(),
+        Some(value) => {
+            let Some(raw) = value.as_str() else {
+                return Reply::error(400, "The CV text must be a string.");
+            };
+            if raw.chars().count() > CV_TEXT_CHARS {
+                return Reply::error(400, "The CV text is too long to convert.");
+            }
+            raw.trim().to_string()
+        }
     };
     let label = match object.get("label") {
         None => None,
@@ -751,6 +853,7 @@ fn upload_cv(ctx: &Ctx) -> Reply {
             cleaned
         }
     });
+    let conversion_started = !source_text.trim().is_empty();
     let cv = json!({
         "id": id,
         "owner": ctx.owner,
@@ -759,10 +862,12 @@ fn upload_cv(ctx: &Ctx) -> Reply {
         "pdfArtifactId": Value::Null,
         "pdfRevision": Value::Null,
         "markdown": "",
+        "sourceText": source_text.clone(),
         "revision": 0,
         "isMain": active.is_empty(),
         "conversionSession": Value::Null,
-        "conversionStartedAt": Value::Null,
+        "conversionStartedAt": if conversion_started { json!(now) } else { Value::Null },
+        "conversionError": Value::Null,
         "createdAt": now,
         "updatedAt": now,
         "archivedAt": Value::Null
@@ -771,11 +876,67 @@ fn upload_cv(ctx: &Ctx) -> Reply {
         return Reply::error(500, error);
     }
     notify_jobs(ctx);
+    if conversion_started {
+        start_cv_conversion(
+            Arc::clone(ctx.store),
+            Arc::clone(ctx.live),
+            id.clone(),
+            source_text,
+        );
+    }
     let view = cv_view(ctx.store, ctx.owner, &cv);
     Reply::ok(json!({
         "cv": view,
-        "conversion": "New chats are unavailable on this server."
+        "conversion": if conversion_started {
+            "started"
+        } else {
+            "This CV has no readable text to convert."
+        }
     }))
+}
+
+fn convert_cv(ctx: &Ctx, id: &str) -> Reply {
+    let mut cv = match one_cv(ctx.store, ctx.owner, id, false) {
+        Ok(cv) => cv,
+        Err(reply) => return reply,
+    };
+    let source = match ctx.body.get("sourceText") {
+        None => text(&cv, "sourceText"),
+        Some(value) => {
+            let Some(raw) = value.as_str() else {
+                return Reply::error(400, "The CV text must be a string.");
+            };
+            if raw.chars().count() > CV_TEXT_CHARS {
+                return Reply::error(400, "The CV text is too long to convert.");
+            }
+            raw.trim().to_string()
+        }
+    };
+    if source.trim().is_empty() {
+        return Reply::error(
+            409,
+            "This CV has no readable text to convert. Add the file again or connect a model that can read it.",
+        );
+    }
+    if cv_converting(ctx.store, ctx.owner, &cv) {
+        return Reply::error(409, "This CV is already being converted.");
+    }
+    let now = iso_now();
+    cv["sourceText"] = json!(source.clone());
+    cv["conversionStartedAt"] = json!(now.clone());
+    cv["conversionError"] = Value::Null;
+    cv["updatedAt"] = json!(now);
+    if let Err(error) = ctx.store.put("cvs", &text(&cv, "id"), &cv) {
+        return Reply::error(500, error);
+    }
+    notify_jobs(ctx);
+    start_cv_conversion(
+        Arc::clone(ctx.store),
+        Arc::clone(ctx.live),
+        text(&cv, "id"),
+        source,
+    );
+    Reply::ok(json!({ "ok": true, "conversion": "started" }))
 }
 
 fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
@@ -829,9 +990,7 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
             }
             Err(reply) => reply,
         },
-        ("POST", [_id, "convert"]) => {
-            Reply::error(503, "New chats are unavailable on this server.")
-        }
+        ("POST", [id, "convert"]) => convert_cv(ctx, id),
         ("GET", [id, "revisions"]) => match one_cv(ctx.store, ctx.owner, id, false) {
             Ok(cv) => Reply::ok(Value::Array(cv_revisions(
                 ctx.store,
@@ -996,6 +1155,8 @@ fn edit_cv(
         updated["revision"] = json!(next_revision);
         updated["pdfArtifactId"] = Value::Null;
         updated["pdfRevision"] = Value::Null;
+        updated["conversionStartedAt"] = Value::Null;
+        updated["conversionError"] = Value::Null;
         updated["updatedAt"] = json!(iso_now());
         expire_artifacts(
             store,
@@ -4026,7 +4187,7 @@ mod tests {
         assert_eq!(uploaded.body["cv"]["file"]["name"], json!("Ada CV.pdf"));
         assert_eq!(
             uploaded.body["conversion"],
-            json!("New chats are unavailable on this server.")
+            json!("This CV has no readable text to convert.")
         );
 
         let duplicate = call(

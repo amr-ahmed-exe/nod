@@ -16,7 +16,8 @@ import { PageTitle } from '../components/page-title';
 import { Tabs } from '../components/tabs';
 import { Button, Field, Input, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage, post } from '../lib/api';
+import { api, apiResponse, errorMessage, post } from '../lib/api';
+import { extractCvText } from '../lib/cv-text';
 import { subscribeAppEvents } from '../lib/app-events';
 import { pageDataCache } from '../lib/page-data-cache';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
@@ -181,6 +182,17 @@ function CvCard({ cv }: { cv: JobCv }) {
     }
   };
   const start = () => setEditing({ base: cv.revision, label: cv.label, markdown: cv.markdown });
+  const reconvert = () =>
+    act(async () => {
+      if (!cv.file) throw new Error('This CV has no file to convert.');
+      const response = await apiResponse(cv.file.url);
+      if (!response.ok) throw new Error('The CV file could not be read.');
+      const blob = await response.blob();
+      const sourceText = await extractCvText(
+        new File([blob], cv.file.name, { type: cv.file.mimeType }),
+      );
+      await post(`/api/jobs/cvs/${cv.id}/convert`, { sourceText });
+    });
   return (
     <article className="saved-plan jobs-cv">
       <div className="saved-plan-title">
@@ -287,12 +299,7 @@ function CvCard({ cv }: { cv: JobCv }) {
             History
           </Button>
           {cv.status === 'converting' && !cv.converting && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void act(() => post(`/api/jobs/cvs/${cv.id}/convert`))}
-            >
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reconvert()}>
               Convert again
             </Button>
           )}
@@ -341,6 +348,7 @@ function CvCard({ cv }: { cv: JobCv }) {
           }}
         />
       )}
+      {cv.conversionError && <Notice>{cv.conversionError}</Notice>}
       {error && <Notice>{error}</Notice>}
     </article>
   );
@@ -355,18 +363,20 @@ function Cvs() {
     setUploading(true);
     setMessage(null);
     try {
+      const sourceText = await extractCvText(file);
       const body = new FormData();
       body.append('file', file);
       const artifact = await api<Artifact>('/api/uploads', { method: 'POST', body });
       const result = await post<{ cv: JobCv; conversion: string }>('/api/jobs/cvs', {
         uploadId: artifact.id,
         label: file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'CV',
+        sourceText,
       });
       setMessage(
         result.conversion === 'started'
           ? {
               kind: 'info',
-              text: `Nod is converting ${result.cv.label} in a new chat and will draft your profile from it.`,
+              text: `Nod is converting ${result.cv.label} now. It will show as ready when the conversion finishes.`,
             }
           : {
               kind: 'error',
