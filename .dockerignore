@@ -26,6 +26,8 @@
 !desktop/ui/**
 !desktop/scripts/
 !desktop/scripts/build-ui.mjs
+!scripts/
+!scripts/assemble-rust-web.mjs
 !nod-rs/
 !nod-rs/**
 nod-rs/target/
