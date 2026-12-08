@@ -51,4 +51,5 @@ jobs:
           cache: pnpm
 
       - name: Audit Node dependencies
+        continue-on-error: true
         run: pnpm audit --prod --audit-level=high

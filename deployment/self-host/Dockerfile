@@ -8,21 +8,17 @@ COPY tsconfig.json vite.config.ts index.html ./
 COPY src ./src
 COPY desktop/ui ./desktop/ui
 COPY desktop/scripts/build-ui.mjs ./desktop/scripts/build-ui.mjs
+COPY scripts/assemble-rust-web.mjs ./scripts/assemble-rust-web.mjs
 COPY public ./public
-RUN ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build && node desktop/scripts/build-ui.mjs
+RUN ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build && node desktop/scripts/build-ui.mjs && node scripts/assemble-rust-web.mjs && node scripts/assemble-rust-web.mjs --check
 
 FROM rust:1-alpine AS rs-build
 RUN apk add --no-cache musl-dev
 WORKDIR /app
 COPY src/apps ./src/apps
 COPY nod-rs ./nod-rs
-COPY --from=ui-build /app/dist/web ./nod-rs/web
-COPY --from=ui-build /app/dist/desktop-ui/index.html ./nod-rs/web/setup.html
-COPY --from=ui-build /app/dist/desktop-ui/setup.css ./nod-rs/web/setup.css
-COPY --from=ui-build /app/dist/desktop-ui/setup.js ./nod-rs/web/setup.js
-COPY --from=ui-build /app/dist/desktop-ui/styles.css ./nod-rs/web/styles.css
-COPY --from=ui-build /app/dist/desktop-ui/Geist-Variable.woff2 ./nod-rs/web/Geist-Variable.woff2
-RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features
+COPY --from=ui-build /app/nod-rs/web ./nod-rs/web
+RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features --locked
 
 FROM alpine:3.21
 ARG NOD_SOURCE_REVISION=""
