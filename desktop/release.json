@@ -1,7 +1,7 @@
 {
-  "version": "0.3.6",
-  "previousTag": "nod-v0.3.5",
-  "source": "9eb2d24d9a00a8ab70c7a7ab5e6d66161c00868b",
-  "highlights": "- Fix switching between Main, secondary bots, and rooms from the sidebar and Bots page while preserving per-bot memory isolation.\n- Replace the legacy Pages view with the upstream Artifacts view (search, sort, grid/list toggle, type filters, preview drawer, versions, and delete) across all five themes.\n",
+  "version": "0.4.0",
+  "previousTag": "nod-v0.3.6",
+  "source": "4b60bbb4211852c348fd86029fb26b3cee745fd7",
+  "highlights": "### 🎙️ Voice input anywhere, even offline\n\nYou can speak your messages directly in chat using built-in on-device transcription, with no paid audio key required. When OpenRouter, OpenAI, or ElevenLabs is connected, you can also use cloud voices for transcription and spoken replies.\n\n### 🎯 Clearer chat notices and steady navigation\n\nSwitching between sidebar tabs now stays smooth without flickering. Model and schedule errors appear clearly inside chat with direct actions like **Add credits**, **Reconnect**, **Choose another model**, and **Run now**, with technical details tucked under **Details**.\n\n### ✨ Also in this release\n\n- **Touch typing on pages Nod hands over.** Phones and tablets now get a **Keyboard** button and drag scrolling in the live browser view.\n- **Artifact thumbnails and reliable downloads.** Document and data previews show on the **Artifacts** grid, and binary file downloads stay intact.\n- **Clearer Windows setup and self-host fixes.** Better guidance if administrator approval is cancelled, Windows blocks a WSL update, or virtualization is turned off, plus smoother self-hosted Docker permissions.\n",
   "video": null
 }
