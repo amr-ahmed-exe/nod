@@ -34,11 +34,12 @@ jobs:
             exit 1
           fi
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Audit Rust dependencies
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock-path: nod-rs/Cargo.lock
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file nod-rs/Cargo.lock
 
       - uses: pnpm/action-setup@v4
         with:

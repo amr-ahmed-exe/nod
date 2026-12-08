@@ -2706,6 +2706,11 @@ fn save_mcp_connection(
         "connectedAt": iso_now(),
     });
     ctx.store.put("apps", &connection_id, &record)?;
+    let _ = super::schedule_runner::schedule_first_morning_brief_if_eligible(
+        ctx.store,
+        ctx.owner,
+        chrono::Utc::now(),
+    );
     notify_apps(ctx);
     Ok(public_connection(&record))
 }

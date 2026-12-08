@@ -2597,7 +2597,6 @@ fn clear_telegram_reply_markup(store: &Store, provider_message_id: &str) {
     );
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn format_telegram_choice_label(index: usize, label: &str, max_chars: usize) -> String {
     let full = format!("{}. {}", index + 1, label.trim());
     if full.chars().count() <= max_chars {
@@ -2674,7 +2673,7 @@ fn open_choice_lines(store: &Store, thread: &str) -> Vec<String> {
         .take(6)
         .enumerate()
         .filter_map(|(index, option)| {
-            choice_line(option).map(|line| format!("{}. {line}", index + 1))
+            choice_line(option).map(|line| format_telegram_choice_label(index, &line, 60))
         })
         .collect()
 }

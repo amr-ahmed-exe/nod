@@ -302,9 +302,160 @@ function Viewer({ page, onGone }: { page: PageView; onGone(): void }) {
   );
 }
 
+interface ArtifactLibraryItem {
+  id: string;
+  pageId: string | null;
+  title: string;
+  name: string;
+  kind: 'page' | 'document' | 'data' | 'image' | 'file';
+  mimeType: string;
+  size: number;
+  versionsCount: number;
+  downloadFormats: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ArtifactLibraryResponse {
+  items: ArtifactLibraryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+const ARTIFACT_TYPES = [
+  { id: 'all', label: 'All' },
+  { id: 'page', label: 'Pages' },
+  { id: 'document', label: 'Documents' },
+  { id: 'data', label: 'Data' },
+  { id: 'image', label: 'Images' },
+  { id: 'file', label: 'Files' },
+] as const;
+
+function formatArtifactBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ArtifactsLibrary({ onOpenPage }: { onOpenPage(pageId: string): void }) {
+  const format = useDateFormat();
+  const [kind, setKind] = useState<string>('all');
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'title'>('newest');
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState('');
+  const query = new URLSearchParams({ sort });
+  if (kind !== 'all') query.set('type', kind);
+  const libraryPath = `/api/artifacts?${query.toString()}`;
+  const artifacts = usePageData<ArtifactLibraryResponse>(libraryPath);
+
+  const download = async (item: ArtifactLibraryItem, fmt: string) => {
+    const key = `${item.id}:${fmt}`;
+    setDownloading(key);
+    setDownloadError('');
+    try {
+      const result = await api<{ content: string; mimeType: string; format: string }>(
+        `/api/artifacts/${encodeURIComponent(item.id)}/download?format=${encodeURIComponent(fmt)}`,
+      );
+      const blob = new Blob([result.content], { type: result.mimeType });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const stem = (item.name || item.title || 'artifact').replace(/\.[^.]+$/, '');
+      anchor.href = url;
+      anchor.download = fmt === 'original' ? item.name || `${stem}.bin` : `${stem}.${fmt}`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setDownloadError(errorMessage(cause));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  return (
+    <section className="artifacts-library" aria-label="Artifacts library">
+      <div className="artifacts-toolbar">
+        <div className="artifacts-filters" role="group" aria-label="Filter by type">
+          {ARTIFACT_TYPES.map((entry) => (
+            <Button
+              key={entry.id}
+              size="sm"
+              variant={kind === entry.id ? 'default' : 'ghost'}
+              onClick={() => setKind(entry.id)}
+            >
+              {entry.label}
+            </Button>
+          ))}
+        </div>
+        <label className="artifacts-sort">
+          <span>Sort</span>
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value as 'newest' | 'oldest' | 'title')}
+          >
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="title">Title</option>
+          </select>
+        </label>
+      </div>
+      {downloadError && <Notice>{downloadError}</Notice>}
+      {artifacts.error && !artifacts.data ? (
+        <Notice>Could not load artifacts. {artifacts.error}</Notice>
+      ) : !artifacts.data ? (
+        <Loading label="Loading artifacts…" />
+      ) : !artifacts.data.items.length ? (
+        <p className="pages-empty">No matching artifacts yet.</p>
+      ) : (
+        <ul className="artifacts-grid" role="list">
+          {artifacts.data.items.map((entry) => (
+            <li key={entry.id} className="artifacts-card">
+              <div className="artifacts-card-head">
+                <span className="artifacts-card-title">{entry.title || entry.name}</span>
+                <span className="artifacts-card-badge">{entry.kind}</span>
+              </div>
+              <p className="pages-item-meta">
+                {formatArtifactBytes(entry.size)}
+                {entry.versionsCount > 1 ? ` · ${entry.versionsCount} versions` : ''}
+                {entry.updatedAt ? ` · ${formatDateTime(entry.updatedAt, format)}` : ''}
+              </p>
+              <div className="artifacts-card-actions">
+                {entry.pageId && (
+                  <Button size="sm" variant="ghost" onClick={() => onOpenPage(entry.pageId!)}>
+                    Open page
+                  </Button>
+                )}
+                {entry.downloadFormats.map((fmt) => {
+                  const key = `${entry.id}:${fmt}`;
+                  return (
+                    <Button
+                      key={fmt}
+                      size="sm"
+                      variant="outline"
+                      disabled={downloading === key}
+                      onClick={() => void download(entry, fmt)}
+                    >
+                      {fmt === 'original' ? 'Download' : `Download .${fmt}`}
+                    </Button>
+                  );
+                })}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function Pages() {
   const format = useDateFormat();
   const list = usePageData<PageView[]>(listPath);
+  const [view, setView] = useState<'pages' | 'artifacts'>(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'artifacts' ? 'artifacts' : 'pages',
+  );
   const [selected, setSelected] = useState(() =>
     new URLSearchParams(window.location.search).get('page'),
   );
@@ -353,8 +504,31 @@ export function Pages() {
     <div className="content-page secondary-page pages-page" data-analytics-private>
       <header className="page-heading secondary-heading">
         <PageTitle path="/pages" />
+        <div className="secondary-heading-actions">
+          <Button
+            size="sm"
+            variant={view === 'pages' ? 'default' : 'ghost'}
+            onClick={() => setView('pages')}
+          >
+            Pages
+          </Button>
+          <Button
+            size="sm"
+            variant={view === 'artifacts' ? 'default' : 'ghost'}
+            onClick={() => setView('artifacts')}
+          >
+            Artifacts
+          </Button>
+        </div>
       </header>
-      {list.error && !list.data ? (
+      {view === 'artifacts' ? (
+        <ArtifactsLibrary
+          onOpenPage={(pageId) => {
+            setView('pages');
+            choose(pageId);
+          }}
+        />
+      ) : list.error && !list.data ? (
         <Notice>Could not load your pages. {list.error}</Notice>
       ) : !list.data ? (
         <Loading label="Loading pages…" />

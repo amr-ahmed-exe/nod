@@ -481,60 +481,74 @@ fn begin_run(
                 A scheduled run cannot create schedules."
             ));
             let history = vec![("user".to_string(), worker_task.clone())];
-            match chat::run_agent_with_tools(
-                worker_store.as_ref(),
-                &worker_live,
-                &worker_turn,
-                &sid,
-                &worker_agent,
-                true,
-                Some(&sid),
-                false,
-                false,
-                &worker_task,
-                sched_model.as_ref(),
-                None,
-                Some(&system),
-                &history,
-                |_| {},
-            ) {
-                Ok(agent_run) => {
-                    let outcome = agent_run.outcome;
-                    usage::record_llm_usage(
-                        worker_store.as_ref(),
-                        &worker_live,
-                        &outcome.provider,
-                        &outcome.model_id,
-                        "schedule",
-                        &worker_title,
-                        outcome.input_tokens,
-                        outcome.output_tokens,
-                        outcome.cost_usd,
-                        None,
-                    );
-                    let (clean, _artifacts, saved_pages) = pages::extract_and_save_pages(
-                        worker_store.as_ref(),
-                        &worker_live,
-                        &outcome.text,
-                        true,
-                        Some(&sid),
-                    );
-                    let trimmed = clean.trim();
-                    if trimmed.is_empty() && !saved_pages.is_empty() {
-                        let titles: Vec<String> =
-                            saved_pages.iter().map(|page| text(page, "title")).collect();
-                        Ok(format!("Updated page(s): {}", titles.join(", ")))
-                    } else if trimmed.is_empty() && !agent_run.notes.is_empty() {
-                        Ok(agent_run.notes.join("; "))
-                    } else {
-                        Ok(trimmed.to_string())
+            let is_read_only = text(&schedule, "kind") == "watch";
+            let mut attempt = 0u8;
+            loop {
+                match chat::run_agent_with_tools(
+                    worker_store.as_ref(),
+                    &worker_live,
+                    &worker_turn,
+                    &sid,
+                    &worker_agent,
+                    true,
+                    Some(&sid),
+                    false,
+                    false,
+                    &worker_task,
+                    sched_model.as_ref(),
+                    None,
+                    Some(&system),
+                    &history,
+                    |_| {},
+                ) {
+                    Ok(agent_run) => {
+                        let outcome = agent_run.outcome;
+                        usage::record_llm_usage(
+                            worker_store.as_ref(),
+                            &worker_live,
+                            &outcome.provider,
+                            &outcome.model_id,
+                            "schedule",
+                            &worker_title,
+                            outcome.input_tokens,
+                            outcome.output_tokens,
+                            outcome.cost_usd,
+                            None,
+                        );
+                        let (clean, _artifacts, saved_pages) = pages::extract_and_save_pages(
+                            worker_store.as_ref(),
+                            &worker_live,
+                            &outcome.text,
+                            true,
+                            Some(&sid),
+                        );
+                        let trimmed = clean.trim();
+                        break if trimmed.is_empty() && !saved_pages.is_empty() {
+                            let titles: Vec<String> =
+                                saved_pages.iter().map(|page| text(page, "title")).collect();
+                            Ok(format!("Updated page(s): {}", titles.join(", ")))
+                        } else if trimmed.is_empty() && !agent_run.notes.is_empty() {
+                            Ok(agent_run.notes.join("; "))
+                        } else {
+                            Ok(trimmed.to_string())
+                        };
+                    }
+                    Err(error) if error == crate::llm::DEMO => {
+                        break Err(
+                            "No language model is connected, so this scheduled run did not run."
+                                .to_string(),
+                        );
+                    }
+                    Err(error) => {
+                        let status_code = extract_transient_status(&error);
+                        if should_retry_scheduled_read(is_read_only, status_code, attempt) {
+                            attempt += 1;
+                            thread::sleep(Duration::from_secs(2));
+                            continue;
+                        }
+                        break Err(error);
                     }
                 }
-                Err(error) if error == crate::llm::DEMO => Err(
-                    "No language model is connected, so this scheduled run did not run."
-                        .to_string(),
-                ),
-                Err(error) => Err(error),
             }
         };
         finish_run(worker_store.as_ref(), &worker_live, &worker_run, model_res);
@@ -556,6 +570,7 @@ fn finish_run(store: &Store, live: &Live, initial: &Value, result: Result<String
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
+            Ok(text) if is_no_reply_sentinel(&text) => ("succeeded", None, None),
             Ok(text) => ("succeeded", Some(text), None),
             Err(error) => ("failed", None, Some(error)),
         }
@@ -760,13 +775,17 @@ fn env_seconds(key: &str, fallback: u64, min: u64, max: u64) -> u64 {
         .unwrap_or(fallback)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+fn extract_transient_status(error: &str) -> Option<u16> {
+    [429u16, 502, 503, 504]
+        .into_iter()
+        .find(|&code| error.contains(&code.to_string()))
+}
+
 pub fn is_no_reply_sentinel(text: &str) -> bool {
     let trimmed = text.trim();
     trimmed.eq_ignore_ascii_case("NO_REPLY") || trimmed.eq_ignore_ascii_case("[NO_REPLY]")
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn should_retry_scheduled_read(
     is_read_only: bool,
     status_code: Option<u16>,
@@ -775,7 +794,6 @@ pub fn should_retry_scheduled_read(
     is_read_only && attempt == 0 && matches!(status_code, Some(429 | 502 | 503 | 504))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn schedule_first_morning_brief_if_eligible(
     store: &Store,
     owner: &str,

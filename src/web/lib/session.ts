@@ -1,4 +1,8 @@
-import type { AccountUpdate, SessionResponse } from '../../shared/account';
+import {
+  normalizeThemePreference,
+  type AccountUpdate,
+  type SessionResponse,
+} from '../../shared/account';
 import { api, ApiError, apiResponse, errorMessage, setRequestAccount } from './api';
 import { pageDataCache } from './page-data-cache';
 import { applyAccountTheme } from './theme';
@@ -32,7 +36,7 @@ function validSession(value: unknown): value is SessionResponse {
     (user.email === null || typeof user.email === 'string') &&
     (user.avatarUrl === null || typeof user.avatarUrl === 'string') &&
     !!session.settings &&
-    ['system', 'light', 'dark'].includes(session.settings.theme) &&
+    Boolean(normalizeThemePreference(session.settings.theme)) &&
     typeof session.settings.onboardingCompleted === 'boolean' &&
     typeof session.settings.usageData === 'boolean' &&
     typeof session.settings.traces === 'boolean'

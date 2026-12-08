@@ -4,23 +4,21 @@ const THEMES = ['light', 'dark', 'amoled', 'semi-amoled', 'cmlk'] as const;
 const EMOJI_PATTERN = /\p{Extended_Pictographic}/u;
 
 const SYNTHETIC_SESSION = {
-  authenticated: true,
-  onboardingCompleted: true,
   user: {
     id: 'owner-synthetic',
     name: 'Synthetic Owner',
     email: 'owner@example.invalid',
+    avatarUrl: null,
   },
   settings: {
     theme: 'dark',
-    language: 'en',
-    dateFormat: 'auto',
-    timeZone: 'UTC',
+    onboardingCompleted: true,
+    usageData: false,
+    traces: false,
   },
   capabilities: {
-    localFiles: false,
-    computerUse: false,
-    browser: true,
+    developer: false,
+    traces: false,
   },
 };
 
@@ -156,7 +154,29 @@ async function installSyntheticRuntime(page: Page, theme: string) {
       return json({ totalCostUsd: 0, entries: [] });
     }
     if (url.pathname === '/api/pages') {
-      return json({ pages: [] });
+      return json([]);
+    }
+    if (url.pathname === '/api/artifacts') {
+      return json({
+        items: [
+          {
+            id: 'art-1',
+            pageId: null,
+            title: 'Weekly Brief',
+            name: 'weekly-brief.html',
+            kind: 'document',
+            mimeType: 'text/html',
+            size: 2048,
+            versionsCount: 2,
+            downloadFormats: ['html', 'txt'],
+            createdAt: '2026-01-01T12:00:00.000Z',
+            updatedAt: '2026-01-01T12:00:00.000Z',
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      });
     }
     if (url.pathname === '/api/approvals') {
       return json({ approvals: [] });
@@ -197,6 +217,14 @@ test.describe('visual parity and theme contract', () => {
           fullPage: false,
         });
       }
+
+      await page.goto('/pages?tab=artifacts');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.waitForLoadState('networkidle');
+      await expect(page.getByText('Weekly Brief')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Download .txt' })).toBeVisible();
+      const artifactsText = (await page.locator('body').textContent()) ?? '';
+      expect(EMOJI_PATTERN.test(artifactsText)).toBe(false);
     });
   }
 });
