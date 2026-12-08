@@ -344,6 +344,25 @@ impl<'a> Snapshot<'a> {
         if let Some(at) = task.get("archivedAt").filter(|at| !at.is_null()) {
             view["archivedAt"] = at.clone();
         }
+        let finish_message_id = task
+            .get("finishMessageId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                if text(task, "state") == "open" {
+                    return None;
+                }
+                self.messages_for(task)
+                    .into_iter()
+                    .rev()
+                    .find(|msg| text(msg, "role") == "assistant" && !hidden(msg))
+                    .map(|msg| text(msg, "id"))
+                    .filter(|id| !id.is_empty())
+            });
+        if let Some(finish_id) = finish_message_id {
+            view["finishMessageId"] = json!(finish_id);
+        }
         let unread = self.unread(task);
         if unread > 0 {
             view["unread"] = json!(unread);

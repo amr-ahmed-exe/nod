@@ -1570,6 +1570,43 @@ fn ensure_network(
     Ok(())
 }
 
+const LOW_MEMORY_HOST_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+fn default_container_memory(total_memory_bytes: Option<u64>, is_browser: bool) -> &'static str {
+    if total_memory_bytes.is_some_and(|bytes| bytes <= LOW_MEMORY_HOST_BYTES) {
+        if is_browser { "768m" } else { "512m" }
+    } else {
+        "1g"
+    }
+}
+
+fn host_total_memory_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let content = std::fs::read_to_string("/proc/meminfo").ok()?;
+        for line in content.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+                return Some(kb.saturating_mul(1024));
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn container_memory_budget(env_key: &str, is_browser: bool) -> String {
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| {
+            default_container_memory(host_total_memory_bytes(), is_browser).to_string()
+        })
+}
+
 fn ensure_workspace_container(
     docker: &DockerTransport,
     manifest: &RuntimeManifest,
@@ -1586,7 +1623,7 @@ fn ensure_workspace_container(
     if container_ensure_or_remove(docker, &name) {
         return Ok(());
     }
-    let ws_mem = std::env::var("NOD_WORKSPACE_MEMORY").unwrap_or_else(|_| "1g".to_string());
+    let ws_mem = container_memory_budget("NOD_WORKSPACE_MEMORY", false);
     let out = docker
         .run(
             &[
@@ -1645,7 +1682,7 @@ fn ensure_browser_container(
     if container_ensure_or_remove(docker, &name) {
         return Ok(());
     }
-    let browser_mem = std::env::var("NOD_BROWSER_MEMORY").unwrap_or_else(|_| "1g".to_string());
+    let browser_mem = container_memory_budget("NOD_BROWSER_MEMORY", true);
     let out = docker
         .run(
             &[
@@ -1842,5 +1879,16 @@ mod tests {
         assert_eq!(json["engineReady"], json!(false));
         assert_eq!(json["runtime"]["unsupported"], json!(true));
         assert_eq!(json["runtime"]["needsServerConnection"], json!(true));
+    }
+
+    #[test]
+    fn container_memory_tier_scales_for_low_memory_hosts() {
+        let eight_gb = 8 * 1024 * 1024 * 1024;
+        let sixteen_gb = 16 * 1024 * 1024 * 1024;
+        assert_eq!(default_container_memory(Some(eight_gb), false), "512m");
+        assert_eq!(default_container_memory(Some(eight_gb), true), "768m");
+        assert_eq!(default_container_memory(Some(sixteen_gb), false), "1g");
+        assert_eq!(default_container_memory(Some(sixteen_gb), true), "1g");
+        assert_eq!(default_container_memory(None, false), "1g");
     }
 }

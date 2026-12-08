@@ -760,6 +760,65 @@ fn env_seconds(key: &str, fallback: u64, min: u64, max: u64) -> u64 {
         .unwrap_or(fallback)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn is_no_reply_sentinel(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.eq_ignore_ascii_case("NO_REPLY") || trimmed.eq_ignore_ascii_case("[NO_REPLY]")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn should_retry_scheduled_read(
+    is_read_only: bool,
+    status_code: Option<u16>,
+    attempt: u8,
+) -> bool {
+    is_read_only && attempt == 0 && matches!(status_code, Some(429 | 502 | 503 | 504))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn schedule_first_morning_brief_if_eligible(
+    store: &Store,
+    owner: &str,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let has_model = models_internal(store)
+        .get("selection")
+        .and_then(|s| s.get("connectionId"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty() && id != super::DEMO_CONNECTION);
+    if !has_model {
+        return None;
+    }
+    let already_created = store.all("schedules").into_iter().any(|s| {
+        s.get("owner")
+            .and_then(Value::as_str)
+            .is_none_or(|o| o == owner)
+            && s.get("firstMorningBrief").and_then(Value::as_bool) == Some(true)
+    });
+    if already_created {
+        return None;
+    }
+    let id = uuid();
+    let run_at = iso(now + ChronoDuration::hours(24));
+    let record = json!({
+        "id": id,
+        "owner": owner,
+        "kind": "once",
+        "title": "Morning brief",
+        "prompt": "Prepare a concise morning brief from connected apps.",
+        "runAt": run_at,
+        "nextRun": run_at,
+        "timeZone": "UTC",
+        "enabled": true,
+        "firstMorningBrief": true,
+        "revision": 1,
+        "createdAt": iso(now),
+        "updatedAt": iso(now)
+    });
+    store.put("schedules", &id, &record).ok()?;
+    Some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1113,5 +1172,40 @@ mod tests {
             run["error"],
             json!("Nod restarted before this run finished.")
         );
+    }
+
+    #[test]
+    fn no_reply_sentinel_delivers_messages_mentioning_no_reply_email() {
+        assert!(is_no_reply_sentinel("NO_REPLY"));
+        assert!(is_no_reply_sentinel("  [no_reply] "));
+        assert!(!is_no_reply_sentinel(
+            "An email arrived from no_reply@example.com about your flight."
+        ));
+    }
+
+    #[test]
+    fn scheduled_read_retry_never_retries_writes_or_second_attempt() {
+        assert!(should_retry_scheduled_read(true, Some(503), 0));
+        assert!(should_retry_scheduled_read(true, Some(429), 0));
+        assert!(!should_retry_scheduled_read(true, Some(503), 1));
+        assert!(!should_retry_scheduled_read(false, Some(503), 0));
+        assert!(!should_retry_scheduled_read(true, Some(400), 0));
+    }
+
+    #[test]
+    fn first_morning_brief_requires_model_and_schedules_once() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        assert!(
+            schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now).is_none()
+        );
+        store.update_setting(
+            "models",
+            &json!({ "selection": { "connectionId": "conn-1", "modelId": "gpt-4o" } }),
+        );
+        let first = schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now);
+        assert!(first.is_some());
+        let second = schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now);
+        assert!(second.is_none());
     }
 }

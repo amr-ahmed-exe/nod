@@ -2503,14 +2503,17 @@ fn handle_approval(
     approved: bool,
     callback_id: &str,
 ) {
-    let notice = match find_approval_id(store, provider_message_id) {
+    let (notice, answered) = match find_approval_id(store, provider_message_id) {
         Some(approval_id) => match decide_approval(store, live, &approval_id, approved) {
-            Ok(()) => "Answer recorded.",
-            Err(_) => "No answer was recorded for this tap.",
+            Ok(()) => ("Answer recorded.", true),
+            Err(_) => ("No answer was recorded for this tap.", false),
         },
-        None => "No answer was recorded for this tap.",
+        None => ("No answer was recorded for this tap.", false),
     };
     answer_callback(store, callback_id, notice);
+    if answered {
+        clear_telegram_reply_markup(store, provider_message_id);
+    }
 }
 
 fn decide_approval(
@@ -2565,6 +2568,47 @@ fn answer_callback(store: &Store, callback_id: &str, notice: &str) {
         "answerCallbackQuery",
         &json!({ "callback_query_id": callback_id, "text": notice }),
     );
+}
+
+fn clear_telegram_reply_markup(store: &Store, provider_message_id: &str) {
+    let Some((chat_raw, msg_raw)) = provider_message_id.split_once(':') else {
+        return;
+    };
+    let (Ok(chat_id), Ok(message_id)) = (chat_raw.parse::<i64>(), msg_raw.parse::<i64>()) else {
+        return;
+    };
+    let Some(doc) = config(store, "telegram") else {
+        return;
+    };
+    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+        return;
+    };
+    if token.is_empty() {
+        return;
+    }
+    let _ = telegram_request(
+        &token,
+        "editMessageReplyMarkup",
+        &json!({
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "reply_markup": { "inline_keyboard": [] }
+        }),
+    );
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn format_telegram_choice_label(index: usize, label: &str, max_chars: usize) -> String {
+    let full = format!("{}. {}", index + 1, label.trim());
+    if full.chars().count() <= max_chars {
+        return full;
+    }
+    if max_chars <= 1 {
+        return full.chars().take(max_chars).collect();
+    }
+    let mut clipped: String = full.chars().take(max_chars - 1).collect();
+    clipped.push('…');
+    clipped
 }
 
 fn main_thread(store: &Store) -> Option<String> {
@@ -3599,5 +3643,18 @@ mod tests {
         assert_eq!(selected["status"], json!("fulfilled"));
         assert_eq!(selected["selectedOptionIds"], json!([second]));
         assert!(!reply.is_empty());
+    }
+
+    #[test]
+    fn telegram_choice_labels_are_numbered_and_utf8_safe() {
+        assert_eq!(
+            format_telegram_choice_label(0, "Option A", 60),
+            "1. Option A"
+        );
+        let long = "a".repeat(80);
+        let clipped = format_telegram_choice_label(1, &long, 20);
+        assert_eq!(clipped.chars().count(), 20);
+        assert!(clipped.starts_with("2. "));
+        assert!(clipped.ends_with('…'));
     }
 }

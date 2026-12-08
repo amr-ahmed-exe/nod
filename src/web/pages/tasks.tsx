@@ -32,6 +32,7 @@ import { NewPlan, PlanToast, ScheduleTask } from '../components/plan-controls';
 import { Button, Loading, Notice } from '../components/ui';
 import { MessageText } from '../components/message';
 import { usePageData } from '../hooks/use-page-data';
+import { desktopSettingsAvailable } from '../lib/desktop';
 import { captureAnalytics } from '../lib/analytics';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { post, errorMessage } from '../lib/api';
@@ -307,6 +308,18 @@ export function TaskCard({
               <p className="task-preview-meta">Owner update queued</p>
             )}
             <div className="task-preview-actions">
+              {closed(task) && task.finishMessageId && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    captureAnalytics('task_action', { action: 'open_chat' });
+                    showMessage(task.finishMessageId!);
+                  }}
+                >
+                  Jump to finish
+                </Button>
+              )}
               {handoffMessage ? (
                 <Button
                   variant="ghost"
@@ -441,6 +454,17 @@ export function Scheduled({
   useEffect(() => {
     if (hasActiveInactiveSchedule && inactiveGroup.current) inactiveGroup.current.open = true;
   }, [hasActiveInactiveSchedule, showInactiveByDefault]);
+  const [sleepReminderDismissed, setSleepReminderDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem('nod.desktopSleepReminderDismissed') === '1';
+    } catch {
+      return true;
+    }
+  });
+  const showSleepReminder =
+    desktopSettingsAvailable() &&
+    !sleepReminderDismissed &&
+    upcoming.some((s) => !(s as Schedule & { firstMorningBrief?: boolean }).firstMorningBrief);
   const empty = Boolean(schedules.data && !schedules.data.length);
   return (
     <div className="content-page secondary-page tasks-page">
@@ -454,6 +478,23 @@ export function Scheduled({
           {!empty && <NewPlan onAsk={onAsk} />}
         </div>
       </header>
+      {showSleepReminder && (
+        <Notice>
+          Scheduled runs need this computer awake at the scheduled time.{' '}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              try {
+                window.localStorage.setItem('nod.desktopSleepReminderDismissed', '1');
+              } catch {}
+              setSleepReminderDismissed(true);
+            }}
+          >
+            Got it
+          </Button>
+        </Notice>
+      )}
       {schedules.error && (
         <LoadError
           what="schedules"
@@ -469,30 +510,6 @@ export function Scheduled({
           refreshing={tasks.refreshing}
           retry={tasks.refresh}
         />
-      )}
-      {open.length > 0 && (
-        <div className="saved-plan-list open-task-list">
-          {open.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              live={activity.find((item) => item.taskId === task.id)}
-            />
-          ))}
-        </div>
-      )}
-      {finished.length > 0 && (
-        <details className="schedule-inactive">
-          <summary>
-            Finished <span>{finished.length}</span>
-            <ChevronDown size={16} aria-hidden="true" />
-          </summary>
-          <div className="saved-plan-list">
-            {finished.map((task) => (
-              <TaskCard key={task.id} task={task} />
-            ))}
-          </div>
-        </details>
       )}
       {!schedules.data ? (
         schedules.loading && <Pending label="Loading schedules…" />
@@ -525,6 +542,30 @@ export function Scheduled({
             </section>
           ) : (
             <p className="muted">No upcoming schedules.</p>
+          )}
+          {open.length > 0 && (
+            <div className="saved-plan-list open-task-list">
+              {open.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  live={activity.find((item) => item.taskId === task.id)}
+                />
+              ))}
+            </div>
+          )}
+          {finished.length > 0 && (
+            <details className="schedule-inactive">
+              <summary>
+                Finished <span>{finished.length}</span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              <div className="saved-plan-list">
+                {finished.map((task) => (
+                  <TaskCard key={task.id} task={task} />
+                ))}
+              </div>
+            </details>
           )}
           {inactive.length > 0 && (
             <details className="schedule-inactive" ref={inactiveGroup} open={showInactiveByDefault}>

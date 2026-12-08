@@ -31,6 +31,197 @@ pub enum StreamEvent<'a> {
     Delta(&'a str),
 }
 
+pub fn normalize_tool_schema(value: &Value) -> Value {
+    normalize_provider_schema(value, false)
+}
+
+fn schema_json_type(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Null => Some("null"),
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(_) => Some("number"),
+        Value::String(_) => Some("string"),
+        Value::Array(_) => Some("array"),
+        Value::Object(_) => Some("object"),
+    }
+}
+
+fn schema_enum_type(values: &[Value]) -> Option<&'static str> {
+    let first = values.first().and_then(schema_json_type)?;
+    if values
+        .iter()
+        .all(|item| schema_json_type(item) == Some(first))
+    {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn schema_branch_type(branch: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    let items = branch.get("enum").and_then(Value::as_array)?;
+    if items.is_empty() {
+        return None;
+    }
+    let inferred = schema_enum_type(items)?;
+    match branch.get("type").and_then(Value::as_str) {
+        None => Some(inferred),
+        Some(explicit) if explicit == inferred => Some(inferred),
+        Some("integer")
+            if inferred == "number"
+                && items
+                    .iter()
+                    .all(|v| v.as_i64().is_some() || v.as_u64().is_some()) =>
+        {
+            Some("integer")
+        }
+        _ => None,
+    }
+}
+
+fn normalize_provider_schema(value: &Value, in_map: bool) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| normalize_provider_schema(item, false))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut result = serde_json::Map::new();
+            for (key, item) in map {
+                let normalized = if in_map
+                    || matches!(
+                        key.as_str(),
+                        "items"
+                            | "additionalProperties"
+                            | "contains"
+                            | "propertyNames"
+                            | "not"
+                            | "if"
+                            | "then"
+                            | "else"
+                            | "anyOf"
+                            | "oneOf"
+                            | "allOf"
+                            | "prefixItems"
+                    ) {
+                    normalize_provider_schema(item, false)
+                } else if matches!(
+                    key.as_str(),
+                    "properties"
+                        | "patternProperties"
+                        | "$defs"
+                        | "definitions"
+                        | "dependentSchemas"
+                ) {
+                    normalize_provider_schema(item, true)
+                } else {
+                    item.clone()
+                };
+                result.insert(key.clone(), normalized);
+            }
+            if in_map {
+                return Value::Object(result);
+            }
+
+            if let Some(literal) = result.remove("const") {
+                let next_enum = match result.get("enum").and_then(Value::as_array) {
+                    Some(existing) => {
+                        if existing.iter().any(|item| item == &literal) {
+                            vec![literal]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    None => vec![literal],
+                };
+                result.insert("enum".to_string(), Value::Array(next_enum));
+            }
+
+            if let Some(any_of) = result.get("anyOf").and_then(Value::as_array).cloned()
+                && !any_of.is_empty()
+                && !["oneOf", "allOf", "not"]
+                    .iter()
+                    .any(|key| result.contains_key(*key))
+                && any_of.iter().all(|branch| {
+                    branch
+                        .as_object()
+                        .is_some_and(|obj| obj.keys().all(|k| k == "enum" || k == "type"))
+                })
+            {
+                let types: Vec<Option<&'static str>> = any_of
+                    .iter()
+                    .map(|b| b.as_object().and_then(schema_branch_type))
+                    .collect();
+                if let Some(Some(shared)) = types.first().copied()
+                    && types.iter().all(|t| *t == Some(shared))
+                    && result
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_none_or(|t| t == shared)
+                {
+                    let mut merged: Vec<Value> = Vec::new();
+                    for branch in &any_of {
+                        if let Some(items) = branch.get("enum").and_then(Value::as_array) {
+                            for item in items {
+                                if !merged.iter().any(|seen| seen == item) {
+                                    merged.push(item.clone());
+                                }
+                            }
+                        }
+                    }
+                    if let Some(existing) = result.get("enum").and_then(Value::as_array) {
+                        merged.retain(|item| existing.iter().any(|allowed| allowed == item));
+                    }
+                    if !merged.is_empty() {
+                        result.remove("anyOf");
+                        result.insert("type".to_string(), Value::String(shared.to_string()));
+                        result.insert("enum".to_string(), Value::Array(merged));
+                    }
+                }
+            }
+
+            if !result.contains_key("type")
+                && ![
+                    "anyOf",
+                    "oneOf",
+                    "allOf",
+                    "not",
+                    "$ref",
+                    "$dynamicRef",
+                    "$recursiveRef",
+                ]
+                .iter()
+                .any(|key| result.contains_key(*key))
+            {
+                let inferred = if let Some(items) = result.get("enum").and_then(Value::as_array) {
+                    schema_enum_type(items)
+                } else if result.contains_key("properties")
+                    || result.get("required").and_then(Value::as_array).is_some()
+                {
+                    Some("object")
+                } else if result.contains_key("items")
+                    || result
+                        .get("prefixItems")
+                        .and_then(Value::as_array)
+                        .is_some()
+                {
+                    Some("array")
+                } else {
+                    None
+                };
+                if let Some(kind) = inferred {
+                    result.insert("type".to_string(), Value::String(kind.to_string()));
+                }
+            }
+
+            Value::Object(result)
+        }
+        other => other.clone(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
     pub name: String,
@@ -1373,7 +1564,7 @@ where
                 "function": {
                     "name": t.name,
                     "description": t.description,
-                    "parameters": t.parameters
+                    "parameters": normalize_tool_schema(&t.parameters)
                 }
             })
         })
@@ -1848,7 +2039,7 @@ where
             json!({
                 "name": t.name,
                 "description": t.description,
-                "input_schema": t.parameters
+                "input_schema": normalize_tool_schema(&t.parameters)
             })
         })
         .collect();
@@ -2038,7 +2229,7 @@ where
             json!({
                 "name": t.name,
                 "description": t.description,
-                "parameters": t.parameters
+                "parameters": normalize_tool_schema(&t.parameters)
             })
         })
         .collect();
@@ -2676,5 +2867,36 @@ mod tests {
         assert_eq!(called[0].1["title"], json!("Reading"));
         assert_eq!(outcome.text, "Created your page!");
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn tool_schema_normalization_flattens_const_anyof_and_infers_types() {
+        let raw = json!({
+            "properties": {
+                "mode": {
+                    "anyOf": [
+                        { "const": "fast" },
+                        { "const": "deep" }
+                    ]
+                },
+                "items": {
+                    "items": { "enum": ["a", "b"] }
+                }
+            },
+            "required": ["mode"]
+        });
+        let normalized = normalize_tool_schema(&raw);
+        assert_eq!(normalized["type"], json!("object"));
+        assert_eq!(normalized["properties"]["mode"]["type"], json!("string"));
+        assert_eq!(
+            normalized["properties"]["mode"]["enum"],
+            json!(["fast", "deep"])
+        );
+        assert!(normalized["properties"]["mode"].get("anyOf").is_none());
+        assert_eq!(normalized["properties"]["items"]["type"], json!("array"));
+        assert_eq!(
+            normalized["properties"]["items"]["items"]["type"],
+            json!("string")
+        );
     }
 }

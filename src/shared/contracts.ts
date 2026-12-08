@@ -315,6 +315,7 @@ export interface Task {
   archivedAt?: string;
   unread?: number;
   messageId?: string | null;
+  finishMessageId?: string | null;
   steps?: string[];
   stepIndex?: number;
   revision?: number;

@@ -1,18 +1,37 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrowLeft } from './components/icons';
 import { Chat } from './pages/chat';
 import { ChatList } from './components/chat-list';
-import { Usage } from './pages/usage';
-import { Vault } from './pages/vault';
-import { Apps } from './pages/apps';
-import { Channels } from './pages/channels';
-import { Payment } from './pages/payment';
-import { Scheduled } from './pages/tasks';
-import { Jobs } from './pages/jobs';
-import { Pages } from './pages/pages';
-import { Bots } from './pages/bots';
 import type { ModelSelection } from '../shared/models';
-import { PreparedWork } from './pages/prepared';
+
+const Usage = lazy(() => import('./pages/usage').then((m) => ({ default: m.Usage })));
+const Vault = lazy(() => import('./pages/vault').then((m) => ({ default: m.Vault })));
+const Apps = lazy(() => import('./pages/apps').then((m) => ({ default: m.Apps })));
+const Channels = lazy(() => import('./pages/channels').then((m) => ({ default: m.Channels })));
+const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
+const Scheduled = lazy(() => import('./pages/tasks').then((m) => ({ default: m.Scheduled })));
+const Jobs = lazy(() => import('./pages/jobs').then((m) => ({ default: m.Jobs })));
+const Pages = lazy(() => import('./pages/pages').then((m) => ({ default: m.Pages })));
+const Bots = lazy(() => import('./pages/bots').then((m) => ({ default: m.Bots })));
+const PreparedWork = lazy(() =>
+  import('./pages/prepared').then((m) => ({ default: m.PreparedWork })),
+);
+const BrowserWindow = lazy(() =>
+  import('./pages/browser').then((m) => ({ default: m.BrowserWindow })),
+);
+const Privacy = lazy(() => import('./pages/privacy').then((m) => ({ default: m.Privacy })));
+const Onboarding = lazy(() =>
+  import('./pages/onboarding').then((m) => ({ default: m.Onboarding })),
+);
 import { useAppState } from './hooks/use-app-state';
 import { useChatUnread } from './hooks/use-chat-unread';
 import { useBrowserNotifications } from './hooks/use-browser-notifications';
@@ -31,12 +50,9 @@ import { createFeedbackCapture } from './lib/feedback-capture';
 import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
 import { api } from './lib/api';
 import { appPagePath, preparedWorkId } from '../shared/app-links';
-import { BrowserWindow } from './pages/browser';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountPreferences, AccountUpdate, SessionResponse } from '../shared/account';
 import type { useSession } from './hooks/use-session';
-import { Privacy } from './pages/privacy';
-import { Onboarding } from './pages/onboarding';
 import { SurveyCard } from './components/survey-card';
 import { AccountSettings, isSettingsPage, settingsSections } from './components/account-settings';
 import { capturePageview } from './lib/analytics';
@@ -891,15 +907,19 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
       {updating ? (
         <SetupProgress title="Updating Nod…" description="Nod reopens when it’s done." />
       ) : /^\/privacy\/?$/.test(path) ? (
-        <Privacy />
+        <Suspense fallback={<ChatSkeleton />}>
+          <Privacy />
+        </Suspense>
       ) : (
-        <AccountApp
-          sessionState={sessionState}
-          path={path}
-          setPath={setPath}
-          feedbackRequest={feedbackRequest}
-          onFeedbackHandled={() => setFeedbackRequest(0)}
-        />
+        <Suspense fallback={<ChatSkeleton />}>
+          <AccountApp
+            sessionState={sessionState}
+            path={path}
+            setPath={setPath}
+            feedbackRequest={feedbackRequest}
+            onFeedbackHandled={() => setFeedbackRequest(0)}
+          />
+        </Suspense>
       )}
       {desktopSettingsAvailable() && !updating && (
         <div className="desktop-toasts">
