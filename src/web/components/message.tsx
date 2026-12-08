@@ -17,8 +17,8 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { choiceAnswerText, splitQuestion } from '../../shared/answer-choices';
 import type { Activity, Message } from '../../shared/contracts';
-import { describeModelFailure } from '../../shared/model-quota';
-import { ModelFailureCard } from './model-failure';
+import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
+import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
 import { reactionEmoji } from '../../shared/emoji';
 import {
@@ -62,7 +62,7 @@ import { Tooltip } from './tooltip';
 import type { ImagePreview } from './attachment-images';
 import { MessagePresentation } from './message-presentation';
 import { CardPickContext, type CardPick } from './presentation-cards';
-import { BugReportCard } from './bug-report-card';
+import { BugReportCard, BugReportNotice } from './bug-report-card';
 import { ScheduleRunTrack } from './schedule-run';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
@@ -368,6 +368,7 @@ export function MessageBubble({
   arriving = false,
   onReply,
   onRetry,
+  modelRecovery,
   onAnswer,
   onDismiss,
   answersDisabled,
@@ -398,6 +399,7 @@ export function MessageBubble({
   arriving?: boolean;
   onReply?(quote?: string): void;
   onRetry?(): void;
+  modelRecovery?: ModelRecovery;
   onAnswer?: AnswerChoicesProps['onAnswer'];
   onDismiss?(): Promise<boolean>;
   answersDisabled?: boolean;
@@ -936,6 +938,13 @@ export function MessageBubble({
     !run && message.role === 'assistant' && message.streamId?.startsWith('model-failure:')
       ? describeModelFailure(message.text)
       : undefined;
+  const unexpectedError =
+    !run &&
+    message.role === 'assistant' &&
+    message.streamId?.startsWith('failure:') &&
+    message.presentation?.type === 'bug-report'
+      ? message.presentation
+      : undefined;
   return (
     <article
       ref={articleElement}
@@ -949,13 +958,32 @@ export function MessageBubble({
       <div className="message-content">
         {work && <WorkLabel work={work} />}
         {run && <ScheduleRunTrack run={run} />}
-        {modelFailure && <ModelFailureCard failure={modelFailure} />}
+        {modelFailure && (
+          <ModelFailureCard
+            failure={modelFailure}
+            alternative={
+              modelRecovery?.alternative ? undefined : modelFailureAlternative(message.text)
+            }
+            onRetry={modelRecovery?.tryAgain ?? (onRetry && !streaming ? onRetry : undefined)}
+            useAlternative={modelRecovery?.alternative}
+            retryDisabled={answersDisabled || modelRecovery?.disabled}
+          />
+        )}
+        {unexpectedError && (
+          <BugReportNotice
+            draftId={unexpectedError.draftId}
+            title={unexpectedError.title}
+            summary={unexpectedError.summary}
+            details={message.text}
+          />
+        )}
         <div
           className="message-row"
           hidden={
             run?.outcome === 'failed' ||
             (run && message.text === scheduleRunText(run)) ||
             Boolean(modelFailure) ||
+            Boolean(unexpectedError) ||
             !hasBubbleContent
           }
         >
@@ -1070,6 +1098,7 @@ export function MessageBubble({
                 (!outsideCard || cardInRow) &&
                 message.presentation.type !== 'apps' &&
                 message.presentation.type !== 'schedule-run' &&
+                !unexpectedError &&
                 (message.presentation.type === 'bug-report' ? (
                   <BugReportCard
                     key={message.presentation.draftId}
@@ -1215,7 +1244,7 @@ export function MessageBubble({
             )}
           </div>
         </div>
-        {onRetry && !streaming && (
+        {onRetry && !streaming && !modelFailure && (
           <div className="message-retry">
             <Button
               type="button"

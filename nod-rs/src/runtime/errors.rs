@@ -35,6 +35,8 @@ const UNREPAIRABLE_WSL_CODES: &[&str] = &[
     "WSL_E_IMPORT_FAILED",
     "0x80072747",
     "0x800705b4",
+    "ERROR_TIMEOUT",
+    "WSAETIMEDOUT",
 ];
 
 const KNOWN_WSL_CODES: &[&str] = &[
@@ -52,6 +54,8 @@ const KNOWN_WSL_CODES: &[&str] = &[
     "WSL_E_IMPORT_FAILED",
     "0x80072747",
     "0x800705b4",
+    "ERROR_TIMEOUT",
+    "WSAETIMEDOUT",
 ];
 
 #[derive(Debug, Clone)]
@@ -70,6 +74,26 @@ pub struct RuntimeError {
     pub unsupported: bool,
     pub needs_server_connection: bool,
     pub actions: Vec<Value>,
+}
+
+fn normalize_wsl_failure(
+    code: &Option<String>,
+    detail: &str,
+    default_message: String,
+    default_needs_wsl: bool,
+) -> (String, bool) {
+    if code.as_deref() == Some("E_ACCESSDENIED") && detail.contains("Wsl/CallMsi/") {
+        return (
+            format!(
+                "Windows denied WSL access while WSL was installing or updating itself (E_ACCESSDENIED). A device policy or missing administrator rights can cause this. Run wsl.exe --update in a terminal opened as administrator, or ask whoever manages this PC. Then select Try again. {default_message}"
+            ),
+            false,
+        );
+    }
+    if is_unrepairable_wsl_code(detail) || code.as_deref().is_some_and(is_unrepairable_wsl_code) {
+        return (default_message, false);
+    }
+    (default_message, default_needs_wsl)
 }
 
 impl RuntimeError {
@@ -164,14 +188,25 @@ impl RuntimeError {
     }
 
     pub fn wsl_broken(code: Option<String>, message: impl AsRef<str>, redactor: &Redactor) -> Self {
+        let detail = message.as_ref();
+        let (msg, needs_wsl) = normalize_wsl_failure(
+            &code,
+            detail,
+            "WSL could not start Nod’s private computer. Restart Windows, then try again. If this repeats, install WSL from the setup screen.".to_string(),
+            true,
+        );
         let mut error = Self::new(
-            NOD_WSL_REQUIRED,
-            "WSL could not start Nod’s private computer. Restart Windows, then try again. If this repeats, install WSL from the setup screen.",
+            if needs_wsl {
+                NOD_WSL_REQUIRED
+            } else {
+                NOD_WSL_COMMAND_FAILED
+            },
+            msg,
         )
-        .step("wsl")
-        .needs_wsl();
+        .step("wsl");
+        error.needs_wsl = needs_wsl;
         error.wsl_code = code;
-        error.details = redactor.redact(message.as_ref(), DETAILS_LIMIT);
+        error.details = redactor.redact(detail, DETAILS_LIMIT);
         error
     }
 
@@ -306,10 +341,14 @@ impl RuntimeError {
         exit_code: Option<i64>,
         redactor: &Redactor,
     ) -> Self {
-        let mut error = Self::new(NOD_WSL_COMMAND_FAILED, message).step(step);
+        let detail_str = detail.as_ref();
+        let wsl_code = parse_wsl_code(detail_str);
+        let (resolved_message, _) =
+            normalize_wsl_failure(&wsl_code, detail_str, message.into(), false);
+        let mut error = Self::new(NOD_WSL_COMMAND_FAILED, resolved_message).step(step);
         error.exit_code = exit_code;
-        error.details = redactor.redact(detail.as_ref(), DETAILS_LIMIT);
-        error.wsl_code = parse_wsl_code(&error.details);
+        error.details = redactor.redact(detail_str, DETAILS_LIMIT);
+        error.wsl_code = wsl_code;
         error
     }
 
@@ -682,5 +721,28 @@ mod tests {
         let archive_err = RuntimeError::archive_required("Release feed timed out.");
         assert!(archive_err.needs_runtime_archive);
         assert!(archive_err.message.contains("Release feed timed out."));
+
+        let timeout_err = RuntimeError::wsl_broken(
+            Some("ERROR_TIMEOUT".into()),
+            "Wsl/Service/ERROR_TIMEOUT",
+            &redactor,
+        );
+        assert!(!timeout_err.needs_wsl);
+        assert_eq!(timeout_err.code, NOD_WSL_COMMAND_FAILED);
+
+        let wsa_timeout = RuntimeError::wsl_broken(
+            parse_wsl_code("Wsl/Service/WSAETIMEDOUT"),
+            "WSAETIMEDOUT timed out",
+            &redactor,
+        );
+        assert!(!wsa_timeout.needs_wsl);
+
+        let msi_denied = RuntimeError::wsl_broken(
+            Some("E_ACCESSDENIED".into()),
+            "Wsl/CallMsi/Install/E_ACCESSDENIED",
+            &redactor,
+        );
+        assert!(!msi_denied.needs_wsl);
+        assert!(msi_denied.message.contains("wsl.exe --update"));
     }
 }

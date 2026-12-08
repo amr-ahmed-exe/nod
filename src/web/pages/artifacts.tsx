@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   artifactSorts,
   artifactTypes,
@@ -9,6 +9,7 @@ import type { ArtifactEntry, ArtifactVersion } from '../../shared/contracts';
 import { ActionMenu, ActionMenuItem } from '../components/action-menu';
 import { useArtifactDrawer } from '../components/artifact-context';
 import { ArtifactWorkspace } from '../components/artifact-drawer';
+import { DataThumbnail, thumbnailKinds } from '../components/attachment-card';
 import { FileGlyph } from '../components/attachment-glyph';
 import type { ImagePreview } from '../components/attachment-images';
 import {
@@ -40,6 +41,8 @@ import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { navigate } from '../lib/navigation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 import './artifacts.css';
+
+type ThumbnailKind = ComponentProps<typeof DataThumbnail>['kind'];
 
 const typeLabels: Record<ArtifactType, string> = {
   docs: 'Docs',
@@ -120,6 +123,8 @@ function ArtifactCards({
                   <span className="artifacts-card-image" aria-hidden="true">
                     <img src={entry.artifact.url} alt="" loading="lazy" decoding="async" />
                   </span>
+                ) : kind && thumbnailKinds.has(kind) ? (
+                  <DataThumbnail item={entry.artifact} kind={kind as ThumbnailKind} wide />
                 ) : (
                   <span className="artifacts-card-blank" aria-hidden="true">
                     <FileGlyph

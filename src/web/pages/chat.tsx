@@ -927,6 +927,16 @@ export function Chat({
     !beforeLast.cardAnswer
       ? beforeLast.text
       : undefined;
+  const cardRecovery =
+    modelFailed && !state.configuration.modelIssue && describeModelFailure(lastMessage.text)
+      ? {
+          tryAgain: Boolean(failedRequest),
+          ...(modelAdvice && state.configuration.modelAlternative
+            ? { alternative: state.configuration.modelAlternative.label }
+            : {}),
+          disabled: recovering || working || sending,
+        }
+      : undefined;
   const chatWork =
     connected && !startsChat ? live.find((item) => own(item) && !item.runId) : undefined;
   const lastOwner = allMessages.findLast((message) => message.role === 'user');
@@ -2764,6 +2774,22 @@ export function Chat({
                       }
                       taskStopped={approvalTask(message)?.status === 'cancelled'}
                       answersDisabled={sending || !state.configuration.llmReady || welcoming}
+                      modelRecovery={
+                        cardRecovery && message.id === lastMessage?.id
+                          ? {
+                              ...(cardRecovery.tryAgain ? { tryAgain: () => void recover() } : {}),
+                              ...(cardRecovery.alternative
+                                ? {
+                                    alternative: {
+                                      label: cardRecovery.alternative,
+                                      use: () => void recover(state.configuration.modelAlternative),
+                                    },
+                                  }
+                                : {}),
+                              disabled: cardRecovery.disabled,
+                            }
+                          : undefined
+                      }
                       onRetry={
                         message.role === 'assistant' &&
                         message.retryable &&
@@ -3153,6 +3179,7 @@ export function Chat({
             )}
           {state.configuration.llmReady &&
             !state.chatRecovery &&
+            !cardRecovery &&
             (state.configuration.modelIssue ||
               (modelFailed &&
                 (failedRequest || (modelAdvice && state.configuration.modelAlternative)))) &&

@@ -56,25 +56,43 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
 }
 
-fn view(ctx: &Ctx) -> Reply {
+fn build_view(ctx: &Ctx, force_refresh: bool) -> Reply {
     let prefs = preferences_state(ctx.store);
     let speech_voice = prefs.get("speechVoice").cloned().unwrap_or(Value::Null);
     let speech_reply = prefs
         .get("speechReply")
         .and_then(Value::as_str)
         .unwrap_or("auto");
-    let configured = crate::speech::configured(ctx.store);
+    let (voices, voices_error) = crate::speech::voices_for(ctx.store, force_refresh);
+    let configured = !voices.is_empty();
+    let cloud_stt = crate::speech::cloud_transcription_configured(ctx.store);
+    let transcription = crate::speech::transcription_configured(ctx.store);
     let mut body = json!({
-        "transcription": crate::speech::transcription_configured(ctx.store),
+        "transcription": transcription,
         "synthesis": configured,
-        "voices": if configured { crate::speech::voices() } else { Vec::new() },
+        "voices": voices,
         "speechVoice": speech_voice,
-        "speechReply": speech_reply
+        "speechReply": speech_reply,
+        "local": { "state": "not_downloaded" },
+        "localInput": crate::speech_local::status()
     });
-    if configured {
-        body["defaultVoice"] = json!(crate::speech::default_voice());
+    if !cloud_stt {
+        body["transcriptionFormat"] = json!("wav");
+    }
+    if let Some(default_voice) = crate::speech::default_voice_for(
+        ctx.store,
+        body["voices"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+    ) {
+        body["defaultVoice"] = json!(default_voice);
+    }
+    if let Some(error) = voices_error {
+        body["voicesError"] = json!(error);
     }
     Reply::ok(body)
+}
+
+fn view(ctx: &Ctx) -> Reply {
+    build_view(ctx, false)
 }
 
 fn prepare(ctx: &Ctx) -> Reply {
@@ -98,23 +116,27 @@ fn prepare(ctx: &Ctx) -> Reply {
             return Reply::error(400, "Check the supplied values.");
         }
     }
-    if ctx
+    let input_only = ctx
         .body
         .get("inputOnly")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-        && crate::speech::transcription_configured(ctx.store)
-    {
-        return Reply::ok(json!({ "transcription": true, "transcriptionFormat": "wav" }));
+        .unwrap_or(false);
+    let result = if input_only {
+        crate::speech::prepare_input(ctx.store)
+    } else {
+        crate::speech::prepare_all(ctx.store)
+    };
+    match result {
+        Ok(payload) => Reply::ok(payload),
+        Err(error) => Reply::json(502, json!({ "error": error, "retryable": true })),
     }
-    Reply::error(404, "On-device audio is unavailable.")
 }
 
 fn refresh(ctx: &Ctx) -> Reply {
     if !ctx.body.is_null() && !ctx.body.as_object().is_some_and(|body| body.is_empty()) {
         return Reply::error(400, "Check the supplied values.");
     }
-    view(ctx)
+    build_view(ctx, true)
 }
 
 fn preview(ctx: &Ctx) -> Reply {
@@ -141,13 +163,17 @@ fn preview(ctx: &Ctx) -> Reply {
     if body.get("locale").is_some() && locale.is_none() {
         return Reply::error(400, "Check the supplied values.");
     }
-    if !crate::speech::configured(ctx.store) {
+    let (voices, _) = crate::speech::voices_for(ctx.store, false);
+    if voices.is_empty() {
         return Reply::error(400, "Choose an available voice.");
     }
+    let default_choice = crate::speech::default_voice_for(ctx.store, &voices)
+        .unwrap_or_else(|| "openai:coral".to_string());
     let chosen = voice
         .as_str()
         .filter(|value| !value.is_empty())
-        .unwrap_or(crate::speech::default_voice());
+        .map(str::to_string)
+        .unwrap_or(default_choice);
     let language = locale
         .unwrap_or("en")
         .split(['-', '_'])
@@ -159,7 +185,7 @@ fn preview(ctx: &Ctx) -> Reply {
         .find(|(code, _)| *code == language)
         .map(|(_, value)| *value)
         .unwrap_or(PREVIEWS[0].1);
-    match crate::speech::synthesize(ctx.store, preview_text, chosen) {
+    match crate::speech::synthesize(ctx.store, preview_text, &chosen) {
         Ok((bytes, mime)) => Reply::bytes(200, bytes, mime.to_string()),
         Err(error) => Reply::error(502, error),
     }
@@ -299,6 +325,172 @@ mod tests {
         handle.join().unwrap();
         audio_handle.join().unwrap();
         assert_eq!(audio.unwrap(), "hello from audio");
+    }
+
+    #[test]
+    fn openai_stt_skips_subscription_connections_and_sends_extension_filename() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut request = server.recv().unwrap();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            assert!(body.contains("filename=\"clip.webm\""), "{body}");
+            assert!(!body.contains("Bearer oauth-sub"), "{body}");
+            let mut response = Response::from_string("{\"text\":\"api key transcript\"}");
+            response.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = request.respond(response);
+        });
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [
+                    {
+                        "id": "sub",
+                        "provider": "openai",
+                        "method": "subscription",
+                        "url": format!("http://127.0.0.1:{port}/v1"),
+                        "key": "oauth-sub",
+                        "status": "connected",
+                        "models": []
+                    },
+                    {
+                        "id": "key",
+                        "provider": "openai",
+                        "url": format!("http://127.0.0.1:{port}/v1"),
+                        "key": "sk-api",
+                        "status": "connected",
+                        "models": []
+                    }
+                ],
+                "selection": null,
+                "routes": {},
+                "backups": [],
+                "light": null
+            }),
+        );
+        let text =
+            crate::speech::transcribe(&store, b"webm-bytes", "audio/webm;codecs=opus", "clip.webm")
+                .unwrap();
+        handle.join().unwrap();
+        assert_eq!(text, "api key transcript");
+    }
+
+    #[test]
+    fn openrouter_and_elevenlabs_speech_endpoints_work() {
+        let or_server = Server::http("127.0.0.1:0").unwrap();
+        let or_port = or_server.server_addr().to_ip().unwrap().port();
+        let or_handle = std::thread::spawn(move || {
+            let mut req1 = or_server.recv().unwrap();
+            let mut b1 = String::new();
+            let _ = req1.as_reader().read_to_string(&mut b1);
+            assert!(req1.url().ends_with("/audio/transcriptions"));
+            assert!(b1.contains("openai/gpt-transcribe"), "{b1}");
+            let mut r1 = Response::from_string("{\"text\":\"openrouter words\"}");
+            r1.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = req1.respond(r1);
+
+            let mut req2 = or_server.recv().unwrap();
+            let mut b2 = String::new();
+            let _ = req2.as_reader().read_to_string(&mut b2);
+            assert!(b2.contains("hexgrad/kokoro-82m"), "{b2}");
+            assert!(b2.contains("\"voice\":\"af_heart\""), "{b2}");
+            let mut r2 = Response::from_data(vec![1, 2, 3, 4]).with_status_code(200);
+            r2.add_header(Header::from_bytes("Content-Type", "audio/mpeg").unwrap());
+            let _ = req2.respond(r2);
+        });
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "or1",
+                    "provider": "openrouter",
+                    "url": format!("http://127.0.0.1:{or_port}/api/v1"),
+                    "key": "or-key",
+                    "status": "connected",
+                    "models": []
+                }],
+                "selection": null,
+                "routes": {},
+                "backups": [],
+                "light": null
+            }),
+        );
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
+        let stt = crate::speech::transcribe(&store, b"abc", "audio/ogg", "note.ogg").unwrap();
+        assert_eq!(stt, "openrouter words");
+        let tts = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/preview",
+            json!({ "voice": "kokoro:af_heart" }),
+        );
+        assert_eq!(tts.status, 200);
+        or_handle.join().unwrap();
+
+        let el_server = Server::http("127.0.0.1:0").unwrap();
+        let el_port = el_server.server_addr().to_ip().unwrap().port();
+        let el_handle = std::thread::spawn(move || {
+            let req1 = el_server.recv().unwrap();
+            assert!(req1.url().contains("/v2/voices"));
+            let mut r1 = Response::from_string(
+                "{\"voices\":[{\"voice_id\":\"voice123\",\"name\":\"Rachel\",\"labels\":{\"accent\":\"American\"}}]}",
+            );
+            r1.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = req1.respond(r1);
+
+            let mut req2 = el_server.recv().unwrap();
+            let mut b2 = String::new();
+            let _ = req2.as_reader().read_to_string(&mut b2);
+            assert!(req2.url().contains("/v1/speech-to-text"));
+            assert!(b2.contains("scribe_v2"), "{b2}");
+            let mut r2 = Response::from_string("{\"text\":\"eleven words\"}");
+            r2.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = req2.respond(r2);
+        });
+
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "el1",
+                    "provider": "elevenlabs",
+                    "url": format!("http://127.0.0.1:{el_port}"),
+                    "key": "el-key",
+                    "status": "connected",
+                    "models": []
+                }],
+                "selection": null,
+                "routes": {},
+                "backups": [],
+                "light": null
+            }),
+        );
+        let refreshed = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/speech/voices/refresh",
+            json!({}),
+        );
+        assert_eq!(refreshed.status, 200);
+        assert_eq!(
+            refreshed.body["voices"][0]["id"],
+            json!("elevenlabs-direct:voice123")
+        );
+        let el_stt = crate::speech::transcribe(&store, b"wav", "audio/wav", "v.wav").unwrap();
+        assert_eq!(el_stt, "eleven words");
+        el_handle.join().unwrap();
     }
 
     #[test]

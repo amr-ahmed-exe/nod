@@ -12,7 +12,7 @@ import { SandboxedFrame, sandboxedDocument } from '../components/attachment-fram
 import { PageTitle } from '../components/page-title';
 import { Button, Input, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { api, apiBytes, errorMessage, post } from '../lib/api';
+import { api, apiBytes, apiResponse, errorMessage, post, responseError } from '../lib/api';
 import { subscribeAppEvents } from '../lib/app-events';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { navigate, replaceNavigation } from '../lib/navigation';
@@ -354,10 +354,17 @@ function ArtifactsLibrary({ onOpenPage }: { onOpenPage(pageId: string): void }) 
     setDownloading(key);
     setDownloadError('');
     try {
-      const result = await api<{ content: string; mimeType: string; format: string }>(
+      const response = await apiResponse(
         `/api/artifacts/${encodeURIComponent(item.id)}/download?format=${encodeURIComponent(fmt)}`,
       );
-      const blob = new Blob([result.content], { type: result.mimeType });
+      if (!response.ok) throw await responseError(response);
+      const mime = response.headers.get('content-type')?.toLowerCase() ?? '';
+      const blob = mime.includes('application/json')
+        ? await (async () => {
+            const result = (await response.json()) as { content: string; mimeType: string };
+            return new Blob([result.content], { type: result.mimeType });
+          })()
+        : await response.blob();
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       const stem = (item.name || item.title || 'artifact').replace(/\.[^.]+$/, '');

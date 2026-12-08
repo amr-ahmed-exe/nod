@@ -19,6 +19,7 @@ pub struct RuntimePaths {
     pub chat_read_cursors_path: PathBuf,
     pub state_path: PathBuf,
     pub startup_log_path: PathBuf,
+    pub wsl_install_path: PathBuf,
     pub distribution: String,
 }
 
@@ -34,6 +35,7 @@ impl RuntimePaths {
         let settings_path = runtime_root.join("settings.json");
         let preferences_path = runtime_root.join("preferences.json");
         let chat_read_cursors_path = runtime_root.join("chat-read-cursors.json");
+        let wsl_install_path = runtime_root.join("wsl-install.json");
         Self {
             data_dir,
             runtime_root,
@@ -45,6 +47,7 @@ impl RuntimePaths {
             chat_read_cursors_path,
             state_path,
             startup_log_path,
+            wsl_install_path,
             distribution,
         }
     }

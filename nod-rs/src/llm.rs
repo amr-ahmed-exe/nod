@@ -373,9 +373,9 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
             let detail: String = detail.chars().take(500).collect();
             let clean = detail.trim();
             let message = if clean.is_empty() {
-                format!("The provider rejected the request to {url} ({code}).")
+                format!("The provider rejected the request to {url} (HTTP {code}).")
             } else {
-                format!("The provider rejected the request to {url} ({code}): {clean}")
+                format!("The provider rejected the request to {url} (HTTP {code}): {clean}")
             };
             let retryable = code == 408
                 || code == 429
@@ -1231,11 +1231,7 @@ where
                     return Err(err.message);
                 }
                 if err.emitted_any || !err.retryable || index + 1 >= chain.len() {
-                    return Err(if errors.len() > 1 {
-                        errors.join("; then ")
-                    } else {
-                        err.message
-                    });
+                    return Err(errors.join("; then "));
                 }
             }
         }

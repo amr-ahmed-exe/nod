@@ -206,6 +206,53 @@ fn load_or_create_proxy_identity(store: &Store) -> Result<ProxyIdentity, String>
     })
 }
 
+struct ProxyResponse {
+    status: u16,
+    date: Option<String>,
+    content_type: Option<String>,
+    cf_ray: Option<String>,
+    body: String,
+}
+
+fn is_valid_cf_ray(ray: &str) -> bool {
+    let Some((hex, pop)) = ray.trim().split_once('-') else {
+        return false;
+    };
+    hex.len() == 16
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        && pop.len() == 3
+        && pop.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+fn blocked_cloudflare_error(
+    subject: &str,
+    status: u16,
+    content_type: Option<&str>,
+    cf_ray: Option<&str>,
+) -> Option<String> {
+    if status != 403 {
+        return None;
+    }
+    let mime = content_type?
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if mime != "text/html" {
+        return None;
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let ray_suffix = cf_ray
+        .map(str::trim)
+        .filter(|ray| is_valid_cf_ray(ray))
+        .map(|ray| format!(" (Cloudflare Ray ID 0x{ray})"))
+        .unwrap_or_default();
+    Some(format!(
+        "The {subject} received HTTP 403 at {now}{ray_suffix}."
+    ))
+}
+
 fn proxy_request_once(
     agent: &ureq::Agent,
     identity: &ProxyIdentity,
@@ -213,7 +260,7 @@ fn proxy_request_once(
     method: &str,
     path_and_query: &str,
     body_bytes: &[u8],
-) -> Result<(u16, Option<String>, String), String> {
+) -> Result<ProxyResponse, String> {
     let offset = proxy_clock_offset().lock().map(|g| *g).unwrap_or(0);
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -249,16 +296,32 @@ fn proxy_request_once(
     match resp {
         Ok(r) => {
             let status = r.status();
-            let date_hdr = r.header("date").map(str::to_string);
-            let txt = r
+            let date = r.header("date").map(str::to_string);
+            let content_type = r.header("content-type").map(str::to_string);
+            let cf_ray = r.header("cf-ray").map(str::to_string);
+            let body = r
                 .into_string()
                 .map_err(|e| format!("Could not read proxy response: {e}"))?;
-            Ok((status, date_hdr, txt))
+            Ok(ProxyResponse {
+                status,
+                date,
+                content_type,
+                cf_ray,
+                body,
+            })
         }
         Err(ureq::Error::Status(status, r)) => {
-            let date_hdr = r.header("date").map(str::to_string);
-            let txt = r.into_string().unwrap_or_default();
-            Ok((status, date_hdr, txt))
+            let date = r.header("date").map(str::to_string);
+            let content_type = r.header("content-type").map(str::to_string);
+            let cf_ray = r.header("cf-ray").map(str::to_string);
+            let body = r.into_string().unwrap_or_default();
+            Ok(ProxyResponse {
+                status,
+                date,
+                content_type,
+                cf_ray,
+                body,
+            })
         }
         Err(ureq::Error::Transport(t)) => {
             Err(format!("Could not reach app connection service: {t}"))
@@ -326,7 +389,7 @@ fn proxy_signed_request(
         }
     }
 
-    let (mut status, mut date_hdr, mut text_body) = proxy_request_once(
+    let mut resp = proxy_request_once(
         &agent,
         &identity,
         &origin,
@@ -334,10 +397,10 @@ fn proxy_signed_request(
         path_and_query,
         &payload_bytes,
     )?;
-    if status == 401
-        && let Ok(parsed) = serde_json::from_str::<Value>(&text_body)
+    if resp.status == 401
+        && let Ok(parsed) = serde_json::from_str::<Value>(&resp.body)
         && parsed.get("error").and_then(Value::as_str) == Some("expired_authentication")
-        && let Some(date_str) = date_hdr.as_deref()
+        && let Some(date_str) = resp.date.as_deref()
         && let Ok(dt) = chrono::DateTime::parse_from_rfc2822(date_str)
     {
         let local_secs = SystemTime::now()
@@ -347,7 +410,7 @@ fn proxy_signed_request(
         if let Ok(mut g) = proxy_clock_offset().lock() {
             *g = dt.timestamp() - local_secs;
         }
-        (status, date_hdr, text_body) = proxy_request_once(
+        resp = proxy_request_once(
             &agent,
             &identity,
             &origin,
@@ -356,10 +419,22 @@ fn proxy_signed_request(
             &payload_bytes,
         )?;
     }
-    let _ = date_hdr;
 
-    if !(200..300).contains(&status) {
-        let detail = serde_json::from_str::<Value>(&text_body)
+    if !(200..300).contains(&resp.status) {
+        let subject = if path_and_query == "/v2/files/upload" {
+            "file upload"
+        } else {
+            "app request"
+        };
+        if let Some(blocked) = blocked_cloudflare_error(
+            subject,
+            resp.status,
+            resp.content_type.as_deref(),
+            resp.cf_ray.as_deref(),
+        ) {
+            return Err(blocked);
+        }
+        let detail = serde_json::from_str::<Value>(&resp.body)
             .ok()
             .and_then(|v| {
                 v.get("message")
@@ -367,13 +442,14 @@ fn proxy_signed_request(
                     .and_then(Value::as_str)
                     .map(str::to_string)
             })
-            .unwrap_or_else(|| text_body.chars().take(240).collect());
+            .unwrap_or_else(|| resp.body.chars().take(240).collect());
         return Err(format!(
-            "App connection service returned HTTP {status}: {detail}"
+            "App connection service returned HTTP {}: {detail}",
+            resp.status
         ));
     }
 
-    serde_json::from_str(&text_body)
+    serde_json::from_str(&resp.body)
         .map_err(|_| "App connection service returned invalid JSON.".to_string())
 }
 
@@ -4828,5 +4904,26 @@ mod tests {
             200
         );
         assert!(store.get("apps", id).is_none());
+    }
+
+    #[test]
+    fn cloudflare_403_html_formats_timestamp_and_ray_id() {
+        let msg = blocked_cloudflare_error(
+            "file upload",
+            403,
+            Some("text/html; charset=UTF-8"),
+            Some("9123456789abcdef-FRA"),
+        )
+        .expect("blocked html 403");
+        assert!(msg.starts_with("The file upload received HTTP 403 at "));
+        assert!(msg.contains("(Cloudflare Ray ID 0x9123456789abcdef-FRA)"));
+
+        let no_ray = blocked_cloudflare_error("app request", 403, Some("text/html"), Some("bad"))
+            .expect("blocked without valid ray");
+        assert!(!no_ray.contains("Ray ID"));
+
+        assert!(
+            blocked_cloudflare_error("app request", 403, Some("application/json"), None).is_none()
+        );
     }
 }

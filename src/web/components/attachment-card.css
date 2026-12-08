@@ -183,6 +183,21 @@
   height: 100%;
 }
 
+.attachment-card-preview.is-wide {
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 16 / 10;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+  container-type: inline-size;
+}
+
+.attachment-card-preview.is-wide .attachment-card-preview-content {
+  width: 250cqw;
+  height: 156.25cqw;
+  transform: scale(0.4);
+}
+
 .attachment-card-preview .attachment-pdf-page {
   display: block;
   padding: 0;

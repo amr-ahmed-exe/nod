@@ -334,6 +334,13 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
         Some(message) => message,
         None => return Reply::error(404, "Message not found."),
     };
+    if target
+        .get("owner")
+        .and_then(Value::as_str)
+        .is_some_and(|owner| owner != ctx.owner)
+    {
+        return Reply::error(404, "Message not found.");
+    }
     let hidden = target
         .get("hiddenAt")
         .map(|value| !value.is_null())
@@ -379,6 +386,12 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
 pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
+    let audio_caption = ctx
+        .body
+        .get("audioCaption")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let from_audio = flag(&ctx.body, "fromAudio", false);
     let attachment_ids: Vec<String> = ctx
         .body
         .get("attachmentIds")
@@ -387,15 +400,26 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             items
                 .iter()
                 .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
                 .map(str::to_string)
                 .collect()
         })
         .unwrap_or_default();
-    let mut attachments: Vec<Value> = attachment_ids
-        .iter()
-        .filter_map(|id| ctx.store.get("artifacts", id))
-        .map(|artifact| artifact_view(&artifact))
-        .collect();
+    let mut attachments: Vec<Value> = Vec::with_capacity(attachment_ids.len());
+    for id in &attachment_ids {
+        let Some(artifact) = ctx.store.get("artifacts", id) else {
+            return Reply::error(400, "An attachment is unavailable.");
+        };
+        if artifact
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_some_and(|owner| owner != ctx.owner)
+        {
+            return Reply::error(400, "An attachment is unavailable.");
+        }
+        attachments.push(artifact_view(&artifact));
+    }
 
     let message_id = super::text(&ctx.body, "clientMessageId");
     let message_id = if message_id.trim().is_empty() {
@@ -403,14 +427,27 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     } else {
         message_id
     };
+    let requested_thread = super::text(&ctx.body, "threadId");
     if let Some(existing) = ctx.store.get("messages", &message_id) {
-        return Reply::ok(json!({
+        if existing
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_some_and(|owner| owner != ctx.owner)
+            || (!requested_thread.is_empty() && text(&existing, "threadId") != requested_thread)
+        {
+            return Reply::error(409, "This message ID is already in use.");
+        }
+        let mut replay = json!({
             "threadId": super::text(&existing, "threadId"),
             "turnId": super::text(&existing, "turnId"),
             "messageId": message_id,
             "messageText": super::text(&existing, "text"),
             "attachments": existing.get("attachments").cloned().unwrap_or(json!([]))
-        }));
+        });
+        if let Some(cap) = existing.get("audioCaption").and_then(Value::as_str) {
+            replay["audioCaption"] = json!(cap);
+        }
+        return Reply::ok(replay);
     }
 
     let clear = message_text.eq_ignore_ascii_case("/clear")
@@ -562,6 +599,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
 
     let mut user = json!({
         "id": message_id.clone(),
+        "owner": ctx.owner,
         "threadId": thread.clone(),
         "role": "user",
         "text": message_text.clone(),
@@ -574,6 +612,9 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     });
     if !display_text.is_empty() && display_text != message_text {
         user["displayText"] = json!(display_text);
+    }
+    if let Some(ref caption) = audio_caption {
+        user["audioCaption"] = json!(caption);
     }
     if !reply_id.is_empty() {
         user["replyToMessageId"] = json!(reply_id);
@@ -715,7 +756,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             "turnId": turn_id,
             "messageId": message_id,
             "messageText": message_text,
-            "attachments": [],
+            "attachments": attachments,
             "roomId": room.room_id
         }));
     }
@@ -1128,6 +1169,30 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
                         format!("Saved {}", names.join(", "))
                     };
                 }
+                if !clean_answer.trim().is_empty()
+                    && let Some((audio_bytes, audio_mime)) = crate::speech::synthesize_reply(
+                        worker_store.as_ref(),
+                        &clean_answer,
+                        from_audio,
+                    )
+                    && let Ok(speech_id) = worker_store.put_blob(&audio_bytes)
+                {
+                    let speech_doc = json!({
+                        "id": speech_id,
+                        "owner": worker_owner,
+                        "name": "reply.mp3",
+                        "mimeType": audio_mime,
+                        "size": audio_bytes.len(),
+                        "url": format!("/api/artifacts/{speech_id}"),
+                        "createdAt": iso_now()
+                    });
+                    if worker_store
+                        .put("artifacts", &speech_id, &speech_doc)
+                        .is_ok()
+                    {
+                        tool_attachments.push(artifact_view(&speech_doc));
+                    }
+                }
                 Ok((clean_answer, thinking, tool_attachments))
             }
             Err(err) => Err(err),
@@ -1157,8 +1222,11 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "turnId": turn_id,
         "messageId": message_id,
         "messageText": message_text,
-        "attachments": []
+        "attachments": attachments
     });
+    if let Some(ref caption) = audio_caption {
+        receipt["audioCaption"] = json!(caption);
+    }
     if let Some(choice) = &choice {
         receipt["interaction"] = json!({
             "id": choice.id,
@@ -3074,6 +3142,7 @@ fn complete_turn_for_bot(
             if let Some(question) = question {
                 let message = json!({
                     "id": uuid(),
+                    "owner": target.owner,
                     "threadId": target.thread,
                     "botId": target.bot_id,
                     "botName": target.bot_name,
@@ -3101,6 +3170,7 @@ fn complete_turn_for_bot(
             let assistant_id = uuid();
             let message = json!({
                 "id": assistant_id,
+                "owner": target.owner,
                 "threadId": target.thread,
                 "botId": target.bot_id,
                 "botName": target.bot_name,
@@ -3125,6 +3195,7 @@ fn complete_turn_for_bot(
             let assistant_id = uuid();
             let message = json!({
                 "id": assistant_id,
+                "owner": target.owner,
                 "threadId": target.thread,
                 "botId": target.bot_id,
                 "botName": target.bot_name,

@@ -1,5 +1,5 @@
 use super::{Ctx, Reply, chat, text};
-use crate::util::iso_now;
+use crate::util::{iso_now, sha256_hex};
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -18,10 +18,8 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/prepared") => Some(prepared_index(ctx)),
         ("GET", "/api/access") => Some(Reply::ok(json!({ "rules": [], "enabled": true }))),
         ("POST", "/api/messages/audio") => Some(audio(ctx)),
-        ("GET", "/api/artifacts") => Some(artifacts(ctx)),
         ("POST", "/api/uploads") => Some(uploads(ctx)),
         ("POST", "/api/uploads/renew") => Some(renew_upload(ctx)),
-        ("GET", "/api/discovered") => Some(discovered(ctx)),
         _ => {
             if let Some(id) = path.strip_prefix("/api/artifacts/")
                 && method == "GET"
@@ -313,49 +311,155 @@ fn link_opened(ctx: &Ctx) -> Reply {
 fn audio(ctx: &Ctx) -> Reply {
     let parts = match crate::multipart::parse(ctx.body_bytes, ctx.content_type, 34 * 1024 * 1024) {
         Ok(parts) => parts,
-        Err(error) => return Reply::error(400, error),
+        Err(error) => return Reply::json(400, json!({ "error": error, "retryable": false })),
     };
     let mut recording = None;
     let mut message = None;
     for part in parts {
         match part.name.as_str() {
             "file" => {
-                let mime = part.content_type.unwrap_or_default();
-                if !mime.starts_with("audio/") {
-                    return Reply::error(400, "Choose an audio recording.");
+                let raw_mime = part.content_type.unwrap_or_default();
+                let base_mime = raw_mime
+                    .split(';')
+                    .next()
+                    .unwrap_or(&raw_mime)
+                    .trim()
+                    .to_ascii_lowercase();
+                if !base_mime.starts_with("audio/") {
+                    return Reply::json(
+                        400,
+                        json!({ "error": "Choose an audio recording.", "retryable": false }),
+                    );
                 }
                 if part.body.is_empty() || part.body.len() > 25 * 1024 * 1024 {
-                    return Reply::error(400, "Choose an audio recording smaller than 25 MB.");
+                    return Reply::json(
+                        400,
+                        json!({ "error": "Choose an audio recording smaller than 25 MB.", "retryable": false }),
+                    );
                 }
                 recording = Some((
                     part.body,
-                    mime,
+                    base_mime,
                     part.filename.unwrap_or_else(|| "voice.webm".to_string()),
                 ));
             }
             "message" => {
                 let Ok(raw) = String::from_utf8(part.body) else {
-                    return Reply::error(400, "Check the voice message details.");
+                    return Reply::json(
+                        400,
+                        json!({ "error": "Check the voice message details.", "retryable": false }),
+                    );
                 };
                 let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-                    return Reply::error(400, "Check the voice message details.");
+                    return Reply::json(
+                        400,
+                        json!({ "error": "Check the voice message details.", "retryable": false }),
+                    );
                 };
+                if !value.is_object() {
+                    return Reply::json(
+                        400,
+                        json!({ "error": "Check the voice message details.", "retryable": false }),
+                    );
+                }
                 message = Some(value);
             }
-            _ => return Reply::error(400, "Check the voice message details."),
+            _ => {
+                return Reply::json(
+                    400,
+                    json!({ "error": "Check the voice message details.", "retryable": false }),
+                );
+            }
         }
     }
     let (Some((bytes, mime, name)), Some(mut body)) = (recording, message) else {
-        return Reply::error(400, "Choose an audio recording.");
+        return Reply::json(
+            400,
+            json!({ "error": "Choose an audio recording.", "retryable": false }),
+        );
     };
-    let text = match crate::speech::transcribe(ctx.store, &bytes, &mime, &name) {
-        Ok(text) => text,
-        Err(error) => return Reply::error(400, error),
+    let caption = text(&body, "text").trim().to_string();
+    let client_id = text(&body, "clientMessageId").trim().to_string();
+    let audio_key = if client_id.is_empty() {
+        String::new()
+    } else {
+        format!("{}:{client_id}", ctx.owner)
     };
-    if text.trim().eq_ignore_ascii_case("/clear") {
-        return Reply::error(400, "Send /clear as a text message without a recording.");
+    let fingerprint = if !audio_key.is_empty() {
+        let mut raw = Vec::with_capacity(bytes.len() + 256);
+        raw.extend_from_slice(body.to_string().as_bytes());
+        raw.push(0);
+        raw.extend_from_slice(mime.as_bytes());
+        raw.push(0);
+        raw.extend_from_slice(name.as_bytes());
+        raw.push(0);
+        raw.extend_from_slice(&bytes);
+        sha256_hex(&raw)
+    } else {
+        String::new()
+    };
+    if !audio_key.is_empty()
+        && let Some(existing) = ctx.store.get("audio_messages", &audio_key)
+    {
+        if text(&existing, "fingerprint") != fingerprint {
+            return Reply::json(
+                409,
+                json!({
+                    "error": "This message ID belongs to another audio recording.",
+                    "retryable": false
+                }),
+            );
+        }
+        if let Some(saved_response) = existing.get("response").filter(|v| v.is_object()) {
+            return Reply::ok(saved_response.clone());
+        }
     }
-    body["text"] = json!(text);
+
+    let transcript = match crate::speech::transcribe(ctx.store, &bytes, &mime, &name) {
+        Ok(value) => value,
+        Err(error) => return Reply::json(502, json!({ "error": error, "retryable": true })),
+    };
+    if caption.is_empty() && transcript.trim().eq_ignore_ascii_case("/clear") {
+        return Reply::json(
+            400,
+            json!({
+                "error": "Send /clear as a text message without a recording.",
+                "retryable": false
+            }),
+        );
+    }
+    let combined = match (caption.is_empty(), transcript.trim().is_empty()) {
+        (true, _) => transcript.clone(),
+        (false, true) => caption.clone(),
+        (false, false) => format!("{caption}\n\n{transcript}"),
+    };
+    let clip_id = match ctx.store.put_blob(&bytes) {
+        Ok(id) => id,
+        Err(error) => return Reply::json(500, json!({ "error": error, "retryable": false })),
+    };
+    let clip_doc = json!({
+        "id": clip_id,
+        "owner": ctx.owner,
+        "name": name,
+        "mimeType": mime,
+        "size": bytes.len(),
+        "url": format!("/api/artifacts/{clip_id}"),
+        "createdAt": iso_now()
+    });
+    if let Err(error) = ctx.store.put("artifacts", &clip_id, &clip_doc) {
+        return Reply::json(500, json!({ "error": error, "retryable": false }));
+    }
+    let mut ids: Vec<Value> = body
+        .get("attachmentIds")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    ids.push(json!(clip_id));
+    body["attachmentIds"] = Value::Array(ids);
+    body["text"] = json!(combined);
+    body["audioCaption"] = json!(caption);
+    body["fromAudio"] = json!(true);
+
     let api = Ctx {
         method: "POST",
         path: "/api/messages",
@@ -368,12 +472,22 @@ fn audio(ctx: &Ctx) -> Reply {
         runtime: ctx.runtime,
         owner: ctx.owner,
     };
-    chat::send_for_room(&api, false)
-}
-
-fn artifacts(ctx: &Ctx) -> Reply {
-    let rows = ctx.store.all("artifacts");
-    Reply::ok(serde_json::Value::Array(rows))
+    let mut reply = chat::send_for_room(&api, false);
+    if reply.status == 200 {
+        reply.body["audioCaption"] = json!(caption);
+        if !audio_key.is_empty() {
+            let _ = ctx.store.put(
+                "audio_messages",
+                &audio_key,
+                &json!({
+                    "owner": ctx.owner,
+                    "fingerprint": fingerprint,
+                    "response": reply.body
+                }),
+            );
+        }
+    }
+    reply
 }
 
 fn uploads(ctx: &Ctx) -> Reply {
@@ -405,29 +519,75 @@ fn uploads(ctx: &Ctx) -> Reply {
         Ok(id) => id,
         Err(err) => return Reply::error(500, err),
     };
-    let artifact = json!({
+    let artifact_url = format!("/api/artifacts/{blob_id}");
+    let doc = json!({
+        "id": blob_id,
+        "owner": ctx.owner,
+        "name": name,
+        "mimeType": mime,
+        "size": bytes.len(),
+        "url": artifact_url,
+        "createdAt": iso_now()
+    });
+    if let Err(err) = ctx.store.put("artifacts", &blob_id, &doc) {
+        return Reply::error(500, err);
+    }
+    Reply::ok(json!({
         "id": blob_id,
         "name": name,
         "mimeType": mime,
         "size": bytes.len(),
-        "url": format!("/api/artifacts/{blob_id}")
-    });
-    if let Err(err) = ctx.store.put("artifacts", &blob_id, &artifact) {
-        return Reply::error(500, err);
-    }
-    Reply::ok(artifact)
+        "url": artifact_url
+    }))
 }
 
 fn renew_upload(ctx: &Ctx) -> Reply {
+    if let Some(ids) = ctx.body.get("ids").and_then(Value::as_array) {
+        let mut renewed = Vec::new();
+        for value in ids {
+            let Some(id) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if let Some(item) = ctx.store.get("artifacts", id)
+                && owned(&item, ctx.owner)
+            {
+                let id_str = text(&item, "id");
+                let url = {
+                    let existing = text(&item, "url");
+                    if existing.is_empty() {
+                        format!("/api/artifacts/{id_str}")
+                    } else {
+                        existing
+                    }
+                };
+                renewed.push(json!({
+                    "id": id_str,
+                    "name": text(&item, "name"),
+                    "mimeType": item.get("mimeType").or_else(|| item.get("contentType")).cloned().unwrap_or_else(|| json!("application/octet-stream")),
+                    "size": item.get("size").cloned().unwrap_or_else(|| json!(0)),
+                    "url": url
+                }));
+            }
+        }
+        return Reply::ok(Value::Array(renewed));
+    }
     let id = super::text(&ctx.body, "id");
+    if id.trim().is_empty() {
+        return Reply::error(400, "Specify uploaded files to renew.");
+    }
     match ctx.store.get("artifacts", &id) {
-        Some(item) => Reply::ok(item),
-        None => Reply::error(404, "Uploaded file not found."),
+        Some(item) if owned(&item, ctx.owner) => Reply::ok(item),
+        _ => Reply::error(404, "Uploaded file not found."),
     }
 }
 
 fn artifact_blob(ctx: &Ctx, raw_id: &str) -> Reply {
     let id = raw_id.split('/').next().unwrap_or("");
+    if let Some(doc) = ctx.store.get("artifacts", id)
+        && !owned(&doc, ctx.owner)
+    {
+        return Reply::error(404, "Artifact not found.");
+    }
     let Some(bytes) = ctx.store.get_blob(id) else {
         return Reply::error(404, "Artifact not found.");
     };
@@ -501,10 +661,6 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         return None;
     }
     haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn discovered(ctx: &Ctx) -> Reply {
-    Reply::ok(json!({ "connections": [], "ready": ctx.runtime.is_ready() }))
 }
 
 #[cfg(test)]
@@ -702,5 +858,167 @@ mod tests {
         assert_eq!(search.status, 200);
         assert_eq!(search.body.as_array().unwrap().len(), 1);
         assert_eq!(search.body[0]["draft"], json!("Hello"));
+    }
+
+    #[test]
+    fn upload_renew_returns_owned_batch_array() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let id1 = store.put_blob(b"hello").unwrap();
+        let id2 = store.put_blob(b"secret").unwrap();
+        store
+            .put(
+                "artifacts",
+                &id1,
+                &json!({
+                    "id": id1,
+                    "owner": "owner-test",
+                    "name": "hello.txt",
+                    "mimeType": "text/plain",
+                    "size": 5,
+                    "url": format!("/api/artifacts/{id1}")
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "artifacts",
+                &id2,
+                &json!({
+                    "id": id2,
+                    "owner": "other-owner",
+                    "name": "secret.txt",
+                    "mimeType": "text/plain",
+                    "size": 6,
+                    "url": format!("/api/artifacts/{id2}")
+                }),
+            )
+            .unwrap();
+
+        let res = request(
+            &store,
+            "POST",
+            "/api/uploads/renew",
+            json!({ "ids": [id1, id2, "missing-id"] }),
+        );
+        assert_eq!(res.status, 200);
+        let items = res.body.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], json!(id1));
+    }
+
+    #[test]
+    fn audio_message_preserves_caption_attaches_clip_and_deduplicates() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let mut res = tiny_http::Response::from_string("{\"text\":\"voice transcript\"}");
+            res.add_header(
+                tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap(),
+            );
+            let _ = req.respond(res);
+        });
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "c1",
+                    "provider": "openai",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "key": "sk-test",
+                    "status": "connected",
+                    "models": []
+                }],
+                "selection": null,
+                "routes": {},
+                "backups": [],
+                "light": null
+            }),
+        );
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        let thread_id = crate::api::chat::current_thread(&store);
+        let boundary = "nodboundary123";
+        let mut mp = Vec::new();
+        mp.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"message\"\r\nContent-Type: application/json\r\n\r\n{{\"threadId\":\"{thread_id}\",\"text\":\"my caption\",\"clientMessageId\":\"c-audio-1\"}}\r\n"
+            )
+            .as_bytes(),
+        );
+        mp.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\nWAVEBYTES\r\n--{boundary}--\r\n"
+            )
+            .as_bytes(),
+        );
+
+        let query = HashMap::new();
+        let ct = format!("multipart/form-data; boundary={boundary}");
+        let res1 = dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages/audio",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &mp,
+            content_type: &ct,
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        });
+        handle.join().unwrap();
+        assert_eq!(res1.status, 200, "{:?}", res1.body);
+        assert_eq!(
+            res1.body["messageText"],
+            json!("my caption\n\nvoice transcript")
+        );
+        assert_eq!(res1.body["audioCaption"], json!("my caption"));
+        assert_eq!(res1.body["attachments"].as_array().unwrap().len(), 1);
+
+        let res2 = dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages/audio",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &mp,
+            content_type: &ct,
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        });
+        assert_eq!(res2.status, 200);
+        assert_eq!(res2.body["messageId"], res1.body["messageId"]);
+
+        let mut mp_conflict = Vec::new();
+        mp_conflict.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"message\"\r\nContent-Type: application/json\r\n\r\n{{\"threadId\":\"{thread_id}\",\"text\":\"different\",\"clientMessageId\":\"c-audio-1\"}}\r\n"
+            )
+            .as_bytes(),
+        );
+        mp_conflict.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\nOTHER\r\n--{boundary}--\r\n"
+            )
+            .as_bytes(),
+        );
+        let conflict = dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages/audio",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &mp_conflict,
+            content_type: &ct,
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        });
+        assert_eq!(conflict.status, 409);
     }
 }

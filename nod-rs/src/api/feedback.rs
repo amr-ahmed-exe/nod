@@ -2311,6 +2311,13 @@ fn recent_messages(
     let cutoff = now_ms - DAY_MS;
     let mut rows: Vec<(i64, String, Value)> = Vec::new();
     for message in ctx.store.all("messages") {
+        if message
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_some_and(|o| o != ctx.owner)
+        {
+            continue;
+        }
         let created = message
             .get("createdAt")
             .and_then(Value::as_str)
@@ -2368,6 +2375,13 @@ fn recent_turns(
     let cutoff = now_ms - DAY_MS;
     let mut rows: Vec<(i64, String, Value)> = Vec::new();
     for turn in ctx.store.all("turns") {
+        if turn
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_some_and(|o| o != ctx.owner)
+        {
+            continue;
+        }
         let created = turn
             .get("createdAt")
             .and_then(Value::as_str)

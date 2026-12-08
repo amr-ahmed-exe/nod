@@ -510,10 +510,10 @@ pub fn parse_running(value: &str) -> Vec<String> {
     parse_distributions(value)
 }
 
-pub fn install_wsl() -> Result<(), String> {
+pub fn install_wsl() -> Result<(), (Option<i64>, String)> {
     let powershell = windows::powershell_exe();
     if !powershell.is_file() {
-        return Err("Nod could not find Windows PowerShell.".into());
+        return Err((None, "Nod could not find Windows PowerShell.".into()));
     }
     let script = "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath (Join-Path $env:SYSTEMROOT 'System32/wsl.exe') -ArgumentList '--install','--no-distribution','--web-download' -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
     let mut command = Command::new(powershell);
@@ -530,15 +530,17 @@ pub fn install_wsl() -> Result<(), String> {
         windows::system_root().to_string_lossy().to_string(),
     );
     windows::hide_console(&mut command);
-    let output = command
-        .output()
-        .map_err(|error| format!("Windows could not open the WSL installer: {error}"))?;
+    let output = command.output().map_err(|error| {
+        (
+            None,
+            format!("Windows could not open the WSL installer: {error}"),
+        )
+    })?;
     if output.status.success() {
         return Ok(());
     }
-    let code = output
-        .status
-        .code()
+    let exit_code = output.status.code().map(i64::from);
+    let code = exit_code
         .map(|value| value.to_string())
         .unwrap_or_else(|| "unknown".to_string());
     let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -547,8 +549,11 @@ pub fn install_wsl() -> Result<(), String> {
     } else {
         format!("exit code {code}: {detail}")
     };
-    Err(format!(
-        "Windows could not install WSL ({reason}). Approve the administrator prompt and try again. If Windows asks for a restart, restart and open Nod again."
+    Err((
+        exit_code,
+        format!(
+            "Windows could not install WSL ({reason}). Approve the administrator prompt and try again. If Windows asks for a restart, restart and open Nod again."
+        ),
     ))
 }
 

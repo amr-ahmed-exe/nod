@@ -208,6 +208,12 @@ fn strip_html_to_text(html: &str) -> String {
         .join(" ")
 }
 
+fn owner_ok(doc: &Value, owner: &str) -> bool {
+    doc.get("owner")
+        .and_then(Value::as_str)
+        .is_none_or(|stored| stored == owner)
+}
+
 fn list_artifacts(ctx: &Ctx) -> Reply {
     let kind_filter = ctx.query.get("type").map(|s| s.trim().to_ascii_lowercase());
     let query_filter = ctx
@@ -241,11 +247,7 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
     let mut page_by_artifact: std::collections::HashMap<String, Value> =
         std::collections::HashMap::new();
     for page in &pages {
-        if page
-            .get("owner")
-            .and_then(Value::as_str)
-            .is_some_and(|o| o != ctx.owner)
-        {
+        if !owner_ok(page, ctx.owner) {
             continue;
         }
         let art_id = text(page, "artifactId");
@@ -256,11 +258,7 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
 
     let mut entries: Vec<Value> = Vec::new();
     for artifact in ctx.store.all("artifacts") {
-        if artifact
-            .get("owner")
-            .and_then(Value::as_str)
-            .is_some_and(|o| o != ctx.owner)
-        {
+        if !owner_ok(&artifact, ctx.owner) {
             continue;
         }
         let id = text(&artifact, "id");
@@ -300,11 +298,6 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
             .or_else(|| artifact.get("createdAt").and_then(Value::as_str))
             .unwrap_or_default()
             .to_string();
-        if let Some(ref cursor) = before
-            && created_at >= *cursor
-        {
-            continue;
-        }
         let size = artifact.get("size").and_then(Value::as_u64).unwrap_or(0);
         let url = artifact
             .get("url")
@@ -331,15 +324,38 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
     }
 
     match sort.as_str() {
-        "oldest" => entries.sort_by_key(|a| text(a, "createdAt")),
-        "title" => entries.sort_by_key(|a| text(a, "title").to_ascii_lowercase()),
-        _ => entries.sort_by_key(|a| std::cmp::Reverse(text(a, "createdAt"))),
+        "oldest" => entries.sort_by(|a, b| {
+            text(a, "createdAt")
+                .cmp(&text(b, "createdAt"))
+                .then_with(|| text(a, "id").cmp(&text(b, "id")))
+        }),
+        "title" => entries.sort_by(|a, b| {
+            text(a, "title")
+                .to_ascii_lowercase()
+                .cmp(&text(b, "title").to_ascii_lowercase())
+                .then_with(|| text(a, "id").cmp(&text(b, "id")))
+        }),
+        _ => entries.sort_by(|a, b| {
+            text(b, "createdAt")
+                .cmp(&text(a, "createdAt"))
+                .then_with(|| text(b, "id").cmp(&text(a, "id")))
+        }),
+    }
+
+    if let Some(ref cursor) = before {
+        if let Some(pos) = entries.iter().position(|item| text(item, "id") == *cursor) {
+            entries.drain(..=pos);
+        } else if sort == "oldest" {
+            entries.retain(|item| text(item, "createdAt") > *cursor);
+        } else if sort != "title" {
+            entries.retain(|item| text(item, "createdAt") < *cursor);
+        }
     }
 
     let total = entries.len();
     let sliced: Vec<Value> = entries.into_iter().skip(offset).take(limit).collect();
     let next = if offset + sliced.len() < total {
-        sliced.last().map(|item| text(item, "createdAt"))
+        sliced.last().map(|item| text(item, "id"))
     } else {
         None
     };
@@ -362,45 +378,40 @@ fn list_artifact_versions(ctx: &Ctx, id: &str) -> Reply {
     let Some(artifact) = ctx.store.get("artifacts", id) else {
         return Reply::error(404, "Artifact not found.");
     };
-    if artifact
-        .get("owner")
-        .and_then(Value::as_str)
-        .is_some_and(|o| o != ctx.owner)
-    {
+    if !owner_ok(&artifact, ctx.owner) {
         return Reply::error(404, "Artifact not found.");
     }
-    let linked_page = ctx.store.all("pages").into_iter().find(|p| {
-        p.get("owner")
-            .and_then(Value::as_str)
-            .is_none_or(|o| o == ctx.owner)
-            && text(p, "artifactId") == id
-    });
-    if let Some(page) = linked_page
-        && let Some(versions) = page.get("versions").and_then(Value::as_array)
-        && !versions.is_empty()
-    {
-        let mut out = Vec::new();
-        for (idx, ver) in versions.iter().enumerate() {
-            let art_id = text(ver, "artifactId");
-            let v_num = ver
-                .get("revision")
-                .and_then(Value::as_u64)
-                .unwrap_or((idx + 1) as u64);
-            let created_at = ver
-                .get("createdAt")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let file = file_view(ctx.store, if art_id.is_empty() { id } else { &art_id });
-            out.push(json!({
-                "version": v_num,
-                "createdAt": created_at,
-                "artifact": file
-            }));
+    let linked_page = ctx
+        .store
+        .all("pages")
+        .into_iter()
+        .find(|p| owner_ok(p, ctx.owner) && text(p, "artifactId") == id);
+    if let Some(page) = linked_page {
+        let versions = page_versions_for(ctx.store.as_ref(), &text(&page, "id"));
+        if !versions.is_empty() {
+            let mut out = Vec::new();
+            for (idx, ver) in versions.iter().enumerate() {
+                let art_id = text(ver, "artifactId");
+                let v_num = ver
+                    .get("revision")
+                    .and_then(Value::as_u64)
+                    .unwrap_or((idx + 1) as u64);
+                let created_at = ver
+                    .get("createdAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let file = file_view(ctx.store, if art_id.is_empty() { id } else { &art_id });
+                out.push(json!({
+                    "version": v_num,
+                    "createdAt": created_at,
+                    "artifact": file
+                }));
+            }
+            out.sort_by_key(|v| {
+                std::cmp::Reverse(v.get("version").and_then(Value::as_u64).unwrap_or(0))
+            });
+            return Reply::ok(json!({ "versions": out }));
         }
-        out.sort_by_key(|v| {
-            std::cmp::Reverse(v.get("version").and_then(Value::as_u64).unwrap_or(0))
-        });
-        return Reply::ok(json!({ "versions": out }));
     }
     let created_at = artifact
         .get("createdAt")
@@ -419,22 +430,20 @@ fn delete_artifact(ctx: &Ctx, id: &str) -> Reply {
     let Some(artifact) = ctx.store.get("artifacts", id) else {
         return Reply::error(404, "Artifact not found.");
     };
-    if artifact
-        .get("owner")
-        .and_then(Value::as_str)
-        .is_some_and(|o| o != ctx.owner)
-    {
+    if !owner_ok(&artifact, ctx.owner) {
         return Reply::error(404, "Artifact not found.");
     }
     ctx.store.delete("artifacts", id);
     for page in ctx.store.all("pages") {
-        if page
-            .get("owner")
-            .and_then(Value::as_str)
-            .is_none_or(|o| o == ctx.owner)
-            && text(&page, "artifactId") == id
-        {
-            ctx.store.delete("pages", &text(&page, "id"));
+        if owner_ok(&page, ctx.owner) && text(&page, "artifactId") == id {
+            let page_id = text(&page, "id");
+            for ver in page_versions_for(ctx.store.as_ref(), &page_id) {
+                let key = text(&ver, "id");
+                if !key.is_empty() {
+                    let _ = ctx.store.delete("page_versions", &key);
+                }
+            }
+            ctx.store.delete("pages", &page_id);
         }
     }
     ctx.refresh();
@@ -445,11 +454,7 @@ fn download_artifact(ctx: &Ctx, id: &str) -> Reply {
     let Some(artifact) = ctx.store.get("artifacts", id) else {
         return Reply::error(404, "Artifact not found.");
     };
-    if artifact
-        .get("owner")
-        .and_then(Value::as_str)
-        .is_some_and(|o| o != ctx.owner)
-    {
+    if !owner_ok(&artifact, ctx.owner) {
         return Reply::error(404, "Artifact not found.");
     }
     let name = text(&artifact, "name");
@@ -471,10 +476,15 @@ fn download_artifact(ctx: &Ctx, id: &str) -> Reply {
             format!("Download format '{requested}' is not supported for this artifact."),
         );
     }
-    let content = ctx
-        .store
-        .get_blob(id)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    let raw_bytes = ctx.store.get_blob(id);
+    if requested == "original"
+        && let Some(ref bytes) = raw_bytes
+        && std::str::from_utf8(bytes).is_err()
+    {
+        return Reply::bytes(200, bytes.clone(), mime.to_string());
+    }
+    let content = raw_bytes
+        .and_then(|bytes| String::from_utf8(bytes).ok())
         .or_else(|| {
             artifact
                 .get("content")
@@ -503,6 +513,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn artifact_summary(artifact: &Value) -> Value {
+    let mut map = artifact.as_object().cloned().unwrap_or_default();
+    map.remove("owner");
+    Value::Object(map)
 }
 
 fn file_view(store: &Store, artifact_id: &str) -> Value {
@@ -579,10 +595,32 @@ fn sanitize_html_filename(raw: &str, fallback_title: &str) -> String {
     }
 }
 
-/// Saves or updates an interactive HTML page created during a chat or schedule run.
 pub fn save_generated_page(
     store: &Store,
     live: &crate::server::Live,
+    raw_title: &str,
+    raw_filename: &str,
+    html: &str,
+    from_schedule: bool,
+    schedule_id: Option<&str>,
+) -> Result<(Value, Value), String> {
+    save_generated_page_for_owner(
+        store,
+        live,
+        super::OWNER,
+        raw_title,
+        raw_filename,
+        html,
+        from_schedule,
+        schedule_id,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn save_generated_page_for_owner(
+    store: &Store,
+    live: &crate::server::Live,
+    owner: &str,
     raw_title: &str,
     raw_filename: &str,
     html: &str,
@@ -616,7 +654,8 @@ pub fn save_generated_page(
     let now = iso_now();
 
     if let Some(mut existing) = store.all("pages").into_iter().find(|p| {
-        p.get("archivedAt").and_then(Value::as_str).is_none()
+        owner_ok(p, owner)
+            && p.get("archivedAt").and_then(Value::as_str).is_none()
             && text(p, "title").eq_ignore_ascii_case(&title)
     }) {
         let page_id = text(&existing, "id");
@@ -625,18 +664,25 @@ pub fn save_generated_page(
             if let Some(prev_artifact) = (!prev_id.is_empty())
                 .then(|| store.get("artifacts", &prev_id))
                 .flatten()
+                .filter(|art| owner_ok(art, owner))
             {
                 live.broadcast(&json!({ "type": "pages" }));
-                return Ok((prev_artifact, page_view(store, &existing)));
+                return Ok((
+                    artifact_summary(&prev_artifact),
+                    page_view(store, &existing),
+                ));
             }
         }
         let artifact_id = store.put_blob(bytes)?;
+        let artifact_url = format!("/api/artifacts/{artifact_id}");
         let artifact = json!({
             "id": artifact_id,
+            "owner": owner,
             "name": filename,
             "mimeType": "text/html",
             "size": bytes.len(),
-            "url": format!("/api/artifacts/{artifact_id}")
+            "url": artifact_url,
+            "createdAt": now
         });
         store.put("artifacts", &artifact_id, &artifact)?;
         let next_rev = existing
@@ -645,6 +691,7 @@ pub fn save_generated_page(
             .unwrap_or(1)
             + 1;
         if let Some(obj) = existing.as_object_mut() {
+            obj.insert("owner".to_string(), json!(owner));
             obj.insert("artifactId".to_string(), json!(artifact_id));
             obj.insert("digest".to_string(), json!(digest));
             obj.insert("revision".to_string(), json!(next_rev));
@@ -655,6 +702,7 @@ pub fn save_generated_page(
         let ver_key = format!("{page_id}:{next_rev}");
         let ver_doc = json!({
             "id": ver_key,
+            "owner": owner,
             "pageId": page_id,
             "revision": next_rev,
             "artifactId": artifact_id,
@@ -673,22 +721,26 @@ pub fn save_generated_page(
             }
         }
         live.broadcast(&json!({ "type": "pages" }));
-        return Ok((artifact, page_view(store, &existing)));
+        return Ok((artifact_summary(&artifact), page_view(store, &existing)));
     }
 
     let artifact_id = store.put_blob(bytes)?;
+    let artifact_url = format!("/api/artifacts/{artifact_id}");
     let artifact = json!({
         "id": artifact_id,
+        "owner": owner,
         "name": filename,
         "mimeType": "text/html",
         "size": bytes.len(),
-        "url": format!("/api/artifacts/{artifact_id}")
+        "url": artifact_url,
+        "createdAt": now
     });
     store.put("artifacts", &artifact_id, &artifact)?;
 
     let id = uuid();
     let doc = json!({
         "id": id,
+        "owner": owner,
         "title": title,
         "artifactId": artifact_id,
         "digest": digest,
@@ -702,6 +754,7 @@ pub fn save_generated_page(
     let ver_key = format!("{id}:1");
     let ver_doc = json!({
         "id": ver_key,
+        "owner": owner,
         "pageId": id,
         "revision": 1,
         "artifactId": artifact_id,
@@ -711,7 +764,7 @@ pub fn save_generated_page(
     });
     store.put("page_versions", &ver_key, &ver_doc)?;
     live.broadcast(&json!({ "type": "pages" }));
-    Ok((artifact, page_view(store, &doc)))
+    Ok((artifact_summary(&artifact), page_view(store, &doc)))
 }
 
 /// Parses an attribute value inside a tag header string.
@@ -798,7 +851,12 @@ pub fn extract_and_save_pages(
 }
 
 fn list_pages(ctx: &Ctx) -> Reply {
-    let mut rows = ctx.store.all("pages");
+    let mut rows: Vec<Value> = ctx
+        .store
+        .all("pages")
+        .into_iter()
+        .filter(|row| owner_ok(row, ctx.owner))
+        .collect();
     sort_pages(&mut rows);
     let views: Vec<Value> = rows
         .iter()
@@ -808,7 +866,11 @@ fn list_pages(ctx: &Ctx) -> Reply {
 }
 
 fn get_page(ctx: &Ctx, id: &str) -> Reply {
-    let Some(row) = ctx.store.get("pages", id) else {
+    let Some(row) = ctx
+        .store
+        .get("pages", id)
+        .filter(|r| owner_ok(r, ctx.owner))
+    else {
         return Reply::error(404, "Page not found.");
     };
     Reply::ok(page_view(ctx.store.as_ref(), &row))
@@ -819,7 +881,11 @@ fn create_page(ctx: &Ctx) -> Reply {
     if artifact_id.is_empty() {
         return Reply::error(400, "Select an HTML artifact to save as a page.");
     }
-    let Some(artifact) = ctx.store.get("artifacts", &artifact_id) else {
+    let Some(artifact) = ctx
+        .store
+        .get("artifacts", &artifact_id)
+        .filter(|a| owner_ok(a, ctx.owner))
+    else {
         return Reply::error(404, "HTML artifact not found.");
     };
     let Some(bytes) = ctx.store.get_blob(&artifact_id) else {
@@ -836,7 +902,9 @@ fn create_page(ctx: &Ctx) -> Reply {
     };
     let digest = sha256_hex(&bytes);
     if let Some(existing) = ctx.store.all("pages").into_iter().find(|p| {
-        p.get("archivedAt").and_then(Value::as_str).is_none() && text(p, "digest") == digest
+        owner_ok(p, ctx.owner)
+            && p.get("archivedAt").and_then(Value::as_str).is_none()
+            && text(p, "digest") == digest
     }) {
         return Reply::error(
             409,
@@ -863,6 +931,7 @@ fn create_page(ctx: &Ctx) -> Reply {
     let source = json!({ "kind": "owner" });
     let doc = json!({
         "id": id,
+        "owner": ctx.owner,
         "title": title,
         "artifactId": artifact_id,
         "digest": digest,
@@ -878,6 +947,7 @@ fn create_page(ctx: &Ctx) -> Reply {
     let ver_key = format!("{id}:1");
     let ver_doc = json!({
         "id": ver_key,
+        "owner": ctx.owner,
         "pageId": id,
         "revision": 1,
         "artifactId": artifact_id,
@@ -907,7 +977,12 @@ fn page_versions_for(store: &Store, page_id: &str) -> Vec<Value> {
 }
 
 fn list_versions(ctx: &Ctx, id: &str) -> Reply {
-    if ctx.store.get("pages", id).is_none() {
+    if ctx
+        .store
+        .get("pages", id)
+        .filter(|p| owner_ok(p, ctx.owner))
+        .is_none()
+    {
         return Reply::error(404, "Page not found.");
     }
     let list: Vec<Value> = page_versions_for(ctx.store.as_ref(), id)
@@ -929,7 +1004,11 @@ fn restore_version(ctx: &Ctx, id: &str, rev_str: &str) -> Reply {
     let Ok(target_rev) = rev_str.parse::<i64>() else {
         return Reply::error(400, "Invalid version number.");
     };
-    let Some(mut page) = ctx.store.get("pages", id) else {
+    let Some(mut page) = ctx
+        .store
+        .get("pages", id)
+        .filter(|p| owner_ok(p, ctx.owner))
+    else {
         return Reply::error(404, "Page not found.");
     };
     let current_rev = page.get("revision").and_then(Value::as_i64).unwrap_or(1);
@@ -1000,7 +1079,11 @@ fn rename_page(ctx: &Ctx, id: &str) -> Reply {
         return Reply::error(400, "A page title needs at least one visible character.");
     }
     let current = text(&ctx.body, "current");
-    let Some(mut page) = ctx.store.get("pages", id) else {
+    let Some(mut page) = ctx
+        .store
+        .get("pages", id)
+        .filter(|p| owner_ok(p, ctx.owner))
+    else {
         return Reply::error(404, "Page not found.");
     };
     let existing_title = text(&page, "title");
@@ -1026,7 +1109,11 @@ fn rename_page(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn set_archived(ctx: &Ctx, id: &str, archived: bool) -> Reply {
-    let Some(mut page) = ctx.store.get("pages", id) else {
+    let Some(mut page) = ctx
+        .store
+        .get("pages", id)
+        .filter(|p| owner_ok(p, ctx.owner))
+    else {
         return Reply::error(404, "Page not found.");
     };
     if let Some(obj) = page.as_object_mut() {
@@ -1048,7 +1135,12 @@ fn set_archived(ctx: &Ctx, id: &str, archived: bool) -> Reply {
 }
 
 fn delete_page(ctx: &Ctx, id: &str) -> Reply {
-    if ctx.store.get("pages", id).is_none() {
+    if ctx
+        .store
+        .get("pages", id)
+        .filter(|p| owner_ok(p, ctx.owner))
+        .is_none()
+    {
         return Reply::error(404, "Page not found.");
     }
     for ver in page_versions_for(ctx.store.as_ref(), id) {
@@ -1096,7 +1188,7 @@ mod tests {
             store,
             live,
             runtime,
-            owner: "owner",
+            owner: crate::api::OWNER,
         };
         handle(&ctx).expect("handled")
     }
@@ -1309,5 +1401,135 @@ mod tests {
         .unwrap();
         assert_eq!(txt.status, 200);
         assert!(txt.body["content"].as_str().unwrap().contains("All Green"));
+    }
+
+    #[test]
+    fn owner_isolation_and_multi_version_and_binary_downloads_work() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let (art1, page1) = save_generated_page_for_owner(
+            &store,
+            &live,
+            "owner-a",
+            "Report",
+            "report.html",
+            "<!doctype html><html><body>v1</body></html>",
+            false,
+            None,
+        )
+        .unwrap();
+        let (art2, page2) = save_generated_page_for_owner(
+            &store,
+            &live,
+            "owner-a",
+            "Report",
+            "report.html",
+            "<!doctype html><html><body>v2</body></html>",
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(page2["id"], page1["id"]);
+        let art2_id = art2["id"].as_str().unwrap().to_string();
+        assert_ne!(art2_id, art1["id"].as_str().unwrap());
+        let versions = handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/artifacts/{art2_id}/versions"),
+            query: &HashMap::new(),
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-a",
+        })
+        .unwrap();
+        assert_eq!(versions.status, 200);
+        assert_eq!(versions.body["versions"].as_array().unwrap().len(), 2);
+
+        let foreign_versions = handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/artifacts/{art2_id}/versions"),
+            query: &HashMap::new(),
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-b",
+        })
+        .unwrap();
+        assert_eq!(foreign_versions.status, 404);
+
+        let foreign_page = handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/pages/{}", page1["id"].as_str().unwrap()),
+            query: &HashMap::new(),
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-b",
+        })
+        .unwrap();
+        assert_eq!(foreign_page.status, 404);
+
+        let foreign_blob = super::super::misc::handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/artifacts/{art2_id}"),
+            query: &HashMap::new(),
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-b",
+        })
+        .unwrap();
+        assert_eq!(foreign_blob.status, 404);
+
+        let png_bytes = vec![0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0xff, 0x00];
+        let bin_id = store.put_blob(&png_bytes).unwrap();
+        store
+            .put(
+                "artifacts",
+                &bin_id,
+                &json!({
+                    "id": bin_id,
+                    "owner": "owner-a",
+                    "name": "photo.png",
+                    "mimeType": "image/png",
+                    "size": png_bytes.len(),
+                    "createdAt": iso_now()
+                }),
+            )
+            .unwrap();
+        let mut orig_q = HashMap::new();
+        orig_q.insert("format".to_string(), "original".to_string());
+        let downloaded = handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/artifacts/{bin_id}/download"),
+            query: &orig_q,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-a",
+        })
+        .unwrap();
+        assert_eq!(downloaded.status, 200);
+        assert_eq!(
+            downloaded.raw.as_ref().map(|(bytes, _)| bytes.as_slice()),
+            Some(png_bytes.as_slice())
+        );
     }
 }

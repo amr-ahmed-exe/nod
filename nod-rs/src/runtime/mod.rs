@@ -277,6 +277,14 @@ impl RuntimeManager {
             );
         }
         let redactor = self.redactor();
+        let paths = self.paths_snapshot();
+        record_wsl_install_marker(
+            &paths.wsl_install_path,
+            json!({
+                "requestedAt": storage::now_iso(),
+                "trigger": "manual",
+            }),
+        );
         self.transition_status(
             Phase::CheckingWsl,
             "Installing Windows Subsystem for Linux…",
@@ -284,6 +292,10 @@ impl RuntimeManager {
         );
         match wsl::install_wsl() {
             Ok(()) => {
+                record_wsl_install_marker(
+                    &paths.wsl_install_path,
+                    json!({ "installedAt": storage::now_iso() }),
+                );
                 let probe_ok = Wsl::discover().and_then(|wsl| wsl.probe(&redactor)).is_ok();
                 if probe_ok {
                     self.log_line(
@@ -300,8 +312,8 @@ impl RuntimeManager {
                 .restart_required(true);
                 self.fail_status(&err);
             }
-            Err(msg) => {
-                let err = RuntimeError::wsl_broken(None, msg, &redactor);
+            Err((exit_code, msg)) => {
+                let err = install_wsl_failure(exit_code, msg, &redactor);
                 self.fail_status(&err);
             }
         }
@@ -708,7 +720,8 @@ impl RuntimeManager {
             Phase::CheckingWsl.progress_start(),
         );
         let wsl = Wsl::discover()?;
-        wsl.probe(&redactor)?;
+        wsl.probe(&redactor)
+            .map_err(|err| wsl_probe_with_marker(&paths.wsl_install_path, err))?;
         let dists = wsl.distributions(&redactor)?;
         let registered = dists.registered.contains(&paths.distribution);
         let running = dists.running.contains(&paths.distribution);
@@ -1348,6 +1361,10 @@ impl RuntimeManager {
             guard.transition(Phase::Ready, "Private computer is ready.", Some(1.0));
         }
         self.broadcast_status();
+        let wsl_install_path = self.paths_snapshot().wsl_install_path;
+        if wsl_install_path.is_file() {
+            record_wsl_install_marker(&wsl_install_path, json!({ "readyAt": storage::now_iso() }));
+        }
         self.log_line("Private computer is ready.");
         Ok(())
     }
@@ -1785,6 +1802,73 @@ fn container_ensure_or_remove(docker: &DockerTransport, name: &str) -> bool {
     false
 }
 
+fn record_wsl_install_marker(path: &Path, patch: Value) {
+    let mut current = storage::read_json(path)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    if let Some(obj) = patch.as_object() {
+        for (k, v) in obj {
+            current.insert(k.clone(), v.clone());
+        }
+    }
+    let _ = storage::write_json(path, &Value::Object(current));
+}
+
+fn wsl_hypervisor_missing_after_install(marker_path: &Path, failure: &RuntimeError) -> bool {
+    if failure.wsl_code.as_deref() != Some("HCS_E_HYPERV_NOT_INSTALLED") {
+        return false;
+    }
+    let Some(marker) = storage::read_json(marker_path) else {
+        return false;
+    };
+    let installed = marker
+        .get("installedAt")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let ready = marker
+        .get("readyAt")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    installed && !ready
+}
+
+fn wsl_probe_with_marker(marker_path: &Path, err: RuntimeError) -> RuntimeError {
+    if !wsl_hypervisor_missing_after_install(marker_path, &err) {
+        return err;
+    }
+    let mut updated = RuntimeError::new(
+        errors::NOD_WSL_COMMAND_FAILED,
+        "WSL is installed, but Windows can’t start its virtual machine on this PC (HCS_E_HYPERV_NOT_INSTALLED), so installing WSL again won’t help. Turn on virtualization in your PC’s firmware (BIOS or UEFI) settings and check that the Virtual Machine Platform Windows feature is on. If Windows runs in a virtual machine, turn on nested virtualization for it. Then restart your PC.",
+    )
+    .step("wsl")
+    .wsl_code(err.wsl_code)
+    .exit_code(err.exit_code);
+    updated.details = err.details;
+    updated
+}
+
+fn install_wsl_failure(
+    exit_code: Option<i64>,
+    detail: String,
+    redactor: &Redactor,
+) -> RuntimeError {
+    let message = if exit_code == Some(1223) {
+        "WSL wasn’t installed because the Windows administrator prompt was cancelled. Select Install WSL to try again.".to_string()
+    } else {
+        let code_suffix = exit_code
+            .map(|code| format!(" (exit code {code})"))
+            .unwrap_or_default();
+        format!(
+            "Windows couldn’t install WSL{code_suffix}. Select Install WSL to try again. If it fails again, run wsl.exe --install in Windows, then restart your PC."
+        )
+    };
+    RuntimeError::new(errors::NOD_WSL_REQUIRED, message)
+        .step("wsl")
+        .needs_wsl()
+        .exit_code(exit_code)
+        .details(detail, redactor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1804,6 +1888,7 @@ mod tests {
             chat_read_cursors_path: dir.join("chat-read-cursors.json"),
             state_path: dir.join("desktop-runtime").join("state.json"),
             startup_log_path: dir.join("logs").join("startup.log"),
+            wsl_install_path: dir.join("wsl-install.json"),
             distribution: "nod-test123456".into(),
         };
         let live = Arc::new(Live::new());
@@ -1859,6 +1944,7 @@ mod tests {
             chat_read_cursors_path: dir.join("chat-read-cursors.json"),
             state_path: dir.join("desktop-runtime").join("state.json"),
             startup_log_path: dir.join("logs").join("startup.log"),
+            wsl_install_path: dir.join("wsl-install.json"),
             distribution: "nod-test654321".into(),
         };
         let live = Arc::new(Live::new());
@@ -1926,5 +2012,52 @@ mod tests {
         assert_eq!(default_container_memory(Some(sixteen_gb), false), "1g");
         assert_eq!(default_container_memory(Some(sixteen_gb), true), "1g");
         assert_eq!(default_container_memory(None, false), "1g");
+    }
+
+    #[test]
+    fn install_wsl_failure_keeps_needs_wsl_and_explains_uac_cancel() {
+        let redactor = Redactor::default();
+        let cancelled = install_wsl_failure(Some(1223), "cancelled".to_string(), &redactor);
+        assert!(cancelled.needs_wsl);
+        assert_eq!(cancelled.exit_code, Some(1223));
+        assert!(
+            cancelled
+                .message
+                .contains("administrator prompt was cancelled")
+        );
+
+        let failed = install_wsl_failure(Some(5), "denied".to_string(), &redactor);
+        assert!(failed.needs_wsl);
+        assert_eq!(failed.exit_code, Some(5));
+        assert!(failed.message.contains("exit code 5"));
+    }
+
+    #[test]
+    fn hypervisor_missing_after_wsl_install_stops_offering_install() {
+        let dir = std::env::temp_dir().join(format!("nod-wsl-hyp-{}", storage::random_suffix(8)));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("wsl-install.json");
+        let base_err = RuntimeError::wsl_broken(
+            Some("HCS_E_HYPERV_NOT_INSTALLED".into()),
+            "HCS_E_HYPERV_NOT_INSTALLED",
+            &Redactor::default(),
+        );
+
+        let before_install = wsl_probe_with_marker(&marker, base_err.clone());
+        assert!(before_install.needs_wsl);
+
+        record_wsl_install_marker(&marker, json!({ "installedAt": storage::now_iso() }));
+        let after_restart = wsl_probe_with_marker(&marker, base_err.clone());
+        assert!(!after_restart.needs_wsl);
+        assert_eq!(after_restart.code, errors::NOD_WSL_COMMAND_FAILED);
+        assert!(after_restart.message.contains("HCS_E_HYPERV_NOT_INSTALLED"));
+        assert!(after_restart.message.contains("virtualization"));
+
+        record_wsl_install_marker(&marker, json!({ "readyAt": storage::now_iso() }));
+        let after_ready = wsl_probe_with_marker(&marker, base_err);
+        assert!(after_ready.needs_wsl);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

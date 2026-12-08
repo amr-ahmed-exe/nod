@@ -398,34 +398,40 @@ function Workspace({
                 <ChatSkeleton />
               )}
             </div>
-            {(path === '/usage' || path === '/vault') && (
-              <>
-                <Usage hidden={path !== '/usage'} />
-                <Vault hidden={path !== '/vault'} />
-              </>
-            )}
-            {path === '/apps' && (
-              <Apps key={session.user!.id} configuration={state?.configuration} onAsk={askInChat} />
-            )}
-            {path === '/channels' && <Channels />}
-            {path === '/tasks' && (
-              <Scheduled onAsk={askInChat} activity={connected ? state?.activity : undefined} />
-            )}
-            {path === '/jobs' && <Jobs />}
-            {(path === '/artifacts' || path === '/pages') && <Artifacts />}
-            {path === '/bots' && (
-              <Bots
-                agents={state?.agents}
-                rooms={state?.rooms}
-                refresh={refresh}
-                onOpen={openChat}
-                onStart={(agent, model) => {
-                  startChat(agent, model);
-                  navigate('/');
-                }}
-              />
-            )}
-            {preparedWorkId(path) && <PreparedWork key={path} id={preparedWorkId(path)!} />}
+            <Suspense fallback={null}>
+              {(path === '/usage' || path === '/vault') && (
+                <>
+                  <Usage hidden={path !== '/usage'} />
+                  <Vault hidden={path !== '/vault'} />
+                </>
+              )}
+              {path === '/apps' && (
+                <Apps
+                  key={session.user!.id}
+                  configuration={state?.configuration}
+                  onAsk={askInChat}
+                />
+              )}
+              {path === '/channels' && <Channels />}
+              {path === '/tasks' && (
+                <Scheduled onAsk={askInChat} activity={connected ? state?.activity : undefined} />
+              )}
+              {path === '/jobs' && <Jobs />}
+              {(path === '/artifacts' || path === '/pages') && <Artifacts />}
+              {path === '/bots' && (
+                <Bots
+                  agents={state?.agents}
+                  rooms={state?.rooms}
+                  refresh={refresh}
+                  onOpen={openChat}
+                  onStart={(agent, model) => {
+                    startChat(agent, model);
+                    navigate('/');
+                  }}
+                />
+              )}
+              {preparedWorkId(path) && <PreparedWork key={path} id={preparedWorkId(path)!} />}
+            </Suspense>
             {settings}
             {!settingsPage(path) &&
               !preparedWorkId(path) &&
@@ -469,7 +475,11 @@ function BrowserNotificationWindow({
     window.addEventListener('nod:focus-message', focusMessage);
     return () => window.removeEventListener('nod:focus-message', focusMessage);
   }, [onFocusMessage]);
-  return <BrowserWindow />;
+  return (
+    <Suspense fallback={null}>
+      <BrowserWindow />
+    </Suspense>
+  );
 }
 
 function AuthenticatedApp({
@@ -688,7 +698,9 @@ function AuthenticatedApp({
         </main>
       ) : path === '/browser' ? (
         desktopSettingsAvailable() ? (
-          <BrowserWindow />
+          <Suspense fallback={null}>
+            <BrowserWindow />
+          </Suspense>
         ) : (
           <BrowserNotificationWindow
             key={session.user!.id}
@@ -697,25 +709,29 @@ function AuthenticatedApp({
           />
         )
       ) : payment ? (
-        <Payment key={payment[1]} id={payment[1]} />
+        <Suspense fallback={null}>
+          <Payment key={payment[1]} id={payment[1]} />
+        </Suspense>
       ) : onboarding ? (
-        <Onboarding
-          user={session.user!}
-          onFeedback={openFeedback}
-          usageShared={Boolean(session.analytics?.enabled)}
-          updatesEmail={session.capabilities.updatesEmail}
-          traces={account.traces}
-          onTraces={account.onTraces}
-          onComplete={async () => {
-            setFinishingOnboarding(true);
-            await finishOnboarding(session.settings!.onboardingCompleted, () =>
-              onAccountUpdate({ onboardingCompleted: true }),
-            );
-            pendingDesktopPage.current = null;
-            replaceNavigation('/');
-            setFinishingOnboarding(false);
-          }}
-        />
+        <Suspense fallback={<SetupProgress title="Opening Nod…" />}>
+          <Onboarding
+            user={session.user!}
+            onFeedback={openFeedback}
+            usageShared={Boolean(session.analytics?.enabled)}
+            updatesEmail={session.capabilities.updatesEmail}
+            traces={account.traces}
+            onTraces={account.onTraces}
+            onComplete={async () => {
+              setFinishingOnboarding(true);
+              await finishOnboarding(session.settings!.onboardingCompleted, () =>
+                onAccountUpdate({ onboardingCompleted: true }),
+              );
+              pendingDesktopPage.current = null;
+              replaceNavigation('/');
+              setFinishingOnboarding(false);
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           <SurveyCard />

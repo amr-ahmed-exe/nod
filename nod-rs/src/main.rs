@@ -13,6 +13,7 @@ mod multipart;
 mod runtime;
 mod server;
 mod speech;
+mod speech_local;
 #[cfg(feature = "desktop")]
 mod tray;
 mod updater;
@@ -160,7 +161,7 @@ mod desktop_app {
         event_loop::{ControlFlow, EventLoopBuilder},
         window::{ResizeDirection, WindowBuilder},
     };
-    use wry::WebViewBuilder;
+    use wry::{PermissionKind, PermissionResponse, WebViewBuilder};
 
     #[derive(Debug, Clone, Copy)]
     enum WindowCommand {
@@ -435,6 +436,12 @@ mod desktop_app {
             .with_devtools(devtools)
             .with_initialization_script(&init_script)
             .with_navigation_handler(move |uri| uri.starts_with(&nav_origin))
+            .with_permission_handler(|kind| match kind {
+                PermissionKind::Microphone
+                | PermissionKind::Notifications
+                | PermissionKind::ClipboardRead => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            })
             .with_ipc_handler(move |req| {
                 let Ok(msg) = serde_json::from_str::<IpcMessage>(req.body()) else {
                     return;

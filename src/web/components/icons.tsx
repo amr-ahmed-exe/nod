@@ -10,6 +10,7 @@ import {
   Hand as LucideHand,
   Heart as LucideHeart,
   Highlighter as LucideHighlighter,
+  Keyboard as LucideKeyboard,
   KeyRound as LucideKeyRound,
   LayoutDashboard as LucideLayoutDashboard,
   Leaf as LucideLeaf,
@@ -188,6 +189,7 @@ export const Gamepad2 = lucide(LucideGamepad2);
 export const Hand = lucide(LucideHand);
 export const Heart = lucide(LucideHeart);
 export const Highlighter = lucide(LucideHighlighter);
+export const Keyboard = lucide(LucideKeyboard);
 export const KeyRound = lucide(LucideKeyRound);
 export const LayoutDashboard = lucide(LucideLayoutDashboard);
 export const Leaf = lucide(LucideLeaf);

@@ -25,7 +25,7 @@ type LoadPdf = typeof loadPreviewPdf;
 const AttachmentData = lazy(() => import('./attachment-data'));
 type DataKind = ComponentProps<typeof AttachmentData>['kind'];
 const ignoreDetail = () => {};
-const thumbnailKinds = new Set([
+export const thumbnailKinds = new Set([
   'markdown',
   'text',
   'csv',
@@ -37,7 +37,15 @@ const thumbnailKinds = new Set([
   'n8n-workflow',
 ]);
 
-function DataThumbnail({ item, kind }: { item: ImagePreview; kind: DataKind }) {
+export function DataThumbnail({
+  item,
+  kind,
+  wide = false,
+}: {
+  item: ImagePreview;
+  kind: DataKind;
+  wide?: boolean;
+}) {
   const element = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -59,7 +67,12 @@ function DataThumbnail({ item, kind }: { item: ImagePreview; kind: DataKind }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="attachment-card-preview is-data" ref={element} aria-hidden="true" inert>
+    <div
+      className={`attachment-card-preview is-data${wide ? ' is-wide' : ''}`}
+      ref={element}
+      aria-hidden="true"
+      inert
+    >
       {visible && (
         <div className="attachment-card-preview-content">
           <Suspense fallback={null}>

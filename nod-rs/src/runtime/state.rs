@@ -133,6 +133,8 @@ pub struct Status {
     pub error: Option<String>,
     pub details: Option<String>,
     pub code: Option<String>,
+    pub wsl_code: Option<String>,
+    pub exit_code: Option<i64>,
     pub progress: Option<f64>,
     pub seconds_left: Option<u64>,
     pub needs_wsl: bool,
@@ -155,6 +157,8 @@ impl Status {
             error: None,
             details: None,
             code: None,
+            wsl_code: None,
+            exit_code: None,
             progress: None,
             seconds_left: None,
             needs_wsl: false,
@@ -176,6 +180,8 @@ impl Status {
         self.error = None;
         self.details = None;
         self.code = None;
+        self.wsl_code = None;
+        self.exit_code = None;
         self.progress = progress;
         self.seconds_left = None;
         self.needs_wsl = false;
@@ -202,6 +208,8 @@ impl Status {
             Some(failure.details.clone())
         };
         self.code = Some(failure.code.clone());
+        self.wsl_code = failure.wsl_code.clone();
+        self.exit_code = failure.exit_code;
         self.progress = None;
         self.seconds_left = None;
         self.needs_wsl = failure.needs_wsl;
@@ -223,6 +231,8 @@ impl Status {
             "error": self.error,
             "details": self.details,
             "code": self.code,
+            "wslCode": self.wsl_code,
+            "exitCode": self.exit_code,
             "progress": self.progress,
             "secondsLeft": self.seconds_left,
             "needsWsl": self.needs_wsl,
@@ -248,6 +258,8 @@ impl Status {
             "error": self.error,
             "details": self.details,
             "code": self.code,
+            "wslCode": self.wsl_code,
+            "exitCode": self.exit_code,
             "progress": self.progress,
             "secondsLeft": self.seconds_left,
             "needsWsl": self.needs_wsl,
