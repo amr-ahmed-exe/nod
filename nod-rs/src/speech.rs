@@ -91,13 +91,17 @@ pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, _name: &str) -> Resul
     );
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(TIMEOUT)
-        .build();
     let url = format!("{}/audio/transcriptions", provider.base_url);
+    let target = crate::runtime::outbound::resolve_and_validate(
+        &url,
+        crate::runtime::outbound::RequestClass::ModelProvider,
+        true,
+        true,
+    )
+    .map_err(|error| format!("The recording could not be transcribed: {error}"))?;
+    let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
     let response = agent
-        .post(&url)
+        .post(&target.normalized_url)
         .set("Authorization", &format!("Bearer {}", provider.key))
         .set(
             "Content-Type",
@@ -107,15 +111,15 @@ pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, _name: &str) -> Resul
     let response = match response {
         Ok(response) => response,
         Err(ureq::Error::Status(status, response)) => {
-            let detail = response.into_string().unwrap_or_default();
+            let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
             return Err(format!(
                 "The recording could not be transcribed ({status}): {detail}"
             ));
         }
         Err(error) => return Err(format!("The recording could not be transcribed: {error}")),
     };
-    let raw = response
-        .into_string()
+    let raw = crate::runtime::outbound::read_bounded_string(response, 4 * 1024 * 1024)
         .map_err(|error| format!("The recording could not be transcribed: {error}"))?;
     let parsed: Value = serde_json::from_str(&raw)
         .map_err(|_| "The recording could not be transcribed.".to_string())?;
@@ -170,13 +174,17 @@ pub fn synthesize(
     if !VOICES.iter().any(|(name, _, _)| *name == id) {
         return Err("Choose an available voice.".to_string());
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(TIMEOUT)
-        .build();
     let url = format!("{}/audio/speech", provider.base_url);
+    let target = crate::runtime::outbound::resolve_and_validate(
+        &url,
+        crate::runtime::outbound::RequestClass::ModelProvider,
+        true,
+        true,
+    )
+    .map_err(|error| format!("Voice preview failed: {error}"))?;
+    let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
     let response = agent
-        .post(&url)
+        .post(&target.normalized_url)
         .set("Authorization", &format!("Bearer {}", provider.key))
         .set("Content-Type", "application/json")
         .send_string(
@@ -191,7 +199,8 @@ pub fn synthesize(
     let response = match response {
         Ok(response) => response,
         Err(ureq::Error::Status(status, response)) => {
-            let body = response.into_string().unwrap_or_default();
+            let body = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
             return Err(format!("Voice preview failed ({status}): {body}"));
         }
         Err(error) => return Err(format!("Voice preview failed: {error}")),

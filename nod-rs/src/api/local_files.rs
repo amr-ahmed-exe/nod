@@ -2491,23 +2491,35 @@ pub fn trash_list(store: &crate::db::Store) -> Vec<Value> {
 }
 
 pub fn trash_file(store: &crate::db::Store, requested: &str) -> Result<Value, String> {
+    if requested.trim().is_empty() {
+        return Err("Name a file to move to the trash.".to_string());
+    }
     let home = home_directory().unwrap_or_default();
     let source_input = if requested.starts_with('~') {
         expand_home(&home, requested)
     } else {
         PathBuf::from(requested)
     };
-    if fs::symlink_metadata(&source_input).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return Err("Move the file itself, not a link to it.".to_string());
-    }
     let roots = allowed_roots();
     let data = store.directory.clone();
     let keep_out: Vec<PathBuf> = kept_out_paths(store, crate::api::OWNER)
         .iter()
         .map(|value| canonical_or(&expand_home(&home, value)))
         .collect();
-    let source = resolve(&roots, &keep_out, &data, &home, requested)?;
-    if !source.is_file() {
+    let (src_ws, src_rel, source) = confine_under_roots(&roots, &keep_out, &data, &source_input)?;
+    if src_rel.is_empty() {
+        return Err("Nod trashes files, not folders.".to_string());
+    }
+    let meta = src_ws
+        .metadata_no_follow(&src_rel)
+        .map_err(|error| match error {
+            WorkspaceError::SymlinkOrReparseRejected => {
+                "Move the file itself, not a link to it.".to_string()
+            }
+            WorkspaceError::NotFound => "That file no longer exists.".to_string(),
+            other => other.to_string(),
+        })?;
+    if !meta.is_file() {
         return Err("Nod trashes files, not folders.".to_string());
     }
     let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
@@ -2522,7 +2534,7 @@ pub fn trash_file(store: &crate::db::Store, requested: &str) -> Result<Value, St
         .and_then(|value| value.to_str())
         .unwrap_or("folder")
         .to_string();
-    let size = fs::metadata(&source).map(|value| value.len()).unwrap_or(0);
+    let size = meta.len();
     prune_trash(store);
     if store.all("trash").len() >= TRASH_LIMIT {
         return Err(format!(
@@ -2533,10 +2545,12 @@ pub fn trash_file(store: &crate::db::Store, requested: &str) -> Result<Value, St
     let root = trash_root(store);
     fs::create_dir_all(&root)
         .map_err(|error| format!("Could not create the trash folder: {error}"))?;
-    let directory = root.join(&id);
-    fs::create_dir(&directory)
+    let trash_ws = confined::workspace_root(crate::api::OWNER, "local-files-trash", &root)
+        .map_err(|error| format!("Could not open the trash folder: {error}"))?;
+    trash_ws
+        .create_dir(&id)
         .map_err(|error| format!("Could not create the trash folder: {error}"))?;
-    let target = directory.join(&name);
+    let trash_rel = format!("{id}/{name}");
     let mut row = json!({
         "id": id,
         "name": name,
@@ -2547,14 +2561,17 @@ pub fn trash_file(store: &crate::db::Store, requested: &str) -> Result<Value, St
         "status": "pending"
     });
     if let Err(error) = store.put("trash", &id, &row) {
-        let _ = fs::remove_dir(&directory);
+        let _ = trash_ws.remove_empty_dir(&id);
         return Err(format!("Could not record the trashed file: {error}"));
     }
-    if let Err(error) = fs::rename(&source, &target) {
+    if let Err(error) = src_ws.rename_to_other_root(&src_rel, &trash_ws, &trash_rel) {
         let _ = store.delete("trash", &id);
-        let _ = fs::remove_dir(&directory);
-        if matches!(error.raw_os_error(), Some(17) | Some(18)) {
+        let _ = trash_ws.remove_empty_dir(&id);
+        if matches!(error, WorkspaceError::CrossDevice) {
             return Err("Nod can't trash a file on another drive yet.".to_string());
+        }
+        if matches!(error, WorkspaceError::SymlinkOrReparseRejected) {
+            return Err("Move the file itself, not a link to it.".to_string());
         }
         return Err(format!("Could not move \"{name}\" to the trash: {error}"));
     }
@@ -2579,14 +2596,21 @@ pub fn restore_trashed(store: &crate::db::Store, id: &str) -> Result<Value, (u16
     let Some(row) = store.get("trash", id) else {
         return Err((404, "That item is not in the trash.".to_string()));
     };
-    let Some(source) = trash_entry_path(store, &row) else {
+    let name = text(&row, "name");
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err((404, "That item is not in the trash.".to_string()));
-    };
-    if !source.is_file() {
+    }
+    let trash_ws =
+        confined::workspace_root(crate::api::OWNER, "local-files-trash", &trash_root(store))
+            .map_err(|_| (404, "That item is not in the trash.".to_string()))?;
+    let trash_rel = format!("{id}/{name}");
+    if !trash_ws
+        .metadata_no_follow(&trash_rel)
+        .is_ok_and(|meta| meta.is_file())
+    {
         prune_trash(store);
         return Err((404, "That file is no longer in the trash.".to_string()));
     }
-    let name = text(&row, "name");
     let folder = text(&row, "originalFolder");
     let home = home_directory().unwrap_or_default();
     let roots = allowed_roots();
@@ -2595,30 +2619,46 @@ pub fn restore_trashed(store: &crate::db::Store, id: &str) -> Result<Value, (u16
         .iter()
         .map(|value| canonical_or(&expand_home(&home, value)))
         .collect();
-    let folder_path =
-        resolve(&roots, &keep_out, &data, &home, &folder).map_err(|error| (409, error))?;
-    if !folder_path.is_dir() {
-        return Err((409, "The folder it came from no longer exists.".to_string()));
+    let folder_input = if folder.starts_with('~') {
+        expand_home(&home, &folder)
+    } else {
+        PathBuf::from(&folder)
+    };
+    let (dst_ws, dst_rel, folder_path) =
+        confine_under_roots(&roots, &keep_out, &data, &folder_input)
+            .map_err(|error| (409, error))?;
+    if !dst_rel.is_empty() {
+        let Ok(meta) = dst_ws.metadata_no_follow(&dst_rel) else {
+            return Err((409, "The folder it came from no longer exists.".to_string()));
+        };
+        if !meta.is_dir() {
+            return Err((409, "The folder it came from no longer exists.".to_string()));
+        }
     }
+    let target_rel = if dst_rel.is_empty() {
+        name.clone()
+    } else {
+        format!("{dst_rel}/{name}")
+    };
     let target = folder_path.join(&name);
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err((
-            409,
-            format!("There is already a file named \"{name}\" in that folder."),
-        ));
-    }
-    if let Err(error) = fs::rename(&source, &target) {
-        if matches!(error.raw_os_error(), Some(17) | Some(18)) {
-            return Err((
+    if let Err(error) = trash_ws.rename_to_other_root(&trash_rel, &dst_ws, &target_rel) {
+        return match error {
+            WorkspaceError::AlreadyExists => Err((
+                409,
+                format!("There is already a file named \"{name}\" in that folder."),
+            )),
+            WorkspaceError::CrossDevice => Err((
                 409,
                 "Nod can't restore a file to another drive yet.".to_string(),
-            ));
-        }
-        return Err((500, format!("Could not restore \"{name}\": {error}")));
+            )),
+            WorkspaceError::SymlinkOrReparseRejected => Err((
+                409,
+                "Access to symbolic links or junctions is not permitted.".to_string(),
+            )),
+            other => Err((500, format!("Could not restore \"{name}\": {other}"))),
+        };
     }
-    if let Some(directory) = source.parent() {
-        let _ = fs::remove_dir(directory);
-    }
+    let _ = trash_ws.remove_empty_dir(id);
     store.delete("trash", id);
     Ok(json!({
         "ok": true,
@@ -2635,16 +2675,20 @@ pub fn erase_trashed(store: &crate::db::Store, id: &str) -> Result<Value, (u16, 
         return Err((404, "That item is not in the trash.".to_string()));
     };
     let name = text(&row, "name");
-    let Some(source) = trash_entry_path(store, &row) else {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err((404, "That item is not in the trash.".to_string()));
-    };
-    if source.is_file()
-        && let Err(error) = fs::remove_file(&source)
-    {
-        return Err((500, format!("Could not delete \"{name}\" forever: {error}")));
     }
-    if let Some(directory) = source.parent() {
-        let _ = fs::remove_dir(directory);
+    if let Ok(trash_ws) =
+        confined::workspace_root(crate::api::OWNER, "local-files-trash", &trash_root(store))
+    {
+        let trash_rel = format!("{id}/{name}");
+        match trash_ws.remove_file(&trash_rel) {
+            Ok(()) | Err(WorkspaceError::NotFound) => {}
+            Err(error) => {
+                return Err((500, format!("Could not delete \"{name}\" forever: {error}")));
+            }
+        }
+        let _ = trash_ws.remove_empty_dir(id);
     }
     store.delete("trash", id);
     Ok(json!({ "ok": true, "deleted": name }))
@@ -2926,51 +2970,66 @@ fn list_dir(ctx: &Ctx) -> Reply {
         .map(String::as_str)
         .filter(|p| !p.is_empty())
     {
-        let Ok(canon) = Path::new(requested).canonicalize() else {
-            return Reply::error(404, "Folder not found.");
+        let requested_path = if requested.starts_with('~') {
+            expand_home(&home, requested)
+        } else {
+            PathBuf::from(requested)
         };
-        if !roots.iter().any(|root| inside(&canon, root)) {
-            return Reply::error(403, "Path is outside allowed user folders.");
-        }
-        if keep_out.iter().any(|kept| inside(&canon, kept)) {
-            return Reply::error(403, "This folder is kept out of local files.");
-        }
-        if canon
+        let (ws_root, rel, resolved) =
+            match confine_under_roots(&roots, &keep_out, &ctx.store.directory, &requested_path) {
+                Ok(triple) => triple,
+                Err(error) => {
+                    if error.contains("keeps Nod out") {
+                        return Reply::error(403, "This folder is kept out of local files.");
+                    }
+                    let status = if error.contains("no longer exists") {
+                        404
+                    } else {
+                        403
+                    };
+                    return Reply::error(status, &error);
+                }
+            };
+        if resolved
             .file_name()
             .and_then(|n| n.to_str())
             .map(is_secret_name)
             .unwrap_or(false)
-            || secret_under_root(&canon, &roots)
+            || secret_under_root(&resolved, &roots)
         {
             return Reply::error(403, "Access to sensitive files is blocked.");
         }
-        let Ok(entries) = fs::read_dir(&canon) else {
-            return Reply::error(500, "Could not read folder.");
+        let entries = match ws_root.read_dir_entries(&rel, 500) {
+            Ok(entries) => entries,
+            Err(WorkspaceError::NotFound) => return Reply::error(404, "Folder not found."),
+            Err(WorkspaceError::NotDirectory) => {
+                return Reply::error(400, "Requested path is not a folder.");
+            }
+            Err(WorkspaceError::SymlinkOrReparseRejected) => {
+                return Reply::error(
+                    403,
+                    "Access to symbolic links or junctions is not permitted.",
+                );
+            }
+            Err(_) => return Reply::error(500, "Could not read folder."),
         };
         let mut items = Vec::new();
-        for entry in entries.flatten().take(500) {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if is_secret_name(&name) {
+        for entry in entries {
+            if is_secret_name(&entry.name) {
                 continue;
             }
-            let entry_path = entry.path();
+            let entry_path = resolved.join(&entry.name);
             if keep_out.iter().any(|kept| inside(&entry_path, kept)) {
                 continue;
             }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
             items.push(json!({
-                "name": name,
+                "name": entry.name,
                 "path": entry_path.to_string_lossy(),
-                "isDirectory": meta.is_dir(),
-                "size": meta.len()
+                "isDirectory": entry.is_dir,
+                "size": entry.size
             }));
         }
-        return Reply::ok(json!({ "path": canon.to_string_lossy(), "entries": items }));
+        return Reply::ok(json!({ "path": resolved.to_string_lossy(), "entries": items }));
     }
 
     let root_entries: Vec<Value> = roots

@@ -1,0 +1,56 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - CONTRIBUTING.md
+      - docs/**
+      - .github/workflows/docs.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - README.md
+      - CONTRIBUTING.md
+      - docs/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+          cache: pnpm
+          cache-dependency-path: docs/pnpm-lock.yaml
+
+      - name: Check README database accuracy
+        run: |
+          if grep -iE "sqlite|no database container and no database volume" README.md; then
+            echo "README.md contains stale database documentation"
+            exit 1
+          fi
+
+      - name: Install root tooling for formatting check
+        run: pnpm install --frozen-lockfile
+
+      - name: Check docs formatting
+        run: npx prettier --check README.md CONTRIBUTING.md "docs/src/content/docs/**/*.{md,mdx}"
+
+      - name: Install docs dependencies
+        run: pnpm --dir docs install --frozen-lockfile
+
+      - name: Build docs and verify internal links
+        run: pnpm --dir docs run build

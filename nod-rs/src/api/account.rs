@@ -119,6 +119,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 }
 
 fn account_update(ctx: &Ctx) -> Reply {
+    if ctx.owner != super::OWNER {
+        return Reply::error(403, "Forbidden.");
+    }
     let mut patch = Map::new();
     for key in [
         "name",

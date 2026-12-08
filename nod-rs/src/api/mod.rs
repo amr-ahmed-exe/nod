@@ -604,7 +604,8 @@ mod tests {
         assert_eq!(normalize_theme("sepia"), None);
     }
 
-    fn contract_call(
+    fn contract_call_as(
+        owner: &str,
         method: &str,
         path: &str,
         body: Value,
@@ -622,8 +623,19 @@ mod tests {
             store,
             live,
             runtime,
-            owner: OWNER,
+            owner,
         })
+    }
+
+    fn contract_call(
+        method: &str,
+        path: &str,
+        body: Value,
+        store: &Arc<Store>,
+        live: &Arc<Live>,
+        runtime: &Arc<RuntimeManager>,
+    ) -> Reply {
+        contract_call_as(OWNER, method, path, body, store, live, runtime)
     }
 
     #[test]
@@ -756,5 +768,180 @@ mod tests {
         );
         assert_eq!(missing_route.status, 404);
         assert_eq!(missing_route.body["error"], json!("Unknown API endpoint."));
+    }
+
+    #[test]
+    fn contract_dynamic_dispatch_routes_are_wired_and_reject_missing_records() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let routes = [
+            ("DELETE", "/api/schedules/missing-id", Value::Null),
+            ("GET", "/api/jobs/companies/missing-id", Value::Null),
+            ("GET", "/api/pages/missing-id", Value::Null),
+            (
+                "PATCH",
+                "/api/apps/mcp/missing-id",
+                json!({ "name": "Updated" }),
+            ),
+            (
+                "PATCH",
+                "/api/jobs/people/missing-id",
+                json!({ "name": "Updated" }),
+            ),
+            (
+                "PATCH",
+                "/api/jobs/postings/missing-id",
+                json!({ "status": "saved" }),
+            ),
+            (
+                "PATCH",
+                "/api/jobs/sources/telegram/missing-id",
+                json!({ "enabled": false }),
+            ),
+            ("PATCH", "/api/rooms/missing-id", json!({ "name": "Room" })),
+            (
+                "PATCH",
+                "/api/tasks/missing-id",
+                json!({ "status": "done" }),
+            ),
+        ];
+        for (method, path, body) in routes {
+            let reply = contract_call(method, path, body, &store, &live, &runtime);
+            assert_ne!(
+                reply.body["error"],
+                json!("Unknown API endpoint."),
+                "{method} {path} was not routed"
+            );
+            assert!(
+                matches!(reply.status, 400 | 404),
+                "{method} {path} returned unexpected status {}",
+                reply.status
+            );
+        }
+    }
+
+    #[test]
+    fn contract_owner_isolation_separates_cross_owner_preferences_and_memory() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let updated = contract_call_as(
+            OWNER,
+            "PATCH",
+            "/api/account",
+            json!({ "theme": "amoled" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(updated.status, 200);
+        assert_eq!(updated.body["settings"]["theme"], json!("amoled"));
+
+        let other_update = contract_call_as(
+            "other-owner",
+            "PATCH",
+            "/api/account",
+            json!({ "theme": "light" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(other_update.status, 403);
+
+        let owner_session = contract_call_as(
+            OWNER,
+            "GET",
+            "/api/session",
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(owner_session.status, 200);
+        assert_eq!(owner_session.body["settings"]["theme"], json!("amoled"));
+
+        let owner_note = contract_call_as(
+            OWNER,
+            "POST",
+            "/api/memory/notes",
+            json!({ "area": "about", "text": "Owner private contract note" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(owner_note.status, 200);
+
+        let other_memory = contract_call_as(
+            "other-owner",
+            "GET",
+            "/api/memory",
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(other_memory.status, 200);
+        assert!(
+            !other_memory
+                .body
+                .to_string()
+                .contains("Owner private contract note")
+        );
+    }
+
+    #[test]
+    fn contract_concurrent_and_repeated_writes_persist_deterministically() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for idx in 0..4 {
+            let store = store.clone();
+            let live = live.clone();
+            let runtime = runtime.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let reply = contract_call(
+                    "POST",
+                    "/api/memory/notes",
+                    json!({ "area": "about", "text": format!("Concurrent note {idx}") }),
+                    &store,
+                    &live,
+                    &runtime,
+                );
+                assert_eq!(reply.status, 200);
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let memory = contract_call("GET", "/api/memory", Value::Null, &store, &live, &runtime);
+        assert_eq!(memory.status, 200);
+        let serialized = memory.body.to_string();
+        for idx in 0..4 {
+            assert!(serialized.contains(&format!("Concurrent note {idx}")));
+        }
+
+        for _ in 0..3 {
+            let rep = contract_call(
+                "PATCH",
+                "/api/account",
+                json!({ "theme": "semi-amoled" }),
+                &store,
+                &live,
+                &runtime,
+            );
+            assert_eq!(rep.status, 200);
+            assert_eq!(rep.body["settings"]["theme"], json!("semi-amoled"));
+        }
     }
 }

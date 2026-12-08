@@ -270,17 +270,20 @@ impl UpdateManager {
             return Err(("checking", "Invalid update feed URL.".to_string()));
         }
 
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(12))
-            .timeout_read(Duration::from_secs(30))
-            .user_agent("Nod-Updater/1.0")
-            .build();
-        let resp = agent
-            .get(&api_url)
-            .set("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(|e| ("checking", format!("Could not check for updates: {e}")))?;
-        let release: Value = serde_json::from_reader(resp.into_reader())
+        let allow_loopback = cfg!(test) || std::env::var_os("NOD_UPDATE_URL").is_some();
+        let (_, resp) = crate::runtime::outbound::open_get_with_redirects(
+            &api_url,
+            crate::runtime::outbound::RequestClass::UpdateDownload,
+            3,
+            (Duration::from_secs(12), Duration::from_secs(30)),
+            &[("Accept", "application/vnd.github+json")],
+            allow_loopback,
+            &crate::runtime::outbound::SystemDnsResolver,
+        )
+        .map_err(|e| ("checking", format!("Could not check for updates: {e}")))?;
+        let raw_release = crate::runtime::outbound::read_bounded_bytes(resp, 4 * 1024 * 1024)
+            .map_err(|e| ("checking", format!("Invalid update feed response: {e}")))?;
+        let release: Value = serde_json::from_slice(&raw_release)
             .map_err(|e| ("checking", format!("Invalid update feed response: {e}")))?;
 
         if release.get("draft").and_then(Value::as_bool) == Some(true) {
@@ -330,7 +333,7 @@ impl UpdateManager {
         }
         let expected_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
 
-        let expected_sha = resolve_asset_sha256(asset, assets, target_asset_name, &agent)
+        let expected_sha = resolve_asset_sha256(asset, assets, target_asset_name, allow_loopback)
             .map_err(|e| ("preparing", e))?;
 
         let staged = self.updates_dir.join(target_asset_name);
@@ -344,10 +347,16 @@ impl UpdateManager {
 
         self.set_phase("downloading", true, Some(0));
         let part_path = self.updates_dir.join(format!("{target_asset_name}.part"));
-        let dl_resp = agent
-            .get(dl_url)
-            .call()
-            .map_err(|e| ("downloading", format!("Update download failed: {e}")))?;
+        let (_, dl_resp) = crate::runtime::outbound::open_get_with_redirects(
+            dl_url,
+            crate::runtime::outbound::RequestClass::UpdateDownload,
+            3,
+            (Duration::from_secs(12), Duration::from_secs(30)),
+            &[],
+            allow_loopback,
+            &crate::runtime::outbound::SystemDnsResolver,
+        )
+        .map_err(|e| ("downloading", format!("Update download failed: {e}")))?;
 
         let total = expected_size.max(
             dl_resp
@@ -479,7 +488,7 @@ fn resolve_asset_sha256(
     asset: &Value,
     assets: &[Value],
     asset_name: &str,
-    agent: &ureq::Agent,
+    allow_loopback: bool,
 ) -> Result<String, String> {
     if let Some(digest) = asset
         .get("digest")
@@ -499,11 +508,17 @@ fn resolve_asset_sha256(
             .and_then(Value::as_str)
         && is_safe_release_url(sums_url)
     {
-        let text = agent
-            .get(sums_url)
-            .call()
-            .map_err(|e| format!("Could not fetch SHA256SUMS.txt: {e}"))?
-            .into_string()
+        let (_, sums_resp) = crate::runtime::outbound::open_get_with_redirects(
+            sums_url,
+            crate::runtime::outbound::RequestClass::UpdateDownload,
+            3,
+            (Duration::from_secs(12), Duration::from_secs(30)),
+            &[],
+            allow_loopback,
+            &crate::runtime::outbound::SystemDnsResolver,
+        )
+        .map_err(|e| format!("Could not fetch SHA256SUMS.txt: {e}"))?;
+        let text = crate::runtime::outbound::read_bounded_string(sums_resp, 256 * 1024)
             .map_err(|e| format!("Could not read SHA256SUMS.txt: {e}"))?;
         for line in text.lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();

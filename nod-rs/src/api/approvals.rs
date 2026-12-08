@@ -114,6 +114,7 @@ pub fn request_with_preview(
     };
     let hash = action_hash(kind, &action);
     let at = iso_now();
+    let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &at);
     let ttl_start = crate::util::iso(crate::util::now() - chrono::Duration::minutes(TTL_MINUTES));
     for approval in store.all(COLLECTION) {
         if text(&approval, "owner") != crate::api::OWNER
@@ -123,13 +124,6 @@ pub fn request_with_preview(
             continue;
         }
         let status = text(&approval, "status");
-        if status == "pending" && is_expired(&approval) {
-            let mut expired = approval.clone();
-            expired["status"] = json!("expired");
-            expired["decidedAt"] = json!(at);
-            let _ = store.put(COLLECTION, &text(&approval, "id"), &expired);
-            continue;
-        }
         if status == "denied" || status == "expired" || status == "failed" {
             if text(&approval, "createdAt") > ttl_start {
                 return Ok(public_view(&approval));
@@ -284,18 +278,7 @@ fn execute(
 
 pub fn list(store: &Store, thread: Option<&str>) -> Vec<Value> {
     let now = iso_now();
-    for approval in store.all(COLLECTION) {
-        if text(&approval, "owner") != crate::api::OWNER
-            || text(&approval, "status") != "pending"
-            || !is_expired_at(&approval, &now)
-        {
-            continue;
-        }
-        let mut expired = approval.clone();
-        expired["status"] = json!("expired");
-        expired["decidedAt"] = json!(now);
-        let _ = store.put(COLLECTION, &text(&approval, "id"), &expired);
-    }
+    let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &now);
     let mut rows: Vec<Value> = store
         .all(COLLECTION)
         .into_iter()
@@ -802,5 +785,55 @@ mod tests {
             ),
             Err(ApprovalClaimError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn expire_pending_approvals_tx_skips_claimed_and_expires_overdue_pending() {
+        let store = Store::open_in_memory().unwrap();
+        let overdue = request(
+            &store,
+            "thread-exp",
+            "local_files_trash",
+            "Trash overdue",
+            "Trash overdue file",
+            json!({ "source": "/tmp/a.txt" }),
+        )
+        .unwrap();
+        let overdue_id = overdue["id"].as_str().unwrap().to_string();
+
+        let claimed = request(
+            &store,
+            "thread-exp",
+            "local_files_trash",
+            "Trash claimed",
+            "Trash claimed file",
+            json!({ "source": "/tmp/b.txt" }),
+        )
+        .unwrap();
+        let claimed_id = claimed["id"].as_str().unwrap().to_string();
+        let receipt = store
+            .claim_approval_tx(&claimed_id, crate::api::OWNER, None, None, None, None)
+            .unwrap();
+
+        let mut overdue_doc = store.get(COLLECTION, &overdue_id).unwrap();
+        overdue_doc["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
+        store.put(COLLECTION, &overdue_id, &overdue_doc).unwrap();
+        let mut claimed_doc = store.get(COLLECTION, &claimed_id).unwrap();
+        claimed_doc["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
+        store.put(COLLECTION, &claimed_id, &claimed_doc).unwrap();
+
+        let updated = store
+            .expire_pending_approvals_tx(crate::api::OWNER, &iso_now())
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(
+            store.get(COLLECTION, &overdue_id).unwrap()["status"],
+            json!("expired")
+        );
+        assert_eq!(
+            store.get(COLLECTION, &claimed_id).unwrap()["status"],
+            json!("executing")
+        );
+        drop(receipt);
     }
 }

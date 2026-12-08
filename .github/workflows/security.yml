@@ -21,3 +21,33 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  boundaries-and-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify outbound HTTP uses pinned outbound module
+        run: |
+          if grep -rn "ureq::AgentBuilder" nod-rs/src --exclude="outbound.rs" --exclude="server.rs"; then
+            echo "Found raw ureq::AgentBuilder outside outbound.rs"
+            exit 1
+          fi
+
+      - name: Audit Rust dependencies
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          cargo-lock-path: nod-rs/Cargo.lock
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+          cache: pnpm
+
+      - name: Audit Node dependencies
+        run: pnpm audit --prod --audit-level=high

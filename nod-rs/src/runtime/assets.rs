@@ -649,11 +649,6 @@ pub fn fetch_latest_windows_runtime_manifest(
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "amr-ahmed-exe/nod".to_string());
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(30))
-        .user_agent("Nod/0.1 native")
-        .build();
     let target_root = paths.import_assets_root();
 
     let api_url = std::env::var("NOD_DESKTOP_RELEASE_API")
@@ -662,11 +657,17 @@ pub fn fetch_latest_windows_runtime_manifest(
         .unwrap_or_else(|| format!("https://api.github.com/repos/{default_repo}/releases/latest"));
     validate_url(&api_url)?;
 
-    if let Ok(release_resp) = agent
-        .get(&api_url)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        && let Ok(release_json) = serde_json::from_reader::<_, Value>(release_resp.into_reader())
+    if let Ok((_, release_resp)) = crate::runtime::outbound::open_get_with_redirects(
+        &api_url,
+        crate::runtime::outbound::RequestClass::UpdateDownload,
+        3,
+        (Duration::from_secs(20), Duration::from_secs(30)),
+        &[("Accept", "application/vnd.github+json")],
+        false,
+        &crate::runtime::outbound::SystemDnsResolver,
+    ) && let Ok(release_bytes) =
+        crate::runtime::outbound::read_bounded_bytes(release_resp, 4 * 1024 * 1024)
+        && let Ok(release_json) = serde_json::from_slice::<Value>(&release_bytes)
         && let Some(tag) = release_json
             .get("tag_name")
             .and_then(Value::as_str)
@@ -702,17 +703,30 @@ pub fn fetch_latest_windows_runtime_manifest(
                     "The Windows runtime descriptor is too large.",
                 ));
             }
-            let meta_resp = agent.get(&runtime_meta_url).call().map_err(|err| {
+            let (_, meta_resp) = crate::runtime::outbound::open_get_with_redirects(
+                &runtime_meta_url,
+                crate::runtime::outbound::RequestClass::UpdateDownload,
+                3,
+                (Duration::from_secs(20), Duration::from_secs(30)),
+                &[],
+                false,
+                &crate::runtime::outbound::SystemDnsResolver,
+            )
+            .map_err(|err| {
                 RuntimeError::archive_required(format!(
                     "Could not download Windows runtime descriptor: {err}"
                 ))
             })?;
-            let mut raw: Value =
-                serde_json::from_reader(meta_resp.into_reader()).map_err(|err| {
-                    RuntimeError::archive_required(format!(
-                        "Invalid Windows runtime descriptor: {err}"
-                    ))
-                })?;
+            let meta_bytes = crate::runtime::outbound::read_bounded_bytes(
+                meta_resp,
+                2 * 1024 * 1024,
+            )
+            .map_err(|err| {
+                RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
+            })?;
+            let mut raw: Value = serde_json::from_slice(&meta_bytes).map_err(|err| {
+                RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
+            })?;
             if let Some(obj) = raw.as_object_mut() {
                 obj.insert(
                     "transportMode".to_string(),
@@ -759,12 +773,25 @@ pub fn fetch_latest_windows_runtime_manifest(
         "https://github.com/{default_repo}/releases/latest/download/nod-Runtime-win32-x64.tar.gz"
     );
     validate_url(&direct_meta_url)?;
-    let meta_resp = agent.get(&direct_meta_url).call().map_err(|err| {
+    let (_, meta_resp) = crate::runtime::outbound::open_get_with_redirects(
+        &direct_meta_url,
+        crate::runtime::outbound::RequestClass::UpdateDownload,
+        3,
+        (Duration::from_secs(20), Duration::from_secs(30)),
+        &[],
+        false,
+        &crate::runtime::outbound::SystemDnsResolver,
+    )
+    .map_err(|err| {
         RuntimeError::archive_required(format!(
             "Could not fetch the Alpine WSL2 runtime from GitHub Releases: {err}"
         ))
     })?;
-    let mut raw: Value = serde_json::from_reader(meta_resp.into_reader()).map_err(|err| {
+    let meta_bytes = crate::runtime::outbound::read_bounded_bytes(meta_resp, 2 * 1024 * 1024)
+        .map_err(|err| {
+            RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
+        })?;
+    let mut raw: Value = serde_json::from_slice(&meta_bytes).map_err(|err| {
         RuntimeError::archive_required(format!("Invalid Windows runtime descriptor: {err}"))
     })?;
     if let Some(obj) = raw.as_object_mut() {
@@ -1090,12 +1117,6 @@ pub fn download_guest(
     let partial = manifest.root.join("guest.tar.gz.part");
     let existing_len = storage::file_size(&partial).unwrap_or(0);
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(120))
-        .user_agent("Nod/0.1 native")
-        .build();
-
     let mut hasher = Sha256::new();
     let mut received = 0u64;
     let mut reported = 0u64;
@@ -1149,20 +1170,40 @@ pub fn download_guest(
         file.flush().ok();
         Ok(())
     } else {
-        let mut req = agent.get(&url);
         let can_resume = existing_len > 0 && existing_len < manifest.guest.bytes;
-        if can_resume {
-            req = req.set("Range", &format!("bytes={existing_len}-"));
-        }
-        let response = match req.call() {
-            Ok(resp) => resp,
+        let range_header = format!("bytes={existing_len}-");
+        let headers: &[(&str, &str)] = if can_resume {
+            &[("Range", range_header.as_str())]
+        } else {
+            &[]
+        };
+        let response = match crate::runtime::outbound::open_get_with_redirects(
+            &url,
+            crate::runtime::outbound::RequestClass::UpdateDownload,
+            3,
+            (Duration::from_secs(30), Duration::from_secs(120)),
+            headers,
+            false,
+            &crate::runtime::outbound::SystemDnsResolver,
+        ) {
+            Ok((_, resp)) => resp,
             Err(_) if can_resume => {
                 let _ = fs::remove_file(&partial);
-                agent.get(&url).call().map_err(|error| {
+                crate::runtime::outbound::open_get_with_redirects(
+                    &url,
+                    crate::runtime::outbound::RequestClass::UpdateDownload,
+                    3,
+                    (Duration::from_secs(30), Duration::from_secs(120)),
+                    &[],
+                    false,
+                    &crate::runtime::outbound::SystemDnsResolver,
+                )
+                .map_err(|error| {
                     RuntimeError::archive_required(format!(
                         "The Nod runtime download failed: {error}"
                     ))
                 })?
+                .1
             }
             Err(error) => {
                 return Err(RuntimeError::archive_required(format!(

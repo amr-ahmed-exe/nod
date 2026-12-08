@@ -127,10 +127,25 @@ jobs:
           NOD_TEST_DATABASE_URL: ${{ matrix.database }}
         run: cargo test --manifest-path nod-rs/Cargo.toml --locked
 
+      - name: Security race and boundary tests
+        env:
+          NOD_TEST_DATABASE_URL: ${{ matrix.database }}
+        run: |
+          cargo test --manifest-path nod-rs/Cargo.toml --locked api::approvals::tests
+          cargo test --manifest-path nod-rs/Cargo.toml --locked api::computer_use::tests
+          cargo test --manifest-path nod-rs/Cargo.toml --locked runtime::confined::tests
+          cargo test --manifest-path nod-rs/Cargo.toml --locked runtime::outbound::tests
+
       - name: Contract tests
         env:
           NOD_TEST_DATABASE_URL: ${{ matrix.database }}
         run: cargo test --manifest-path nod-rs/Cargo.toml --locked contract_
+
+      - name: Build desktop release
+        run: cargo build --manifest-path nod-rs/Cargo.toml --release --locked
+
+      - name: Build headless release
+        run: cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features --locked
 
   docs:
     runs-on: ubuntu-24.04
@@ -152,3 +167,40 @@ jobs:
 
       - name: Build docs
         run: pnpm --dir docs run build
+
+  ui-visual:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web bundle
+        run: pnpm run build:web
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run visual and theme parity suite
+        run: pnpm run test:visual
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ui-visual-diff
+          path: |
+            test-results
+            playwright-report
+          retention-days: 3
+          if-no-files-found: ignore

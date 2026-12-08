@@ -931,6 +931,56 @@ impl Store {
             .map_err(|error| (500, describe(&error)))?;
         Ok(next)
     }
+
+    pub fn expire_pending_approvals_tx(&self, owner: &str, now: &str) -> Result<u64, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let updated = transaction
+            .execute(
+                "UPDATE docs SET body = body || jsonb_build_object('status', 'expired', 'decidedAt', $2::text), updated_at = $2 WHERE collection = 'approvals' AND body->>'owner' = $1 AND body->>'status' = 'pending' AND COALESCE(body->>'expiresAt', '') <> '' AND body->>'expiresAt' <= $2",
+                &[&owner, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(updated)
+    }
+
+    pub fn expire_open_interactions_tx(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        now: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let rows = transaction
+            .query(
+                "UPDATE docs SET body = body || jsonb_build_object('status', 'expired', 'updatedAt', $3::text), updated_at = $3 WHERE collection = 'card_interactions' AND body->>'owner' = $1 AND body->>'threadId' = $2 AND body->>'status' = 'open' AND COALESCE(body->>'validUntil', '') <> '' AND body->>'validUntil' <= $3 RETURNING body",
+                &[&owner, &thread_id, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(rows.into_iter().map(|row| row.get(0)).collect())
+    }
+
+    pub fn supersede_open_interactions_tx(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        except: Option<&str>,
+        now: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(|error| describe(&error))?;
+        let rows = transaction
+            .query(
+                "UPDATE docs SET body = body || jsonb_build_object('status', 'superseded', 'updatedAt', $4::text), updated_at = $4 WHERE collection = 'card_interactions' AND body->>'owner' = $1 AND body->>'threadId' = $2 AND body->>'status' = 'open' AND ($3::text IS NULL OR id <> $3) RETURNING body",
+                &[&owner, &thread_id, &except, &now],
+            )
+            .map_err(|error| describe(&error))?;
+        transaction.commit().map_err(|error| describe(&error))?;
+        Ok(rows.into_iter().map(|row| row.get(0)).collect())
+    }
 }
 
 impl Drop for Store {

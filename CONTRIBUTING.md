@@ -32,11 +32,15 @@ See [Write docs](docs/src/content/docs/contribute/write-docs.mdx) for the house 
 
 ## Set up and check
 
-For application changes, follow [Install from source](docs/src/content/docs/get-started/install-from-source.mdx), then run Nod with automatic reload:
+For application changes, follow [Install from source](docs/src/content/docs/get-started/install-from-source.mdx). Run the Vite interface with `pnpm run dev`, or verify the assembled Rust bundle and run the Rust app with:
 
 ```sh
-pnpm run dev
+pnpm run build
+pnpm run assemble:rust-web
+pnpm run dev:rust
 ```
+
+Rust tests require `NOD_TEST_DATABASE_URL` pointing to a PostgreSQL instance where tests can create and drop disposable `nod_test_*` schemas.
 
 Use your own model key and accounts. Run checks that match the files and behavior you change. Documentation and media changes need formatting, link, and visual checks, without application tests or builds. Build the docs site when its pages, configuration, or code change.
 

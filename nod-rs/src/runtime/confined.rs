@@ -15,9 +15,17 @@ pub enum WorkspaceError {
     IsDirectory,
     NotDirectory,
     TooLarge(u64),
+    CrossDevice,
     #[cfg_attr(not(test), allow(dead_code))]
     CrossBoundary,
     Io(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfinedDirEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -33,6 +41,7 @@ impl fmt::Display for WorkspaceError {
             Self::IsDirectory => f.write_str("Expected a regular file, found a folder."),
             Self::NotDirectory => f.write_str("Expected a folder."),
             Self::TooLarge(limit) => write!(f, "File exceeds {limit} bytes."),
+            Self::CrossDevice => f.write_str("Cannot move a file across different drives."),
             Self::CrossBoundary => {
                 f.write_str("Workspace access belongs to a different owner or thread.")
             }
@@ -389,7 +398,44 @@ impl WorkspaceRoot {
         parent.create_dir(&name).map_err(map_io_err)
     }
 
-    #[allow(dead_code)]
+    pub fn read_dir_entries(
+        &self,
+        rel: &str,
+        limit: usize,
+    ) -> Result<Vec<ConfinedDirEntry>, WorkspaceError> {
+        let target_dir = if rel.is_empty() {
+            self.dir.try_clone().map_err(map_io_err)?
+        } else {
+            let segments = validate_relative_path(rel)?;
+            let (parent, name) = self.open_parent(&segments)?;
+            let meta = check_no_symlink_or_reparse(&parent, &name)?;
+            if !meta.is_dir() {
+                return Err(WorkspaceError::NotDirectory);
+            }
+            parent.open_dir(&name).map_err(map_io_err)?
+        };
+        let entries = target_dir.entries().map_err(map_io_err)?;
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            if out.len() >= limit {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(meta) = target_dir.symlink_metadata(&name) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || is_reparse_cap(&meta) {
+                continue;
+            }
+            out.push(ConfinedDirEntry {
+                name,
+                is_dir: meta.is_dir(),
+                size: meta.len(),
+            });
+        }
+        Ok(out)
+    }
+
     pub fn remove_file(&self, rel: &str) -> Result<(), WorkspaceError> {
         let segments = validate_relative_path(rel)?;
         let (parent, name) = self.open_parent(&segments)?;
@@ -398,6 +444,51 @@ impl WorkspaceRoot {
             return Err(WorkspaceError::IsDirectory);
         }
         parent.remove_file(&name).map_err(map_io_err)
+    }
+
+    pub fn remove_empty_dir(&self, rel: &str) -> Result<(), WorkspaceError> {
+        let segments = validate_relative_path(rel)?;
+        let (parent, name) = self.open_parent(&segments)?;
+        let meta = check_no_symlink_or_reparse(&parent, &name)?;
+        if !meta.is_dir() {
+            return Err(WorkspaceError::NotDirectory);
+        }
+        parent.remove_dir(&name).map_err(map_io_err)
+    }
+
+    pub fn rename_to_other_root(
+        &self,
+        src_rel: &str,
+        dst_root: &WorkspaceRoot,
+        dst_rel: &str,
+    ) -> Result<(), WorkspaceError> {
+        let src_segs = validate_relative_path(src_rel)?;
+        let dst_segs = validate_relative_path(dst_rel)?;
+        let (src_parent, src_name) = self.open_parent(&src_segs)?;
+        let (dst_parent, dst_name) = dst_root.open_parent(&dst_segs)?;
+        let src_meta = check_no_symlink_or_reparse(&src_parent, &src_name)?;
+        if src_meta.is_dir() {
+            return Err(WorkspaceError::IsDirectory);
+        }
+        match dst_parent.symlink_metadata(&dst_name) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || is_reparse_cap(&meta) {
+                    return Err(WorkspaceError::SymlinkOrReparseRejected);
+                }
+                return Err(WorkspaceError::AlreadyExists);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(map_io_err(err)),
+        }
+        src_parent
+            .rename(&src_name, &dst_parent, &dst_name)
+            .map_err(|err| {
+                if matches!(err.raw_os_error(), Some(17) | Some(18)) {
+                    WorkspaceError::CrossDevice
+                } else {
+                    map_io_err(err)
+                }
+            })
     }
 
     #[allow(dead_code)]
@@ -557,5 +648,44 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root_dir);
         let _ = fs::remove_dir_all(&outside_dir);
+    }
+
+    #[test]
+    fn read_dir_entries_and_rename_to_other_root_are_confined() {
+        let src_dir = temp_root("move-src");
+        let dst_dir = temp_root("move-dst");
+        let src = workspace_root("owner-a", "thread-1", &src_dir).unwrap();
+        let dst = workspace_root("owner-a", "thread-1", &dst_dir).unwrap();
+        src.create_dir("sub").unwrap();
+        src.atomic_write("sub/note.txt", b"hello", true).unwrap();
+        let entries = src.read_dir_entries("sub", 50).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "note.txt");
+        assert!(!entries[0].is_dir);
+        assert_eq!(entries[0].size, 5);
+        assert!(src.read_dir_entries("../escape", 50).is_err());
+
+        dst.create_dir("trash-1").unwrap();
+        src.rename_to_other_root("sub/note.txt", &dst, "trash-1/note.txt")
+            .unwrap();
+        assert_eq!(
+            dst.read_bytes("trash-1/note.txt", 1024).unwrap(),
+            b"hello".to_vec()
+        );
+        assert_eq!(
+            src.read_bytes("sub/note.txt", 1024).unwrap_err(),
+            WorkspaceError::NotFound
+        );
+
+        src.atomic_write("sub/dup.txt", b"new", true).unwrap();
+        assert_eq!(
+            src.rename_to_other_root("sub/dup.txt", &dst, "trash-1/note.txt")
+                .unwrap_err(),
+            WorkspaceError::AlreadyExists
+        );
+        dst.remove_file("trash-1/note.txt").unwrap();
+        dst.remove_empty_dir("trash-1").unwrap();
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
     }
 }

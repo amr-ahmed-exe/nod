@@ -24,3 +24,5 @@ coverage/
 /.agents/
 /nod-mohammed/
 /nod-original/
+playwright-report/
+test-results/

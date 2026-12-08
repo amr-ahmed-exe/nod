@@ -132,7 +132,14 @@
   font-size: 12px;
   line-height: 18px;
 }
-:root[data-theme='dark'] .bots-badges > li {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  .bots-badges
+  > li {
   background: var(--surface-inset);
 }
 .bots-links button {

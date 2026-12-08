@@ -734,26 +734,39 @@ struct TelegramAccount {
 }
 
 fn response_json(response: ureq::Response, service: &str) -> Result<Value, String> {
-    let body = response
-        .into_string()
+    let body = crate::runtime::outbound::read_bounded_string(response, 4 * 1024 * 1024)
         .map_err(|_| format!("{service} returned an unreadable response."))?;
     serde_json::from_str(&body).map_err(|_| format!("{service} returned an unexpected response."))
 }
 
+fn pinned_channel_agent(
+    url: &str,
+    read_timeout: StdDuration,
+) -> Result<(String, ureq::Agent), String> {
+    let target = crate::runtime::outbound::resolve_and_validate(
+        url,
+        crate::runtime::outbound::RequestClass::ChannelTransport,
+        false,
+        true,
+    )
+    .map_err(|error| error.to_string())?;
+    let agent = target.pinned_agent(StdDuration::from_secs(8), read_timeout);
+    Ok((target.normalized_url, agent))
+}
+
 fn telegram_request(token: &str, method: &str, body: &Value) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(StdDuration::from_secs(8))
-        .timeout(StdDuration::from_secs(20))
-        .build();
     let url = format!("https://api.telegram.org/bot{}/{}", token.trim(), method);
+    let (pinned_url, agent) = pinned_channel_agent(&url, StdDuration::from_secs(20))
+        .map_err(|error| format!("Telegram {method} could not be reached: {error}"))?;
     let response = match agent
-        .post(&url)
+        .post(&pinned_url)
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
     {
         Ok(response) => response,
         Err(ureq::Error::Status(status, response)) => {
-            let detail = response.into_string().unwrap_or_default();
+            let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
             let detail = safe_error(&detail, &[token.to_string()]);
             return Err(format!(
                 "Telegram {method} failed with status {status}: {detail}"
@@ -1249,18 +1262,17 @@ fn whatsapp_account(
     let url = format!(
         "https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{phone_id}?fields=id,display_phone_number,verified_name&appsecret_proof={proof}"
     );
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(StdDuration::from_secs(8))
-        .timeout(StdDuration::from_secs(20))
-        .build();
+    let (pinned_url, agent) = pinned_channel_agent(&url, StdDuration::from_secs(20))
+        .map_err(|error| format!("WhatsApp Cloud API could not be reached: {error}"))?;
     let response = match agent
-        .get(&url)
+        .get(&pinned_url)
         .set("Authorization", &format!("Bearer {access_token}"))
         .call()
     {
         Ok(response) => response,
         Err(ureq::Error::Status(status, response)) => {
-            let detail = response.into_string().unwrap_or_default();
+            let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
             let detail = safe_error(
                 &detail,
                 &[
@@ -2967,20 +2979,25 @@ fn send_whatsapp(
     if let Some(reply) = &inbound.reply_to {
         payload["context"] = json!({ "message_id": reply });
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(StdDuration::from_secs(8))
-        .timeout(StdDuration::from_secs(20))
-        .build();
     let url = format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{phone_id}/messages");
+    let (pinned_url, agent) = match pinned_channel_agent(&url, StdDuration::from_secs(20)) {
+        Ok(pair) => pair,
+        Err(error) => {
+            let message = format!("Could not reach WhatsApp to send the reply: {error}");
+            set_error(store, live, "whatsapp", Some(&message));
+            return Err(message);
+        }
+    };
     let response = match agent
-        .post(&url)
+        .post(&pinned_url)
         .set("Authorization", &format!("Bearer {access_token}"))
         .set("Content-Type", "application/json")
         .send_string(&payload.to_string())
     {
         Ok(response) => response,
         Err(ureq::Error::Status(status, response)) => {
-            let detail = response.into_string().unwrap_or_default();
+            let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
             let detail = safe_error(&detail, std::slice::from_ref(&access_token));
             let message = format!("WhatsApp rejected the reply with status {status}: {detail}");
             set_error(store, live, "whatsapp", Some(&message));
@@ -3021,10 +3038,6 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
         return;
     }
     thread::spawn(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(StdDuration::from_secs(8))
-            .timeout(StdDuration::from_secs(35))
-            .build();
         while let Some(doc) = config(&store, "telegram") {
             if !enabled(&doc) || doc_text(&doc, "mode") == "webhook" {
                 break;
@@ -3055,8 +3068,19 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                 "allowed_updates": ["message", "message_reaction", "callback_query"]
             });
             let url = format!("https://api.telegram.org/bot{token}/getUpdates");
+            let Ok((pinned_url, agent)) = pinned_channel_agent(&url, StdDuration::from_secs(35))
+            else {
+                set_error(
+                    &store,
+                    &live,
+                    "telegram",
+                    Some("Telegram polling could not reach the API."),
+                );
+                thread::sleep(StdDuration::from_secs(5));
+                continue;
+            };
             let response = agent
-                .post(&url)
+                .post(&pinned_url)
                 .set("Content-Type", "application/json")
                 .send_string(&payload.to_string());
             let value = match response {
@@ -3069,7 +3093,8 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                     }
                 },
                 Err(ureq::Error::Status(status, response)) => {
-                    let detail = response.into_string().unwrap_or_default();
+                    let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                        .unwrap_or_default();
                     let detail = safe_error(&detail, std::slice::from_ref(&token));
                     set_error(
                         &store,

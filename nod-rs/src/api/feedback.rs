@@ -1779,11 +1779,18 @@ impl EnvDelivery {
                 "status": "rejected"
             });
         };
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(Duration::from_secs(80))
-            .build();
-        let mut request = agent.post(endpoint).set("content-type", "application/json");
+        let Ok(target) = crate::runtime::outbound::resolve_and_validate(
+            endpoint,
+            crate::runtime::outbound::RequestClass::Feedback,
+            cfg!(test),
+            false,
+        ) else {
+            return unknown(None);
+        };
+        let agent = target.pinned_agent(Duration::from_secs(10), Duration::from_secs(70));
+        let mut request = agent
+            .post(&target.normalized_url)
+            .set("content-type", "application/json");
         if let Some(token) = &self.token {
             request = request.set("x-nod-feedback-token", token);
         }

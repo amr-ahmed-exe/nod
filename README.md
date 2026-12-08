@@ -93,16 +93,16 @@
 
 This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8n-io/nod](https://github.com/n8n-io/nod) with credits also to [mohamed0s/nod](https://github.com/mohamed0s/nod). The React interface, the app catalog and the trust rules come from upstream. The application around them was rewritten in Rust.
 
-|                    | Upstream Nod                      | This fork                                            |
-| ------------------ | --------------------------------- | ---------------------------------------------------- |
-| Server             | TypeScript on Node.js and Fastify | Rust, one binary in `nod-rs/`                        |
-| Desktop shell      | Electron                          | Rust window: `tao` + `wry`, WebView2 or WebKitGTK    |
-| Database           | PostgreSQL                        | PostgreSQL, bundled without a container              |
-| Database container | One per stack                     | None                                                 |
-| Private computer   | Linux guest in WSL 2 or a VM      | Alpine 3.21 guest, imported into WSL 2 as `nod-<id>` |
-| macOS              | Built                             | Not built, not supported                             |
+|                    | Upstream Nod                      | This fork                                                      |
+| ------------------ | --------------------------------- | -------------------------------------------------------------- |
+| Server             | TypeScript on Node.js and Fastify | Rust, one binary in `nod-rs/`                                  |
+| Desktop shell      | Electron                          | Rust window: `tao` + `wry`, WebView2 or WebKitGTK              |
+| Database           | PostgreSQL                        | PostgreSQL (bundled on desktop; Compose service for self-host) |
+| Database container | One per stack                     | None on desktop; `postgres:17-alpine` in self-host Compose     |
+| Private computer   | Linux guest in WSL 2 or a VM      | Alpine 3.21 guest, imported into WSL 2 as `nod-<id>`           |
+| macOS              | Built                             | Not built, not supported                                       |
 
-- **No database container.** The runtime, its health check and the desktop app carry no PostgreSQL container, image, volume or port. The desktop runtime starts its own PostgreSQL server in the data folder, and the self-hosted server uses its Compose service.
+- **Bundled PostgreSQL on desktop, Compose service for self-host.** The desktop app starts its own PostgreSQL server in the data folder with no database container, image, volume or external port. The self-hosted Compose stack runs a `postgres:17-alpine` service backed by the `postgres-data` volume.
 - **The private computer is an imported guest.** Setup installs WSL if it is missing, verifies the runtime archive, and imports it with `wsl --import` as a distro named `nod-<12 hex>`. It is not a Store distribution, so `wsl --install -d Alpine` is not the route.
 - **Small memory budgets.** The workspace and browser containers default to `1g` each, through `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`.
 - **Tray and background mode.** On Windows, closing the window hides it to the notification area while schedules keep running. **Open Nod** restores it; **Turn Off Nod** stops the app and its containers.
@@ -208,6 +208,12 @@ pnpm run build
 `pnpm run build` writes the interface to `dist/web` and the setup screen to `dist/desktop-ui`. The Rust build embeds the generated `nod-rs/web` bundle, so assemble it before building Rust, the same way CI does:
 
 ```sh
+pnpm run build:rust
+```
+
+Or run each step explicitly:
+
+```sh
 pnpm run build
 pnpm run assemble:rust-web
 cargo build --manifest-path nod-rs/Cargo.toml --release
@@ -216,8 +222,14 @@ cargo build --manifest-path nod-rs/Cargo.toml --release
 The desktop app is `nod-rs/target/release/nod.exe`. The headless server is `nod-rs/target/release/nod`:
 
 ```sh
-cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features
+pnpm run build:headless
 ./nod-rs/target/release/nod --headless --host 127.0.0.1 --port 4310
+```
+
+To run the Rust test suite against a disposable PostgreSQL schema (never your normal local database):
+
+```sh
+NOD_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/postgres" cargo test --manifest-path nod-rs/Cargo.toml --locked
 ```
 
 It stores data in `NOD_DATA_DIR` (`.local` by default), and it needs the workspace and browser containers named by `WORKSPACE_CONTAINER` and `BROWSER_CONTAINER`. For a real server use the Compose stack below. The full steps are in [Run from source](docs/src/content/docs/get-started/install-from-source.mdx).
@@ -236,7 +248,7 @@ sh setup.sh
 docker compose --file compose.yaml --env-file .env up -d --build --wait
 ```
 
-State lives in four named volumes: `server-data`, `workspace-data`, `workspace-tools` and `browser-data`. There is no database container and no database volume. Backups use the `nod-self-host-backup-v2` format:
+State lives in five named volumes: `server-data`, `postgres-data`, `workspace-data`, `workspace-tools` and `browser-data`. PostgreSQL runs as a Compose service backed by `postgres-data`. Backups use the `nod-self-host-backup-v2` format:
 
 ```sh
 sh backup.sh

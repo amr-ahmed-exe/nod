@@ -9,10 +9,9 @@ pub enum RequestClass {
     ModelProvider,
     AppCatalog,
     OAuthCallback,
-    #[allow(dead_code)]
     ChannelTransport,
-    #[allow(dead_code)]
     UpdateDownload,
+    Feedback,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +124,22 @@ impl OutboundTarget {
             .timeout_connect(connect_timeout)
             .timeout_read(read_timeout)
             .timeout(connect_timeout + read_timeout)
+            .user_agent("nod")
+            .build()
+    }
+
+    pub fn pinned_streaming_agent(
+        &self,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+    ) -> ureq::Agent {
+        ureq::AgentBuilder::new()
+            .resolver(PinnedResolver {
+                addrs: Arc::new(self.resolved_ips.clone()),
+            })
+            .redirects(0)
+            .timeout_connect(connect_timeout)
+            .timeout_read(read_timeout)
             .user_agent("nod")
             .build()
     }
@@ -504,6 +519,84 @@ pub fn read_bounded_bytes(
     Ok(buf)
 }
 
+pub fn read_bounded_string(
+    resp: ureq::Response,
+    max_bytes: usize,
+) -> Result<String, OutboundError> {
+    let bytes = read_bounded_bytes(resp, max_bytes)?;
+    String::from_utf8(bytes).map_err(|_| {
+        OutboundError::new(
+            OutboundErrorClass::TransportFailed,
+            "Remote response was not valid UTF-8.",
+        )
+    })
+}
+
+pub fn open_get_with_redirects(
+    raw_url: &str,
+    class: RequestClass,
+    max_redirects: usize,
+    timeouts: (Duration, Duration),
+    headers: &[(&str, &str)],
+    allow_local_loopback: bool,
+    resolver: &dyn DnsResolver,
+) -> Result<(OutboundTarget, ureq::Response), OutboundError> {
+    let (connect_timeout, read_timeout) = timeouts;
+    let hops = max_redirects.min(3);
+    let mut current =
+        resolve_and_validate_with(raw_url, class, allow_local_loopback, true, resolver)?;
+    for _ in 0..=hops {
+        let agent = current.pinned_streaming_agent(connect_timeout, read_timeout);
+        let mut req = agent.get(&current.normalized_url);
+        for (name, value) in headers {
+            req = req.set(name, value);
+        }
+        match req.call() {
+            Ok(r) => {
+                if (300..400).contains(&r.status())
+                    && let Some(loc) = r.header("Location")
+                {
+                    let candidate = if loc.starts_with("https://") || loc.starts_with("http://") {
+                        loc.to_string()
+                    } else if loc.starts_with('/') {
+                        format!("{}{}", current.origin, loc)
+                    } else {
+                        return Err(OutboundError::new(
+                            OutboundErrorClass::InvalidUrl,
+                            "Unsupported relative redirect from remote host.",
+                        ));
+                    };
+                    current = resolve_and_validate_with(
+                        &candidate,
+                        class,
+                        allow_local_loopback,
+                        true,
+                        resolver,
+                    )?;
+                    continue;
+                }
+                return Ok((current, r));
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(OutboundError::new(
+                    OutboundErrorClass::TransportFailed,
+                    format!("Remote host returned HTTP {code}."),
+                ));
+            }
+            Err(ureq::Error::Transport(_)) => {
+                return Err(OutboundError::new(
+                    OutboundErrorClass::TransportFailed,
+                    "Could not reach remote host.",
+                ));
+            }
+        }
+    }
+    Err(OutboundError::new(
+        OutboundErrorClass::RedirectLimit,
+        "Too many redirects while fetching URL.",
+    ))
+}
+
 pub fn get_with_redirects(
     raw_url: &str,
     class: RequestClass,
@@ -798,5 +891,57 @@ mod tests {
         .unwrap_err();
         assert_eq!(big_err.class, OutboundErrorClass::ResponseTooLarge);
         big_server.join().unwrap();
+    }
+
+    #[test]
+    fn open_get_with_redirects_blocks_private_redirect_and_enforces_hop_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 512];
+                let _ = stream.read(&mut req_buf);
+                let resp = "HTTP/1.1 302 Found\r\nLocation: https://169.254.169.254/latest\r\nContent-Length: 0\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let resolver = SystemDnsResolver;
+        let err = open_get_with_redirects(
+            &format!("http://127.0.0.1:{port}/dl"),
+            RequestClass::UpdateDownload,
+            3,
+            (Duration::from_secs(2), Duration::from_secs(2)),
+            &[],
+            true,
+            &resolver,
+        )
+        .unwrap_err();
+        assert_eq!(err.class, OutboundErrorClass::PrivateIpRejected);
+        server.join().unwrap();
+
+        let loop_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let loop_port = loop_listener.local_addr().unwrap().port();
+        let loop_server = std::thread::spawn(move || {
+            for _ in 0..4 {
+                if let Ok((mut stream, _)) = loop_listener.accept() {
+                    let mut req_buf = [0u8; 512];
+                    let _ = stream.read(&mut req_buf);
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+        });
+        let loop_err = open_get_with_redirects(
+            &format!("http://127.0.0.1:{loop_port}/next"),
+            RequestClass::UpdateDownload,
+            5,
+            (Duration::from_secs(2), Duration::from_secs(2)),
+            &[],
+            true,
+            &resolver,
+        )
+        .unwrap_err();
+        assert_eq!(loop_err.class, OutboundErrorClass::RedirectLimit);
+        loop_server.join().unwrap();
     }
 }

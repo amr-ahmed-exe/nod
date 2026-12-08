@@ -256,13 +256,24 @@ fn sync(store: &Store, record: &Value) {
     let _ = store.put("messages", &message_id, &message);
 }
 
-fn set_status(store: &Store, mut record: Value, status: &str) -> Value {
+fn set_status(store: &Store, record: Value, status: &str) -> Value {
     let id = text_of(&record, "id");
-    record["status"] = json!(status);
-    record["updatedAt"] = json!(iso_now());
-    let _ = store.put(COLLECTION, &id, &record);
-    sync(store, &record);
-    record
+    let next_status = status.to_string();
+    match store.transition_doc_tx(COLLECTION, &id, |current| {
+        if text_of(current, "status") != "open" {
+            return Ok(None);
+        }
+        let mut updated = current.clone();
+        updated["status"] = json!(next_status);
+        updated["updatedAt"] = json!(iso_now());
+        Ok(Some(updated))
+    }) {
+        Ok(updated) => {
+            sync(store, &updated);
+            updated
+        }
+        Err(_) => record,
+    }
 }
 
 pub fn default_valid_until() -> String {
@@ -646,23 +657,19 @@ fn records_for(store: &Store, owner: &str, thread_id: &str) -> Vec<Value> {
 
 pub fn expire_thread(store: &Store, owner: &str, thread_id: &str) {
     let now = iso_now();
-    for record in records_for(store, owner, thread_id) {
-        if text_of(&record, "status") == "open" && expired_at(&record, &now) {
-            set_status(store, record, "expired");
+    if let Ok(updated) = store.expire_open_interactions_tx(owner, thread_id, &now) {
+        for record in updated {
+            sync(store, &record);
         }
     }
 }
 
 pub fn supersede_thread(store: &Store, owner: &str, thread_id: &str, except: Option<&str>) {
-    for record in records_for(store, owner, thread_id) {
-        if text_of(&record, "status") != "open" {
-            continue;
+    let now = iso_now();
+    if let Ok(updated) = store.supersede_open_interactions_tx(owner, thread_id, except, &now) {
+        for record in updated {
+            sync(store, &record);
         }
-        let id = text_of(&record, "id");
-        if except.is_some_and(|skip| skip == id) {
-            continue;
-        }
-        set_status(store, record, "superseded");
     }
 }
 
