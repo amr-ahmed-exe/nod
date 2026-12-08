@@ -20,7 +20,7 @@ const Channels = lazy(() => import('./pages/channels').then((m) => ({ default: m
 const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
 const Scheduled = lazy(() => import('./pages/tasks').then((m) => ({ default: m.Scheduled })));
 const Jobs = lazy(() => import('./pages/jobs').then((m) => ({ default: m.Jobs })));
-const Pages = lazy(() => import('./pages/pages').then((m) => ({ default: m.Pages })));
+const Artifacts = lazy(() => import('./pages/artifacts').then((m) => ({ default: m.Artifacts })));
 const Bots = lazy(() => import('./pages/bots').then((m) => ({ default: m.Bots })));
 const PreparedWork = lazy(() =>
   import('./pages/prepared').then((m) => ({ default: m.PreparedWork })),
@@ -167,11 +167,13 @@ function Workspace({
   }
   const openChat = (id?: string, kind?: 'chat' | 'agent' | 'room') => {
     void (async () => {
-      const agent = id ? state?.agents?.find((item) => item.chatId === id) : undefined;
+      const agent = id
+        ? state?.agents?.find((item) => item.id === id || item.chatId === id)
+        : undefined;
       const room = id ? state?.rooms?.find((item) => item.id === id) : undefined;
       try {
-        if (kind === 'room') await selectChat(undefined, id);
-        else if (kind === 'agent' || !id) await selectChat(id);
+        if (kind === 'room') await selectChat(undefined, room?.id ?? id);
+        else if (kind === 'agent' || !id) await selectChat(agent?.id ?? id);
         else if (agent) await selectChat(agent.id);
         else if (room) await selectChat(undefined, room.id);
         else {
@@ -338,7 +340,14 @@ function Workspace({
                   />
                   <div className="chat-main">
                     <Chat
-                      key={chat.fresh ? `new-${chat.agent ?? ''}` : (chat.id ?? 'main')}
+                      key={
+                        chat.fresh
+                          ? `new-${chat.agent ?? ''}`
+                          : (chat.id ??
+                            (state.roomId
+                              ? `room-${state.roomId}`
+                              : `bot-${state.botId ?? 'main'}`))
+                      }
                       turnTraces={mainChat && session.capabilities.turnTraces === true}
                       onReset={
                         mainChat && session.capabilities.turnTraces === true
@@ -403,7 +412,7 @@ function Workspace({
               <Scheduled onAsk={askInChat} activity={connected ? state?.activity : undefined} />
             )}
             {path === '/jobs' && <Jobs />}
-            {path === '/pages' && <Pages />}
+            {(path === '/artifacts' || path === '/pages') && <Artifacts />}
             {path === '/bots' && (
               <Bots
                 agents={state?.agents}

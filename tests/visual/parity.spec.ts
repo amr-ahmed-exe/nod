@@ -24,35 +24,43 @@ const SYNTHETIC_SESSION = {
 
 const SYNTHETIC_BOTS = [
   {
-    id: 'bot-main',
-    name: 'Nod',
-    role: 'Primary assistant',
-    summary: 'Coordinates synthetic tasks and daily briefs.',
-    color: 'blush',
-    emoji: '',
-    imageId: null,
-    isMain: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
     id: 'bot-research',
     name: 'Researcher',
-    role: 'Synthetic notes',
-    summary: 'Summarizes synthetic fixtures without external calls.',
+    description: 'Summarizes synthetic fixtures without external calls.',
     color: 'cobalt',
     emoji: '',
     imageId: null,
-    isMain: false,
+    chatId: 'thread-bot-research',
+    memoryMode: 'own',
+    apps: [],
+    skills: [],
+    model: null,
+    lastActiveAt: '2026-01-01T11:50:00.000Z',
     createdAt: '2026-01-01T00:00:00.000Z',
   },
 ];
 
-async function installSyntheticRuntime(page: Page, theme: string) {
+const SYNTHETIC_ROOMS = [
+  {
+    id: 'room-ops',
+    name: 'Ops Room',
+    revision: 1,
+    members: [
+      { id: 'main', name: 'Main' },
+      { id: 'bot-research', name: 'Researcher' },
+    ],
+    updatedAt: '2026-01-01T12:00:00.000Z',
+  },
+];
+
+async function installSyntheticRuntime(page: Page, theme: string, selectLog?: string[]) {
+  let activeBotId: string | null = 'main';
+  let activeRoomId: string | null = null;
   await page.clock.install({ time: new Date('2026-01-01T12:00:00.000Z') });
 
   await page.addInitScript((initialTheme) => {
     window.localStorage.setItem('nod.theme', initialTheme);
-    document.documentElement.setAttribute('data-theme', initialTheme);
+    document.documentElement?.setAttribute('data-theme', initialTheme);
   }, theme);
 
   await page.route('**/*', async (route) => {
@@ -88,21 +96,76 @@ async function installSyntheticRuntime(page: Page, theme: string) {
         settings: { ...SYNTHETIC_SESSION.settings, theme },
       });
     }
-    if (url.pathname === '/api/agents' || url.pathname === '/api/bots') {
-      return json({ agents: SYNTHETIC_BOTS, bots: SYNTHETIC_BOTS });
-    }
-    if (url.pathname === '/api/rooms') {
+    if (url.pathname === '/api/state') {
       return json({
-        rooms: [
+        threadId: activeRoomId
+          ? `thread-${activeRoomId}`
+          : activeBotId === 'bot-research'
+            ? 'thread-bot-research'
+            : 'thread-main',
+        botId: activeRoomId ? null : activeBotId,
+        roomId: activeRoomId,
+        agents: SYNTHETIC_BOTS,
+        rooms: SYNTHETIC_ROOMS,
+        tasks: [],
+        turns: [],
+        activeTurn: null,
+        pendingApprovals: [],
+        pendingInteractions: [],
+        messages: [
           {
-            id: 'room-main',
-            name: 'Nod',
-            kind: 'direct',
-            botIds: ['bot-main'],
-            updatedAt: '2026-01-01T12:00:00.000Z',
+            id: 'msg-1',
+            role: 'user',
+            text: 'Show today synthetic summary.',
+            turnId: null,
+            createdAt: '2026-01-01T11:55:00.000Z',
+            attachments: [],
+          },
+          {
+            id: 'msg-2',
+            role: 'assistant',
+            text: `Active context: ${activeRoomId ?? activeBotId ?? 'main'}`,
+            turnId: null,
+            createdAt: '2026-01-01T11:56:00.000Z',
+            attachments: [],
           },
         ],
+        activity: [],
+        approvals: [],
+        configuration: {
+          provider: 'openai',
+          model: 'gpt-4o',
+          llmReady: true,
+          modelReconnect: false,
+          integrationsReady: true,
+          conversationResetEnabled: true,
+        },
       });
+    }
+    const agentSelect = /^\/api\/agents\/([^/]+)\/select$/.exec(url.pathname);
+    if (agentSelect && route.request().method() === 'POST') {
+      const targetId = agentSelect[1]!;
+      selectLog?.push(`agent:${targetId}`);
+      if (targetId !== 'main' && !SYNTHETIC_BOTS.some((b) => b.id === targetId)) {
+        return json({ error: 'Bot not found.' }, 404);
+      }
+      activeBotId = targetId;
+      activeRoomId = null;
+      return json({ ok: true, activeBotId });
+    }
+    const roomSelect = /^\/api\/rooms\/([^/]+)\/select$/.exec(url.pathname);
+    if (roomSelect && route.request().method() === 'POST') {
+      const targetId = roomSelect[1]!;
+      selectLog?.push(`room:${targetId}`);
+      activeRoomId = targetId;
+      activeBotId = null;
+      return json({ ok: true, id: targetId });
+    }
+    if (url.pathname === '/api/agents' || url.pathname === '/api/bots') {
+      return json({ agents: SYNTHETIC_BOTS, bots: SYNTHETIC_BOTS, rooms: SYNTHETIC_ROOMS });
+    }
+    if (url.pathname === '/api/rooms') {
+      return json({ rooms: SYNTHETIC_ROOMS });
     }
     if (url.pathname === '/api/messages') {
       return json({
@@ -130,16 +193,19 @@ async function installSyntheticRuntime(page: Page, theme: string) {
       });
     }
     if (url.pathname === '/api/models') {
-      return json({ providers: [], selected: null });
+      return json({ connections: [], selection: null, providers: [], work: {} });
     }
     if (url.pathname === '/api/schedules') {
-      return json({ schedules: [] });
+      return json([]);
     }
     if (url.pathname === '/api/tasks') {
-      return json({ tasks: [] });
+      return json([]);
     }
-    if (url.pathname === '/api/apps') {
-      return json({ apps: [], connected: [] });
+    if (url.pathname === '/api/apps' || url.pathname === '/api/apps/catalog') {
+      return json([]);
+    }
+    if (url.pathname === '/api/trust') {
+      return json({ rules: [], approvals: [], entries: [] });
     }
     if (url.pathname === '/api/channels') {
       return json({ channels: [] });
@@ -158,28 +224,36 @@ async function installSyntheticRuntime(page: Page, theme: string) {
     }
     if (url.pathname === '/api/artifacts') {
       return json({
-        items: [
+        artifacts: [
           {
             id: 'art-1',
-            pageId: null,
             title: 'Weekly Brief',
-            name: 'weekly-brief.html',
-            kind: 'document',
-            mimeType: 'text/html',
-            size: 2048,
-            versionsCount: 2,
-            downloadFormats: ['html', 'txt'],
+            type: 'docs',
+            version: 2,
             createdAt: '2026-01-01T12:00:00.000Z',
-            updatedAt: '2026-01-01T12:00:00.000Z',
+            artifact: {
+              id: 'art-1',
+              name: 'weekly-brief.html',
+              mimeType: 'text/html',
+              size: 2048,
+              url: '/api/artifacts/art-1',
+            },
           },
         ],
         total: 1,
-        limit: 50,
-        offset: 0,
       });
     }
+    if (url.pathname === '/api/preferences') {
+      return json({ dateFormat: 'auto', timeZone: 'UTC', language: 'en' });
+    }
+    if (url.pathname === '/api/vault/activity') {
+      return json({ week: { signIns: 0, payments: 0, held: 0 }, entries: [] });
+    }
+    if (url.pathname === '/api/speech') {
+      return json({ enabled: false, voices: [], selectedVoice: null });
+    }
     if (url.pathname === '/api/approvals') {
-      return json({ approvals: [] });
+      return json([]);
     }
     return json({ ok: true });
   });
@@ -218,13 +292,46 @@ test.describe('visual parity and theme contract', () => {
         });
       }
 
-      await page.goto('/pages?tab=artifacts');
+      await page.goto('/artifacts');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.waitForLoadState('networkidle');
       await expect(page.getByText('Weekly Brief')).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Download .txt' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible();
       const artifactsText = (await page.locator('body').textContent()) ?? '';
       expect(EMOJI_PATTERN.test(artifactsText)).toBe(false);
     });
   }
+
+  test('switches cleanly between Main, secondary bot, and room from sidebar', async ({ page }) => {
+    const selectLog: string[] = [];
+    await installSyntheticRuntime(page, 'amoled', selectLog);
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    const botButton = page.locator('nav.chat-list button.chat-list-item', {
+      hasText: 'Researcher',
+    });
+    const roomButton = page.locator('nav.chat-list button.chat-list-item', {
+      hasText: 'Ops Room',
+    });
+    const mainButton = page.locator('nav.chat-list button.chat-list-item', {
+      hasText: 'Main',
+    });
+
+    await botButton.click();
+    await expect(botButton).toHaveAttribute('aria-current', 'page');
+    await roomButton.click();
+    await expect(roomButton).toHaveAttribute('aria-current', 'page');
+    await mainButton.click();
+    await expect(mainButton).toHaveAttribute('aria-current', 'page');
+    await botButton.click();
+    await expect(botButton).toHaveAttribute('aria-current', 'page');
+
+    expect(selectLog).toEqual([
+      'agent:bot-research',
+      'room:room-ops',
+      'agent:main',
+      'agent:bot-research',
+    ]);
+  });
 });

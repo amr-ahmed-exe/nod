@@ -3,8 +3,8 @@ import {
   Bot,
   Briefcase,
   CalendarClock,
+  FileText,
   Gauge,
-  LayoutDashboard,
   MessageCircle,
   Send,
   Vault,
@@ -12,13 +12,13 @@ import {
 
 export const sidebarItems = [
   { path: '/', label: 'Chat', key: '1', icon: MessageCircle },
+  { path: '/artifacts', label: 'Artifacts', key: '7', icon: FileText },
   { path: '/tasks', label: 'Scheduled', key: '2', icon: CalendarClock },
   { path: '/apps', label: 'Apps', key: '3', icon: Blocks },
   { path: '/channels', label: 'Channels', key: '4', icon: Send },
   { path: '/usage', label: 'Usage', key: '5', icon: Gauge },
   { path: '/vault', label: 'Vault', key: '6', icon: Vault },
-  { path: '/jobs', label: 'Jobs', key: '7', icon: Briefcase },
-  { path: '/pages', label: 'Pages', key: '8', icon: LayoutDashboard },
+  { path: '/jobs', label: 'Jobs', key: '8', icon: Briefcase },
   { path: '/bots', label: 'Bots', key: '9', icon: Bot },
 ] as const;
 

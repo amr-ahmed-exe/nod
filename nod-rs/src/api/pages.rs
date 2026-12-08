@@ -17,10 +17,12 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if let Some(rest) = path.strip_prefix("/api/artifacts/") {
         let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        if let ("GET", [id, "download"]) = (method, parts.as_slice()) {
-            return Some(download_artifact(ctx, id));
-        }
-        return None;
+        return match (method, parts.as_slice()) {
+            ("GET", [id, "download"]) => Some(download_artifact(ctx, id)),
+            ("GET", [id, "versions"]) => Some(list_artifact_versions(ctx, id)),
+            ("DELETE", [id]) => Some(delete_artifact(ctx, id)),
+            _ => None,
+        };
     }
 
     if path == "/api/pages" {
@@ -138,27 +140,32 @@ fn derive_title_from_html(html: &str, fallback_name: &str) -> String {
 
 fn artifact_kind(mime: &str, name: &str, is_page: bool) -> &'static str {
     if is_page {
-        return "page";
+        return "docs";
     }
     let lower_mime = mime.to_ascii_lowercase();
     let lower_name = name.to_ascii_lowercase();
     if lower_mime.starts_with("image/") {
-        "image"
-    } else if lower_mime.contains("json")
+        "images"
+    } else if lower_mime.contains("presentation") || lower_name.ends_with(".pptx") {
+        "slides"
+    } else if lower_mime.contains("spreadsheet")
         || lower_mime.contains("csv")
-        || lower_name.ends_with(".json")
         || lower_name.ends_with(".csv")
+        || lower_name.ends_with(".xlsx")
     {
         "data"
     } else if lower_mime.contains("html")
+        || lower_mime.contains("pdf")
         || lower_mime.contains("markdown")
+        || lower_mime.contains("document")
         || lower_mime.starts_with("text/")
         || lower_name.ends_with(".md")
         || lower_name.ends_with(".txt")
+        || lower_name.ends_with(".html")
     {
-        "document"
+        "docs"
     } else {
-        "file"
+        "files"
     }
 }
 
@@ -203,6 +210,16 @@ fn strip_html_to_text(html: &str) -> String {
 
 fn list_artifacts(ctx: &Ctx) -> Reply {
     let kind_filter = ctx.query.get("type").map(|s| s.trim().to_ascii_lowercase());
+    let query_filter = ctx
+        .query
+        .get("q")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let before = ctx
+        .query
+        .get("before")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let sort = ctx
         .query
         .get("sort")
@@ -237,7 +254,7 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
         }
     }
 
-    let mut items: Vec<Value> = Vec::new();
+    let mut entries: Vec<Value> = Vec::new();
     for artifact in ctx.store.all("artifacts") {
         if artifact
             .get("owner")
@@ -269,50 +286,159 @@ fn list_artifacts(ctx: &Ctx) -> Reply {
             .map(|p| text(p, "title"))
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| normalize_title(&name));
-        let versions_count = linked_page
-            .and_then(|p| p.get("versions").and_then(Value::as_array))
-            .map(|v| v.len().max(1))
+        if let Some(ref q) = query_filter
+            && !title.to_ascii_lowercase().contains(q)
+            && !name.to_ascii_lowercase().contains(q)
+        {
+            continue;
+        }
+        let version = linked_page
+            .and_then(|p| p.get("revision").and_then(Value::as_u64))
             .unwrap_or(1);
-        let created_at = artifact
-            .get("createdAt")
-            .and_then(Value::as_str)
+        let created_at = linked_page
+            .and_then(|p| p.get("updatedAt").and_then(Value::as_str))
+            .or_else(|| artifact.get("createdAt").and_then(Value::as_str))
             .unwrap_or_default()
             .to_string();
-        let updated_at = linked_page
-            .and_then(|p| p.get("updatedAt").and_then(Value::as_str))
-            .unwrap_or(&created_at)
-            .to_string();
+        if let Some(ref cursor) = before
+            && created_at >= *cursor
+        {
+            continue;
+        }
         let size = artifact.get("size").and_then(Value::as_u64).unwrap_or(0);
+        let url = artifact
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|u| !u.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/api/artifacts/{id}"));
         let formats = convertible_download_formats(mime, &name);
-        items.push(json!({
+        entries.push(json!({
             "id": id,
-            "pageId": linked_page.map(|p| text(p, "id")),
             "title": title,
-            "name": name,
-            "kind": kind,
-            "mimeType": mime,
-            "size": size,
-            "versionsCount": versions_count,
-            "downloadFormats": formats,
+            "type": kind,
+            "version": version,
             "createdAt": created_at,
-            "updatedAt": updated_at
+            "downloadFormats": formats,
+            "artifact": {
+                "id": id,
+                "name": name,
+                "mimeType": mime,
+                "size": size,
+                "url": url
+            }
         }));
     }
 
     match sort.as_str() {
-        "oldest" => items.sort_by_key(|a| text(a, "updatedAt")),
-        "title" => items.sort_by_key(|a| text(a, "title").to_ascii_lowercase()),
-        _ => items.sort_by_key(|a| std::cmp::Reverse(text(a, "updatedAt"))),
+        "oldest" => entries.sort_by_key(|a| text(a, "createdAt")),
+        "title" => entries.sort_by_key(|a| text(a, "title").to_ascii_lowercase()),
+        _ => entries.sort_by_key(|a| std::cmp::Reverse(text(a, "createdAt"))),
     }
 
-    let total = items.len();
-    let sliced: Vec<Value> = items.into_iter().skip(offset).take(limit).collect();
-    Reply::ok(json!({
+    let total = entries.len();
+    let sliced: Vec<Value> = entries.into_iter().skip(offset).take(limit).collect();
+    let next = if offset + sliced.len() < total {
+        sliced.last().map(|item| text(item, "createdAt"))
+    } else {
+        None
+    };
+    let mut body = json!({
+        "artifacts": sliced,
         "items": sliced,
         "total": total,
         "limit": limit,
         "offset": offset
+    });
+    if let Some(cursor) = next
+        && !cursor.is_empty()
+    {
+        body["next"] = json!(cursor);
+    }
+    Reply::ok(body)
+}
+
+fn list_artifact_versions(ctx: &Ctx, id: &str) -> Reply {
+    let Some(artifact) = ctx.store.get("artifacts", id) else {
+        return Reply::error(404, "Artifact not found.");
+    };
+    if artifact
+        .get("owner")
+        .and_then(Value::as_str)
+        .is_some_and(|o| o != ctx.owner)
+    {
+        return Reply::error(404, "Artifact not found.");
+    }
+    let linked_page = ctx.store.all("pages").into_iter().find(|p| {
+        p.get("owner")
+            .and_then(Value::as_str)
+            .is_none_or(|o| o == ctx.owner)
+            && text(p, "artifactId") == id
+    });
+    if let Some(page) = linked_page
+        && let Some(versions) = page.get("versions").and_then(Value::as_array)
+        && !versions.is_empty()
+    {
+        let mut out = Vec::new();
+        for (idx, ver) in versions.iter().enumerate() {
+            let art_id = text(ver, "artifactId");
+            let v_num = ver
+                .get("revision")
+                .and_then(Value::as_u64)
+                .unwrap_or((idx + 1) as u64);
+            let created_at = ver
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let file = file_view(ctx.store, if art_id.is_empty() { id } else { &art_id });
+            out.push(json!({
+                "version": v_num,
+                "createdAt": created_at,
+                "artifact": file
+            }));
+        }
+        out.sort_by_key(|v| {
+            std::cmp::Reverse(v.get("version").and_then(Value::as_u64).unwrap_or(0))
+        });
+        return Reply::ok(json!({ "versions": out }));
+    }
+    let created_at = artifact
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Reply::ok(json!({
+        "versions": [{
+            "version": 1,
+            "createdAt": created_at,
+            "artifact": file_view(ctx.store, id)
+        }]
     }))
+}
+
+fn delete_artifact(ctx: &Ctx, id: &str) -> Reply {
+    let Some(artifact) = ctx.store.get("artifacts", id) else {
+        return Reply::error(404, "Artifact not found.");
+    };
+    if artifact
+        .get("owner")
+        .and_then(Value::as_str)
+        .is_some_and(|o| o != ctx.owner)
+    {
+        return Reply::error(404, "Artifact not found.");
+    }
+    ctx.store.delete("artifacts", id);
+    for page in ctx.store.all("pages") {
+        if page
+            .get("owner")
+            .and_then(Value::as_str)
+            .is_none_or(|o| o == ctx.owner)
+            && text(&page, "artifactId") == id
+        {
+            ctx.store.delete("pages", &text(&page, "id"));
+        }
+    }
+    ctx.refresh();
+    Reply::ok(json!({ "ok": true, "id": id }))
 }
 
 fn download_artifact(ctx: &Ctx, id: &str) -> Reply {

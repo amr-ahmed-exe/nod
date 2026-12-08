@@ -65,8 +65,7 @@ export function NewChatMenu({
               textValue={agent.name}
               onClick={() => {
                 close();
-                if (agent.chatId) onChat(agent.chatId, 'agent');
-                else onNewChat(agent.id);
+                onChat(agent.id, 'agent');
               }}
             >
               <BotPicture bot={agent} size="md" />

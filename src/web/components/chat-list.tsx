@@ -169,15 +169,13 @@ export function ChatList({
                   type="button"
                   className="chat-list-item"
                   aria-current={
-                    (agent.chatId ? chat === agent.chatId : freshAgent === agent.id) ||
-                    (!chat && !freshAgent && agent.id !== 'main' && activeBotId === agent.id)
+                    freshAgent === agent.id ||
+                    (!chat && !freshAgent && !activeRoomId && activeBotId === agent.id)
                       ? 'page'
                       : undefined
                   }
                   title={agent.description || undefined}
-                  onClick={() =>
-                    agent.chatId ? onChat(agent.chatId, 'agent') : onNewChat(agent.id)
-                  }
+                  onClick={() => onChat(agent.id, 'agent')}
                 >
                   <span className="chat-list-bot">
                     <BotPicture bot={agent} />

@@ -503,7 +503,7 @@ export function Pages() {
   return (
     <div className="content-page secondary-page pages-page" data-analytics-private>
       <header className="page-heading secondary-heading">
-        <PageTitle path="/pages" />
+        <PageTitle path="/artifacts" />
         <div className="secondary-heading-actions">
           <Button
             size="sm"

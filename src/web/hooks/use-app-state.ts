@@ -27,12 +27,14 @@ export function useAppState(accountId?: string) {
     stateRequestDone.current = null;
     nextRefresh.current = null;
   }, []);
-  const advanceThread = useCallback((next: string) => {
+  const advanceThread = useCallback((next: string, retirePrevious = false) => {
     if (next === threadId.current) return;
     if (threadId.current) {
-      retiredThreads.current.add(threadId.current);
-      const [oldest] = retiredThreads.current;
-      if (retiredThreads.current.size > 20 && oldest) retiredThreads.current.delete(oldest);
+      if (retirePrevious) {
+        retiredThreads.current.add(threadId.current);
+        const [oldest] = retiredThreads.current;
+        if (retiredThreads.current.size > 20 && oldest) retiredThreads.current.delete(oldest);
+      }
       requestVersion.current++;
     }
     threadId.current = next;
@@ -119,7 +121,7 @@ export function useAppState(accountId?: string) {
         if (typeof result.threadId !== 'string' || !result.threadId)
           throw new Error('The conversation could not be restarted. Try again.');
         if (!active.current) return result.threadId;
-        advanceThread(result.threadId);
+        advanceThread(result.threadId, true);
         setError('');
         return result.threadId;
       })();

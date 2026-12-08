@@ -310,13 +310,7 @@ export function Bots({
                   </p>
                   <div className="bots-card-foot">
                     <div className="bots-actions">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          agent.chatId ? onOpen(agent.chatId, 'agent') : onStart(agent.id, null)
-                        }
-                      >
+                      <Button size="sm" variant="outline" onClick={() => onOpen(agent.id, 'agent')}>
                         <MessageCircle size={16} aria-hidden="true" />
                         Chat
                       </Button>

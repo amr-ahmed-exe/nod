@@ -1063,4 +1063,97 @@ mod tests {
         );
         assert_eq!(room_after.body["members"].as_array().unwrap().len(), 1);
     }
+
+    #[test]
+    fn switching_between_main_new_bot_and_room_updates_active_thread_and_isolates_memory() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        crate::api::seed(&store);
+
+        let created = call(
+            "POST",
+            "/api/agents",
+            json!({ "name": "Ops Bot", "memoryMode": "own" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(created.status, 200);
+        let bot_id = created.body["id"].as_str().unwrap().to_string();
+        let bot_chat_id = created.body["chatId"].as_str().unwrap().to_string();
+
+        let created_b = call(
+            "POST",
+            "/api/agents",
+            json!({ "name": "QA Bot", "memoryMode": "own" }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(created_b.status, 200);
+        let bot_b_id = created_b.body["id"].as_str().unwrap().to_string();
+
+        let room = call(
+            "POST",
+            "/api/rooms",
+            json!({ "name": "Ops Room", "agents": [bot_id.clone(), bot_b_id] }),
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(room.status, 200);
+        let room_id = room.body["id"].as_str().unwrap().to_string();
+
+        let sel_room = call(
+            "POST",
+            &format!("/api/rooms/{room_id}/select"),
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(sel_room.status, 200);
+        let s1 = call("GET", "/api/state", Value::Null, &store, &live, &runtime);
+        assert_eq!(s1.body["roomId"], json!(room_id));
+
+        let sel_main = call(
+            "POST",
+            "/api/agents/main/select",
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(sel_main.status, 200);
+        let s2 = call("GET", "/api/state", Value::Null, &store, &live, &runtime);
+        assert!(s2.body["roomId"].is_null());
+        assert_eq!(s2.body["botId"], json!("main"));
+
+        let sel_bot_by_id = call(
+            "POST",
+            &format!("/api/agents/{bot_id}/select"),
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(sel_bot_by_id.status, 200);
+        let s3 = call("GET", "/api/state", Value::Null, &store, &live, &runtime);
+        assert!(s3.body["roomId"].is_null());
+        assert_eq!(s3.body["botId"], json!(bot_id));
+        assert_eq!(s3.body["threadId"], json!(bot_chat_id));
+
+        let sel_bot_by_chat_id = call(
+            "POST",
+            &format!("/api/agents/{bot_chat_id}/select"),
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(sel_bot_by_chat_id.status, 200);
+        let s4 = call("GET", "/api/state", Value::Null, &store, &live, &runtime);
+        assert_eq!(s4.body["botId"], json!(bot_id));
+    }
 }

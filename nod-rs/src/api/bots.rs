@@ -1121,12 +1121,18 @@ pub(crate) fn select_bot(ctx: &Ctx, id: &str) -> Reply {
         return Reply::ok(list_bots_payload(ctx.store));
     }
 
-    let Some(bot) = ctx.store.get("bots", id) else {
+    let Some(bot) = ctx.store.get("bots", id).or_else(|| {
+        ctx.store
+            .all("bots")
+            .into_iter()
+            .find(|candidate| text(candidate, "threadId") == id)
+    }) else {
         return Reply::error(404, "Bot not found.");
     };
+    let bot_id = text(&bot, "id");
     let bot_thread = text(&bot, "threadId");
     if let Some(obj) = m.as_object_mut() {
-        obj.insert("activeBotId".to_string(), json!(id));
+        obj.insert("activeBotId".to_string(), json!(bot_id));
         obj.insert("activeRoom".to_string(), json!("1on1"));
         obj.insert("activeRoomId".to_string(), json!(""));
     }
