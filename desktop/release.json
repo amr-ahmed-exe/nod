@@ -1,7 +1,7 @@
 {
-  "version": "0.3.2",
-  "previousTag": "nod-v0.3.1",
-  "source": "77c2f9e9e1d0749f666ffbb59ffa157a23d0c915",
-  "highlights": "## Fixed in this release\n\n- **Bots and rooms:** Choosing a bot or a room now opens its chat, and the active chat is highlighted.\n- **CV conversion:** Adding a PDF or Word CV extracts its text and converts it to Markdown. If conversion fails, the CV card shows the reason and **Convert again** retries it.\n- **Existing CVs:** Select **Convert again** on a CV added before this update.\n\nInstall the update when Nod offers it. Your connections and data stay as they are.\n",
+  "version": "0.3.5",
+  "previousTag": "nod-v0.3.2",
+  "source": "02842401169e67279923a4e53ae048d4928d6c5f",
+  "highlights": "### Unified Pages and Artifacts library\n\nThe **Pages** screen now includes an **Artifacts** tab where you can browse saved pages and shared files, filter by type, sort by date or title, and download files in formats Nod can convert. Page titles with HTML entities also display cleanly.\n\n### Faster loading and lighter memory use\n\nNod now loads secondary pages on demand, cutting the initial app bundle size so opening chat feels quicker. On Windows and Linux computers with 8 GB of memory or less, the private computer and browser automatically use lighter memory limits.\n\n### Also in this release\n\n- **Fixed custom theme reload.** Choosing AMOLED, semi-AMOLED, or Catppuccin Mocha now reloads your session reliably without account-open errors, and bot badges match all dark themes.\n- **Cleaner schedules and tasks.** The **Scheduled** page puts schedules first, lets you jump straight to a finished task message, reminds desktop users once that schedules need the computer awake, schedules a one-time morning brief after connecting your first app, and retries transient read-only watch errors once without ever retrying writes.\n- **Stronger security and Telegram reliability.** Outbound requests, local file listing and trash actions, account settings, and approval expiry run through stricter checks and single-use transactions. Answered Telegram approval buttons clear right away and choice labels stay cleanly numbered.\n",
   "video": null
 }
