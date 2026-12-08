@@ -874,6 +874,30 @@ fn is_loopback_bind(bind_host: &str) -> bool {
     )
 }
 
+fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("http://") else {
+        return false;
+    };
+    let host = if let Some(after) = rest.strip_prefix("[::1]") {
+        if after.is_empty() {
+            return true;
+        }
+        let Some(port) = after.strip_prefix(':') else {
+            return false;
+        };
+        return !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    } else if let Some((h, port)) = rest.split_once(':') {
+        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        h
+    } else {
+        rest
+    };
+    matches!(host, "127.0.0.1" | "localhost")
+}
+
 fn validate_bind_policy(
     is_server: bool,
     bind_host: &str,
@@ -895,8 +919,11 @@ fn validate_bind_policy(
     let Some(origin) = public_origin else {
         return Err("Headless remote binding requires NOD_PUBLIC_ORIGIN=https://...".to_string());
     };
-    if !origin.to_ascii_lowercase().starts_with("https://") {
-        return Err("Headless remote binding requires an https:// NOD_PUBLIC_ORIGIN.".to_string());
+    if !origin.to_ascii_lowercase().starts_with("https://") && !is_loopback_origin(origin) {
+        return Err(
+            "Headless remote binding requires an https:// or loopback NOD_PUBLIC_ORIGIN."
+                .to_string(),
+        );
     }
     let Some(token) = auth_token_env else {
         return Err("Headless remote binding requires a strong NOD_AUTH_TOKEN.".to_string());
@@ -1465,6 +1492,26 @@ mod tests {
                 "0.0.0.0",
                 Some("1"),
                 Some("https://nod.example.com"),
+                Some(&strong)
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                Some("1"),
+                Some("http://localhost:4310"),
+                Some(&strong)
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_bind_policy(
+                true,
+                "0.0.0.0",
+                Some("1"),
+                Some("http://127.0.0.1:4310"),
                 Some(&strong)
             )
             .is_ok()

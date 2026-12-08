@@ -14,6 +14,7 @@ services:
     environment:
       NODE_ENV: production
       NOD_SERVER: '1'
+      NOD_REMOTE_ACCESS: '1'
       NOD_HOST: 0.0.0.0
       PORT: ${PORT:-4310}
       NOD_DATA_DIR: /var/lib/nod

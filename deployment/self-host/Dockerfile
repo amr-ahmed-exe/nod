@@ -26,7 +26,7 @@ LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
 RUN apk add --no-cache ca-certificates libstdc++ tzdata curl docker-cli
 WORKDIR /app
 COPY --from=rs-build /app/nod-rs/target/release/nod /usr/local/bin/nod
-RUN addgroup -S nod && adduser -S -G nod nod && mkdir -p /var/lib/nod && chown -R nod:nod /var/lib/nod
+RUN addgroup -S nod && adduser -S -G nod nod && mkdir -p /var/lib/nod/workspaces && chown -R nod:nod /var/lib/nod
 USER nod
 ENV NOD_DATA_DIR=/var/lib/nod
 ENV NOD_HEADLESS=1

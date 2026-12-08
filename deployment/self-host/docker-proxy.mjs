@@ -49,6 +49,7 @@ export function createRuntimeProxy({
           'Env',
           'DetachKeys',
           'Detach',
+          'ConsoleSize',
         ]);
         if (
           Object.keys(body).some((key) => !allowed.has(key)) ||
@@ -59,6 +60,13 @@ export function createRuntimeProxy({
             body.Env !== null &&
             !(Array.isArray(body.Env) && !body.Env.length)) ||
           (body.DetachKeys !== undefined && body.DetachKeys !== '') ||
+          (body.ConsoleSize !== undefined &&
+            body.ConsoleSize !== null &&
+            !(
+              Array.isArray(body.ConsoleSize) &&
+              body.ConsoleSize.length === 2 &&
+              body.ConsoleSize.every((part) => Number.isInteger(part) && part >= 0)
+            )) ||
           (body.AttachStdin !== undefined && typeof body.AttachStdin !== 'boolean') ||
           body.AttachStdout !== true ||
           body.AttachStderr !== true ||
