@@ -870,7 +870,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let first = kokoro[0]["id"].as_str().unwrap().to_string();
-        let arabic = "مرحبا، كيف يمكنني مساعدتك اليوم؟";
+        let arabic = "\u{645}\u{631}\u{62d}\u{628}\u{627}\u{60c} \u{643}\u{64a}\u{641} \u{64a}\u{645}\u{643}\u{646}\u{646}\u{64a} \u{645}\u{633}\u{627}\u{639}\u{62f}\u{62a}\u{643} \u{627}\u{644}\u{64a}\u{648}\u{645}\u{61f}";
         assert_eq!(reply_language(arabic), Some("ar"));
         assert_eq!(
             choose_auto_voice(&kokoro, Some(first.clone()), arabic),
@@ -892,7 +892,12 @@ mod tests {
             .unwrap()
             .to_string();
         assert_eq!(choose_auto_voice(&mixed, Some(first), arabic), Ok(openai));
-        assert_eq!(reply_language("日本語のテキストです"), Some("ja"));
+        assert_eq!(
+            reply_language(
+                "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}\u{3067}\u{3059}"
+            ),
+            Some("ja")
+        );
         assert_eq!(reply_language("12345 ???"), None);
     }
 }

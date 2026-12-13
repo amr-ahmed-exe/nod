@@ -225,6 +225,27 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_messages_text_search
                     ON docs USING gin (to_tsvector('english',coalesce(body->>'text','')))
                     WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_outbox_state
+                    ON docs((body->>'state'))
+                    WHERE collection='channel_outbox';
+                 CREATE INDEX IF NOT EXISTS docs_outbox_provider_message
+                    ON docs((body->>'providerMessageId'))
+                    WHERE collection='channel_outbox';
+                 CREATE INDEX IF NOT EXISTS docs_inbox_provider_received
+                    ON docs((body->>'provider'),(body->>'receivedAt') DESC NULLS LAST,id DESC)
+                    WHERE collection='channel_inbox';
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_group
+                    ON docs((body->>'groupId'))
+                    WHERE collection='artifacts';
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_source
+                    ON docs((body->>'threadId'),(body->>'sourcePath'))
+                    WHERE collection='artifacts';
+                 CREATE INDEX IF NOT EXISTS docs_pages_artifact
+                    ON docs((body->>'artifactId'))
+                    WHERE collection='pages';
+                 CREATE INDEX IF NOT EXISTS docs_page_versions_page
+                    ON docs((body->>'pageId'))
+                    WHERE collection='page_versions';
                  CREATE TABLE IF NOT EXISTS settings(
                     key TEXT PRIMARY KEY,
                     body JSONB NOT NULL
@@ -238,6 +259,30 @@ impl Store {
                     body BYTEA NOT NULL,
                     created_at TEXT NOT NULL
                  );",
+            )
+            .map_err(|error| format!("Could not prepare the database: {}", describe(&error)))?;
+        client
+            .batch_execute(
+                "UPDATE docs a SET body = a.body || jsonb_strip_nulls(jsonb_build_object(
+                        'groupId', p.id,
+                        'version', COALESCE(p.body->'revision', '1'::jsonb),
+                        'title', NULLIF(p.body->>'title', '')))
+                 FROM docs p
+                 WHERE a.collection='artifacts' AND p.collection='pages'
+                   AND p.body->>'artifactId' = a.id
+                   AND COALESCE(a.body->>'groupId', '') = ''
+                   AND (p.body->>'owner' IS NULL OR a.body->>'owner' IS NULL
+                        OR p.body->>'owner' = a.body->>'owner');
+                 UPDATE docs a SET body = a.body || jsonb_build_object(
+                        'groupId', v.body->>'pageId',
+                        'version', COALESCE(v.body->'revision', '1'::jsonb))
+                 FROM docs v
+                 WHERE a.collection='artifacts' AND v.collection='page_versions'
+                   AND v.body->>'artifactId' = a.id
+                   AND COALESCE(v.body->>'pageId', '') <> ''
+                   AND COALESCE(a.body->>'groupId', '') = ''
+                   AND (v.body->>'owner' IS NULL OR a.body->>'owner' IS NULL
+                        OR v.body->>'owner' = a.body->>'owner');",
             )
             .map_err(|error| format!("Could not prepare the database: {}", describe(&error)))
     }
@@ -537,6 +582,48 @@ impl Store {
             .unwrap_or_default()
     }
 
+    pub fn matching_pair(
+        &self,
+        collection: &str,
+        first: (&str, &str),
+        second: (&str, &str),
+    ) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        let clean =
+            |name: &str| -> String { name.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{}'=$2 AND body->>'{}'=$3 ORDER BY seq",
+            clean(first.0),
+            clean(second.0)
+        );
+        client
+            .query(&sql, &[&collection, &first.1, &second.1])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn latest_per_group(&self, collection: &str, owner: &str) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT DISTINCT ON (g) body FROM (
+                    SELECT body, COALESCE(NULLIF(body->>'groupId',''), id) AS g,
+                           CASE WHEN jsonb_typeof(body->'version')='number'
+                                THEN (body->>'version')::numeric ELSE 1 END AS v
+                    FROM docs
+                    WHERE collection=$1 AND (body->>'owner' IS NULL OR body->>'owner'=$2)
+                 ) latest
+                 ORDER BY g, v DESC, body->>'createdAt' DESC",
+                &[&collection, &owner],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
     pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Vec<Value> {
         let Ok(mut client) = self.connect() else {
             return Vec::new();
@@ -616,11 +703,15 @@ impl Store {
         let Ok(mut client) = self.connect() else {
             return Vec::new();
         };
+        let column: String = field
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{column}' = ANY($2) ORDER BY seq"
+        );
         client
-            .query(
-                "SELECT body FROM docs WHERE collection=$1 AND body->>$2 = ANY($3) ORDER BY seq",
-                &[&collection, &field, &values],
-            )
+            .query(&sql, &[&collection, &values])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .unwrap_or_default()
     }

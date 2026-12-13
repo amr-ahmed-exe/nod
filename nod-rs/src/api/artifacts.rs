@@ -6,7 +6,6 @@ use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::util::iso_now;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const PUBLISH_BYTES: usize = 6 * 1024 * 1024;
@@ -129,76 +128,40 @@ pub fn resolve_publication(
     })
 }
 
-fn members(store: &Store, owner: &str) -> Vec<Member> {
-    let mut legacy: HashMap<String, (String, u64)> = HashMap::new();
-    let mut page_titles: HashMap<String, String> = HashMap::new();
-    for page in store.all("pages") {
-        if !owner_ok(&page, owner) {
-            continue;
-        }
-        let id = text(&page, "id");
-        page_titles.insert(id.clone(), text(&page, "title"));
-        let artifact = text(&page, "artifactId");
-        if !artifact.is_empty() {
-            let revision = page.get("revision").and_then(Value::as_u64).unwrap_or(1);
-            legacy.insert(artifact, (id, revision));
-        }
+fn member_of(doc: Value) -> Option<Member> {
+    let id = text(&doc, "id");
+    let name = text(&doc, "name");
+    let mime = doc
+        .get("mimeType")
+        .or_else(|| doc.get("contentType"))
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream");
+    if id.is_empty() {
+        return None;
     }
-    for version in store.all("page_versions") {
-        if owner_ok(&version, owner) {
-            let revision = version.get("revision").and_then(Value::as_u64).unwrap_or(1);
-            legacy.insert(
-                text(&version, "artifactId"),
-                (text(&version, "pageId"), revision),
-            );
-        }
-    }
-    let mut out = Vec::new();
-    for doc in store.all("artifacts") {
-        if !owner_ok(&doc, owner) {
-            continue;
-        }
-        let id = text(&doc, "id");
-        let name = text(&doc, "name");
-        let mime = doc
-            .get("mimeType")
-            .or_else(|| doc.get("contentType"))
-            .and_then(Value::as_str)
-            .unwrap_or("application/octet-stream");
-        if id.is_empty() {
-            continue;
-        }
-        let Some(kind) = artifact_type(mime, &name) else {
-            continue;
-        };
-        let linked = legacy.get(&id);
-        let group = Some(text(&doc, "groupId"))
-            .filter(|group| !group.is_empty())
-            .or_else(|| linked.map(|(page, _)| page.clone()))
-            .unwrap_or_else(|| id.clone());
-        let version = doc
-            .get("version")
-            .and_then(Value::as_u64)
-            .or_else(|| linked.map(|(_, revision)| *revision))
-            .unwrap_or(1);
-        let title = Some(text(&doc, "title"))
-            .filter(|title| !title.is_empty())
-            .or_else(|| {
-                linked
-                    .and_then(|(page, _)| page_titles.get(page))
-                    .filter(|title| !title.is_empty())
-                    .cloned()
-            })
-            .unwrap_or_else(|| normalize_title(strip_suffix(&name)));
-        out.push(Member {
-            doc,
-            group,
-            version,
-            kind,
-            title,
-        });
-    }
-    out
+    let kind = artifact_type(mime, &name)?;
+    let group = Some(text(&doc, "groupId"))
+        .filter(|group| !group.is_empty())
+        .unwrap_or_else(|| id.clone());
+    let version = doc.get("version").and_then(Value::as_u64).unwrap_or(1);
+    let title = Some(text(&doc, "title"))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| normalize_title(strip_suffix(&name)));
+    Some(Member {
+        doc,
+        group,
+        version,
+        kind,
+        title,
+    })
+}
+
+fn latest_members(store: &Store, owner: &str) -> Vec<Member> {
+    store
+        .latest_per_group("artifacts", owner)
+        .into_iter()
+        .filter_map(member_of)
+        .collect()
 }
 
 fn view(member: &Member) -> Value {
@@ -219,24 +182,25 @@ fn view(member: &Member) -> Value {
 }
 
 fn group_members(store: &Store, owner: &str, id: &str) -> Vec<Member> {
-    let all = members(store, owner);
-    let group = all
-        .iter()
-        .find(|member| text(&member.doc, "id") == id)
-        .map(|member| member.group.clone())
-        .or_else(|| {
-            all.iter()
-                .any(|member| member.group == id)
-                .then(|| id.to_string())
-        });
-    let Some(group) = group else {
-        return Vec::new();
-    };
-    let mut found: Vec<Member> = all
+    let group = store
+        .get("artifacts", id)
+        .filter(|doc| owner_ok(doc, owner))
+        .map(|doc| {
+            Some(text(&doc, "groupId"))
+                .filter(|group| !group.is_empty())
+                .unwrap_or_else(|| id.to_string())
+        })
+        .unwrap_or_else(|| id.to_string());
+    let mut found: Vec<Member> = store
+        .matching_field("artifacts", "groupId", std::slice::from_ref(&group))
         .into_iter()
+        .chain(store.get("artifacts", &group))
+        .filter(|doc| owner_ok(doc, owner))
+        .filter_map(member_of)
         .filter(|member| member.group == group)
         .collect();
     found.sort_by_key(|member| std::cmp::Reverse(member.version));
+    found.dedup_by(|a, b| text(&a.doc, "id") == text(&b.doc, "id"));
     found
 }
 
@@ -270,17 +234,8 @@ pub fn list(ctx: &Ctx) -> Reply {
         .and_then(|value| value.rsplit_once('_'))
         .map(|(key, group)| (key.to_string(), group.to_string()));
 
-    let mut latest: HashMap<String, Member> = HashMap::new();
-    for member in members(ctx.store.as_ref(), ctx.owner) {
-        match latest.get(&member.group) {
-            Some(current) if current.version >= member.version => {}
-            _ => {
-                latest.insert(member.group.clone(), member);
-            }
-        }
-    }
-    let mut rows: Vec<(String, String, Member)> = latest
-        .into_values()
+    let mut rows: Vec<(String, String, Member)> = latest_members(ctx.store.as_ref(), ctx.owner)
+        .into_iter()
         .filter(|member| kind.as_deref().is_none_or(|kind| member.kind == kind))
         .filter(|member| {
             query.as_deref().is_none_or(|query| {
@@ -367,10 +322,7 @@ pub fn metadata(ctx: &Ctx, id: &str) -> Reply {
     else {
         return Reply::error(404, "File not found.");
     };
-    let found = members(ctx.store.as_ref(), ctx.owner)
-        .into_iter()
-        .find(|member| text(&member.doc, "id") == id);
-    match found {
+    match member_of(doc.clone()) {
         Some(member) => Reply::ok(view(&member)),
         None => Reply::ok(json!({
             "id": id,
@@ -452,13 +404,14 @@ pub fn delete(ctx: &Ctx, id: &str) -> Reply {
         ctx.store.delete("artifacts", artifact);
         ctx.store.delete_blob(artifact);
     }
-    for page in ctx.store.all("pages") {
-        if owner_ok(&page, ctx.owner) && ids.contains(&text(&page, "artifactId")) {
+    for page in ctx.store.matching_field("pages", "artifactId", &ids) {
+        if owner_ok(&page, ctx.owner) {
             let page_id = text(&page, "id");
-            for version in ctx.store.all("page_versions") {
-                if text(&version, "pageId") == page_id {
-                    ctx.store.delete("page_versions", &text(&version, "id"));
-                }
+            for version in
+                ctx.store
+                    .matching_field("page_versions", "pageId", std::slice::from_ref(&page_id))
+            {
+                ctx.store.delete("page_versions", &text(&version, "id"));
             }
             ctx.store.delete("pages", &page_id);
         }
@@ -496,29 +449,31 @@ pub fn publish(
     let _guard = PUBLISH_LOCK
         .lock()
         .map_err(|_| "Publishing is unavailable.".to_string())?;
-    let all = members(store, owner);
     let group = match artifact {
         Some(requested) => {
             let requested = requested.trim().to_ascii_lowercase();
-            if !valid_group(&requested) || !all.iter().any(|member| member.group == requested) {
+            if !valid_group(&requested) || group_members(store, owner, &requested).is_empty() {
                 return Err("The artifact is unavailable.".to_string());
             }
             Some(requested)
         }
-        None => all
-            .iter()
-            .filter(|member| {
-                text(&member.doc, "threadId") == thread
-                    && text(&member.doc, "sourcePath") == resolved.source_path
-            })
+        None => store
+            .matching_pair(
+                "artifacts",
+                ("threadId", thread),
+                ("sourcePath", &resolved.source_path),
+            )
+            .into_iter()
+            .filter(|doc| owner_ok(doc, owner))
+            .filter_map(member_of)
             .max_by_key(|member| (text(&member.doc, "createdAt"), member.version))
-            .map(|member| member.group.clone()),
+            .map(|member| member.group),
     };
-    let latest = group.as_ref().and_then(|group| {
-        all.iter()
-            .filter(|member| &member.group == group)
-            .max_by_key(|member| member.version)
-    });
+    let members = group
+        .as_ref()
+        .map(|group| group_members(store, owner, group))
+        .unwrap_or_default();
+    let latest = members.first();
     if let (Some(latest), Some(kind)) = (latest, resolved.kind)
         && latest.kind != kind
     {
@@ -590,6 +545,7 @@ mod tests {
     use super::*;
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     const THREAD: &str = "10000000-0000-4000-8000-000000000001";

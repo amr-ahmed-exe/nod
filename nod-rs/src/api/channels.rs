@@ -3263,8 +3263,23 @@ fn finish_outbox(
         }),
     };
     let state = pointer_text(&patch, "/state");
-    let _ = store.patch(OUTBOX, id, &patch);
-    state
+    if write_outbox(store, id, &patch) {
+        return state;
+    }
+    "uncertain".to_string()
+}
+
+fn write_outbox(store: &Store, id: &str, patch: &Value) -> bool {
+    for _ in 0..2 {
+        if store.patch(OUTBOX, id, patch).is_some() {
+            return true;
+        }
+    }
+    eprintln!(
+        "[Channels] Saving the delivery state \"{}\" for an outgoing reply failed after two attempts, so the reply is uncertain until Nod restarts.",
+        pointer_text(patch, "/state")
+    );
+    false
 }
 
 fn deliver_outbox(store: &Store, live: &Live, id: &str) -> Option<String> {
@@ -3321,8 +3336,8 @@ fn sweep_outbox(store: &Store, live: &Live) {
 fn recover_outbox(store: &Store) {
     let states = vec!["sending".to_string()];
     for row in store.matching_field(OUTBOX, "state", &states) {
-        let _ = store.patch(
-            OUTBOX,
+        write_outbox(
+            store,
             &pointer_text(&row, "/id"),
             &json!({
                 "state": "uncertain",
@@ -4282,7 +4297,7 @@ mod tests {
 
     #[test]
     fn telegram_question_buttons_are_numbered_within_the_callback_limit() {
-        let cjk = "選".repeat(120);
+        let cjk = "\u{9078}".repeat(120);
         let label = format_telegram_choice_label(0, &cjk, 60);
         assert_eq!(label.chars().count(), 60);
         let card = "10000000-0000-4000-8000-000000000001";
