@@ -250,10 +250,9 @@ fn put(ctx: &Ctx) -> Reply {
 pub(super) fn status_value(store: &Store, owner: &str) -> Value {
     let mut shown = view(store, owner);
     let saved = state(store);
-    let invited = store
-        .all("job_people")
-        .iter()
-        .any(|person| visible(person, owner));
+    let invited = !store
+        .matching_field("job_people", "owner", &[owner.to_string()])
+        .is_empty();
     let offer = shown["schedule"].is_null()
         && text_of(&saved, "offeredAt").is_empty()
         && shown["accounts"]
@@ -429,7 +428,7 @@ fn gmail_reader<'a>(
 ) -> impl Fn(&str, usize) -> Result<Vec<Value>, String> + 'a {
     move |query: &str, max: usize| {
         let app = store
-            .all("apps")
+            .matching_field("apps", "slug", &["gmail".to_string()])
             .into_iter()
             .find(|app| {
                 visible(app, owner)

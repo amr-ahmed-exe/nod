@@ -1,11 +1,37 @@
 use super::{Ctx, chat, text};
 use crate::util::{iso_now, parse_iso, uuid};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 const STARTING_MS: i64 = 120_000;
 
-static APPLY_GUARD: Mutex<()> = Mutex::new(());
+static CLAIMED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+struct Claim(String);
+
+impl Claim {
+    fn take(company_id: &str) -> Option<Claim> {
+        let mut claimed = CLAIMED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        claimed
+            .get_or_insert_with(HashSet::new)
+            .insert(company_id.to_string())
+            .then(|| Claim(company_id.to_string()))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut claimed = CLAIMED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(set) = claimed.as_mut() {
+            set.remove(&self.0);
+        }
+    }
+}
 
 pub fn apply_request(company_id: &str) -> String {
     format!(
@@ -63,25 +89,31 @@ fn latest_reply(ctx: &Ctx, session: &str) -> Option<String> {
     replies.last().map(|message| text(message, "id"))
 }
 
-fn save(ctx: &Ctx, id: &str, company: &Value) {
-    let _ = ctx.store.put("job_companies", id, company);
+fn save(ctx: &Ctx, id: &str, company: &Value) -> Result<(), String> {
+    ctx.store
+        .put("job_companies", id, company)
+        .map_err(|error| format!("Could not save the company: {error}"))
 }
 
-fn reopen(ctx: &Ctx, session: &str) {
+fn reopen(ctx: &Ctx, session: &str) -> Result<(), String> {
     if let Some(mut task) = ctx.store.get("tasks", session)
         && text(&task, "state") != "open"
     {
         task["state"] = json!("open");
         task["closedAt"] = Value::Null;
         task["updatedAt"] = json!(iso_now());
-        let _ = ctx.store.put("tasks", session, &task);
+        return ctx
+            .store
+            .put("tasks", session, &task)
+            .map_err(|error| format!("Could not reopen the apply chat: {error}"));
     }
+    Ok(())
 }
 
 pub fn continue_or_start(ctx: &Ctx, company_id: &str) -> Value {
-    let _guard = APPLY_GUARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(_claim) = Claim::take(company_id) else {
+        return json!({ "state": "reused" });
+    };
     let Some(mut company) = ctx.store.get("job_companies", company_id) else {
         return json!({ "state": "failed", "error": "Company not found." });
     };
@@ -116,17 +148,20 @@ pub fn continue_or_start(ctx: &Ctx, company_id: &str) -> Value {
             return json!({ "state": "reused" });
         };
         company["applyResumeAt"] = json!(iso_now());
-        save(ctx, company_id, &company);
+        if let Err(error) = save(ctx, company_id, &company) {
+            return json!({ "state": "failed", "error": error });
+        }
         let sent = chat::start_work(ctx, &session, &title, &request, Some(&reply));
         company["applyResumeAt"] = Value::Null;
-        if sent.is_ok() {
+        let mut outcome = sent.map(|_| ());
+        if outcome.is_ok() {
             company["applyBy"] = json!("owner");
-            reopen(ctx, &session);
+            outcome = reopen(ctx, &session);
         }
-        save(ctx, company_id, &company);
+        let saved = save(ctx, company_id, &company);
         ctx.live.notify("jobs");
-        return match sent {
-            Ok(_) => json!({ "state": "resumed" }),
+        return match outcome.and(saved) {
+            Ok(()) => json!({ "state": "resumed" }),
             Err(error) => json!({ "state": "failed", "error": error }),
         };
     }
@@ -137,7 +172,9 @@ pub fn continue_or_start(ctx: &Ctx, company_id: &str) -> Value {
     company["applySessionId"] = json!(started);
     company["applyStartedAt"] = json!(iso_now());
     company["applyBy"] = json!("owner");
-    save(ctx, company_id, &company);
+    if let Err(error) = save(ctx, company_id, &company) {
+        return json!({ "state": "failed", "error": error });
+    }
     match chat::start_work(ctx, &started, &title, &request, None) {
         Ok(_) => {
             ctx.live.notify("jobs");
@@ -150,7 +187,7 @@ pub fn continue_or_start(ctx: &Ctx, company_id: &str) -> Value {
                 current["applySessionId"] = Value::Null;
                 current["applyStartedAt"] = Value::Null;
                 current["applyBy"] = Value::Null;
-                save(ctx, company_id, &current);
+                let _ = save(ctx, company_id, &current);
             }
             ctx.store.delete("tasks", &started);
             ctx.live.notify("jobs");

@@ -423,7 +423,7 @@ pub fn scan_careers(
             && doc.get("careersUrl").is_none_or(Value::is_null)
         {
             doc["careersUrl"] = json!(final_url);
-            let _ = store.put("job_companies", &company_id, &doc);
+            store.put("job_companies", &company_id, &doc)?;
         }
     }
     Ok(value)
@@ -693,16 +693,17 @@ fn update_postings(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
             missing.push(id);
             continue;
         };
-        let own_chat = own_company
-            .as_ref()
-            .is_some_and(|company| *company == text(&posting, "companyId"));
-        if !ctx.owner_started && ctx.schedule_id.is_none() && !own_chat {
+        if let Some(company) = &own_company
+            && *company != text(&posting, "companyId")
+        {
             return Err(format!(
                 "The posting {id} belongs to another company. This apply chat changes only its own company's postings."
             ));
         }
-        if applying && !ctx.owner_started && !own_chat {
-            return Err("Only work started by an owner message, or the company's own apply chat, can mark a posting applied.".to_string());
+        if applying && !ctx.owner_started {
+            return Err(
+                "Only work started by an owner message can mark a posting applied.".to_string(),
+            );
         }
         let current = text(&posting, "status");
         let mut status = status;
@@ -784,13 +785,8 @@ fn update_postings(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
                     posting["applicationRef"] = json!(reference);
                     changed = true;
                 }
-                let chat = if own_chat {
-                    Some(ctx.thread.to_string())
-                } else {
-                    None
-                };
-                if let Some(chat) = chat {
-                    posting["applySessionId"] = json!(chat);
+                if own_company.is_some() {
+                    posting["applySessionId"] = json!(ctx.thread);
                 }
             }
         }
