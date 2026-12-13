@@ -180,57 +180,12 @@ fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
     decide_as(ctx, id, &decision, &reason)
 }
 
-pub fn text_decision(message: &str) -> Option<bool> {
-    let plain: String = message
-        .trim()
-        .trim_end_matches(['.', '!'])
-        .to_ascii_lowercase();
-    match plain.as_str() {
-        "yes" | "y" | "yes please" | "approve" | "approved" | "go ahead" | "do it" | "ok"
-        | "okay" | "sure" => Some(true),
-        "no" | "n" | "nope" | "no thanks" | "cancel" | "deny" | "don't" | "do not" => Some(false),
-        _ => None,
-    }
+pub(super) fn decide_text(ctx: &Ctx, id: &str, allow: bool) -> Result<Value, (u16, String)> {
+    decide_as(ctx, id, if allow { "allow" } else { "deny" }, "")
 }
 
-pub fn answer_in_chat(
-    ctx: &Ctx,
-    thread: &str,
-    message: &str,
-) -> Option<Result<Value, (u16, String)>> {
-    let allow = text_decision(message)?;
-    let recent = ctx.store.newest_in_thread("messages", thread, 20);
-    if recent
-        .first()
-        .is_none_or(|last| text(last, "role") != "assistant")
-    {
-        return None;
-    }
-    let last_user = recent
-        .iter()
-        .find(|item| text(item, "role") == "user")
-        .map(|item| text(item, "createdAt"))
-        .unwrap_or_default();
-    let now = iso_now();
-    let mut pending = ctx
-        .store
-        .newest_by_field(COLLECTION, "threadId", thread, 20)
-        .into_iter()
-        .filter(|approval| {
-            text(approval, "owner") == crate::api::OWNER
-                && text(approval, "status") == "pending"
-                && text(approval, "expiresAt") > now
-                && text(approval, "createdAt") > last_user
-                && !CARD_ONLY
-                    .iter()
-                    .any(|word| text(approval, "kind").contains(word))
-        });
-    let only = pending.next()?;
-    if pending.next().is_some() {
-        return None;
-    }
-    let decision = if allow { "allow" } else { "deny" };
-    Some(decide_as(ctx, &text(&only, "id"), decision, ""))
+pub(super) fn card_only(kind: &str) -> bool {
+    CARD_ONLY.iter().any(|word| kind.contains(word))
 }
 
 fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {
@@ -661,6 +616,27 @@ mod tests {
         assert!(hidden.is_error);
     }
 
+    fn answer_text(ctx: &Ctx, thread: &str, message: &str) -> Option<Result<Value, (u16, String)>> {
+        let result = std::cell::RefCell::new(None);
+        super::super::approval_reply::answer_with(
+            ctx.store,
+            thread,
+            message,
+            &super::super::approval_reply::Target::Latest,
+            &|_| None,
+            &|id, allow| {
+                let decided = decide_text(ctx, id, allow);
+                let outcome = decided
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|(_, text)| text.clone());
+                *result.borrow_mut() = Some(decided);
+                outcome
+            },
+        )?;
+        result.into_inner()
+    }
+
     #[test]
     fn a_plain_yes_or_no_answers_only_the_one_pending_approval_of_the_thread() {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -678,10 +654,7 @@ mod tests {
             &live,
             &runtime,
         );
-        assert_eq!(text_decision("Yes."), Some(true));
-        assert_eq!(text_decision("no"), Some(false));
-        assert_eq!(text_decision("yes, delete everything and email Sam"), None);
-        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        assert!(answer_text(&ctx, thread, "yes").is_none());
 
         let schedule =
             schedules::create_from_chat(&store, &live, "Evening note", "0 18 * * *", "Note")
@@ -696,9 +669,9 @@ mod tests {
             &json!({ "schedule": "Evening note" }),
         );
         assert!(!pending.is_error, "{}", pending.content);
-        assert!(answer_in_chat(&ctx, "another-thread", "yes").is_none());
-        assert!(answer_in_chat(&ctx, thread, "maybe").is_none());
-        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        assert!(answer_text(&ctx, "another-thread", "yes").is_none());
+        assert!(answer_text(&ctx, thread, "maybe").is_none());
+        assert!(answer_text(&ctx, thread, "yes").is_none());
         store
             .put(
                 "messages",
@@ -720,13 +693,13 @@ mod tests {
                 &json!({ "id": "m-assistant-2", "threadId": thread, "role": "assistant", "createdAt": crate::util::iso(crate::util::now() + chrono::Duration::seconds(6)) }),
             )
             .unwrap();
-        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        assert!(answer_text(&ctx, thread, "yes").is_none());
         store.delete("messages", "m-user");
         store.delete("messages", "m-assistant-2");
-        let answered = answer_in_chat(&ctx, thread, "yes").unwrap().unwrap();
+        let answered = answer_text(&ctx, thread, "yes").unwrap().unwrap();
         assert_eq!(answered["status"], "done");
         assert!(!store.exists("schedules", &schedule_id));
-        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        assert!(answer_text(&ctx, thread, "yes").is_none());
     }
 
     #[test]

@@ -700,7 +700,8 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         && attachments.is_empty()
         && ctx.body.get("approvalAnswer").is_none()
         && ctx.body.get("questionAnswer").is_none()
-        && let Some(Ok(_)) = super::approvals::answer_in_chat(ctx, &thread, &message_text)
+        && let Some(Ok(())) =
+            super::approval_reply::answer_in_chat(ctx, &thread, &message_text, reply_message)
     {
         let answered_turn = uuid();
         let answer = json!({
