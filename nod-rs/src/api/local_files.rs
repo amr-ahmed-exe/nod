@@ -849,10 +849,8 @@ pub fn tool(
     ) {
         return refused(format!("Unknown local file tool '{name}'."));
     }
-    if !owner_started {
-        return refused(
-            "Only work the owner started in chat can open files on this computer. Ask the owner to send the request.",
-        );
+    if let Err(error) = super::trust::local_files_gate(owner_started) {
+        return refused(error);
     }
     if !tool_available(store) {
         return refused(

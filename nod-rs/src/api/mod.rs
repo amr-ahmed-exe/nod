@@ -34,6 +34,7 @@ pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
 pub mod traces;
+pub mod trust;
 pub mod usage;
 pub mod vault;
 

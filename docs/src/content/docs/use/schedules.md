@@ -49,7 +49,7 @@ A scheduled run can:
 
 - read public pages in the browser, scroll, wait and take a screenshot;
 - read workspace files and run workspace read tools;
-- read a connected app tool that declares itself read-only;
+- read a connected app tool that declares itself read-only (the MCP `readOnlyHint` annotation, or a read-style name when the server gives none);
 - write a note in chat or create a page.
 
 It can't:

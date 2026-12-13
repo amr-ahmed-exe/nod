@@ -1,4 +1,4 @@
-use super::computer_use::{TrustCheckInput, TrustGuard};
+use super::trust::{Gate, TrustCheckInput, TrustGuard, browser_step_gate};
 use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::llm::ToolExecResult;
@@ -40,21 +40,6 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "accept_dialog",
     "dismiss_dialog",
     "screenshot",
-];
-
-const MUTATING_ACTIONS: &[&str] = &[
-    "click",
-    "fill",
-    "type",
-    "press",
-    "select",
-    "check",
-    "uncheck",
-    "hover",
-    "drag",
-    "evaluate",
-    "accept_dialog",
-    "dismiss_dialog",
 ];
 
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
@@ -627,7 +612,7 @@ fn action(ctx: &Ctx) -> Reply {
             }),
         );
     }
-    if MUTATING_ACTIONS.contains(&kind) {
+    if browser_step_gate(false, kind) == Gate::Ask {
         let bridge_input = match bind_mutation_to_page(ctx.runtime.as_ref(), &thread, bridge_input)
         {
             Ok(input) => input,
@@ -997,16 +982,6 @@ fn sensitive_selector(selector: &str) -> bool {
     .any(|word| lower.contains(word))
 }
 
-fn scheduled_gate(scheduled: bool, action: &str) -> Result<(), String> {
-    if scheduled && MUTATING_ACTIONS.contains(&action) {
-        return Err(
-            "A scheduled run cannot click, type or change a page. Ask the owner in chat."
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 fn approval_title(action: &str) -> &'static str {
     match action {
         "click" => "Click a page control",
@@ -1217,8 +1192,9 @@ pub fn tool(
             TOOL_ACTIONS.join(", ")
         ));
     }
-    if let Err(error) = scheduled_gate(scheduled, action) {
-        return tool_failure(error);
+    let gate = browser_step_gate(scheduled, action);
+    if let Gate::Refuse(error) = &gate {
+        return tool_failure(error.clone());
     }
     let Some(runtime) = live.runtime() else {
         return tool_failure("The private computer is not ready yet.");
@@ -1302,7 +1278,7 @@ pub fn tool(
         return tool_failure(reason);
     }
 
-    if MUTATING_ACTIONS.contains(&action) {
+    if gate == Gate::Ask {
         let input = match bind_mutation_to_page(runtime.as_ref(), thread, input) {
             Ok(input) => input,
             Err(error) => return bridge_tool_failure(error),
@@ -2183,9 +2159,6 @@ mod tests {
         assert!(
             browser_input(&json!({ "action": "evaluate", "script": " " }), "evaluate").is_err()
         );
-        assert!(scheduled_gate(true, "click").is_err());
-        assert!(scheduled_gate(true, "snapshot").is_ok());
-        assert!(scheduled_gate(false, "click").is_ok());
     }
 
     #[test]

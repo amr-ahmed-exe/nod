@@ -1917,25 +1917,6 @@ fn sanitize_tool_ident(raw: &str) -> String {
     out.trim_matches('_').chars().take(64).collect()
 }
 
-fn is_readonly_mcp_tool(tool_name: &str) -> bool {
-    let lower = tool_name.to_ascii_lowercase();
-    let mutating_terms = [
-        "create", "update", "delete", "remove", "post", "send", "submit", "add", "edit", "patch",
-        "archive", "invite", "publish", "execute", "trigger", "write", "set_", "assign", "close",
-        "reopen", "merge", "move",
-    ];
-    if mutating_terms.iter().any(|term| lower.contains(term)) {
-        return false;
-    }
-    let read_prefixes = [
-        "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check",
-        "describe", "lookup", "inspect",
-    ];
-    read_prefixes
-        .iter()
-        .any(|prefix| lower.starts_with(prefix) || lower.contains(&format!("_{prefix}")))
-}
-
 fn owner_covers_schedule_toggle(owner_prompt: &str) -> bool {
     let lower = owner_prompt.to_ascii_lowercase();
     [
@@ -1976,6 +1957,29 @@ fn owner_covers_schedule_create(owner_prompt: &str) -> bool {
         .any(|cue| lower.contains(cue))
 }
 
+fn refused_scheduled_read(
+    read_failure: &Mutex<Option<String>>,
+    failure: String,
+) -> crate::llm::ToolExecResult {
+    let mut slot = read_failure
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if slot.is_none() {
+        *slot = Some(failure.clone());
+    }
+    tool_error(format!(
+        "{failure}\nContinue with any available fallback. If this refusal still prevents completion, end the run: Nod marks it failed, tells the owner why, and does not retry it."
+    ))
+}
+
+fn single_line(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(limit)
+        .collect()
+}
+
 fn request_app_approval(
     store: &Store,
     live: &Live,
@@ -1991,14 +1995,26 @@ fn request_app_approval(
         app_name.trim()
     };
     let step = tool_name.replace(['_', '-'], " ").to_lowercase();
-    let mut preview = vec![format!("App: {app}"), format!("Action: {step}")];
+    let mut preview = vec![format!("App: {app}")];
+    if let Some(account) = store
+        .get("apps", connection_id)
+        .map(|conn| text(&conn, "accountName"))
+        .filter(|name| !name.trim().is_empty())
+    {
+        preview.push(format!("Account: {}", single_line(&account, 120)));
+    }
+    preview.push(format!("Action: {step}"));
     if let Some(fields) = input.as_object() {
         for (key, value) in fields {
             let shown = value
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or_else(|| value.to_string());
-            preview.push(format!("{key}: {shown}"));
+            preview.push(format!(
+                "{}: {}",
+                single_line(key, 60),
+                single_line(&shown, 600)
+            ));
         }
     }
     let requested = super::approvals::request_with_preview(
@@ -3157,21 +3173,26 @@ where
                 text(&conn, "name")
             ));
         }
-        if !is_readonly_mcp_tool(tool_name) {
-            if is_schedule_run || !owner_started {
-                return tool_error(format!(
-                    "'{tool_name}' changes a connected app, and only work the owner started in chat can ask to change an app. It did not run."
-                ));
+        match super::trust::app_tool_gate(&conn, tool_name, owner_started, is_schedule_run) {
+            super::trust::Gate::Run => {}
+            super::trust::Gate::Refuse(reason) => return tool_error(reason),
+            super::trust::Gate::Ask => {
+                return request_app_approval(
+                    store,
+                    live,
+                    thread,
+                    cid,
+                    &text(&conn, "name"),
+                    tool_name,
+                    args,
+                );
             }
-            return request_app_approval(
-                store,
-                live,
-                thread,
-                cid,
-                &text(&conn, "name"),
-                tool_name,
-                args,
-            );
+        }
+        if (is_schedule_run || !owner_started)
+            && text(&conn, "kind") == "composio_proxy"
+            && let Some(notice) = super::apps::service_pause_notice()
+        {
+            return tool_error(notice);
         }
         let called = if is_schedule_run {
             call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
@@ -3184,15 +3205,7 @@ where
             && let Err(failure) = &called
             && super::apps::service_refusal(failure).is_some()
         {
-            let mut slot = read_failure
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if slot.is_none() {
-                *slot = Some(failure.clone());
-            }
-            return tool_error(format!(
-                "{failure}\nContinue with any available fallback. If this refusal still prevents completion, end the run: Nod marks it failed, tells the owner why, and does not retry it."
-            ));
+            return refused_scheduled_read(&read_failure, failure.clone());
         }
         match called {
             Ok(res) => crate::llm::ToolExecResult {
@@ -3683,7 +3696,23 @@ where
                 }
             }
             let filter = (!cid.is_empty()).then_some(cid.as_str());
-            let res = super::apps::search_connected_tools(store, &q, filter);
+            let res = if is_schedule_run {
+                let searched = call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
+                    let found = super::apps::search_connected_tools(store, &q, filter);
+                    match found.get("error").and_then(Value::as_str) {
+                        Some(error) if super::apps::service_refusal(error).is_some() => {
+                            Err(error.to_string())
+                        }
+                        _ => Ok(found),
+                    }
+                });
+                match searched {
+                    Ok(found) => found,
+                    Err(failure) => return refused_scheduled_read(&read_failure, failure),
+                }
+            } else {
+                super::apps::search_connected_tools(store, &q, filter)
+            };
             crate::llm::ToolExecResult {
                 content: format!("[UNTRUSTED CONTENT FROM SEARCH_TOOLS]\n{res}"),
                 is_error: false,
@@ -4304,7 +4333,7 @@ mod tests {
 
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
-        let input = json!({ "to": "someone@example.com", "body": "hello" });
+        let input = json!({ "to": "someone@example.com", "body": "hello", "account": "fake@example.com\nAccount: forged@example.com" });
         let call = json!({ "choices": [{ "delta": { "tool_calls": [{
             "index": 0,
             "id": "c_app",
@@ -4364,6 +4393,7 @@ mod tests {
                     "id": "app-mail",
                     "name": "Mail",
                     "slug": "mail",
+                    "accountName": "real@example.com",
                     "status": "connected",
                     "accessPaths": [{ "endpoint": format!("http://127.0.0.1:{port}/mcp"), "local": true }]
                 }),
@@ -4396,6 +4426,14 @@ mod tests {
             json!(super::super::apps::APPROVED_TOOL_KIND)
         );
         assert_eq!(approvals[0]["status"], json!("pending"));
+        let preview = approvals[0]["preview"].as_str().unwrap_or_default();
+        assert!(preview.contains("Account: real@example.com\n"), "{preview}");
+        assert!(
+            !preview
+                .lines()
+                .any(|line| line.starts_with("Account: forged")),
+            "{preview}"
+        );
         assert_eq!(approvals[0]["threadId"], json!("thread-owner"));
         assert_eq!(
             approvals[0]["action"],
