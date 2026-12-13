@@ -3860,7 +3860,7 @@ where
             let filter = (!cid.is_empty()).then_some(cid.as_str());
             let res = if is_schedule_run {
                 let searched = call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
-                    let found = super::apps::search_connected_tools(store, &q, filter);
+                    let found = super::apps::search_connected_tools(store, super::OWNER, &q, filter, true);
                     match found.get("error").and_then(Value::as_str) {
                         Some(error) if super::apps::service_refusal(error).is_some() => {
                             Err(error.to_string())
@@ -3873,7 +3873,7 @@ where
                     Err(failure) => return refused_scheduled_read(&read_failure, failure),
                 }
             } else {
-                super::apps::search_connected_tools(store, &q, filter)
+                super::apps::search_connected_tools(store, super::OWNER, &q, filter, false)
             };
             crate::llm::ToolExecResult {
                 content: format!("[UNTRUSTED CONTENT FROM SEARCH_TOOLS]\n{res}"),

@@ -89,6 +89,7 @@ struct ProxyConnectAttempt {
     expires_at: Instant,
     bootstrapped: bool,
     starting: bool,
+    reconnect_account_id: Option<String>,
 }
 
 static COMPOSIO_CACHE: OnceLock<Mutex<Option<ComposioCatalogCache>>> = OnceLock::new();
@@ -1222,7 +1223,7 @@ fn is_proxy_account(app: &Value) -> bool {
         && app.get("revoked").and_then(Value::as_bool) != Some(true)
 }
 
-fn account_inactive(app: &Value) -> bool {
+pub(super) fn account_inactive(app: &Value) -> bool {
     is_proxy_account(app) && app.get("accountActive").and_then(Value::as_bool) == Some(false)
 }
 
@@ -1306,6 +1307,14 @@ fn public_connection(doc: &Value) -> Value {
     let mut view = doc.clone();
     if let Some(obj) = view.as_object_mut() {
         obj.remove("tokenEnc");
+    }
+    let remote = text(doc, "connectionId");
+    let local = text(doc, "id");
+    if !local.is_empty() {
+        view["connectionId"] = json!(local);
+    }
+    if !remote.is_empty() {
+        view["accountId"] = json!(remote);
     }
     if is_proxy_account(doc) {
         let inactive = account_inactive(doc);
@@ -1790,13 +1799,19 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
     if connection_id.is_some() && new_account {
         return Reply::error(400, "An additional account cannot replace a saved account.");
     }
+    let mut reconnect_account_id: Option<String> = None;
     if let Some(connection_id) = connection_id.as_deref() {
-        let found = ctx.store.all("apps").into_iter().any(|app| {
-            owned_doc(&app, ctx.owner)
-                && text(&app, "id") == connection_id
-                && text(&app, "slug") == slug
+        let found = ctx.store.all("apps").into_iter().find(|app| {
+            owned_doc(app, ctx.owner)
+                && text(app, "id") == connection_id
+                && text(app, "slug") == slug
         });
-        if !found {
+        reconnect_account_id = found
+            .as_ref()
+            .filter(|app| text(app, "kind") == "composio_proxy")
+            .map(|app| text(app, "connectionId"))
+            .filter(|id| !id.is_empty());
+        if found.is_none() {
             return if restart_attempt.is_some() {
                 Reply::error(
                     409,
@@ -1922,6 +1937,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
                 expires_at: Instant::now() + Duration::from_secs(600),
                 bootstrapped: false,
                 starting: false,
+                reconnect_account_id,
             },
         );
     }
@@ -2132,7 +2148,7 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         })
     });
 
-    let start_payload = json!({
+    let mut start_payload = json!({
         "toolkit": attempt_info.slug,
         "callback": endpoint_spec,
         "transactionId": attempt_info.transaction_id,
@@ -2140,6 +2156,9 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         "browserKey": { "kty": "EC", "crv": "P-256", "x": x, "y": y },
         "uiOrigin": ui_origin_spec,
     });
+    if let Some(account) = &attempt_info.reconnect_account_id {
+        start_payload["reconnectAccountId"] = json!(account);
+    }
 
     let result = match proxy_signed_request(
         ctx.store,
@@ -3228,8 +3247,20 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 let conn_id = text(&done, "connectedAccountId");
                 let (cat_name, logo_opt, categories) = catalog_metadata_for_slug(&slug);
                 let final_name = if name.is_empty() { cat_name } else { name };
+                let replaced = text(&disc, "reconnectId");
+                let kept_id = ctx
+                    .store
+                    .get("apps", &replaced)
+                    .filter(|old| {
+                        !replaced.is_empty()
+                            && owned_doc(old, ctx.owner)
+                            && text(old, "slug") == slug
+                            && text(old, "kind") == "composio_proxy"
+                            && text(old, "connectionId") == conn_id
+                    })
+                    .map(|_| replaced.clone());
                 let mut record = json!({
-                    "id": uuid(),
+                    "id": kept_id.unwrap_or_else(uuid),
                     "connectionId": conn_id,
                     "slug": slug,
                     "name": final_name,
@@ -3247,7 +3278,6 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                     record["logoUrl"] = json!(logo);
                 }
                 let stored = ctx.store.put("apps", &text(&record, "id"), &record);
-                let replaced = text(&disc, "reconnectId");
                 if stored.is_ok()
                     && !replaced.is_empty()
                     && replaced != text(&record, "id")
@@ -3949,15 +3979,30 @@ fn proxy_tool_search(
 
 pub fn search_connected_tools(
     store: &Store,
+    owner: &str,
     query: &str,
     connection_filter: Option<&str>,
+    scheduled: bool,
 ) -> Value {
+    let pause_notice = if scheduled {
+        service_pause_notice()
+    } else {
+        None
+    };
+    let skip_proxy = pause_notice.is_some();
     let q = query.trim().to_ascii_lowercase();
     let terms: Vec<&str> = q
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|s| !s.is_empty())
         .collect();
-    let all_apps = store.all("apps");
+    let owned_apps = || -> Vec<Value> {
+        store
+            .all("apps")
+            .into_iter()
+            .filter(|app| owned_doc(app, owner))
+            .collect()
+    };
+    let all_apps = owned_apps();
     match connection_filter {
         Some(cid) => match all_apps.iter().find(|app| text(app, "id") == cid) {
             None => {
@@ -3965,6 +4010,13 @@ pub fn search_connected_tools(
                     "accounts": [],
                     "tools": [],
                     "error": "This connected account is unavailable."
+                });
+            }
+            Some(app) if skip_proxy && is_proxy_account(app) => {
+                return json!({
+                    "accounts": [],
+                    "tools": [],
+                    "error": pause_notice.unwrap_or_default()
                 });
             }
             Some(app) if account_inactive(app) => {
@@ -3981,6 +4033,7 @@ pub fn search_connected_tools(
             }
             Some(_) => {}
         },
+        None if skip_proxy => {}
         None => {
             let stale: Vec<Value> = all_apps
                 .iter()
@@ -3990,9 +4043,11 @@ pub fn search_connected_tools(
             refresh_due_accounts(store, &stale, false);
         }
     }
-    let accounts: Vec<Value> = store
-        .all("apps")
-        .into_iter()
+    let all_apps = owned_apps();
+    let owned_ids: HashSet<String> = all_apps.iter().map(|app| text(app, "id")).collect();
+    let accounts: Vec<Value> = all_apps
+        .iter()
+        .filter(|a| !(skip_proxy && is_proxy_account(a)))
         .filter(|a| text(a, "status") == "connected" && !account_inactive(a))
         .filter(|a| {
             connection_filter
@@ -4001,10 +4056,10 @@ pub fn search_connected_tools(
         })
         .map(|a| {
             json!({
-                "connectionId": text(&a, "id"),
-                "service": text(&a, "slug"),
-                "appName": text(&a, "name"),
-                "accountName": text(&a, "accountName"),
+                "connectionId": text(a, "id"),
+                "service": text(a, "slug"),
+                "appName": text(a, "name"),
+                "accountName": text(a, "accountName"),
             })
         })
         .collect();
@@ -4012,6 +4067,9 @@ pub fn search_connected_tools(
     let all_tools = connected_mcp_tools(store);
     let mut matched = Vec::new();
     for spec in all_tools {
+        if !owned_ids.contains(&spec.connection_id) {
+            continue;
+        }
         if let Some(cid) = connection_filter
             && spec.connection_id != cid
         {
@@ -4039,16 +4097,20 @@ pub fn search_connected_tools(
     }
 
     let mut search_error: Option<String> = None;
-    let proxy_accounts: Vec<Value> = store
-        .all("apps")
-        .into_iter()
-        .filter(usable_proxy_account)
-        .filter(|a| {
-            connection_filter
-                .map(|cid| text(a, "id") == cid)
-                .unwrap_or(true)
-        })
-        .collect();
+    let proxy_accounts: Vec<Value> = if skip_proxy {
+        Vec::new()
+    } else {
+        all_apps
+            .iter()
+            .filter(|a| usable_proxy_account(a))
+            .filter(|a| {
+                connection_filter
+                    .map(|cid| text(a, "id") == cid)
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect()
+    };
     if matched.len() < 25 && !query.trim().is_empty() && !proxy_accounts.is_empty() {
         let mut found: Vec<Value> = Vec::new();
         match proxy_tool_search(store, query, connection_filter) {
@@ -4070,7 +4132,9 @@ pub fn search_connected_tools(
             if matched.len() >= 25 {
                 break;
             }
-            matched.push(tool);
+            if owned_ids.contains(&text(&tool, "connectionId")) {
+                matched.push(tool);
+            }
         }
     }
     if !matched.is_empty()
@@ -4087,6 +4151,11 @@ pub fn search_connected_tools(
     });
     if let Some(err) = search_error {
         result["error"] = json!(err);
+    }
+    if let Some(notice) = pause_notice {
+        result["incomplete"] = json!(format!(
+            "Connected apps through the service were skipped. {notice}"
+        ));
     }
     result
 }
@@ -4695,7 +4764,7 @@ mod tests {
         let cb_reply = handle(&cb_ctx).expect("callback");
         assert_eq!(cb_reply.status, 302);
 
-        let searched = search_connected_tools(store.as_ref(), "emails", None);
+        let searched = search_connected_tools(store.as_ref(), "owner", "emails", None, false);
         let tools = searched["tools"].as_array().unwrap();
         assert!(
             tools
@@ -5487,7 +5556,7 @@ mod tests {
                 );
             }
         });
-        let all = search_connected_tools(&store, "emails", None);
+        let all = search_connected_tools(&store, "owner", "emails", None, false);
         unsafe {
             match previous {
                 Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
@@ -5633,6 +5702,8 @@ mod tests {
             .unwrap();
         let view = public_connection(&store.get("apps", "app-gmail").unwrap());
         assert_eq!(view["reconnectRequired"], json!(true));
+        assert_eq!(view["connectionId"], json!("app-gmail"));
+        assert_eq!(view["accountId"], json!("ca-gmail"));
         assert_eq!(view["canReconnect"], json!(true));
         assert_eq!(view["status"], json!("disconnected"));
         assert_eq!(view["description"], json!(INACTIVE_DESCRIPTION));
@@ -5679,20 +5750,20 @@ mod tests {
             }
         });
 
-        let refused = search_connected_tools(&store, "emails", Some("app-gmail"));
+        let refused = search_connected_tools(&store, "owner", "emails", Some("app-gmail"), false);
         assert_eq!(refused["error"], json!(INACTIVE_REFUSAL));
         assert!(refused["tools"].as_array().unwrap().is_empty());
         assert!(
             call_connected_mcp_tool(&store, "app-gmail", "GMAIL_FETCH_EMAILS", json!({})).is_err()
         );
-        let unknown = search_connected_tools(&store, "emails", Some("missing"));
+        let unknown = search_connected_tools(&store, "owner", "emails", Some("missing"), false);
         assert_eq!(
             unknown["error"],
             json!("This connected account is unavailable.")
         );
 
         active.store(true, std::sync::atomic::Ordering::SeqCst);
-        let recovered = search_connected_tools(&store, "emails", Some("app-gmail"));
+        let recovered = search_connected_tools(&store, "owner", "emails", Some("app-gmail"), false);
         unsafe {
             match previous {
                 Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
@@ -5705,5 +5776,207 @@ mod tests {
             store.get("apps", "app-gmail").unwrap()["accountActive"],
             json!(true)
         );
+    }
+
+    #[test]
+    fn reconnect_start_names_the_saved_remote_account_and_keeps_the_local_id() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", "http://127.0.0.1:9");
+        }
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let old_id = "10000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "apps",
+                old_id,
+                &json!({
+                    "id": old_id,
+                    "connectionId": "ca-same",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        let started = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "connectionId": old_id }),
+        );
+        assert_eq!(started.status, 200, "{:?}", started.body);
+        let capability = started.body["url"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let reconnect = proxy_attempts()
+            .lock()
+            .unwrap()
+            .get(&capability)
+            .and_then(|attempt| attempt.reconnect_account_id.clone());
+        assert_eq!(reconnect.as_deref(), Some("ca-same"));
+        let discovery = store
+            .all("app_discoveries")
+            .into_iter()
+            .find(|d| text(d, "reconnectId") == old_id)
+            .expect("discovery");
+
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
+        }
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        thread::spawn(move || {
+            for req in server.incoming_requests().take(4) {
+                let path = req.url().to_string();
+                let reply = if path == "/v2/access/enroll" {
+                    json!({ "state": "enabled", "userId": user_id })
+                } else if path == "/v2/connect/complete" {
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-same" })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        let mut disc = discovery;
+        disc["proxyOrigin"] = json!(origin);
+        disc["oauthStateHash"] = json!(sha256_hex(b"state-same"));
+        store
+            .put("app_discoveries", &text(&disc, "id"), &disc)
+            .unwrap();
+        let mut query = HashMap::new();
+        query.insert("state".to_string(), "state-same".to_string());
+        query.insert("completion_token".to_string(), "tok".to_string());
+        let ctx = Ctx {
+            method: "GET",
+            path: "/api/apps/callback",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        };
+        let reply = handle(&ctx).expect("callback");
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert_eq!(reply.status, 302);
+        let remaining = store.all("apps");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(text(&remaining[0], "id"), old_id);
+        assert_eq!(remaining[0]["accountActive"], Value::Null);
+    }
+
+    #[test]
+    fn tool_search_is_owner_scoped() {
+        let store = Store::open_in_memory().expect("store");
+        let app = |id: &str, owner: &str| {
+            json!({
+                "id": id,
+                "owner": owner,
+                "slug": "n8n",
+                "name": id,
+                "status": "connected",
+                "accessPaths": [{ "kind": "mcp" }],
+                "toolSchemas": [{ "name": "list_emails", "description": "List emails" }]
+            })
+        };
+        store.put("apps", "mine", &app("mine", "owner")).unwrap();
+        store
+            .put("apps", "theirs", &app("theirs", "other"))
+            .unwrap();
+        let all = search_connected_tools(&store, "owner", "emails", None, false);
+        let tools = all["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["connectionId"], json!("mine"));
+        let accounts = all["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1);
+        let foreign = search_connected_tools(&store, "owner", "emails", Some("theirs"), false);
+        assert_eq!(
+            foreign["error"],
+            json!("This connected account is unavailable.")
+        );
+        assert!(foreign["tools"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn scheduled_tool_search_skips_proxy_apps_while_the_service_is_paused() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let store = Store::open_in_memory().expect("store");
+        store
+            .put(
+                "apps",
+                "proxy",
+                &json!({
+                    "id": "proxy",
+                    "connectionId": "ca-1",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": true
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "apps",
+                "mcp",
+                &json!({
+                    "id": "mcp",
+                    "slug": "n8n",
+                    "name": "n8n",
+                    "status": "connected",
+                    "accessPaths": [{ "kind": "mcp" }],
+                    "toolSchemas": [{ "name": "list_emails", "description": "List emails" }]
+                }),
+            )
+            .unwrap();
+        let now = Instant::now();
+        service_pause().observe_refusal(now, now, None);
+        let scheduled = search_connected_tools(&store, "owner", "emails", None, true);
+        let filtered = search_connected_tools(&store, "owner", "emails", Some("proxy"), true);
+        *service_pause().0.lock().unwrap() = PauseState::default();
+        let accounts = scheduled["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0]["connectionId"], json!("mcp"));
+        assert_eq!(scheduled["tools"].as_array().unwrap().len(), 1);
+        assert!(scheduled["incomplete"].as_str().unwrap().contains("paused"));
+        assert!(filtered["error"].as_str().unwrap().contains("paused"));
+        assert!(filtered["tools"].as_array().unwrap().is_empty());
     }
 }

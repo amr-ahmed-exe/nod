@@ -345,11 +345,17 @@ pub(crate) fn mine_connected(store: &Store, live: &Live) -> Option<(String, Stri
             } else {
                 "list recent email messages"
             };
-            apps::search_connected_tools(store, query, Some(&text(account, "id")))
-                .get("tools")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
+            apps::search_connected_tools(
+                store,
+                super::OWNER,
+                query,
+                Some(&text(account, "id")),
+                false,
+            )
+            .get("tools")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
         },
         read: &|account, tool, args| {
             apps::call_connected_mcp_tool(store, &text(account, "id"), tool, args.clone())

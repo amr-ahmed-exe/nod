@@ -2021,6 +2021,13 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
     );
     lists.insert("execution".to_string(), execution);
 
+    let app_rows = app_connections(ctx.store, ctx.owner, &mut aliases);
+    sections.insert(
+        "connections".to_string(),
+        section("collected", "current", app_rows.len(), false),
+    );
+    lists.insert("connections".to_string(), app_rows);
+
     let model_connections = model_connections(ctx.store, &mut aliases);
     sections.insert(
         "modelConnections".to_string(),
@@ -2096,7 +2103,6 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
     for name in [
         "modelUsage",
         "tasks",
-        "connections",
         "directConnections",
         "integrationEvents",
         "channels",
@@ -2502,6 +2508,38 @@ fn recent_execution(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> (Vec<Value
         rows.drain(..rows.len() - 400);
     }
     (rows.into_iter().map(|(_, row)| row).collect(), truncated)
+}
+
+fn app_connections(store: &Store, owner: &str, aliases: &mut Aliases) -> Vec<Value> {
+    let mut rows: Vec<Value> = store
+        .all("apps")
+        .into_iter()
+        .filter(|app| {
+            app.get("owner")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.is_empty() || value == owner)
+        })
+        .map(|app| {
+            let inactive = super::apps::account_inactive(&app);
+            let status = if inactive {
+                "reconnect"
+            } else if text_of(&app, "status") == "connected" {
+                "connected"
+            } else {
+                "disconnected"
+            };
+            json!({
+                "id": aliases.value("connection", app.get("id").and_then(Value::as_str)),
+                "method": "managed_app",
+                "app": choice_value(&text_of(&app, "slug"), &INTEGRATIONS, "custom"),
+                "status": status,
+                "triggersEnabled": app.get("triggersEnabled").and_then(Value::as_bool).unwrap_or(false),
+                "reconnectRequired": inactive
+            })
+        })
+        .collect();
+    rows.truncate(100);
+    rows
 }
 
 fn model_connections(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
@@ -3838,6 +3876,54 @@ mod tests {
                 .contains(secret)
         );
         assert_eq!(stored_report(owner, &id).as_deref(), Some(content.as_str()));
+    }
+
+    #[test]
+    fn app_connections_report_reconnect_without_names_or_account_ids() {
+        let owner = crate::api::OWNER;
+        let test = TestCtx::new(owner);
+        test.store
+            .put(
+                "apps",
+                "app-1",
+                &json!({
+                    "id": "app-1",
+                    "connectionId": "ca-private-1",
+                    "slug": "gmail",
+                    "name": "Private Mailbox",
+                    "accountEmail": "ada@example.com",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        test.store
+            .put(
+                "apps",
+                "app-2",
+                &json!({
+                    "id": "app-2",
+                    "slug": "gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "owner": "someone-else"
+                }),
+            )
+            .unwrap();
+        let rows = app_connections(&test.store, owner, &mut Aliases::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["reconnectRequired"], json!(true));
+        assert_eq!(rows[0]["status"], json!("reconnect"));
+        let dump = rows[0].to_string();
+        for private in [
+            "ca-private-1",
+            "Private Mailbox",
+            "ada@example.com",
+            "app-1",
+        ] {
+            assert!(!dump.contains(private), "row leaked {private}");
+        }
     }
 
     #[test]
