@@ -492,7 +492,74 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(Value::Array(views))
 }
 
+pub(crate) struct WorkSeed<'a> {
+    pub session_id: &'a str,
+}
+
 pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
+    send_message(ctx, force_group, None)
+}
+
+pub(crate) fn start_work(
+    ctx: &Ctx,
+    session_id: &str,
+    title: &str,
+    text: &str,
+    reply_to: Option<&str>,
+) -> Result<Value, String> {
+    let now = iso_now();
+    if ctx.store.get("tasks", session_id).is_none() {
+        ctx.store.put(
+            "tasks",
+            session_id,
+            &json!({
+                "id": session_id,
+                "owner": ctx.owner,
+                "sessionId": session_id,
+                "threadId": session_id,
+                "title": title,
+                "state": "open",
+                "source": "chat",
+                "steps": [],
+                "stepIndex": 0,
+                "revision": 1,
+                "appliedRevision": 0,
+                "waitingFor": [],
+                "createdAt": now,
+                "updatedAt": now
+            }),
+        )?;
+    }
+    let mut body = json!({ "text": text, "clientMessageId": uuid() });
+    if let Some(target) = reply_to {
+        body["replyToMessageId"] = json!(target);
+    }
+    let inner = Ctx {
+        method: "POST",
+        path: "/api/messages",
+        query: ctx.query,
+        body,
+        body_bytes: &[],
+        content_type: "application/json",
+        store: ctx.store,
+        live: ctx.live,
+        runtime: ctx.runtime,
+        owner: ctx.owner,
+    };
+    let reply = send_message(&inner, false, Some(&WorkSeed { session_id }));
+    if reply.status == 200 {
+        Ok(reply.body)
+    } else {
+        Err(reply
+            .body
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("The chat did not start.")
+            .to_string())
+    }
+}
+
+fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
     let audio_caption = ctx
@@ -564,7 +631,10 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         && super::text(&ctx.body, "displayText").is_empty();
     let new_chat = flag(&ctx.body, "newChat", false);
     let room = room_for_ctx(ctx, force_group);
-    let current = room.thread_id.clone();
+    let current = work.map_or_else(
+        || room.thread_id.clone(),
+        |seed| seed.session_id.to_string(),
+    );
     let option_ids = match asked_option_ids(&ctx.body) {
         Ok(ids) => ids,
         Err(error) => return Reply::error(400, error),
@@ -625,6 +695,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     };
 
     if !clear
+        && work.is_none()
         && !new_chat
         && choice.is_none()
         && attachments.is_empty()
@@ -846,6 +917,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             .as_ref()
             .and_then(|choice| choice.session_id.clone())
             .unwrap_or_else(|| thread.clone()),
+        "taskId": work.map_or(Value::Null, |seed| json!(seed.session_id)),
         "parentTurnId": choice
             .as_ref()
             .and_then(|choice| choice.turn_id.clone())
@@ -2797,6 +2869,7 @@ pub fn build_turn_tools(
     });
 
     if bot_id == bots::MAIN_BOT_ID {
+        specs.push(super::job_tool::spec());
         specs.push(crate::llm::ToolSpec {
             name: "agent_list".to_string(),
             description: "List the owner's bots and their chat IDs.".to_string(),
@@ -3586,6 +3659,17 @@ where
             }
             result
         }
+        "jobs" if bot_id == bots::MAIN_BOT_ID => super::job_tool::run(
+            &super::job_tool::ToolCtx {
+                store,
+                live,
+                thread,
+                turn_id,
+                owner_started: owner_started && !is_schedule_run,
+                schedule_id: if is_schedule_run { schedule_id } else { None },
+            },
+            &req.arguments,
+        ),
         "skills" => skills_tool(
             store,
             live,

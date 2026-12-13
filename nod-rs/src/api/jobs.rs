@@ -25,11 +25,11 @@ const JOB_PLACEHOLDERS: &[&str] = &[
     "my_name",
     "my_intro",
 ];
-const SWITCH_KEYS: [&str; 3] = ["scan", "scan:full", "email"];
+pub(super) const SWITCH_KEYS: [&str; 3] = ["scan", "scan:full", "email"];
 const PERSON_STATUSES: [&str; 6] = [
     "invited", "accepted", "asked", "replied", "referred", "declined",
 ];
-const COMPANY_FILTERS: [&str; 7] = [
+pub(super) const COMPANY_FILTERS: [&str; 7] = [
     "all",
     "waiting",
     "to_ask",
@@ -531,11 +531,16 @@ fn archived(cv: &Value) -> bool {
         .is_some_and(|value| !value.is_empty())
 }
 
-fn is_main(cv: &Value) -> bool {
+pub(super) fn is_main(cv: &Value) -> bool {
     bool_field(cv, "isMain")
 }
 
-fn cv_rows(store: &Store, owner: &str, include_archived: bool, id: Option<&str>) -> Vec<Value> {
+pub(super) fn cv_rows(
+    store: &Store,
+    owner: &str,
+    include_archived: bool,
+    id: Option<&str>,
+) -> Vec<Value> {
     let mut rows: Vec<Value> = owned_docs(store, "cvs", owner)
         .into_iter()
         .filter(|cv| include_archived || !archived(cv))
@@ -576,7 +581,7 @@ fn cv_uploaded_pdf(artifact: Option<&Value>) -> bool {
     !name.is_empty() && cv_kind(&name, &text(artifact, "mimeType")) == Some(CV_MIME_PDF)
 }
 
-fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
+pub(super) fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
     let artifact_id = text(cv, "artifactId");
     let artifact = cv_artifact(store, owner, &artifact_id);
     let original = match artifact.as_ref() {
@@ -1215,7 +1220,7 @@ fn merge_missing(target: &mut Value, defaults: &Value) {
     }
 }
 
-fn profile_state(store: &Store) -> Value {
+pub(super) fn profile_state(store: &Store) -> Value {
     let stored = store.setting("job_profile").unwrap_or_else(|| json!({}));
     let mut profile = stored
         .get("profile")
@@ -1873,7 +1878,7 @@ impl JobLimits {
     }
 }
 
-fn company_key(name: &str) -> String {
+pub(super) fn company_key(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     let mut words: Vec<String> = lower
         .split(|character: char| !character.is_alphanumeric())
@@ -2410,10 +2415,26 @@ fn list_companies(ctx: &Ctx) -> Reply {
         Ok(query) => query,
         Err(error) => return Reply::error(400, error),
     };
-    let state = profile_state(ctx.store);
+    Reply::ok(company_list_view(
+        ctx.store,
+        ctx.owner,
+        &filter,
+        search.as_deref(),
+        limit,
+    ))
+}
+
+pub(super) fn company_list_view(
+    store: &Store,
+    owner: &str,
+    filter: &str,
+    search: Option<&str>,
+    limit: usize,
+) -> Value {
+    let state = profile_state(store);
     let limits = JobLimits::from_state(&state);
-    let invites = invite_counts(ctx.store, ctx.owner);
-    let list = summaries(ctx.store, ctx.owner, None, search.as_deref());
+    let invites = invite_counts(store, owner);
+    let list = summaries(store, owner, None, search);
     let mut counts = Map::new();
     for name in COMPANY_FILTERS {
         counts.insert(name.to_string(), json!(0));
@@ -2428,7 +2449,7 @@ fn list_companies(ctx: &Ctx) -> Reply {
     }
     let mut chosen: Vec<&CompanySummary> = list
         .iter()
-        .filter(|entry| entry.filters.contains(&filter))
+        .filter(|entry| entry.filters.contains(filter))
         .collect();
     chosen.sort_by(|left, right| {
         right
@@ -2460,7 +2481,7 @@ fn list_companies(ctx: &Ctx) -> Reply {
                     .cmp(&text(&right.company, "name").to_lowercase())
             })
     });
-    Reply::ok(json!({
+    json!({
         "companies": chosen.iter().take(limit).map(|entry| entry.company.clone()).collect::<Vec<Value>>(),
         "total": chosen.len(),
         "counts": counts,
@@ -2471,10 +2492,10 @@ fn list_companies(ctx: &Ctx) -> Reply {
             "daily": limits.daily_invites,
             "weekly": limits.weekly_invites
         }
-    }))
+    })
 }
 
-fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
+pub(super) fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
     let found = summaries(store, owner, Some(id), None).into_iter().next()?;
     let state = profile_state(store);
     let limits = JobLimits::from_state(&state);
@@ -2576,9 +2597,6 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
             "Unticking or handing the choice back to Nod needs the company's revision.",
         );
     }
-    if choice.as_bool() == Some(true) {
-        return Reply::error(503, "New chats are unavailable on this server.");
-    }
     let id = match parse_uuid(id, "The company id") {
         Ok(id) => id,
         Err(reply) => return reply,
@@ -2593,10 +2611,10 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
             "This company changed since you loaded it. Reload it, then make your choice again.",
         );
     }
-    let status = if choice.as_bool() == Some(false) {
-        "keep_trying"
-    } else {
-        "auto"
+    let status = match choice.as_bool() {
+        Some(true) => "no_luck",
+        Some(false) => "keep_trying",
+        None => "auto",
     };
     if text(&company, "status") != status {
         company["status"] = json!(status);
@@ -2616,10 +2634,15 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
             return Reply::error(500, error);
         }
     }
+    let apply = if choice.as_bool() == Some(true) {
+        super::job_apply::continue_or_start(ctx, &id)
+    } else {
+        Value::Null
+    };
     notify_jobs(ctx);
     Reply::ok(json!({
         "company": get_company_view(ctx.store, ctx.owner, &id),
-        "apply": Value::Null
+        "apply": apply
     }))
 }
 
@@ -3256,7 +3279,7 @@ fn text_is_empty(person: &Value) -> bool {
     text(person, "draft").is_empty()
 }
 
-fn maybe_make_draft(
+pub(super) fn maybe_make_draft(
     store: &Store,
     owner: &str,
     person: &Value,
@@ -3404,7 +3427,7 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
     }
 }
 
-fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
+pub(super) fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
     let id = text(posting, "id");
     let status = text(posting, "status");
     let tailored_id = text(posting, "tailoredCvId");
@@ -3446,7 +3469,7 @@ fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
     })
 }
 
-fn posting_rows(
+pub(super) fn posting_rows(
     store: &Store,
     owner: &str,
     status: &str,
@@ -3699,7 +3722,7 @@ fn scan_summary(store: &Store) -> (Vec<String>, i64) {
     (boards, companies)
 }
 
-fn sources_view(store: &Store) -> Value {
+pub(super) fn sources_view(store: &Store) -> Value {
     let state = sources_state(store);
     let mut channels: Vec<Value> = state
         .get("channels")
@@ -3773,7 +3796,7 @@ fn list_sources(ctx: &Ctx) -> Reply {
     Reply::ok(sources_view(ctx.store))
 }
 
-fn telegram_channel(raw: &str) -> Result<String, String> {
+pub(super) fn telegram_channel(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.chars().count() > 200 {
         return Err("Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.".to_string());
@@ -4591,6 +4614,115 @@ mod tests {
             json!({ "templates": [], "revision": 0 }),
         );
         assert_eq!(stale.status, 409);
+    }
+
+    #[test]
+    fn no_luck_opens_one_apply_chat_and_a_later_tick_reuses_or_resumes_it() {
+        let (store, live, runtime) = test_env();
+        let company = "30000000-0000-4000-8000-000000000077";
+        store
+            .put(
+                "job_companies",
+                company,
+                &json!({
+                    "id": company,
+                    "owner": "owner",
+                    "name": "Acme Ltd",
+                    "key": "acme",
+                    "status": "auto",
+                    "revision": 1,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let path = format!("/api/jobs/companies/{company}/no-luck");
+        let first = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        assert_eq!(first.body["apply"]["state"], json!("started"));
+        let session = first.body["company"]["applyChat"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(first.body["company"]["noLuck"]["choice"], json!("no_luck"));
+        let task = store.get("tasks", &session).expect("task");
+        assert_eq!(task["state"], json!("open"));
+        assert_eq!(task["title"], json!("Apply at Acme Ltd"));
+        let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["taskId"], json!(session));
+        let messages = store.matching_field("messages", "threadId", std::slice::from_ref(&session));
+        assert!(messages.iter().any(|message| message["role"] == "user"
+            && message["text"].as_str().unwrap().contains(company)));
+        let second = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(second.body["apply"]["state"], json!("reused"));
+        assert_eq!(second.body["company"]["applyChat"]["id"], json!(session));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+            let done = turns.iter().all(|turn| {
+                matches!(
+                    turn["status"].as_str(),
+                    Some("succeeded" | "failed" | "cancelled")
+                )
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first apply turn never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut closed = store.get("tasks", &session).unwrap();
+        closed["state"] = json!("done");
+        store.put("tasks", &session, &closed).unwrap();
+        let third = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(
+            third.body["apply"]["state"],
+            json!("resumed"),
+            "{:?}",
+            third.body
+        );
+        assert_eq!(
+            store.get("tasks", &session).unwrap()["state"],
+            json!("open")
+        );
+        let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+        assert_eq!(turns.len(), 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while store
+            .matching_field("turns", "sessionId", std::slice::from_ref(&session))
+            .iter()
+            .any(|turn| matches!(turn["status"].as_str(), Some("queued" | "running")))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed apply turn never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     #[test]

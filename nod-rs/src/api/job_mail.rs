@@ -43,25 +43,8 @@ fn follow_up(ctx: &Ctx) -> Option<Reply> {
     if !matches!(state, "done" | "dismissed") {
         return Some(Reply::error(400, "Choose a valid follow-up state."));
     }
-    let Some(mut person) = owned_get(ctx.store, ctx.owner, &id) else {
-        return Some(Reply::error(404, "Person not found."));
-    };
-    if text_of(&person, "status") != "asked" {
-        return Some(Reply::error(
-            409,
-            "Only someone the owner asked, who hasn't replied yet, has a follow-up.",
-        ));
-    }
-    if !text_of(&person, "followUp").is_empty() {
-        return Some(Reply::ok(json!({ "ok": true })));
-    }
-    let revision = person.get("revision").and_then(Value::as_i64).unwrap_or(0);
-    person["followUp"] = json!(state);
-    person["followUpAt"] = json!(iso_now());
-    person["revision"] = json!(revision + 1);
-    person["updatedAt"] = json!(iso_now());
-    if let Err(error) = ctx.store.put("job_people", &id, &person) {
-        return Some(Reply::error(500, error));
+    if let Err((status, message)) = mark_follow_up(ctx.store, ctx.owner, &id, state) {
+        return Some(Reply::error(status, message));
     }
     ctx.live.notify("jobs");
     ctx.refresh();
@@ -262,6 +245,322 @@ fn put(ctx: &Ctx) -> Reply {
     ctx.live.notify("jobs");
     ctx.refresh();
     Reply::ok(view(ctx.store, ctx.owner))
+}
+
+pub(super) fn status_value(store: &Store, owner: &str) -> Value {
+    let mut shown = view(store, owner);
+    let saved = state(store);
+    let invited = store
+        .all("job_people")
+        .iter()
+        .any(|person| visible(person, owner));
+    let offer = shown["schedule"].is_null()
+        && text_of(&saved, "offeredAt").is_empty()
+        && shown["accounts"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        && invited;
+    shown["offer"] = json!(offer);
+    shown["reportOffer"] = json!(false);
+    shown
+}
+
+pub(super) fn setup(
+    store: &Store,
+    owner: &str,
+    account: Option<Option<String>>,
+    schedule_id: Option<String>,
+) -> Result<Value, String> {
+    let mut saved = state(store);
+    if let Some(Some(id)) = &account
+        && find_account(&accounts(store, owner), id).is_none()
+    {
+        return Err("That isn't one of the owner's connected Gmail accounts. Use an id from mail_status accounts.".to_string());
+    }
+    if let Some(id) = &schedule_id {
+        let Some(row) = store.get("schedules", id).filter(|row| visible(row, owner)) else {
+            return Err("No schedule has that id.".to_string());
+        };
+        if text_of(&row, "cron").is_empty() {
+            return Err("The Job mail schedule must be a recurring schedule.".to_string());
+        }
+        saved["scheduleId"] = json!(id);
+        if text_of(&saved, "offeredAt").is_empty() {
+            saved["offeredAt"] = json!(iso_now());
+        }
+    }
+    if let Some(account) = account {
+        saved["account"] = account.map_or(Value::Null, |value| json!(value));
+    }
+    let revision = saved.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    saved["revision"] = json!(revision + 1);
+    saved["updatedAt"] = json!(iso_now());
+    store.set_setting(SETTING, &saved);
+    Ok(view(store, owner))
+}
+
+pub(super) fn offer_made(store: &Store, offer: &str) -> Result<Value, String> {
+    let mut saved = state(store);
+    let key = match offer {
+        "job_mail" => "offeredAt",
+        "weekly_report" => "reportOfferedAt",
+        _ => return Err("offer must be job_mail or weekly_report.".to_string()),
+    };
+    if text_of(&saved, key).is_empty() {
+        saved[key] = json!(iso_now());
+        store.set_setting(SETTING, &saved);
+    }
+    Ok(json!({ "ok": true }))
+}
+
+pub(super) fn mark_follow_up(
+    store: &Store,
+    owner: &str,
+    id: &str,
+    state_name: &str,
+) -> Result<(), (u16, String)> {
+    if !matches!(state_name, "done" | "dismissed") {
+        return Err((400, "Choose a valid follow-up state.".to_string()));
+    }
+    let Some(mut person) = owned_get(store, owner, id) else {
+        return Err((404, "Person not found.".to_string()));
+    };
+    if text_of(&person, "status") != "asked" {
+        return Err((
+            409,
+            "Only someone the owner asked, who hasn't replied yet, has a follow-up.".to_string(),
+        ));
+    }
+    if !text_of(&person, "followUp").is_empty() {
+        return Ok(());
+    }
+    let revision = person.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    person["followUp"] = json!(state_name);
+    person["followUpAt"] = json!(iso_now());
+    person["revision"] = json!(revision + 1);
+    person["updatedAt"] = json!(iso_now());
+    store
+        .put("job_people", id, &person)
+        .map_err(|error| (500, error))
+}
+
+fn find_array<'a>(value: &'a Value, key: &str, depth: usize) -> Option<&'a Vec<Value>> {
+    if depth > 6 {
+        return None;
+    }
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::Array(items)) = object.get(key) {
+                return Some(items);
+            }
+            object
+                .values()
+                .find_map(|inner| find_array(inner, key, depth + 1))
+        }
+        Value::Array(items) => items
+            .iter()
+            .find_map(|inner| find_array(inner, key, depth + 1)),
+        _ => None,
+    }
+}
+
+fn find_text<'a>(value: &'a Value, key: &str, depth: usize) -> Option<&'a str> {
+    if depth > 6 {
+        return None;
+    }
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::String(text)) = object.get(key)
+                && !text.is_empty()
+            {
+                return Some(text);
+            }
+            object
+                .values()
+                .find_map(|inner| find_text(inner, key, depth + 1))
+        }
+        Value::Array(items) => items
+            .iter()
+            .find_map(|inner| find_text(inner, key, depth + 1)),
+        _ => None,
+    }
+}
+
+pub(super) fn gmail_page(result: &Value) -> Result<(Vec<Value>, Option<String>), String> {
+    let mut documents: Vec<Value> = vec![result.clone()];
+    if let Some(parts) = result.get("content").and_then(Value::as_array) {
+        for part in parts {
+            if let Some(body) = part.get("text").and_then(Value::as_str)
+                && let Ok(parsed) = serde_json::from_str::<Value>(body)
+            {
+                documents.push(parsed);
+            }
+        }
+    }
+    for document in &documents {
+        if document.get("successful").and_then(Value::as_bool) == Some(false) {
+            let reason = document
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Gmail refused the search.");
+            return Err(reason.to_string());
+        }
+    }
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let reason = documents
+            .iter()
+            .find_map(|document| find_text(document, "text", 0))
+            .unwrap_or("Gmail refused the search.");
+        return Err(reason.chars().take(300).collect());
+    }
+    for document in &documents {
+        if let Some(items) = find_array(document, "messages", 0) {
+            let token = find_text(document, "nextPageToken", 0).map(str::to_string);
+            return Ok((items.clone(), token));
+        }
+    }
+    Ok((Vec::new(), None))
+}
+
+fn gmail_reader<'a>(
+    store: &'a Store,
+    owner: &'a str,
+    account: &'a str,
+) -> impl Fn(&str, usize) -> Result<Vec<Value>, String> + 'a {
+    move |query: &str, max: usize| {
+        let app = store
+            .all("apps")
+            .into_iter()
+            .find(|app| {
+                visible(app, owner)
+                    && text_of(app, "slug") == "gmail"
+                    && text_of(app, "status") == "connected"
+                    && text_of(app, "connectionId") == account
+            })
+            .ok_or_else(|| "That Gmail account is no longer connected.".to_string())?;
+        let app_id = text_of(&app, "id");
+        let mut messages: Vec<Value> = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..6 {
+            let wanted = (max - messages.len()).min(50);
+            let mut input = json!({
+                "user_id": "me",
+                "query": query,
+                "max_results": wanted,
+                "include_spam_trash": false,
+                "verbose": true,
+                "include_payload": true
+            });
+            if let Some(page) = &token {
+                input["page_token"] = json!(page);
+            }
+            let result =
+                super::apps::call_connected_mcp_tool(store, &app_id, "GMAIL_FETCH_EMAILS", input)?;
+            let (page, next) = gmail_page(&result)?;
+            let empty = page.is_empty();
+            messages.extend(page);
+            token = next;
+            if token.is_none() || empty || messages.len() >= max {
+                break;
+            }
+        }
+        messages.truncate(max);
+        Ok(messages)
+    }
+}
+
+pub(super) fn run_match(
+    store: &Store,
+    live: &crate::server::Live,
+    owner: &str,
+    turn_id: &str,
+    owner_started: bool,
+    schedule_id: Option<&str>,
+) -> Result<Value, String> {
+    let saved = state(store);
+    let own_schedule = schedule_id.is_some_and(|id| text_of(&saved, "scheduleId") == id);
+    if !owner_started && !own_schedule {
+        return Err("Only work started by an owner message, or a run of the owner's own Job mail schedule, can apply job mail to the records.".to_string());
+    }
+    let account = text_of(&saved, "account");
+    if account.is_empty() {
+        return Err("The owner hasn't chosen the Gmail account linked to their LinkedIn. Ask them which one it is, or to choose it on the Sources tab of the Jobs page, and save it with mail_setup {account}.".to_string());
+    }
+    let address = find_account(&accounts(store, owner), &account)
+        .map(|entry| text_of(&entry, "address"))
+        .ok_or_else(|| "The chosen Gmail account is no longer connected. Ask the owner to choose another with mail_setup {account}.".to_string())?;
+    let run = saved.get("run").cloned().unwrap_or(Value::Null);
+    let scan_state = super::job_mail_scan::ScanState {
+        run_at: Some(text_of(&run, "at")).filter(|value| !value.is_empty()),
+        retry_from: Some(text_of(&run, "retryFrom")).filter(|value| !value.is_empty()),
+    };
+    let reader = gmail_reader(store, owner, &account);
+    let label = |mail: &super::job_mail_scan::Mail, company: &str| {
+        label_mail(store, live, turn_id, mail, company)
+    };
+    let output = super::job_mail_scan::scan(store, owner, &scan_state, &address, &reader, &label)?;
+    let mut updated = state(store);
+    updated["run"] = output.run;
+    store.set_setting(SETTING, &updated);
+    live.notify("jobs");
+    Ok(output.result)
+}
+
+fn label_mail(
+    store: &Store,
+    live: &crate::server::Live,
+    turn_id: &str,
+    mail: &super::job_mail_scan::Mail,
+    company: &str,
+) -> super::job_mail_scan::Label {
+    use super::job_mail_scan::Label;
+    if store.exists("stopped-turns", turn_id) {
+        return Label::Retry("the run was stopped".to_string());
+    }
+    let history = vec![(
+        "user".to_string(),
+        super::job_mail_scan::label_input(mail, company),
+    )];
+    match crate::llm::complete_with_selection(
+        store,
+        None,
+        None,
+        Some(super::job_mail_scan::LABEL_INSTRUCTIONS),
+        &history,
+    ) {
+        Ok(outcome) => {
+            super::usage::record_llm_usage(
+                store,
+                live,
+                &outcome.provider,
+                &outcome.model_id,
+                "job",
+                "Job mail",
+                outcome.input_tokens,
+                outcome.output_tokens,
+                outcome.cost_usd,
+                None,
+            );
+            match super::job_mail_scan::parse_label(&outcome.text) {
+                Some(label) => Label::Done { label, note: None },
+                None => Label::Done {
+                    label: "other".to_string(),
+                    note: Some("Labelled other because the model's label wasn't interview, rejection, other or unrelated.".to_string()),
+                },
+            }
+        }
+        Err(error) if error == crate::llm::DEMO => Label::Done {
+            label: "other".to_string(),
+            note: Some("Labelled other because no model is connected.".to_string()),
+        },
+        Err(error) => {
+            let detail: String = super::schedules::redact_failure(&error)
+                .chars()
+                .take(200)
+                .collect();
+            Label::Retry(format!("the model couldn't label it ({detail})"))
+        }
+    }
 }
 
 #[cfg(test)]
