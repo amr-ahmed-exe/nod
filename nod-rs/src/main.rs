@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+mod claude_cli;
 mod database;
 mod db;
 mod llm;

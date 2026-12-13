@@ -96,20 +96,30 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if method == "GET" && path == "/api/models/azure" {
         return Some(Reply::ok(json!({ "models": azure_models() })));
     }
-    if method == "POST" && (path == "/api/models/oauth" || path == "/api/models/oauth/complete") {
+    if method == "POST" && path == "/api/models/oauth" {
+        if ctx.body.get("provider").and_then(Value::as_str) == Some("anthropic") {
+            return Some(super::claude_plan::start(ctx));
+        }
         return Some(Reply::error(
             501,
             "Subscription sign-in is not available in the native build. Add an API key instead.",
         ));
     }
-    if method == "GET" && path.starts_with("/api/models/oauth/status/") {
-        return Some(Reply::ok(json!({
-            "state": "failed",
-            "error": "Subscription sign-in is not available in the native build."
-        })));
+    if method == "POST" && path == "/api/models/oauth/complete" {
+        return Some(Reply::error(
+            501,
+            "This sign-in finishes in the Claude Code window, not with a pasted link.",
+        ));
     }
-    if method == "DELETE" && path.starts_with("/api/models/oauth/") {
-        return Some(Reply::ok(models_view(ctx.store)));
+    if method == "GET"
+        && let Some(attempt) = path.strip_prefix("/api/models/oauth/status/")
+    {
+        return Some(super::claude_plan::status(attempt));
+    }
+    if method == "DELETE"
+        && let Some(attempt) = path.strip_prefix("/api/models/oauth/")
+    {
+        return Some(super::claude_plan::cancel(ctx, attempt));
     }
     if let Some(rest) = path.strip_prefix("/api/models/connections/") {
         return Some(connection_action(ctx, rest));
@@ -517,6 +527,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
                 });
             }
             save_models(ctx, &state)
+        }
+        ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
+            super::claude_plan::refresh(ctx, &id, &connection)
         }
         ("POST", Some("refresh")) => {
             let provider = crate::api::text(&connection, "provider");

@@ -12,6 +12,7 @@ pub mod bots;
 pub mod browser;
 pub mod channels;
 pub mod chat;
+pub mod claude_plan;
 pub mod computer_use;
 pub mod feedback;
 pub mod interactions;

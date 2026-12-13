@@ -23,7 +23,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
 | OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, high effort             |
-| Anthropic                          | API key                                                   | Claude Opus 5.5, high effort         |
+| Anthropic                          | API key or Claude Code sign-in                            | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, high effort             |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
 | Azure OpenAI                       | Endpoint, deployment, model, and API key                  | The deployment's model               |
@@ -45,7 +45,8 @@ New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for y
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
-Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option. Anthropic's [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) also require an API connection for Claude in Nod.
+Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
+Claude plan sign-in is experimental. It runs through your own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
 ## Connect a service
 
@@ -121,6 +122,23 @@ ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another fr
 Nod uses keys limited to one workspace directly. For other keys, Nod connects automatically when it finds exactly one workspace that accepts the key. If it finds several, choose a named **Workspace** and save again.
 
 If the connection fails because workspace discovery isn't available, **Enter workspace ID manually** appears. Enter the **Workspace ID (optional)** from [Anthropic's workspace settings](https://platform.claude.com/settings/workspaces), then save again. Your API key stays in the form while you choose. No environment variable is needed when connecting in Nod.
+
+</TabItem>
+<TabItem label="Claude plan">
+
+<Steps>
+
+1. On the computer where you use the Nod desktop app, install Claude Code 2.1.280 or newer with Anthropic's installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows.
+2. Sign in to your Claude plan in a terminal: `claude auth login`.
+3. In Nod, choose **Anthropic**, then **Sign in with Claude**. If Claude Code is already signed in, the connection completes without a browser window. Otherwise Claude Code opens Anthropic's sign-in page; finish there and return to Nod.
+
+</Steps>
+
+Nod sends each model step to your local `claude` program with its built-in tools disabled and Nod's own tools offered instead. Claude Code makes the request to Anthropic with your plan login, so the plan's included usage pays for it. Nod runs every tool itself after its normal safety check, and never sees, copies or refreshes the Claude credential. Each step starts a fresh `claude` process with an argument list, never a shell command. Nod runs at most three at once, caps what each prints and how long it runs, and ends it and its child processes when you stop the turn. The process gets none of your provider keys, database address or Nod's own settings. Sign-in with an Anthropic Console API key or a cloud backend is refused here because it bills API usage instead of the plan; use the API key connection for those.
+
+If the connection says Claude Code is too old, run `claude update` and connect again. If it says Claude Code is signed in to a different account, sign in to the original account in a terminal or reconnect the plan in Nod. **Reconnect** always opens Anthropic's sign-in page, even when Claude Code says it is signed in, so an expired Claude Code login is replaced. Nod checks the login again at most every 10 minutes, and **Refresh** in the connection's menu checks it on demand and reloads the model list that Claude Code offers. A request the plan turns away shows Anthropic's status and reason unchanged, such as a usage limit.
+
+This connection is available only in the Nod desktop app, on the computer where Claude Code is installed and signed in. Server and hosted deployments, and a desktop app connected to a server, offer the Anthropic API key connection instead. Plan limits, extra-usage settings and model access stay with your Claude account. In **Usage**, plan requests show as the Claude plan with their cost at API prices rather than as spend. Nod looks for `claude` on its own `PATH` and in the usual install folders: Anthropic's installer, Homebrew, npm (including `%APPDATA%\npm` on Windows), pnpm, bun, Volta, nvm, fnm, mise and asdf. An npm install that needs Node runs with the `node` found next to it or on `PATH`. Set `NOD_CLAUDE_PATH` to point Nod at a specific `claude` executable.
 
 </TabItem>
 <TabItem label="OpenRouter">

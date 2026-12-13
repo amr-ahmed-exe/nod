@@ -121,6 +121,13 @@ pub fn record_llm_usage(
     doc.insert("inputTokens".to_string(), json!(input_tokens));
     doc.insert("outputTokens".to_string(), json!(output_tokens));
     doc.insert("costUsd".to_string(), cost);
+    if cost_usd.is_nan() {
+        let estimate =
+            crate::llm::estimate_cost_usd(provider, model_id, input_tokens, output_tokens);
+        if estimate > 0.0 {
+            doc.insert("estimateUsd".to_string(), json!(estimate));
+        }
+    }
     doc.insert(
         "error".to_string(),
         error.map(|value| json!(value)).unwrap_or(Value::Null),
@@ -1447,7 +1454,14 @@ fn model_step(doc: &Value) -> Value {
         ));
     }
     if plan {
-        detail.push("ChatGPT plan".to_string());
+        detail.push(
+            if doc_text(doc, "provider") == "anthropic" {
+                "Claude plan"
+            } else {
+                "ChatGPT plan"
+            }
+            .to_string(),
+        );
     }
     let cost = doc_number(doc, "costUsd").unwrap_or(0.0);
     let helper = has_parent(doc);

@@ -251,6 +251,8 @@ struct CandidateError {
 
 type CandidateResult = Result<CandidateOutput, CandidateError>;
 
+pub const PLAN_COST: f64 = f64::NAN;
+
 pub const TURN_STOPPED: &str = "The owner stopped this turn, so Nod ran no further actions.";
 
 fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<(), CandidateError> {
@@ -295,7 +297,12 @@ fn catalog_price(connections: &[Value], connection_id: &str, model_id: &str) -> 
     (input >= 0.0 && output >= 0.0).then_some((input, output))
 }
 
-fn estimate_cost_usd(provider: &str, model_id: &str, input_tokens: u64, output_tokens: u64) -> f64 {
+pub(crate) fn estimate_cost_usd(
+    provider: &str,
+    model_id: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+) -> f64 {
     let lower_model = model_id.to_ascii_lowercase();
     if provider == "ollama"
         || provider == "compatible"
@@ -332,7 +339,7 @@ fn agent_for(url: &str) -> Result<ureq::Agent, String> {
     Ok(target.pinned_agent(Duration::from_secs(15), Duration::from_secs(30)))
 }
 
-fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
+pub(crate) fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
     let target = crate::runtime::outbound::resolve_and_validate(
         url,
         crate::runtime::outbound::RequestClass::ModelProvider,
@@ -1029,6 +1036,13 @@ struct ModelCandidate {
     provider: String,
     key: String,
     url: String,
+    claude: Option<ClaudePlan>,
+}
+
+#[derive(Clone)]
+struct ClaudePlan {
+    account_id: String,
+    config_dir: Option<String>,
 }
 
 fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCandidate, String> {
@@ -1062,6 +1076,21 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         return Err("Choose a model in Settings.".to_string());
     }
     let provider = text(connection, "provider");
+    let claude = if provider == "anthropic" && text(connection, "method") == "subscription" {
+        let account = connection
+            .get("claude")
+            .and_then(crate::claude_cli::Account::from_json)
+            .ok_or_else(|| {
+                "The Claude plan connection needs to be reconnected in Settings > Models."
+                    .to_string()
+            })?;
+        Some(ClaudePlan {
+            account_id: account.account_id,
+            config_dir: account.config_dir,
+        })
+    } else {
+        None
+    };
     let key = {
         let primary = text(connection, "key");
         if primary.trim().is_empty() {
@@ -1072,7 +1101,7 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
     }
     .trim()
     .to_string();
-    if provider != "compatible" && provider != "ollama" && key.is_empty() {
+    if claude.is_none() && provider != "compatible" && provider != "ollama" && key.is_empty() {
         return Err(format!(
             "The selected {} connection is missing its API key. Reconnect it in Settings > Models.",
             provider_name(&provider)
@@ -1084,6 +1113,7 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         provider,
         key,
         url: text(connection, "url"),
+        claude,
     })
 }
 
@@ -1116,6 +1146,30 @@ where
             history.to_vec()
         };
 
+    if let Some(plan) = &candidate.claude {
+        if let Err(error) =
+            crate::claude_cli::ensure_account(&plan.account_id, plan.config_dir.as_deref())
+        {
+            return Err(CandidateError {
+                message: error.message,
+                retryable: false,
+                emitted_any: false,
+            });
+        }
+        return anthropic_rounds(
+            &candidate.model_id,
+            system_prompt,
+            &full_history,
+            tools,
+            max_rounds,
+            &mut |payload| {
+                crate::claude_cli::message_round(plan.config_dir.as_deref(), payload, stopped)
+            },
+            on_event,
+            on_tool,
+            stopped,
+        );
+    }
     if candidate.provider == "anthropic" {
         return anthropic_complete_with_tools(
             &candidate.model_id,
@@ -1332,21 +1386,22 @@ where
                         (estimate_tokens(&out.text) + estimate_tokens(&out.thinking)).max(1),
                     ),
                 };
-                let cost_usd = match catalog_price(
-                    &connections,
-                    &candidate.connection_id,
-                    &candidate.model_id,
-                ) {
-                    Some((input, output)) => {
-                        ((input_tokens as f64) * input + (output_tokens as f64) * output)
-                            / 1_000_000.0
+                let cost_usd = if candidate.claude.is_some() {
+                    PLAN_COST
+                } else {
+                    match catalog_price(&connections, &candidate.connection_id, &candidate.model_id)
+                    {
+                        Some((input, output)) => {
+                            ((input_tokens as f64) * input + (output_tokens as f64) * output)
+                                / 1_000_000.0
+                        }
+                        None => estimate_cost_usd(
+                            &candidate.provider,
+                            &candidate.model_id,
+                            input_tokens,
+                            output_tokens,
+                        ),
                     }
-                    None => estimate_cost_usd(
-                        &candidate.provider,
-                        &candidate.model_id,
-                        input_tokens,
-                        output_tokens,
-                    ),
                 };
                 return Ok(CompletionOutcome {
                     text: out.text,
@@ -2179,6 +2234,47 @@ where
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
     S: Fn() -> bool,
 {
+    anthropic_rounds(
+        model,
+        system_prompt,
+        history,
+        tools,
+        max_rounds,
+        &mut |payload| {
+            post_json_completion(
+                "https://api.anthropic.com/v1/messages",
+                &[
+                    ("x-api-key", key.to_string()),
+                    ("anthropic-version", "2023-06-01".to_string()),
+                    ("Content-Type", "application/json".to_string()),
+                ],
+                payload,
+            )
+        },
+        on_event,
+        on_tool,
+        stopped,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn anthropic_rounds<E, H, S, P>(
+    model: &str,
+    system_prompt: Option<&str>,
+    history: &[(String, String)],
+    tools: &[ToolSpec],
+    max_rounds: usize,
+    post: &mut P,
+    on_event: &mut E,
+    on_tool: &mut H,
+    stopped: &S,
+) -> CandidateResult
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
+    P: FnMut(&Value) -> Result<Value, String>,
+{
     let mut messages: Vec<Value> = history
         .iter()
         .map(|(role, text)| {
@@ -2216,16 +2312,7 @@ where
         if !tools_json.is_empty() && (round + 1 < rounds || rounds == 1) {
             payload["tools"] = Value::Array(tools_json.clone());
         }
-        let value = post_json_completion(
-            "https://api.anthropic.com/v1/messages",
-            &[
-                ("x-api-key", key.to_string()),
-                ("anthropic-version", "2023-06-01".to_string()),
-                ("Content-Type", "application/json".to_string()),
-            ],
-            &payload,
-        )
-        .map_err(|message| CandidateError {
+        let value = post(&payload).map_err(|message| CandidateError {
             message,
             retryable: true,
             emitted_any,
