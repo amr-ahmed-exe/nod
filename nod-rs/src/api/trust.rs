@@ -411,7 +411,7 @@ pub fn automatic_apply_gate(covered: bool, paused: bool) -> Gate {
         Gate::Run
     } else {
         Gate::Refuse(
-            "Automatic apply did not start: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Add that rule on the Account page, or tick No luck, apply here on a company."
+            "Automatic apply did not start: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Tell Nod in chat to apply when a company is marked no luck, add that to a schedule instruction, or tick No luck, apply here on a company."
                 .to_string(),
         )
     }

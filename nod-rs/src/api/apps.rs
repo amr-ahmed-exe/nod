@@ -3893,7 +3893,11 @@ pub fn call_connected_mcp_tool(
 pub const APPROVED_TOOL_KIND: &str = "app_tool";
 const APPROVED_RESULT_CHARS: usize = 12_000;
 
-pub fn execute_approved_tool(store: &Store, action: &Value) -> Result<Value, String> {
+pub fn execute_approved_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    action: &Value,
+) -> Result<Value, String> {
     let connection_id = action
         .get("connectionId")
         .and_then(Value::as_str)
@@ -3919,6 +3923,7 @@ pub fn execute_approved_tool(store: &Store, action: &Value) -> Result<Value, Str
                 .get("isError")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let result = super::mail_screen::screen(store, live, "", &result);
             let shown = result.to_string();
             let result = if shown.chars().count() > APPROVED_RESULT_CHARS {
                 Value::String(shown.chars().take(APPROVED_RESULT_CHARS).collect())

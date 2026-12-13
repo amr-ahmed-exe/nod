@@ -1913,6 +1913,24 @@ pub(super) struct AutoApply {
     pub per_company: i64,
 }
 
+pub(super) fn auto_started_today(store: &Store, owner: &str) -> i64 {
+    let day = iso_ms(local_day_start(store, 0));
+    store
+        .on_or_after_day("job_events", &["createdAt"], &day)
+        .unwrap_or_default()
+        .iter()
+        .filter(|event| {
+            text(event, "owner") == owner
+                && text(event, "kind") == "apply_started"
+                && text(event, "source") == "apply-auto"
+        })
+        .count() as i64
+}
+
+pub(super) fn auto_daily_limit(store: &Store) -> i64 {
+    JobLimits::from_state(&profile_state(store)).apply_daily
+}
+
 pub(super) fn auto_apply(store: &Store, owner: &str) -> AutoApply {
     let limits = JobLimits::from_state(&profile_state(store));
     let mut due: Vec<(String, String, i64)> = summaries(store, owner, None, None)
@@ -1941,17 +1959,7 @@ pub(super) fn auto_apply(store: &Store, owner: &str) -> AutoApply {
         })
         .collect();
     due.sort_by(|left, right| (left.2, &left.0).cmp(&(right.2, &right.0)));
-    let day = iso_ms(local_day_start(store, 0));
-    let started_today = store
-        .on_or_after_day("job_events", &["createdAt"], &day)
-        .unwrap_or_default()
-        .iter()
-        .filter(|event| {
-            text(event, "owner") == owner
-                && text(event, "kind") == "apply_started"
-                && text(event, "source") == "apply-auto"
-        })
-        .count() as i64;
+    let started_today = auto_started_today(store, owner);
     AutoApply {
         due: due.into_iter().map(|(id, name, _)| (id, name)).collect(),
         started_today,

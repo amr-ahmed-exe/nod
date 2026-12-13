@@ -537,8 +537,9 @@ fn ping(store: &Store, live: &crate::server::Live, notices: &[String]) {
             "attachments": [],
             "reaction": Value::Null
         });
-        if store.put("messages", &id, &message).is_ok() {
-            super::channels::queue_proactive(store, &id, &body);
+        match store.put("messages", &id, &message) {
+            Ok(_) => super::channels::queue_proactive(store, &id, &body),
+            Err(error) => eprintln!("Could not save a job notice for the owner: {error}"),
         }
     }
     if !notices.is_empty() {
@@ -556,6 +557,27 @@ fn label_mail(
     use super::job_mail_scan::Label;
     if store.exists("stopped-turns", turn_id) {
         return Label::Retry("the run was stopped".to_string());
+    }
+    let email = super::mail_screen::Email {
+        from: mail.address.clone(),
+        subject: mail.subject.clone(),
+        text: mail.text.clone(),
+    };
+    match super::mail_screen::check_with_model(store, live, turn_id, std::slice::from_ref(&email))
+        .into_iter()
+        .next()
+    {
+        Some(super::mail_screen::Verdict::Plain) => {}
+        Some(super::mail_screen::Verdict::Secret) => {
+            return Label::Done {
+                label: "unrelated".to_string(),
+                note: Some("Skipped because the mail is for signing in.".to_string()),
+            };
+        }
+        Some(super::mail_screen::Verdict::Unchecked(reason)) => {
+            return Label::Retry(format!("the sign-in check could not run ({reason})"));
+        }
+        None => return Label::Retry("the sign-in check returned no answer".to_string()),
     }
     let history = vec![(
         "user".to_string(),

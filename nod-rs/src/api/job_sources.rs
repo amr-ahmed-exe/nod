@@ -430,6 +430,18 @@ const NOT_TENANTS: [&str; 2] = ["embed", "j"];
 const GENERIC_WORDS: [&str; 6] = ["recruiting", "apply", "jobs", "careers", "career", "public"];
 
 pub fn apply_site(raw: &str) -> Option<String> {
+    let site = apply_site_of(raw)?;
+    let rest = site.split_once("://")?.1;
+    let valid = rest.split('/').all(|part| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| !c.is_whitespace() && !matches!(c, '`' | '%'))
+    }) && rest.split('/').count() <= 3;
+    valid.then_some(site)
+}
+
+fn apply_site_of(raw: &str) -> Option<String> {
     let parts = parse_parts(raw)?;
     let default_port = match parts.scheme.as_str() {
         "https" => "443",

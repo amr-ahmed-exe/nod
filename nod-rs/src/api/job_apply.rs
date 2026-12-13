@@ -312,7 +312,9 @@ fn start_automatic(store: &Store, live: &Live, id: &str, name: &str, per_company
         company["applySessionId"] = Value::Null;
         company["applyStartedAt"] = Value::Null;
         company["applyBy"] = Value::Null;
-        let _ = store.put("job_companies", id, &company);
+        if let Err(error) = store.put("job_companies", id, &company) {
+            eprintln!("Could not restore a company after its apply chat failed to start: {error}");
+        }
         store.delete("job_events", &event);
         return false;
     }
@@ -320,16 +322,26 @@ fn start_automatic(store: &Store, live: &Live, id: &str, name: &str, per_company
 }
 
 pub fn automatic_pass(store: &Store, live: &Live) -> usize {
-    let plan = jobs::auto_apply(store, OWNER);
-    let mut room = plan.daily - plan.started_today;
-    if plan.due.is_empty() || room <= 0 {
+    if jobs::auto_daily_limit(store) - jobs::auto_started_today(store, OWNER) <= 0 {
         return 0;
     }
     let paused = crate::api::preferences_state(store)
         .get("proactivePaused")
         .and_then(Value::as_bool)
         == Some(true);
-    if let Gate::Refuse(reason) = trust::automatic_apply_gate(rules_cover(store), paused) {
+    let gate = trust::automatic_apply_gate(rules_cover(store), paused);
+    if let Gate::Refuse(reason) = &gate {
+        let current = store.setting(AUTO_SETTING).unwrap_or(Value::Null);
+        if text(&current, "state") == "refused" && text(&current, "reason") == *reason {
+            return 0;
+        }
+    }
+    let plan = jobs::auto_apply(store, OWNER);
+    let mut room = plan.daily - plan.started_today;
+    if plan.due.is_empty() || room <= 0 {
+        return 0;
+    }
+    if let Gate::Refuse(reason) = gate {
         record_auto(store, "refused", &reason, 0);
         return 0;
     }

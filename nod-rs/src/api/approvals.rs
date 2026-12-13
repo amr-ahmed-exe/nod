@@ -292,7 +292,7 @@ fn execute(
         }
         "job_apply_site" => super::job_apply::approve_site(store, action),
         "job_limits" => super::jobs::ops::limits_approved(store, action),
-        super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, action),
+        super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
         }

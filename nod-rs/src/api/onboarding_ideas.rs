@@ -364,6 +364,7 @@ pub(crate) fn mine_connected(store: &Store, live: &Live) -> Option<(String, Stri
         },
         read: &|account, tool, args| {
             apps::call_connected_mcp_tool(store, &text(account, "id"), tool, args.clone())
+                .map(|result| super::mail_screen::screen(store, live, "", &result))
         },
     };
     mine(store, &seams, &profile, &learning::offered_titles(store))
