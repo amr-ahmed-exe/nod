@@ -205,6 +205,8 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_schedule_runs_status
                     ON docs((body->>'status'))
                     WHERE collection='schedule-runs';
+                 CREATE INDEX IF NOT EXISTS docs_owner_newest
+                    ON docs(collection,(body->>'owner'),(body->>'createdAt') DESC,id DESC);
                  CREATE INDEX IF NOT EXISTS docs_approvals_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='approvals';
@@ -449,6 +451,23 @@ impl Store {
             .map_err(read_failure)
     }
 
+    pub fn try_thread_has_status(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        statuses: &[String],
+    ) -> Result<bool, String> {
+        let mut client = self.connect()?;
+        client
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 AND body->>'status' = ANY($3))",
+                &[&collection, &thread_id, &statuses],
+            )
+            .map(|row| row.get(0))
+            .map_err(read_failure)
+    }
+
     pub fn newest_in_thread(&self, collection: &str, thread_id: &str, limit: i64) -> Vec<Value> {
         report(
             "read",
@@ -464,13 +483,17 @@ impl Store {
         value: &str,
         limit: i64,
     ) -> Result<Vec<Value>, String> {
+        let column: String = field
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{column}'=$2
+             ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3"
+        );
         let mut client = self.connect()?;
         client
-            .query(
-                "SELECT body FROM docs WHERE collection=$1 AND body->>$2=$3
-                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
-                &[&collection, &field, &value, &limit],
-            )
+            .query(&sql, &[&collection, &value, &limit])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .map_err(read_failure)
     }

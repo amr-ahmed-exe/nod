@@ -1748,16 +1748,17 @@ fn wait_for_scheduled_retry(store: &Store, turn_id: &str, delay: std::time::Dura
 }
 
 fn scheduled_side_effect_started(store: &Store, thread: &str) -> bool {
-    store
-        .newest_in_thread("approvals", thread, 200)
+    let started: Vec<String> = ["confirmed", "executing", "uncertain", "done"]
         .iter()
-        .any(|approval| {
-            text(approval, "threadId") == thread
-                && matches!(
-                    text(approval, "status").as_str(),
-                    "confirmed" | "executing" | "uncertain" | "done"
-                )
-        })
+        .map(|status| status.to_string())
+        .collect();
+    match store.try_thread_has_status("approvals", thread, &started) {
+        Ok(found) => found,
+        Err(error) => {
+            eprintln!("Reading approvals for a scheduled retry failed: {error}");
+            true
+        }
+    }
 }
 
 pub fn accept_channel_reply(

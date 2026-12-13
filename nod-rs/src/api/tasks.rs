@@ -493,23 +493,20 @@ fn list(ctx: &Ctx) -> Reply {
 }
 
 pub fn threads_tasks(store: &Store, threads: &[&str]) -> Result<Vec<Value>, String> {
-    let owned_tasks: Vec<Value> = store
-        .all("tasks")
-        .into_iter()
-        .filter(|task| owned(task, crate::api::OWNER))
+    let wanted: Vec<String> = threads.iter().map(|thread| thread.to_string()).collect();
+    let mut tasks = store.try_matching_any("tasks", &[("threadId", &wanted), ("id", &wanted)])?;
+    let linked: Vec<String> = store
+        .try_matching_any("turns", &[("threadId", &wanted)])?
+        .iter()
+        .map(|turn| text(turn, "taskId"))
+        .filter(|id| !id.is_empty())
         .collect();
-    let snapshot = Snapshot::load(store, &owned_tasks)?;
-    let tasks: Vec<Value> = owned_tasks
-        .into_iter()
-        .filter(|task| {
-            threads.contains(&text(task, "threadId").as_str())
-                || threads.contains(&text(task, "id").as_str())
-                || snapshot
-                    .turns_for(task)
-                    .iter()
-                    .any(|turn| threads.contains(&text(turn, "threadId").as_str()))
-        })
-        .collect();
+    if !linked.is_empty() {
+        tasks.extend(store.try_matching_any("tasks", &[("id", &linked)])?);
+    }
+    let mut seen = std::collections::HashSet::new();
+    tasks.retain(|task| owned(task, crate::api::OWNER) && seen.insert(text(task, "id")));
+    let snapshot = Snapshot::load(store, &tasks)?;
     Ok(select_rows(tasks)
         .iter()
         .map(|task| snapshot.task_view(task))

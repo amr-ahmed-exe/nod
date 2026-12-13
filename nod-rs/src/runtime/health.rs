@@ -242,6 +242,7 @@ where
     F: FnMut() -> Result<wsl::CommandOutput, String>,
     S: FnMut(Duration),
 {
+    let started = std::time::Instant::now();
     let mut waited = Duration::ZERO;
     let mut delay = Duration::from_millis(250);
     loop {
@@ -251,7 +252,7 @@ where
             Ok(output) => output.combined(),
             Err(error) => error.clone(),
         };
-        if !daemon_unavailable(&reason) || waited >= window {
+        if !daemon_unavailable(&reason) || waited >= window || started.elapsed() >= window {
             return result;
         }
         sleep(delay);
