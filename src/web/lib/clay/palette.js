@@ -1,6 +1,3 @@
-// Avatar palette. Brand pink is exact; the rest are tuned in OKLCH to sit at the
-// same lightness/chroma so every agent colour feels like a sibling of the pink.
-
 export const INK = '#191919';
 export const PAPER = '#FAFAFA';
 
@@ -48,8 +45,6 @@ export const COLORS = [
   tone('mint', 'Mint', 0.82, 0.1, 183),
   tone('sky', 'Sky', 0.79, 0.11, 238),
   tone('iris', 'Iris', 0.75, 0.13, 292),
-  // The one colour without a hue: a neutral grey as light as Iris, so it sits
-  // level with the rest and takes the same ink details. Its shade stays neutral too.
   { ...tone('ink', 'Charcoal', 0.75, 0, 0), shade: oklch(0.65, 0, 0) },
 ];
 

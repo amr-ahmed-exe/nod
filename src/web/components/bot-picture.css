@@ -323,7 +323,7 @@ fieldset.chat-agent-allowlist > legend {
 }
 .action-menu-surface.new-chat-menu {
   width: 288px;
-  max-height: min(460px, var(--radix-popover-content-available-height, calc(100dvh - 24px)));
+  max-height: min(460px, var(--available-height, calc(100dvh - 24px)));
 }
 .new-chat-menu .action-menu-item > span {
   display: flex;

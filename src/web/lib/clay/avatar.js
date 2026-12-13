@@ -1,25 +1,3 @@
-// Public entry point. One call, one avatar:
-//
-//   const avatar = createAvatar(element, {
-//     character: 'blob',
-//     color: 'pink',
-//     head: 'none', face: 'none', body: 'none',
-//     state: 'idle',          // see STATES
-//   });
-//   avatar.set({ state: 'thinking' });
-//   avatar.set(otherAgent, { instant: true }); // swap to a different agent: no morph, no pop
-//   avatar.poke();
-//   avatar.destroy();
-//
-//   avatar.pause(); // settle into the still pose of its state and hold it
-//   avatar.play();
-//
-// Options: { animated: false } draws one still frame, { paused: true } starts
-// an animated avatar at rest, { ground: true } adds a contact shadow,
-// { ghost: true } fades the character so what it wears stands out.
-//
-// Avatars are drawn with WebGL. Without it nothing is drawn: clayAvailable() says which.
-
 import { Rig, STATES, THINKING_VARIANTS, restPose, ticker } from './rig.js';
 import { CHARACTERS, STYLES, styleOf, HEAD, FACE, BODY } from './catalog.js';
 import { createClay, clayAvailable, subscribeClayAvailability } from './clay.js';
@@ -28,7 +6,6 @@ export { STATES, THINKING_VARIANTS, STYLES, styleOf, clayAvailable, subscribeCla
 
 const labels = (obj) => Object.entries(obj).map(([id, label]) => ({ id, label }));
 
-// What people can change, in panel order.
 export const OPTIONS = [
   { key: 'character', label: 'Character', items: labels(CHARACTERS) },
   { key: 'head', label: 'Head', items: labels(HEAD) },
@@ -36,10 +13,8 @@ export const OPTIONS = [
   { key: 'body', label: 'Body', items: labels(BODY) },
 ];
 
-// How long a paused avatar keeps drawing while it comes to rest, in seconds.
 const SETTLE = 0.9;
 
-// Stands in for the renderer when WebGL is unavailable.
 const BLANK = { update() {}, render() {}, destroy() {} };
 
 const MOMENT = 1.6;
@@ -50,15 +25,18 @@ let momentTimer = 0;
 
 function scheduleMoment() {
   if (momentTimer || resting.size === 0) return;
-  momentTimer = window.setTimeout(() => {
-    momentTimer = 0;
-    const ready = [...resting].filter((avatar) => avatar.ready());
-    const quiet = ![...resting].some((avatar) => avatar.busy());
-    if (ready.length && quiet && !ticker.reduced && !document.hidden) {
-      ready[Math.floor(Math.random() * ready.length)].moment();
-    }
-    scheduleMoment();
-  }, 3000 + Math.random() * 5000);
+  momentTimer = window.setTimeout(
+    () => {
+      momentTimer = 0;
+      const ready = [...resting].filter((avatar) => avatar.ready());
+      const quiet = ![...resting].some((avatar) => avatar.busy());
+      if (ready.length && quiet && !ticker.reduced && !document.hidden) {
+        ready[Math.floor(Math.random() * ready.length)].moment();
+      }
+      scheduleMoment();
+    },
+    3000 + Math.random() * 5000,
+  );
 }
 
 const visibilityHandlers = new WeakMap();
@@ -124,7 +102,8 @@ export function createAvatar(host, config, opts = {}) {
 
   const spirit = {
     busy: () => awake > 0 || (!playing && settling > 0),
-    ready: () => visible && !playing && awake <= 0 && !hovered && performance.now() - lastMoment > MOMENT_GAP,
+    ready: () =>
+      visible && !playing && awake <= 0 && !hovered && performance.now() - lastMoment > MOMENT_GAP,
     moment() {
       lastMoment = performance.now();
       wake(MOMENT);
@@ -177,7 +156,8 @@ export function createAvatar(host, config, opts = {}) {
     set(patch, { instant = false } = {}) {
       const prev = cfg;
       cfg = { ...cfg, ...patch };
-      if (Object.keys(patch).some((k) => k !== 'state' && patch[k] !== prev[k])) renderer.update(cfg, instant);
+      if (Object.keys(patch).some((k) => k !== 'state' && patch[k] !== prev[k]))
+        renderer.update(cfg, instant);
       if ('state' in patch && cfg.state !== rig.state) rig.setState(cfg.state);
       if (!animated) renderer.render(restPose(), 0);
       else if (!playing) settle();

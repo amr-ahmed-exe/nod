@@ -258,6 +258,9 @@ pub fn session_view(store: &Store) -> Value {
             "onboardingCompleted": flag(&session, "onboardingCompleted", true),
             "usageData": flag(&session, "usageData", false),
             "traces": flag(&session, "traces", false),
+            "teamBotsNotified": flag(&session, "teamBotsNotified", false),
+            "teamBotsDismissed": flag(&session, "teamBotsDismissed", false),
+            "botsIntroSeen": flag(&session, "botsIntroSeen", true),
             "usageDataRevision": "1"
         },
         "capabilities": {

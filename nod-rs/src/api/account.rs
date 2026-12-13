@@ -130,6 +130,9 @@ fn account_update(ctx: &Ctx) -> Reply {
         "usageData",
         "traces",
         "onboardingCompleted",
+        "teamBotsNotified",
+        "teamBotsDismissed",
+        "botsIntroSeen",
     ] {
         if let Some(value) = ctx.body.get(key) {
             patch.insert(key.to_string(), value.clone());
