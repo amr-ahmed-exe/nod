@@ -94,6 +94,8 @@ Diagrams show each step with its details and label the connections between steps
 
 Charts use bars for comparisons, lines for trends, and pie or donut charts for parts of a whole. Hover, select, or focus a category or point to inspect its values. With a point focused, use the arrow keys to move through the data. A chart request stays focused on its data and any gaps. Ask for a forecast or an explanation of the numbers when you need further analysis.
 
+Nod checks every card before it shows one. A card must fit in 24 KB, use only public HTTPS links, keep its text short, and match its type: a comparison needs one value per column, a diagram's steps need unique ids and connections between existing steps, a chart's lines share their labels, a booking's rating cannot exceed its scale, and a connecting flight describes each change. A card with any problem is dropped, and the model is told every problem so it can send a corrected card. Nod uses plain text for advice, explanations and one or two simple items.
+
 Telegram and WhatsApp receive the answer and visual details as text, with source links, even when the card has no accompanying message. Locations keep their marked map links. Flights keep their separate journey details and booking references. Telegram and the WhatsApp QR connection also receive image attachments up to 50 MB each. The WhatsApp Cloud API receives PNG and JPEG images up to 5 MB each. If a file cannot be delivered in the channel, the answer points you back to nod to open it. Interactive visuals stay in nod's chat.
 
 ## Listen to audio

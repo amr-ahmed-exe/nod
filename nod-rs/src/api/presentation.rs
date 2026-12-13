@@ -1,3 +1,4 @@
+use super::presentation_schema as schema;
 use crate::util::is_uuid;
 use serde_json::{Map, Value, json};
 
@@ -52,18 +53,19 @@ const BLOCKED_URL_PARTS: [&str; 30] = [
     "nonce=",
 ];
 const MAX_ITEMS: usize = 20;
+const MAX_CARD_BYTES: usize = 24 * 1024;
 const MAX_SENTENCES: usize = 3;
 
-struct Check<'a> {
+pub(super) struct Check<'a> {
     problems: &'a mut Vec<String>,
 }
 
 impl Check<'_> {
-    fn problem(&mut self, path: &str, message: &str) {
+    pub(super) fn problem(&mut self, path: &str, message: &str) {
         self.problems.push(format!("{path}: {message}"));
     }
 
-    fn keys(&mut self, path: &str, object: &Map<String, Value>, allowed: &[&str]) {
+    pub(super) fn keys(&mut self, path: &str, object: &Map<String, Value>, allowed: &[&str]) {
         for key in object.keys() {
             if !allowed.contains(&key.as_str()) {
                 self.problem(&format!("{path}.{key}"), "is not a field of this card");
@@ -71,7 +73,11 @@ impl Check<'_> {
         }
     }
 
-    fn object<'v>(&mut self, path: &str, value: &'v Value) -> Option<&'v Map<String, Value>> {
+    pub(super) fn object<'v>(
+        &mut self,
+        path: &str,
+        value: &'v Value,
+    ) -> Option<&'v Map<String, Value>> {
         let object = value.as_object();
         if object.is_none() {
             self.problem(path, "must be an object");
@@ -229,7 +235,7 @@ fn sentences(value: &str) -> usize {
     count.max(1)
 }
 
-fn public_https(value: &str) -> bool {
+pub(super) fn public_https(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("https://") else {
         return false;
     };
@@ -470,7 +476,7 @@ fn items(check: &mut Check, object: &Map<String, Value>, card: &mut Map<String, 
             row,
             &[
                 "title", "sub", "badge", "tags", "status", "value", "valueSub", "detail",
-                "warning", "url",
+                "warning", "url", "route", "location", "facts", "journeys", "image",
             ],
         );
         let mut entry = Map::new();
@@ -515,6 +521,7 @@ fn items(check: &mut Check, object: &Map<String, Value>, card: &mut Map<String, 
         if let Some(url) = check.link(&path, row, "url", false, false) {
             entry.insert("url".to_string(), json!(url));
         }
+        check.fields(&path, row, schema::ITEM_EXTRA, &mut entry);
         rows.push(Value::Object(entry));
     }
     card.insert("items".to_string(), Value::Array(rows));
@@ -530,7 +537,10 @@ pub fn validate(value: &Value) -> Result<Value, String> {
         problems: &mut problems,
     };
     let Some(object) = value.as_object() else {
-        return Err("The card must be an object with a type of facts or items.".to_string());
+        return Err(format!(
+            "The card must be an object with a type of {}.",
+            schema::CARD_TYPES.join(", ")
+        ));
     };
     match object.get("type").and_then(Value::as_str) {
         Some("facts") => {
@@ -541,7 +551,23 @@ pub fn validate(value: &Value) -> Result<Value, String> {
             card.insert("type".to_string(), json!("items"));
             items(&mut check, object, &mut card);
         }
-        _ => check.problem("card.type", "must be facts or items"),
+        Some(other) if schema::fields_of(other).is_some() => {
+            let fields = schema::fields_of(other).unwrap_or_default();
+            let mut allowed: Vec<&str> = schema::COMMON_KEYS.to_vec();
+            allowed.extend(fields.iter().map(|field| field.name));
+            check.keys("card", object, &allowed);
+            card.insert("type".to_string(), json!(other));
+            common(&mut check, object, &mut card);
+            check.fields("card", object, fields, &mut card);
+            schema::relations(&mut check, other, &card);
+        }
+        _ => check.problem(
+            "card.type",
+            &format!("must be one of {}", schema::CARD_TYPES.join(", ")),
+        ),
+    }
+    if problems.is_empty() && Value::Object(card.clone()).to_string().len() > MAX_CARD_BYTES {
+        problems.push("card: must fit within 24 KB".to_string());
     }
     if problems.is_empty() {
         Ok(Value::Object(card))
@@ -551,6 +577,28 @@ pub fn validate(value: &Value) -> Result<Value, String> {
 }
 
 pub fn pick_choices(card: &Value) -> Vec<Value> {
+    if card.get("type").and_then(Value::as_str) == Some("compare") {
+        return card
+            .get("columns")
+            .and_then(Value::as_array)
+            .map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| {
+                        let label = column
+                            .as_str()
+                            .or_else(|| column.get("label").and_then(Value::as_str))
+                            .unwrap_or_default();
+                        let mut choice = json!({ "label": label });
+                        if let Some(sub) = column.get("sub").and_then(Value::as_str) {
+                            choice["description"] = json!(sub);
+                        }
+                        choice
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
     if card.get("type").and_then(Value::as_str) != Some("items") {
         return Vec::new();
     }
@@ -580,6 +628,64 @@ pub fn pick_choices(card: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub fn tool_parameters() -> Value {
+    let mut properties = json!({
+        "type": { "type": "string", "enum": ["facts", "items", "compare", "draft", "diagram", "chart", "map", "booking", "flights"] },
+        "version": { "type": "integer", "enum": [1] },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "asOf": { "type": "string" },
+        "sources": { "type": "array", "maxItems": 8, "items": { "type": "object", "properties": { "label": { "type": "string" }, "url": { "type": "string" } }, "required": ["label", "url"] } },
+        "status": { "type": "object", "properties": { "label": { "type": "string" }, "tone": { "type": "string", "enum": ["new", "waiting", "done", "failed"] } }, "required": ["label", "tone"] },
+        "reference": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] },
+        "stats": { "type": "array", "maxItems": 4, "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" }, "sub": { "type": "string" } }, "required": ["label", "value"] } },
+        "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]." },
+        "layout": { "type": "string", "enum": ["list", "tiles"] },
+        "ranked": { "type": "boolean" },
+        "label": { "type": "string" },
+        "action": { "type": "object", "properties": { "label": { "type": "string" }, "url": { "type": "string" } }, "required": ["url"] },
+        "note": { "type": "string" },
+        "columns": { "type": "array", "description": "compare: 2 to 4 columns, each a label string or {label, sub?, image?, url?}" },
+        "winner": { "type": "integer", "description": "compare: column index of the recommended option" },
+        "rows": { "type": "array", "description": "compare: [{label, values (one per column), best? (column index), amounts? (one number per column)}]" },
+        "verdict": { "type": "string", "description": "compare: the one-line recommendation" },
+        "via": { "type": "string" },
+        "from": { "type": "string" }
+    });
+    let rest = json!({
+        "to": { "type": "array", "items": { "type": "string" }, "description": "draft: recipients" },
+        "cc": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string" },
+        "body": { "type": "string", "description": "draft: the message exactly as written" },
+        "attachments": { "type": "array", "items": { "type": "string" } },
+        "when": { "type": "string" },
+        "open": { "type": "string", "description": "draft: public HTTPS link that opens the draft in its app" },
+        "nodes": { "type": "array", "description": "diagram: [{id, label, detail?}]" },
+        "edges": { "type": "array", "description": "diagram: [{from, to, label?}] using node ids" },
+        "chart": { "type": "string", "enum": ["bar", "line", "pie", "donut"] },
+        "xLabel": { "type": "string" },
+        "yLabel": { "type": "string" },
+        "unit": { "type": "string" },
+        "series": { "type": "array", "description": "chart: 1 to 3 series [{id, label, points: [{label, value}]}]" },
+        "places": { "type": "array", "description": "map: [{id, name, latitude, longitude, description?, url?}]" },
+        "name": { "type": "string", "description": "booking: the stay, venue or reservation" },
+        "facts": { "type": "array", "description": "booking: [{label, value}]" },
+        "photos": { "type": "array" },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "rating": { "type": "object", "description": "booking: {value, scale, count?, sourceLabel, url, summary?}" },
+        "alternatives": { "type": "array", "description": "booking: up to 3 other options with the same fields" },
+        "options": { "type": "array", "description": "flights: [{id, label?, status?, bookingReference?, price?, baggage?, url?, recommended?, journeys: [{id, label, duration?, segments: [...]}]}]" }
+    });
+    if let (Some(base), Some(extra)) = (properties.as_object_mut(), rest.as_object()) {
+        base.extend(extra.clone());
+    }
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": ["type", "title"]
+    })
 }
 
 #[cfg(test)]
@@ -646,5 +752,134 @@ mod tests {
         }))
         .unwrap_err();
         assert!(error.contains("at most 3 short sentences"));
+    }
+
+    #[test]
+    fn a_compare_card_needs_one_value_per_column_and_columns_become_choices() {
+        let card = validate(&json!({
+            "type": "compare",
+            "title": "Laptops",
+            "columns": ["Air", { "label": "Pro", "sub": "EUR 2400", "url": "https://example.com/pro" }],
+            "winner": 1,
+            "rows": [{ "label": "Battery", "values": ["18 h", "22 h"], "best": 1, "amounts": [18, 22] }],
+            "verdict": "The Pro lasts longer."
+        }))
+        .unwrap();
+        let choices = pick_choices(&card);
+        assert_eq!(choices[1]["label"], "Pro");
+        assert_eq!(choices[1]["description"], "EUR 2400");
+        let error = validate(&json!({
+            "type": "compare",
+            "title": "Laptops",
+            "columns": ["Air", "Pro"],
+            "winner": 2,
+            "rows": [{ "label": "Battery", "values": ["18 h"], "pick": true }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("card.winner: must point to a column"));
+        assert!(error.contains("needs 2 to 4 entries"));
+        assert!(error.contains("card.rows[0].pick: is not a field"));
+    }
+
+    #[test]
+    fn a_draft_keeps_its_line_breaks_and_refuses_an_unknown_status() {
+        let card = validate(&json!({
+            "type": "draft",
+            "title": "Reply to Sam",
+            "status": "draft",
+            "to": ["sam@example.com"],
+            "body": "Hi Sam,\n\nThursday works."
+        }))
+        .unwrap();
+        assert_eq!(card["body"], "Hi Sam,\n\nThursday works.");
+        let error = validate(&json!({
+            "type": "draft",
+            "title": "Reply",
+            "status": "queued",
+            "to": [],
+            "body": "x",
+            "open": "http://example.com/draft"
+        }))
+        .unwrap_err();
+        assert!(error.contains("card.status: must be one of draft, sent, scheduled"));
+        assert!(error.contains("card.to: needs 1 to 20 entries"));
+        assert!(error.contains("card.open: must be a public HTTPS link"));
+    }
+
+    #[test]
+    fn diagram_and_map_cards_check_their_ids_and_coordinates() {
+        assert!(
+            validate(&json!({
+                "type": "diagram",
+                "title": "Flow",
+                "nodes": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }],
+                "edges": [{ "from": "a", "to": "b" }]
+            }))
+            .is_ok()
+        );
+        let error = validate(&json!({
+            "type": "diagram",
+            "title": "Flow",
+            "nodes": [{ "id": "a", "label": "A" }, { "id": "a", "label": "B" }],
+            "edges": [{ "from": "a", "to": "zzz" }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("node ids must be unique"));
+        assert!(error.contains("every edge must join two existing node ids"));
+        let error = validate(&json!({
+            "type": "map",
+            "title": "Cafes",
+            "places": [{ "id": "p", "name": "Cafe", "latitude": 91, "longitude": 10 }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("latitude"));
+    }
+
+    #[test]
+    fn chart_and_booking_cards_enforce_their_cross_field_rules() {
+        let error = validate(&json!({
+            "type": "chart",
+            "title": "Spend",
+            "chart": "pie",
+            "series": [{ "id": "s", "label": "Spend", "points": [{ "label": "A", "value": -1 }] }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("cannot be negative"));
+        assert!(error.contains("needs a positive value"));
+        let error = validate(&json!({
+            "type": "booking",
+            "title": "Hotel",
+            "name": "Hotel Nod",
+            "status": "confirmed",
+            "facts": [{ "label": "Night", "value": "5 May" }],
+            "rating": { "value": 9, "scale": 5, "sourceLabel": "Reviews", "url": "https://example.com/r" }
+        }))
+        .unwrap_err();
+        assert!(error.contains("cannot exceed its source scale"));
+    }
+
+    #[test]
+    fn a_flight_connection_must_be_described_on_every_segment_but_the_last() {
+        let airport = |code: &str| json!({ "airport": code, "time": "10:00" });
+        let segment = |connection: bool| {
+            let mut segment =
+                json!({ "airline": "BA", "departure": airport("LHR"), "arrival": airport("JFK") });
+            if connection {
+                segment["connectionAfter"] = json!({ "airportChange": "no", "selfTransfer": "no" });
+            }
+            segment
+        };
+        let flights = |segments: Vec<Value>| {
+            validate(&json!({
+                "type": "flights",
+                "title": "Trip",
+                "options": [{ "id": "o", "journeys": [{ "id": "j", "label": "Out", "segments": segments }] }]
+            }))
+        };
+        assert!(flights(vec![segment(true), segment(false)]).is_ok());
+        let error = flights(vec![segment(false), segment(false)]).unwrap_err();
+        assert!(error.contains("every connecting segment"));
+        let error = flights(vec![segment(true)]).unwrap_err();
+        assert!(error.contains("final segment cannot"));
     }
 }

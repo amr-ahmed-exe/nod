@@ -32,6 +32,7 @@ pub mod pages;
 pub mod payments;
 pub mod phone_offer;
 mod presentation;
+mod presentation_schema;
 pub mod procedure;
 mod rooms;
 mod schedule_runner;

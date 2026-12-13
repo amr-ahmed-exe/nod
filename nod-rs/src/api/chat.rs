@@ -2847,28 +2847,8 @@ pub fn build_turn_tools(
 
     specs.push(crate::llm::ToolSpec {
         name: "present".to_string(),
-        description: "Show a result card under your reply instead of a long text list. Use it only for facts you verified from a record or tool result (type \"facts\": a confirmed booking, order, schedule or account state with status, reference, stats and key-value items) or for 2 to 20 comparable options (type \"items\"). Plain text is better for prose and advice. Card text is at most 3 short sentences. facts.reference holds only an external confirmation code, booking reference or order number, never an internal Nod id. facts.status is {label of 1-2 words such as Confirmed, Active, Scheduled or Pending, tone new|waiting|done|failed}. Items cards do not pick: to let the owner choose use ask_user with presentation. Links must be public HTTPS or a Nod page path in action.url. A card with any problem is dropped and every problem is named, so fix them and call again.".to_string(),
-        parameters: json!({
-            "type": "object",
-            "properties": {
-                "type": { "type": "string", "enum": ["facts", "items"] },
-                "version": { "type": "integer", "enum": [1] },
-                "title": { "type": "string" },
-                "caption": { "type": "string" },
-                "asOf": { "type": "string" },
-                "sources": { "type": "array", "maxItems": 8, "items": { "type": "object", "properties": { "label": { "type": "string" }, "url": { "type": "string" } }, "required": ["label", "url"] } },
-                "status": { "type": "object", "properties": { "label": { "type": "string" }, "tone": { "type": "string", "enum": ["new", "waiting", "done", "failed"] } }, "required": ["label", "tone"] },
-                "reference": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] },
-                "stats": { "type": "array", "maxItems": 4, "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" }, "sub": { "type": "string" } }, "required": ["label", "value"] } },
-                "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]." },
-                "layout": { "type": "string", "enum": ["list", "tiles"] },
-                "ranked": { "type": "boolean" },
-                "label": { "type": "string" },
-                "action": { "type": "object", "properties": { "label": { "type": "string" }, "url": { "type": "string" } }, "required": ["url"] },
-                "note": { "type": "string" }
-            },
-            "required": ["type", "title"]
-        }),
+        description: "Show a result card under your reply instead of a long text list. Use it only for facts you verified from a record or tool result (type \"facts\": a confirmed booking, order, schedule or account state with status, reference, stats and key-value items), for 2 to 20 comparable options (type \"items\"), for two to four options on the same attributes (type \"compare\": columns, rows with values, best and amounts, winner, verdict), for an email or message you wrote, saved or sent (type \"draft\": status draft until it is really sent, to, subject, body exactly as written), for a small process (type \"diagram\": nodes and edges), for checked numbers (type \"chart\": bar, line, pie or donut series), for places with verified coordinates (type \"map\"), for one stay, venue or reservation (type \"booking\") and for an itinerary read from a source (type \"flights\"). Plain text is better for prose, advice and one or two simple items. Card text is at most 3 short sentences. facts.reference holds only an external confirmation code, booking reference or order number, never an internal Nod id. facts.status is {label of 1-2 words such as Confirmed, Active, Scheduled or Pending, tone new|waiting|done|failed}. Items cards do not pick: to let the owner choose use ask_user with presentation. Links must be public HTTPS or a Nod page path in action.url. A card with any problem is dropped and every problem is named, so fix them and call again.".to_string(),
+        parameters: super::presentation::tool_parameters(),
     });
 
     if bot_id == bots::MAIN_BOT_ID {
@@ -3046,7 +3026,7 @@ fn ask_question_tool(
         derived = super::presentation::pick_choices(&card);
         if derived.is_empty() || derived.len() > 6 {
             return tool_error(
-                "A question card must be an items card with 1 to 6 rows; each row becomes one answer.",
+                "A question card must be an items card with 1 to 6 rows or a compare card with 2 to 4 columns; each row or column becomes one answer.",
             );
         }
         presentation = Some(card);
