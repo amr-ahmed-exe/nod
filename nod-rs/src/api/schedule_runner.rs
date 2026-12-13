@@ -20,6 +20,7 @@ const RUN_CAP_MINUTES: i64 = 30;
 const PAUSE_GAP_SECONDS: i64 = 60;
 pub const RESTART_CAUSE: &str =
     "It stopped partway because Nod was closed or restarted while it was running";
+const LEASE_CAUSE: &str = "It stopped partway because Nod lost the worker that was running it";
 const CAP_CAUSE: &str = "It reached the 30-minute limit for one run and was stopped";
 const SLEEP_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute, usually because this computer went to sleep";
 const PAUSE_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute";
@@ -85,6 +86,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
                 now,
                 ChronoDuration::minutes(RUN_CAP_MINUTES),
             );
+            renew_leases(store.as_ref(), &live, now);
             plan_first_brief(store.as_ref(), now);
             run_due(&store, &live, now);
             last_tick = Utc::now();
@@ -466,6 +468,7 @@ fn begin_run(
         "scheduledFor": scheduled_for,
         "timeZone": time_zone,
         "createdAt": created_at,
+        "leaseExpiresAt": lease_expiry(now.unwrap_or_else(Utc::now)),
         "status": "running",
         "error": null,
         "observation": null,
@@ -506,7 +509,8 @@ fn begin_run(
         let model_res = if worker_store.exists("stopped-turns", &worker_turn) {
             Err("Stopped.".to_string())
         } else {
-            let mut system = bots::build_system_prompt(worker_store.as_ref(), &worker_agent, false);
+            let mut system =
+                bots::build_background_system_prompt(worker_store.as_ref(), &worker_agent, None);
             system.push_str(&format!(
                 "\n\n[RUNNING THE SCHEDULED TASK \"{worker_title}\"]\nExecute or answer concisely and clearly. \
                 If the task creates or updates a Page, call `create_page` with complete self-contained HTML or output <nod-page> HTML. \
@@ -624,7 +628,9 @@ fn finish_run(
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
-            Ok(text) if is_no_reply_sentinel(&text) => ("succeeded", None, None),
+            Ok(text) if is_no_reply_sentinel(&text) || is_quiet_decline(&text) => {
+                ("succeeded", None, None)
+            }
             Ok(text) => ("succeeded", Some(text), None),
             Err(error) => (
                 "failed",
@@ -880,6 +886,46 @@ fn running_runs(store: &Store) -> Vec<Value> {
     store.matching_field("schedule-runs", "status", &["running".to_string()])
 }
 
+fn lease_expiry(now: DateTime<Utc>) -> String {
+    iso(now + ChronoDuration::seconds(tick_seconds() as i64 * 3 + 60))
+}
+
+fn claimed(schedule_id: &str) -> bool {
+    RUNNING_SCHEDULES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(schedule_id)
+}
+
+fn renew_leases(store: &Store, live: &Live, now: DateTime<Utc>) {
+    for run in running_runs(store) {
+        let run_id = text(&run, "id");
+        if claimed(&text(&run, "scheduleId")) {
+            let lease = lease_expiry(now);
+            let _ = store.transition_doc_tx("schedule-runs", &run_id, |current| {
+                if text(current, "status") != "running" {
+                    return Ok(None);
+                }
+                let mut next = current.clone();
+                next["leaseExpiresAt"] = json!(lease);
+                Ok(Some(next))
+            });
+            continue;
+        }
+        let lapsed = parse_iso(&text(&run, "leaseExpiresAt")).is_none_or(|expiry| expiry <= now);
+        if !lapsed {
+            continue;
+        }
+        if let Some(current) = store
+            .get("schedule-runs", &run_id)
+            .filter(|current| text(current, "status") == "running")
+        {
+            fail_running_run(store, live, current, LEASE_CAUSE, None);
+        }
+    }
+}
+
 fn enforce_run_cap(store: &Store, live: &Live, now: DateTime<Utc>, cap: ChronoDuration) {
     for run in running_runs(store) {
         let expired = parse_iso(&text(&run, "createdAt")).is_some_and(|start| now - start > cap);
@@ -991,6 +1037,74 @@ fn env_seconds(key: &str, fallback: u64, min: u64, max: u64) -> u64 {
         .filter(|value: &u64| (min..=max).contains(value))
         .unwrap_or(fallback)
 }
+
+pub fn is_quiet_decline(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 160 || trimmed.contains(['\r', '\n']) {
+        return false;
+    }
+    let lowered = trimmed.trim_end_matches(['.', '!']).to_ascii_lowercase();
+    let mut words: Vec<&str> = lowered.split_whitespace().collect();
+    if words.is_empty()
+        || !words
+            .iter()
+            .all(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        return false;
+    }
+    for suffix in [
+        &["right", "now"][..],
+        &["at", "this", "time"],
+        &["this", "time"],
+        &["today"],
+        &["for", "now"],
+        &["yet"],
+    ] {
+        if words.len() > suffix.len() && words.ends_with(suffix) {
+            let keep = words.len() - suffix.len();
+            words.truncate(keep);
+            break;
+        }
+    }
+    if matches!(words.as_slice(), ["there", "is" | "are", ..]) {
+        words.drain(..2);
+    }
+    let delivery = [
+        "send", "report", "share", "deliver", "flag", "alert", "message", "notify",
+    ];
+    match words.as_slice() {
+        ["nothing", "to", verb] => delivery.contains(verb),
+        [
+            "nothing",
+            "new" | "urgent" | "notable" | "important",
+            "to",
+            verb,
+        ] => delivery.contains(verb),
+        ["no", noun] | ["no", "new", noun] => QUIET_NOUNS.contains(noun),
+        ["no", noun, "to", verb] | ["no", "new", noun, "to", verb] => {
+            QUIET_NOUNS.contains(noun) && ["send", "report", "share", "deliver"].contains(verb)
+        }
+        ["stay" | "staying", "quiet" | "silent"] => true,
+        [
+            "no",
+            "message" | "reply" | "alert" | "action",
+            "needed" | "required" | "necessary",
+        ]
+        | [
+            "no",
+            "message" | "reply" | "alert" | "action",
+            "is",
+            "needed" | "required" | "necessary",
+        ] => true,
+        ["nothing", "changed"] | ["nothing", "has", "changed"] => true,
+        _ => false,
+    }
+}
+
+const QUIET_NOUNS: [&str; 12] = [
+    "update", "updates", "alert", "alerts", "change", "changes", "message", "messages", "item",
+    "items", "result", "results",
+];
 
 pub fn is_no_reply_sentinel(text: &str) -> bool {
     let trimmed = text.trim().trim_matches('`').trim();
@@ -1458,6 +1572,63 @@ mod tests {
         let run = store.get("schedule-runs", "run-1").expect("run");
         assert_eq!(run["status"], json!("failed"));
         assert_eq!(run["error"], json!(RESTART_CAUSE));
+    }
+
+    #[test]
+    fn a_run_whose_worker_is_gone_fails_once_its_lease_lapses_and_a_live_one_is_renewed() {
+        let store = Store::open_in_memory().expect("store");
+        let live = Live::default();
+        let now = Utc::now();
+        let lapsed = iso(now - ChronoDuration::minutes(5));
+        for (id, schedule) in [("gone-run", "gone"), ("held-run", "held")] {
+            store
+                .put(
+                    "schedules",
+                    schedule,
+                    &json!({ "id": schedule, "title": "Daily", "activeRun": { "turnId": id } }),
+                )
+                .unwrap();
+            store
+                .put(
+                    "schedule-runs",
+                    id,
+                    &json!({ "id": id, "scheduleId": schedule, "turnId": id, "status": "running", "leaseExpiresAt": lapsed }),
+                )
+                .unwrap();
+        }
+        let _claim = ScheduleClaim::acquire("held").expect("claim");
+        renew_leases(&store, &live, now);
+        let gone = store.get("schedule-runs", "gone-run").unwrap();
+        assert_eq!(gone["status"], json!("failed"));
+        assert_eq!(gone["error"], json!(LEASE_CAUSE));
+        assert!(store.get("schedules", "gone").unwrap()["activeRun"].is_null());
+        let held = store.get("schedule-runs", "held-run").unwrap();
+        assert_eq!(held["status"], json!("running"));
+        assert!(text(&held, "leaseExpiresAt") > lapsed);
+        assert!(!store.get("schedules", "held").unwrap()["activeRun"].is_null());
+    }
+
+    #[test]
+    fn only_a_short_single_line_decline_counts_as_a_quiet_reply() {
+        for quiet in [
+            "Nothing new to report.",
+            "There is nothing to send right now",
+            "No updates.",
+            "No new alerts to report today!",
+            "Staying quiet",
+            "No action needed.",
+            "Nothing has changed for now.",
+        ] {
+            assert!(is_quiet_decline(quiet), "{quiet}");
+        }
+        for loud in [
+            "Nothing new to report, but your invoice is overdue.",
+            "No updates.\nThe invoice is overdue.",
+            "Your 9:00 meeting moved to 10:00.",
+            "",
+        ] {
+            assert!(!is_quiet_decline(loud), "{loud}");
+        }
     }
 
     #[test]

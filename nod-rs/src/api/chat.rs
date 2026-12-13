@@ -3225,7 +3225,11 @@ where
     let trace_started = iso_now();
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
-    let (tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    let (mut tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);
+    if task_session {
+        tools.push(super::task_handoff::session_spec());
+    }
     let mut tool_attachments: Vec<Value> = Vec::new();
     let mut tool_notes: Vec<String> = Vec::new();
     let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
@@ -3316,6 +3320,14 @@ where
             ))
         }
         "ask_user" if allow_question => ask_question_tool(&pending_question, &req.arguments),
+        "task" if task_session => super::task_handoff::call_in_session(&super::task_handoff::Call {
+            store,
+            live,
+            thread,
+            bot_id,
+            owner_prompt,
+            args: &req.arguments,
+        }),
         "task" if owner_started && !is_schedule_run => {
             let result = super::task_handoff::call(&super::task_handoff::Call {
                 store,

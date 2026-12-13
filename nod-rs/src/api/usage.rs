@@ -168,11 +168,8 @@ struct Activity {
 
 fn current_activity(store: &Store) -> Activity {
     let mut best: Option<(DateTime<Utc>, Activity)> = None;
-    for turn in store.all(TURNS) {
-        let status = text(&turn, "status");
-        if status != "running" && status != "queued" {
-            continue;
-        }
+    let live_states = ["running".to_string(), "queued".to_string()];
+    for turn in store.matching_field(TURNS, "status", &live_states) {
         let Some(at) = parse_iso(&text(&turn, "createdAt")) else {
             continue;
         };
@@ -189,10 +186,7 @@ fn current_activity(store: &Store) -> Activity {
             best = Some((at, activity));
         }
     }
-    for run in store.all(RUNS) {
-        if text(&run, "status") != "running" {
-            continue;
-        }
+    for run in store.matching_field(RUNS, "status", &["running".to_string()]) {
         let Some(at) = parse_iso(&text(&run, "createdAt")) else {
             continue;
         };

@@ -204,6 +204,71 @@ fn group_members(store: &Store, owner: &str, id: &str) -> Vec<Member> {
     found
 }
 
+type Row = (String, String, Member);
+
+const PAGE_BATCH: i64 = 100;
+
+fn dated_rows(
+    ctx: &Ctx,
+    matches: &dyn Fn(&Member) -> bool,
+    newest: bool,
+    cursor: Option<&(String, String)>,
+    wanted: usize,
+) -> Result<Vec<Row>, String> {
+    let mut found: Vec<Row> = Vec::new();
+    let mut after = cursor.cloned();
+    loop {
+        let batch = ctx.store.latest_artifacts_page(
+            ctx.owner,
+            newest,
+            after
+                .as_ref()
+                .map(|(key, group)| (key.as_str(), group.as_str())),
+            PAGE_BATCH,
+        )?;
+        let exhausted = (batch.len() as i64) < PAGE_BATCH;
+        let last = batch.last().map(|doc| {
+            let group = Some(text(doc, "groupId"))
+                .filter(|group| !group.is_empty())
+                .unwrap_or_else(|| text(doc, "id"));
+            (text(doc, "createdAt"), group)
+        });
+        for member in batch.into_iter().filter_map(member_of) {
+            if matches(&member) {
+                found.push((text(&member.doc, "createdAt"), member.group.clone(), member));
+                if found.len() >= wanted {
+                    return Ok(found);
+                }
+            }
+        }
+        match last {
+            Some(last) if !exhausted => after = Some(last),
+            _ => return Ok(found),
+        }
+    }
+}
+
+fn titled_rows(
+    ctx: &Ctx,
+    matches: &dyn Fn(&Member) -> bool,
+    cursor: Option<&(String, String)>,
+    wanted: usize,
+) -> Result<Vec<Row>, String> {
+    let mut rows: Vec<Row> = latest_members(ctx.store.as_ref(), ctx.owner)
+        .into_iter()
+        .filter(|member| matches(member))
+        .map(|member| (member.title.to_lowercase(), member.group.clone(), member))
+        .collect();
+    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    if let Some((key, group)) = cursor {
+        rows.retain(|(row_key, row_group, _)| {
+            (row_key.as_str(), row_group.as_str()) > (key.as_str(), group.as_str())
+        });
+    }
+    rows.truncate(wanted);
+    Ok(rows)
+}
+
 pub fn list(ctx: &Ctx) -> Reply {
     let param = |name: &str| {
         ctx.query
@@ -234,40 +299,26 @@ pub fn list(ctx: &Ctx) -> Reply {
         .and_then(|value| value.rsplit_once('_'))
         .map(|(key, group)| (key.to_string(), group.to_string()));
 
-    let mut rows: Vec<(String, String, Member)> = latest_members(ctx.store.as_ref(), ctx.owner)
-        .into_iter()
-        .filter(|member| kind.as_deref().is_none_or(|kind| member.kind == kind))
-        .filter(|member| {
-            query.as_deref().is_none_or(|query| {
+    let matches = |member: &Member| {
+        kind.as_deref().is_none_or(|kind| member.kind == kind)
+            && query.as_deref().is_none_or(|query| {
                 member.title.to_ascii_lowercase().contains(query)
                     || text(&member.doc, "name")
                         .to_ascii_lowercase()
                         .contains(query)
             })
-        })
-        .map(|member| {
-            let key = if sort == "title" {
-                member.title.to_lowercase()
-            } else {
-                text(&member.doc, "createdAt")
-            };
-            (key, member.group.clone(), member)
-        })
-        .collect();
-    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-    if sort == "newest" {
-        rows.reverse();
-    }
-    if let Some((key, group)) = &cursor {
-        rows.retain(|(row_key, row_group, _)| {
-            let order = (row_key.as_str(), row_group.as_str()).cmp(&(key.as_str(), group.as_str()));
-            if sort == "newest" {
-                order.is_lt()
-            } else {
-                order.is_gt()
-            }
-        });
-    }
+    };
+    let rows = if sort == "title" {
+        titled_rows(ctx, &matches, cursor.as_ref(), limit + 1)
+    } else {
+        dated_rows(ctx, &matches, sort == "newest", cursor.as_ref(), limit + 1)
+    };
+    let mut rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            return Reply::error(500, format!("Could not read the artifacts: {error}"));
+        }
+    };
     let more = rows.len() > limit;
     rows.truncate(limit);
     let next = more

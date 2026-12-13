@@ -762,10 +762,32 @@ fn response_json(response: ureq::Response, service: &str) -> Result<Value, Strin
     serde_json::from_str(&body).map_err(|_| format!("{service} returned an unexpected response."))
 }
 
+#[cfg(test)]
+thread_local! {
+    static PROVIDER_MOCK: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn mocked_provider(url: &str, read_timeout: StdDuration) -> Option<(String, ureq::Agent)> {
+    let base = PROVIDER_MOCK.with(|mock| mock.borrow().clone())?;
+    let path = ["https://api.telegram.org", "https://graph.facebook.com"]
+        .iter()
+        .find_map(|host| url.strip_prefix(host))?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(StdDuration::from_secs(2))
+        .timeout_read(read_timeout)
+        .build();
+    Some((format!("{base}{path}"), agent))
+}
+
 fn pinned_channel_agent(
     url: &str,
     read_timeout: StdDuration,
 ) -> Result<(String, ureq::Agent), String> {
+    #[cfg(test)]
+    if let Some(mocked) = mocked_provider(url, read_timeout) {
+        return Ok(mocked);
+    }
     let target = crate::runtime::outbound::resolve_and_validate(
         url,
         crate::runtime::outbound::RequestClass::ChannelTransport,
@@ -4601,5 +4623,158 @@ mod tests {
         assert_eq!(row["dispatch"], json!("background"));
         assert_eq!(row["text"], json!("Open Nod to continue privately."));
         assert_eq!(store.count("messages"), 1);
+    }
+
+    struct ProviderMock {
+        base: String,
+        seen: std::sync::mpsc::Receiver<(String, String)>,
+    }
+
+    impl Drop for ProviderMock {
+        fn drop(&mut self) {
+            PROVIDER_MOCK.with(|mock| *mock.borrow_mut() = None);
+        }
+    }
+
+    fn mock_provider(status: u16, body: &str) -> ProviderMock {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let (sender, seen) = std::sync::mpsc::channel();
+        let body = body.to_string();
+        thread::spawn(move || {
+            if let Ok(Some(mut request)) = server.recv_timeout(StdDuration::from_secs(5)) {
+                let mut sent = String::new();
+                std::io::Read::read_to_string(request.as_reader(), &mut sent).unwrap();
+                let _ = sender.send((request.url().to_string(), sent));
+                let _ = request
+                    .respond(tiny_http::Response::from_string(body).with_status_code(status));
+            }
+        });
+        PROVIDER_MOCK.with(|mock| *mock.borrow_mut() = Some(base.clone()));
+        ProviderMock { base, seen }
+    }
+
+    fn queue_text(store: &Store, target: &Inbound, text: &str) -> String {
+        queue_outbound(
+            store,
+            target,
+            &QueuedReply {
+                text,
+                keyboard: &Value::Null,
+                approval_id: None,
+                card_id: None,
+                existing_message: None,
+                dispatch: "inline",
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_telegram_send_is_sent_failed_or_uncertain_by_what_the_provider_answers() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        configure_telegram(&store, "42");
+        let target = queued_target();
+
+        let sent = queue_text(&store, &target, "hello");
+        let mock = mock_provider(200, r#"{"ok":true,"result":{"message_id":77}}"#);
+        assert_eq!(
+            deliver_outbox(&store, &live, &sent).as_deref(),
+            Some("sent")
+        );
+        let (path, body) = mock.seen.recv().unwrap();
+        assert_eq!(path, "/bot123456:test-token/sendMessage");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["chat_id"], json!(42));
+        assert_eq!(payload["text"], json!("hello"));
+        assert_eq!(
+            store.get(OUTBOX, &sent).unwrap()["providerMessageId"],
+            json!("42:77")
+        );
+        drop(mock);
+
+        let refused = queue_text(&store, &target, "refused");
+        let mock = mock_provider(400, r#"{"ok":false,"description":"chat not found"}"#);
+        assert_eq!(
+            deliver_outbox(&store, &live, &refused).as_deref(),
+            Some("failed")
+        );
+        let row = store.get(OUTBOX, &refused).unwrap();
+        assert!(pointer_text(&row, "/lastError").contains("chat not found"));
+        assert!(!pointer_text(&row, "/lastError").contains("test-token"));
+        assert!(row["nextAttemptAt"].is_string());
+        drop(mock);
+
+        let broken = queue_text(&store, &target, "broken");
+        let mock = mock_provider(502, "bad gateway");
+        assert_eq!(
+            deliver_outbox(&store, &live, &broken).as_deref(),
+            Some("uncertain")
+        );
+        assert!(pointer_text(&store.get(OUTBOX, &broken).unwrap(), "/lastError").contains("502"));
+        assert!(deliver_outbox(&store, &live, &broken).is_none());
+        drop(mock);
+
+        let unconfirmed = queue_text(&store, &target, "unconfirmed");
+        let mock = mock_provider(200, r#"{"ok":true,"result":{}}"#);
+        assert_eq!(
+            deliver_outbox(&store, &live, &unconfirmed).as_deref(),
+            Some("uncertain")
+        );
+        drop(mock);
+    }
+
+    #[test]
+    fn a_whatsapp_send_posts_the_text_with_the_token_and_keeps_failures_apart() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        configure_whatsapp(&store);
+        let target = Inbound {
+            provider: "whatsapp".to_string(),
+            account_id: "1234567890".to_string(),
+            sender_id: "20100000000".to_string(),
+            thread_id: "whatsapp:20100000000".to_string(),
+            source_id: "channel:whatsapp:1234567890:20100000000:1".to_string(),
+            ..queued_target()
+        };
+
+        let sent = queue_text(&store, &target, "hello there");
+        let mock = mock_provider(200, r#"{"messages":[{"id":"wamid.1"}]}"#);
+        assert_eq!(
+            deliver_outbox(&store, &live, &sent).as_deref(),
+            Some("sent")
+        );
+        let (path, body) = mock.seen.recv().unwrap();
+        assert!(path.ends_with("/1234567890/messages"), "{path}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["to"], json!("20100000000"));
+        assert_eq!(payload["text"]["body"], json!("hello there"));
+        assert_eq!(
+            store.get(OUTBOX, &sent).unwrap()["providerMessageId"],
+            json!("wamid.1")
+        );
+        drop(mock);
+
+        let refused = queue_text(&store, &target, "refused");
+        let mock = mock_provider(401, r#"{"error":{"message":"Invalid access-token-value"}}"#);
+        assert_eq!(
+            deliver_outbox(&store, &live, &refused).as_deref(),
+            Some("failed")
+        );
+        let error = pointer_text(&store.get(OUTBOX, &refused).unwrap(), "/lastError");
+        assert!(
+            error.contains("401") && !error.contains("access-token-value"),
+            "{error}"
+        );
+        drop(mock);
+
+        let unknown = queue_text(&store, &target, "unknown");
+        let mock = mock_provider(500, "{}");
+        assert_eq!(
+            deliver_outbox(&store, &live, &unknown).as_deref(),
+            Some("uncertain")
+        );
+        assert!(!mock.base.is_empty());
     }
 }

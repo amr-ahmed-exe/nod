@@ -193,6 +193,15 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_turns_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_status
+                    ON docs((body->>'status'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_tasks_state
+                    ON docs((body->>'state'))
+                    WHERE collection='tasks';
                  CREATE INDEX IF NOT EXISTS docs_tasks_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='tasks';
@@ -237,6 +246,9 @@ impl Store {
                     WHERE collection='channel_inbox';
                  CREATE INDEX IF NOT EXISTS docs_artifacts_group
                     ON docs((body->>'groupId'))
+                    WHERE collection='artifacts';
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_created
+                    ON docs((body->>'createdAt'),id)
                     WHERE collection='artifacts';
                  CREATE INDEX IF NOT EXISTS docs_artifacts_source
                     ON docs((body->>'threadId'),(body->>'sourcePath'))
@@ -603,6 +615,98 @@ impl Store {
             .query(&sql, &[&collection, &first.1, &second.1])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .unwrap_or_default()
+    }
+
+    pub fn schedule_runs_page(
+        &self,
+        owner: &str,
+        schedule_id: Option<&str>,
+        before: Option<(&str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let (before_at, before_id) = before.unwrap_or(("", ""));
+        let has_before = before.is_some();
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs
+                 WHERE collection='schedule-runs'
+                   AND (body->>'owner' IS NULL OR body->>'owner'=$1)
+                   AND ($2::text IS NULL OR body->>'scheduleId'=$2)
+                   AND (NOT $3::boolean OR (body->>'createdAt', id) < ($4::text, $5::text))
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $6",
+                &[
+                    &owner,
+                    &schedule_id,
+                    &has_before,
+                    &before_at,
+                    &before_id,
+                    &limit,
+                ],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn latest_verified_observation(
+        &self,
+        owner: &str,
+        schedule_id: &str,
+    ) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query_opt(
+                "SELECT body->'observation' FROM docs
+                 WHERE collection='schedule-runs'
+                   AND body->>'scheduleId'=$1
+                   AND (body->>'owner' IS NULL OR body->>'owner'=$2)
+                   AND body->'observation'->>'status'='verified'
+                 ORDER BY body->'observation'->>'checkedAt' DESC NULLS LAST LIMIT 1",
+                &[&schedule_id, &owner],
+            )
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
+    }
+
+    pub fn latest_artifacts_page(
+        &self,
+        owner: &str,
+        newest_first: bool,
+        after: Option<(&str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let (after_key, after_group) = after.unwrap_or(("", ""));
+        let has_after = after.is_some();
+        let (compare, order) = if newest_first {
+            ("<", "DESC")
+        } else {
+            (">", "ASC")
+        };
+        let sql = format!(
+            "SELECT a.body FROM docs a
+             WHERE a.collection='artifacts' AND (a.body->>'owner' IS NULL OR a.body->>'owner'=$1)
+               AND (NOT $2::boolean OR (a.body->>'createdAt', COALESCE(NULLIF(a.body->>'groupId',''), a.id)) {compare} ($3::text, $4::text))
+               AND NOT EXISTS (
+                 SELECT 1 FROM docs b
+                 WHERE b.collection='artifacts' AND (b.body->>'owner' IS NULL OR b.body->>'owner'=$1)
+                   AND (b.body->>'groupId' = COALESCE(NULLIF(a.body->>'groupId',''), a.id)
+                        OR (COALESCE(b.body->>'groupId','')='' AND b.id = COALESCE(NULLIF(a.body->>'groupId',''), a.id)))
+                   AND b.id <> a.id
+                   AND (CASE WHEN jsonb_typeof(b.body->'version')='number' THEN (b.body->>'version')::numeric ELSE 1 END,
+                        b.body->>'createdAt', b.id)
+                     > (CASE WHEN jsonb_typeof(a.body->'version')='number' THEN (a.body->>'version')::numeric ELSE 1 END,
+                        a.body->>'createdAt', a.id))
+             ORDER BY a.body->>'createdAt' {order}, COALESCE(NULLIF(a.body->>'groupId',''), a.id) {order}
+             LIMIT $5"
+        );
+        let mut client = self.connect()?;
+        client
+            .query(
+                &sql,
+                &[&owner, &has_after, &after_key, &after_group, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
     }
 
     pub fn latest_per_group(&self, collection: &str, owner: &str) -> Vec<Value> {
@@ -1610,6 +1714,91 @@ mod tests {
         assert!(!owns_test_schema("nod_test_"));
         assert!(!owns_test_schema("nod_test_ABC"));
         assert!(!owns_test_schema("nod_test_abc;drop"));
+    }
+
+    #[test]
+    fn legacy_artifacts_are_stamped_with_their_page_group_once_and_latest_pages_by_group() {
+        let store = Store::open_in_memory().unwrap();
+        let artifact = |id: &str, at: &str| json!({ "id": id, "owner": "owner", "name": format!("{id}.html"), "createdAt": at });
+        store
+            .put(
+                "artifacts",
+                "a1",
+                &artifact("a1", "2026-01-01T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put(
+                "artifacts",
+                "a2",
+                &artifact("a2", "2026-01-02T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put(
+                "artifacts",
+                "solo",
+                &artifact("solo", "2026-01-03T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put("pages", "page-1", &json!({ "id": "page-1", "owner": "owner", "artifactId": "a1", "revision": 1, "title": "Report" }))
+            .unwrap();
+        store
+            .put("page_versions", "pv-2", &json!({ "id": "pv-2", "owner": "owner", "pageId": "page-1", "artifactId": "a2", "revision": 2 }))
+            .unwrap();
+        store
+            .put("artifacts", "other", &json!({ "id": "other", "owner": "someone-else", "name": "x.html", "createdAt": "2026-01-04T00:00:00.000Z" }))
+            .unwrap();
+        store
+            .put("pages", "page-other", &json!({ "id": "page-other", "owner": "someone-else", "artifactId": "a1", "revision": 9 }))
+            .unwrap();
+        store.init_schema().unwrap();
+        let first = store.get("artifacts", "a1").unwrap();
+        assert_eq!(first["groupId"], json!("page-1"));
+        assert_eq!(first["version"], json!(1));
+        assert_eq!(first["title"], json!("Report"));
+        let second = store.get("artifacts", "a2").unwrap();
+        assert_eq!(second["groupId"], json!("page-1"));
+        assert_eq!(second["version"], json!(2));
+        assert!(
+            store
+                .get("artifacts", "solo")
+                .unwrap()
+                .get("groupId")
+                .is_none()
+        );
+        assert!(
+            store
+                .get("artifacts", "other")
+                .unwrap()
+                .get("groupId")
+                .is_none()
+        );
+        store.init_schema().unwrap();
+        assert_eq!(store.get("artifacts", "a1").unwrap(), first);
+
+        let newest = store
+            .latest_artifacts_page("owner", true, None, 10)
+            .unwrap();
+        let ids: Vec<&str> = newest
+            .iter()
+            .map(|doc| doc["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["solo", "a2"]);
+        let oldest = store
+            .latest_artifacts_page("owner", false, None, 1)
+            .unwrap();
+        assert_eq!(oldest[0]["id"], json!("a2"));
+        let rest = store
+            .latest_artifacts_page(
+                "owner",
+                false,
+                Some(("2026-01-02T00:00:00.000Z", "page-1")),
+                10,
+            )
+            .unwrap();
+        assert_eq!(rest[0]["id"], json!("solo"));
     }
 
     #[test]

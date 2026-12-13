@@ -692,21 +692,23 @@ fn language_sample(message: Option<Value>) -> Value {
     json!({ "at": text(&message, "createdAt"), "text": clipped })
 }
 
-pub fn conversation_section(store: &Store) -> String {
+pub fn conversation_section(store: &Store, hidden: &HashSet<String>) -> String {
     let owner = store
-        .newest_messages("user", 8)
+        .newest_messages("user", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
-            message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
+            !hidden.contains(&text(message, "id"))
+                && message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
                 && message.get("fromAgent").and_then(Value::as_bool) != Some(true)
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
         });
     let nod = store
-        .newest_messages("assistant", 8)
+        .newest_messages("assistant", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
-            message.get("hiddenAt").is_none_or(Value::is_null)
+            !hidden.contains(&text(message, "id"))
+                && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
                 && !text(message, "streamId").starts_with("model-failure:")
         });
@@ -740,6 +742,19 @@ fn skills_section(store: &Store) -> Option<String> {
 }
 
 pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> String {
+    system_prompt(store, bot_id, is_group, &HashSet::new())
+}
+
+pub fn build_background_system_prompt(
+    store: &Store,
+    bot_id: &str,
+    own_task: Option<&str>,
+) -> String {
+    let hidden = super::task_handoff::hidden_from_background(store, own_task);
+    system_prompt(store, bot_id, false, &hidden)
+}
+
+fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<String>) -> String {
     let bot = get_bot(store, bot_id).unwrap_or_else(
         || json!({ "id": MAIN_BOT_ID, "name": "Main Bot", "handle": "main", "role": "main" }),
     );
@@ -855,7 +870,7 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
         sections.push(skills);
     }
 
-    sections.push(conversation_section(store));
+    sections.push(conversation_section(store, hidden));
 
     let apps_ctx = super::apps::connected_apps_summary(store);
     if !apps_ctx.is_empty() {

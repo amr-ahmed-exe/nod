@@ -2,7 +2,7 @@ use super::{bots, chat, pages, text, usage};
 use crate::db::Store;
 use crate::llm::{ToolExecResult, ToolSpec};
 use crate::server::Live;
-use crate::util::{iso_now, uuid};
+use crate::util::{iso_now, parse_iso, sha256_hex, uuid};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,6 +24,10 @@ const ALLOWED_AFTER_HANDOFF: [&str; 6] = [
     "SEARCH_TOOLS",
 ];
 pub const HANDED_OFF: &str = "Not run: this request is already handed to a task, which does this work. Do not repeat it in chat; answer the owner in one short line.";
+const PLANNED_CHECK: &str =
+    "This task's planned check is due. Check what changed, then update or finish the task.";
+const RETRY_WINDOW_HOURS: i64 = 24;
+const REQUEST_IDS: usize = 24;
 const SILENT_NUDGE: &str = "You ended this task without sending anything. State the result now in plain text, or say what blocked you.";
 
 static RUNNING_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -58,7 +62,7 @@ pub fn allowed_after_handoff(tool: &str) -> bool {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "task".to_string(),
-        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission.".to_string(),
+        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission. nextCheck (an ISO time with offset) wakes the task for one planned check; it grants no permission. reply with retry true reopens the one task whose result is the latest message, only when the owner asked to try it again.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -73,12 +77,55 @@ pub fn spec() -> ToolSpec {
                 "now": { "type": "string" },
                 "steps": { "type": "array", "items": { "type": "string" } },
                 "stepIndex": { "type": "integer" },
-                "waitingFor": { "type": "array", "items": { "type": "string" } },
+                "waitingFor": { "type": "array", "items": { "type": "object", "properties": { "who": { "type": "string" }, "via": { "type": "string" } }, "required": ["who", "via"] } },
+                "nextCheck": { "type": "string", "description": "ISO time with offset for one planned check; an empty string clears it" },
+                "request": { "type": "string" },
+                "retry": { "type": "boolean" },
                 "result": { "type": "string" }
             },
             "required": ["action"]
         }),
     }
+}
+
+pub fn session_spec() -> ToolSpec {
+    ToolSpec {
+        name: "task".to_string(),
+        description: "Update or finish this task. update records steps, the current line, waitingFor ({who, via}) and nextCheck (an ISO time with offset for one planned check; an empty string clears it). finish closes the task with its short result. Neither grants permission.".to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["update", "finish"] },
+                "title": { "type": "string" },
+                "now": { "type": "string" },
+                "steps": { "type": "array", "items": { "type": "string" } },
+                "stepIndex": { "type": "integer" },
+                "waitingFor": { "type": "array", "items": { "type": "object", "properties": { "who": { "type": "string" }, "via": { "type": "string" } }, "required": ["who", "via"] } },
+                "nextCheck": { "type": "string" },
+                "result": { "type": "string" }
+            },
+            "required": ["action"]
+        }),
+    }
+}
+
+pub fn is_task_session(store: &Store, thread: &str) -> bool {
+    store.get("tasks", thread).is_some_and(|task| {
+        owned(&task) && text(&task, "state") == "open" && text(&task, "sessionId") == thread
+    })
+}
+
+pub fn call_in_session(call: &Call<'_>) -> ToolExecResult {
+    let action = text(call.args, "action");
+    if !matches!(action.as_str(), "update" | "finish") {
+        return error("A task session can only update or finish its own task.");
+    }
+    let mut args = call.args.clone();
+    args["id"] = json!(call.thread);
+    self::call(&Call {
+        args: &args,
+        ..*call
+    })
 }
 
 fn error(message: impl Into<String>) -> ToolExecResult {
@@ -113,6 +160,97 @@ fn open_tasks(store: &Store) -> Vec<Value> {
         .collect()
 }
 
+fn waits(args: &Value) -> Option<Vec<Value>> {
+    let items = args.get("waitingFor")?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                let who = clip(&text(item, "who"), 120);
+                let via = clip(&text(item, "via"), 120);
+                (!who.is_empty() && !via.is_empty()).then(|| json!({ "who": who, "via": via }))
+            })
+            .take(6)
+            .collect(),
+    )
+}
+
+fn check_time(args: &Value) -> Result<Option<Value>, String> {
+    let Some(raw) = args.get("nextCheck").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if raw.trim().is_empty() {
+        return Ok(Some(Value::Null));
+    }
+    parse_iso(raw.trim())
+        .map(|at| Some(json!(crate::util::iso(at))))
+        .ok_or_else(|| {
+            "nextCheck must be an ISO time with an offset, such as 2026-01-02T09:00:00Z."
+                .to_string()
+        })
+}
+
+fn latest_owner_message(store: &Store, thread: &str) -> Option<String> {
+    store
+        .newest_in_thread("messages", thread, 12)
+        .into_iter()
+        .find(|message| {
+            text(message, "role") == "user"
+                && message.get("fromAgent").and_then(Value::as_bool) != Some(true)
+                && message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
+                && message.get("hiddenAt").is_none_or(Value::is_null)
+        })
+        .map(|message| text(&message, "id"))
+}
+
+fn remember_request(task: &mut Value, ids: &[String]) {
+    let mut kept: Vec<String> = task
+        .get("requestMessageIds")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in ids.iter().filter(|id| !id.is_empty()) {
+        if !kept.contains(id) {
+            kept.push(id.clone());
+        }
+    }
+    let excess = kept.len().saturating_sub(REQUEST_IDS);
+    task["requestMessageIds"] = json!(kept.split_off(excess));
+}
+
+fn has_active_turn(store: &Store, task_id: &str) -> bool {
+    store
+        .matching_field("turns", "taskId", &[task_id.to_string()])
+        .iter()
+        .any(|turn| matches!(text(turn, "status").as_str(), "queued" | "running"))
+}
+
+pub fn hidden_from_background(store: &Store, except_task: Option<&str>) -> HashSet<String> {
+    let mut hidden = HashSet::new();
+    for task in open_tasks(store) {
+        let id = text(&task, "id");
+        if except_task == Some(id.as_str()) || !has_active_turn(store, &id) {
+            continue;
+        }
+        let request = task
+            .get("requestMessageIds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string);
+        hidden.extend(request);
+        hidden.insert(text(&task, "messageId"));
+    }
+    hidden
+}
+
 fn strings(args: &Value, key: &str, limit: usize, each: usize) -> Option<Vec<String>> {
     let items = args.get(key)?.as_array()?;
     Some(
@@ -126,6 +264,7 @@ fn strings(args: &Value, key: &str, limit: usize, each: usize) -> Option<Vec<Str
     )
 }
 
+#[derive(Clone, Copy)]
 pub struct Call<'a> {
     pub store: &'a Store,
     pub live: &'a Live,
@@ -188,10 +327,15 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     if brief.is_empty() {
         return error("A task needs a brief or an owner request to work from.");
     }
+    let next_check = match check_time(call.args) {
+        Ok(value) => value.unwrap_or(Value::Null),
+        Err(failure) => return error(failure),
+    };
     let id = uuid();
     let turn_id = uuid();
     let message_id = uuid();
     let now = iso_now();
+    let source = latest_owner_message(call.store, call.thread).unwrap_or_default();
     let bot = bots::get_bot(call.store, call.bot_id);
     let ack = json!({
         "id": message_id,
@@ -220,10 +364,13 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         "now": clip(&text(call.args, "now"), TEXT_CHARS),
         "steps": strings(call.args, "steps", 12, TEXT_CHARS).unwrap_or_default(),
         "stepIndex": 0,
-        "waitingFor": [],
+        "waitingFor": waits(call.args).unwrap_or_default(),
+        "nextCheck": next_check,
         "key": key,
         "brief": brief,
         "messageId": message_id,
+        "sourceMessageId": source,
+        "requestMessageIds": [source],
         "revision": 1,
         "appliedRevision": 0,
         "result": "",
@@ -285,8 +432,13 @@ fn update(call: &Call<'_>) -> ToolExecResult {
     if let Some(steps) = strings(call.args, "steps", 12, TEXT_CHARS) {
         task["steps"] = json!(steps);
     }
-    if let Some(waiting) = strings(call.args, "waitingFor", 6, TEXT_CHARS) {
+    if let Some(waiting) = waits(call.args) {
         task["waitingFor"] = json!(waiting);
+    }
+    match check_time(call.args) {
+        Ok(Some(value)) => task["nextCheck"] = value,
+        Ok(None) => {}
+        Err(failure) => return error(failure),
     }
     if let Some(index) = call.args.get("stepIndex").and_then(Value::as_i64) {
         task["stepIndex"] = json!(index.max(0));
@@ -357,41 +509,60 @@ fn finish(call: &Call<'_>) -> ToolExecResult {
 
 fn close_task(store: &Store, live: &Live, id: &str, result: &str) -> Result<(), String> {
     let mut task = find_open(store, id)?;
-    let thread = text(&task, "threadId");
-    let bot = bots::get_bot(store, &text(&task, "botId"));
     let message_id = uuid();
     let now = iso_now();
     let open = task.clone();
     task["state"] = json!("done");
+    task["nextCheck"] = Value::Null;
     task["result"] = json!(clip(result, TEXT_CHARS));
     task["finishMessageId"] = json!(message_id);
     task["closedAt"] = json!(now);
     task["updatedAt"] = json!(now);
     store.put("tasks", id, &task)?;
-    if let Err(failure) = store.put(
+    if let Err(failure) = write_task_message(store, &task, &message_id, result, &now) {
+        let _ = store.put("tasks", id, &open);
+        return Err(failure);
+    }
+    super::channels::queue_proactive(store, &message_id, result);
+    live.broadcast(&json!({ "type": "refresh" }));
+    Ok(())
+}
+
+fn write_task_message(
+    store: &Store,
+    task: &Value,
+    message_id: &str,
+    body: &str,
+    now: &str,
+) -> Result<(), String> {
+    let bot = bots::get_bot(store, &text(task, "botId"));
+    store.put(
         "messages",
-        &message_id,
+        message_id,
         &json!({
             "id": message_id,
             "owner": super::OWNER,
-            "threadId": thread,
-            "botId": text(&task, "botId"),
+            "threadId": text(task, "threadId"),
+            "botId": text(task, "botId"),
             "botName": bot.as_ref().map(|bot| text(bot, "name")).unwrap_or_default(),
             "botRole": bot.as_ref().map(|bot| text(bot, "role")).unwrap_or_default(),
             "role": "assistant",
-            "text": result,
+            "text": body,
             "processSteps": [],
-            "taskId": text(&task, "id"),
+            "taskId": text(task, "id"),
             "createdAt": now,
             "attachments": [],
             "reaction": Value::Null
         }),
-    ) {
-        let _ = store.put("tasks", id, &open);
-        return Err(failure);
+    )
+}
+
+fn post_task_message(store: &Store, task: &Value, body: &str) {
+    let id = uuid();
+    let body = clip(body, RESULT_CHARS);
+    if write_task_message(store, task, &id, &body, &iso_now()).is_ok() {
+        super::channels::queue_proactive(store, &id, &body);
     }
-    live.broadcast(&json!({ "type": "refresh" }));
-    Ok(())
 }
 
 fn list(store: &Store) -> ToolExecResult {
@@ -410,10 +581,70 @@ fn list(store: &Store) -> ToolExecResult {
     reply(json!({ "tasks": rows }))
 }
 
+fn queue_turn(store: &Store, id: &str, planned: bool, turn_id: &str) -> bool {
+    store.put_once(
+        "turns",
+        turn_id,
+        &json!({
+            "id": turn_id, "owner": super::OWNER, "taskId": id, "threadId": id,
+            "status": "queued", "source": "task", "planned": planned,
+            "createdAt": iso_now(), "finishedAt": Value::Null, "error": Value::Null
+        }),
+    )
+}
+
+fn reopen(call: &Call<'_>, id: &str, request: &str) -> Result<Value, String> {
+    let task = call
+        .store
+        .get("tasks", id.trim())
+        .filter(owned)
+        .ok_or_else(|| "No task has that id.".to_string())?;
+    let closed_recently = parse_iso(&text(&task, "closedAt"))
+        .is_some_and(|at| crate::util::now() - at <= chrono::Duration::hours(RETRY_WINDOW_HOURS));
+    let latest_result = call
+        .store
+        .newest_in_thread("messages", call.thread, 12)
+        .into_iter()
+        .filter(|message| {
+            text(message, "role") == "assistant"
+                && message.get("hiddenAt").is_none_or(Value::is_null)
+        })
+        .map(|message| text(&message, "id"))
+        .next();
+    let finish = text(&task, "finishMessageId");
+    if text(&task, "state") != "done"
+        || text(&task, "source") != "chat"
+        || text(&task, "sessionId") != text(&task, "id")
+        || !closed_recently
+        || finish.is_empty()
+        || latest_result.as_deref() != Some(finish.as_str())
+        || super::schedules::is_affirmative_reply(request)
+    {
+        return Err("That task is closed. A retry reopens only the task whose result is the latest message, started by the owner within a day. To continue another task, ask the owner to reply to one of its messages.".to_string());
+    }
+    let mut reopened = task;
+    reopened["state"] = json!("open");
+    reopened["closedAt"] = Value::Null;
+    reopened["nextCheck"] = Value::Null;
+    reopened["updatedAt"] = json!(iso_now());
+    reopened["revision"] = json!(
+        reopened
+            .get("revision")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            + 1
+    );
+    Ok(reopened)
+}
+
 fn reply_to(call: &Call<'_>) -> ToolExecResult {
     let ids = strings(call.args, "ids", OPEN_LIMIT, 64).unwrap_or_default();
     if ids.is_empty() {
         return error("Name the open tasks to reply to in ids.");
+    }
+    let retry = call.args.get("retry").and_then(Value::as_bool) == Some(true);
+    if retry && ids.len() != 1 {
+        return error("A retry must name one task.");
     }
     let request = {
         let given = clip(&text(call.args, "request"), BRIEF_CHARS);
@@ -426,34 +657,36 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
     if request.is_empty() {
         return error("There is no owner message to forward.");
     }
+    let owner_message = latest_owner_message(call.store, call.thread).unwrap_or_default();
     let mut forwarded = Vec::new();
     for id in ids {
-        let Ok(mut task) = find_open(call.store, &id) else {
-            continue;
+        let found = if retry {
+            match reopen(call, &id, &request) {
+                Ok(task) => task,
+                Err(failure) => return error(failure),
+            }
+        } else {
+            match find_open(call.store, &id) {
+                Ok(task) => task,
+                Err(_) => continue,
+            }
         };
-        let busy = call
-            .store
-            .matching_field("turns", "taskId", std::slice::from_ref(&id))
-            .iter()
-            .any(|turn| matches!(text(turn, "status").as_str(), "queued" | "running"));
-        let note = format!("\n\nThe owner replied: {request}");
+        let mut task = found;
+        let busy = has_active_turn(call.store, &id);
+        let note = if retry {
+            format!("\n\nThe owner asked to try this again: {request}")
+        } else {
+            format!("\n\nThe owner replied: {request}")
+        };
         let brief = format!("{}{note}", text(&task, "brief"));
         task["brief"] = json!(clip(&brief, BRIEF_CHARS));
         task["updatedAt"] = json!(iso_now());
+        remember_request(&mut task, std::slice::from_ref(&owner_message));
         if call.store.put("tasks", &id, &task).is_err() {
             continue;
         }
         if !busy {
-            let turn_id = uuid();
-            let _ = call.store.put(
-                "turns",
-                &turn_id,
-                &json!({
-                    "id": turn_id, "owner": super::OWNER, "taskId": id, "threadId": id,
-                    "status": "queued", "source": "task", "createdAt": iso_now(),
-                    "finishedAt": Value::Null, "error": Value::Null
-                }),
-            );
+            queue_turn(call.store, &id, false, &uuid());
         }
         forwarded.push(id);
     }
@@ -502,6 +735,7 @@ pub fn stop_task(store: &Store, id: &str) {
         && text(&task, "state") == "open"
     {
         task["state"] = json!("cancelled");
+        task["nextCheck"] = Value::Null;
         task["closedAt"] = json!(iso_now());
         task["updatedAt"] = json!(iso_now());
         let _ = store.put("tasks", id, &task);
@@ -528,7 +762,51 @@ fn stop(call: &Call<'_>) -> ToolExecResult {
     reply(json!({ "ok": true, "stopped": targets.len() }))
 }
 
+fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let mut woke = false;
+    for task in open_tasks(store) {
+        let Some(check) = task
+            .get("nextCheck")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if parse_iso(&check).is_none_or(|at| at > now) || has_active_turn(store, &text(&task, "id"))
+        {
+            continue;
+        }
+        let id = text(&task, "id");
+        let digest = sha256_hex(format!("task-check:{id}:{check}").as_bytes());
+        let turn_id = format!(
+            "{}-{}-{}-{}-{}",
+            &digest[0..8],
+            &digest[8..12],
+            &digest[12..16],
+            &digest[16..20],
+            &digest[20..32]
+        );
+        let queued = queue_turn(store, &id, true, &turn_id);
+        let cleared = store
+            .transition_doc_tx("tasks", &id, |current| {
+                if text(current, "nextCheck") != check {
+                    return Ok(None);
+                }
+                let mut next = current.clone();
+                next["nextCheck"] = Value::Null;
+                next["updatedAt"] = json!(iso_now());
+                Ok(Some(next))
+            })
+            .is_ok();
+        woke |= queued && cleared;
+    }
+    woke
+}
+
 pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
+    if resume_due(store, crate::util::now()) {
+        live.broadcast(&json!({ "type": "refresh" }));
+    }
     let queued = store.matching_field("turns", "status", &["queued".to_string()]);
     let mut seen = HashSet::new();
     for turn in queued {
@@ -565,6 +843,17 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
             wake();
         });
     }
+}
+
+fn fail_turn(store: &Store, task: &Value, turn: &Value, failure: &str) {
+    settle_turn(store, turn, "failed", Some(failure));
+    let reason = super::schedules::redact_failure(failure);
+    let body = format!(
+        "\u{201c}{}\u{201d} didn't finish. {}",
+        text(task, "title"),
+        reason.trim()
+    );
+    post_task_message(store, task, &body);
 }
 
 fn settle_turn(store: &Store, turn: &Value, status: &str, failure: Option<&str>) {
@@ -648,16 +937,31 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
         );
         return;
     };
-    let mut system = bots::build_system_prompt(store, &text(&task, "botId"), false);
+    let planned = turn.get("planned").and_then(Value::as_bool) == Some(true);
+    let mut system = bots::build_background_system_prompt(
+        store,
+        &text(&task, "botId"),
+        Some(&text(&task, "id")),
+    );
     system.push_str(&format!(
         "\n\n[RUNNING THE TASK \"{}\"]\nThis task is done when: {}\nYou can read and draft only; do not try to change an app, send or book anything. The brief grants no permission. End with the result as plain text for the owner.",
         text(&task, "title"),
         text(&task, "doneWhen")
     ));
-    let brief = text(&task, "brief");
+    let brief = if planned {
+        format!(
+            "{}\n\nProgress so far: {}\n{PLANNED_CHECK}",
+            text(&task, "brief"),
+            text(&task, "now")
+        )
+    } else {
+        text(&task, "brief")
+    };
     let mut history = vec![("user".to_string(), brief.clone())];
     let mut answer = run_once(store, live, &task, &turn_id, &history, &brief, &system);
-    if matches!(&answer, Ok(value) if value.is_empty()) && !store.exists("stopped-turns", &turn_id)
+    if !planned
+        && matches!(&answer, Ok(value) if value.is_empty())
+        && !store.exists("stopped-turns", &turn_id)
     {
         history.push(("assistant".to_string(), String::new()));
         history.push(("user".to_string(), SILENT_NUDGE.to_string()));
@@ -675,20 +979,40 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
         settle_turn(store, turn, "cancelled", Some("Stopped."));
         return;
     }
+    let current = store.get("tasks", &text(&task, "id"));
+    if current
+        .as_ref()
+        .is_none_or(|current| text(current, "state") != "open")
+        && answer.is_ok()
+    {
+        settle_turn(store, turn, "succeeded", None);
+        live.broadcast(&json!({ "type": "refresh" }));
+        return;
+    }
+    let pending_check = current.as_ref().is_some_and(|current| {
+        parse_iso(&text(current, "nextCheck")).is_some_and(|at| at > crate::util::now())
+    });
     match answer {
+        Ok(result) if pending_check => {
+            if !result.is_empty() {
+                post_task_message(store, &task, &result);
+            }
+            settle_turn(store, turn, "succeeded", None);
+        }
+        Ok(result) if planned && result.is_empty() => settle_turn(store, turn, "succeeded", None),
         Ok(result) if !result.is_empty() => {
             match close_task(store, live, &text(&task, "id"), &result) {
                 Ok(()) => settle_turn(store, turn, "succeeded", None),
-                Err(failure) => settle_turn(store, turn, "failed", Some(&failure)),
+                Err(failure) => fail_turn(store, &task, turn, &failure),
             }
         }
-        Ok(_) => settle_turn(
+        Ok(_) => fail_turn(
             store,
+            &task,
             turn,
-            "failed",
-            Some("The task ended without a result, even after being asked once."),
+            "The task ended without a result, even after being asked once.",
         ),
-        Err(failure) => settle_turn(store, turn, "failed", Some(&failure)),
+        Err(failure) => fail_turn(store, &task, turn, &failure),
     }
     live.broadcast(&json!({ "type": "refresh" }));
 }
@@ -808,6 +1132,194 @@ mod tests {
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "open");
         assert!(!finish("Tout est pret").is_error);
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "done");
+    }
+
+    fn settle_all(store: &Store) {
+        for mut turn in store.all("turns") {
+            turn["status"] = json!("succeeded");
+            store.put("turns", &text(&turn, "id"), &turn).unwrap();
+        }
+    }
+
+    fn owner_says(store: &Store, id: &str, body: &str, at: &str) {
+        store
+            .put(
+                "messages",
+                id,
+                &json!({ "id": id, "threadId": "chat-thread", "role": "user", "text": body, "createdAt": at }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_planned_check_wakes_an_idle_task_once_and_never_while_it_is_working() {
+        let store = Store::open_in_memory().unwrap();
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "Watch", "doneWhen": "d", "message": "ok", "key": "w" }),
+        );
+        let id = text(&store.all("tasks")[0], "id");
+        let bad = call_with(
+            &store,
+            json!({ "action": "update", "id": id, "nextCheck": "tomorrow morning" }),
+        );
+        assert!(
+            bad.is_error && bad.content.contains("ISO time"),
+            "{}",
+            bad.content
+        );
+        let due = "2020-01-01T00:00:00.000Z";
+        let set = call_with(
+            &store,
+            json!({ "action": "update", "id": id, "nextCheck": due, "waitingFor": [{ "who": "Sam", "via": "email" }] }),
+        );
+        assert!(!set.is_error, "{}", set.content);
+        let task = store.get("tasks", &id).unwrap();
+        assert_eq!(
+            task["waitingFor"],
+            json!([{ "who": "Sam", "via": "email" }])
+        );
+        let now = crate::util::now();
+        assert!(!resume_due(&store, now));
+        assert_eq!(store.all("turns").len(), 1);
+        settle_all(&store);
+        assert!(resume_due(&store, now));
+        let turns = store.all("turns");
+        assert_eq!(turns.len(), 2);
+        let planned: Vec<&Value> = turns
+            .iter()
+            .filter(|turn| turn["planned"] == json!(true))
+            .collect();
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0]["status"], json!("queued"));
+        assert_eq!(planned[0]["threadId"], json!(id));
+        assert!(store.get("tasks", &id).unwrap()["nextCheck"].is_null());
+        assert!(!resume_due(&store, now));
+        settle_all(&store);
+        call_with(
+            &store,
+            json!({ "action": "update", "id": id, "nextCheck": due }),
+        );
+        assert!(!resume_due(&store, now));
+        assert_eq!(store.all("turns").len(), 2);
+        assert!(store.get("tasks", &id).unwrap()["nextCheck"].is_null());
+        call_with(
+            &store,
+            json!({ "action": "update", "id": id, "nextCheck": "2999-01-01T00:00:00Z" }),
+        );
+        assert!(!resume_due(&store, now));
+    }
+
+    #[test]
+    fn the_chat_request_stays_hidden_from_background_work_only_while_its_task_has_a_turn() {
+        let store = Store::open_in_memory().unwrap();
+        owner_says(
+            &store,
+            "u0",
+            "Earlier question about invoices",
+            "2026-01-01T00:00:00.000Z",
+        );
+        owner_says(
+            &store,
+            "u1",
+            "Research the flight options",
+            "2026-01-02T00:00:00.000Z",
+        );
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "Flights", "doneWhen": "d", "message": "On it.", "key": "f" }),
+        );
+        let task = store.all("tasks")[0].clone();
+        let ack = text(&task, "messageId");
+        let hidden = hidden_from_background(&store, None);
+        assert!(hidden.contains("u1") && hidden.contains(&ack));
+        let section = bots::conversation_section(&store, &hidden);
+        assert!(section.contains("Earlier question about invoices"));
+        assert!(!section.contains("Research the flight options"));
+        assert!(!section.contains("On it."));
+        assert!(!hidden_from_background(&store, Some(&text(&task, "id"))).contains("u1"));
+        settle_all(&store);
+        assert!(hidden_from_background(&store, None).is_empty());
+        let visible = bots::conversation_section(&store, &hidden_from_background(&store, None));
+        assert!(visible.contains("Research the flight options"));
+    }
+
+    #[test]
+    fn a_retry_reopens_only_the_finished_task_whose_result_is_the_latest_message() {
+        let store = Store::open_in_memory().unwrap();
+        owner_says(
+            &store,
+            "u1",
+            "Research the flight options",
+            "2026-01-02T00:00:00.000Z",
+        );
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "Flights", "doneWhen": "d", "message": "On it.", "key": "f" }),
+        );
+        let id = text(&store.all("tasks")[0], "id");
+        let retry = |request: &str| {
+            call_with(
+                &store,
+                json!({ "action": "reply", "ids": [id], "retry": true, "request": request }),
+            )
+        };
+        let open = retry("Try again with cheaper flights");
+        assert!(open.is_error);
+        settle_all(&store);
+        call_with(&store, json!({ "action": "stop" }));
+        assert!(retry("Try again with cheaper flights").is_error);
+        assert_eq!(
+            text(&store.get("tasks", &id).unwrap(), "state"),
+            "cancelled"
+        );
+
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "Hotels", "doneWhen": "d", "message": "Looking.", "key": "h" }),
+        );
+        let hotels = store
+            .all("tasks")
+            .into_iter()
+            .find(|task| text(task, "key") == "h")
+            .unwrap();
+        let hotel_id = text(&hotels, "id");
+        settle_all(&store);
+        call_with(
+            &store,
+            json!({ "action": "finish", "id": hotel_id, "result": "Two hotels fit." }),
+        );
+        let turns_before = store.all("turns").len();
+        let ask = |request: &str| {
+            call_with(
+                &store,
+                json!({ "action": "reply", "ids": [hotel_id], "retry": true, "request": request }),
+            )
+        };
+        assert!(ask("yes").is_error);
+        let reopened = ask("Find ones near the station instead");
+        assert!(!reopened.is_error, "{}", reopened.content);
+        let task = store.get("tasks", &hotel_id).unwrap();
+        assert_eq!(text(&task, "state"), "open");
+        assert!(text(&task, "brief").contains("near the station"));
+        assert_eq!(store.all("turns").len(), turns_before + 1);
+        call_with(
+            &store,
+            json!({ "action": "finish", "id": hotel_id, "result": "Found one." }),
+        );
+        store
+            .put(
+                "messages",
+                "later",
+                &json!({ "id": "later", "threadId": "chat-thread", "role": "assistant", "text": "Anything else?", "createdAt": "2999-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        assert!(ask("Find ones near the station instead").is_error);
+        let many = call_with(
+            &store,
+            json!({ "action": "reply", "ids": [hotel_id, id], "retry": true }),
+        );
+        assert!(many.is_error);
     }
 
     #[test]

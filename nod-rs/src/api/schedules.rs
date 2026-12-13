@@ -403,12 +403,32 @@ const COST_FETCH: i64 = 40;
 
 pub fn cost_runs(store: &Store, schedule_id: &str) -> Vec<Value> {
     let own = store.newest_by_field("schedule-runs", "scheduleId", schedule_id, COST_FETCH);
-    if own.is_empty() {
-        store.newest_in_collection("schedule-runs", COST_FETCH)
-    } else {
-        own
+    if !own.is_empty() {
+        return own;
     }
+    let any = store.newest_in_collection("schedule-runs", COST_FETCH);
+    if !any.is_empty() {
+        return any;
+    }
+    store
+        .newest_by_field_ordered("usage_entries", "source", "chat", "at", COST_FETCH)
+        .into_iter()
+        .map(|entry| {
+            json!({
+                "createdAt": text(&entry, "at"),
+                "id": text(&entry, "id"),
+                "status": text(&entry, "status"),
+                "costUsd": entry.get("costUsd").cloned().unwrap_or(Value::Null)
+            })
+        })
+        .collect()
 }
+
+const PROJECTION_CACHE_LIMIT: usize = 512;
+type ProjectionKey = (String, String, String);
+static PROJECTION_CACHE: std::sync::Mutex<
+    Option<std::collections::HashMap<ProjectionKey, Option<f64>>>,
+> = std::sync::Mutex::new(None);
 const MONTH_SECONDS: f64 = 30.0 * 86_400.0;
 const PROJECTION_OCCURRENCES: usize = 200;
 
@@ -453,6 +473,31 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
 }
 
 fn runs_per_month(cron: &str, time_zone: &str, from: chrono::DateTime<chrono::Utc>) -> Option<f64> {
+    let key = (
+        cron.to_string(),
+        time_zone.to_string(),
+        from.format("%Y-%m-%d").to_string(),
+    );
+    let mut cache = PROJECTION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    if let Some(found) = cache.get(&key) {
+        return *found;
+    }
+    let computed = project_runs_per_month(cron, time_zone, from);
+    if cache.len() >= PROJECTION_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, computed);
+    computed
+}
+
+fn project_runs_per_month(
+    cron: &str,
+    time_zone: &str,
+    from: chrono::DateTime<chrono::Utc>,
+) -> Option<f64> {
     let occurrences = Cron::parse(cron)?.next_runs(from, zone(time_zone), PROJECTION_OCCURRENCES);
     let limit = from + chrono::Duration::days(365);
     let within: Vec<_> = occurrences
@@ -1089,9 +1134,13 @@ fn start_schedule_run(ctx: &Ctx, id: &str) -> Reply {
     };
     if let Some(previous) = ctx
         .store
-        .all("schedule-runs")
+        .matching_pair(
+            "schedule-runs",
+            ("jobId", request_id.as_str()),
+            ("scheduleId", id),
+        )
         .into_iter()
-        .find(|run| text(run, "jobId") == request_id && text(run, "scheduleId") == id)
+        .find(|run| owned(run, ctx.owner))
     {
         return Reply::ok(json!({
             "turnId": text(&previous, "turnId"),
@@ -1169,28 +1218,19 @@ fn runs(ctx: &Ctx) -> Reply {
             None => return Reply::error(400, "This history cursor is invalid."),
         },
     };
-    let mut page: Vec<Value> = ctx
-        .store
-        .all("schedule-runs")
-        .into_iter()
-        .filter(|run| owned(run, ctx.owner))
-        .filter(|run| {
-            schedule_id
-                .as_deref()
-                .map(|id| text(run, "scheduleId") == id)
-                .unwrap_or(true)
-        })
-        .filter(|run| {
-            cursor.as_ref().is_none_or(|(created_at, id)| {
-                (text(run, "createdAt"), text(run, "id")) < (created_at.clone(), id.clone())
-            })
-        })
-        .collect();
-    page.sort_by(|a, b| {
-        text(b, "createdAt")
-            .cmp(&text(a, "createdAt"))
-            .then_with(|| text(b, "id").cmp(&text(a, "id")))
-    });
+    let mut page = match ctx.store.schedule_runs_page(
+        ctx.owner,
+        schedule_id.as_deref(),
+        cursor
+            .as_ref()
+            .map(|(created_at, id)| (created_at.as_str(), id.as_str())),
+        limit as i64 + 1,
+    ) {
+        Ok(page) => page,
+        Err(error) => {
+            return Reply::error(500, format!("Could not read the run history: {error}"));
+        }
+    };
     let has_more = page.len() > limit;
     page.truncate(limit);
     let next_cursor = has_more
@@ -1370,11 +1410,9 @@ pub fn record_observation(
     }
     let observation = parse_observation(raw)?;
     let mut run = store
-        .all("schedule-runs")
+        .matching_field("schedule-runs", "turnId", &[turn_id.to_string()])
         .into_iter()
-        .find(|run| {
-            text(run, "turnId") == turn_id && text(run, "status") == "running" && owned(run, owner)
-        })
+        .find(|run| text(run, "status") == "running" && owned(run, owner))
         .ok_or_else(|| "This task has no active scheduled run.".to_string())?;
     if run.get("observation").is_some_and(|value| !value.is_null()) {
         return Err("This run already has a saved observation.".to_string());
@@ -1383,22 +1421,15 @@ pub fn record_observation(
     let checked_at = iso_now();
     let mut saved = observation;
     saved["checkedAt"] = json!(checked_at);
+    let baseline = store
+        .get("schedules", &schedule_id)
+        .filter(|schedule| owned(schedule, owner))
+        .and_then(|schedule| schedule.get("baselineObservation").cloned())
+        .filter(|value| !value.is_null());
     let previous = store
-        .all("schedule-runs")
+        .latest_verified_observation(owner, &schedule_id)?
         .into_iter()
-        .filter(|row| text(row, "scheduleId") == schedule_id && owned(row, owner))
-        .filter_map(|row| {
-            row.get("observation")
-                .filter(|value| text(value, "status") == "verified")
-                .cloned()
-        })
-        .chain(
-            store
-                .get("schedules", &schedule_id)
-                .filter(|schedule| owned(schedule, owner))
-                .and_then(|schedule| schedule.get("baselineObservation").cloned())
-                .filter(|value| !value.is_null()),
-        )
+        .chain(baseline)
         .max_by(|a, b| text(a, "checkedAt").cmp(&text(b, "checkedAt")));
     run["observation"] = saved.clone();
     run["observedAt"] = json!(checked_at);
@@ -3018,5 +3049,40 @@ mod tests {
         );
         assert_eq!(timing_words("0 0 * * *"), "Every day at 12:00 AM");
         assert_eq!(timing_words("*/5 * * * *"), "On the schedule */5 * * * *");
+    }
+
+    #[test]
+    fn a_schedule_with_no_runs_is_priced_from_recent_chat_turns_and_the_projection_is_cached() {
+        let store = Store::open_in_memory().unwrap();
+        for (index, cost) in [0.1, 0.2, 3.0].into_iter().enumerate() {
+            store
+                .put(
+                    "usage_entries",
+                    &format!("u{index}"),
+                    &json!({ "id": format!("u{index}"), "source": "chat", "status": "succeeded", "costUsd": cost, "at": format!("2026-01-0{}T00:00:00.000Z", index + 1) }),
+                )
+                .unwrap();
+        }
+        store
+            .put(
+                "usage_entries",
+                "task",
+                &json!({ "id": "task", "source": "task", "status": "succeeded", "costUsd": 50.0, "at": "2026-01-09T00:00:00.000Z" }),
+            )
+            .unwrap();
+        let schedule = json!({ "id": "s1", "kind": "recurring", "enabled": true, "cron": "0 8 * * *", "timeZone": "UTC" });
+        let from = chrono::Utc::now();
+        let runs = cost_runs(&store, "s1");
+        let (run, monthly) = run_costs(&runs, &schedule, super::super::OWNER, from);
+        assert_eq!(run, Some(0.2));
+        let ratio = monthly.unwrap() / 0.2;
+        assert!((29.0..=31.0).contains(&ratio), "{ratio}");
+        let again = run_costs(&runs, &schedule, super::super::OWNER, from);
+        assert_eq!(again.1, monthly);
+        let paused = json!({ "id": "s1", "kind": "recurring", "enabled": false, "cron": "0 8 * * *", "timeZone": "UTC" });
+        assert_eq!(
+            run_costs(&runs, &paused, super::super::OWNER, from),
+            (None, None)
+        );
     }
 }
