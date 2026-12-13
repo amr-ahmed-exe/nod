@@ -260,7 +260,11 @@ pub(super) fn status_value(store: &Store, owner: &str) -> Value {
             .is_some_and(|items| !items.is_empty())
         && invited;
     shown["offer"] = json!(offer);
-    shown["reportOffer"] = json!(false);
+    let asked = store
+        .matching_field("job_people", "owner", &[owner.to_string()])
+        .iter()
+        .any(|person| super::jobs::person_time(person, "asked").is_some());
+    shown["reportOffer"] = json!(text_of(&saved, "reportOfferedAt").is_empty() && asked);
     shown
 }
 
@@ -611,6 +615,56 @@ mod tests {
             runtime: &runtime,
             owner,
         })
+    }
+
+    #[test]
+    fn the_report_offer_waits_for_someone_asked_and_is_made_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let person = |id: &str, owner: &str, status: &str, times: Value| {
+            store
+                .put(
+                    "job_people",
+                    id,
+                    &json!({ "id": id, "owner": owner, "status": status, "times": times }),
+                )
+                .unwrap();
+        };
+        person(
+            "p1",
+            "owner-test",
+            "invited",
+            json!({ "invited": "2026-01-01T00:00:00.000Z" }),
+        );
+        assert_eq!(
+            super::status_value(&store, "owner-test")["reportOffer"],
+            json!(false)
+        );
+        person(
+            "p2",
+            "someone-else",
+            "asked",
+            json!({ "asked": "2026-01-02T00:00:00.000Z" }),
+        );
+        assert_eq!(
+            super::status_value(&store, "owner-test")["reportOffer"],
+            json!(false)
+        );
+        person(
+            "p3",
+            "owner-test",
+            "asked",
+            json!({ "asked": "2026-01-02T00:00:00.000Z" }),
+        );
+        assert_eq!(
+            super::status_value(&store, "owner-test")["reportOffer"],
+            json!(true)
+        );
+        super::offer_made(&store, "weekly_report").unwrap();
+        assert_eq!(
+            super::status_value(&store, "owner-test")["reportOffer"],
+            json!(false)
+        );
     }
 
     #[test]

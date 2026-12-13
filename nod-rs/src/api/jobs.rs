@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::thread;
 
+pub(super) mod ops;
+
 const CV_FOLDER: &str = "shared/career-ops";
 const CV_MIME_PDF: &str = "application/pdf";
 const CV_MIME_DOCX: &str =
@@ -832,55 +834,12 @@ fn upload_cv(ctx: &Ctx) -> Reply {
             Some(label)
         }
     };
-    let Some(artifact) = ctx.store.get("artifacts", &upload_id) else {
-        return Reply::error(400, "The upload is unavailable. Choose the file again.");
-    };
-    if !artifact_visible(&artifact, ctx.owner) {
-        return Reply::error(400, "The upload is unavailable. Choose the file again.");
-    }
-    let file_name = text(&artifact, "name");
-    if cv_kind(&file_name, &text(&artifact, "mimeType")).is_none() {
-        return Reply::error(400, "A CV must be a PDF or a Word (.docx) file.");
-    }
-    let active = cv_rows(ctx.store, ctx.owner, false, None);
-    if active.iter().any(|cv| text(cv, "artifactId") == upload_id) {
-        return Reply::error(409, "This file is already in your CVs.");
-    }
-    let id = uuid();
-    let now = iso_now();
-    let label = label.unwrap_or_else(|| {
-        let without_extension = file_name
-            .rsplit_once('.')
-            .map_or(file_name.as_str(), |(base, _)| base);
-        let cleaned = cv_label(without_extension);
-        if cleaned.is_empty() {
-            "CV".to_string()
-        } else {
-            cleaned
-        }
-    });
     let conversion_started = !source_text.trim().is_empty();
-    let cv = json!({
-        "id": id,
-        "owner": ctx.owner,
-        "label": label,
-        "artifactId": upload_id,
-        "pdfArtifactId": Value::Null,
-        "pdfRevision": Value::Null,
-        "markdown": "",
-        "sourceText": source_text.clone(),
-        "revision": 0,
-        "isMain": active.is_empty(),
-        "conversionSession": Value::Null,
-        "conversionStartedAt": if conversion_started { json!(now) } else { Value::Null },
-        "conversionError": Value::Null,
-        "createdAt": now,
-        "updatedAt": now,
-        "archivedAt": Value::Null
-    });
-    if let Err(error) = ctx.store.put("cvs", &id, &cv) {
-        return Reply::error(500, error);
-    }
+    let cv = match new_cv(ctx.store, ctx.owner, &upload_id, label, &source_text) {
+        Ok(cv) => cv,
+        Err(reply) => return reply,
+    };
+    let id = text(&cv, "id");
     notify_jobs(ctx);
     if conversion_started {
         start_cv_conversion(
@@ -899,6 +858,75 @@ fn upload_cv(ctx: &Ctx) -> Reply {
             "This CV has no readable text to convert."
         }
     }))
+}
+
+#[allow(clippy::result_large_err)]
+fn new_cv(
+    store: &Store,
+    owner: &str,
+    upload_id: &str,
+    label: Option<String>,
+    source_text: &str,
+) -> Result<Value, Reply> {
+    let Some(artifact) = store.get("artifacts", upload_id) else {
+        return Err(Reply::error(
+            400,
+            "The upload is unavailable. Choose the file again.",
+        ));
+    };
+    if !artifact_visible(&artifact, owner) {
+        return Err(Reply::error(
+            400,
+            "The upload is unavailable. Choose the file again.",
+        ));
+    }
+    let file_name = text(&artifact, "name");
+    if cv_kind(&file_name, &text(&artifact, "mimeType")).is_none() {
+        return Err(Reply::error(
+            400,
+            "A CV must be a PDF or a Word (.docx) file.",
+        ));
+    }
+    let active = cv_rows(store, owner, false, None);
+    if active.iter().any(|cv| text(cv, "artifactId") == upload_id) {
+        return Err(Reply::error(409, "This file is already in your CVs."));
+    }
+    let id = uuid();
+    let now = iso_now();
+    let label = label.unwrap_or_else(|| {
+        let without_extension = file_name
+            .rsplit_once('.')
+            .map_or(file_name.as_str(), |(base, _)| base);
+        let cleaned = cv_label(without_extension);
+        if cleaned.is_empty() {
+            "CV".to_string()
+        } else {
+            cleaned
+        }
+    });
+    let conversion_started = !source_text.trim().is_empty();
+    let cv = json!({
+        "id": id,
+        "owner": owner,
+        "label": label,
+        "artifactId": upload_id,
+        "pdfArtifactId": Value::Null,
+        "pdfRevision": Value::Null,
+        "markdown": "",
+        "sourceText": source_text,
+        "revision": 0,
+        "isMain": active.is_empty(),
+        "conversionSession": Value::Null,
+        "conversionStartedAt": if conversion_started { json!(now) } else { Value::Null },
+        "conversionError": Value::Null,
+        "createdAt": now,
+        "updatedAt": now,
+        "archivedAt": Value::Null
+    });
+    store
+        .put("cvs", &id, &cv)
+        .map_err(|error| Reply::error(500, error))?;
+    Ok(cv)
 }
 
 fn convert_cv(ctx: &Ctx, id: &str) -> Reply {
@@ -1026,7 +1054,15 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    match edit_cv(ctx.store, ctx.owner, &cv, None, Some(markdown), None) {
+                    match edit_cv(
+                        ctx.store,
+                        ctx.owner,
+                        &cv,
+                        None,
+                        Some(markdown),
+                        None,
+                        "owner",
+                    ) {
                         Ok(cv) => {
                             notify_jobs(ctx);
                             Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
@@ -1119,7 +1155,9 @@ fn patch_cv(ctx: &Ctx, id: &str) -> Reply {
         Ok(cv) => cv,
         Err(reply) => return reply,
     };
-    match edit_cv(ctx.store, ctx.owner, &cv, label, markdown, revision) {
+    match edit_cv(
+        ctx.store, ctx.owner, &cv, label, markdown, revision, "owner",
+    ) {
         Ok(cv) => {
             notify_jobs(ctx);
             Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
@@ -1136,6 +1174,7 @@ fn edit_cv(
     label: Option<String>,
     markdown: Option<String>,
     revision: Option<i64>,
+    actor: &str,
 ) -> Result<Value, Reply> {
     let current_revision = int_field(cv, "revision").unwrap_or(0);
     if revision.is_some_and(|value| value != current_revision) {
@@ -1176,7 +1215,7 @@ fn edit_cv(
             &text(cv, "id"),
             next_revision,
             &markdown,
-            "owner",
+            actor,
         );
     }
     if let Err(error) = store.put("cvs", &text(cv, "id"), &updated) {
@@ -1936,7 +1975,7 @@ fn person_times(person: &Value) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn person_time(person: &Value, status: &str) -> Option<i64> {
+pub(super) fn person_time(person: &Value, status: &str) -> Option<i64> {
     let times = person_times(person);
     millis(
         times
@@ -3359,26 +3398,52 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
     let Some(person) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
         return Reply::error(404, "Person not found.");
     };
-    if int_field(&person, "draftRevision").unwrap_or(0) != draft_revision {
-        return Reply::error(
+    if let Err(reply) = store_draft(ctx.store, &person, &body, draft_revision, "owner", "") {
+        return reply;
+    }
+    notify_jobs(ctx);
+    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
+        Some(person) => Reply::ok(person_view(ctx.store, &person)),
+        None => Reply::error(404, "Person not found."),
+    }
+}
+
+#[allow(clippy::result_large_err)]
+pub(super) fn store_draft(
+    store: &Store,
+    person: &Value,
+    body: &str,
+    draft_revision: i64,
+    actor: &str,
+    note: &str,
+) -> Result<Value, Reply> {
+    if int_field(person, "draftRevision").unwrap_or(0) != draft_revision {
+        return Err(Reply::error(
             409,
-            "This message changed since you opened it. Reload the company, then make your edit again.",
-        );
+            if actor == "owner" {
+                "This message changed since you opened it. Reload the company, then make your edit again."
+            } else {
+                "This message changed after you read it. Read the company again with jobs company, then save against its draftRevision."
+            },
+        ));
     }
     let body_text = body.replace("\r\n", "\n").replace('\r', "\n");
     let body_text = body_text.trim().to_string();
     if body_text.is_empty() {
-        return Reply::error(400, "The message is empty.");
+        return Err(Reply::error(400, "The message is empty."));
     }
     if body_text.chars().count() > 4000 {
-        return Reply::error(400, "The message is longer than 4,000 characters.");
+        return Err(Reply::error(
+            400,
+            "The message is longer than 4,000 characters.",
+        ));
     }
     let leftover = used_placeholders(&body_text)
         .into_iter()
         .filter(|name| name != "greeting")
         .collect::<Vec<String>>();
     if !leftover.is_empty() {
-        return Reply::error(
+        return Err(Reply::error(
             400,
             format!(
                 "The message uses {}, which Nod doesn't fill in a saved message. Write the words themselves; only {{greeting}} stays a field.",
@@ -3388,44 +3453,40 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
                     .collect::<Vec<String>>()
                     .join(", ")
             ),
-        );
+        ));
     }
-    let profile = profile_state(ctx.store);
+    let profile = profile_state(store);
     let fallback = profile
         .pointer("/profile/languageRule/default")
         .and_then(Value::as_str)
         .unwrap_or("en");
     let mut updated = person.clone();
     updated["draft"] = json!(body_text);
-    updated["draftNote"] = json!("");
+    updated["draftNote"] = json!(note);
     updated["draftState"] = json!("edited");
     updated["draftReason"] = json!("");
     updated["draftMissing"] = json!([]);
-    if text(&person, "draftLanguage").is_empty() {
-        updated["draftLanguage"] = json!(if text(&person, "language").is_empty() {
+    if text(person, "draftLanguage").is_empty() {
+        updated["draftLanguage"] = json!(if text(person, "language").is_empty() {
             fallback.to_string()
         } else {
-            text(&person, "language")
+            text(person, "language")
         });
     }
     if person.get("draftLanguageBy").is_none_or(Value::is_null) {
-        updated["draftLanguageBy"] = json!(if text(&person, "language").is_empty() {
+        updated["draftLanguageBy"] = json!(if text(person, "language").is_empty() {
             "default"
         } else {
             "owner"
         });
     }
-    updated["draftEditedBy"] = json!("owner");
+    updated["draftEditedBy"] = json!(actor);
     updated["draftAt"] = json!(iso_now());
     updated["draftRevision"] = json!(draft_revision + 1);
-    if let Err(error) = ctx.store.put("job_people", &id, &updated) {
-        return Reply::error(500, error);
+    if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
+        return Err(Reply::error(500, error));
     }
-    notify_jobs(ctx);
-    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
-        Some(person) => Reply::ok(person_view(ctx.store, &person)),
-        None => Reply::error(404, "Person not found."),
-    }
+    Ok(updated)
 }
 
 pub(super) fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {

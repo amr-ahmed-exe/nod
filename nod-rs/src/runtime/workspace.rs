@@ -191,6 +191,9 @@ pub enum WorkspaceQuery<'a> {
         path: &'a str,
         max_bytes: u64,
     },
+    Remove {
+        path: &'a str,
+    },
 }
 
 struct WorkspaceInvocation {
@@ -428,6 +431,17 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Option<WorkspaceInvocation>
                 input: None,
             })
         }
+        WorkspaceQuery::Remove { path } => {
+            let path = relative_path(path)?;
+            if path == "." {
+                return None;
+            }
+            Some(WorkspaceInvocation {
+                script: format!("{GUARD}\n[ -f \"$target\" ] && rm -f -- \"$target\"; exit 0"),
+                args: vec![root.to_string(), target(root, &path)?],
+                input: None,
+            })
+        }
         WorkspaceQuery::Bash { command } => {
             let command = command.trim();
             if command.is_empty() || command.len() > 4_000 || command.contains('\0') {
@@ -482,7 +496,8 @@ fn query_path<'a>(query: &WorkspaceQuery<'a>) -> Option<&'a str> {
         | WorkspaceQuery::Write { path, .. }
         | WorkspaceQuery::Edit { path, .. }
         | WorkspaceQuery::Copy { path, .. }
-        | WorkspaceQuery::Export { path, .. } => Some(path),
+        | WorkspaceQuery::Export { path, .. }
+        | WorkspaceQuery::Remove { path } => Some(path),
         WorkspaceQuery::Bash { .. } => None,
     }
 }
