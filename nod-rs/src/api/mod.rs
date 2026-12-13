@@ -19,11 +19,13 @@ pub mod jobs;
 pub mod local_files;
 pub mod memory;
 pub mod misc;
+mod model_check;
 pub mod onboarding;
 pub mod onboarding_offer;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod presentation;
 pub mod procedure;
 mod schedule_runner;
 pub mod schedules;
@@ -393,6 +395,7 @@ fn redact_models(state: &mut Value) {
 pub fn models_view(store: &Store) -> Value {
     let mut state = resolved_models(store);
     redact_models(&mut state);
+    model_check::overlay(&mut state);
     state
 }
 
@@ -536,6 +539,22 @@ fn first_connected_backup(state: &Value, backups_override: Option<&[Value]>) -> 
     None
 }
 
+fn migrate_model_routes(store: &Store) {
+    let Some(mut state) = store.setting("models") else {
+        return;
+    };
+    let Some(routes) = state.get_mut("routes").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(background) = routes.remove("background") else {
+        return;
+    };
+    if routes.get("schedule").is_none_or(Value::is_null) && !background.is_null() {
+        routes.insert("schedule".to_string(), background);
+    }
+    store.set_setting("models", &state);
+}
+
 fn migrate_model_keys(store: &Store) {
     let Some(mut state) = store.setting("models") else {
         return;
@@ -569,6 +588,7 @@ fn migrate_model_keys(store: &Store) {
 
 pub fn seed(store: &Store) {
     migrate_model_keys(store);
+    migrate_model_routes(store);
     if store.setting("session").is_none() {
         store.set_setting("session", &default_session());
     }
@@ -598,6 +618,26 @@ fn fallback(_ctx: &Ctx) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_background_route_moves_into_the_schedule_route_once() {
+        let store = Store::open_in_memory().unwrap();
+        let pick = json!({ "connectionId": "c1", "modelId": "m1", "effort": "off" });
+        store.set_setting("models", &json!({ "routes": { "background": pick } }));
+        migrate_model_routes(&store);
+        let routes = models_state(&store)["routes"].clone();
+        assert_eq!(routes["schedule"], pick);
+        assert!(routes.get("background").is_none());
+        let own = json!({ "connectionId": "c2", "modelId": "m2", "effort": "off" });
+        store.set_setting(
+            "models",
+            &json!({ "routes": { "schedule": own, "background": pick } }),
+        );
+        migrate_model_routes(&store);
+        let routes = models_state(&store)["routes"].clone();
+        assert_eq!(routes["schedule"], own);
+        assert!(routes.get("background").is_none());
+    }
 
     #[test]
     fn theme_contract_matches_shared_theme_source() {

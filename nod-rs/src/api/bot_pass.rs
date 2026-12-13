@@ -71,6 +71,20 @@ pub fn queue_draft(
     }))
 }
 
+pub fn queue_card(turn_id: &str, card: Value) -> Result<(), String> {
+    let mut slot = pending()
+        .lock()
+        .map_err(|_| "The card could not be saved.".to_string())?;
+    if slot.contains_key(turn_id) {
+        return Err("One card or draft is already waiting in this reply.".to_string());
+    }
+    if slot.len() >= PENDING_LIMIT {
+        slot.clear();
+    }
+    slot.insert(turn_id.to_string(), card);
+    Ok(())
+}
+
 pub fn take_draft(turn_id: &str) -> Option<Value> {
     pending().lock().ok()?.remove(turn_id)
 }

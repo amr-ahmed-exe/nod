@@ -287,6 +287,20 @@ fn estimate_tokens(text: &str) -> u64 {
     if chars == 0 { 0 } else { (chars / 4).max(1) }
 }
 
+fn catalog_price(connections: &[Value], connection_id: &str, model_id: &str) -> Option<(f64, f64)> {
+    let pricing = connections
+        .iter()
+        .find(|connection| connection.get("id").and_then(Value::as_str) == Some(connection_id))?
+        .get("models")?
+        .as_array()?
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))?
+        .get("pricing")?;
+    let input = pricing.get("input").and_then(Value::as_f64)?;
+    let output = pricing.get("output").and_then(Value::as_f64)?;
+    (input >= 0.0 && output >= 0.0).then_some((input, output))
+}
+
 fn estimate_cost_usd(provider: &str, model_id: &str, input_tokens: u64, output_tokens: u64) -> f64 {
     let lower_model = model_id.to_ascii_lowercase();
     if provider == "ollama"
@@ -332,7 +346,48 @@ fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
         true,
     )
     .map_err(|err| err.to_string())?;
-    Ok(target.pinned_agent(Duration::from_secs(20), Duration::from_secs(180)))
+    Ok(target.pinned_streaming_agent(Duration::from_secs(20), stream_silence(url)))
+}
+
+fn stream_silence(url: &str) -> Duration {
+    let local = url.contains("://127.0.0.1")
+        || url.contains("://localhost")
+        || url.contains("://[::1]")
+        || url.contains("://192.168.")
+        || url.contains("://10.");
+    let default = if local { 1800 } else { 600 };
+    let seconds = std::env::var("NOD_MODEL_SILENCE_SECONDS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(default, |value| value.clamp(1, 3600));
+    Duration::from_secs(seconds)
+}
+
+fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(next) = current {
+        if let Some(io) = next.downcast_ref::<std::io::Error>()
+            && is_silence(io)
+        {
+            return true;
+        }
+        current = next.source();
+    }
+    false
+}
+
+fn is_silence(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    )
+}
+
+fn silence_message(url: &str) -> String {
+    format!(
+        "The model stream from {url} went silent for {} seconds and was stopped.",
+        stream_silence(url).as_secs()
+    )
 }
 
 fn is_rate_limit_status(code: u16) -> bool {
@@ -383,7 +438,7 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
     match error {
         ureq::Error::Status(code, response) => {
             let detail = response.into_string().unwrap_or_default();
-            let detail: String = detail.chars().take(500).collect();
+            let detail = crate::runtime::errors::Redactor::default().redact(&detail, 2000);
             let clean = detail.trim();
             let message = if clean.is_empty() {
                 format!("The provider rejected the request to {url} (HTTP {code}).")
@@ -408,6 +463,23 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
             retryable: true,
         },
     }
+}
+
+fn classify_stream_error(url: &str, error: ureq::Error) -> HttpFailure {
+    if let ureq::Error::Transport(transport) = &error
+        && transport.kind() == ureq::ErrorKind::Io
+        && timed_out(transport)
+    {
+        return HttpFailure {
+            status: None,
+            message: format!(
+                "{} ({transport})",
+                silence_message(url).trim_end_matches('.')
+            ),
+            retryable: false,
+        };
+    }
+    classify_http_error(url, error)
 }
 
 fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, HttpFailure> {
@@ -441,7 +513,7 @@ fn post_json_completion(
     let request = apply_headers(client.post(url), url, headers);
     let response = request
         .send_string(&body.to_string())
-        .map_err(|error| classify_http_error(url, error).message)?;
+        .map_err(|error| classify_stream_error(url, error).message)?;
     let text = response
         .into_string()
         .map_err(|error| format!("Could not read the response from {url}: {error}"))?;
@@ -1228,12 +1300,22 @@ where
                         (estimate_tokens(&out.text) + estimate_tokens(&out.thinking)).max(1),
                     ),
                 };
-                let cost_usd = estimate_cost_usd(
-                    &candidate.provider,
+                let cost_usd = match catalog_price(
+                    &connections,
+                    &candidate.connection_id,
                     &candidate.model_id,
-                    input_tokens,
-                    output_tokens,
-                );
+                ) {
+                    Some((input, output)) => {
+                        ((input_tokens as f64) * input + (output_tokens as f64) * output)
+                            / 1_000_000.0
+                    }
+                    None => estimate_cost_usd(
+                        &candidate.provider,
+                        &candidate.model_id,
+                        input_tokens,
+                        output_tokens,
+                    ),
+                };
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
@@ -1469,7 +1551,7 @@ where
     let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
     let response = request.send_string(&body.to_string()).map_err(|err| {
-        let f = classify_http_error(url, err);
+        let f = classify_stream_error(url, err);
         (f.message, f.retryable, false)
     })?;
     let raw_text = response.into_string().map_err(|err| {
@@ -1751,7 +1833,7 @@ where
     let response = match request.send_string(&body.to_string()) {
         Ok(resp) => resp,
         Err(err) => {
-            let f = classify_http_error(url, err);
+            let f = classify_stream_error(url, err);
             return Err((f.message, f.retryable, false));
         }
     };
@@ -1788,6 +1870,9 @@ where
         line.clear();
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
+            Err(err) if is_silence(&err) => {
+                return Err((silence_message(url), false, !answer.is_empty()));
+            }
             Err(err) => {
                 let (vis_tail, think_tail) = splitter.finish();
                 if !think_tail.is_empty() {
@@ -2902,6 +2987,115 @@ mod tests {
         assert_eq!(called[0].1["title"], json!("Reading"));
         assert_eq!(outcome.text, "Created your page!");
         handle.join().unwrap();
+    }
+
+    fn single_connection_store(port: u16) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-one",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock One",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "one-model", "name": "One Model" }],
+                    "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn-one", "modelId": "one-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn ask_once(store: &Store) -> Result<CompletionOutcome, String> {
+        complete_with_tools_stream(
+            store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "hello".to_string())],
+            &[],
+            2,
+            |_| {},
+            |_| ToolExecResult {
+                content: json!({ "ok": true }).to_string(),
+                is_error: false,
+            },
+            || false,
+        )
+    }
+
+    #[test]
+    fn a_failure_keeps_the_retry_delay_past_five_hundred_characters_and_hides_the_key() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let body = format!(
+                "{{\"error\":{{\"message\":\"{} quota exceeded for key sk-abcdefghijklmnopqrstuvwxyz123456 retryDelay: 12s\"}}}}",
+                "x".repeat(900)
+            );
+            let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(429)));
+        });
+        let store = single_connection_store(port);
+        let error = ask_once(&store).err().unwrap();
+        handle.join().unwrap();
+        assert!(error.contains("HTTP 429"));
+        assert!(error.contains("retryDelay: 12s"));
+        assert!(!error.contains("sk-abcdefghijklmnopqrstuvwxyz123456"));
+    }
+
+    #[test]
+    fn a_stream_that_goes_silent_fails_with_the_seconds_of_silence() {
+        unsafe { std::env::set_var("NOD_MODEL_SILENCE_SECONDS", "1") };
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        struct Stalled(bool);
+        impl std::io::Read for Stalled {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    return Ok(0);
+                }
+                self.0 = true;
+                let chunk = b"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+                buf[..chunk.len()].copy_from_slice(chunk);
+                Ok(chunk.len())
+            }
+        }
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let header = Header::from_bytes("Content-Type", "text/event-stream").unwrap();
+            let _ = req.respond(Response::new(
+                StatusCode(200),
+                vec![header],
+                Stalled(false),
+                None,
+                None,
+            ));
+        });
+        let store = single_connection_store(port);
+        let error = ask_once(&store).err().unwrap();
+        handle.join().unwrap();
+        assert!(error.contains("went silent for 1 seconds"), "{error}");
+    }
+
+    #[test]
+    fn catalog_pricing_drives_the_cost_before_the_family_table() {
+        let connections = vec![json!({
+            "id": "c",
+            "models": [{ "id": "claude-opus-x", "pricing": { "input": 1.0, "output": 2.0 } }]
+        })];
+        let (input, output) = catalog_price(&connections, "c", "claude-opus-x").unwrap();
+        assert_eq!(
+            (input * 1_000_000.0 + output * 1_000_000.0) / 1_000_000.0,
+            3.0
+        );
+        assert!(catalog_price(&connections, "c", "other").is_none());
     }
 
     #[test]

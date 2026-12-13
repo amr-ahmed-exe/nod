@@ -33,6 +33,8 @@ A step that could send, submit, save or change something always asks you first:
 
 The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
 
+For your own account data, such as mail, pull requests or a calendar, Nod uses a connected app or MCP account first, even when you name the website. If none is connected, it sends the connect link; in scheduled work it says the service needs connecting. Nod uses a website only after a definite app failure, an empty search for the service or your own choice, with the same account and scope.
+
 Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
 ## What this build doesn't do

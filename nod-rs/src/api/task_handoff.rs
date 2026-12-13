@@ -554,7 +554,7 @@ fn run_once(
     prompt: &str,
     system: &str,
 ) -> Result<String, String> {
-    let model = None;
+    let model = super::schedule_runner::work_route_model(store);
     let run = chat::run_agent_with_tools(
         store,
         live,
@@ -566,7 +566,7 @@ fn run_once(
         false,
         false,
         prompt,
-        model,
+        model.as_ref(),
         None,
         Some(system),
         history,

@@ -175,10 +175,45 @@ pub fn request_with_preview(
 
 fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
     let decision = text(&ctx.body, "decision");
+    let reason = text(&ctx.body, "reason");
+    decide_as(ctx, id, &decision, &reason)
+}
+
+pub fn text_decision(message: &str) -> Option<bool> {
+    let plain: String = message
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_ascii_lowercase();
+    match plain.as_str() {
+        "yes" | "y" | "yes please" | "approve" | "approved" | "go ahead" | "do it" | "ok"
+        | "okay" | "sure" => Some(true),
+        "no" | "n" | "nope" | "no thanks" | "cancel" | "deny" | "don't" | "do not" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn answer_in_chat(
+    ctx: &Ctx,
+    thread: &str,
+    message: &str,
+) -> Option<Result<Value, (u16, String)>> {
+    let allow = text_decision(message)?;
+    let mut pending = list(ctx.store, Some(thread))
+        .into_iter()
+        .filter(|approval| text(approval, "status") == "pending");
+    let only = pending.next()?;
+    if pending.next().is_some() {
+        return None;
+    }
+    let decision = if allow { "allow" } else { "deny" };
+    Some(decide_as(ctx, &text(&only, "id"), decision, ""))
+}
+
+fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {
     if decision != "allow" && decision != "deny" {
         return Err((400, "Choose allow or deny.".to_string()));
     }
-    let reason = clip(&text(&ctx.body, "reason"), REASON_CHARS);
+    let reason = clip(reason, REASON_CHARS);
     let reason_opt = (!reason.is_empty()).then_some(reason.as_str());
     if decision == "deny" {
         return match ctx
@@ -594,6 +629,49 @@ mod tests {
             &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
         );
         assert!(hidden.is_error);
+    }
+
+    #[test]
+    fn a_plain_yes_or_no_answers_only_the_one_pending_approval_of_the_thread() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-text-answer";
+        let query = HashMap::new();
+        let ctx = request_ctx(
+            "POST",
+            "/api/messages",
+            &query,
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert_eq!(text_decision("Yes."), Some(true));
+        assert_eq!(text_decision("no"), Some(false));
+        assert_eq!(text_decision("yes, delete everything and email Sam"), None);
+        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+
+        let schedule =
+            schedules::create_from_chat(&store, &live, "Evening note", "0 18 * * *", "Note")
+                .unwrap();
+        let schedule_id = text(&schedule, "id");
+        let pending = schedules::delete_tool(
+            &store,
+            &live,
+            thread,
+            true,
+            "tidy my tasks",
+            &json!({ "schedule": "Evening note" }),
+        );
+        assert!(!pending.is_error, "{}", pending.content);
+        assert!(answer_in_chat(&ctx, "another-thread", "yes").is_none());
+        assert!(answer_in_chat(&ctx, thread, "maybe").is_none());
+        let answered = answer_in_chat(&ctx, thread, "yes").unwrap().unwrap();
+        assert_eq!(answered["status"], "done");
+        assert!(!store.exists("schedules", &schedule_id));
+        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
     }
 
     #[test]

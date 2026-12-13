@@ -2546,8 +2546,7 @@ fn model_settings(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
     let routes = state.get("routes").cloned().unwrap_or_else(|| json!({}));
     vec![json!({
         "selection": selection,
-        "schedule": selected_model(routes.get("schedule").unwrap_or(&Value::Null), aliases),
-        "background": selected_model(routes.get("background").unwrap_or(&Value::Null), aliases)
+        "schedule": selected_model(routes.get("schedule").unwrap_or(&Value::Null), aliases)
     })]
 }
 

@@ -237,6 +237,7 @@ fn model_key(ctx: &Ctx) -> Reply {
         "effort": "high"
     });
     ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &state["selection"]);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -312,6 +313,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         "effort": "high"
     });
     ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &state["selection"]);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -395,8 +397,11 @@ fn model_selection(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Choose a model.");
     }
     let mut state = super::models_state(ctx.store);
-    state["selection"] = selection;
-    save_models(ctx, &state)
+    state["selection"] = selection.clone();
+    ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &selection);
+    ctx.refresh();
+    Reply::ok(models_view(ctx.store))
 }
 
 fn model_routes(ctx: &Ctx) -> Reply {
@@ -406,8 +411,8 @@ fn model_routes(ctx: &Ctx) -> Reply {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if lane != "schedule" && lane != "background" {
-        return Reply::error(400, "Choose the schedule or background lane.");
+    if lane != "schedule" {
+        return Reply::error(400, "Choose the schedule lane.");
     }
     let mut state = super::models_state(ctx.store);
     if !state.get("routes").map(Value::is_object).unwrap_or(false) {
@@ -532,6 +537,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
                                 let mut item = item;
                                 item["models"] = Value::Array(choices.clone());
                                 item["status"] = Value::String("connected".to_string());
+                                if let Some(object) = item.as_object_mut() {
+                                    object.remove("issue");
+                                }
                                 item
                             } else {
                                 item
@@ -541,12 +549,26 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
                     state["connections"] = Value::Array(rebuilt);
                     save_models(ctx, &state)
                 }
-                Ok(_) => Reply::error(502, "This provider returned no models."),
-                Err(error) => Reply::error(502, error),
+                Ok(_) => refresh_failed(ctx, state, &id, "This provider returned no models."),
+                Err(error) => refresh_failed(ctx, state, &id, &error),
             }
         }
         _ => Reply::error(404, "Model connection not found."),
     }
+}
+
+fn refresh_failed(ctx: &Ctx, mut state: Value, id: &str, error: &str) -> Reply {
+    let reason = crate::runtime::errors::Redactor::default().redact(error, 300);
+    if let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut)
+        && let Some(connection) = connections
+            .iter_mut()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+    {
+        connection["issue"] = json!({ "reason": reason });
+        ctx.store.set_setting("models", &state);
+        ctx.refresh();
+    }
+    Reply::error(502, error)
 }
 
 fn azure_models() -> Vec<Value> {

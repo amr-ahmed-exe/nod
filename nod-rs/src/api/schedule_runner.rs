@@ -939,20 +939,18 @@ fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
     if let Some(model) = schedule.get("model").filter(|value| !value.is_null()) {
         return Some(model.clone());
     }
+    work_route_model(store)
+}
+
+pub fn work_route_model(store: &Store) -> Option<Value> {
     let state = models_internal(store);
-    if let Some(route) = state
+    let route = state
         .pointer("/routes/schedule")
-        .filter(|value| !value.is_null())
-    {
-        if route.as_str() == Some("light") {
-            if let Some(light) = state.get("light").filter(|value| !value.is_null()) {
-                return Some(light.clone());
-            }
-        } else {
-            return Some(route.clone());
-        }
+        .filter(|value| !value.is_null())?;
+    if route.as_str() == Some("light") {
+        return state.get("light").filter(|value| !value.is_null()).cloned();
     }
-    None
+    Some(route.clone())
 }
 
 pub fn next_run_at(cron_expr: &str, time_zone: &str, after: DateTime<Utc>) -> Option<String> {
