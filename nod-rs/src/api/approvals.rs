@@ -7,6 +7,7 @@ const COLLECTION: &str = "approvals";
 #[cfg(test)]
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
+const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
 const TTL_MINUTES: i64 = 10;
 const TITLE_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 500;
@@ -198,9 +199,32 @@ pub fn answer_in_chat(
     message: &str,
 ) -> Option<Result<Value, (u16, String)>> {
     let allow = text_decision(message)?;
-    let mut pending = list(ctx.store, Some(thread))
+    let recent = ctx.store.newest_in_thread("messages", thread, 20);
+    if recent
+        .first()
+        .is_none_or(|last| text(last, "role") != "assistant")
+    {
+        return None;
+    }
+    let last_user = recent
+        .iter()
+        .find(|item| text(item, "role") == "user")
+        .map(|item| text(item, "createdAt"))
+        .unwrap_or_default();
+    let now = iso_now();
+    let mut pending = ctx
+        .store
+        .newest_by_field(COLLECTION, "threadId", thread, 20)
         .into_iter()
-        .filter(|approval| text(approval, "status") == "pending");
+        .filter(|approval| {
+            text(approval, "owner") == crate::api::OWNER
+                && text(approval, "status") == "pending"
+                && text(approval, "expiresAt") > now
+                && text(approval, "createdAt") > last_user
+                && !CARD_ONLY
+                    .iter()
+                    .any(|word| text(approval, "kind").contains(word))
+        });
     let only = pending.next()?;
     if pending.next().is_some() {
         return None;
@@ -668,6 +692,31 @@ mod tests {
         assert!(!pending.is_error, "{}", pending.content);
         assert!(answer_in_chat(&ctx, "another-thread", "yes").is_none());
         assert!(answer_in_chat(&ctx, thread, "maybe").is_none());
+        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        store
+            .put(
+                "messages",
+                "m-assistant",
+                &json!({ "id": "m-assistant", "threadId": thread, "role": "assistant", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "m-user",
+                &json!({ "id": "m-user", "threadId": thread, "role": "user", "createdAt": crate::util::iso(crate::util::now() + chrono::Duration::seconds(5)) }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "m-assistant-2",
+                &json!({ "id": "m-assistant-2", "threadId": thread, "role": "assistant", "createdAt": crate::util::iso(crate::util::now() + chrono::Duration::seconds(6)) }),
+            )
+            .unwrap();
+        assert!(answer_in_chat(&ctx, thread, "yes").is_none());
+        store.delete("messages", "m-user");
+        store.delete("messages", "m-assistant-2");
         let answered = answer_in_chat(&ctx, thread, "yes").unwrap().unwrap();
         assert_eq!(answered["status"], "done");
         assert!(!store.exists("schedules", &schedule_id));

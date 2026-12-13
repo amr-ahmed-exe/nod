@@ -349,18 +349,48 @@ fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
     Ok(target.pinned_streaming_agent(Duration::from_secs(20), stream_silence(url)))
 }
 
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or("");
+    if let Some(inner) = authority.strip_prefix('[') {
+        return inner.split(']').next().unwrap_or("").to_ascii_lowercase();
+    }
+    authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_local_host(host: &str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SILENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn stream_silence(url: &str) -> Duration {
-    let local = url.contains("://127.0.0.1")
-        || url.contains("://localhost")
-        || url.contains("://[::1]")
-        || url.contains("://192.168.")
-        || url.contains("://10.");
-    let default = if local { 1800 } else { 600 };
-    let seconds = std::env::var("NOD_MODEL_SILENCE_SECONDS")
+    let default = if is_local_host(&host_of(url)) {
+        1800
+    } else {
+        600
+    };
+    let configured = std::env::var("NOD_MODEL_SILENCE_SECONDS")
         .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map_or(default, |value| value.clamp(1, 3600));
-    Duration::from_secs(seconds)
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    #[cfg(test)]
+    let configured = SILENCE_OVERRIDE.with(|cell| cell.get()).or(configured);
+    Duration::from_secs(configured.map_or(default, |value| value.clamp(1, 3600)))
 }
 
 fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -3051,7 +3081,7 @@ mod tests {
 
     #[test]
     fn a_stream_that_goes_silent_fails_with_the_seconds_of_silence() {
-        unsafe { std::env::set_var("NOD_MODEL_SILENCE_SECONDS", "1") };
+        SILENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         struct Stalled(bool);

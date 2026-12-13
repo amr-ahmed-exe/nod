@@ -12,6 +12,8 @@ struct Check {
     checking: bool,
     issue: Option<String>,
     alternative: Option<Value>,
+    running: bool,
+    queued: Option<(u64, Value)>,
 }
 
 static CHECK: Mutex<Option<Check>> = Mutex::new(None);
@@ -122,29 +124,52 @@ pub fn start(store: &Arc<Store>, selection: &Value) {
     if text(selection, "connectionId") == super::DEMO_CONNECTION
         || text(selection, "connectionId").is_empty()
     {
-        with_check(|check| *check = Check::default());
+        with_check(|check| {
+            check.generation += 1;
+            check.key = String::new();
+            check.checking = false;
+            check.issue = None;
+            check.alternative = None;
+            check.queued = None;
+        });
         return;
     }
     let key = selection_key(selection);
-    let generation = with_check(|check| {
+    let spawn_worker = with_check(|check| {
         check.generation += 1;
-        check.key = key.clone();
+        check.key = key;
         check.checking = true;
         check.issue = None;
         check.alternative = None;
-        check.generation
+        check.queued = Some((check.generation, selection.clone()));
+        let spawn = !check.running;
+        check.running = true;
+        spawn
     });
+    if !spawn_worker {
+        return;
+    }
     let store = Arc::clone(store);
-    let selection = selection.clone();
     std::thread::spawn(move || {
-        let (issue, alternative) = run(&store, &selection);
-        with_check(|check| {
-            if check.generation == generation {
-                check.checking = false;
-                check.issue = issue;
-                check.alternative = alternative;
-            }
-        });
+        loop {
+            let Some((generation, selection)) = with_check(|check| {
+                let next = check.queued.take();
+                if next.is_none() {
+                    check.running = false;
+                }
+                next
+            }) else {
+                return;
+            };
+            let (issue, alternative) = run(&store, &selection);
+            with_check(|check| {
+                if check.generation == generation {
+                    check.checking = false;
+                    check.issue = issue;
+                    check.alternative = alternative;
+                }
+            });
+        }
     });
 }
 

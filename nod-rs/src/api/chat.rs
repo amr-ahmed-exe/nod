@@ -635,7 +635,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         && attachments.is_empty()
         && ctx.body.get("approvalAnswer").is_none()
         && ctx.body.get("questionAnswer").is_none()
-        && let Some(outcome) = super::approvals::answer_in_chat(ctx, &thread, &message_text)
+        && let Some(Ok(_)) = super::approvals::answer_in_chat(ctx, &thread, &message_text)
     {
         let answered_turn = uuid();
         let answer = json!({
@@ -650,12 +650,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             "reaction": Value::Null,
             "cardAnswer": true
         });
-        if let Err(error) = outcome {
-            return Reply::error(error.0, error.1);
-        }
-        if let Err(error) = ctx.store.put("messages", &message_id, &answer) {
-            return Reply::error(500, error);
-        }
+        let _ = ctx.store.put("messages", &message_id, &answer);
         let _ = ctx.store.put(
             "turns",
             &answered_turn,
@@ -3981,7 +3976,7 @@ fn complete_turn_for_bot(
                     "attachments": attachments,
                     "reaction": Value::Null
                 });
-                if let Some(card) = question.presentation {
+                if let Some(card) = question.presentation.or(draft) {
                     message["presentation"] = card;
                 }
                 let message_id = text(&message, "id");

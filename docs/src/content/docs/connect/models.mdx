@@ -259,6 +259,14 @@ Without [backup models](#backup-models), a failed model request doesn't move to 
 
 Background work, such as memory upkeep, uses a smaller model from the same connection when it has one, such as `gpt-6-luna` or `claude-haiku-5-5`. Otherwise it uses your model or, for an audio model, its text companion. The short line about your request in the app's chat status line uses only that smaller model. Without one, or without a known price for it, Nod skips the line. Background work and checks use the lightest reasoning their model offers: off, minimal, low or medium in that order, or the model's first effort level if it offers none of these.
 
+## Check a selection and stop a silent stream
+
+After you select a model, or add a connection, Nod sends one short test request in the background and shows the result under the selection. When the service refuses it, **Settings > Models** shows the service's own reason and, when the connection has a cheaper text model that answers, offers it. A rate limit is not reported as a failure. Only one test runs at a time; a newer selection replaces the one waiting.
+
+A model stream that sends nothing for 10 minutes stops with a failure that names the seconds of silence. A model on this computer or a private network address gets 30 minutes, because a local model can take that long to start. Set `NOD_MODEL_SILENCE_SECONDS` (1 to 3600) to change it.
+
+The `present` tool lets Nod show a facts card or a list of comparable options under its reply. A card with a problem is dropped and the problems are named. When a reply also asks a question, the card appears on the question.
+
 ## Backup models
 
 Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries ΓÇª** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
