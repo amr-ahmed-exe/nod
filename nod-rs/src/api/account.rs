@@ -271,21 +271,16 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     if url.is_empty() {
         return Reply::error(400, "Enter the server address.");
     }
-    let models = match crate::llm::list_compatible(&url, &key) {
+    let provider = match ctx.body.get("provider").and_then(Value::as_str) {
+        Some("bifrost") => "bifrost",
+        _ => "compatible",
+    };
+    let models = match crate::llm::list_model_choices(provider, &key, &json!({ "url": url })) {
         Ok(models) if !models.is_empty() => models,
         Ok(_) => return Reply::error(502, "The server returned no models."),
         Err(error) => return Reply::error(502, error),
     };
-    let mut choices = Vec::new();
-    for (id, name) in &models {
-        choices.push(json!({
-            "id": id,
-            "name": name,
-            "efforts": ["off", "low", "medium", "high"],
-            "images": false,
-            "contextWindow": 200000
-        }));
-    }
+    let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
     let encrypted = match super::vault::encrypt_secret(&key) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
@@ -301,7 +296,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         .to_string();
     let connection = json!({
         "id": connection_id,
-        "provider": "compatible",
+        "provider": provider,
         "method": "api_key",
         "label": label,
         "status": "connected",
@@ -319,7 +314,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     }
     state["selection"] = json!({
         "connectionId": connection_id,
-        "modelId": models.first().map(|(id, _)| id.clone()).unwrap_or_default(),
+        "modelId": models.first().map(|model| model.id.clone()).unwrap_or_default(),
         "effort": "high"
     });
     ctx.store.set_setting("models", &state);
@@ -630,6 +625,7 @@ pub fn provider_name(provider: &str) -> String {
         "opencode-go" => "OpenCode Go",
         "kimi-coding" => "Kimi Coding",
         "compatible" => "OpenAI-compatible",
+        "bifrost" => "Bifrost",
         other => other,
     }
     .to_string()

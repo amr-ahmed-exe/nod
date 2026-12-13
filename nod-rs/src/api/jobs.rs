@@ -210,6 +210,7 @@ fn start_cv_conversion(
                     outcome.input_tokens,
                     outcome.output_tokens,
                     outcome.cost_usd,
+                    &outcome.usage,
                     None,
                 );
                 let clean = markdown_from_reply(&outcome.text);

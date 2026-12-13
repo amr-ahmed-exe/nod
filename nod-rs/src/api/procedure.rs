@@ -218,6 +218,7 @@ fn ask_model(store: &Store, live: &Live, input: &str) -> Result<String, String> 
         outcome.input_tokens,
         outcome.output_tokens,
         outcome.cost_usd,
+        &outcome.usage,
         None,
     );
     Ok(outcome.text)

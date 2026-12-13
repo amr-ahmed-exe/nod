@@ -546,6 +546,7 @@ fn begin_run(
                         outcome.input_tokens,
                         outcome.output_tokens,
                         outcome.cost_usd,
+                        &outcome.usage,
                         None,
                     );
                     if let Some(failure) = agent_run.read_failure {

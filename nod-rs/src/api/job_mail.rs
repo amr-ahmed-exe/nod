@@ -538,6 +538,7 @@ fn label_mail(
                 outcome.input_tokens,
                 outcome.output_tokens,
                 outcome.cost_usd,
+                &outcome.usage,
                 None,
             );
             match super::job_mail_scan::parse_label(&outcome.text) {

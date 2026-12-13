@@ -78,6 +78,7 @@ pub fn record_llm_usage(
     input_tokens: u64,
     output_tokens: u64,
     cost_usd: f64,
+    note: &crate::llm::UsageNote,
     error: Option<&str>,
 ) {
     let id = uuid();
@@ -106,7 +107,11 @@ pub fn record_llm_usage(
     doc.insert("model".to_string(), json!(model_id));
     doc.insert(
         "billing".to_string(),
-        json!(if cost_usd > 0.0 { "api" } else { "plan" }),
+        json!(if cost_usd > 0.0 || note.pricing == "unpriced" {
+            "api"
+        } else {
+            "plan"
+        }),
     );
     doc.insert(
         "status".to_string(),
@@ -121,7 +126,16 @@ pub fn record_llm_usage(
     doc.insert("inputTokens".to_string(), json!(input_tokens));
     doc.insert("outputTokens".to_string(), json!(output_tokens));
     doc.insert("costUsd".to_string(), cost);
-    if cost_usd.is_nan() {
+    if note.cache_read > 0 {
+        doc.insert("cacheReadTokens".to_string(), json!(note.cache_read));
+    }
+    if note.cache_write > 0 {
+        doc.insert("cacheWriteTokens".to_string(), json!(note.cache_write));
+    }
+    if !note.pricing.is_empty() {
+        doc.insert("pricing".to_string(), json!(note.pricing));
+    }
+    if cost_usd.is_nan() && note.pricing != "unpriced" {
         let estimate =
             crate::llm::estimate_cost_usd(provider, model_id, input_tokens, output_tokens);
         if estimate > 0.0 {
@@ -2154,7 +2168,7 @@ fn is_unpriced(doc: &Value) -> bool {
     status == "succeeded"
         && spent_cost(doc) <= 0.0
         && estimate(doc) <= 0.0
-        && doc_text(doc, "pricing") != "reported"
+        && !matches!(doc_text(doc, "pricing").as_str(), "reported" | "catalog")
 }
 
 fn time_of(value: &Value) -> Option<DateTime<Utc>> {
@@ -2862,6 +2876,7 @@ mod tests {
             120,
             45,
             0.0025,
+            &crate::llm::UsageNote::default(),
             None,
         );
 

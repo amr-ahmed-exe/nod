@@ -857,6 +857,7 @@ pub(crate) fn prepare_with_model(
         outcome.input_tokens,
         outcome.output_tokens,
         outcome.cost_usd,
+        &outcome.usage,
         None,
     );
     checked_draft(&outcome.text)

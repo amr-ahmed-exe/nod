@@ -77,7 +77,7 @@ A mutating browser step becomes an approval card bound to the exact arguments. T
 
 ## Usage
 
-Each model request writes one row to `model_usage`. A reply, task, schedule, memory request and approval review write their own row. Totals read those rows. A missing price stays unknown, and an absent or unpriced request is not turned into a guessed cost.
+Each model request writes one row to `model_usage`. A reply, task, schedule, memory request and approval review write their own row. Totals read those rows. A missing price stays unknown, and an absent or unpriced request is not turned into a guessed cost. A request records the cost the provider billed when it returns one, otherwise the model's listed price applied to its input, output and cache tokens.
 
 <Aside type="caution" title="Upstream page"">
 This page describes the Rust turn loop. The upstream Pi session and codemode pages do not apply to this build.

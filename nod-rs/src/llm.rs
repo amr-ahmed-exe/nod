@@ -1,5 +1,6 @@
 use crate::api::{provider_name, text};
 use crate::db::Store;
+use crate::prices::{self, RoundUsage};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -240,7 +241,7 @@ pub struct ToolExecResult {
 struct CandidateOutput {
     text: String,
     thinking: String,
-    tokens: Option<(u64, u64)>,
+    rounds: Vec<RoundUsage>,
 }
 
 struct CandidateError {
@@ -276,6 +277,14 @@ pub struct CompletionOutcome {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_usd: f64,
+    pub usage: UsageNote,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UsageNote {
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub pricing: &'static str,
 }
 
 fn estimate_tokens(text: &str) -> u64 {
@@ -283,18 +292,23 @@ fn estimate_tokens(text: &str) -> u64 {
     if chars == 0 { 0 } else { (chars / 4).max(1) }
 }
 
-fn catalog_price(connections: &[Value], connection_id: &str, model_id: &str) -> Option<(f64, f64)> {
-    let pricing = connections
+fn catalog_pricing(connections: &[Value], connection_id: &str, model_id: &str) -> Option<Value> {
+    connections
         .iter()
         .find(|connection| connection.get("id").and_then(Value::as_str) == Some(connection_id))?
         .get("models")?
         .as_array()?
         .iter()
         .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))?
-        .get("pricing")?;
-    let input = pricing.get("input").and_then(Value::as_f64)?;
-    let output = pricing.get("output").and_then(Value::as_f64)?;
-    (input >= 0.0 && output >= 0.0).then_some((input, output))
+        .get("pricing")
+        .cloned()
+}
+
+fn is_free_model(provider: &str, model_id: &str) -> bool {
+    provider == "ollama"
+        || provider == "compatible"
+        || provider == "nvidia"
+        || model_id.to_ascii_lowercase().ends_with(":free")
 }
 
 pub(crate) fn estimate_cost_usd(
@@ -730,7 +744,7 @@ pub fn list_model_choices(
             }
             Ok(vec![default_choice((id.clone(), id))])
         }
-        "compatible" => {
+        "compatible" | "bifrost" => {
             let url = settings
                 .get("url")
                 .or_else(|| settings.get("baseUrl"))
@@ -739,10 +753,22 @@ pub fn list_model_choices(
             if url.trim().is_empty() {
                 return Err("Enter the server address.".to_string());
             }
-            Ok(list_compatible(url, key)?
+            let mut choices: Vec<ModelChoiceMeta> = list_compatible(url, key)?
                 .into_iter()
                 .map(default_choice)
-                .collect())
+                .collect();
+            if provider == "bifrost" {
+                let sheet = settings
+                    .get("priceSheet")
+                    .and_then(Value::as_str)
+                    .unwrap_or(prices::BIFROST_DATASHEET);
+                if let Ok(index) = prices::fetch_index(sheet) {
+                    for choice in &mut choices {
+                        choice.pricing = index.pricing(&choice.id);
+                    }
+                }
+            }
+            Ok(choices)
         }
         "amazon-bedrock" => Err(
             "Amazon Bedrock needs request signing, which the native build does not include yet."
@@ -811,7 +837,7 @@ pub fn is_refresh_rate_limited(
         "google" => {
             "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100".to_string()
         }
-        "compatible" => {
+        "compatible" | "bifrost" => {
             let base = normalize_base(&text(settings, "url"));
             if base.is_empty() {
                 return Ok(false);
@@ -1101,7 +1127,12 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
     }
     .trim()
     .to_string();
-    if claude.is_none() && provider != "compatible" && provider != "ollama" && key.is_empty() {
+    if claude.is_none()
+        && provider != "compatible"
+        && provider != "bifrost"
+        && provider != "ollama"
+        && key.is_empty()
+    {
         return Err(format!(
             "The selected {} connection is missing its API key. Reconnect it in Settings > Models.",
             provider_name(&provider)
@@ -1196,7 +1227,7 @@ where
             stopped,
         );
     }
-    let base = if candidate.provider == "compatible" {
+    let base = if candidate.provider == "compatible" || candidate.provider == "bifrost" {
         normalize_base(&candidate.url)
     } else if candidate.provider == "azure" {
         candidate.url.trim_end_matches('/').to_string()
@@ -1379,28 +1410,34 @@ where
             Ok(out) => {
                 let sys_chars: u64 = system_prompt.map(estimate_tokens).unwrap_or(0);
                 let hist_tokens: u64 = history.iter().map(|(_, m)| estimate_tokens(m)).sum();
-                let (input_tokens, output_tokens) = match out.tokens {
-                    Some((in_t, out_t)) if in_t > 0 || out_t > 0 => (in_t.max(1), out_t.max(1)),
-                    _ => (
-                        (sys_chars + hist_tokens).max(1),
-                        (estimate_tokens(&out.text) + estimate_tokens(&out.thinking)).max(1),
-                    ),
-                };
-                let cost_usd = if candidate.claude.is_some() {
-                    PLAN_COST
+                let mut rounds = out.rounds;
+                if rounds.iter().all(RoundUsage::is_empty) {
+                    rounds = vec![RoundUsage {
+                        input: (sys_chars + hist_tokens).max(1),
+                        output: (estimate_tokens(&out.text) + estimate_tokens(&out.thinking))
+                            .max(1),
+                        ..RoundUsage::default()
+                    }];
+                }
+                let input_tokens = rounds.iter().map(|round| round.input).sum::<u64>();
+                let output_tokens = rounds.iter().map(|round| round.output).sum::<u64>();
+                let cache_read = rounds.iter().map(|round| round.cache_read).sum::<u64>();
+                let cache_write = rounds.iter().map(|round| round.cache_write).sum::<u64>();
+                let (cost_usd, pricing) = if candidate.claude.is_some() {
+                    (PLAN_COST, "plan")
                 } else {
-                    match catalog_price(&connections, &candidate.connection_id, &candidate.model_id)
-                    {
-                        Some((input, output)) => {
-                            ((input_tokens as f64) * input + (output_tokens as f64) * output)
-                                / 1_000_000.0
+                    let catalog = catalog_pricing(
+                        &connections,
+                        &candidate.connection_id,
+                        &candidate.model_id,
+                    );
+                    match prices::price_rounds(catalog.as_ref(), &rounds) {
+                        Some(costed) if costed.reported => (costed.usd, "reported"),
+                        Some(costed) => (costed.usd, "catalog"),
+                        None if is_free_model(&candidate.provider, &candidate.model_id) => {
+                            (0.0, "catalog")
                         }
-                        None => estimate_cost_usd(
-                            &candidate.provider,
-                            &candidate.model_id,
-                            input_tokens,
-                            output_tokens,
-                        ),
+                        None => (f64::NAN, "unpriced"),
                     }
                 };
                 return Ok(CompletionOutcome {
@@ -1412,6 +1449,11 @@ where
                     input_tokens,
                     output_tokens,
                     cost_usd,
+                    usage: UsageNote {
+                        cache_read,
+                        cache_write,
+                        pricing,
+                    },
                 });
             }
             Err(err) => {
@@ -1572,8 +1614,7 @@ struct OpenAiRoundOutput {
     thinking: String,
     tool_calls: Vec<RawToolCall>,
     emitted_delta: bool,
-    in_tokens: u64,
-    out_tokens: u64,
+    usage: RoundUsage,
 }
 
 fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
@@ -1710,21 +1751,16 @@ where
     if emitted_delta {
         on_event(StreamEvent::Delta(&clean_text));
     }
-    let in_tokens = value
-        .pointer("/usage/prompt_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let out_tokens = value
-        .pointer("/usage/completion_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let usage = value
+        .get("usage")
+        .map(RoundUsage::from_openai)
+        .unwrap_or_default();
     Ok(OpenAiRoundOutput {
         text: clean_text,
         thinking,
         tool_calls,
         emitted_delta,
-        in_tokens,
-        out_tokens,
+        usage,
     })
 }
 
@@ -1768,8 +1804,7 @@ where
     let mut emitted_any = false;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut ran_tool = false;
 
     for round in 0..rounds {
@@ -1788,8 +1823,7 @@ where
         if out.emitted_delta {
             emitted_any = true;
         }
-        total_in += out.in_tokens;
-        total_out += out.out_tokens;
+        rounds_used.push(out.usage);
         if !out.thinking.is_empty() {
             if !all_thinking.is_empty() {
                 all_thinking.push('\n');
@@ -1808,11 +1842,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text,
                 thinking: all_thinking,
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
@@ -1863,11 +1893,7 @@ where
     Ok(CandidateOutput {
         text: last_answer,
         thinking: all_thinking,
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
@@ -1907,7 +1933,8 @@ where
         "model": model_id,
         "messages": messages,
         "max_tokens": 8192,
-        "stream": true
+        "stream": true,
+        "stream_options": { "include_usage": true }
     });
     if !tools_json.is_empty() {
         body["tools"] = Value::Array(tools_json.to_vec());
@@ -1953,8 +1980,7 @@ where
     let mut emitted_thinking_step = false;
     let mut emitted_writing_step = false;
     let mut saw_done = false;
-    let mut in_tokens = 0_u64;
-    let mut out_tokens = 0_u64;
+    let mut usage = RoundUsage::default();
 
     loop {
         line.clear();
@@ -2011,8 +2037,7 @@ where
                     text: partial,
                     thinking: thinking.trim().to_string(),
                     tool_calls: Vec::new(),
-                    in_tokens,
-                    out_tokens,
+                    usage,
                 });
             }
         };
@@ -2040,13 +2065,8 @@ where
         let Ok(val) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        if let Some(u) = val.get("usage") {
-            if let Some(pt) = u.get("prompt_tokens").and_then(Value::as_u64) {
-                in_tokens = in_tokens.max(pt);
-            }
-            if let Some(ct) = u.get("completion_tokens").and_then(Value::as_u64) {
-                out_tokens = out_tokens.max(ct);
-            }
+        if let Some(reported) = val.get("usage").filter(|reported| reported.is_object()) {
+            usage.keep_larger(RoundUsage::from_openai(reported));
         }
         if let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str) {
             return Err((err_msg.to_string(), answer.is_empty(), !answer.is_empty()));
@@ -2199,8 +2219,7 @@ where
         text: final_answer,
         thinking: final_thinking,
         tool_calls,
-        in_tokens,
-        out_tokens,
+        usage,
     })
 }
 
@@ -2298,8 +2317,7 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
 
@@ -2318,14 +2336,12 @@ where
             emitted_any,
         })?;
 
-        total_in += value
-            .pointer("/usage/input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        total_out += value
-            .pointer("/usage/output_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        rounds_used.push(
+            value
+                .get("usage")
+                .map(RoundUsage::from_anthropic)
+                .unwrap_or_default(),
+        );
 
         let parts = value
             .get("content")
@@ -2401,11 +2417,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
@@ -2429,11 +2441,7 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
@@ -2483,8 +2491,7 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
     let url =
@@ -2513,14 +2520,12 @@ where
             emitted_any,
         })?;
 
-        total_in += value
-            .pointer("/usageMetadata/promptTokenCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        total_out += value
-            .pointer("/usageMetadata/candidatesTokenCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        rounds_used.push(
+            value
+                .get("usageMetadata")
+                .map(RoundUsage::from_gemini)
+                .unwrap_or_default(),
+        );
 
         let parts = value
             .pointer("/candidates/0/content/parts")
@@ -2573,11 +2578,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
@@ -2604,11 +2605,7 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
@@ -3158,6 +3155,130 @@ mod tests {
         )
     }
 
+    fn stream_with_usage(usage: &str) -> String {
+        format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}\n\ndata: {{\"choices\":[],\"usage\":{usage}}}\n\ndata: [DONE]\n\n"
+        )
+    }
+
+    fn priced_store(port: u16, provider: &str, pricing: Value) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let mut model = json!({ "id": "one-model", "name": "One Model" });
+        if !pricing.is_null() {
+            model["pricing"] = pricing;
+        }
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-one",
+                    "provider": provider,
+                    "method": "api_key",
+                    "label": "Mock One",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [model],
+                    "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn-one", "modelId": "one-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn serve_stream(body: String) -> (u16, std::thread::JoinHandle<()>) {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let mut response = Response::from_string(body).with_status_code(StatusCode(200));
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                response.add_header(h);
+            }
+            let _ = req.respond(response);
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn the_billed_cost_a_router_reports_is_recorded_with_cache_tokens() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":100,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":40},\"cost\":0.0123}",
+        ));
+        let store = priced_store(port, "bifrost", json!({ "input": 1.0, "output": 1.0 }));
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert_eq!(outcome.cost_usd, 0.0123);
+        assert_eq!(outcome.usage.pricing, "reported");
+        assert_eq!(outcome.usage.cache_read, 40);
+        assert_eq!(outcome.input_tokens, 60);
+    }
+
+    #[test]
+    fn a_catalog_price_with_a_tier_prices_the_reported_tokens() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":300000,\"completion_tokens\":1000}",
+        ));
+        let pricing = json!({
+            "input": 1.0,
+            "output": 2.0,
+            "tiers": [{ "inputTokensAbove": 200000, "input": 2.0, "output": 4.0 }]
+        });
+        let store = priced_store(port, "bifrost", pricing);
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert!(
+            (outcome.cost_usd - 0.604).abs() < 1e-9,
+            "{}",
+            outcome.cost_usd
+        );
+        assert_eq!(outcome.usage.pricing, "catalog");
+    }
+
+    #[test]
+    fn a_model_without_a_price_is_recorded_as_unpriced_not_zero() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":10,\"completion_tokens\":5}",
+        ));
+        let store = priced_store(port, "bifrost", Value::Null);
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert!(outcome.cost_usd.is_nan());
+        assert_eq!(outcome.usage.pricing, "unpriced");
+    }
+
+    #[test]
+    fn a_bifrost_catalog_takes_its_prices_from_the_price_sheet() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let body = if req.url().contains("sheet") {
+                    "{\"one-model\":{\"provider\":\"openai\",\"mode\":\"chat\",\"input_cost_per_token\":0.000001,\"output_cost_per_token\":0.000002}}"
+                } else {
+                    "{\"data\":[{\"id\":\"one-model\"},{\"id\":\"unknown\"}]}"
+                };
+                let mut response = Response::from_string(body).with_status_code(StatusCode(200));
+                if let Ok(h) = Header::from_bytes("Content-Type", "application/json") {
+                    response.add_header(h);
+                }
+                let _ = req.respond(response);
+            }
+        });
+        let settings = json!({
+            "url": format!("http://127.0.0.1:{port}/v1"),
+            "priceSheet": format!("http://127.0.0.1:{port}/sheet")
+        });
+        let models = list_model_choices("bifrost", "", &settings).unwrap();
+        handle.join().unwrap();
+        let known = models.iter().find(|model| model.id == "one-model").unwrap();
+        assert_eq!(known.pricing.as_ref().unwrap()["input"], json!(1.0));
+        let other = models.iter().find(|model| model.id == "unknown").unwrap();
+        assert!(other.pricing.is_none());
+    }
+
     #[test]
     fn a_failure_keeps_the_retry_delay_past_five_hundred_characters_and_hides_the_key() {
         let server = Server::http("127.0.0.1:0").unwrap();
@@ -3211,20 +3332,6 @@ mod tests {
         let error = ask_once(&store).err().unwrap();
         handle.join().unwrap();
         assert!(error.contains("went silent for 1 seconds"), "{error}");
-    }
-
-    #[test]
-    fn catalog_pricing_drives_the_cost_before_the_family_table() {
-        let connections = vec![json!({
-            "id": "c",
-            "models": [{ "id": "claude-opus-x", "pricing": { "input": 1.0, "output": 2.0 } }]
-        })];
-        let (input, output) = catalog_price(&connections, "c", "claude-opus-x").unwrap();
-        assert_eq!(
-            (input * 1_000_000.0 + output * 1_000_000.0) / 1_000_000.0,
-            3.0
-        );
-        assert!(catalog_price(&connections, "c", "other").is_none());
     }
 
     #[test]

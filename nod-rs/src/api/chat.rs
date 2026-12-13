@@ -1316,6 +1316,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     outcome.input_tokens,
                     outcome.output_tokens,
                     outcome.cost_usd,
+                    &outcome.usage,
                     None,
                 );
                 if !outcome.thinking.is_empty() && tracker.latest_thinking.is_empty() {
@@ -1581,6 +1582,7 @@ fn run_room_agents(
                     agent_run.outcome.input_tokens,
                     agent_run.outcome.output_tokens,
                     agent_run.outcome.cost_usd,
+                    &agent_run.outcome.usage,
                     None,
                 );
                 let (answer, directive_attachments, _) = apply_workspace_directives(
@@ -1929,6 +1931,7 @@ pub fn accept_channel_reply(
                 outcome.input_tokens,
                 outcome.output_tokens,
                 outcome.cost_usd,
+                &outcome.usage,
                 None,
             );
             let (answer, extra, _) =
@@ -2268,6 +2271,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
                 result.outcome.input_tokens,
                 result.outcome.output_tokens,
                 result.outcome.cost_usd,
+                &result.outcome.usage,
                 None,
             );
             complete_turn_for_bot(

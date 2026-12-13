@@ -583,6 +583,7 @@ fn run_once(
         outcome.input_tokens,
         outcome.output_tokens,
         outcome.cost_usd,
+        &outcome.usage,
         None,
     );
     let (clean, _artifacts, saved) =

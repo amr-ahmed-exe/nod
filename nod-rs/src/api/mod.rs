@@ -217,6 +217,7 @@ pub fn provider_name(provider: &str) -> String {
         "hostinger" => "Hostinger AI Router",
         "ollama" => "Ollama",
         "compatible" => "OpenAI-compatible server",
+        "bifrost" => "Bifrost",
         other => other,
     }
     .to_string()
