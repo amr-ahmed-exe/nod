@@ -685,7 +685,15 @@ mod desktop_app {
             }
             "desktop:install-wsl" => Ok(runtime.install_wsl().to_json()),
             "desktop:import-runtime" => Ok(runtime.import_runtime(None).to_json()),
-            "desktop:reset-computer" => Ok(runtime.reset_computer().to_json()),
+            "desktop:reset-computer" => {
+                if !windows::confirm(
+                    "Reset private computer",
+                    "This permanently deletes the private computer's workspace files, installed tools and signed-in browser profiles. Nod then sets up a fresh one.\n\nReset it?",
+                ) {
+                    return Ok(runtime.status_json());
+                }
+                Ok(runtime.reset_computer().to_json())
+            }
             "desktop:choose-computer-directory" => {
                 Ok(runtime.choose_computer_directory(None).to_json())
             }

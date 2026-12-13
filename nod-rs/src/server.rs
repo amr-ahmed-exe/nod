@@ -812,7 +812,10 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
         )
     });
     let accepts_gzip = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
-    let (bytes, compressed) = if accepts_gzip && is_compressible(&content_type) {
+    let is_download = extra_headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Content-Disposition"));
+    let (bytes, compressed) = if accepts_gzip && !is_download && is_compressible(&content_type) {
         compress_body(bytes)
     } else {
         (bytes, false)
@@ -1224,11 +1227,11 @@ fn serve_static(
     }
 
     if let Some(bytes) = embedded(candidate) {
-        serve_bytes(request, candidate, bytes, cors_origin);
+        serve_bytes(request, candidate, bytes, true, cors_origin);
         return;
     }
     if let Some(bytes) = embedded("index.html") {
-        serve_bytes(request, "index.html", bytes, cors_origin);
+        serve_bytes(request, "index.html", bytes, true, cors_origin);
         return;
     }
 
@@ -1239,7 +1242,7 @@ fn serve_static(
 
 fn serve_file(request: tiny_http::Request, path: &Path, name: &str, cors_origin: Option<&str>) {
     match fs::read(path) {
-        Ok(data) => serve_bytes(request, name, &data, cors_origin),
+        Ok(data) => serve_bytes(request, name, &data, false, cors_origin),
         Err(_) => {
             let mut response =
                 Response::from_string("Error reading file").with_status_code(StatusCode(500));
@@ -1249,18 +1252,46 @@ fn serve_file(request: tiny_http::Request, path: &Path, name: &str, cors_origin:
     }
 }
 
-fn serve_bytes(request: tiny_http::Request, name: &str, data: &[u8], cors_origin: Option<&str>) {
+type GzipCache = Mutex<HashMap<String, Option<Arc<Vec<u8>>>>>;
+
+fn embedded_gzip(name: &str, data: &[u8]) -> Option<Arc<Vec<u8>>> {
+    static CACHE: OnceLock<GzipCache> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.get(name) {
+        return entry.clone();
+    }
+    let (packed, compressed) = compress_body(data.to_vec());
+    let entry = compressed.then(|| Arc::new(packed));
+    cache.insert(name.to_string(), entry.clone());
+    entry
+}
+
+fn serve_bytes(
+    request: tiny_http::Request,
+    name: &str,
+    data: &[u8],
+    embedded: bool,
+    cors_origin: Option<&str>,
+) {
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
     push_header(&mut headers, "Content-Type", mime.as_ref());
     let accepts = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
-    let (packed, compressed) = if accepts && is_compressible(mime.as_ref()) {
-        compress_body(data.to_vec())
+    let packed = if !accepts || !is_compressible(mime.as_ref()) {
+        None
+    } else if embedded {
+        embedded_gzip(name, data)
     } else {
-        (Vec::new(), false)
+        match compress_body(data.to_vec()) {
+            (packed, true) => Some(Arc::new(packed)),
+            _ => None,
+        }
     };
-    let data: &[u8] = if compressed { &packed } else { data };
-    if compressed {
+    let data: &[u8] = packed.as_deref().map_or(data, |packed| packed.as_slice());
+    if packed.is_some() {
         push_header(&mut headers, "Content-Encoding", "gzip");
     }
     push_header(&mut headers, "Vary", "Accept-Encoding");

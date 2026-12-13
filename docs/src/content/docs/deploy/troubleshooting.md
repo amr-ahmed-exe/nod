@@ -121,7 +121,7 @@ Quit Nod from the tray, then download and run the newest installer over the exis
 
 ### A request is rejected as too large or too slow
 
-Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that takes longer than five minutes to arrive gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it, so a proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and file downloads are never compressed or buffered.
+Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that keeps arriving but takes longer than five minutes gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it, so a proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and replies that carry a file download are never compressed or buffered.
 
 ### The server container is unhealthy
 
