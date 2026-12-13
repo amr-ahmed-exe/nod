@@ -3,7 +3,7 @@ use crate::db::Store;
 use crate::util::{iso_now, parse_iso};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const EFFORTS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const LIST_LIMIT: usize = 100;
@@ -122,6 +122,7 @@ struct Snapshot<'a> {
     store: &'a Store,
     turns: Vec<Value>,
     messages: Vec<Value>,
+    bot_threads: HashMap<String, String>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -130,6 +131,7 @@ impl<'a> Snapshot<'a> {
             store,
             turns: store.all("turns"),
             messages: store.all("messages"),
+            bot_threads: super::bot_view::thread_bot_map(store),
         }
     }
 
@@ -344,6 +346,12 @@ impl<'a> Snapshot<'a> {
         if let Some(at) = task.get("archivedAt").filter(|at| !at.is_null()) {
             view["archivedAt"] = at.clone();
         }
+        let bot_id = self.bot_threads.get(&text(task, "threadId")).or_else(|| {
+            self.turns_for(task)
+                .iter()
+                .find_map(|turn| self.bot_threads.get(&text(turn, "threadId")))
+        });
+        view["botId"] = bot_id.map_or(Value::Null, |id| json!(id));
         let finish_message_id = task
             .get("finishMessageId")
             .and_then(Value::as_str)
@@ -457,19 +465,19 @@ fn list(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(views))
 }
 
-pub fn thread_tasks(store: &Store, thread: &str) -> Vec<Value> {
+pub fn threads_tasks(store: &Store, threads: &[&str]) -> Vec<Value> {
     let snapshot = Snapshot::load(store);
     let tasks: Vec<Value> = store
         .all("tasks")
         .into_iter()
         .filter(|task| {
             owned(task, crate::api::OWNER)
-                && (text(task, "threadId") == thread
-                    || text(task, "id") == thread
+                && (threads.contains(&text(task, "threadId").as_str())
+                    || threads.contains(&text(task, "id").as_str())
                     || snapshot
                         .turns_for(task)
                         .iter()
-                        .any(|turn| text(turn, "threadId") == thread))
+                        .any(|turn| threads.contains(&text(turn, "threadId").as_str())))
         })
         .collect();
     select_rows(tasks)
@@ -1709,7 +1717,7 @@ mod tests {
             )
             .expect("turn");
 
-        let rows = thread_tasks(&store, "main");
+        let rows = threads_tasks(&store, &["main"]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], json!("10000000-0000-4000-8000-000000000001"));
     }

@@ -210,29 +210,56 @@ pub fn message_view(message: &Value) -> Value {
         if !object.contains_key("reaction") {
             object.insert("reaction".to_string(), Value::Null);
         }
+        if object.get("botId").and_then(Value::as_str) == Some(bots::MAIN_BOT_ID) {
+            object.insert("botId".to_string(), Value::Null);
+        }
     }
     view
 }
 
+const BOT_TURNS: i64 = 20;
+
+fn turn_view(mut turn: Value, bot: Option<&String>) -> Value {
+    turn["botId"] = bot.map_or(Value::Null, |id| json!(id));
+    turn
+}
+
 pub fn turns(store: &Store, thread: &str) -> Vec<Value> {
-    let mut rows: Vec<Value> = store
-        .all("turns")
-        .into_iter()
-        .filter(|turn| turn.get("threadId").and_then(Value::as_str) == Some(thread))
-        .collect();
-    rows.reverse();
-    rows.truncate(50);
-    rows
+    store.newest_in_thread("turns", thread, 50)
 }
 
 fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let room = room_for_ctx(ctx, force_group);
     let pending_answer_choices =
         interactions::pending_message_ids(ctx.store, ctx.owner, &room.thread_id);
-    let messages: Vec<Value> = messages(ctx.store, &room.thread_id)
-        .iter()
-        .map(message_view)
+    let page = history_page(ctx.store, &room.thread_id, None, None, TaskScope::Any);
+    let bot_threads = super::bot_view::thread_bot_map(ctx.store);
+    let mut pending_answer_choices = pending_answer_choices;
+    let mut thread_ids: Vec<&str> = vec![room.thread_id.as_str()];
+    let mut all_turns: Vec<Value> = turns(ctx.store, &room.thread_id)
+        .into_iter()
+        .map(|turn| turn_view(turn, None))
         .collect();
+    let mut activity: Vec<Value> = thread_activity(&room.thread_id);
+    for (thread, bot) in &bot_threads {
+        if *thread == room.thread_id {
+            continue;
+        }
+        thread_ids.push(thread);
+        pending_answer_choices.extend(interactions::pending_message_ids(
+            ctx.store, ctx.owner, thread,
+        ));
+        all_turns.extend(
+            ctx.store
+                .newest_in_thread("turns", thread, BOT_TURNS)
+                .into_iter()
+                .map(|turn| turn_view(turn, Some(bot))),
+        );
+        activity.extend(thread_activity(thread).into_iter().map(|mut item| {
+            item["botId"] = json!(bot);
+            item
+        }));
+    }
     let cfg_bot = if room.is_group {
         None
     } else {
@@ -243,15 +270,16 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "threadId": room.thread_id,
         "botId": room.bot_id,
         "room": if room.is_group { "group" } else { "1on1" },
-        "messages": messages,
-        "turns": turns(ctx.store, &room.thread_id),
-        "activity": thread_activity(&room.thread_id),
-        "tasks": tasks::thread_tasks(ctx.store, &room.thread_id),
+        "messages": page["messages"],
+        "turns": all_turns,
+        "activity": activity,
+        "bots": super::bot_view::summaries(ctx.store),
+        "tasks": tasks::threads_tasks(ctx.store, &thread_ids),
         "agents": agents::agent_views(ctx.store),
         "rooms": agents::room_views(ctx.store),
         "roomId": room.room_id,
         "traces": super::traces::enabled(ctx.store),
-        "hasEarlierMessages": false,
+        "hasEarlierMessages": page["hasMore"],
         "hiddenMessageCount": 0,
         "hiddenMessageIds": [],
         "pendingAnswerChoiceMessageIds": pending_answer_choices,
@@ -263,6 +291,79 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         body["chatClearedAt"] = json!(cleared);
     }
     Reply::ok(body)
+}
+
+#[derive(Clone, Copy)]
+pub enum TaskScope<'a> {
+    Main,
+    Task(&'a str),
+    Any,
+}
+
+pub fn history_page(
+    store: &Store,
+    thread: &str,
+    before: Option<&str>,
+    before_id: Option<&str>,
+    scope: TaskScope<'_>,
+) -> Value {
+    const PAGE: usize = 60;
+    const BATCH: i64 = 200;
+    let cleared = text(&thread_meta(store, thread), "chatClearedAt");
+    let keep = |message: &Value| {
+        if message
+            .get("hiddenAt")
+            .is_some_and(|value| !value.is_null())
+        {
+            return false;
+        }
+        let task_id = text(message, "taskId");
+        if let TaskScope::Task(wanted) = scope {
+            return task_id == wanted;
+        }
+        if matches!(scope, TaskScope::Main) && !task_id.is_empty() {
+            return false;
+        }
+        cleared.is_empty() || !task_id.is_empty() || text(message, "createdAt") >= cleared
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    let mut cursor: Option<(String, String)> = before.map(|at| {
+        (
+            at.to_string(),
+            before_id.map(str::to_string).unwrap_or_default(),
+        )
+    });
+    let has_id = before_id.is_some();
+    loop {
+        let bound = cursor.as_ref().map(|(at, id)| {
+            (
+                at.as_str(),
+                (has_id || !id.is_empty()).then_some(id.as_str()),
+            )
+        });
+        let batch = store.thread_page("messages", thread, bound, BATCH);
+        let fetched = batch.len();
+        for message in &batch {
+            if keep(message) {
+                rows.push(message.clone());
+                if rows.len() > PAGE {
+                    break;
+                }
+            }
+        }
+        if rows.len() > PAGE || (fetched as i64) < BATCH {
+            break;
+        }
+        let Some(last) = batch.last() else {
+            break;
+        };
+        cursor = Some((text(last, "createdAt"), text(last, "id")));
+    }
+    let has_more = rows.len() > PAGE;
+    rows.truncate(PAGE);
+    rows.reverse();
+    let views: Vec<Value> = rows.iter().map(message_view).collect();
+    json!({ "messages": views, "hasMore": has_more })
 }
 
 fn list(ctx: &Ctx) -> Reply {
@@ -277,34 +378,17 @@ fn list(ctx: &Ctx) -> Reply {
         );
     }
     let task = ctx.param("task");
-    let mut rows: Vec<Value> = messages(ctx.store, &thread)
-        .into_iter()
-        .filter(|message| match task.as_deref() {
-            Some("main") | None => message.get("taskId").map(Value::is_null).unwrap_or(true),
-            Some(id) => message.get("taskId").and_then(Value::as_str) == Some(id),
-        })
-        .collect();
-    rows.sort_by_key(|message| (text(message, "createdAt"), text(message, "id")));
-    if let Some(before) = ctx.param("before") {
-        let before_id = ctx.param("beforeId");
-        rows.retain(|message| {
-            let at = text(message, "createdAt");
-            if at == before {
-                before_id
-                    .as_deref()
-                    .map(|id| text(message, "id").as_str() < id)
-                    .unwrap_or(true)
-            } else {
-                at < before
-            }
-        });
-    }
-    let has_more = rows.len() > 60;
-    if has_more {
-        rows.drain(0..rows.len() - 60);
-    }
-    let views: Vec<Value> = rows.iter().map(message_view).collect();
-    Reply::ok(json!({ "messages": views, "hasMore": has_more }))
+    let scope = match task.as_deref() {
+        None | Some("main") => TaskScope::Main,
+        Some(id) => TaskScope::Task(id),
+    };
+    Reply::ok(history_page(
+        ctx.store,
+        &thread,
+        ctx.param("before").as_deref(),
+        ctx.param("beforeId").as_deref(),
+        scope,
+    ))
 }
 
 fn search(ctx: &Ctx) -> Reply {
@@ -767,6 +851,12 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let thread_for_worker = thread.clone();
     let worker_turn = turn_id.clone();
     let worker_bot_id = target_bot_id.clone();
+    let delta_bot = if worker_bot_id == bots::MAIN_BOT_ID || room.is_group || room.room_id.is_some()
+    {
+        Value::Null
+    } else {
+        json!(worker_bot_id)
+    };
     let worker_bot_name = target_bot_name.clone();
     let worker_bot_role = target_bot_role.clone();
     let worker_message_id = message_id.clone();
@@ -1020,7 +1110,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
                             "threadId": thread_for_worker,
                             "turnId": worker_turn,
                             "streamId": stream_id,
-                            "botId": worker_bot_id,
+                            "botId": delta_bot,
                             "botName": worker_bot_name,
                             "botRole": worker_bot_role,
                             "text": visible,
@@ -1041,7 +1131,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
                         "threadId": thread_for_worker,
                         "turnId": worker_turn,
                         "streamId": stream_id,
-                        "botId": worker_bot_id,
+                        "botId": delta_bot,
                         "botName": worker_bot_name,
                         "botRole": worker_bot_role,
                         "text": tail,
@@ -1061,7 +1151,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
                             "threadId": thread_for_worker,
                             "turnId": worker_turn,
                             "streamId": stream_id,
-                            "botId": worker_bot_id,
+                            "botId": delta_bot,
                             "botName": worker_bot_name,
                             "botRole": worker_bot_role,
                             "text": full_vis,
@@ -1124,6 +1214,7 @@ pub(crate) fn send_for_room(ctx: &Ctx, force_group: bool) -> Reply {
             "threadId": thread_for_worker,
             "turnId": worker_turn,
             "streamId": stream_id,
+            "botId": delta_bot,
             "text": "",
             "done": true
         }));
@@ -1805,6 +1896,34 @@ fn find_agent(store: &Store, name: &str) -> Option<Value> {
     })
 }
 
+fn delegation_refusal(
+    store: &Store,
+    owner_started: bool,
+    owner_prompt: &str,
+    agent: &str,
+) -> Option<String> {
+    if !owner_started {
+        return Some(
+            "Only work the owner started in chat can send a brief to another bot. Show a draft with pass_to_bot instead."
+                .to_string(),
+        );
+    }
+    let target = find_agent(store, agent)?;
+    let prompt = owner_prompt.to_lowercase();
+    let named = [text(&target, "name"), text(&target, "handle")]
+        .iter()
+        .map(|label| label.trim().trim_start_matches('@').to_lowercase())
+        .any(|label| !label.is_empty() && prompt.contains(&label));
+    if named {
+        None
+    } else {
+        Some(format!(
+            "The owner's latest message does not name {}. Ask the owner first, or show a draft with pass_to_bot.",
+            text(&target, "name")
+        ))
+    }
+}
+
 fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<Value, String> {
     if brief.trim().is_empty() {
         return Err("Write the agent a brief.".to_string());
@@ -1998,6 +2117,19 @@ fn fenced_command(value: &str) -> Option<String> {
         block.to_string()
     };
     Some(body.trim().to_string())
+}
+
+fn workspace_thread(
+    store: &Store,
+    bot_id: &str,
+    thread: &str,
+    path: &str,
+    write: bool,
+) -> Result<String, String> {
+    Ok(match bots::workspace_access(store, bot_id, path, write)? {
+        bots::WorkspaceAccess::Own => thread.to_string(),
+        bots::WorkspaceAccess::ReadOther(other) => other,
+    })
 }
 
 fn workspace_tool(
@@ -2371,6 +2503,24 @@ pub fn build_turn_tools(
         });
     }
 
+    if bots::list_all_bots(store)
+        .iter()
+        .any(|other| text(other, "role") != "main" && text(other, "id") != bot_id)
+    {
+        specs.push(crate::llm::ToolSpec {
+            name: "pass_to_bot".to_string(),
+            description: "Show the owner a draft for another bot with a Send to button. You do not send it and nothing runs until the owner clicks. Use it when the work belongs in another bot's chat. The draft must read well to that bot with no other context.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "botId": { "type": "string", "description": "Id of the other bot, from agent_list or the bots you were told about" },
+                    "body": { "type": "string", "description": "The text exactly as the other bot should read it, at most 8,000 characters" }
+                },
+                "required": ["botId", "body"]
+            }),
+        });
+    }
+
     if bot_id == bots::MAIN_BOT_ID {
         specs.push(crate::llm::ToolSpec {
             name: "agent_list".to_string(),
@@ -2482,6 +2632,16 @@ pub fn build_turn_tools(
         }
     }
 
+    if let Some(bot) = bots::get_bot(store, bot_id) {
+        specs.retain(|spec| bots::tool_allowed(&bot, &spec.name));
+        alias_map.retain(|_, (connection_id, _): &mut (String, String)| {
+            store
+                .get("apps", connection_id)
+                .is_none_or(|connection| bots::app_allowed(&bot, connection_id, &connection))
+        });
+        specs.retain(|spec| !spec.name.starts_with("mcp__") || alias_map.contains_key(&spec.name));
+    }
+
     (specs, alias_map)
 }
 
@@ -2573,6 +2733,7 @@ where
     let mut exported_files = 0usize;
     let mut changed_files = 0usize;
 
+    let acting_bot = bots::get_bot(store, bot_id);
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
         let Some(conn) = store.get("apps", cid) else {
             return crate::llm::ToolExecResult {
@@ -2581,6 +2742,15 @@ where
                 is_error: true,
             };
         };
+        if let Some(bot) = &acting_bot
+            && !bots::app_allowed(bot, cid, &conn)
+        {
+            return tool_error(format!(
+                "{} may not use {}. Its apps list leaves this account out. The owner can change the list in the bot's settings.",
+                text(bot, "name"),
+                text(&conn, "name")
+            ));
+        }
         if !is_readonly_mcp_tool(tool_name) {
             if is_schedule_run || !owner_started {
                 return tool_error(format!(
@@ -2610,7 +2780,23 @@ where
     };
 
     let mut run_tool = |req: &crate::llm::ToolCallRequest| match req.name.as_str() {
+        name if acting_bot
+            .as_ref()
+            .is_some_and(|bot| !bots::tool_allowed(bot, name)) =>
+        {
+            tool_error(format!(
+                "{name} is outside this bot's skills list. The owner can change the list in the bot's settings."
+            ))
+        }
         "ask_user" if allow_question => ask_question_tool(&pending_question, &req.arguments),
+        "pass_to_bot" => match super::bot_pass::queue_draft(store, bot_id, turn_id, &req.arguments)
+        {
+            Ok(content) => crate::llm::ToolExecResult {
+                content: content.to_string(),
+                is_error: false,
+            },
+            Err(error) => tool_error(error),
+        },
         "create_page" => {
             let title = text(&req.arguments, "title");
             let filename = text(&req.arguments, "filename");
@@ -2684,15 +2870,23 @@ where
         }
         "workspace_ls" => {
             let path = text(&req.arguments, "path");
-            workspace_tool(live, thread, WorkspaceQuery::List { path: &path })
+            let target = match workspace_thread(store, bot_id, thread, &path, false) {
+                Ok(target) => target,
+                Err(error) => return tool_error(error),
+            };
+            workspace_tool(live, &target, WorkspaceQuery::List { path: &path })
         }
         "workspace_read" => {
             let path = text(&req.arguments, "path");
             let start = argument_u64(&req.arguments, "start", 1).max(1);
             let end = argument_u64(&req.arguments, "end", start.saturating_add(399));
+            let target = match workspace_thread(store, bot_id, thread, &path, false) {
+                Ok(target) => target,
+                Err(error) => return tool_error(error),
+            };
             workspace_tool(
                 live,
-                thread,
+                &target,
                 WorkspaceQuery::Read {
                     path: &path,
                     start,
@@ -2703,9 +2897,13 @@ where
         "workspace_find" => {
             let path = text(&req.arguments, "path");
             let pattern = text(&req.arguments, "pattern");
+            let target = match workspace_thread(store, bot_id, thread, &path, false) {
+                Ok(target) => target,
+                Err(error) => return tool_error(error),
+            };
             workspace_tool(
                 live,
-                thread,
+                &target,
                 WorkspaceQuery::Find {
                     path: &path,
                     pattern: &pattern,
@@ -2716,9 +2914,13 @@ where
             let path = text(&req.arguments, "path");
             let pattern = text(&req.arguments, "pattern");
             let limit = argument_u64(&req.arguments, "limit", 100);
+            let target = match workspace_thread(store, bot_id, thread, &path, false) {
+                Ok(target) => target,
+                Err(error) => return tool_error(error),
+            };
             workspace_tool(
                 live,
-                thread,
+                &target,
                 WorkspaceQuery::Grep {
                     path: &path,
                     pattern: &pattern,
@@ -2729,6 +2931,9 @@ where
         "workspace_write" => {
             let path = text(&req.arguments, "path");
             let content = text(&req.arguments, "content");
+            if let Err(error) = workspace_thread(store, bot_id, thread, &path, true) {
+                return tool_error(error);
+            }
             workspace_tool(
                 live,
                 thread,
@@ -2742,6 +2947,9 @@ where
             let path = text(&req.arguments, "path");
             let old = text(&req.arguments, "old");
             let new = text(&req.arguments, "new");
+            if let Err(error) = workspace_thread(store, bot_id, thread, &path, true) {
+                return tool_error(error);
+            }
             workspace_tool(
                 live,
                 thread,
@@ -2882,6 +3090,14 @@ where
         "agent_send" => {
             let agent = text(&req.arguments, "agent");
             let brief = text(&req.arguments, "brief");
+            if let Some(refusal) = delegation_refusal(
+                store,
+                owner_started && !is_schedule_run,
+                owner_prompt,
+                &agent,
+            ) {
+                return tool_error(refusal);
+            }
             match message_agent(store, live, &agent, &brief) {
                 Ok(result) => crate::llm::ToolExecResult {
                     content: format!(
@@ -2955,6 +3171,22 @@ where
         "SEARCH_TOOLS" => {
             let q = text(&req.arguments, "query");
             let cid = text(&req.arguments, "connectionId");
+            if let Some(bot) = &acting_bot
+                && !bots::app_allowed(bot, "", &json!({}))
+            {
+                let Some(conn) = store.get("apps", &cid) else {
+                    return tool_error(
+                        "This bot has an apps list. Name one allowed connection in connectionId.",
+                    );
+                };
+                if !bots::app_allowed(bot, &cid, &conn) {
+                    return tool_error(format!(
+                        "{} may not use {}.",
+                        text(bot, "name"),
+                        text(&conn, "name")
+                    ));
+                }
+            }
             let filter = (!cid.is_empty()).then_some(cid.as_str());
             let res = super::apps::search_connected_tools(store, &q, filter);
             crate::llm::ToolExecResult {
@@ -3183,6 +3415,7 @@ fn complete_turn_for_bot(
     }
     match result {
         Ok((answer, thinking, attachments)) => {
+            let draft = super::bot_pass::take_draft(target.turn_id);
             if let Some(question) = question {
                 let message = json!({
                     "id": uuid(),
@@ -3212,7 +3445,7 @@ fn complete_turn_for_bot(
                 return;
             }
             let assistant_id = uuid();
-            let message = json!({
+            let mut message = json!({
                 "id": assistant_id,
                 "owner": target.owner,
                 "threadId": target.thread,
@@ -3229,6 +3462,9 @@ fn complete_turn_for_bot(
                 "attachments": attachments,
                 "reaction": Value::Null
             });
+            if let Some(draft) = draft {
+                message["presentation"] = draft;
+            }
             if let Err(error) = store.put("messages", &assistant_id, &message) {
                 finish_turn(store, target.turn_id, "failed", Some(&error));
                 return;
@@ -3236,6 +3472,7 @@ fn complete_turn_for_bot(
             finish_turn(store, target.turn_id, "succeeded", None);
         }
         Err(error) => {
+            let _ = super::bot_pass::take_draft(target.turn_id);
             let assistant_id = uuid();
             let message = json!({
                 "id": assistant_id,

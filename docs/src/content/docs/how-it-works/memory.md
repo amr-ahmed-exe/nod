@@ -46,6 +46,8 @@ Both settings belong to the selected bot. The main bot can also see a secondary 
 
 The bot's system prompt includes its active notes under `[YOUR MEMORY]`. A secondary bot with shared memory reads the main bot's notes as read-only under `[SHARED MEMORY, READ ONLY]`.
 
+A bot's memory mode picks what it reads: its own notes, the shared notes, or both. Pi never writes notes in any mode.
+
 Archived notes and notes marked sensitive while sensitive details are off don't enter the prompt. The model can still call `memory_find`; that tool applies the same owner and bot scope and the same sensitive filter.
 
 Each note has its path, area, text, status, update time and bot. A note can also have a source, an expiry and a fact object. An expired note leaves the active list on the next view and goes to the archive with reason `expired`.

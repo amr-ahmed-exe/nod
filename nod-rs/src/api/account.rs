@@ -130,12 +130,18 @@ fn account_update(ctx: &Ctx) -> Reply {
         "usageData",
         "traces",
         "onboardingCompleted",
-        "teamBotsNotified",
-        "teamBotsDismissed",
-        "botsIntroSeen",
     ] {
         if let Some(value) = ctx.body.get(key) {
             patch.insert(key.to_string(), value.clone());
+        }
+    }
+    for key in ["teamBotsNotified", "teamBotsDismissed", "botsIntroSeen"] {
+        match ctx.body.get(key) {
+            None => {}
+            Some(Value::Bool(true)) => {
+                patch.insert(key.to_string(), json!(true));
+            }
+            Some(_) => return Reply::error(400, format!("{key} can only be set to true.")),
         }
     }
     if let Some(theme_val) = ctx.body.get("theme") {

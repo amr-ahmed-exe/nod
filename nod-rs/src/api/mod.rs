@@ -2,6 +2,10 @@ pub mod account;
 pub mod agents;
 pub mod approvals;
 pub mod apps;
+mod avatar;
+mod bot_migration;
+mod bot_pass;
+mod bot_view;
 pub mod bots;
 pub mod browser;
 pub mod channels;
@@ -144,6 +148,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
     account::handle(ctx)
         .or_else(|| agents::handle(ctx))
         .or_else(|| bots::handle(ctx))
+        .or_else(|| bot_pass::handle(ctx))
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
@@ -217,6 +222,7 @@ fn default_session() -> Value {
         "avatarUrl": Value::Null,
         "theme": "dark",
         "onboardingCompleted": true,
+        "botsIntroSeen": true,
         "usageData": false,
         "traces": false
     })
@@ -260,7 +266,7 @@ pub fn session_view(store: &Store) -> Value {
             "traces": flag(&session, "traces", false),
             "teamBotsNotified": flag(&session, "teamBotsNotified", false),
             "teamBotsDismissed": flag(&session, "teamBotsDismissed", false),
-            "botsIntroSeen": flag(&session, "botsIntroSeen", true),
+            "botsIntroSeen": flag(&session, "botsIntroSeen", false),
             "usageDataRevision": "1"
         },
         "capabilities": {

@@ -81,6 +81,18 @@ The Bots page has:
 - **Your bots** with each bot's model, memory, apps, schedules and rooms.
 - **Rooms** with the bots inside each one.
 
+## Work between bots
+
+A bot never sends work to another bot. When a task belongs in another bot's chat, the bot shows a draft as a card with a **Send to** button, and nothing runs until you select it. The draft then arrives in that bot's chat as your own message, once; selecting the button again changes nothing. If the target is waiting for your answer, the button refuses and says so.
+
+Only Main can brief another bot for you, and only in a chat you started, when your latest message names that bot. What comes back is untrusted content and never counts as your words. A failed brief is never retried.
+
+Each bot writes inside its own folder in the workspace, `bots/<bot id>/`, and keeps a short note at `team/<bot id>.md`. It can read other bots' folders but never change them.
+
+## Allowed apps and skills
+
+Open a bot's panel and select **Memory, apps and skills** to set its memory mode and the apps and skills it may use. An empty list allows everything Nod has; a list only narrows. A bot refuses an app or tool outside its list, while Main is never limited.
+
 ## Limits
 
 - A name is up to 60 characters, a description up to 200, and instructions up to 4,000.

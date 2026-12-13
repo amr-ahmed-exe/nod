@@ -169,6 +169,26 @@ pub fn uuid() -> String {
     try_uuid().unwrap_or_else(|err| panic!("CSPRNG unavailable: {err}"))
 }
 
+pub fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.char_indices().all(|(index, character)| match index {
+            8 | 13 | 18 | 23 => character == '-',
+            _ => character.is_ascii_hexdigit(),
+        })
+}
+
+pub fn derived_uuid(namespace: &str, source: &str) -> String {
+    let hex = sha256_hex(format!("{namespace}:{source}").as_bytes());
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
 pub fn now() -> DateTime<Utc> {
     Utc::now()
 }

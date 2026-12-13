@@ -187,6 +187,9 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_messages_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_turns_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='turns';
                  CREATE INDEX IF NOT EXISTS docs_messages_text_search
                     ON docs USING gin (to_tsvector('english',coalesce(body->>'text','')))
                     WHERE collection='messages';
@@ -312,6 +315,53 @@ impl Store {
             .ok()?;
         transaction.commit().ok()?;
         Some(current)
+    }
+
+    pub fn newest_in_thread(&self, collection: &str, thread_id: &str, limit: i64) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
+                &[&collection, &thread_id, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn thread_page(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        before: Option<(&str, Option<&str>)>,
+        limit: i64,
+    ) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        let rows = match before {
+            None => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
+                &[&collection, &thread_id, &limit],
+            ),
+            Some((at, None)) => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                   AND body->>'createdAt' < $3
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
+                &[&collection, &thread_id, &at, &limit],
+            ),
+            Some((at, Some(id))) => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                   AND (body->>'createdAt', id) < ($3::text, $4::text)
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $5",
+                &[&collection, &thread_id, &at, &id, &limit],
+            ),
+        };
+        rows.map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
     }
 
     pub fn count(&self, collection: &str) -> usize {

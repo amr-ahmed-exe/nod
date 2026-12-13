@@ -67,7 +67,23 @@ export interface Bot {
   question: string | null;
   lastMessage: { from: 'owner' | 'bot'; text: string; at: string } | null;
   latestReply: { id: string; at: string } | null;
+  memoryMode?: BotMemoryMode;
+  apps?: string[];
+  skills?: string[];
+  revision?: number;
 }
+
+export const botMemoryModes = [
+  {
+    id: 'own_and_shared',
+    label: 'Own and shared',
+    hint: 'Its own notes plus the notes Nod shares.',
+  },
+  { id: 'shared', label: 'Shared only', hint: 'Only the notes Nod shares.' },
+  { id: 'own', label: 'Own only', hint: 'Only what this bot saves itself.' },
+] as const;
+
+export type BotMemoryMode = (typeof botMemoryModes)[number]['id'];
 
 export function botName(value: string) {
   const name = value.replace(/\s+/gu, ' ').trim();

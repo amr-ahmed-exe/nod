@@ -395,11 +395,26 @@ fn create(ctx: &Ctx) -> Reply {
     };
     let image_id = text(&ctx.body, "imageId").trim().to_string();
     let handle = bots::unique_handle(ctx.store, "", &name, None);
+    let used_avatars: Vec<String> = bots::list_all_bots(ctx.store)
+        .iter()
+        .map(|bot| text(bot, "avatar"))
+        .collect();
+    let avatar = if image_id.is_empty() {
+        super::avatar::pick_clay_avatar(&used_avatars)
+    } else {
+        format!("/api/artifacts/{image_id}")
+    };
     let bot = json!({
         "id": id,
         "name": name,
         "handle": handle,
         "role": "secondary",
+        "job": description,
+        "avatar": avatar,
+        "accent": color,
+        "uid": bots::next_uid(ctx.store),
+        "archivedAt": Value::Null,
+        "retiredAt": Value::Null,
         "description": description,
         "instructions": instructions,
         "memoryMode": memory_mode,
@@ -449,6 +464,9 @@ fn update_agent(ctx: &Ctx, id: &str) -> Reply {
             bot[key] = json!(value.trim());
         }
     }
+    if let Some(value) = ctx.body.get("description").and_then(Value::as_str) {
+        bot["job"] = json!(value.trim());
+    }
     if let Some(mode) = ctx.body.get("memoryMode").and_then(Value::as_str)
         && matches!(mode, "shared" | "own" | "own_and_shared")
     {
@@ -464,12 +482,14 @@ fn update_agent(ctx: &Ctx, id: &str) -> Reply {
         && AGENT_COLORS.contains(&color)
     {
         bot["color"] = json!(color);
+        bot["accent"] = json!(color);
     }
     if ctx.body.get("imageId").is_some() {
         let image = text(&ctx.body, "imageId");
         bot["imageId"] = if image.trim().is_empty() {
             Value::Null
         } else {
+            bot["avatar"] = json!(format!("/api/artifacts/{}", image.trim()));
             json!(image.trim())
         };
     }
@@ -485,7 +505,7 @@ fn update_agent(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(agent_view(&bot))
 }
 
-fn choices(ctx: &Ctx) -> Reply {
+pub(crate) fn choices(ctx: &Ctx) -> Reply {
     let mut apps: Map<String, Value> = Map::new();
     for app in ctx.store.all("apps") {
         let slug = {
@@ -639,35 +659,10 @@ fn new_agent_chat(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn delete_agent(ctx: &Ctx, id: &str) -> Reply {
-    if id == bots::MAIN_BOT_ID {
-        return Reply::error(400, "The Main Bot cannot be deleted.");
+    if let Err(reply) = bots::archive_bot(ctx.store, id) {
+        return *reply;
     }
-    let Some(bot) = bots::get_bot(ctx.store, id) else {
-        return Reply::error(404, "Bot not found.");
-    };
-    let _ = ctx.store.delete("bots", id);
-    for memory in ctx.store.all("memories") {
-        if text(&memory, "botId") == id {
-            let _ = ctx.store.delete("memories", &text(&memory, "id"));
-        }
-    }
-    for mut room in ctx.store.all("rooms") {
-        if let Some(members) = room.get_mut("members").and_then(Value::as_array_mut) {
-            members.retain(|member| member.as_str() != Some(id));
-            let revision = room.get("revision").and_then(Value::as_i64).unwrap_or(1);
-            room["revision"] = json!(revision + 1);
-            let _ = ctx.store.put("rooms", &text(&room, "id"), &room);
-        }
-    }
-    let mut meta = bots::meta(ctx.store);
-    if text(&meta, "activeBotId") == id {
-        meta["activeBotId"] = json!(bots::MAIN_BOT_ID);
-        meta["activeRoom"] = json!("1on1");
-        ctx.store.set_setting("bots_meta", &meta);
-        let thread = text(&bot, "threadId");
-        ctx.store
-            .set_setting("thread", &json!({ "id": thread, "createdAt": iso_now() }));
-    }
+    bots::retire_pending(ctx.store, &bots::remove_schedule);
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "id": id }))
 }
@@ -886,7 +881,7 @@ mod tests {
             store,
             live,
             runtime,
-            owner: "owner-test",
+            owner: crate::api::OWNER,
         })
     }
 

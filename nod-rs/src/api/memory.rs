@@ -1483,7 +1483,11 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
     let sources = source_map(store, &ids);
     let mut notes: Vec<Value> = entries
         .iter()
-        .map(|entry| note_view(entry, &sources))
+        .map(|entry| {
+            let mut note = note_view(entry, &sources);
+            note["bot"] = agent.map_or(Value::Null, |id| json!(id));
+            note
+        })
         .collect();
     notes.sort_by(|left, right| {
         text(right, "updated")

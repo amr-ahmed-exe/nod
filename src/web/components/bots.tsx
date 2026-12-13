@@ -14,7 +14,14 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
-import { botEmojis, botInstructionsLimit, botNameLimit, pickBotName } from '../../shared/bots';
+import {
+  botEmojis,
+  botInstructionsLimit,
+  botMemoryModes,
+  botNameLimit,
+  pickBotName,
+  type BotMemoryMode,
+} from '../../shared/bots';
 import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../shared/clay-avatar';
 import { api, errorMessage } from '../lib/api';
 import { botActivity, botLine, botPath, type Bot } from '../lib/bots';
@@ -1225,6 +1232,128 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   );
 }
 
+interface BotChoices {
+  apps: { slug: string; name: string }[];
+  skills: { name: string; description: string }[];
+}
+
+function AdvancedRow({ bot }: { bot: Bot }) {
+  const [editing, setEditing] = useState(false);
+  const mode = botMemoryModes.find((item) => item.id === (bot.memoryMode ?? 'own_and_shared'));
+  return (
+    <>
+      <button
+        type="button"
+        className="panel-row-head"
+        aria-label="Edit memory, apps and skills"
+        onClick={() => setEditing(true)}
+      >
+        <span>Memory, apps and skills</span>
+        <span className="panel-row-value">{mode?.label}</span>
+        <ChevronRight size={14} aria-hidden="true" className="panel-row-icon" />
+      </button>
+      {editing && <AdvancedDialog bot={bot} onClose={() => setEditing(false)} />}
+    </>
+  );
+}
+
+function toggled(list: string[], key: string) {
+  return list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
+}
+
+function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
+  const [memoryMode, setMemoryMode] = useState<BotMemoryMode>(bot.memoryMode ?? 'own_and_shared');
+  const [apps, setApps] = useState(bot.apps ?? []);
+  const [skills, setSkills] = useState(bot.skills ?? []);
+  const [choices, setChoices] = useState<BotChoices | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<BotChoices>('/api/bots/choices')
+      .then(setChoices)
+      .catch((cause) => setError(errorMessage(cause)));
+  }, []);
+  async function save() {
+    setBusy(true);
+    setError('');
+    try {
+      await changeBot(bot.id, { memoryMode, apps, skills, revision: bot.revision });
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
+      <DialogContent className="instructions-dialog">
+        <DialogTitle>Memory, apps and skills</DialogTitle>
+        <DialogDescription>
+          Choose what {bot.name} can remember and use. Leaving apps or skills unchecked allows all
+          of them. A bot never gets more than Nod has.
+        </DialogDescription>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <fieldset disabled={busy}>
+            <legend>Memory</legend>
+            {botMemoryModes.map((item) => (
+              <label key={item.id} className="panel-check">
+                <input
+                  type="radio"
+                  name="bot-memory-mode"
+                  checked={memoryMode === item.id}
+                  onChange={() => setMemoryMode(item.id)}
+                />
+                <span>{item.label}</span>
+                <span className="panel-row-value">{item.hint}</span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset disabled={busy || !choices}>
+            <legend>Apps</legend>
+            {choices?.apps.map((app) => (
+              <label key={app.slug} className="panel-check">
+                <input
+                  type="checkbox"
+                  checked={apps.includes(app.slug)}
+                  onChange={() => setApps(toggled(apps, app.slug))}
+                />
+                <span>{app.name || app.slug}</span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset disabled={busy || !choices}>
+            <legend>Skills</legend>
+            {choices?.skills.map((skill) => (
+              <label key={skill.name} className="panel-check">
+                <input
+                  type="checkbox"
+                  checked={skills.includes(skill.name)}
+                  onChange={() => setSkills(toggled(skills, skill.name))}
+                />
+                <span>{skill.description}</span>
+              </label>
+            ))}
+          </fieldset>
+          {error && <Notice kind="error">{error}</Notice>}
+          <div className="instructions-dialog-actions">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const PanelContext = createContext<{
   shown: boolean;
   toggle(): void;
@@ -1496,6 +1625,9 @@ export function BotPanel({
               </div>
               <div className="panel-row">
                 <InstructionsRow key={bot.id} bot={bot} />
+              </div>
+              <div className="panel-row">
+                <AdvancedRow key={bot.id} bot={bot} />
               </div>
             </div>
           </>

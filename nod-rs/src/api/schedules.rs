@@ -385,6 +385,11 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
         "baselineObservation": baseline,
         "watch": watch,
         "model": model,
+        "botId": schedule
+            .get("agentId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map_or(Value::Null, |id| json!(id)),
         "monthlyUsd": Value::Null
     })
 }
