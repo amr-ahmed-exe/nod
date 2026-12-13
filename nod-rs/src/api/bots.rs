@@ -878,30 +878,43 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
             .to_string(),
     );
 
-    sections.push(what_nod_can_do(super::local_files::tool_available(store)));
+    sections.push(what_nod_can_do(
+        super::local_files::tool_available(store),
+        role == "main",
+    ));
 
     sections.join("\n\n")
 }
 
 const WHAT_NOD_CAN_DO: &str = "[WHAT NOD CAN DO]\n\
-Answer \"what can you do\" from this map, adjusted to what is connected here: four to six areas, one line each with a concrete example in the owner's terms, saying which need a connection or the desktop app. Then offer one small task that can finish now.\n\
+Answer \"what can you do\" from this map, adjusted to what is connected here: four to six areas, one line each with a concrete example in the owner's terms, saying which need a connection or the desktop app. Then offer one small task that can finish now. With nothing connected, list what works now, such as web research or a file the owner shares, and add one line saying that connecting email or a calendar lets Nod work with those apps too. When an owner rule says not to read an app, offer no task that reads it.\n\
 - Research the web, pages and PDFs.\n\
 - Write documents, sheets, code, charts and pages in its own workspace, and share files.\n\
 - Read and act in connected apps such as Gmail, Calendar, Slack, Notion and Linear, plus community apps and MCP servers.\n\
-- Browse websites and fill forms; each step that changes something asks the owner first.\n\
+- Browse websites, fill forms and sign in with Vault logins; each step that changes something asks the owner first, and a Vault card pays only after the owner approves that one payment.\n\
 - Run work later or on a schedule and track longer work as tasks.\n\
 - Remember lasting facts from the owner's own messages.\n\
-- Chat from Telegram and WhatsApp and speak replies.\n\
+- Chat from Telegram and WhatsApp, and take voice recordings and read replies aloud in the Nod app.\n\
 - Work with files on the owner's computer, only in the desktop app.\n\
 Limits to state when asked: actions beyond reading run only when the owner's words or rules cover them, otherwise Nod asks first; passwords, codes and cards never go through chat; chat apps cannot approve payments; Nod reaches only what is connected here. A tool missing here means not available in this runtime or setting, not that Nod can't: say where it works.";
 
-fn what_nod_can_do(local_files: bool) -> String {
+const BOTS_LINE_MAIN: &str = "- Add bots, helpers for one job such as bills or travel, each with its own chat, avatar, model and instructions; create, change or remove them with the `bots` tool.";
+const BOTS_LINE_OTHER: &str = "In this bot's chat, answer as this bot: lead with what its job covers, then say it can use the same apps and tools as Nod.";
+const DEVICE_LOCAL: &str = "Device access: in work the owner starts here, you can work with files on the owner's computer with the local_files tools. Computer use is not a tool in this build, so do not offer to operate apps on the computer.";
+const DEVICE_REMOTE: &str = "Device access: this runtime cannot reach the owner's computer. Local files work only in the Nod desktop app once the owner turns them on, so say that they work there, not that Nod can't do them.";
+
+fn what_nod_can_do(local_files: bool, main_bot: bool) -> String {
     let access = if local_files {
-        "Device access: in work the owner starts here, you can work with files on the owner's computer with the local_files tools."
+        DEVICE_LOCAL
     } else {
-        "Device access: this runtime cannot reach the owner's computer. Local files work only in the Nod desktop app once the owner turns them on, so say that they work there, not that Nod can't do them."
+        DEVICE_REMOTE
     };
-    format!("{WHAT_NOD_CAN_DO}\n{access}")
+    let bots = if main_bot {
+        BOTS_LINE_MAIN
+    } else {
+        BOTS_LINE_OTHER
+    };
+    format!("{WHAT_NOD_CAN_DO}\n{bots}\n{access}")
 }
 
 pub fn accessible_notes(store: &Store, viewer_bot_id: &str) -> Vec<(String, Value)> {
@@ -2779,6 +2792,8 @@ mod tests {
             )
         );
         assert!(prompt.contains("[WHAT NOD CAN DO]"));
+        assert!(prompt.contains("The server obtains action approvals automatically"));
+        assert!(prompt.contains("Never pause requested work to ask for a manual go-ahead"));
         assert!(prompt.contains("Device access:"));
         let (specs, _) = super::super::chat::build_turn_tools(&store, true, false, MAIN_BOT_ID);
         let browser = specs
@@ -2788,6 +2803,38 @@ mod tests {
             .description
             .clone();
         assert!(browser.contains("Prefer a connected app or MCP account"));
+    }
+
+    #[test]
+    fn the_capability_map_lists_only_what_this_build_does_and_matches_device_access() {
+        let local = what_nod_can_do(true, true);
+        let remote = what_nod_can_do(false, false);
+        assert!(local.contains("with the local_files tools"));
+        assert!(!local.contains("cannot reach the owner's computer"));
+        assert!(remote.contains("cannot reach the owner's computer"));
+        assert!(!remote.contains("with the local_files tools"));
+        assert!(local.contains("with the `bots` tool"));
+        assert!(remote.contains("answer as this bot"));
+        assert!(!remote.contains("with the `bots` tool"));
+        for text in [&local, &remote] {
+            let lower = text.to_ascii_lowercase();
+            assert!(!lower.contains("n8n"));
+            assert!(!lower.contains("ogg"));
+        }
+        let tools: Vec<String> = super::super::chat::build_turn_tools(
+            &Store::open_in_memory().unwrap(),
+            true,
+            false,
+            MAIN_BOT_ID,
+        )
+        .0
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+        for claimed in ["create_page", "schedule_create", "browser", "present"] {
+            assert!(tools.iter().any(|name| name == claimed), "{claimed}");
+        }
+        assert!(!tools.iter().any(|name| name.contains("computer")));
     }
 
     #[test]
