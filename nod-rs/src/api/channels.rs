@@ -777,6 +777,8 @@ fn pinned_channel_agent(
     Ok((target.normalized_url, agent))
 }
 
+const SEND_TIMEOUT: StdDuration = StdDuration::from_secs(30);
+
 struct SendFailure {
     message: String,
     unsent: bool,
@@ -798,6 +800,27 @@ impl SendFailure {
     }
 }
 
+fn transport_failure(
+    service: &str,
+    action: &str,
+    error: &ureq::Transport,
+    secrets: &[String],
+    deadline: StdDuration,
+) -> SendFailure {
+    if crate::llm::timed_out(error) {
+        return SendFailure::uncertain(format!(
+            "{service} {action} did not answer within {} seconds, so Nod stopped waiting. It may or may not have been delivered, and Nod does not send it again by itself.",
+            deadline.as_secs()
+        ));
+    }
+    let detail =
+        crate::runtime::errors::redact_url_queries(&safe_error(&error.to_string(), secrets));
+    SendFailure {
+        message: format!("{service} {action} could not be reached: {detail}"),
+        unsent: transport_unsent(error),
+    }
+}
+
 fn transport_unsent(error: &ureq::Transport) -> bool {
     matches!(
         error.kind(),
@@ -810,10 +833,9 @@ fn transport_unsent(error: &ureq::Transport) -> bool {
 
 fn telegram_call(token: &str, method: &str, body: &Value) -> Result<Value, SendFailure> {
     let url = format!("https://api.telegram.org/bot{}/{}", token.trim(), method);
-    let (pinned_url, agent) =
-        pinned_channel_agent(&url, StdDuration::from_secs(20)).map_err(|error| {
-            SendFailure::unsent(format!("Telegram {method} could not be reached: {error}"))
-        })?;
+    let (pinned_url, agent) = pinned_channel_agent(&url, SEND_TIMEOUT).map_err(|error| {
+        SendFailure::unsent(format!("Telegram {method} could not be reached: {error}"))
+    })?;
     let response = match agent
         .post(&pinned_url)
         .set("Content-Type", "application/json")
@@ -830,10 +852,13 @@ fn telegram_call(token: &str, method: &str, body: &Value) -> Result<Value, SendF
             });
         }
         Err(ureq::Error::Transport(error)) => {
-            return Err(SendFailure {
-                message: format!("Telegram {method} could not be reached."),
-                unsent: transport_unsent(&error),
-            });
+            return Err(transport_failure(
+                "Telegram",
+                method,
+                &error,
+                &[token.to_string()],
+                SEND_TIMEOUT,
+            ));
         }
     };
     let value = response_json(response, "Telegram").map_err(SendFailure::uncertain)?;
@@ -3596,12 +3621,11 @@ fn send_whatsapp(
         payload["context"] = json!({ "message_id": reply });
     }
     let url = format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{phone_id}/messages");
-    let (pinned_url, agent) =
-        pinned_channel_agent(&url, StdDuration::from_secs(20)).map_err(|error| {
-            SendFailure::unsent(format!(
-                "Could not reach WhatsApp to send the reply: {error}"
-            ))
-        })?;
+    let (pinned_url, agent) = pinned_channel_agent(&url, SEND_TIMEOUT).map_err(|error| {
+        SendFailure::unsent(format!(
+            "Could not reach WhatsApp to send the reply: {error}"
+        ))
+    })?;
     let response = match agent
         .post(&pinned_url)
         .set("Authorization", &format!("Bearer {access_token}"))
@@ -3619,10 +3643,13 @@ fn send_whatsapp(
             });
         }
         Err(ureq::Error::Transport(error)) => {
-            return Err(SendFailure {
-                message: "Could not reach WhatsApp to send the reply.".to_string(),
-                unsent: transport_unsent(&error),
-            });
+            return Err(transport_failure(
+                "WhatsApp",
+                "reply",
+                &error,
+                std::slice::from_ref(&access_token),
+                SEND_TIMEOUT,
+            ));
         }
     };
     let value = response_json(response, "WhatsApp").map_err(SendFailure::uncertain)?;
@@ -3783,6 +3810,46 @@ mod tests {
 
     fn secret(value: &str) -> String {
         vault::encrypt_secret(value).unwrap()
+    }
+
+    #[test]
+    fn a_send_that_stalls_names_the_seconds_and_stays_uncertain() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = thread::spawn(move || {
+            let request = server.recv().unwrap();
+            thread::sleep(StdDuration::from_secs(3));
+            drop(request);
+        });
+        let agent = ureq::AgentBuilder::new()
+            .timeout_read(StdDuration::from_secs(1))
+            .build();
+        let error = agent
+            .post(&format!(
+                "http://127.0.0.1:{port}/botsecret-token/sendMessage"
+            ))
+            .send_string("{}")
+            .unwrap_err();
+        let ureq::Error::Transport(error) = error else {
+            panic!("expected a transport error");
+        };
+        let failure = transport_failure(
+            "Telegram",
+            "sendMessage",
+            &error,
+            &["secret-token".to_string()],
+            StdDuration::from_secs(1),
+        );
+        handle.join().unwrap();
+        assert!(!failure.unsent);
+        assert!(
+            failure
+                .message
+                .contains("Telegram sendMessage did not answer within 1 seconds"),
+            "{}",
+            failure.message
+        );
+        assert!(!failure.message.contains("secret-token"));
     }
 
     fn configure_whatsapp(store: &Store) {

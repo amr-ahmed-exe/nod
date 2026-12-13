@@ -218,6 +218,13 @@ fn wait_response(
     }
 }
 
+fn unfinished_message(method: &str, timeout: Duration) -> String {
+    format!(
+        "The private browser did not finish {method} within {} seconds, so Nod stopped it. The page may have changed, so reopen it before continuing. Nod does not run the action again by itself.",
+        timeout.as_secs()
+    )
+}
+
 pub fn call(
     docker: &DockerTransport,
     container: &str,
@@ -286,9 +293,7 @@ pub fn call(
 
     match outcome {
         Ok(Some(result)) => Ok(result),
-        Ok(None) => Err(BridgeError::uncertain(
-            "The private browser did not finish safely. Reopen the page before continuing.",
-        )),
+        Ok(None) => Err(BridgeError::uncertain(unfinished_message(method, timeout))),
         Err(error) => Err(error),
     }
 }
@@ -381,6 +386,18 @@ mod tests {
         assert_eq!(error.code.as_deref(), Some("browser_not_open"));
         assert_eq!(error.detail.as_deref(), Some("Open a page first."));
         assert!(!error.uncertain);
+    }
+
+    #[test]
+    fn a_silent_browser_times_out_with_the_method_and_seconds() {
+        let (_tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
+        let started = Instant::now();
+        let outcome = wait_response(&rx, "req-9", Instant::now() + Duration::from_millis(50));
+        assert!(matches!(outcome, Ok(None)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let message = unfinished_message("currentPage", Duration::from_secs(60));
+        assert!(message.contains("currentPage within 60 seconds"));
+        assert!(message.contains("does not run the action again"));
     }
 
     #[test]

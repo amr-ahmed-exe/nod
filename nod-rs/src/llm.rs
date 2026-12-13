@@ -408,7 +408,7 @@ fn stream_silence(url: &str) -> Duration {
     Duration::from_secs(configured.map_or(default, |value| value.clamp(1, 3600)))
 }
 
-fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+pub(crate) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(next) = current {
         if let Some(io) = next.downcast_ref::<std::io::Error>()

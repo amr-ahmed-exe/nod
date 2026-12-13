@@ -90,7 +90,7 @@ sequenceDiagram
   Note over Server: a chunk or frame line is skipped<br/>a missing or different id is uncertain
 ```
 
-The bridge accepts one of three methods: `act`, `currentPage` and `screenshot`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. The server never repeats an uncertain action.
+The bridge accepts one of three methods: `act`, `currentPage` and `screenshot`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. Each call has a deadline: 30 seconds for an action, 10 for reading the page and 12 for a screenshot. A call that does not answer in time is cancelled with an error naming the method and the seconds, and the server never repeats an uncertain action.
 
 When the browser misses a deadline, is interrupted or doesn't close within five seconds, Nod stops waiting and treats the result as uncertain. A later attempt is a new action that needs a new snapshot and, for a mutation, a new approval.
 
