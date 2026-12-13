@@ -31,7 +31,7 @@ Select **New bot** in the **New chat** menu, at the end of the **Your bots** lis
 | **Model**         | Your model                                 | The model its chat runs on. You can also change it under **Model** in the chat.  |
 | **Memory**        | **Shared**                                 | **Shared**, **Own** or **Own + read shared**. See [Memory](#memory).             |
 | **Apps**          | All                                        | Under **More**. The connected apps or accounts it may use.                       |
-| **Skills**        | All                                        | Under **More**. This build has no skills, so the list is empty.                  |
+| **Skills**        | All                                        | Under **More**. A list of capabilities; learned skills are shared by every bot.  |
 
 **Start from** at the top fills the form from a template: **Research**, **Writer**, **Planner** or **Tutor**. Each has a name, a color, a purpose and short generic instructions you can change.
 

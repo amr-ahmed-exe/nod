@@ -22,6 +22,7 @@ pub mod onboarding;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+pub mod procedure;
 mod schedule_runner;
 pub mod schedules;
 pub mod speech;

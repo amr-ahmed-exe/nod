@@ -2202,6 +2202,7 @@ dependencies = [
  "sha2 0.10.9",
  "tao",
  "tiny_http",
+ "unicode-normalization",
  "ureq",
  "windows-sys 0.60.2",
  "winresource",

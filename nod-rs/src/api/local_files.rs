@@ -333,7 +333,7 @@ fn secret_under_root(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-fn home_directory() -> Option<PathBuf> {
+pub(crate) fn home_directory() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from)
         && !home.as_os_str().is_empty()
     {

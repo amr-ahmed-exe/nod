@@ -62,6 +62,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
         let interval = tick_seconds();
         loop {
             run_due(&store, &live, Utc::now());
+            super::procedure::sweep(&store, &live);
             thread::sleep(Duration::from_secs(interval));
         }
     });

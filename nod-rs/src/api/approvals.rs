@@ -270,6 +270,9 @@ fn execute(
             })
         }
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, action),
+        super::memory::added::APPROVED_KIND => {
+            super::memory::added::execute_approved(store, action)
+        }
         kind if kind.starts_with("browser_") => {
             super::browser::execute_approved(runtime, live, kind, action)
         }

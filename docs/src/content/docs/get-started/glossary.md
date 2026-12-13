@@ -18,7 +18,7 @@ This page explains the words you'll meet in these docs. Select a term to read th
 | [Background check](/use/schedules/)      | Not available in this build. Nod doesn't watch app activity; only a schedule you set starts a timed run.                                         |
 | [Nudge](/use/nudges/)                    | Not available in this build. Nod doesn't read apps on a timer or prepare work in the background.                                                 |
 | [Memory](/use/memory/)                   | What Nod remembers about you from what you tell it. You can see and edit it in **Settings → Memory**.                                            |
-| [Skill](/how-it-works/skills/)           | Not available in this build. Nod reads the bot's instructions and memory notes instead.                                                          |
+| [Skill](/how-it-works/skills/)           | The steps for one kind of task, learned by Nod, written by you or added from another agent. A skill never grants permission.                     |
 
 ## Nod's computer
 
