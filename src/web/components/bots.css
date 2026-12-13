@@ -475,6 +475,7 @@
 }
 :root[data-desktop='true'] .chat-top {
   top: 8px;
+  right: calc(16px + var(--window-controls-clearance, 0px));
   z-index: 21;
 }
 :root[data-desktop='true'] :is(.chat-pill, .chat-top-tools) {

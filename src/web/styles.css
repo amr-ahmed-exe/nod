@@ -63,6 +63,9 @@ body {
     100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
   );
 }
+:root[data-desktop='true'][data-window-controls='true'] {
+  --window-controls-clearance: 124px;
+}
 :root[data-desktop='true'] body {
   padding-top: var(--desktop-titlebar-height);
 }
