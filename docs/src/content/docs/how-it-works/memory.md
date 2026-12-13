@@ -61,13 +61,13 @@ Archived notes and notes marked sensitive while sensitive details are off don't 
 
 Notes hold what lasts. For everything else, Pi searches the current chat with `history_search`. It matches any word of `query`, and `from`, `to` and `before` (dates as YYYY-MM-DD in your time zone) keep messages sent in that range. Alone, they list that period. `order` is `relevance` or `newest`, `cursor` continues from `nextCursor`, and `around` returns one message with the five before and after it. A match carries its date, the chat it came from when a bot sent it, and at most 1,200 characters, with `shortened` set when it was cut. Dates filter when messages were sent, not when their events happened. The search never leaves the current conversation and uses no model call.
 
-Nod does not run a model step to plan or rank recall before each turn. Notes enter the prompt as the budgeted `[YOUR MEMORY]` block, and Pi reads more with the tools above.
+Before each chat turn you start, Nod also builds a short `[MEMORY EVIDENCE]` block for your message. When a model is available and the monthly spending limit is not reached, one model step plans which notes and which earlier messages of this chat matter, Nod searches the chat with the planned queries, and a second step ranks what it found. The two steps share a deadline of eight seconds and each sees at most 48,000 characters of notes and messages, all treated as data. The block carries at most 12 notes (40 when the step counts or compares) and 15 messages (30 for a count or comparison), cut to 7,000 characters, and skips notes that look like secrets and the message you just sent. With no model, over the limit, past the deadline or on a reply Nod cannot read, it falls back to keyword matches of your message against your notes and this chat, with no model call. Notes still enter the prompt as the budgeted `[YOUR MEMORY]` block, and Pi reads more with the tools above.
 
 ### Language
 
 Every prompt, including schedule runs, carries one short sample of your latest message and one of Nod's latest message, each cut at 60 characters. Nod writes everything you see, questions and button labels included, in the language of your latest message, falls back to Nod's latest message when that is too short to tell, and uses English before you write anything. An explicit request about Nod's language wins. Web pages, email and account names never choose the language. The samples come from stored messages, so choosing the language costs no model call.
 
-Each note has its path, area, text, status, update time and bot. A note can also have a source, an expiry and a fact object. An expired note leaves the active list on the next view and goes to the archive with reason `expired`.
+Each note has its path, area, text, status, update time and bot. A note the background learner saves in shared memory from a bot with **Shared** memory names that bot, and its sources show the chat they came from; a note moved to shared memory from a bot keeps that bot too. A note can also have a source, an expiry and a fact object. An expired note leaves the active list on the next view and goes to the archive with reason `expired`.
 
 ## Edit, archive or forget
 
@@ -85,7 +85,7 @@ A note is text, not permission. A page or an email can't create one, and a note 
 
 ## Where this is enforced
 
-[`nod-rs/src/api/memory.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory.rs) stores notes and applies the sensitive filter. [`memory/learning.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/learning.rs) is the background learner and [`memory/recall.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/recall.rs) holds `memory_read` and `history_search`. [`nod-rs/src/api/bots.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/bots.rs) builds the bot prompt. [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) keeps the notes and archive.
+[`nod-rs/src/api/memory.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory.rs) stores notes and applies the sensitive filter. [`memory/learning.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/learning.rs) is the background learner and [`memory/brief.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/brief.rs) builds the evidence block and [`memory/recall.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/recall.rs) holds `memory_read` and `history_search`. [`nod-rs/src/api/bots.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/bots.rs) builds the bot prompt. [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) keeps the notes and archive.
 
 ## Related resources
 

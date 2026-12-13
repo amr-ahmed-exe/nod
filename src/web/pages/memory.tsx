@@ -248,6 +248,7 @@ function Sources({
         )}
         {source.at && (
           <figcaption>
+            {source.chat ? `${source.chat} · ` : ''}
             {channels[source.channel ?? 'web'] ?? source.channel} ·{' '}
             {formatDayLabel(source.at, format)}
           </figcaption>

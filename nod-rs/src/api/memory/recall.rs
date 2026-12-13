@@ -80,7 +80,7 @@ fn hit(message: &Value, zone: &str, names: &std::collections::HashMap<String, St
     out
 }
 
-fn usable(message: &Value) -> bool {
+pub(super) fn usable(message: &Value) -> bool {
     let role = text(message, "role");
     (role == "user" || role == "assistant")
         && !text(message, "text").trim().is_empty()
@@ -233,6 +233,7 @@ mod tests {
             expires: None,
             fact: None,
             quote: None,
+            bot: None,
         };
         let id = (!agent.is_empty()).then_some(agent);
         store

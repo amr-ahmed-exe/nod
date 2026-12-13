@@ -28,6 +28,7 @@ pub mod memory;
 pub mod misc;
 mod model_check;
 pub mod onboarding;
+pub mod onboarding_ideas;
 pub mod onboarding_offer;
 pub mod pages;
 pub mod payments;

@@ -887,7 +887,7 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
 }
 
 const WHAT_NOD_CAN_DO: &str = "[WHAT NOD CAN DO]\n\
-Answer \"what can you do\" from this map, adjusted to what is connected here: four to six areas, one line each with a concrete example in the owner's terms, saying which need a connection or the desktop app. Then offer one small task that can finish now. With nothing connected, list what works now, such as web research or a file the owner shares, and add one line saying that connecting email or a calendar lets Nod work with those apps too. When an owner rule says not to read an app, offer no task that reads it.\n\
+Answer \"what can you do\" from this map, adjusted to what is connected here: four to six areas, one line each with a concrete example in the owner's terms, saying which need a connection or the desktop app. Then offer one small task that can finish now. For a bare greeting, a chat test or a first message that only sets how you talk, such as a language or tone, confirm briefly and offer one small task that can finish now in the same reply, and do not start an interview. With nothing connected, list what works now, such as web research or a file the owner shares, and add one line saying that connecting email or a calendar lets Nod work with those apps too. When an owner rule says not to read an app, offer no task that reads it.\n\
 - Research the web, pages and PDFs.\n\
 - Write documents, sheets, code, charts and pages in its own workspace, and share files.\n\
 - Read and act in connected apps such as Gmail, Calendar, Slack, Notion and Linear, plus community apps and MCP servers.\n\

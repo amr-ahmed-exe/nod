@@ -302,11 +302,49 @@ fn update(call: &Call<'_>) -> ToolExecResult {
     reply(json!({ "ok": true, "id": id }))
 }
 
+const LANGUAGE_SAMPLE_CHARS: usize = 60;
+
+fn language_notice(store: &Store, task: &Value) -> Option<String> {
+    let since = text(task, "createdAt");
+    let seen = text(task, "languageSeen");
+    let latest = store
+        .newest_messages("user", 5)
+        .into_iter()
+        .find(|message| {
+            message.get("fromAgent").and_then(Value::as_bool) != Some(true)
+                && message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
+                && !text(message, "text").trim().is_empty()
+        })?;
+    if text(&latest, "createdAt") <= since || text(&latest, "id") == seen {
+        return None;
+    }
+    let body = text(&latest, "text");
+    let sample: String = body.trim().chars().take(LANGUAGE_SAMPLE_CHARS).collect();
+    let cut = if body.trim().chars().count() > LANGUAGE_SAMPLE_CHARS {
+        "\u{2026}"
+    } else {
+        ""
+    };
+    store.patch(
+        "tasks",
+        &text(task, "id"),
+        &json!({ "languageSeen": text(&latest, "id") }),
+    )?;
+    Some(format!(
+        "The owner wrote again since this task started, so this task is not finished yet. Language sample of their latest message: \"{sample}{cut}\". Owner-facing text follows the language of their latest message. If your result is not in that language, call finish again with the result in it; otherwise call finish again unchanged."
+    ))
+}
+
 fn finish(call: &Call<'_>) -> ToolExecResult {
     let id = text(call.args, "id");
     let result = clip(&text(call.args, "result"), RESULT_CHARS);
     if result.is_empty() {
         return error("Finish a task with a short result.");
+    }
+    if let Ok(task) = find_open(call.store, &id)
+        && let Some(notice) = language_notice(call.store, &task)
+    {
+        return error(notice);
     }
     match close_task(call.store, call.live, &id, &result) {
         Ok(()) => {
@@ -741,6 +779,35 @@ mod tests {
                 .iter()
                 .all(|turn| text(turn, "status") == "cancelled")
         );
+    }
+
+    #[test]
+    fn finishing_after_the_owner_wrote_again_asks_for_their_language_once() {
+        let store = Store::open_in_memory().unwrap();
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "t", "doneWhen": "d", "message": "ok", "key": "k" }),
+        );
+        let id = text(&store.all("tasks")[0], "id");
+        let finish = |result: &str| {
+            call_with(
+                &store,
+                json!({ "action": "finish", "id": id, "result": result }),
+            )
+        };
+        store
+            .put(
+                "messages",
+                "owner-late",
+                &json!({ "id": "owner-late", "threadId": "t", "role": "user", "text": "Please answer in French from now on", "createdAt": "2999-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        let held = finish("All set");
+        assert!(held.is_error);
+        assert!(held.content.contains("Please answer in French"));
+        assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "open");
+        assert!(!finish("Tout est pret").is_error);
+        assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "done");
     }
 
     #[test]

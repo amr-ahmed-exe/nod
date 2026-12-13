@@ -14,6 +14,8 @@ const MESSAGE_LIMIT: usize = 8;
 const MESSAGE_CHARS: usize = 600;
 const RESULT_CHARS: usize = 800;
 const FIELD_CHARS: usize = 20_000;
+const EVENTS_PRUNE_ABOVE: usize = 2_000;
+const EVENTS_KEEP: usize = 1_000;
 
 static RUNNING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -31,7 +33,24 @@ pub fn record_use(store: &Store, turn_id: &str, kind: &str, name: &str) {
         return;
     }
     list.push(json!(name));
+    doc["at"] = json!(iso_now());
     let _ = store.put(SKILL_EVENTS, turn_id, &doc);
+}
+
+fn prune_events(store: &Store) {
+    if store.count(SKILL_EVENTS) <= EVENTS_PRUNE_ABOVE {
+        return;
+    }
+    let mut events: Vec<(String, String)> = store
+        .pairs(SKILL_EVENTS)
+        .into_iter()
+        .map(|(id, doc)| (text(&doc, "at"), id))
+        .collect();
+    events.sort();
+    let excess = events.len().saturating_sub(EVENTS_KEEP);
+    for (_, id) in events.into_iter().take(excess) {
+        store.delete(SKILL_EVENTS, &id);
+    }
 }
 
 fn used_names(store: &Store, turn_ids: &[String], kind: &str) -> HashSet<String> {
@@ -52,9 +71,9 @@ fn used_names(store: &Store, turn_ids: &[String], kind: &str) -> HashSet<String>
         .collect()
 }
 
-pub fn settle_turn(store: &Store, turn_id: &str) {
+pub fn settle_turn(store: &Store, turn_id: &str, ended_on_error: bool) {
     for name in used_names(store, &[turn_id.to_string()], "read") {
-        skills::record_outcome(store, &name, true);
+        skills::record_outcome(store, &name, !ended_on_error);
     }
 }
 
@@ -238,6 +257,7 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
         }
         *last = Some(std::time::Instant::now());
     }
+    prune_events(store);
     let since = crate::util::iso(crate::util::now() - chrono::Duration::hours(RECENT_HOURS));
     for task in store.matching_field("tasks", "state", &["done".to_string()]) {
         let id = text(&task, "id");
@@ -461,5 +481,52 @@ mod tests {
             inspect_task(&store, "task-1", &ask_down, &keep()),
             Err("model_failed".to_string())
         );
+    }
+
+    #[test]
+    fn a_turn_that_ends_on_a_failed_tool_marks_the_skills_it_read_stale() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store, "pay-bill", false);
+        for turn in ["turn-a", "turn-b"] {
+            record_use(&store, turn, "read", "pay-bill");
+        }
+        settle_turn(&store, "turn-a", true);
+        assert_eq!(
+            store.get("memory_skills", "pay-bill").unwrap()["failures"],
+            json!(1)
+        );
+        assert_ne!(
+            store.get("memory_skills", "pay-bill").unwrap()["stale"],
+            json!(true)
+        );
+        settle_turn(&store, "turn-b", true);
+        assert_eq!(
+            store.get("memory_skills", "pay-bill").unwrap()["stale"],
+            json!(true)
+        );
+        record_use(&store, "turn-c", "read", "pay-bill");
+        settle_turn(&store, "turn-c", false);
+        assert_ne!(
+            store.get("memory_skills", "pay-bill").unwrap()["stale"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn skill_events_are_pruned_to_the_newest_ones() {
+        let store = Store::open_in_memory().unwrap();
+        for index in 0..(EVENTS_PRUNE_ABOVE + 5) {
+            store
+                .put(
+                    SKILL_EVENTS,
+                    &format!("turn-{index}"),
+                    &json!({ "read": [], "changed": [], "at": format!("2026-01-01T00:{:02}:{:02}.000Z", index / 60, index % 60) }),
+                )
+                .unwrap();
+        }
+        prune_events(&store);
+        assert_eq!(store.count(SKILL_EVENTS), EVENTS_KEEP);
+        assert!(store.exists(SKILL_EVENTS, &format!("turn-{}", EVENTS_PRUNE_ABOVE + 4)));
+        assert!(!store.exists(SKILL_EVENTS, "turn-0"));
     }
 }

@@ -35,6 +35,7 @@ const FULL_NOTE: &str = "Memory is full. Forget a note first.";
 const FULL_SKILL: &str = "Memory is full. Forget a note or a skill first.";
 
 pub(crate) mod added;
+pub(crate) mod brief;
 pub(crate) mod learning;
 pub(crate) mod recall;
 pub(crate) mod skills;
@@ -60,6 +61,7 @@ struct Entry {
     expires: Option<String>,
     fact: Option<Value>,
     quote: Option<String>,
+    bot: Option<String>,
 }
 
 #[derive(Clone)]
@@ -635,6 +637,9 @@ fn entry_json(entry: &Entry) -> Value {
     if let Some(quote) = &entry.quote {
         object.insert("quote".to_string(), json!(quote));
     }
+    if let Some(bot) = &entry.bot {
+        object.insert("bot".to_string(), json!(bot));
+    }
     value
 }
 
@@ -793,6 +798,11 @@ fn parse_entry(raw: &Value) -> Option<Entry> {
         .get("quote")
         .and_then(Value::as_str)
         .and_then(|value| valid_lines(value, 400));
+    let bot = map
+        .get("bot")
+        .and_then(Value::as_str)
+        .filter(|value| is_uuid(value))
+        .map(str::to_string);
     if sources.is_empty() && edited.is_none() && origin != "email" {
         return None;
     }
@@ -808,6 +818,7 @@ fn parse_entry(raw: &Value) -> Option<Entry> {
         expires,
         fact,
         quote,
+        bot,
     })
 }
 
@@ -1478,16 +1489,22 @@ fn has_card_number(value: &str) -> bool {
 
 fn source_map(store: &Store, ids: &[String]) -> Vec<(String, Value)> {
     let current = chat::current_thread(store);
+    let names = bots::bot_names(store);
     ids.iter()
         .filter_map(|id| {
             let message = store.get("messages", id)?;
-            let value = json!({
+            let bot = text(&message, "botId");
+            let mut value = json!({
                 "id": id,
                 "text": text(&message, "text"),
                 "at": text(&message, "createdAt"),
                 "channel": "web",
                 "canOpenInCurrentChat": text(&message, "threadId") == current
             });
+            if !bot.is_empty() && bot != bots::MAIN_BOT_ID {
+                value["chat"] = json!(names.get(&bot).cloned().unwrap_or_else(|| bot.clone()));
+                value["botId"] = json!(bot);
+            }
             Some((id.clone(), value))
         })
         .collect()
@@ -1598,7 +1615,11 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
         .iter()
         .map(|entry| {
             let mut note = note_view(entry, &sources);
-            note["bot"] = agent.map_or(Value::Null, |id| json!(id));
+            note["bot"] = entry
+                .bot
+                .as_deref()
+                .or(agent)
+                .map_or(Value::Null, |id| json!(id));
             note
         })
         .collect();
@@ -1689,6 +1710,7 @@ fn add_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
         expires: input.expires,
         fact: None,
         quote: None,
+        bot: None,
     };
     let path = entry_path(&entry);
     entries.push(entry.clone());
@@ -1934,6 +1956,7 @@ fn restore_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
         expires,
         fact: item.entry.fact.clone(),
         quote: item.entry.quote.clone(),
+        bot: item.entry.bot.clone(),
     };
     let restored_path = entry_path(&restored);
     prospective.push(restored.clone());
@@ -2112,6 +2135,7 @@ fn import_notes(ctx: &Ctx, agent: Option<&str>) -> Reply {
             expires: None,
             fact: None,
             quote: None,
+            bot: None,
         };
         prospective.push(entry.clone());
         writes.push(entry);
@@ -2319,6 +2343,7 @@ fn share_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
             expires: entry.expires.clone(),
             fact: entry.fact.clone(),
             quote: entry.quote.clone(),
+            bot: Some(id.to_string()),
         };
         shared.push(moved.clone());
         let archive = read_archive(ctx.store, owner, None);
@@ -3524,6 +3549,7 @@ mod tests {
                     expires: None,
                     fact: None,
                     quote: None,
+                    bot: None,
                 },
                 archived: recent_stamp(index * 2 + 1),
                 reason: "manual".to_string(),

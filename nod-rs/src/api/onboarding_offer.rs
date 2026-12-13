@@ -6,6 +6,7 @@ use crate::util::{iso, iso_now, now, parse_iso, uuid};
 use chrono::{Duration, NaiveTime, Timelike};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const SETTING: &str = "onboarding_offer";
 const QUIET_MINUTES: i64 = 2;
@@ -158,6 +159,40 @@ fn chosen(email: bool, profile: &str, offered: &std::collections::HashSet<String
     picks
 }
 
+#[derive(Clone)]
+pub(crate) struct Card {
+    pub title: String,
+    pub pitch: Option<String>,
+    pub source: String,
+    pub ongoing: bool,
+    pub daily: bool,
+    pub origin: &'static str,
+}
+
+impl Card {
+    fn fixed(idea: &Idea) -> Self {
+        Self {
+            title: idea.title.to_string(),
+            pitch: Some(idea.pitch.to_string()),
+            source: idea.source.to_string(),
+            ongoing: idea.ongoing,
+            daily: idea.daily,
+            origin: "fixed",
+        }
+    }
+}
+
+pub(crate) fn fixed_cards(
+    email: bool,
+    profile: &str,
+    offered: &std::collections::HashSet<String>,
+) -> Vec<Card> {
+    chosen(email, profile, offered)
+        .iter()
+        .map(Card::fixed)
+        .collect()
+}
+
 fn capitalised(value: &str) -> String {
     let mut characters = value.chars();
     characters
@@ -172,29 +207,48 @@ pub(crate) fn compose(
     profile: &str,
     offered: &std::collections::HashSet<String>,
 ) -> Option<(String, String, Vec<Value>)> {
-    let picks = chosen(email, profile, offered);
+    compose_cards(connected, fixed_cards(email, profile, offered), None)
+}
+
+pub(crate) fn compose_cards(
+    connected: Option<&str>,
+    picks: Vec<Card>,
+    looked_at: Option<&str>,
+) -> Option<(String, String, Vec<Value>)> {
     let first = picks.first()?;
-    let opening = connected.map(|name| format!("Done, {name} is connected."));
+    let opening = connected.map(|name| match looked_at {
+        Some(_) => format!("Done, {name} is connected. I took a quick look and"),
+        None => format!("Done, {name} is connected."),
+    });
     let several = picks.len() > 1;
+    let spoken = picks.iter().all(|pick| pick.pitch.is_some());
     let ask = if first.ongoing {
         "Want me to set it up?"
     } else {
         "Want me to start?"
     };
-    let intro = if several {
-        let count = if picks.len() == 2 { "two" } else { "three" };
-        match &opening {
-            Some(opening) => format!("{opening} Here are {count} things I can do:"),
-            None => format!("Here are {count} things I can do:"),
+    let count = if picks.len() == 2 { "two" } else { "three" };
+    let intro = match (&opening, looked_at, several) {
+        (Some(opening), Some(_), true) => format!("{opening} here are {count} things I can do:"),
+        (Some(opening), None, true) => format!("{opening} Here are {count} things I can do:"),
+        (None, _, true) => format!("Here are {count} things I can do:"),
+        (Some(opening), _, false) if spoken => format!(
+            "{opening} I can {}. {ask}",
+            first.pitch.clone().unwrap_or_default()
+        ),
+        (None, _, false) if spoken => {
+            format!("I can {}. {ask}", first.pitch.clone().unwrap_or_default())
         }
-    } else {
-        match &opening {
-            Some(opening) => format!("{opening} I can {}. {ask}", first.pitch),
-            None => format!("I can {}. {ask}", first.pitch),
-        }
+        (_, _, false) => format!(
+            "Here\u{2019}s one thing I can do: \u{201c}{}\u{201d}. {ask}",
+            first.title
+        ),
     };
     let items: Vec<String> = if several {
-        picks.iter().map(|pick| capitalised(pick.pitch)).collect()
+        picks
+            .iter()
+            .map(|pick| capitalised(pick.pitch.as_deref().unwrap_or(&pick.title)))
+            .collect()
     } else {
         Vec::new()
     };
@@ -219,9 +273,11 @@ pub(crate) fn compose(
                 "title": pick.title,
                 "source": pick.source,
                 "kind": if pick.ongoing { "ongoing" } else { "now" },
-                "pitch": pick.pitch,
-                "origin": "fixed"
+                "origin": pick.origin
             });
+            if let Some(pitch) = &pick.pitch {
+                task["pitch"] = json!(pitch);
+            }
             if pick.daily {
                 task["daily"] = json!(true);
             }
@@ -291,16 +347,22 @@ pub(crate) enum Outcome {
     Posted,
 }
 
-pub(crate) fn offer_due(store: &Store) -> Outcome {
+enum Check {
+    Waiting,
+    Closed,
+    Ready { main: Value, thread: String },
+}
+
+fn check(store: &Store) -> Check {
     let Some(state) = store.setting(SETTING) else {
-        return Outcome::Closed;
+        return Check::Closed;
     };
     if state.get("closedAt").is_some() {
-        return Outcome::Closed;
+        return Check::Closed;
     }
     let close = || {
         store.update_setting(SETTING, &json!({ "closedAt": iso_now() }));
-        Outcome::Closed
+        Check::Closed
     };
     let Some(requested) = parse_iso(&text(&state, "requestedAt")) else {
         return close();
@@ -311,23 +373,34 @@ pub(crate) fn offer_due(store: &Store) -> Outcome {
         return close();
     }
     if now() < requested + Duration::minutes(QUIET_MINUTES) || quiet_now(store) {
-        return Outcome::Waiting;
+        return Check::Waiting;
     }
     let Some(main) = bots::main_bot(store) else {
-        return Outcome::Waiting;
+        return Check::Waiting;
     };
     let thread = text(&main, "threadId");
     if thread.is_empty() {
-        return Outcome::Waiting;
+        return Check::Waiting;
     }
-    let profile = store
+    Check::Ready { main, thread }
+}
+
+fn profile_of(store: &Store) -> String {
+    store
         .get("memories", "onboarding")
         .map(|note| text(&note, "text"))
-        .unwrap_or_default();
-    let offered = learning::offered_titles(store);
-    let app = email_app(store);
-    let Some((body, intro, tasks)) = compose(app, app.is_some(), &profile, &offered) else {
-        return close();
+        .unwrap_or_default()
+}
+
+fn post(
+    store: &Store,
+    main: &Value,
+    thread: &str,
+    composed: Option<(String, String, Vec<Value>)>,
+) -> Outcome {
+    let Some((body, intro, tasks)) = composed else {
+        store.update_setting(SETTING, &json!({ "closedAt": iso_now() }));
+        return Outcome::Closed;
     };
     let id = uuid();
     let message = json!({
@@ -335,7 +408,7 @@ pub(crate) fn offer_due(store: &Store) -> Outcome {
         "owner": super::OWNER,
         "threadId": thread,
         "botId": bots::MAIN_BOT_ID,
-        "botName": text(&main, "name"),
+        "botName": text(main, "name"),
         "botRole": "main",
         "role": "assistant",
         "text": body,
@@ -360,13 +433,59 @@ pub(crate) fn offer_due(store: &Store) -> Outcome {
     Outcome::Posted
 }
 
+fn fixed_offer(store: &Store) -> Option<(String, String, Vec<Value>)> {
+    let app = email_app(store);
+    compose(
+        app,
+        app.is_some(),
+        &profile_of(store),
+        &learning::offered_titles(store),
+    )
+}
+
+pub(crate) fn offer_due(store: &Store) -> Outcome {
+    match check(store) {
+        Check::Waiting => Outcome::Waiting,
+        Check::Closed => Outcome::Closed,
+        Check::Ready { main, thread } => post(store, &main, &thread, fixed_offer(store)),
+    }
+}
+
+static PREPARING: AtomicBool = AtomicBool::new(false);
+
 pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
     if store.setting(SETTING).is_none() {
         return;
     }
-    if offer_due(store) == Outcome::Posted {
-        live.broadcast(&json!({ "type": "refresh" }));
+    if !matches!(check(store), Check::Ready { .. }) {
+        return;
     }
+    if super::onboarding_ideas::mined_accounts(store).is_empty() {
+        if offer_due(store) == Outcome::Posted {
+            live.broadcast(&json!({ "type": "refresh" }));
+        }
+        return;
+    }
+    if PREPARING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let store = Arc::clone(store);
+    let live = Arc::clone(live);
+    std::thread::spawn(move || {
+        let mined = super::onboarding_ideas::mine_connected(&store, &live);
+        let outcome = match check(&store) {
+            Check::Ready { main, thread } => {
+                let composed = mined.or_else(|| fixed_offer(&store));
+                post(&store, &main, &thread, composed)
+            }
+            Check::Waiting => Outcome::Waiting,
+            Check::Closed => Outcome::Closed,
+        };
+        PREPARING.store(false, Ordering::SeqCst);
+        if outcome == Outcome::Posted {
+            live.broadcast(&json!({ "type": "refresh" }));
+        }
+    });
 }
 
 #[cfg(test)]

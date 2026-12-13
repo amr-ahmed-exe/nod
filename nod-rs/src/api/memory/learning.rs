@@ -208,8 +208,13 @@ fn index_lines(entries: &[Entry]) -> String {
         } else {
             ""
         };
+        let attribution = entry
+            .bot
+            .as_ref()
+            .map(|bot| format!(" (bot {bot})"))
+            .unwrap_or_default();
         let line = format!(
-            "{}: {}{tentative}\n",
+            "{}: {}{tentative}{attribution}\n",
             entry_path(entry),
             entry.text.replace('\n', " ")
         );
@@ -219,6 +224,16 @@ fn index_lines(entries: &[Entry]) -> String {
         out.push_str(&line);
     }
     out
+}
+
+fn attributed_bot(attribute: bool, supporting: &[&OwnerText]) -> Option<String> {
+    if !attribute {
+        return None;
+    }
+    supporting
+        .first()
+        .map(|message| message.bot_id.clone())
+        .filter(|bot| !bot.is_empty() && bot != bots::MAIN_BOT_ID)
 }
 
 fn union(first: &[String], second: &[String]) -> Vec<String> {
@@ -264,6 +279,7 @@ fn plan(
     messages: &[OwnerText],
     ops: &[Value],
     sensitive: bool,
+    attribute: bool,
     now_at: &str,
 ) -> (Change, Vec<Rejection>) {
     let mut entries = entries.to_vec();
@@ -392,6 +408,7 @@ fn plan(
             } else {
                 slug_for(&entries, &area, &body)
             };
+            let attributed = attributed_bot(attribute, &supporting);
             let entry = Entry {
                 area: area.clone(),
                 slug,
@@ -404,6 +421,7 @@ fn plan(
                 expires,
                 fact,
                 quote: kept,
+                bot: attributed,
             };
             let path = entry_path(&entry);
             entries.push(entry);
@@ -454,7 +472,14 @@ fn write_scope(
     }
     let before = read_entries(store, OWNER, agent);
     let now_at = iso_now();
-    let (change, rejected) = plan(&before, messages, ops, settings.sensitive, &now_at);
+    let (change, rejected) = plan(
+        &before,
+        messages,
+        ops,
+        settings.sensitive,
+        agent.is_none(),
+        &now_at,
+    );
     if !rejected.is_empty() {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for reason in &rejected {
@@ -822,6 +847,7 @@ mod tests {
             expires: None,
             fact: None,
             quote: None,
+            bot: None,
         };
         store
             .put(
@@ -912,6 +938,53 @@ mod tests {
         );
         let never = |_: &str, _: &str| -> Result<String, String> { panic!("saving is off") };
         assert_eq!(reflect_batch(&store, &never), Sweep::Learned(0));
+    }
+
+    #[test]
+    fn a_note_learned_in_a_shared_mode_bot_chat_names_that_bot_in_the_shared_tree() {
+        let store = Store::open_in_memory().unwrap();
+        start(&store);
+        store
+            .put(
+                "bots",
+                BOT,
+                &json!({ "id": BOT, "name": "Cook", "role": "secondary", "memoryMode": "shared", "archivedAt": Value::Null }),
+            )
+            .unwrap();
+        put(
+            &store,
+            FIRST,
+            "user",
+            "I adopted a dog named Biscuit",
+            "2026-01-02T10:00:00.000Z",
+            BOT,
+        );
+        put(
+            &store,
+            SECOND,
+            "user",
+            "My sister lives in Cairo",
+            "2026-01-02T10:01:00.000Z",
+            "",
+        );
+        let ask = |_: &str, _: &str| {
+            reply(&[
+                add(
+                    1,
+                    "adopted a dog named Biscuit",
+                    "Owns a dog named Biscuit",
+                    false,
+                ),
+                json!({ "op": "add", "area": "people", "slug": "sister", "text": "Sister lives in Cairo", "sensitive": false, "m": [2], "quote": "sister lives in Cairo" }),
+            ])
+        };
+        assert_eq!(reflect_batch(&store, &ask), Sweep::Learned(2));
+        let entries = read_entries(&store, OWNER, None);
+        let dog = entries.iter().find(|entry| entry.slug != "sister").unwrap();
+        let sister = entries.iter().find(|entry| entry.slug == "sister").unwrap();
+        assert_eq!(dog.bot.as_deref(), Some(BOT));
+        assert_eq!(sister.bot, None);
+        assert!(index_lines(&entries).contains(&format!("(bot {BOT})")));
     }
 
     #[test]

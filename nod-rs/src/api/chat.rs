@@ -1040,8 +1040,21 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 &prompt,
             )
         };
-        let system_prompt =
-            bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group);
+        let system_prompt = {
+            let base =
+                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group);
+            match super::memory::brief::for_turn(
+                &worker_store,
+                &worker_live,
+                &worker_bot_id,
+                &thread_for_worker,
+                &worker_message_id,
+                &prompt,
+            ) {
+                Some(brief) => format!("{base}\n\n{brief}"),
+                None => base,
+            }
+        };
         struct ProcessTracker<'a> {
             live: &'a Live,
             thread_id: &'a str,
@@ -3224,6 +3237,7 @@ where
     let acting_bot = bots::get_bot(store, bot_id);
     let read_failure: Mutex<Option<String>> = Mutex::new(None);
     let fallback_succeeded = std::sync::atomic::AtomicBool::new(false);
+    let ended_on_error = std::sync::atomic::AtomicBool::new(false);
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
         let Some(conn) = store.get("apps", cid) else {
             return crate::llm::ToolExecResult {
@@ -3888,6 +3902,9 @@ where
         on_event,
         |req: &crate::llm::ToolCallRequest| {
             let result = run_tool(req);
+            if req.name != "skills" {
+                ended_on_error.store(result.is_error, std::sync::atomic::Ordering::Relaxed);
+            }
             if !result.is_error
                 && read_failure
                     .lock()
@@ -3910,7 +3927,11 @@ where
     );
     let outcome = match outcome {
         Ok(outcome) => {
-            super::procedure::settle_turn(store, turn_id);
+            super::procedure::settle_turn(
+                store,
+                turn_id,
+                ended_on_error.load(std::sync::atomic::Ordering::Relaxed),
+            );
             if trace_enabled {
                 super::traces::capture(
                     store,
