@@ -1896,6 +1896,15 @@ fn find_agent(store: &Store, name: &str) -> Option<Value> {
     })
 }
 
+fn prompt_words(value: &str) -> Vec<String> {
+    value
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn delegation_refusal(
     store: &Store,
     owner_started: bool,
@@ -1909,11 +1918,16 @@ fn delegation_refusal(
         );
     }
     let target = find_agent(store, agent)?;
-    let prompt = owner_prompt.to_lowercase();
+    let words = prompt_words(owner_prompt);
     let named = [text(&target, "name"), text(&target, "handle")]
         .iter()
-        .map(|label| label.trim().trim_start_matches('@').to_lowercase())
-        .any(|label| !label.is_empty() && prompt.contains(&label));
+        .map(|label| prompt_words(label.trim().trim_start_matches('@')))
+        .any(|label| {
+            !label.is_empty()
+                && words
+                    .windows(label.len())
+                    .any(|window| window == label.as_slice())
+        });
     if named {
         None
     } else {
@@ -3839,6 +3853,21 @@ mod tests {
         let (secondary, _) = build_turn_tools(&store, true, false, "secondary");
         assert!(!secondary.iter().any(|tool| tool.name == "agent_send"));
         assert!(!secondary.iter().any(|tool| tool.name == "agent_list"));
+    }
+
+    #[test]
+    fn delegation_requires_the_whole_bot_name_in_the_owner_message() {
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        store
+            .put(
+                "bots",
+                "ed-bot",
+                &json!({ "id": "ed-bot", "name": "Ed", "handle": "ed", "role": "secondary", "createdAt": "2026-01-01T00:00:00Z" }),
+            )
+            .unwrap();
+        assert!(delegation_refusal(&store, true, "I need this done also", "Ed").is_some());
+        assert!(delegation_refusal(&store, true, "Ask @Ed to check", "Ed").is_none());
     }
 
     #[test]

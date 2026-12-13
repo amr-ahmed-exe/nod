@@ -772,7 +772,7 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
                     if sdesc.is_empty() {
                         String::new()
                     } else {
-                        format!(" — {sdesc}")
+                        format!(" - {sdesc}")
                     }
                 ));
                 let sec_memories = bot_memory_lines(store, &sid);
@@ -1425,9 +1425,9 @@ pub const FIRST_UID: u64 = 100_000;
 fn hello(name: &str, job: &str) -> String {
     let job = job.trim_end_matches(['.', '!', '?']);
     if job.is_empty() {
-        format!("Hi, I’m {name}. What can I take off your plate?")
+        format!("Hi, I'm {name}. What can I take off your plate?")
     } else {
-        format!("Hi, I’m {name} — {job}. Want me to run a first check or adjust anything?")
+        format!("Hi, I'm {name} - {job}. Want me to run a first check or adjust anything?")
     }
 }
 

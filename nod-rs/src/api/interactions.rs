@@ -851,6 +851,28 @@ fn submit_choice(ctx: &Ctx, id: &str, mut selected: Value) -> Result<Value, (u16
     Ok(selected)
 }
 
+fn model_ready_for(ctx: &Ctx, id: &str) -> Result<(), (u16, Value)> {
+    let record = load(ctx.store, ctx.owner, id)?;
+    let thread = text_of(&record, "threadId");
+    let bots = super::bot_view::thread_bot_map(ctx.store);
+    let ready = super::configuration_for_bot(
+        ctx.store,
+        ctx.runtime.is_ready(),
+        bots.get(&thread).map(String::as_str),
+    );
+    if ready.get("llmReady").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err((
+            503,
+            json!({
+                "error": "Choose a model in Models before sending a message.",
+                "code": "model_required"
+            }),
+        ))
+    }
+}
+
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if ctx.method != "POST" {
         return None;
@@ -861,7 +883,8 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return None;
     }
     let result = match action {
-        "select" => select(ctx.store, ctx.owner, id, &ctx.body)
+        "select" => model_ready_for(ctx, id)
+            .and_then(|()| select(ctx.store, ctx.owner, id, &ctx.body))
             .and_then(|selected| submit_choice(ctx, id, selected)),
         "dismiss" => dismiss(ctx.store, ctx.owner, id).map(|dismissed| {
             json!({

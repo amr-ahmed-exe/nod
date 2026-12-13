@@ -134,6 +134,7 @@ pub fn run(store: &Store) {
             highest.max(bots::FIRST_UID - 1)
         });
     let mut renamed = 0_usize;
+    let mut failures: Vec<String> = Vec::new();
     for (id, original) in rows {
         let mut bot = original.clone();
         if text(&bot, "role") == "main" {
@@ -150,8 +151,10 @@ pub fn run(store: &Store) {
                 bot["uid"] = json!(uid);
             }
         }
-        if bot != original {
-            let _ = store.put("bots", &id, &bot);
+        if bot != original
+            && let Err(error) = store.put("bots", &id, &bot)
+        {
+            failures.push(format!("bot {id}: {error}"));
         }
     }
     let existing: HashSet<String> = store
@@ -169,14 +172,24 @@ pub fn run(store: &Store) {
                 dropped += before - members.len();
                 let revision = room.get("revision").and_then(Value::as_i64).unwrap_or(1);
                 room["revision"] = json!(revision + 1);
-                let _ = store.put("rooms", &text(&room, "id"), &room);
+                if let Err(error) = store.put("rooms", &text(&room, "id"), &room) {
+                    failures.push(format!("room {}: {error}", text(&room, "id")));
+                }
             }
         }
     }
     if renamed + dropped > 0 {
         eprintln!("[Bots] Migration renamed {renamed} bots and dropped {dropped} room members.");
     }
-    store.set_setting(SCHEMA_KEY, &json!(SCHEMA));
+    if failures.is_empty() {
+        store.set_setting(SCHEMA_KEY, &json!(SCHEMA));
+    } else {
+        eprintln!(
+            "[Bots] Migration will retry on the next start; {} writes failed: {}",
+            failures.len(),
+            failures.join("; ")
+        );
+    }
 }
 
 #[cfg(test)]

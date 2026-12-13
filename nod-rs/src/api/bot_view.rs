@@ -11,7 +11,7 @@ fn one_line(value: &str, limit: usize) -> String {
     let flat = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > limit {
         let cut: String = flat.chars().take(limit.saturating_sub(1)).collect();
-        format!("{cut}…")
+        format!("{cut}...")
     } else {
         flat
     }
@@ -85,8 +85,10 @@ pub struct Work {
 impl Work {
     pub fn load(store: &Store) -> Self {
         let by_thread = thread_bot_map(store);
+        let threads: Vec<String> = by_thread.keys().cloned().collect();
+        let bot_ids: Vec<String> = by_thread.values().cloned().collect();
         let mut tasks: HashMap<String, Vec<Value>> = HashMap::new();
-        for task in store.all("tasks") {
+        for task in store.matching_field("tasks", "threadId", &threads) {
             if text(&task, "state") != "open" {
                 continue;
             }
@@ -98,7 +100,7 @@ impl Work {
             }
         }
         let mut schedules: HashMap<String, Vec<Value>> = HashMap::new();
-        for schedule in store.all("schedules") {
+        for schedule in store.matching_field("schedules", "agentId", &bot_ids) {
             let bot = text(&schedule, "agentId");
             let enabled = schedule
                 .get("enabled")

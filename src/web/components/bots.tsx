@@ -357,7 +357,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           </div>
           {error && <Notice kind="error">{error}</Notice>}
           <Button type="submit" disabled={busy || !name.trim()}>
-            {busy ? 'Saving…' : 'Save'}
+            {busy ? 'Saving...' : 'Save'}
           </Button>
         </form>
       </DialogContent>
@@ -1223,7 +1223,7 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
               Cancel
             </Button>
             <Button type="submit" disabled={busy || !changed}>
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? 'Saving...' : 'Save'}
             </Button>
           </div>
         </form>
@@ -1345,7 +1345,7 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? 'Saving...' : 'Save'}
             </Button>
           </div>
         </form>

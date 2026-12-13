@@ -115,9 +115,10 @@ fn waiting(store: &Store, thread: &str) -> bool {
     };
     match text(&latest, "status").as_str() {
         "waiting" => true,
-        "running" => store.all("approvals").iter().any(|approval| {
-            text(approval, "threadId") == thread && text(approval, "status") == "pending"
-        }),
+        "running" => store
+            .matching_field("approvals", "threadId", &[thread.to_string()])
+            .iter()
+            .any(|approval| text(approval, "status") == "pending"),
         _ => false,
     }
 }
@@ -202,9 +203,7 @@ fn pass(ctx: &Ctx, id: &str) -> Reply {
     let mut record = claim;
     record["submitted"] = submitted.clone();
     let _ = ctx.store.put(COLLECTION, id, &record);
-    let mut marked = message;
-    marked["passed"] = json!(true);
-    let _ = ctx.store.put("messages", id, &marked);
+    ctx.store.patch("messages", id, &json!({ "passed": true }));
     ctx.refresh();
     Reply::ok(json!({ "botId": target_id, "alreadySent": false, "submitted": submitted }))
 }

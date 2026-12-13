@@ -190,6 +190,15 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_turns_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_tasks_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='tasks';
+                 CREATE INDEX IF NOT EXISTS docs_schedules_agent
+                    ON docs((body->>'agentId'))
+                    WHERE collection='schedules';
+                 CREATE INDEX IF NOT EXISTS docs_approvals_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='approvals';
                  CREATE INDEX IF NOT EXISTS docs_messages_text_search
                     ON docs USING gin (to_tsvector('english',coalesce(body->>'text','')))
                     WHERE collection='messages';
@@ -326,6 +335,22 @@ impl Store {
                 "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
                  ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
                 &[&collection, &thread_id, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn matching_field(&self, collection: &str, field: &str, values: &[String]) -> Vec<Value> {
+        if values.is_empty() {
+            return Vec::new();
+        }
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>$2 = ANY($3) ORDER BY seq",
+                &[&collection, &field, &values],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .unwrap_or_default()
