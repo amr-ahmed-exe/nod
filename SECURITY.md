@@ -45,8 +45,8 @@ Report anything that breaks the boundaries in [How Nod protects your data](#how-
 - reading saved logins, cards, model keys or another owner's data without access;
 - making Nod take an action the server should have held for confirmation by putting content in front of it, such as a web page, email or file;
 - reaching a local Nod server without its access key or launch token;
-- making the desktop app install an update that is unsigned or not the published release;
-- secrets that appear in logs, tool output, feedback reports or analytics.
+- making the desktop app install an update that does not match the SHA-256 digest of the published release;
+- secrets that appear in logs, tool output, feedback reports or the local diagnostic log.
 
 These are out of scope:
 
@@ -62,7 +62,7 @@ If you are unsure whether something is in scope, report it privately anyway.
 
 ## Research rules
 
-Test only installations and accounts you own. Use synthetic data. Do not access or change other people's data, send messages to real recipients, or degrade services that n8n or anyone else runs. Stop and report as soon as you have shown the problem.
+Test only installations and accounts you own. Use synthetic data. Do not access or change other people's data, send messages to real recipients, or degrade services that anyone else runs. Stop and report as soon as you have shown the problem.
 
 ## How Nod protects your data
 

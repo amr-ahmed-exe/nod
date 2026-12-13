@@ -66,9 +66,9 @@ When the Docker daemon briefly stops answering during shutdown, Nod retries stop
 
 Every model-issued workspace command passes the same turn checks as the other tools. The runtime supplies the exact command, its folder and its time limit. It waits behind an earlier approval and checks Stop and application shutdown again before dispatch. A command that is not covered by the owner's latest message is refused, and a scheduled run cannot start one. No pending shell approval is saved.
 
-The checker cannot read a script from its filename. A refusal names that reason rather than retrying a variant. Generated file helpers and command wrappers use an absolute shell and a fixed path of system programs. Python helpers run `/usr/bin/python3 -I`, so workspace modules and user startup files cannot replace them.
+The check cannot read a script from its filename. A refusal names that reason rather than retrying a variant. Generated file helpers and command wrappers use an absolute shell and a fixed path of system programs. Python helpers run `/usr/bin/python3 -I`, so workspace modules and user startup files cannot replace them.
 
-The checker is a model and can make mistakes. Mutable scripts, imports and program settings can have indirect effects. This check does not inspect each network connection or prevent all data transfer. Public internet access remains available.
+The check is a fixed rule and can be wrong. Mutable scripts, imports and program settings can have indirect effects. This check does not inspect each network connection or prevent all data transfer. Public internet access remains available.
 
 ## Command output
 

@@ -62,7 +62,7 @@ Keep the original installation until you have checked the restore. The restore c
 1. Clone Nod into a new folder and check out the commit in the backup's `source-commit`. Don't run setup yet.
 
    ```sh title="Terminal"
-   git clone https://github.com/n8n-io/nod.git nod-restored
+   git clone https://github.com/amr-ahmed-exe/nod.git nod-restored
    cd nod-restored
    git checkout <commit-from-source-commit>
    cd deployment/self-host

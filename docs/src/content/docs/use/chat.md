@@ -260,9 +260,11 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 | Telegram and WhatsApp           | **Channels** in the sidebar               |
 | Spending and activity           | **Usage** in the sidebar                  |
 | Saved logins and cards          | **Vault** in the sidebar                  |
-| General preferences             | **Settings** at the bottom of the sidebar |
+| General preferences and theme   | **Settings** at the bottom of the sidebar |
 | Model connections and selection | **Settings > Models**                     |
 | Saved memory notes              | **Settings > Memory**                     |
+
+Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **AMOLED**, **Semi-AMOLED** or **Catppuccin Mocha**. **System** follows your computer's light or dark setting. The choice is saved with your preferences.
 
 In Telegram and WhatsApp, a screen link opens a public page. Select **Open in Nod** on the computer where Nod is installed. On a phone, use the location on that page to continue in Nod on your computer. The link contains only the screen name. It cannot change settings or approve an action.
 
@@ -276,7 +278,7 @@ Nod answers each request in the app you sent it from. A message from Telegram ge
 
 ## Report a bug
 
-Select **Report bug** at the top of the chat and describe what happened. The dialog opens on **Bug**; choose **Idea** or **Other** for other feedback. The dialog names the recipient: the Nod team at n8n by default, or your server operator's configured collector.
+Select **Report bug** at the top of the chat and describe what happened. The dialog opens on **Bug**; choose **Idea** or **Other** for other feedback. The dialog names the recipient, which is the collector your server operator configured. With none configured, the dialog says feedback isn't available and sends nothing; open a GitHub issue instead.
 
 After first-time setup, a short invitation points to **Report bug**. Dismiss it with its close button or press Escape while the invitation or **Report bug** is focused; it stays dismissed on that device.
 

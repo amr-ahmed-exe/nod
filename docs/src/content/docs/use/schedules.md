@@ -37,7 +37,7 @@ A schedule fires only while Nod runs:
 - **Windows app:** Nod must be open and the computer awake. Closing the window to the notification area is enough. **Quit Nod** stops it. Sleep stops it too.
 - **Server:** the headless process keeps running after you close a client. The machine must stay up.
 
-A one-time run that comes due while Nod was stopped runs once when Nod starts again. A recurring run that is more than 15 minutes late is saved as **skipped** and waits for its next time. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.
+A schedule that comes due while Nod was stopped runs once when Nod starts again, then waits for its next time. A run that starts more than 10 minutes late says how late it was and how many earlier times were skipped. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.
 
 A read that the connection service refuses with a known code is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work.
 

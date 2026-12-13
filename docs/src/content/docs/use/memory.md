@@ -38,7 +38,7 @@ Before a skill is saved, the memory model replaces names, addresses, contact det
 
 Something Nod picks up from one message is **Mentioned once**: Nod uses it, but as less certain. It becomes **Learned** when a second message repeats it.
 
-Nod reads your notes in every turn and can look up one note or search the earlier messages of the current chat, with the date you said it. The search matches words, not meaning, and uses no model call.
+Nod reads your notes in every turn and can look up one note or search the earlier messages of the current chat, with the date you said it. The search matches words, not meaning, and uses no model call. Before a chat turn you start, Nod can also pick the notes and earlier messages that matter for your message and attach them as a short brief; see [How memory works](/how-it-works/memory/#what-the-model-sees).
 
 ```mermaid
 stateDiagram-v2
@@ -59,10 +59,6 @@ Replaced and expired notes move to **Let go** instead of being deleted. You can 
 ## Sensitive topics
 
 Nod doesn't learn about health, religion, politics, sexuality, gender identity, ethnicity, immigration status or criminal history unless you ask it to. To let Nod learn them, turn on **Include sensitive details** in **Settings → Memory**.
-
-## Your writing style from Gmail
-
-When you connect Gmail, Nod reads your own text from recent sent emails. If you connect email before choosing a model during setup, this waits until you finish setup with a model connected. Turning off memory saving prevents this learning. It removes quoted, forwarded and automated mail first. It saves only how you write, with no facts, names or quotes, as one **Preferences** note labelled **Learned from your sent email**. A newer version replaces the old one.
 
 ## Bring memory from another assistant
 

@@ -23,7 +23,7 @@ Chat is the main work area. Tasks, schedules, apps, channels and the Vault suppo
 
 ## Color
 
-The palette lives in [`src/web/theme.css`](https://github.com/n8n-io/nod/blob/main/src/web/theme.css). Page styles use its variables. Don't add page-specific colors.
+The palette lives in [`src/web/theme.css`](https://github.com/amr-ahmed-exe/nod/blob/main/src/web/theme.css). Page styles use its variables. Don't add page-specific colors.
 
 | Role                 | Variable                 | Light                    | Dark                  |
 | -------------------- | ------------------------ | ------------------------ | --------------------- |

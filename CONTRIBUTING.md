@@ -1,12 +1,12 @@
 # Contributing to Nod
 
-Thanks for helping improve Nod. The full guide is in the docs: [Contribute to Nod](docs/src/content/docs/contribute/index.mdx). This page has the essentials.
+Thanks for helping improve Nod, a community fork of [n8n-io/nod](https://github.com/n8n-io/nod) with a Rust server and desktop shell. The full guide is in the docs: [Contribute to Nod](docs/src/content/docs/contribute/index.mdx). This page has the essentials.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to help
 
-- **Create an app connector.** Follow [Creating your own connectors](docs/src/content/docs/contribute/apps/index.md) for MCP, HTTP API, and CLI formats, the AI builder skill, required tests, and approval process. Browse [custom connections](https://nod.n8n.io/docs/connect/community-apps/) for examples.
+- **Create an app connector.** Follow [Creating your own connectors](docs/src/content/docs/contribute/apps/index.md) for MCP, HTTP API, and CLI formats, the AI builder skill, required tests, and approval process. Browse [custom connections](docs/src/content/docs/connect/community-apps.mdx) for examples.
 - **Improve the documentation.** Follow [Write docs](docs/src/content/docs/contribute/write-docs.mdx). You can preview and build the docs site without running Nod.
 - **Report a bug** with the [bug report form](https://github.com/amr-ahmed-exe/nod/issues/new/choose).
 - **Ask a question or share an idea** in [Discussions](https://github.com/amr-ahmed-exe/nod/discussions).
@@ -40,7 +40,7 @@ pnpm run assemble:rust-web
 pnpm run dev:rust
 ```
 
-Rust tests require `NOD_TEST_DATABASE_URL` pointing to a PostgreSQL instance where tests can create and drop disposable `nod_test_*` schemas.
+`pnpm run check` runs the TypeScript, lint, emoji and Clippy checks. Rust tests run with `cargo test --manifest-path nod-rs/Cargo.toml --locked` and require `NOD_TEST_DATABASE_URL` pointing to a PostgreSQL instance where tests can create and drop disposable `nod_test_*` schemas. Never point it at your normal database.
 
 Use your own model key and accounts. Run checks that match the files and behavior you change. Documentation and media changes need formatting, link, and visual checks, without application tests or builds. Build the docs site when its pages, configuration, or code change.
 

@@ -7,15 +7,11 @@ sidebar:
 
 import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 
-Nod can use a model that runs on your own computer, or on any server with an OpenAI-compatible API. Your chat requests go to the address you enter. Trust checks use a known small model or a decision service and can have API costs. Their inputs go to that checker service.
+Nod can use a model that runs on your own computer, or on any server with an OpenAI-compatible API. Your chat requests go to the address you enter. The [trust check](/trust/approvals/) is a set of fixed rules in the server, so it makes no model request and has no model cost.
 
 Local models work in the [desktop app](/get-started/install-desktop/), [source installs](/get-started/install-from-source/), and [self-hosted servers](/deploy/self-host/).
 
 The model server must be reachable from Nod's server. On a remote install, `localhost` refers to that server; inside Docker, it refers to Nod's container.
-
-:::caution[Connect a Trust checker]
-By default, Nod's [trust check](/trust/approvals/) uses your local model at its lowest reasoning setting, and smaller models decide less reliably. You can choose a small model from another connection or a decision service as the [action checker](/connect/models/#select-the-action-checker) instead. Your selected text model writes most confirmation questions and button labels, then checks its own wording in a separate request. For permanent Gmail deletion, Nod writes a fixed English question and button label from verified target details, without a wording-model request. Both model requests receive the proposed action and arguments, available target details and task or schedule context, and page-visible text for browser confirmations. The action checker does not receive page text.
-:::
 
 ## Before you start
 
@@ -117,19 +113,6 @@ If the server rejects the model list request, Nod shows its HTTP status and avai
 
 After you pull or load another model, or to change a server’s key, open **Manage** beside **OpenAI-compatible** and add the same address again. Nod updates that connection instead of adding a second one.
 
-## Set the server in `.env`
-
-In a source install or self-hosted server, you can set the model server in `.env` instead of in the app. It then shows **Server settings** in **Models**. Remove `OPENAI_COMPATIBLE_BASE_URL` to remove this connection.
-
-```sh title=".env"
-LLM_PROVIDER=compatible
-OPENAI_COMPATIBLE_BASE_URL=http://localhost:11434/v1
-OPENAI_COMPATIBLE_API_KEY=
-LLM_MODEL=gpt-oss:20b
-```
-
-Leave `OPENAI_COMPATIBLE_API_KEY` empty if the server doesn't need a key, and `LLM_MODEL` empty to use the server's first model. After editing `.env`, [apply the configuration change](/deploy/configuration/#how-settings-work). If the server isn't running when Nod starts, start it, open **Manage** beside **OpenAI-compatible**, then select **Load models** or **Try again**.
-
 ## Other OpenAI-compatible services
 
 For services listed in **Models**, such as Groq, Together AI, and DeepSeek, use the [named provider connection](/connect/models/). It includes the provider's model capabilities and prices.
@@ -147,11 +130,11 @@ If the server offers Ollama model details, Nod uses its capability list to filte
 | Spending            | Nod doesn't know the server's prices, so **Usage** shows its requests as **No price**. That usage doesn't count toward the [monthly limit or task check-ins](/use/spending/#how-each-model-is-priced). A paid service still bills you.                                                          |
 | Images              | Ollama and LM Studio models that support vision get screenshots and images. Models on other servers get text only.                                                                                                                                                                              |
 | Thinking levels     | Only Ollama models offer them. Other servers use the model's own default.                                                                                                                                                                                                                       |
-| Decision checks     | Trust uses a separate small model or decision service. This build has no email scan. See [Decision checks](/connect/models/#decision-checks).                                                                                                                                                   |
+| Decision checks     | The trust check is fixed server rules. A model call, on the model you selected, screens mail read through a connected app. See [Decision checks](/connect/models/#decision-checks).                                                                                                             |
 | Background work     | Memory upkeep and other background work use your selected model. [Automatic preparation](/use/spending/#automatic-preparation-allowance) needs a known price, so it doesn't run on a local or otherwise unpriced model.                                                                         |
 | Slow replies        | A slow first reply is normal. After a quiet minute, the chat shows **Waiting for** and your model's name, with how long it has been quiet. If the server sends nothing at all for 30 minutes, Nod sends the request again, up to three times, and then says it failed. **Stop** ends it sooner. |
-| Where requests go   | Chat and confirmation wording requests go to the address you enter. Trust requests go to the checker connection. Web search, websites, apps and chat channels work as before. See [Your data and privacy](/trust/privacy/).                                                                     |
-| Where your key goes | Keys saved in **Models** are encrypted. Keys from `.env` stay in server configuration and memory. The server adds the key to requests and sends your server key only to the address you entered. See [Where your keys go](/connect/models/#where-your-keys-go).                                 |
+| Where requests go   | Chat requests go to the address you enter. Web search, websites, apps and chat channels work as before. See [Your data and privacy](/trust/privacy/).                                                                                                                                           |
+| Where your key goes | Keys saved in **Models** are encrypted. The server adds the key to requests and sends your server key only to the address you entered. See [Where your keys go](/connect/models/#where-your-keys-go).                                                                                           |
 
 ## Troubleshooting
 

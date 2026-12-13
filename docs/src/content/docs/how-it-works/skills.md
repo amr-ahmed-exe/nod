@@ -47,11 +47,11 @@ In chat, `add` stores a draft for one day and shows an approval card bound to th
 
 ## Learning from finished tasks
 
-When a task you started finishes with at least two steps, or after you revised it, a background review reads the last 30 steps, your messages (each cut to 600 characters), a short result and the skills that exist, all with secrets redacted and treated as data. It may propose a skill or a corrected version of a skill the task read and did not already change. It never replaces a skill the task did not read, never touches one you edited, and goes through the same preparation as any other save. A failure logs only a short error class, and nothing is retried. A task counts as finished when Pi closes it with the task tool, and the review runs at most once for it, within six hours.
+When a task you started finishes with at least two steps, or after you revised it, a background review reads the last 30 steps, your messages (each cut to 600 characters), a short result and the skills that exist, all with secrets redacted and treated as data. It may propose a skill or a corrected version of a skill the task read and did not already change. It never replaces a skill the task did not read, never touches one you edited, and goes through the same preparation as any other save. A failure logs only a short error class, and nothing is retried. A task counts as finished when the model closes it with the task tool, and the review runs at most once for it, within six hours.
 
 ## Stale skills
 
-When a turn reads a skill and its last tool call before the answer failed, the skill’s failure count goes up; a turn that ends well sets it back to zero. Two failures in a row mark the skill stale, and a stale skill leaves the list Pi sees until a save or a successful turn clears the mark. Which skills a turn read and changed is kept in a small record per turn; Nod keeps the newest 1,000 records and drops older ones. This build has no built-in guides, so a skill cannot be an overlay of one.
+When a turn reads a skill and its last tool call before the answer failed, the skill’s failure count goes up; a turn that ends well sets it back to zero. Two failures in a row mark the skill stale, and a stale skill leaves the list the model sees until a save or a successful turn clears the mark. Which skills a turn read and changed is kept in a small record per turn; Nod keeps the newest 1,000 records and drops older ones. This build has no built-in guides, so a skill cannot be an overlay of one.
 
 ## Related resources
 
