@@ -772,7 +772,25 @@ impl Store {
             .map(|row| row.get(0))
     }
 
-    #[allow(dead_code)]
+    pub fn messages_mentioning(&self, needles: &[String]) -> Vec<Value> {
+        if needles.is_empty() {
+            return Vec::new();
+        }
+        let patterns: Vec<String> = needles.iter().map(|needle| format!("%{needle}%")).collect();
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages'
+                 AND ((body->'attachments')::text LIKE ANY($1)
+                   OR coalesce(body->>'text','') LIKE ANY($1))",
+                &[&patterns],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
     pub fn delete_blob(&self, id: &str) {
         let _ = self.execute("DELETE FROM blobs WHERE id=$1", &[&id]);
     }

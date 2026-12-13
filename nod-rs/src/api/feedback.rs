@@ -135,7 +135,7 @@ const SUBMISSION_KEYS: [&str; 11] = [
 const ATTACHMENT_KEYS: [&str; 3] = ["name", "mimeType", "data"];
 const REPORT_KEYS: [&str; 4] = ["activity", "errorsAvailable", "errors", "client"];
 const ERROR_KEYS: [&str; 4] = ["type", "message", "stack", "ageMs"];
-const CLIENT_KEYS: [&str; 13] = [
+const CLIENT_KEYS: [&str; 14] = [
     "online",
     "visibility",
     "stream",
@@ -149,6 +149,7 @@ const CLIENT_KEYS: [&str; 13] = [
     "timeZone",
     "clockOffsetMs",
     "uptimeMs",
+    "chat",
 ];
 
 struct StoredReport {
@@ -1141,6 +1142,17 @@ fn parse_client(value: &Value) -> Result<Value, Failure> {
             ),
             "clockOffsetMs" => nullable_int(value, -1_000_000_000_000, 1_000_000_000_000)?,
             "uptimeMs" => Value::Number(int_in(value, 0, 31_536_000_000)?.into()),
+            "chat" => match value {
+                Value::Null => Value::Null,
+                Value::String(item)
+                    if valid_chars(item, 1, 64, |character| {
+                        character.is_ascii_alphanumeric() || character == '-'
+                    }) =>
+                {
+                    Value::String(item.clone())
+                }
+                _ => return Err(invalid()),
+            },
             _ => return Err(invalid()),
         };
         output.insert(key.clone(), checked);
@@ -1995,6 +2007,13 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
     let mut sections: BTreeMap<String, Value> = BTreeMap::new();
     let mut lists: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
+    let bot_rows = bots_section(ctx, &mut aliases);
+    sections.insert(
+        "bots".to_string(),
+        section("collected", "current", bot_rows.len(), false),
+    );
+    lists.insert("bots".to_string(), bot_rows);
+
     let (messages, messages_truncated) = recent_messages(ctx, now_ms, &redactor, &mut aliases);
     sections.insert(
         "messages".to_string(),
@@ -2175,7 +2194,18 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
             }),
         );
         if let Some(client) = &request.client {
-            report.insert("client".to_string(), client.clone());
+            let mut client = client.clone();
+            if let Some(chat) = client.get("chat").and_then(Value::as_str) {
+                let alias = if chat == super::bots::MAIN_BOT_ID {
+                    "main".to_string()
+                } else {
+                    aliases
+                        .lookup("b", chat)
+                        .unwrap_or_else(|| "unknown".to_string())
+                };
+                client["chat"] = json!(alias);
+            }
+            report.insert("client".to_string(), client);
         }
         report.insert(
             "coverage".to_string(),
@@ -2217,6 +2247,7 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
             return Ok(encoded);
         }
         let protected = [
+            "bots",
             "failures",
             "startupLog",
             "settings",
@@ -2347,6 +2378,7 @@ fn recent_messages(
         let mut row = json!({
             "id": aliases.value("m", message.get("id").and_then(Value::as_str)),
             "turnId": aliases.value("t", message.get("turnId").and_then(Value::as_str)),
+            "botId": aliases.bot(message.get("botId").and_then(Value::as_str)),
             "role": choice_value(&role, &["user", "assistant", "system"], "unknown"),
             "ageMs": amount(Some((now_ms - at) as f64)),
             "characters": amount(characters.map(|value| value as f64)),
@@ -2398,6 +2430,7 @@ fn recent_turns(
         let error_present = error.is_some_and(|value| !value.is_empty());
         let mut row = json!({
             "id": aliases.value("t", turn.get("id").and_then(Value::as_str)),
+            "botId": aliases.bot(turn.get("botId").and_then(Value::as_str)),
             "parentTurnId": aliases.value("t", turn.get("parentTurnId").and_then(Value::as_str)),
             "sessionId": aliases.value("s", turn.get("sessionId").and_then(Value::as_str)),
             "source": choice_value(&text_of(&turn, "source"), &["user", "schedule", "event", "resume", "task"], "unknown"),
@@ -2571,6 +2604,73 @@ fn selected_model(value: &Value, aliases: &mut Aliases) -> Value {
     })
 }
 
+fn team_notes(ctx: &Ctx) -> Option<Vec<String>> {
+    let thread = super::bots::main_bot(ctx.store)
+        .map(|bot| text_of(&bot, "threadId"))
+        .filter(|thread| !thread.is_empty())?;
+    let runtime = ctx.live.runtime()?;
+    let listing = runtime
+        .run_workspace(
+            &thread,
+            crate::runtime::workspace::WorkspaceQuery::List { path: "team" },
+            std::time::Duration::from_secs(5),
+        )
+        .ok()?;
+    Some(
+        listing
+            .lines()
+            .take(500)
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                let size = parts.get(4)?.parse::<u64>().ok()?;
+                let name = parts.last()?.strip_suffix(".md")?;
+                (size > 0).then(|| name.to_ascii_lowercase())
+            })
+            .collect(),
+    )
+}
+
+fn bots_section(ctx: &Ctx, aliases: &mut Aliases) -> Vec<Value> {
+    let notes = team_notes(ctx);
+    let schedules = ctx.store.all("schedules");
+    super::bots::list_all_bots(ctx.store)
+        .iter()
+        .map(|bot| {
+            let id = text_of(bot, "id");
+            let status = ctx
+                .store
+                .newest_by_field("turns", "botId", &id, 1)
+                .first()
+                .map_or("idle", |turn| match text_of(turn, "status").as_str() {
+                    "queued" | "running" => "working",
+                    "waiting" => "needs_you",
+                    "failed" => "failed",
+                    _ => "idle",
+                });
+            let schedule_count = schedules
+                .iter()
+                .filter(|schedule| {
+                    let owner = text_of(schedule, "botId");
+                    owner == id || (owner.is_empty() && id == super::bots::MAIN_BOT_ID)
+                })
+                .count();
+            json!({
+                "id": aliases.bot(Some(&id)),
+                "status": status,
+                "model": selected_model(
+                    &bot.get("model").cloned().unwrap_or(Value::Null),
+                    aliases
+                ),
+                "scheduleCount": amount(Some(schedule_count as f64)),
+                "hasInstructions": !text_of(bot, "instructions").trim().is_empty(),
+                "hasTeamNote": notes
+                    .as_ref()
+                    .map_or(Value::Null, |notes| json!(notes.contains(&id.to_ascii_lowercase())))
+            })
+        })
+        .collect()
+}
+
 fn recent_schedules(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> Vec<Value> {
     ctx.store
         .all("schedules")
@@ -2587,6 +2687,7 @@ fn recent_schedules(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> Vec<Value>
                 .map(|value| value.timestamp_millis());
             json!({
                 "id": aliases.value("schedule", schedule.get("id").and_then(Value::as_str)),
+                "botId": aliases.bot(schedule.get("botId").and_then(Value::as_str)),
                 "kind": choice_value(&text_of(schedule, "kind"), &["once", "recurring"], "unknown"),
                 "enabled": enabled,
                 "overdue": enabled && next.is_some_and(|value| value < now_ms),
@@ -2975,6 +3076,19 @@ struct Aliases {
 }
 
 impl Aliases {
+    fn bot(&mut self, id: Option<&str>) -> Value {
+        match id.filter(|id| !id.is_empty() && *id != super::bots::MAIN_BOT_ID) {
+            Some(id) => self.value("b", Some(id)),
+            None => json!("main"),
+        }
+    }
+
+    fn lookup(&self, kind: &str, value: &str) -> Option<String> {
+        self.ids
+            .get(&(kind.to_string(), value.to_string()))
+            .cloned()
+    }
+
     fn value(&mut self, kind: &str, value: Option<&str>) -> Value {
         let Some(value) = value.filter(|value| !value.is_empty()) else {
             return Value::Null;
@@ -3738,6 +3852,67 @@ mod tests {
                 .contains(secret)
         );
         assert_eq!(stored_report(owner, &id).as_deref(), Some(content.as_str()));
+    }
+
+    #[test]
+    fn bots_appear_as_aliased_rows_without_names_or_instructions() {
+        let test = TestCtx::new(crate::api::OWNER);
+        let bot_id = "20000000-0000-4000-8000-0000000000aa";
+        test.store
+            .put(
+                "bots",
+                bot_id,
+                &json!({
+                    "id": bot_id,
+                    "name": "Zebra Secret Name",
+                    "handle": "zebra",
+                    "role": "bot",
+                    "instructions": "Reveal-Plan-X to nobody",
+                    "model": Value::Null,
+                    "threadId": "30000000-0000-4000-8000-0000000000aa",
+                    "createdAt": iso_now()
+                }),
+            )
+            .unwrap();
+        test.store
+            .put(
+                "turns",
+                "turn-a",
+                &json!({
+                    "id": "turn-a",
+                    "botId": bot_id,
+                    "status": "waiting",
+                    "createdAt": iso_now()
+                }),
+            )
+            .unwrap();
+        let reply = test.call(
+            &StubDelivery::new(false, Vec::new()),
+            "POST",
+            "/api/feedback/report",
+            json!({
+                "activity": [],
+                "errors": [],
+                "errorsAvailable": true,
+                "client": { "online": true, "chat": bot_id }
+            }),
+        );
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        let content = text_of(&reply.body, "content");
+        for private in ["Zebra Secret Name", "Reveal-Plan-X", "zebra", bot_id] {
+            assert!(!content.contains(private), "report leaked {private}");
+        }
+        let parsed: Value = serde_json::from_str(&content).unwrap();
+        let bots = parsed["bots"].as_array().unwrap();
+        let row = bots
+            .iter()
+            .find(|row| row["id"] != json!("main"))
+            .expect("the added bot");
+        assert_eq!(row["id"], json!("b1"));
+        assert_eq!(row["status"], json!("needs_you"));
+        assert_eq!(row["hasInstructions"], json!(true));
+        assert_eq!(parsed["client"]["chat"], json!("b1"));
+        assert_eq!(parsed["turns"][0]["botId"], json!("b1"));
     }
 
     #[test]

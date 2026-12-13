@@ -187,6 +187,10 @@ pub enum WorkspaceQuery<'a> {
     Bash {
         command: &'a str,
     },
+    Export {
+        path: &'a str,
+        max_bytes: u64,
+    },
 }
 
 struct WorkspaceInvocation {
@@ -276,9 +280,9 @@ impl RuntimeManager {
             &refs,
             input.as_deref(),
             match &query {
-                WorkspaceQuery::Bash { .. } | WorkspaceQuery::Copy { .. } => {
-                    timeout.min(Duration::from_secs(60))
-                }
+                WorkspaceQuery::Bash { .. }
+                | WorkspaceQuery::Copy { .. }
+                | WorkspaceQuery::Export { .. } => timeout.min(Duration::from_secs(60)),
                 _ => timeout.min(Duration::from_secs(20)),
             },
             false,
@@ -288,6 +292,9 @@ impl RuntimeManager {
         }
         if !output.success() {
             return Err(clip(&output.combined(), 4_000));
+        }
+        if matches!(query, WorkspaceQuery::Export { .. }) {
+            return Ok(output.stdout);
         }
         Ok(clip(&output.stdout, OUTPUT_CHARS))
     }
@@ -404,6 +411,23 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Option<WorkspaceInvocation>
                 input: Some(content.to_vec()),
             })
         }
+        WorkspaceQuery::Export { path, max_bytes } => {
+            let path = relative_path(path)?;
+            if path == "." {
+                return None;
+            }
+            Some(WorkspaceInvocation {
+                script: format!(
+                    "{GUARD}\n[ -f \"$target\" ] || {{ echo 'The file does not exist.' >&2; exit 7; }}\nsize=$(wc -c < \"$target\")\n[ \"$size\" -le \"$3\" ] || {{ echo 'The file is larger than the publication limit.' >&2; exit 10; }}\nbase64 -w0 \"$target\""
+                ),
+                args: vec![
+                    root.to_string(),
+                    target(root, &path)?,
+                    max_bytes.to_string(),
+                ],
+                input: None,
+            })
+        }
         WorkspaceQuery::Bash { command } => {
             let command = command.trim();
             if command.is_empty() || command.len() > 4_000 || command.contains('\0') {
@@ -457,7 +481,8 @@ fn query_path<'a>(query: &WorkspaceQuery<'a>) -> Option<&'a str> {
         | WorkspaceQuery::Grep { path, .. }
         | WorkspaceQuery::Write { path, .. }
         | WorkspaceQuery::Edit { path, .. }
-        | WorkspaceQuery::Copy { path, .. } => Some(path),
+        | WorkspaceQuery::Copy { path, .. }
+        | WorkspaceQuery::Export { path, .. } => Some(path),
         WorkspaceQuery::Bash { .. } => None,
     }
 }

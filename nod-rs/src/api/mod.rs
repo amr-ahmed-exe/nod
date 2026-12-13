@@ -2,6 +2,7 @@ pub mod account;
 pub mod agents;
 pub mod approvals;
 pub mod apps;
+pub mod artifacts;
 mod avatar;
 mod bot_migration;
 mod bot_pass;

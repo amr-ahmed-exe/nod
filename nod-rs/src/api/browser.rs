@@ -1957,7 +1957,10 @@ fn artifact_file(ctx: &Ctx, id: &str) -> Reply {
             | "video/ogg"
             | "application/pdf"
     );
-    let name = text(&doc, "name");
+    file_reply(bytes, mime, &text(&doc, "name"), inline)
+}
+
+pub(super) fn file_reply(bytes: Vec<u8>, mime: String, name: &str, inline: bool) -> Reply {
     let name: String = name
         .chars()
         .take(ARTIFACT_NAME_CHARS)
@@ -2011,7 +2014,7 @@ fn sanitize_browser_result(mut value: Value) -> Value {
     value
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     fn val(byte: u8) -> Option<u8> {
         match byte {
             b'A'..=b'Z' => Some(byte - b'A'),

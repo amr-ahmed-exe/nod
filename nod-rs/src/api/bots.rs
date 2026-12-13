@@ -158,6 +158,7 @@ fn skill_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
         "web_fetch" | "browser" => Some("web"),
         "create_page" => Some("pages"),
+        "share_file" => Some("files"),
         "schedule_list" | "schedule_create" | "schedule_delete" | "schedule_update"
         | "schedule_pause" | "schedule_resume" => Some("schedules"),
         "memory_find" | "memory_read" | "history_search" | "skills" => Some("memory"),

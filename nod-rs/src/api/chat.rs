@@ -2241,6 +2241,8 @@ fn argument_u64(args: &Value, key: &str, fallback: u64) -> u64 {
     args.get(key).and_then(Value::as_u64).unwrap_or(fallback)
 }
 
+const PUBLISH_LIMIT: usize = 10;
+
 fn tool_error(message: impl Into<String>) -> crate::llm::ToolExecResult {
     crate::llm::ToolExecResult {
         content: json!({ "ok": false, "error": message.into() }).to_string(),
@@ -2596,6 +2598,19 @@ pub fn build_turn_tools(
         }),
     });
 
+    specs.push(crate::llm::ToolSpec {
+        name: "share_file".to_string(),
+        description: "Publish a file from this chat's workspace as an artifact the owner can open, download and find in the Artifacts library. Publishing the same path again adds a new version; pass artifact to add a version to an existing artifact. Files up to 6 MB.".to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Relative file path inside the workspace." },
+                "name": { "type": "string", "description": "Optional file name shown to the owner; the file's own extension is added when missing." },
+                "artifact": { "type": "string", "description": "Optional artifact id from an earlier share_file result, to publish a new version of it." }
+            },
+            "required": ["path"]
+        }),
+    });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_bash".to_string(),
         description: "Run a shell command in this chat's private workspace as the unprivileged node user. Refused unless the owner's latest message asks for this exact command. Not available to scheduled runs.".to_string(),
@@ -3150,6 +3165,7 @@ where
     let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
     let mut imported_files = 0usize;
     let mut exported_files = 0usize;
+    let mut published_files = 0usize;
     let mut changed_files = 0usize;
 
     let acting_bot = bots::get_bot(store, bot_id);
@@ -3406,6 +3422,71 @@ where
                     limit,
                 },
             )
+        }
+        "share_file" => {
+            if published_files >= PUBLISH_LIMIT {
+                return tool_error(format!(
+                    "Publish at most {PUBLISH_LIMIT} files in one turn."
+                ));
+            }
+            if store.exists("stopped-turns", turn_id) {
+                return tool_error("Stopped.");
+            }
+            let path = text(&req.arguments, "path");
+            let name = text(&req.arguments, "name");
+            let artifact = text(&req.arguments, "artifact");
+            let resolved = match super::artifacts::resolve_publication(
+                thread,
+                &path,
+                Some(&name),
+                (!artifact.is_empty()).then_some(artifact.as_str()),
+            ) {
+                Ok(resolved) => resolved,
+                Err(error) => return tool_error(error),
+            };
+            let Some(runtime) = live.runtime() else {
+                return tool_error("The private computer is not ready yet.");
+            };
+            let encoded = match runtime.run_workspace(
+                thread,
+                WorkspaceQuery::Export {
+                    path: &resolved.relative_path,
+                    max_bytes: super::artifacts::PUBLISH_BYTES as u64,
+                },
+                StdDuration::from_secs(30),
+            ) {
+                Ok(encoded) => encoded,
+                Err(error) => return tool_error(error),
+            };
+            let Some(bytes) = super::browser::decode_base64(encoded.trim()) else {
+                return tool_error("The workspace file could not be read.");
+            };
+            if store.exists("stopped-turns", turn_id) {
+                return tool_error("Stopped.");
+            }
+            match super::artifacts::publish(
+                store,
+                super::OWNER,
+                thread,
+                &resolved,
+                &bytes,
+                (!artifact.is_empty()).then_some(artifact.as_str()),
+            ) {
+                Ok(view) => {
+                    published_files += 1;
+                    let shown = text(&view, "name");
+                    if !tool_attachments.iter().any(|item| item["id"] == view["id"]) {
+                        tool_attachments.push(view.clone());
+                    }
+                    tool_notes.push(format!("Shared \"{shown}\""));
+                    live.broadcast(&json!({ "type": "refresh" }));
+                    crate::llm::ToolExecResult {
+                        content: json!({ "ok": true, "artifact": view }).to_string(),
+                        is_error: false,
+                    }
+                }
+                Err(error) => tool_error(error),
+            }
         }
         "workspace_write" => {
             let path = text(&req.arguments, "path");

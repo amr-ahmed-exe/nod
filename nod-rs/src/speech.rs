@@ -709,6 +709,98 @@ pub fn synthesize(
     Ok((read_audio_response(response)?, "audio/mpeg"))
 }
 
+pub const NO_VOICE_FOR_LANGUAGE: &str = "The available voices don't speak this reply's language. OpenAI and ElevenLabs voices speak it; connect one in Settings → Voice.";
+
+pub fn reply_language(text: &str) -> Option<&'static str> {
+    let (mut arabic, mut cyrillic, mut han, mut kana, mut hangul) = (0usize, 0, 0, 0, 0);
+    let (mut hebrew, mut devanagari, mut thai, mut greek, mut latin) = (0usize, 0, 0, 0, 0);
+    for ch in text.chars().filter(|ch| ch.is_alphabetic()).take(2000) {
+        match ch as u32 {
+            0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => arabic += 1,
+            0x0400..=0x04FF => cyrillic += 1,
+            0x4E00..=0x9FFF | 0x3400..=0x4DBF => han += 1,
+            0x3040..=0x30FF => kana += 1,
+            0xAC00..=0xD7AF | 0x1100..=0x11FF => hangul += 1,
+            0x0590..=0x05FF => hebrew += 1,
+            0x0900..=0x097F => devanagari += 1,
+            0x0E00..=0x0E7F => thai += 1,
+            0x0370..=0x03FF => greek += 1,
+            _ if ch.is_ascii_alphabetic() || (0xC0..=0x24F).contains(&(ch as u32)) => latin += 1,
+            _ => {}
+        }
+    }
+    let cjk = han + kana + hangul;
+    let scripts = [
+        (arabic, "ar"),
+        (cyrillic, "ru"),
+        (
+            cjk,
+            if kana > 0 {
+                "ja"
+            } else if hangul > 0 {
+                "ko"
+            } else {
+                "zh"
+            },
+        ),
+        (hebrew, "he"),
+        (devanagari, "hi"),
+        (thai, "th"),
+        (greek, "el"),
+    ];
+    let total = latin + scripts.iter().map(|(count, _)| count).sum::<usize>();
+    if total == 0 {
+        return None;
+    }
+    if let Some((count, code)) = scripts.iter().max_by_key(|(count, _)| *count)
+        && *count * 2 >= total
+        && *count > 0
+    {
+        return Some(code);
+    }
+    let english = [
+        "the", "and", "is", "to", "of", "in", "that", "it", "you", "for",
+    ];
+    let hits = text
+        .split(|ch: char| !ch.is_alphabetic())
+        .take(400)
+        .filter(|word| english.iter().any(|known| word.eq_ignore_ascii_case(known)))
+        .count();
+    (hits >= 2).then_some("en")
+}
+
+fn voice_speaks(voice: &Value, language: &str) -> bool {
+    match voice.get("language").and_then(Value::as_str) {
+        None => true,
+        Some(tag) => tag
+            .split(['-', '_'])
+            .next()
+            .is_some_and(|primary| primary.eq_ignore_ascii_case(language)),
+    }
+}
+
+pub fn choose_auto_voice(
+    voices: &[Value],
+    default: Option<String>,
+    reply_text: &str,
+) -> Result<String, String> {
+    let default = default.ok_or_else(|| "No voice is available.".to_string())?;
+    let Some(language) = reply_language(reply_text) else {
+        return Ok(default);
+    };
+    let id_of = |voice: &Value| voice.get("id").and_then(Value::as_str).map(str::to_string);
+    if voices.iter().any(|voice| {
+        id_of(voice).as_deref() == Some(default.as_str()) && voice_speaks(voice, language)
+    }) {
+        return Ok(default);
+    }
+    voices
+        .iter()
+        .find(|voice| voice_speaks(voice, language))
+        .and_then(id_of)
+        .ok_or_else(|| NO_VOICE_FOR_LANGUAGE.to_string())
+}
+
 pub fn synthesize_reply(
     store: &Store,
     reply_text: &str,
@@ -728,7 +820,7 @@ pub fn synthesize_reply(
         return None;
     }
     let (voices, _) = voices_for(store, false);
-    let chosen = prefs
+    let explicit = prefs
         .get("speechVoice")
         .and_then(Value::as_str)
         .filter(|v| {
@@ -737,8 +829,11 @@ pub fn synthesize_reply(
                     .iter()
                     .any(|item| item.get("id").and_then(Value::as_str) == Some(*v))
         })
-        .map(str::to_string)
-        .or_else(|| default_voice_for(store, &voices))?;
+        .map(str::to_string);
+    let chosen = match explicit {
+        Some(voice) => voice,
+        None => choose_auto_voice(&voices, default_voice_for(store, &voices), reply_text).ok()?,
+    };
 
     let mut plain = String::new();
     for line in reply_text.lines() {
@@ -758,4 +853,46 @@ pub fn synthesize_reply(
         return None;
     }
     synthesize(store, &clipped, &chosen).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_voice_must_speak_the_reply_language() {
+        let kokoro = openrouter_voices()
+            .into_iter()
+            .filter(|voice| voice["engine"] == "Kokoro")
+            .map(|mut voice| {
+                voice["language"] = json!("en-US");
+                voice
+            })
+            .collect::<Vec<_>>();
+        let first = kokoro[0]["id"].as_str().unwrap().to_string();
+        let arabic = "مرحبا، كيف يمكنني مساعدتك اليوم؟";
+        assert_eq!(reply_language(arabic), Some("ar"));
+        assert_eq!(
+            choose_auto_voice(&kokoro, Some(first.clone()), arabic),
+            Err(NO_VOICE_FOR_LANGUAGE.to_string())
+        );
+        let english = "Here is the summary of the meeting, and it is ready.";
+        assert_eq!(reply_language(english), Some("en"));
+        assert_eq!(
+            choose_auto_voice(&kokoro, Some(first.clone()), english),
+            Ok(first.clone())
+        );
+        let mut mixed = kokoro.clone();
+        mixed.extend(openai_voices());
+        let openai = mixed
+            .iter()
+            .find(|voice| voice["source"] == "openai")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(choose_auto_voice(&mixed, Some(first), arabic), Ok(openai));
+        assert_eq!(reply_language("日本語のテキストです"), Some("ja"));
+        assert_eq!(reply_language("12345 ???"), None);
+    }
 }

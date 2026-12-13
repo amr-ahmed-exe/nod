@@ -11,6 +11,8 @@ In the Rust build, Nod reads, writes, finds and searches files with workspace to
 
 The workspace is separate from your computer. Nod can write documents, convert files, run code and keep notes there without touching your own files.
 
+When Nod finishes a file you should keep, it publishes it with **share_file**. The file appears in the chat and in **Artifacts**, grouped by artifact: publishing the same workspace path again adds a new version instead of a second entry, and publishing identical content again changes nothing. Nod can also add a version to an existing artifact, but only one of the same kind: a spreadsheet can't replace a document. Only files inside this chat's workspace can be published, up to 6 MB each and 10 per turn, and a Stop refuses a publication that has not been saved yet. Deleting an artifact removes all its versions, their attachments in the chat and the links to them; a message left empty is hidden. Contact cards and location files are not artifacts. Downloads always arrive as attachments that the browser does not run.
+
 ## What Nod can use
 
 | For                     | The workspace has                                                                                     |

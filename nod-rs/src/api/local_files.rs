@@ -1363,7 +1363,7 @@ pub fn tool(
     }
 }
 
-fn import_mime(name: &str) -> Option<&'static str> {
+pub(super) fn mime_for_name(name: &str) -> Option<&'static str> {
     let extension = Path::new(name)
         .extension()
         .and_then(|extension| extension.to_str())?
@@ -1384,7 +1384,7 @@ fn copy_file(
         .and_then(|name| name.to_str())
         .ok_or_else(|| "That file has no usable name.".to_string())?
         .to_string();
-    let mime = import_mime(&name).ok_or_else(|| {
+    let mime = mime_for_name(&name).ok_or_else(|| {
         "Nod copies documents, images, audio and video, not this file type.".to_string()
     })?;
     let parent = path
