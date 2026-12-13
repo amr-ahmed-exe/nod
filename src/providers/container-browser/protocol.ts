@@ -71,13 +71,13 @@ const browserAction = z
     x: z.number().min(0).max(1).optional(),
     y: z.number().min(0).max(1).optional(),
     points: z.array(point).min(2).optional(),
-    durationMs: z.number().int().min(0).optional(),
+    durationMs: z.number().int().min(0).max(120_000).optional(),
     text: z.string().optional(),
     key: z.string().optional(),
     load: z.enum(['load', 'domcontentloaded', 'networkidle']).optional(),
     direction: z.enum(['up', 'down']).optional(),
     amount: z.number().int().min(1).optional(),
-    waitMs: z.number().int().min(0).optional(),
+    waitMs: z.number().int().min(0).max(120_000).optional(),
     offset: z.number().int().min(0).optional(),
     timeZone: z.string().max(100).optional(),
     locale: z.string().max(35).optional(),
@@ -152,15 +152,6 @@ export const browserRequest = z.discriminatedUnion('method', [
   z
     .object({ ...identity, method: z.literal('act'), threadId: thread, input: browserAction })
     .strict(),
-  z
-    .object({
-      ...identity,
-      method: z.literal('bindProfile'),
-      threadId: thread,
-      profileId: z.uuid(),
-    })
-    .strict(),
-  z.object({ ...identity, method: z.literal('deleteProfile'), profileId: z.uuid() }).strict(),
   z
     .object({
       ...identity,

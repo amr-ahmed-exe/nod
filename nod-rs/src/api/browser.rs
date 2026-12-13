@@ -113,6 +113,13 @@ fn browser_error_message(code: Option<&str>) -> Option<&'static str> {
         "browser_dialog_open" => Some(
             "A JavaScript dialog blocks the page, so the action did not run. Take a snapshot to read it, then use accept_dialog or dismiss_dialog.",
         ),
+        "browser_start_failed" => Some("The workspace browser could not start, so no page opened."),
+        "browser_restarted" => Some(
+            "The workspace browser stopped answering, so Nod restarted it and no page opened. Open the website again.",
+        ),
+        "browser_sessions_busy" => Some(
+            "The browser sessions are busy, so no page opened. Finish an open browser task and retry.",
+        ),
         "locked" => Some("The private browser is locked."),
         "cancelled" => Some("The browser action was cancelled."),
         _ => None,

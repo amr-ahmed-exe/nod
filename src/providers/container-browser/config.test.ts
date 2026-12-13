@@ -10,10 +10,10 @@ describe('containerBrowserOptions', () => {
     expect(options.evictIdleMs).toBe(15_000);
   });
 
-  it('keeps four sessions with the default eviction when memory is not constrained', () => {
+  it('leaves the number of sessions open when memory is not constrained', () => {
     const options = containerBrowserOptions('/data', 'x64', 0);
-    expect(options.maxLiveSessions).toBe(4);
+    expect(options.maxLiveSessions).toBeUndefined();
     expect(options.evictIdleMs).toBeUndefined();
-    expect(containerBrowserOptions('/data', 'x64', 4 * gib).maxLiveSessions).toBe(4);
+    expect(containerBrowserOptions('/data', 'x64', 4 * gib).maxLiveSessions).toBeUndefined();
   });
 });

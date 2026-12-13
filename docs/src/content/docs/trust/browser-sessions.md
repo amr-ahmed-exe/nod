@@ -7,7 +7,7 @@ sidebar:
 
 This build does not save browser sessions or signed-in browser profiles.
 
-The browser container is a private browser that Nod drives for public pages. It is not a browser you can take over, and Nod doesn't keep its cookies or site storage for a later task. A site that needs a sign-in has to be handled in your own browser.
+The browser container is a private browser that Nod drives for public pages. It is not a browser you can take over. It has one profile, shared by every conversation, bot, task and scheduled run, so cookies, site storage and carts that pages set stay for later sessions. Nod does not save a login, copy a Vault entry into that profile or keep a separate profile for a signed-in account, and removing a bot does not clear the shared cookies. A site that needs a sign-in has to be handled in your own browser.
 
 ## What about Vault?
 

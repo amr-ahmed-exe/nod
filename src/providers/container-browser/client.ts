@@ -75,7 +75,7 @@ export function createBridgeComputer(options: {
   let disposing: Promise<void> | undefined;
   const recovering = new Map<string, Promise<void>>();
   const reopenNotice =
-    'Explicitly reopen the website or saved browser session to start a new page. The previous action may have completed; do not repeat it.';
+    'Explicitly reopen the website to start a new page. The previous action may have completed; do not repeat it.';
 
   function recover(browserId?: string) {
     const scope = uncertain ? undefined : browserId;
@@ -147,10 +147,10 @@ export function createBridgeComputer(options: {
         !disposed &&
         fenced &&
         available &&
-        (input.method === 'bindProfile' ||
-          (input.method === 'act' && input.input.action === 'open'))
+        input.method === 'act' &&
+        input.input.action === 'open'
       ) {
-        if (input.method === 'act') browserUrl(input.input.url ?? '');
+        browserUrl(input.input.url ?? '');
         return recover(browserId).then(() => call(input, signal, transfer));
       }
       return Promise.reject(
@@ -208,8 +208,24 @@ export function createBridgeComputer(options: {
       let settled = false;
       let cancelling = false;
       let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      const effectiveTimeoutMs =
+        options.timeoutMs ??
+        (signal === undefined &&
+        [
+          'currentPage',
+          'cardDestinations',
+          'checkoutImage',
+          'hold',
+          'close',
+          'clear',
+          'discard',
+        ].includes(input.method)
+          ? 60_000
+          : undefined);
       const timer =
-        options.timeoutMs === undefined ? undefined : setTimeout(() => cancel(), options.timeoutMs);
+        effectiveTimeoutMs === undefined
+          ? undefined
+          : setTimeout(() => cancel(), effectiveTimeoutMs);
       const cleanup = () => {
         clearTimeout(timer);
         clearTimeout(drainTimer);
@@ -485,13 +501,6 @@ export function createBridgeComputer(options: {
         throw new Error('The workspace browser could not pause safely.');
       if (result) screens.clear();
       return result;
-    },
-    bindProfile: async (id, profileId) => {
-      await call({ method: 'bindProfile', threadId: threadIdentity(id), profileId });
-      screens.delete(threadIdentity(id));
-    },
-    deleteProfile: async (profileId) => {
-      await call({ method: 'deleteProfile', profileId });
     },
     screenStatus: (id) => screens.get(threadIdentity(id))?.value ?? { state: 'unavailable' },
     act: async (id, input, signal) =>
