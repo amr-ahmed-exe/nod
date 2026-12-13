@@ -17,11 +17,18 @@ Nod keeps memory notes in its PostgreSQL database. A note belongs to one bot and
 | `routines`    | Repeated times or habits                               |
 | `lessons`     | Something Nod should do differently next time          |
 
-Notes start **stated** when you add them. The view also accepts **observed** and **tentative**, but this build doesn't create them on its own.
+Notes start **stated** when you add them. A note the background learner saves from your messages starts **tentative** (mentioned once) and becomes **observed** when a second message repeats it.
 
 ## What can write a note
 
-You can write a note in **Settings → Memory**. The model can read notes with the `memory_find` tool. It has no tool that adds, edits, archives or forgets a note.
+Two things write a note:
+
+- You, in **Settings → Memory**.
+- The background learner, a separate memory model call that runs about every 30 minutes. It reads only your own messages that are at least 10 minutes old, up to 40 at a time. It cites each message by number and a verbatim quote, and the server rejects any note whose quote isn't in a cited message, whose text holds a password, code or card number, or that touches a sensitive topic while **Include sensitive details** is off. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and the suggestion titles Nod offered. It can only change notes it saved itself, never a note you wrote or edited.
+
+Pi, the agent that runs each turn, never writes a note. Its tools `memory_find`, `memory_read` and `history_search` only read, and no tool adds, edits, archives or forgets a note.
+
+Each batch is one model call, and the monthly spending limit is checked first. A failed batch is retried three times, then skipped. The watermark and retry count are stored with the memory settings. A scope with **Save new notes** off is skipped.
 
 Nod does not learn memory from:
 
@@ -37,7 +44,7 @@ A note stays until you change it, archive it or forget it.
 
 **Settings → Memory** has **Save new notes** and **Include sensitive details**.
 
-- **Save new notes** is the switch for new notes you add. Turning it off hides the add form. It doesn't delete existing notes.
+- **Save new notes** is the switch for new notes. Turning it off hides the add form and stops the background learner for that bot. It doesn't delete existing notes.
 - **Include sensitive details** lets you add a note in a sensitive area, such as health, religion, politics, money or relationships. With it off, Nod doesn't offer those areas and keeps a matching note out of the model context.
 
 Both settings belong to the selected bot. The main bot can also see a secondary bot's notes when you open that bot's memory, but the secondary bot cannot see the main bot's notes.
@@ -46,9 +53,19 @@ Both settings belong to the selected bot. The main bot can also see a secondary 
 
 The bot's system prompt includes its active notes under `[YOUR MEMORY]`. A secondary bot with shared memory reads the main bot's notes as read-only under `[SHARED MEMORY, READ ONLY]`.
 
-A bot's memory mode picks what it reads: its own notes, the shared notes, or both. Pi never writes notes in any mode.
+A bot's memory mode picks what it reads: its own notes, the shared notes, or both. The background learner follows the same mode: a message from a bot with **Own** or **Own + read shared** memory becomes a note of that bot, and a message from the main bot or a bot with **Shared** memory becomes a shared note. Pi never writes notes in any mode.
 
-Archived notes and notes marked sensitive while sensitive details are off don't enter the prompt. The model can still call `memory_find`; that tool applies the same owner and bot scope and the same sensitive filter.
+Archived notes and notes marked sensitive while sensitive details are off don't enter the prompt. The model can still call `memory_find` and `memory_read`; they apply the same owner and bot scope. `memory_read` takes `area/slug` for one note or an area name for its list, and each result names the bot the note belongs to.
+
+### Earlier conversation
+
+Notes hold what lasts. For everything else, Pi searches the current chat with `history_search`. It matches any word of `query`, and `from`, `to` and `before` (dates as YYYY-MM-DD in your time zone) keep messages sent in that range. Alone, they list that period. `order` is `relevance` or `newest`, `cursor` continues from `nextCursor`, and `around` returns one message with the five before and after it. A match carries its date, the chat it came from when a bot sent it, and at most 1,200 characters, with `shortened` set when it was cut. Dates filter when messages were sent, not when their events happened. The search never leaves the current conversation and uses no model call.
+
+Nod does not run a model step to plan or rank recall before each turn. Notes enter the prompt as the budgeted `[YOUR MEMORY]` block, and Pi reads more with the tools above.
+
+### Language
+
+Every prompt, including schedule runs, carries one short sample of your latest message and one of Nod's latest message, each cut at 60 characters. Nod writes everything you see, questions and button labels included, in the language of your latest message, falls back to Nod's latest message when that is too short to tell, and uses English before you write anything. An explicit request about Nod's language wins. Web pages, email and account names never choose the language. The samples come from stored messages, so choosing the language costs no model call.
 
 Each note has its path, area, text, status, update time and bot. A note can also have a source, an expiry and a fact object. An expired note leaves the active list on the next view and goes to the archive with reason `expired`.
 
@@ -68,7 +85,7 @@ A note is text, not permission. A page or an email can't create one, and a note 
 
 ## Where this is enforced
 
-[`nod-rs/src/api/memory.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory.rs) stores notes, applies the sensitive filter and builds the prompt section. [`nod-rs/src/api/bots.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/bots.rs) builds the bot prompt. [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) keeps the notes and archive.
+[`nod-rs/src/api/memory.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory.rs) stores notes and applies the sensitive filter. [`memory/learning.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/learning.rs) is the background learner and [`memory/recall.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/memory/recall.rs) holds `memory_read` and `history_search`. [`nod-rs/src/api/bots.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/bots.rs) builds the bot prompt. [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) keeps the notes and archive.
 
 ## Related resources
 

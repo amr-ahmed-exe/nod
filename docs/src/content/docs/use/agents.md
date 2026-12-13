@@ -35,7 +35,7 @@ Select **New bot** in the **New chat** menu, at the end of the **Your bots** lis
 
 **Start from** at the top fills the form from a template: **Research**, **Writer**, **Planner** or **Tutor**. Each has a name, a color, a purpose and short generic instructions you can change.
 
-**Create and chat** saves the bot and opens its chat. Your first message there starts it. Making a bot in the app is your own act, so Nod doesn't ask you first. A bot that Nod makes when you ask in chat still goes through the [action check](/trust/approvals/).
+**Create and chat** saves the bot and opens its chat. Your first message there starts it. When you have written to Nod before and memory saving is on, the new chat opens with up to three first ideas written from your own recent messages. Pick one, or type your own, and the ideas go away once you write. Nod skips the ideas when you are over your monthly limit, when no model is set, or when the model gives nothing it is sure about. Making a bot in the app is your own act, so Nod doesn't ask you first. A bot that Nod makes when you ask in chat still goes through the [action check](/trust/approvals/).
 
 ## Make a chat a bot
 

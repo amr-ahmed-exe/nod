@@ -23,12 +23,10 @@ You can see everything Nod remembers, where it learned it, and change or forget 
 
 Notes come only from your own messages and what you write or paste in **Settings → Memory**. Nod never takes a note from its own replies, web pages, emails or tool results. Text from the web gets in only if you paste it yourself, into a short message or **Settings → Memory**.
 
-- **When you tell it.** Say "remember that I'm vegetarian" or state a lasting fact, and Nod saves it as a short note, such as **Diet: vegetarian**. When you ask it to remember something, it tells you briefly what it saved; a fact you mention in passing is saved without a reply about it. It can be something you said a little earlier: "remember that address" saves the address from your last few messages. Each note keeps a reference to its source message, and Nod is told to keep your names and numbers exactly as you wrote them. Messages longer than 4,000 characters can't be saved this way; add a shorter note yourself.
-- **In the background.** About once an hour, Nod looks through your recent messages for what you said about your life: people, places, plans, things you bought, events with their dates and what you like. It skips messages with attachments, messages over 4,000 characters, and messages from requests you stopped or that failed at the model provider.
+- **In the background.** About every 30 minutes, Nod looks through your messages that are at least 10 minutes old for what you said about your life: people, places, plans, things you bought, events with their dates and what you like. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and ideas Nod offered you. A bot's chat feeds that bot's own notes, or the shared notes when the bot uses shared memory.
+- **When you write it.** Add a note in **Settings → Memory** or import a list. Nod's chat model can read notes but never saves one, so when you ask it to remember something, it tells you the fact will be picked up from your message, or that you can add it yourself.
 
-Background saves and facts you mention in passing are silent: Nod doesn't post a notice in chat. When your message only gives context, Nod reacts to it with an emoji instead of sending an acknowledgement. Only an explicit request to remember gets a short confirmation.
-
-When you ask Nod to save a note or a skill, the memory model can continue while that request is active. A slow reply does not stop at 45 seconds. **Stop** cancels preparation and prevents a late reply from saving anything. The model service still has its own request limits.
+Background saves are silent: Nod doesn't post a notice in chat. Each note keeps a reference to its source message.
 
 ## Skills Nod learns
 
@@ -40,7 +38,7 @@ Before a skill is saved, the memory model replaces names, addresses, contact det
 
 Something Nod picks up from one message is **Mentioned once**: Nod uses it, but as less certain. It becomes **Learned** when a second message repeats it.
 
-Nod selects relevant facts for your current question and searches your earlier messages in the current conversation, so it can answer from the conversation itself, with the date you said it. It can use related concepts to find useful context, so advice can use a preference without the same words. These model steps can make mistakes and count toward usage. After you reset the conversation, the old one isn't searched.
+Nod reads your notes in every turn and can look up one note or search the earlier messages of the current chat, with the date you said it. The search matches words, not meaning, and uses no model call.
 
 ```mermaid
 stateDiagram-v2
@@ -102,7 +100,7 @@ Note and skill edits appear in the Settings save review. Save or discard them be
 | Download everything          | Select **Export** for a Markdown file                 |
 | Stop saving new notes        | Turn off **Save new notes**                           |
 
-You can also tell Nod in chat, for example "forget my old address" or "stop remembering things".
+Changes to notes happen in Settings: Nod can't add, edit or forget a note from chat.
 
 ## Check memory from Telegram or WhatsApp
 

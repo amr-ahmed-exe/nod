@@ -195,6 +195,24 @@ fn current_activity(store: &Store) -> Activity {
     })
 }
 
+pub fn monthly_limit_reached(store: &Store) -> bool {
+    let Some(monthly) = store
+        .setting(LIMIT_SETTING)
+        .filter(Value::is_object)
+        .and_then(|value| number_of(&value, "monthlyUsd"))
+    else {
+        return false;
+    };
+    let start = month_start(store);
+    let spent: f64 = store
+        .all(USAGE)
+        .iter()
+        .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
+        .map(billed_cost)
+        .sum();
+    spent >= monthly
+}
+
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;

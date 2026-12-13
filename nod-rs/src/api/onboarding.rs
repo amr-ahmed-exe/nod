@@ -59,6 +59,7 @@ struct Profile {
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (ctx.method, ctx.path) {
         ("POST", "/api/onboarding/profile") => Some(save_profile(ctx)),
+        ("POST", "/api/onboarding/suggestions") => Some(request_offer(ctx)),
         ("POST", "/api/onboarding/updates-email") => Some(updates_email()),
         _ => None,
     }
@@ -200,6 +201,19 @@ fn save_profile(ctx: &Ctx) -> Reply {
     };
     store_note(ctx.store, &profile_note(&profile));
     Reply::ok(json!({ "ok": true, "shared": false }))
+}
+
+fn request_offer(ctx: &Ctx) -> Reply {
+    if ctx
+        .body
+        .as_object()
+        .is_some_and(|object| !object.is_empty())
+        || !(ctx.body.is_object() || ctx.body.is_null())
+    {
+        return Reply::error(400, "Send an empty object.");
+    }
+    super::onboarding_offer::request(ctx.store);
+    Reply::json(202, json!({ "ok": true }))
 }
 
 fn updates_email() -> Reply {
@@ -665,5 +679,34 @@ mod tests {
         assert!(secret_text("4242 4242 4242 4242"));
         assert!(secret_text("sk-ant-abcdefghijklmnop"));
         assert!(!secret_text("the sk- prefix is short"));
+    }
+
+    #[test]
+    fn the_suggestions_request_is_accepted_once_and_takes_only_an_empty_body() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        let query = HashMap::new();
+        let send = |body: Value| {
+            crate::api::dispatch(&Ctx {
+                method: "POST",
+                path: "/api/onboarding/suggestions",
+                query: &query,
+                body,
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: "owner-test",
+            })
+        };
+        assert_eq!(send(json!({ "email": "a@b.c" })).status, 400);
+        assert!(store.setting("onboarding_offer").is_none());
+        let accepted = send(json!({}));
+        assert_eq!(accepted.status, 202);
+        let first = store.setting("onboarding_offer").unwrap();
+        assert_eq!(send(json!({})).status, 202);
+        assert_eq!(store.setting("onboarding_offer").unwrap(), first);
     }
 }

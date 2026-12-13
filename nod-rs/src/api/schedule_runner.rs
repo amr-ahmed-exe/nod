@@ -63,6 +63,8 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
         loop {
             run_due(&store, &live, Utc::now());
             super::procedure::sweep(&store, &live);
+            super::memory::learning::sweep(&store, &live);
+            super::onboarding_offer::sweep(&store, &live);
             thread::sleep(Duration::from_secs(interval));
         }
     });

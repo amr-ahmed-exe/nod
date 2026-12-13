@@ -187,6 +187,9 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_messages_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_messages_created
+                    ON docs((body->>'createdAt'),id)
+                    WHERE collection='messages';
                  CREATE INDEX IF NOT EXISTS docs_turns_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='turns';
@@ -335,6 +338,64 @@ impl Store {
                 "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
                  ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
                 &[&collection, &thread_id, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn thread_window(
+        &self,
+        thread_id: &str,
+        range: (Option<&str>, Option<&str>),
+        newest_first: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        let order = if newest_first {
+            "ORDER BY body->>'createdAt' DESC, id DESC"
+        } else {
+            "ORDER BY body->>'createdAt', id"
+        };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection='messages' AND body->>'threadId'=$1
+               AND coalesce(body->>'hiddenAt','')=''
+               AND ($2::text IS NULL OR body->>'createdAt' >= $2)
+               AND ($3::text IS NULL OR body->>'createdAt' < $3)
+             {order} LIMIT $4 OFFSET $5"
+        );
+        client
+            .query(&sql, &[&thread_id, &range.0, &range.1, &limit, &offset])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn newest_messages(&self, role: &str, limit: i64) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $2",
+                &[&role, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn messages_after(&self, role: &str, after: (&str, &str), limit: i64) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
+                   AND (body->>'createdAt', id) > ($2::text, $3::text)
+                 ORDER BY body->>'createdAt', id LIMIT $4",
+                &[&role, &after.0, &after.1, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .unwrap_or_default()

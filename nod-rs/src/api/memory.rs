@@ -35,6 +35,8 @@ const FULL_NOTE: &str = "Memory is full. Forget a note first.";
 const FULL_SKILL: &str = "Memory is full. Forget a note or a skill first.";
 
 pub(crate) mod added;
+pub(crate) mod learning;
+pub(crate) mod recall;
 pub(crate) mod skills;
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -1270,7 +1272,7 @@ pub(crate) fn personal_secret(value: &str) -> bool {
     has_login_link(value) || has_secret_token(value) || has_card_number(value)
 }
 
-fn unsafe_text(value: &str) -> bool {
+pub(crate) fn unsafe_text(value: &str) -> bool {
     let collapsed = value
         .split('\n')
         .map(str::trim)
