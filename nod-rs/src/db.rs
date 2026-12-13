@@ -196,8 +196,9 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_tasks_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='tasks';
-                 CREATE INDEX IF NOT EXISTS docs_schedules_agent
-                    ON docs((body->>'agentId'))
+                 DROP INDEX IF EXISTS docs_schedules_agent;
+                 CREATE INDEX IF NOT EXISTS docs_schedules_bot
+                    ON docs((body->>'botId'))
                     WHERE collection='schedules';
                  CREATE INDEX IF NOT EXISTS docs_schedule_runs_schedule
                     ON docs((body->>'scheduleId'))

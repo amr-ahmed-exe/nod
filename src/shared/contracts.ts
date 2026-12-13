@@ -277,7 +277,6 @@ export interface AppState {
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
   tasks?: Task[];
-  agents?: import('./agents').Agent[];
   rooms?: import('./rooms').Room[];
   bots?: Bot[];
   threadId: string;
@@ -392,6 +391,7 @@ export interface Schedule {
   monthlyUsd: number | null;
   runUsd: number | null;
   botId?: string | null;
+  useBotModel?: boolean;
 }
 export type ScheduleObservation = {
   sourceUrl: string;

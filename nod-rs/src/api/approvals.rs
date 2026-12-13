@@ -311,6 +311,9 @@ fn execute(
                 .ok_or_else(|| "The approval is missing the schedule.".to_string())?;
             Ok(super::schedules::delete_by_id(store, id))
         }
+        "bot_create" | "bot_update" | "bot_archive" => {
+            Ok(super::bot_tool::execute_approved(store, live, kind, action))
+        }
         "schedule_create" => Ok(super::schedules::create_approved(store, live, action)),
         "schedule_update" => Ok(super::schedules::update_approved(store, live, action)),
         "schedule_pause" => Ok(super::schedules::pause_approved(store, live, action)),

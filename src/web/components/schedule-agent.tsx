@@ -1,30 +1,29 @@
-import { useId, useState } from 'react';
+import { useContext, useId, useState } from 'react';
 import type { Schedule } from '../../shared/contracts';
-import type { AgentSchedules } from '../../shared/agents';
-import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
+import { ChatBots } from '../lib/bots';
 import { pageDataCache } from '../lib/page-data-cache';
+import { schedulesPath } from '../lib/schedule-reconciliation';
 import { SearchPicker } from './search-picker';
 import { Checkbox, Notice } from './ui';
 
-export const agentSchedulesPath = '/api/agents/schedules';
-
 export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
-  const { data } = usePageData<AgentSchedules>(agentSchedulesPath);
+  const bots = useContext(ChatBots);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = useId();
-  if (!data?.agents.length) return null;
-  const link = data.links.find((item) => item.scheduleId === schedule.id);
-  async function save(agentId: string | null, useAgentModel: boolean) {
+  if (!bots.length) return null;
+  async function save(botId: string | null, useBotModel: boolean) {
     setBusy(true);
     setError('');
     try {
-      const next = await api<AgentSchedules>(
-        `${agentSchedulesPath}/${encodeURIComponent(schedule.id)}`,
-        { method: 'PUT', body: JSON.stringify({ agentId, useAgentModel }) },
+      const next = await api<Schedule>(`${schedulesPath}/${encodeURIComponent(schedule.id)}/bot`, {
+        method: 'PUT',
+        body: JSON.stringify({ botId, useBotModel }),
+      });
+      pageDataCache.update<Schedule[]>(schedulesPath, (current) =>
+        (current ?? []).map((item) => (item.id === next.id ? next : item)),
       );
-      pageDataCache.update<AgentSchedules>(agentSchedulesPath, () => next);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -37,13 +36,13 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
         Runs as
       </span>
       <SearchPicker
-        value={link?.agentId ?? ''}
+        value={schedule.botId ?? ''}
         onChange={(value) => void save(value || null, false)}
         disabled={busy}
         labelledBy={`${id}-agent`}
         options={[
           { value: '', label: 'No bot' },
-          ...data.agents.map((agent) => ({ value: agent.id, label: agent.name })),
+          ...bots.map((bot) => ({ value: bot.id, label: bot.name })),
         ]}
         labels={{
           choose: 'Choose the bot this schedule runs as',
@@ -54,12 +53,12 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
           empty: 'No matching bots',
         }}
       />
-      {link && !schedule.model && (
+      {schedule.botId && !schedule.model && (
         <label className="schedule-agent-model">
           <Checkbox
-            checked={link.useAgentModel}
+            checked={schedule.useBotModel === true}
             disabled={busy}
-            onCheckedChange={(checked) => void save(link.agentId, checked)}
+            onCheckedChange={(checked) => void save(schedule.botId ?? null, checked)}
           />
           Use the bot's model
         </label>

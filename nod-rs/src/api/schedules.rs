@@ -1,4 +1,4 @@
-use super::{Ctx, Reply, selected_model_override, text};
+use super::{Ctx, Reply, bots, selected_model_override, text};
 use crate::db::Store;
 use crate::util::{Cron, base64url_encode, iso, iso_now, parse_iso, uuid, zone};
 use serde_json::{Value, json};
@@ -388,10 +388,11 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
         "watch": watch,
         "model": model,
         "botId": schedule
-            .get("agentId")
+            .get("botId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map_or(Value::Null, |id| json!(id)),
+        "useBotModel": schedule.get("useBotModel").and_then(Value::as_bool).unwrap_or(false),
         "runUsd": run_usd.map_or(Value::Null, |value| json!(value)),
         "monthlyUsd": monthly_usd.map_or(Value::Null, |value| json!(value))
     })
@@ -726,6 +727,7 @@ fn by_id(ctx: &Ctx, rest: &str) -> Reply {
         ("PATCH", None, _, _) => update(ctx, id),
         ("DELETE", None, _, _) => remove(ctx, id),
         ("PUT", Some("model"), _, _) => set_model(ctx, id),
+        ("PUT", Some("bot"), _, _) => set_bot(ctx, id),
         ("POST" | "GET", Some("preview"), None, _) => preview(ctx, id),
         ("POST", Some("run"), None, _) => start_schedule_run(ctx, id),
         ("POST", Some("runs"), Some(turn_id), Some("stop")) => stop_schedule_run(ctx, id, turn_id),
@@ -1010,6 +1012,46 @@ fn set_model(ctx: &Ctx, id: &str) -> Reply {
         return Reply::error(404, "Schedule not found.");
     };
     schedule["model"] = model;
+    if let Err(error) = ctx.store.put("schedules", id, &schedule) {
+        return Reply::error(500, error);
+    }
+    ctx.refresh();
+    Reply::ok(schedule_view(ctx.store, &schedule))
+}
+
+fn set_bot(ctx: &Ctx, id: &str) -> Reply {
+    if let Err(error) = only_fields(&ctx.body, &["botId", "useBotModel"]) {
+        return Reply::error(400, error);
+    }
+    let bot = match ctx.body.get("botId") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) => value.trim().to_string(),
+        Some(_) => return Reply::error(400, "Check the bot."),
+    };
+    let use_model = match ctx.body.get("useBotModel") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Reply::error(400, "Check whether the schedule uses the bot's model."),
+    };
+    if !bot.is_empty()
+        && bots::get_bot(ctx.store, &bot)
+            .is_none_or(|found| bots::is_archived(&found) || text(&found, "role") == "main")
+    {
+        return Reply::error(404, "Bot not found.");
+    }
+    let Some(mut schedule) = ctx
+        .store
+        .get("schedules", id)
+        .filter(|schedule| owned(schedule, ctx.owner))
+    else {
+        return Reply::error(404, "Schedule not found.");
+    };
+    schedule["botId"] = if bot.is_empty() {
+        Value::Null
+    } else {
+        json!(bot)
+    };
+    schedule["useBotModel"] = json!(use_model && !bot.is_empty());
     if let Err(error) = ctx.store.put("schedules", id, &schedule) {
         return Reply::error(500, error);
     }

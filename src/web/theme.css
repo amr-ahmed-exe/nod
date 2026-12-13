@@ -488,7 +488,13 @@ body {
   --selection: oklch(0.86 0 0);
 }
 
-:root[data-theme='dark'] :is(.app-shell, .bot-tone)[data-tone='ink'] {
+:root:is(
+    [data-theme='dark'],
+    [data-theme='amoled'],
+    [data-theme='semi-amoled'],
+    [data-theme='cmlk']
+  )
+  :is(.app-shell, .bot-tone)[data-tone='ink'] {
   --accent: oklch(0.93 0 0);
   --accent-soft: oklch(0.33 0 0);
   --accent-border: oklch(0.45 0 0);

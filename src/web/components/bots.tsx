@@ -426,6 +426,7 @@ export function BotNav({
   unread,
   onNavigate,
   onSettings,
+  rooms,
   rail = false,
 }: {
   bots: Bot[];
@@ -440,6 +441,7 @@ export function BotNav({
   unread(bot: Bot): boolean;
   onNavigate(path: string): void;
   onSettings(): void;
+  rooms?: ReactNode;
   rail?: boolean;
 }) {
   const known = useRef<Set<string> | null>(null);
@@ -624,6 +626,7 @@ export function BotNav({
               })}
             </ul>
           </BotScroll>
+          {rooms}
         </>
       )}
       <div className="bot-foot">

@@ -19,7 +19,7 @@ pub struct ActiveRoom {
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (ctx.method, ctx.path) {
         ("GET", "/api/bots") => Some(list_bots(ctx)),
-        ("GET", "/api/bots/choices") => Some(super::agents::choices(ctx)),
+        ("GET", "/api/bots/choices") => Some(choices(ctx)),
         ("POST", "/api/bots/setup") => Some(setup_main_bot(ctx)),
         ("POST", "/api/bots") => Some(create_bot(ctx)),
         _ => {
@@ -66,7 +66,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 pub fn seed(store: &Store) {
     ensure_seeded(store);
     super::bot_migration::run(store);
-    retire_pending(store, &remove_schedule);
 }
 
 pub fn ensure_seeded(store: &Store) -> Value {
@@ -1259,6 +1258,57 @@ fn bot_work(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(super::bot_view::Work::load(ctx.store).for_bot(id))
 }
 
+const SKILL_DESCRIPTIONS: [(&str, &str); 6] = [
+    ("web", "Read public web pages"),
+    ("pages", "Make and update Pages"),
+    ("schedules", "Set reminders and recurring runs"),
+    ("memory", "Read and save notes with you"),
+    ("jobs", "Use the job search tools"),
+    ("files", "Work with attached files"),
+];
+
+pub(crate) fn choices(ctx: &Ctx) -> Reply {
+    let mut apps: serde_json::Map<String, Value> = serde_json::Map::new();
+    for app in ctx.store.all("apps") {
+        let slug = {
+            let value = text(&app, "slug");
+            if value.is_empty() {
+                text(&app, "service")
+            } else {
+                value
+            }
+        };
+        if slug.is_empty() {
+            continue;
+        }
+        let entry = apps
+            .entry(slug.clone())
+            .or_insert_with(|| json!({ "slug": slug, "name": text(&app, "name"), "accounts": [] }));
+        if let Some(accounts) = entry.get_mut("accounts").and_then(Value::as_array_mut)
+            && let Some(connection_id) = app.get("connectionId").and_then(Value::as_str)
+            && !connection_id.is_empty()
+        {
+            let label = {
+                let name = text(&app, "accountName");
+                if name.is_empty() {
+                    text(&app, "accountEmail")
+                } else {
+                    name
+                }
+            };
+            accounts.push(json!({
+                "id": connection_id,
+                "label": if label.is_empty() { text(&app, "name") } else { label }
+            }));
+        }
+    }
+    let skills: Vec<Value> = SKILL_DESCRIPTIONS
+        .iter()
+        .map(|(name, description)| json!({ "name": name, "description": description, "learned": false }))
+        .collect();
+    Reply::ok(json!({ "apps": apps.values().collect::<Vec<_>>(), "skills": skills }))
+}
+
 fn setup_main_bot(ctx: &Ctx) -> Reply {
     ensure_seeded(ctx.store);
     let Some(mut main_bot) = ctx.store.get("bots", MAIN_BOT_ID) else {
@@ -1409,6 +1459,12 @@ fn checked_model(store: &Store, raw: &Value) -> Result<Value, Box<Reply>> {
         ));
     }
     Ok(selection)
+}
+
+pub fn check_profile(store: &Store, body: &Value, except: Option<&str>) -> Result<(), String> {
+    parse_profile(store, body, except)
+        .map(|_| ())
+        .map_err(|reply| text(&reply.body, "error"))
 }
 
 struct Profile {
@@ -1657,16 +1713,33 @@ fn update_bot(ctx: &Ctx, id: &str) -> Reply {
         ctx.refresh();
         return Reply::ok(list_bots_payload(ctx.store));
     }
+    match update_record(ctx.store, id, &ctx.body) {
+        Ok(_) => {
+            ctx.refresh();
+            bot_reply(ctx, id)
+        }
+        Err(reply) => *reply,
+    }
+}
+
+pub fn update_record(store: &Store, id: &str, body: &Value) -> Result<Value, Box<Reply>> {
+    let Some(mut bot) = store
+        .get("bots", id)
+        .filter(|bot| !is_archived(bot) && text(bot, "role") != "main")
+    else {
+        return Err(Box::new(removed()));
+    };
+    let now = iso_now();
     let current_revision = bot.get("revision").and_then(Value::as_i64).unwrap_or(1);
-    if let Some(revision) = ctx.body.get("revision").and_then(Value::as_i64)
+    if let Some(revision) = body.get("revision").and_then(Value::as_i64)
         && revision != current_revision
     {
-        return Reply::error(409, "This bot changed elsewhere. Reload it and try again.");
+        return Err(Box::new(Reply::error(
+            409,
+            "This bot changed elsewhere. Reload it and try again.",
+        )));
     }
-    let profile = match parse_profile(ctx.store, &ctx.body, Some(id)) {
-        Ok(profile) => profile,
-        Err(reply) => return *reply,
-    };
+    let profile = parse_profile(store, body, Some(id))?;
     if let Some(name) = profile.name {
         bot["name"] = json!(name);
     }
@@ -1698,11 +1771,10 @@ fn update_bot(ctx: &Ctx, id: &str) -> Reply {
     }
     bot["revision"] = json!(current_revision + 1);
     bot["updatedAt"] = json!(now);
-    if let Err(err) = ctx.store.put("bots", id, &bot) {
-        return Reply::error(500, err);
-    }
-    ctx.refresh();
-    bot_reply(ctx, id)
+    store
+        .put("bots", id, &bot)
+        .map_err(|err| Box::new(Reply::error(500, err)))?;
+    Ok(bot)
 }
 
 pub(crate) fn select_bot(ctx: &Ctx, id: &str) -> Reply {
@@ -1823,21 +1895,9 @@ pub fn archive_bot(store: &Store, id: &str) -> Result<Value, Box<Reply>> {
             let _ = store.put("tasks", &text(&task, "id"), &task);
         }
     }
-    for mut schedule in store.all("schedules") {
-        let enabled = schedule
-            .get("enabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if text(&schedule, "agentId") == id && enabled {
-            let revision = schedule
-                .get("revision")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            schedule["enabled"] = json!(false);
-            schedule["nextRun"] = Value::Null;
-            schedule["revision"] = json!(revision + 1);
-            let _ = store.put("schedules", &text(&schedule, "id"), &schedule);
-        }
+    for schedule in store.matching_field("schedules", "botId", &[id.to_string()]) {
+        remove_schedule(store, &text(&schedule, "id"))
+            .map_err(|error| Box::new(Reply::error(500, error)))?;
     }
     for mut room in store.all("rooms") {
         if let Some(members) = room.get_mut("members").and_then(Value::as_array_mut) {
@@ -1875,7 +1935,51 @@ pub(crate) fn remove_schedule(store: &Store, id: &str) -> Result<(), String> {
     }
 }
 
-pub fn retire_pending(store: &Store, remove: &dyn Fn(&Store, &str) -> Result<(), String>) -> usize {
+const RETIRE_THREADS: i64 = 200;
+const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn bot_threads(store: &Store, bot: &Value) -> Vec<String> {
+    let mut threads = vec![text(bot, "threadId")];
+    for turn in store
+        .try_newest_by_field("turns", "botId", &text(bot, "id"), RETIRE_THREADS)
+        .unwrap_or_default()
+    {
+        threads.push(text(&turn, "threadId"));
+    }
+    threads.retain(|thread| !thread.is_empty());
+    let mut seen = HashSet::new();
+    threads.retain(|thread| seen.insert(thread.clone()));
+    threads
+}
+
+pub fn retire_bot(store: &Store, live: &crate::server::Live, bot: &Value) -> Result<(), String> {
+    let id = text(bot, "id");
+    for schedule in store.matching_field("schedules", "botId", std::slice::from_ref(&id)) {
+        remove_schedule(store, &text(&schedule, "id"))?;
+    }
+    let Some(runtime) = live.runtime() else {
+        return Ok(());
+    };
+    if !runtime.browser_ready() {
+        return Err("The private browser is not ready, so this bot's browser session and downloads will be cleared when it is.".to_string());
+    }
+    for thread in bot_threads(store, bot) {
+        runtime
+            .browser_request(&thread, "clear", None, CLEAR_TIMEOUT)
+            .map_err(|error| {
+                format!(
+                    "The private browser could not clear a session: {}",
+                    error.message
+                )
+            })?;
+    }
+    Ok(())
+}
+
+pub fn retire_pending(
+    store: &Store,
+    retire: &dyn Fn(&Store, &Value) -> Result<(), String>,
+) -> usize {
     let mut retired = 0;
     for mut bot in store.all("bots") {
         let archived = is_archived(&bot);
@@ -1883,26 +1987,26 @@ pub fn retire_pending(store: &Store, remove: &dyn Fn(&Store, &str) -> Result<(),
         if !archived || !pending {
             continue;
         }
-        let id = text(&bot, "id");
-        let linked: Vec<String> = store
-            .all("schedules")
-            .iter()
-            .filter(|schedule| text(schedule, "agentId") == id)
-            .map(|schedule| text(schedule, "id"))
-            .collect();
-        if let Some(error) = linked
-            .iter()
-            .find_map(|schedule| remove(store, schedule).err())
-        {
+        if let Err(error) = retire(store, &bot) {
             eprintln!("[Bots] Retiring a bot failed and will be retried: {error}");
             continue;
         }
         bot["retiredAt"] = json!(iso_now());
-        if store.put("bots", &id, &bot).is_ok() {
+        if store.put("bots", &text(&bot, "id"), &bot).is_ok() {
             retired += 1;
         }
     }
     retired
+}
+
+pub fn retire_archived(store: &Store, live: &crate::server::Live) -> usize {
+    if live
+        .runtime()
+        .is_some_and(|runtime| !runtime.browser_ready())
+    {
+        return 0;
+    }
+    retire_pending(store, &|store, bot| retire_bot(store, live, bot))
 }
 
 fn delete_bot(ctx: &Ctx, id: &str) -> Reply {
@@ -1912,7 +2016,7 @@ fn delete_bot(ctx: &Ctx, id: &str) -> Reply {
     if let Err(reply) = archive_bot(ctx.store, id) {
         return *reply;
     }
-    retire_pending(ctx.store, &remove_schedule);
+    retire_archived(ctx.store, ctx.live);
     ctx.refresh();
     Reply::ok(json!({ "ok": true }))
 }
@@ -2542,12 +2646,18 @@ mod tests {
         let id = "b1111111-1111-4111-8111-111111111111";
         store.put("bots", id, &json!({ "id": id, "name": "Gone", "role": "secondary", "threadId": "t", "archivedAt": iso_now(), "retiredAt": Value::Null })).unwrap();
         store
-            .put("schedules", "s1", &json!({ "id": "s1", "agentId": id }))
+            .put("schedules", "s1", &json!({ "id": "s1", "botId": id }))
             .unwrap();
-        let failing = |_: &Store, _: &str| -> Result<(), String> { Err("down".to_string()) };
+        let failing = |_: &Store, _: &Value| -> Result<(), String> { Err("down".to_string()) };
         assert_eq!(retire_pending(&store, &failing), 0);
         assert!(store.get("bots", id).unwrap()["retiredAt"].is_null());
-        assert_eq!(retire_pending(&store, &remove_schedule), 1);
+        let remove = |store: &Store, bot: &Value| -> Result<(), String> {
+            for schedule in store.matching_field("schedules", "botId", &[text(bot, "id")]) {
+                remove_schedule(store, &text(&schedule, "id"))?;
+            }
+            Ok(())
+        };
+        assert_eq!(retire_pending(&store, &remove), 1);
         assert!(!store.get("bots", id).unwrap()["retiredAt"].is_null());
         assert!(store.get("schedules", "s1").is_none());
     }
@@ -2719,5 +2829,177 @@ mod tests {
         assert!(text(&samples["owner"], "text").chars().count() <= 61);
         assert!(text(&samples["nod"], "text").starts_with("Sure, here is the English"));
         assert!(!text(&samples["owner"], "text").contains("English"));
+    }
+
+    fn mock_model(store: &Store) {
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock model");
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let mut response = tiny_http::Response::from_string(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"}}]}\n\ndata: [DONE]\n\n",
+                );
+                if let Ok(header) =
+                    tiny_http::Header::from_bytes("Content-Type", "text/event-stream")
+                {
+                    response.add_header(header);
+                }
+                let _ = request.respond(response);
+            }
+        });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-bots",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "Model" }],
+                    "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn-bots", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+    }
+
+    fn secondary(store: &Store, id: &str, thread: &str) {
+        store
+            .put(
+                "bots",
+                id,
+                &json!({ "id": id, "role": "secondary", "name": id, "threadId": thread }),
+            )
+            .unwrap();
+    }
+
+    fn wait_status(store: &Store, turn: &str, wanted: &str) -> bool {
+        for _ in 0..500 {
+            if store
+                .get("turns", turn)
+                .is_some_and(|row| row["status"] == json!(wanted))
+            {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn the_owner_sends_a_pass_card_once_and_the_target_bot_answers() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        mock_model(&store);
+        let one = "b1111111-1111-4111-8111-111111111111";
+        secondary(&store, one, "thread-pass-target");
+        let main_thread = text(&main_bot(&store).unwrap(), "threadId");
+        let id = "c2222222-2222-4222-8222-222222222222";
+        store
+            .put(
+                "messages",
+                id,
+                &json!({
+                    "id": id,
+                    "role": "assistant",
+                    "threadId": main_thread,
+                    "text": "Draft ready.",
+                    "createdAt": iso_now(),
+                    "presentation": { "type": "pass", "botId": one, "body": "Look at the invoice" }
+                }),
+            )
+            .unwrap();
+        let path = format!("/api/messages/{id}/pass");
+
+        let sent = call(&store, crate::api::OWNER, "POST", &path, json!({}));
+        assert_eq!(sent.status, 200, "{:?}", sent.body);
+        assert_eq!(sent.body["alreadySent"], json!(false));
+        assert_eq!(sent.body["botId"], json!(one));
+        let turn = text(&sent.body["submitted"], "turnId");
+        let message = text(&sent.body["submitted"], "messageId");
+        assert_eq!(
+            text(&sent.body["submitted"], "threadId"),
+            "thread-pass-target"
+        );
+        let stored = store.get("messages", &message).unwrap();
+        assert_eq!(text(&stored, "text"), "Look at the invoice");
+        assert_eq!(text(&stored, "role"), "user");
+        assert!(wait_status(&store, &turn, "succeeded"));
+        assert_eq!(store.get("messages", id).unwrap()["passed"], json!(true));
+
+        let again = call(&store, crate::api::OWNER, "POST", &path, json!({}));
+        assert_eq!(again.status, 200);
+        assert_eq!(again.body["alreadySent"], json!(true));
+        assert_eq!(again.body["submitted"]["turnId"], json!(turn));
+        assert_eq!(
+            store
+                .matching_field("turns", "threadId", &["thread-pass-target".to_string()])
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn one_bots_busy_thread_does_not_hold_back_another_bots_turn() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        mock_model(&store);
+        let one = "b1111111-1111-4111-8111-111111111111";
+        let two = "b2222222-2222-4222-8222-222222222222";
+        secondary(&store, one, "thread-lease-one");
+        secondary(&store, two, "thread-lease-two");
+        let send = |bot: &str, text: &str| {
+            call(
+                &store,
+                crate::api::OWNER,
+                "POST",
+                "/api/messages",
+                json!({ "botId": bot, "text": text, "clientMessageId": derived(bot) }),
+            )
+        };
+        fn derived(bot: &str) -> String {
+            format!("{}-client", &bot[..8])
+        }
+
+        let lease = store.lock_turn("thread-lease-one").unwrap();
+        let first = send(one, "first");
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        let second = send(two, "second");
+        assert_eq!(second.status, 200, "{:?}", second.body);
+        let first_turn = text(&first.body, "turnId");
+        let second_turn = text(&second.body, "turnId");
+        assert!(wait_status(&store, &second_turn, "succeeded"));
+        assert_eq!(
+            store.get("turns", &first_turn).unwrap()["status"],
+            json!("queued")
+        );
+        drop(lease);
+        assert!(wait_status(&store, &first_turn, "succeeded"));
+    }
+
+    #[test]
+    fn archiving_a_bot_cancels_its_schedules_and_keeps_other_bots_schedules() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let one = "b1111111-1111-4111-8111-111111111111";
+        let two = "b2222222-2222-4222-8222-222222222222";
+        secondary(&store, one, "t1");
+        secondary(&store, two, "t2");
+        for (schedule, bot) in [("s1", one), ("s2", two)] {
+            store
+                .put(
+                    "schedules",
+                    schedule,
+                    &json!({ "id": schedule, "botId": bot, "enabled": true }),
+                )
+                .unwrap();
+        }
+        assert!(archive_bot(&store, one).is_ok());
+        assert!(store.get("schedules", "s1").is_none());
+        assert!(store.get("schedules", "s2").is_some());
+        assert!(is_archived(&store.get("bots", one).unwrap()));
     }
 }

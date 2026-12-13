@@ -13,7 +13,7 @@ import {
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import { TaskMark } from './task-mark';
-import { ChatBot, botIdOf, botPath, focusMessage } from '../lib/bots';
+import { ChatBot, ChatBots, botIdOf, botPath, focusMessage } from '../lib/bots';
 import { navigate } from '../lib/navigation';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from './icons';
@@ -79,7 +79,7 @@ import { MessagePresentation } from './message-presentation';
 import { CardPickContext, type CardPick } from './card-pick-context';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
-import { BotName } from './bot-picture';
+import { MessageAgent } from './chat-room';
 
 const BugReportCard = lazy(() =>
   import('./bug-report-card').then((m) => ({ default: m.BugReportCard })),
@@ -528,6 +528,7 @@ export const MessageBubble = memo(function MessageBubble({
   handoffPaused?: boolean;
 }) {
   const dateFormat = useDateFormat();
+  const chatBots = useContext(ChatBots);
   const run =
     message.role === 'assistant' && message.presentation?.type === 'schedule-run'
       ? message.presentation
@@ -1092,7 +1093,9 @@ export const MessageBubble = memo(function MessageBubble({
                 );
               }}
             >
-              {message.agent && <BotName name={message.agent} agentId={message.agentId} />}
+              {message.agent && (
+                <MessageAgent name={message.agent} agentId={message.agentId} bots={chatBots} />
+              )}
               {visibleReply && <MessageQuote message={{ ...visibleReply, from: replyFrom }} />}
               {cardText?.lead && (
                 <MessageText text={cardText.lead} connectedAppIds={connectedAppIds} />

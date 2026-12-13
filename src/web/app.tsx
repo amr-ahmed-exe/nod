@@ -12,6 +12,7 @@ import {
 import { ArrowLeft } from './components/icons';
 import { Chat } from './pages/chat';
 import { BotChat } from './pages/bot-chat';
+import { RoomHeader, RoomList } from './components/chat-room';
 import { ChatTop, BotNav, PanelProvider, NewBotDialog, Toasts, newBot } from './components/bots';
 import { SettingsNav } from './components/settings-nav';
 import {
@@ -55,7 +56,6 @@ const Vault = lazy(() => import('./pages/vault').then((m) => ({ default: m.Vault
 const Apps = lazy(() => import('./pages/apps').then((m) => ({ default: m.Apps })));
 const Channels = lazy(() => import('./pages/channels').then((m) => ({ default: m.Channels })));
 const Jobs = lazy(() => import('./pages/jobs').then((m) => ({ default: m.Jobs })));
-const Agents = lazy(() => import('./pages/bots').then((m) => ({ default: m.Bots })));
 const Artifacts = lazy(() => import('./pages/artifacts').then((m) => ({ default: m.Artifacts })));
 const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
 const Scheduled = lazy(() => import('./pages/tasks').then((m) => ({ default: m.Scheduled })));
@@ -185,19 +185,21 @@ function Workspace({
     readChatCursors(ownerId),
   );
   const bots = state?.bots ?? [];
-  const openAgentChat = (id?: string, kind?: 'agent' | 'room') => {
+  const selectChat = (path: string) => {
     void (async () => {
       try {
-        if (kind === 'room')
-          await api(`/api/rooms/${encodeURIComponent(id ?? '')}/select`, { method: 'POST' });
-        else
-          await api(`/api/agents/${encodeURIComponent(id ?? 'main')}/select`, { method: 'POST' });
+        await api(path, { method: 'POST' });
         await refresh();
       } catch {
         return;
       }
       navigate('/');
     })();
+  };
+  const openRoom = (id: string) => selectChat(`/api/rooms/${encodeURIComponent(id)}/select`);
+  const navigateFromNav = (to: string) => {
+    if (to === '/' && state?.roomId) selectChat('/api/bots/main/select');
+    else navigate(to);
   };
   useEffect(() => {
     const open = (event: Event) => {
@@ -353,7 +355,15 @@ function Workspace({
               path={path}
               settingsActive={inSettings}
               unread={(bot) => chatUnread(bot, chatCursors)}
-              onNavigate={navigate}
+              onNavigate={navigateFromNav}
+              rooms={
+                <RoomList
+                  rooms={state?.rooms ?? []}
+                  bots={bots}
+                  activeId={state?.roomId}
+                  onOpen={openRoom}
+                />
+              }
               onSettings={() => navigate(lastSettings.current)}
               rail={panelHidden}
             />
@@ -374,6 +384,13 @@ function Workspace({
                 {!inSettings && <PageHeader path={path} />}
                 <div className="chat-route chat-surface" hidden={path !== '/'}>
                   {state && <ChatTop toolsRef={setMainTools} />}
+                  {state?.roomId && state.rooms?.some((room) => room.id === state.roomId) && (
+                    <RoomHeader
+                      room={state.rooms.find((room) => room.id === state.roomId)!}
+                      bots={bots}
+                      refresh={refresh}
+                    />
+                  )}
                   {state ? (
                     <Chat
                       turnTraces={session.capabilities.turnTraces === true}
@@ -452,15 +469,6 @@ function Workspace({
                   {path === '/jobs' && <Jobs />}
                   {(path === '/artifacts' || path === '/pages') && (
                     <Artifacts bots={bots} onAttach={attachInChat} />
-                  )}
-                  {path === '/bots' && (
-                    <Agents
-                      agents={state?.agents}
-                      rooms={state?.rooms}
-                      refresh={refresh}
-                      onOpen={openAgentChat}
-                      onStart={(agentId) => openAgentChat(agentId, 'agent')}
-                    />
                   )}
                   {path === '/tasks' && (
                     <Scheduled

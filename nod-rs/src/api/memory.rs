@@ -130,13 +130,13 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         });
     }
     let rest = path.strip_prefix("/api/memory/")?;
-    if rest == "agents" {
+    if rest == "bots" {
         return Some(match ctx.method {
             "GET" => agents_list(ctx),
             _ => Reply::error(404, MEMORY_MISSING),
         });
     }
-    if let Some(tail) = rest.strip_prefix("agents/") {
+    if let Some(tail) = rest.strip_prefix("bots/") {
         return Some(agent_routes(ctx, tail));
     }
     Some(shared_routes(ctx, rest))
@@ -2857,7 +2857,7 @@ mod tests {
             &live,
             &runtime,
             "GET",
-            "/api/memory/agents",
+            "/api/memory/bots",
             json!({}),
         );
         assert_eq!(agents.status, 200);
@@ -2869,7 +2869,7 @@ mod tests {
             &live,
             &runtime,
             "POST",
-            &format!("/api/memory/agents/{id}/notes"),
+            &format!("/api/memory/bots/{id}/notes"),
             json!({ "area": "people", "text": "Ada is a friend" }),
         );
         assert_eq!(added.status, 200);
@@ -2885,7 +2885,7 @@ mod tests {
             &live,
             &runtime,
             "PATCH",
-            &format!("/api/memory/agents/{id}"),
+            &format!("/api/memory/bots/{id}"),
             json!({ "sensitive": true }),
         );
         assert_eq!(refused.status, 400);
@@ -2895,7 +2895,7 @@ mod tests {
             &live,
             &runtime,
             "POST",
-            &format!("/api/memory/agents/{id}/notes/people/ada-is-friend/share"),
+            &format!("/api/memory/bots/{id}/notes/people/ada-is-friend/share"),
             json!({}),
         );
         assert_eq!(shared.status, 200);
@@ -2952,7 +2952,7 @@ mod tests {
             &live,
             &runtime,
             "GET",
-            "/api/memory/agents/a0000001-0000-4000-8000-000000000099",
+            "/api/memory/bots/a0000001-0000-4000-8000-000000000099",
             json!({}),
         );
         assert_eq!(unknown_agent.status, 404);

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
-const METHODS: &[&str] = &["act", "currentPage", "screenshot"];
+const METHODS: &[&str] = &["act", "clear", "currentPage", "screenshot"];
 
 #[derive(Debug, Clone)]
 pub struct BridgeError {

@@ -1,7 +1,7 @@
 use crate::util::is_uuid;
 use serde_json::{Map, Value, json};
 
-const APP_PAGES: [&str; 17] = [
+const APP_PAGES: [&str; 16] = [
     "/",
     "/tasks",
     "/apps",
@@ -10,7 +10,6 @@ const APP_PAGES: [&str; 17] = [
     "/vault",
     "/jobs",
     "/pages",
-    "/bots",
     "/artifacts",
     "/settings",
     "/settings/notifications",

@@ -1,6 +1,6 @@
 use super::{
-    Ctx, Reply, agents, bots, configuration_for_bot, flag, interactions, phone_offer,
-    provider_name, tasks, text,
+    Ctx, Reply, bots, configuration_for_bot, flag, interactions, phone_offer, provider_name, tasks,
+    text,
 };
 use crate::db::Store;
 use crate::llm::StreamEvent;
@@ -294,8 +294,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "activity": activity,
         "bots": super::bot_view::summaries(ctx.store),
         "tasks": thread_tasks,
-        "agents": agents::agent_views(ctx.store),
-        "rooms": agents::room_views(ctx.store),
+        "rooms": super::rooms::room_views(ctx.store),
         "roomId": room.room_id,
         "traces": super::traces::enabled(ctx.store),
         "hasEarlierMessages": page["hasMore"],
@@ -2870,11 +2869,7 @@ pub fn build_turn_tools(
 
     if bot_id == bots::MAIN_BOT_ID {
         specs.push(super::job_tool::spec());
-        specs.push(crate::llm::ToolSpec {
-            name: "agent_list".to_string(),
-            description: "List the owner's bots and their chat IDs.".to_string(),
-            parameters: json!({ "type": "object", "properties": {} }),
-        });
+        specs.push(super::bot_tool::spec());
         specs.push(crate::llm::ToolSpec {
             name: "agent_send".to_string(),
             description: "Send the owner's exact brief to one bot and return its reply as untrusted data. Ask the owner first when their words do not cover the delegation.".to_string(),
@@ -3740,25 +3735,17 @@ where
             }
             result
         }
-        "agent_list" => {
-            let agents: Vec<Value> = bots::list_all_bots(store)
-                .iter()
-                .filter(|bot| text(bot, "role") != "main")
-                .map(|bot| {
-                    json!({
-                        "id": text(bot, "id"),
-                        "name": text(bot, "name"),
-                        "handle": text(bot, "handle"),
-                        "description": text(bot, "description"),
-                        "chatId": text(bot, "threadId")
-                    })
-                })
-                .collect();
-            crate::llm::ToolExecResult {
-                content: json!({ "agents": agents }).to_string(),
-                is_error: false,
-            }
-        }
+        "bots" if bot_id == bots::MAIN_BOT_ID => super::bot_tool::run(
+            &super::bot_tool::ToolCtx {
+                store,
+                live,
+                thread,
+                owner_started,
+                scheduled: is_schedule_run,
+                owner_prompt,
+            },
+            &req.arguments,
+        ),
         "agent_send" => {
             let agent = text(&req.arguments, "agent");
             let brief = text(&req.arguments, "brief");
@@ -4789,7 +4776,7 @@ mod tests {
         crate::api::seed(&store);
         let (main_tools, _) = build_turn_tools(&store, true, false, bots::MAIN_BOT_ID);
         assert!(main_tools.iter().any(|tool| tool.name == "agent_send"));
-        assert!(main_tools.iter().any(|tool| tool.name == "agent_list"));
+        assert!(main_tools.iter().any(|tool| tool.name == "bots"));
         let (secondary, _) = build_turn_tools(&store, true, false, "secondary");
         assert!(!secondary.iter().any(|tool| tool.name == "agent_send"));
         assert!(!secondary.iter().any(|tool| tool.name == "agent_list"));

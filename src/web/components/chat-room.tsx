@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import type { Agent } from '../../shared/agents';
 import { roomLimits, type Room } from '../../shared/rooms';
 import { api, errorMessage } from '../lib/api';
 import { money } from '../lib/money';
-import { BotPicture } from './bot-picture';
-import { Plus, X } from './icons';
+import type { Bot } from '../lib/bots';
+import { BotAvatar } from './bot-avatar';
+import { Plus, Users, X } from './icons';
 import { InlineName } from './inline-name';
 import {
   Button,
   Checkbox,
+  Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -17,31 +18,36 @@ import {
   Notice,
 } from './ui';
 
-export function NewRoomDialog({
-  agents,
-  members = [],
+function NewRoomDialog({
+  bots,
   onCreated,
-  onNewBot,
+  onClose,
 }: {
-  agents: Agent[];
-  members?: string[];
-  onCreated(id: string): Promise<void>;
-  onNewBot(): void;
+  bots: Bot[];
+  onCreated(id: string): void;
+  onClose(): void;
 }) {
   const [name, setName] = useState('');
-  const [chosen, setChosen] = useState<string[]>(members);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!agents.length)
+  if (!bots.length)
     return (
-      <DialogContent className="chat-agent-dialog">
+      <DialogContent className="chat-room-dialog">
         <DialogTitle>New room</DialogTitle>
         <DialogDescription>
           A room is one chat where several of your bots answer you, each in its own voice. It needs
           at least one bot, and you have none yet.
         </DialogDescription>
-        <div className="chat-agent-actions">
-          <Button type="button" size="sm" onClick={onNewBot}>
+        <div className="chat-room-actions">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              onClose();
+              window.dispatchEvent(new Event('nod:new-bot'));
+            }}
+          >
             <Plus size={16} aria-hidden="true" />
             New bot
           </Button>
@@ -49,17 +55,17 @@ export function NewRoomDialog({
       </DialogContent>
     );
   return (
-    <DialogContent className="chat-agent-dialog" aria-describedby={undefined}>
+    <DialogContent className="chat-room-dialog" aria-describedby={undefined}>
       <DialogTitle>New room</DialogTitle>
       <form
-        className="chat-agent-form"
+        className="chat-room-form"
         onSubmit={(event) => {
           event.preventDefault();
           setBusy(true);
           setError('');
           void api<{ id: string }>('/api/rooms', {
             method: 'POST',
-            body: JSON.stringify({ name: name.trim(), agents: chosen }),
+            body: JSON.stringify({ name: name.trim(), bots: chosen }),
           })
             .then(({ id }) => onCreated(id))
             .catch((cause: unknown) => setError(errorMessage(cause)))
@@ -76,19 +82,19 @@ export function NewRoomDialog({
         </Field>
         <fieldset className="chat-room-members">
           <legend>Bots in this room</legend>
-          {agents.map((agent) => (
-            <label key={agent.id} className="chat-agent-choice">
+          {bots.map((bot) => (
+            <label key={bot.id} className="chat-room-choice">
               <Checkbox
-                checked={chosen.includes(agent.id)}
-                disabled={!chosen.includes(agent.id) && chosen.length >= roomLimits.members}
+                checked={chosen.includes(bot.id)}
+                disabled={!chosen.includes(bot.id) && chosen.length >= roomLimits.members}
                 onCheckedChange={(checked) =>
                   setChosen((current) =>
-                    checked ? [...current, agent.id] : current.filter((id) => id !== agent.id),
+                    checked ? [...current, bot.id] : current.filter((id) => id !== bot.id),
                   )
                 }
               />
-              <BotPicture bot={agent} />
-              {agent.name}
+              <BotAvatar name={bot.name} avatar={bot.avatar} size="sm" />
+              {bot.name}
             </label>
           ))}
         </fieldset>
@@ -97,7 +103,7 @@ export function NewRoomDialog({
           is never an order for another.
         </p>
         {error && <Notice>{error}</Notice>}
-        <div className="chat-agent-actions">
+        <div className="chat-room-actions">
           <Button type="submit" size="sm" disabled={busy || !name.trim() || !chosen.length}>
             {busy ? 'Creating…' : 'Create room'}
           </Button>
@@ -107,20 +113,71 @@ export function NewRoomDialog({
   );
 }
 
+export function RoomList({
+  rooms,
+  bots,
+  activeId,
+  onOpen,
+}: {
+  rooms: Room[];
+  bots: Bot[];
+  activeId?: string | null;
+  onOpen(id: string): void;
+}) {
+  const [creating, setCreating] = useState(false);
+  return (
+    <section className="room-list" aria-label="Rooms">
+      <div className="room-list-head">
+        <span>Rooms</span>
+        <Button variant="ghost" size="icon" aria-label="New room" onClick={() => setCreating(true)}>
+          <Plus size={14} aria-hidden="true" />
+        </Button>
+      </div>
+      <ul role="list">
+        {rooms.map((room) => (
+          <li key={room.id}>
+            <button
+              type="button"
+              className="room-row"
+              aria-current={room.id === activeId ? 'page' : undefined}
+              onClick={() => onOpen(room.id)}
+            >
+              <Users size={14} aria-hidden="true" />
+              <span>{room.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Dialog open={creating} onOpenChange={setCreating}>
+        {creating && (
+          <NewRoomDialog
+            bots={bots}
+            onClose={() => setCreating(false)}
+            onCreated={(id) => {
+              setCreating(false);
+              onOpen(id);
+            }}
+          />
+        )}
+      </Dialog>
+    </section>
+  );
+}
+
 export function RoomHeader({
   room,
-  agents,
+  bots,
   refresh,
 }: {
   room: Room;
-  agents: Agent[];
+  bots: Bot[];
   refresh(): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inside = new Set(room.members.map(({ id }) => id));
-  const addable = agents.filter((agent) => !inside.has(agent.id));
-  async function change(body: { add?: string[]; remove?: string[] }) {
+  const addable = bots.filter((bot) => !inside.has(bot.id));
+  async function change(body: { add?: string[]; remove?: string[]; name?: string }) {
     setBusy(true);
     setError('');
     try {
@@ -136,22 +193,15 @@ export function RoomHeader({
     }
   }
   return (
-    <div className="work-model chat-room">
-      <span className="work-model-label">Room</span>
-      <InlineName
-        value={room.name}
-        label="room name"
-        save={async (title) => {
-          await api(`/api/tasks/${room.id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
-          await refresh();
-        }}
-      />
+    <div className="chat-room">
+      <span className="chat-room-label">Room</span>
+      <InlineName value={room.name} label="room name" save={(name) => change({ name })} />
       <ul className="chat-room-chips" role="list" aria-label="Members">
         {room.members.map((member) => {
-          const bot = agents.find(({ id }) => id === member.id);
+          const bot = bots.find(({ id }) => id === member.id);
           return (
             <li key={member.id} className="chat-room-chip">
-              {bot && <BotPicture bot={bot} size="xs" />}
+              {bot && <BotAvatar name={bot.name} avatar={bot.avatar} size="sm" />}
               {member.name}
               <Button
                 type="button"
@@ -177,9 +227,9 @@ export function RoomHeader({
           onChange={(event) => event.target.value && void change({ add: [event.target.value] })}
         >
           <option value="">Add a bot…</option>
-          {addable.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.name}
+          {addable.map((bot) => (
+            <option key={bot.id} value={bot.id}>
+              {bot.name}
             </option>
           ))}
         </select>
@@ -187,5 +237,23 @@ export function RoomHeader({
       <span className="field-hint">Cost so far: {money(room.costUsd ?? 0)}</span>
       {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
     </div>
+  );
+}
+
+export function MessageAgent({
+  name,
+  agentId,
+  bots,
+}: {
+  name: string;
+  agentId?: string;
+  bots: Bot[];
+}) {
+  const bot = bots.find(({ id }) => id === agentId);
+  return (
+    <span className="message-agent">
+      {bot && <BotAvatar name={bot.name} avatar={bot.avatar} size="sm" />}
+      {name}
+    </span>
   );
 }

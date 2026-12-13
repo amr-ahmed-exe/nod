@@ -65,7 +65,6 @@ import './components/connect-row.css';
 import './components/search-picker.css';
 import './components/action-menu.css';
 import './components/tooltip.css';
-import './pages/bots.css';
 
 initializeTheme();
 initializeFocusVisibility();

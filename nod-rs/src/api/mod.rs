@@ -1,5 +1,4 @@
 pub mod account;
-pub mod agents;
 pub mod approvals;
 pub mod apps;
 pub mod artifacts;
@@ -7,6 +6,7 @@ mod avatar;
 mod bot_migration;
 mod bot_pass;
 mod bot_themes;
+pub mod bot_tool;
 mod bot_view;
 pub mod bots;
 pub mod browser;
@@ -32,6 +32,7 @@ pub mod payments;
 pub mod phone_offer;
 mod presentation;
 pub mod procedure;
+mod rooms;
 mod schedule_runner;
 pub mod schedules;
 pub mod sleep_notice;
@@ -159,7 +160,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         return Reply::ok(ctx.runtime.status_json());
     }
     account::handle(ctx)
-        .or_else(|| agents::handle(ctx))
+        .or_else(|| rooms::handle(ctx))
         .or_else(|| bots::handle(ctx))
         .or_else(|| bot_pass::handle(ctx))
         .or_else(|| chat::handle(ctx))
@@ -747,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn contract_agents_and_memory_reject_malformed_writes_and_persist_valid_ones() {
+    fn contract_bots_and_memory_reject_malformed_writes_and_persist_valid_ones() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let live = Arc::new(Live::default());
@@ -755,8 +756,8 @@ mod tests {
 
         let missing_name = contract_call(
             "POST",
-            "/api/agents",
-            json!({ "name": "  " }),
+            "/api/bots",
+            json!({ "name": "x".repeat(500) }),
             &store,
             &live,
             &runtime,
@@ -765,7 +766,7 @@ mod tests {
 
         let created = contract_call(
             "POST",
-            "/api/agents",
+            "/api/bots",
             json!({ "name": "Contract Bot" }),
             &store,
             &live,
@@ -775,7 +776,7 @@ mod tests {
         let id = created.body["id"].as_str().unwrap().to_string();
         let read = contract_call(
             "GET",
-            &format!("/api/agents/{id}"),
+            &format!("/api/bots/{id}"),
             Value::Null,
             &store,
             &live,

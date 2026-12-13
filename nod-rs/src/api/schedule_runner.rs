@@ -88,6 +88,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
             plan_first_brief(store.as_ref(), now);
             run_due(&store, &live, now);
             last_tick = Utc::now();
+            bots::retire_archived(store.as_ref(), &live);
             super::procedure::sweep(&store, &live);
             super::memory::learning::sweep(&store, &live);
             super::onboarding_offer::sweep(&store, &live);
@@ -490,7 +491,7 @@ fn begin_run(
         "Scheduled task: {title}\n{prompt}\nDo this run now; the schedule already decided its timing. Deliver what this schedule asks for in this run, even when an earlier message covered the same ground. When it asks for nothing to be sent, message the owner only about a useful result, a problem or a necessary question, and otherwise reply with NO_REPLY.{note}"
     );
     let sched_model = resolve_schedule_model(worker_store.as_ref(), &schedule);
-    let agent_id = text(&schedule, "agentId");
+    let agent_id = text(&schedule, "botId");
     let worker_agent = if agent_id.is_empty() || !worker_store.exists("bots", &agent_id) {
         bots::MAIN_BOT_ID.to_string()
     } else {
@@ -863,7 +864,7 @@ fn fail_running_run(store: &Store, live: &Live, mut run: Value, cause: &str, lin
     }
     let agent = store
         .get("schedules", &schedule_id)
-        .map(|schedule| text(&schedule, "agentId"))
+        .map(|schedule| text(&schedule, "botId"))
         .unwrap_or_default();
     let agent = if agent.is_empty() {
         bots::MAIN_BOT_ID.to_string()
@@ -928,11 +929,11 @@ fn recover_interrupted(store: &Store, live: &Live) {
 
 fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
     if schedule
-        .get("useAgentModel")
+        .get("useBotModel")
         .and_then(Value::as_bool)
         .unwrap_or(false)
         && let Some(agent) = schedule
-            .get("agentId")
+            .get("botId")
             .and_then(Value::as_str)
             .and_then(|id| bots::get_bot(store, id))
         && let Some(model) = agent.get("model").filter(|value| !value.is_null())

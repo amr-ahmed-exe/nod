@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { usePageData } from '../hooks/use-page-data';
 
 export function useMemoryDocument(onChange: () => void) {
-  const agents = usePageData<Array<{ id: string; name: string }>>('/api/memory/agents').data ?? [];
+  const agents = usePageData<Array<{ id: string; name: string }>>('/api/memory/bots').data ?? [];
   const [chosen, setChosen] = useState('');
   const agent = agents.find(({ id }) => id === chosen);
   return {
-    base: agent ? `/api/memory/agents/${agent.id}` : '/api/memory',
+    base: agent ? `/api/memory/bots/${agent.id}` : '/api/memory',
     agent,
     picker: (locked: boolean) =>
       agents.length ? (

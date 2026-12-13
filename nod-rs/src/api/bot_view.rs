@@ -100,8 +100,8 @@ impl Work {
             }
         }
         let mut schedules: HashMap<String, Vec<Value>> = HashMap::new();
-        for schedule in store.matching_field("schedules", "agentId", &bot_ids) {
-            let bot = text(&schedule, "agentId");
+        for schedule in store.matching_field("schedules", "botId", &bot_ids) {
+            let bot = text(&schedule, "botId");
             let enabled = schedule
                 .get("enabled")
                 .and_then(Value::as_bool)

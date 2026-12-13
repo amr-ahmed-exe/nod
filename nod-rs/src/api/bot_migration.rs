@@ -4,9 +4,10 @@ use crate::util::iso_now;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-pub const SCHEMA: i64 = 2;
+pub const SCHEMA: i64 = 3;
 const SCHEMA_KEY: &str = "bots_schema";
 const BACKUP_KEY: &str = "bots_backup_v1";
+const LINKS_BACKUP_KEY: &str = "bots_backup_v3";
 const JOB_LIMIT: usize = 80;
 
 fn collapse(value: &str) -> String {
@@ -113,10 +114,27 @@ pub fn run(store: &Store) {
             }),
         );
     }
+    let mut failures: Vec<String> = Vec::new();
     for (id, agent) in store.pairs("agents") {
-        if !store.exists("bots", &id) {
-            let _ = store.put("bots", &id, &agent);
+        if !store.exists("bots", &id)
+            && let Err(error) = store.put("bots", &id, &agent)
+        {
+            failures.push(format!("agent {id}: {error}"));
         }
+    }
+    if store.setting(LINKS_BACKUP_KEY).is_none() {
+        store.set_setting(
+            LINKS_BACKUP_KEY,
+            &json!({
+                "at": iso_now(),
+                "agents": store.all("agents"),
+                "schedules": store
+                    .all("schedules")
+                    .into_iter()
+                    .filter(|schedule| schedule.get("agentId").is_some() || schedule.get("useAgentModel").is_some())
+                    .collect::<Vec<_>>(),
+            }),
+        );
     }
     let mut rows = store.pairs("bots");
     rows.sort_by(|(_, a), (_, b)| {
@@ -134,7 +152,6 @@ pub fn run(store: &Store) {
             highest.max(bots::FIRST_UID - 1)
         });
     let mut renamed = 0_usize;
-    let mut failures: Vec<String> = Vec::new();
     for (id, original) in rows {
         let mut bot = original.clone();
         if text(&bot, "role") == "main" {
@@ -176,6 +193,35 @@ pub fn run(store: &Store) {
                     failures.push(format!("room {}: {error}", text(&room, "id")));
                 }
             }
+        }
+    }
+    for mut schedule in store.all("schedules") {
+        let Some(object) = schedule.as_object_mut() else {
+            continue;
+        };
+        let agent = object.remove("agentId");
+        let model = object.remove("useAgentModel");
+        if agent.is_none() && model.is_none() {
+            continue;
+        }
+        if let Some(agent) = agent
+            && !object.contains_key("botId")
+        {
+            object.insert("botId".to_string(), agent);
+        }
+        if let Some(model) = model
+            && !object.contains_key("useBotModel")
+        {
+            object.insert("useBotModel".to_string(), model);
+        }
+        let id = text(&schedule, "id");
+        if let Err(error) = store.put("schedules", &id, &schedule) {
+            failures.push(format!("schedule {id}: {error}"));
+        }
+    }
+    if failures.is_empty() {
+        for (id, _) in store.pairs("agents") {
+            store.delete("agents", &id);
         }
     }
     if renamed + dropped > 0 {
@@ -250,6 +296,14 @@ mod tests {
             )
             .unwrap();
 
+        store
+            .put(
+                "schedules",
+                "s",
+                &json!({ "id": "s", "agentId": "a", "useAgentModel": true }),
+            )
+            .unwrap();
+
         run(&store);
 
         let a = store.get("bots", "a").unwrap();
@@ -276,6 +330,15 @@ mod tests {
             "room members that no longer exist are dropped"
         );
         assert!(store.setting(BACKUP_KEY).unwrap()["bots"].is_array());
+        assert_eq!(
+            store.setting(LINKS_BACKUP_KEY).unwrap()["agents"][0]["id"],
+            json!("d")
+        );
+        assert!(store.all("agents").is_empty());
+        let linked = store.get("schedules", "s").unwrap();
+        assert_eq!(linked["botId"], json!("a"));
+        assert_eq!(linked["useBotModel"], json!(true));
+        assert!(linked.get("agentId").is_none());
         assert_eq!(store.setting(SCHEMA_KEY), Some(json!(SCHEMA)));
 
         let after_first: Vec<Value> = store.all("bots");

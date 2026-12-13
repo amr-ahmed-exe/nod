@@ -237,19 +237,6 @@ test.describe('visual parity and theme contract', () => {
         });
       }
 
-      await page.goto('/bots');
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.waitForLoadState('networkidle');
-
-      const botsText = (await page.locator('body').textContent()) ?? '';
-      expect(EMOJI_PATTERN.test(botsText)).toBe(false);
-
-      if (process.env.NOD_VISUAL_SNAPSHOTS === '1') {
-        await expect(page).toHaveScreenshot(`bots-${theme}-${testInfo.project.name}.png`, {
-          fullPage: false,
-        });
-      }
-
       await page.goto('/artifacts');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await expect(page.getByText('Weekly Brief')).toBeVisible({ timeout: 20_000 });

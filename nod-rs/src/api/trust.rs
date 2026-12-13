@@ -295,6 +295,15 @@ pub fn app_tool_read_only(connection: &Value, tool_name: &str) -> bool {
     hint != Some(false) && name_says_read_only(tool_name)
 }
 
+pub fn bot_change_gate(owner_started: bool, scheduled: bool, covered: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "Creating, changing or archiving a bot changes Nod's own settings, and only work the owner started in chat can ask for it. It did not run.".to_string(),
+        );
+    }
+    if covered { Gate::Run } else { Gate::Ask }
+}
+
 pub fn app_tool_gate(
     connection: &Value,
     tool_name: &str,
