@@ -58,9 +58,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/jobs/postings") => Some(list_postings(ctx)),
         ("GET", "/api/jobs/sources") => Some(list_sources(ctx)),
         ("POST", "/api/jobs/sources/telegram") => Some(add_telegram_channel(ctx)),
-        ("GET", "/api/jobs/helper") => Some(get_helper(ctx)),
-        ("POST", "/api/jobs/helper/pairing") => Some(create_helper_pairing(ctx)),
-        ("DELETE", "/api/jobs/helper/pairing") => Some(cancel_helper_pairing(ctx)),
         _ => dispatch_dynamic(ctx),
     }
 }
@@ -124,15 +121,6 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
             ctx,
             &url_decode_simple(key.trim_matches('/')),
         ));
-    }
-
-    if let Some(id) = ctx
-        .path
-        .strip_prefix("/api/jobs/helper/")
-        .and_then(|value| value.strip_suffix("/revoke"))
-        && ctx.method == "POST"
-    {
-        return Some(revoke_helper(ctx, id.trim_matches('/')));
     }
 
     None
@@ -291,7 +279,7 @@ fn artifact_visible(doc: &Value, owner: &str) -> bool {
         && doc.get("deletingAt").is_none_or(Value::is_null)
 }
 
-fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
+pub(super) fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
     store
         .all(collection)
         .into_iter()
@@ -299,7 +287,7 @@ fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
         .collect()
 }
 
-fn owned_get(store: &Store, collection: &str, owner: &str, id: &str) -> Option<Value> {
+pub(super) fn owned_get(store: &Store, collection: &str, owner: &str, id: &str) -> Option<Value> {
     store
         .get(collection, id)
         .filter(|doc| owner_matches(doc, owner))
@@ -1989,7 +1977,7 @@ fn person_status(person: &Value) -> String {
     text(person, "status")
 }
 
-fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
+pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
     let today = local_day_start(store, 0);
     let week = local_day_start(store, 6);
     let mut today_count = 0;
@@ -2690,7 +2678,7 @@ fn get_company_view(store: &Store, owner: &str, id: &str) -> Value {
     company_detail(store, owner, id).unwrap_or(Value::Null)
 }
 
-fn person_view(store: &Store, person: &Value) -> Value {
+pub(super) fn person_view(store: &Store, person: &Value) -> Value {
     let times = person_times(person);
     let mut clean_times = Map::new();
     for status in PERSON_STATUSES {
@@ -2790,7 +2778,7 @@ fn language_or(value: &str, fallback: &str) -> String {
     }
 }
 
-fn update_person(ctx: &Ctx, id: &str) -> Reply {
+pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
     let object = match required_object(&ctx.body, "The person change") {
         Ok(object) => object,
         Err(error) => return Reply::error(400, error),
@@ -3211,7 +3199,7 @@ fn draft_values(
 }
 
 #[allow(clippy::result_large_err)]
-fn make_draft(
+pub(super) fn make_draft(
     store: &Store,
     owner: &str,
     person: &Value,
@@ -4092,68 +4080,51 @@ fn update_source_switch(ctx: &Ctx, key: &str) -> Reply {
     Reply::ok(sources_view(ctx.store))
 }
 
-fn helper_state(store: &Store) -> Value {
-    store
-        .setting("job_helper")
-        .unwrap_or_else(|| json!({ "helpers": [], "pairing": Value::Null }))
+pub(super) fn invite_limits(store: &Store) -> (i64, i64) {
+    let limits = JobLimits::from_state(&profile_state(store));
+    (limits.daily_invites, limits.weekly_invites)
 }
 
-fn get_helper(ctx: &Ctx) -> Reply {
-    let state = helper_state(ctx.store);
-    Reply::ok(json!({
-        "helpers": state.get("helpers").cloned().unwrap_or_else(|| json!([])),
-        "pairing": state
-            .get("pairing")
-            .and_then(|pairing| pairing.get("expiresAt").cloned())
-            .map(|expires| json!({ "expiresAt": expires }))
-            .unwrap_or(Value::Null)
-    }))
+pub(super) fn company_waves_by_id(
+    store: &Store,
+    owner: &str,
+) -> std::collections::HashMap<String, Value> {
+    summaries(store, owner, None, None)
+        .into_iter()
+        .map(|entry| {
+            (
+                text(&entry.company, "id"),
+                entry.company.get("waves").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect()
 }
 
-fn create_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store);
-    let raw = uuid().replace('-', "");
-    let code = format!(
-        "{}-{}",
-        raw[..4].to_ascii_uppercase(),
-        raw[4..8].to_ascii_uppercase()
-    );
-    let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(10))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    if let Some(object) = state.as_object_mut() {
-        object.insert(
-            "pairing".to_string(),
-            json!({ "code": code, "expiresAt": expires_at }),
-        );
+pub(super) fn template_languages(store: &Store) -> Vec<String> {
+    let mut tags: Vec<String> = saved_templates(store)
+        .iter()
+        .map(|template| text(template, "language"))
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+pub(super) fn main_cv_pdf(store: &Store, owner: &str) -> Result<(String, Vec<u8>), String> {
+    let cv = cv_rows(store, owner, false, None)
+        .into_iter()
+        .find(is_main)
+        .ok_or_else(|| "There is no main CV yet. Add one on the Jobs page.".to_string())?;
+    let view = cv_view(store, owner, &cv);
+    let id = text(&view["pdf"], "id");
+    if id.is_empty() {
+        return Err("The main CV has no PDF yet. Make one on the Jobs page.".to_string());
     }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "code": code, "expiresAt": expires_at }))
-}
-
-fn cancel_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store);
-    if let Some(object) = state.as_object_mut() {
-        object.insert("pairing".to_string(), Value::Null);
-    }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
-}
-
-fn revoke_helper(ctx: &Ctx, id: &str) -> Reply {
-    let mut state = helper_state(ctx.store);
-    let Some(helpers) = state.get_mut("helpers").and_then(Value::as_array_mut) else {
-        return Reply::error(404, "Helper not found.");
-    };
-    let before = helpers.len();
-    helpers.retain(|helper| text(helper, "id") != id);
-    if helpers.len() == before {
-        return Reply::error(404, "Helper not found.");
-    }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    let bytes = store.try_blob(&id)?.ok_or_else(|| {
+        "The main CV's PDF file is missing. Make it again on the Jobs page.".to_string()
+    })?;
+    Ok((text(&view["pdf"], "name"), bytes))
 }
 
 #[cfg(test)]

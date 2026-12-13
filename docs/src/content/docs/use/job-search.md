@@ -40,6 +40,14 @@ In work you started, Nod can save the text of a CV (against the version it read)
 
 Nod saves a tailored CV PDF for a posting in work you started. Each saved PDF replaces the previous one for the posting.
 
+## Browser helper
+
+A browser helper is a companion extension you install separately; it isn't part of Nod. Once paired it can log the invites you send, show who accepted with the prepared message, fetch your main CV as a PDF, pair a profile with its member id and mark people asked. Its records are untrusted data: a helper can add or update people and statuses on the Jobs page, but it can't send a message, apply anywhere or approve anything for you.
+
+- **Pairing.** On the **Helper** tab choose **Pair a helper** to get a one-time code that lasts 10 minutes and allows 5 wrong tries. Run the helper's pairing script. It proves it knows the code without sending it, and Nod sends the helper's key back encrypted under the code. The code is held only in memory, never saved; a plain-text code left by an older version is deleted. Only the hash of the helper's key is saved.
+- **Requests.** Every request is signed and encrypted with the helper's key, carries the time (a minute of clock difference is refused) and can be used once, so a copy of it is refused. Replies are signed and encrypted the same way. Requests must come from the paired extension, to `127.0.0.1` by that address, and skip the desktop key only for these routes.
+- **Limits.** A helper can add 30 new companies a day; people it logs through an invite start as invited. Revoke a helper from the **Helper** tab and it stops working at once; pairing the same extension again replaces its old key.
+
 ## Not included
 
-The weekly job report and its offer, importing postings from a workspace file (career-ops history, email or web exports), the main-CV and CV-file shortcuts of the fork tool, the browser helper that logs LinkedIn invites, the automatic apply rule and the job mail safety check for every Gmail read are not part of this build.
+The weekly job report and its offer, importing postings from a workspace file (career-ops history, email or web exports), the main-CV and CV-file shortcuts of the fork tool, the helper's no-luck tick, the automatic apply rule and the job mail safety check for every Gmail read are not part of this build.

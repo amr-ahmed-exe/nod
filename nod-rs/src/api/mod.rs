@@ -18,6 +18,7 @@ pub mod computer_use;
 pub mod feedback;
 pub mod interactions;
 pub mod job_apply;
+pub mod job_helper;
 pub mod job_mail;
 pub mod job_mail_scan;
 pub mod job_sources;
@@ -180,6 +181,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| interactions::handle(ctx))
         .or_else(|| job_mail::handle(ctx))
         .or_else(|| onboarding::handle(ctx))
+        .or_else(|| job_helper::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| payments::handle(ctx))

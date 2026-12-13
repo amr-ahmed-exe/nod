@@ -1251,35 +1251,11 @@ fn encode_cursor(created_at: &str, id: &str) -> String {
     base64url_encode(cursor.to_string().as_bytes())
 }
 
-fn base64url_decode(value: &str) -> Option<Vec<u8>> {
-    let mut output = Vec::with_capacity(value.len() * 3 / 4);
-    let mut accumulator: u32 = 0;
-    let mut bits = 0;
-    for character in value.chars() {
-        let digit = match character {
-            'A'..='Z' => character as u32 - 'A' as u32,
-            'a'..='z' => character as u32 - 'a' as u32 + 26,
-            '0'..='9' => character as u32 - '0' as u32 + 52,
-            '-' => 62,
-            '_' => 63,
-            '=' => continue,
-            _ => return None,
-        };
-        accumulator = (accumulator << 6) | digit;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            output.push(((accumulator >> bits) & 0xff) as u8);
-        }
-    }
-    Some(output)
-}
-
 fn decode_cursor(value: &str) -> Option<(String, String)> {
     if value.is_empty() || value.len() > CURSOR_MAX {
         return None;
     }
-    let bytes = base64url_decode(value)?;
+    let bytes = crate::util::base64url_decode(value)?;
     let parsed: Value = serde_json::from_slice(&bytes).ok()?;
     let created_at = parsed.get("createdAt")?.as_str()?.to_string();
     let id = parsed.get("id")?.as_str()?.to_string();

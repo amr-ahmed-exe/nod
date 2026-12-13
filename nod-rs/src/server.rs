@@ -337,6 +337,11 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         query.insert("__x_nod_bridge".to_string(), bridge_hdr.to_string());
     }
 
+    if api::job_helper::is_route(&path) {
+        handle_helper(request, ctx, &url, &path);
+        return;
+    }
+
     let host_ok = host_allowed_with_public(
         request_header(&request, "Host"),
         ctx.port,
@@ -529,6 +534,67 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         owner: &ctx.owner_id,
     };
     send_reply(request, api::dispatch(&api_ctx), cors_origin);
+}
+
+fn handle_helper(mut request: tiny_http::Request, ctx: &ServerContext, url: &str, path: &str) {
+    let limit = api::job_helper::body_limit(path);
+    if request.body_length().is_some_and(|length| length > limit) {
+        send_json_error(request, 413, "Request payload exceeds limit.", None);
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(BODY_READ_SECONDS);
+    let body = match read_bounded_body(request.as_reader(), limit, deadline) {
+        Ok(body) => body,
+        Err(BodyFailure::TooLarge) => {
+            send_json_error(request, 413, "Request payload exceeds limit.", None);
+            return;
+        }
+        Err(BodyFailure::TooSlow(seconds)) => {
+            send_json_error(
+                request,
+                408,
+                &format!("The request body did not arrive within {seconds} seconds."),
+                None,
+            );
+            return;
+        }
+        Err(BodyFailure::Unreadable(error)) => {
+            send_json_error(
+                request,
+                400,
+                &format!("Could not read the request body: {error}"),
+                None,
+            );
+            return;
+        }
+    };
+    let peer = request.remote_addr().map(|address| address.ip());
+    let peer_text = peer.map(|ip| ip.to_string()).unwrap_or_default();
+    let method = request.method().as_str().to_string();
+    let reply = {
+        let incoming = api::job_helper::Incoming {
+            method: &method,
+            url,
+            host: request_header(&request, "Host"),
+            origin: request_header(&request, "Origin"),
+            fetch_site: request_header(&request, "Sec-Fetch-Site"),
+            helper: request_header(&request, "X-Nod-Helper"),
+            time: request_header(&request, "X-Nod-Time"),
+            signature: request_header(&request, "X-Nod-Signature"),
+            peer: &peer_text,
+            peer_is_loopback: peer.is_some_and(|ip| ip.is_loopback()),
+            port: ctx.port,
+            body: &body,
+        };
+        api::job_helper::handle_helper(
+            &ctx.store,
+            &ctx.live,
+            &ctx.runtime,
+            &ctx.owner_id,
+            &incoming,
+        )
+    };
+    send_reply(request, reply, None);
 }
 
 fn handle_bootstrap(
@@ -1103,7 +1169,7 @@ fn contains_nul(value: &Value) -> bool {
     false
 }
 
-fn constant_time_eq(left: &str, right: &str) -> bool {
+pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {
     let lb = left.as_bytes();
     let rb = right.as_bytes();
     if lb.len() != rb.len() {

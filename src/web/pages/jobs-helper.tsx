@@ -57,8 +57,8 @@ export function Helper() {
         <p className="jobs-meta">
           A browser helper is a companion you install separately; it isn&apos;t part of Nod. Once
           paired, it can log the invites you send, show who accepted with the prepared message and
-          your main CV, mark people asked and tick <strong>No luck, apply here</strong>. Its key
-          reaches only its own requests to Nod on this computer, never the rest of Nod.
+          your main CV and mark people asked. Its key reaches only its own requests to Nod on this
+          computer, never the rest of Nod.
         </p>
         <ol className="jobs-steps">
           <li>Install the helper as its own instructions say.</li>

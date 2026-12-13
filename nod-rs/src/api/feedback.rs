@@ -616,7 +616,7 @@ fn deliver(
         json!({
             "name": "nod-diagnostic-report.json",
             "mimeType": "application/json",
-            "data": base64_encode(content.as_bytes()),
+            "data": crate::util::base64_encode(content.as_bytes()),
             "sha256": sha256_hex(content.as_bytes())
         })
     });
@@ -1256,12 +1256,12 @@ fn uuid_v4(value: &str) -> Option<String> {
 }
 
 fn attachment_file(attachment: &Attachment) -> Result<Value, Failure> {
-    let Some(bytes) = base64_decode(&attachment.data) else {
+    let Some(bytes) = crate::util::base64_decode(&attachment.data) else {
         return Err(fail(400, "Choose a supported attachment up to 2 MB."));
     };
     if bytes.is_empty()
         || bytes.len() > ATTACHMENT_BYTES
-        || base64_encode(&bytes) != attachment.data
+        || crate::util::base64_encode(&bytes) != attachment.data
     {
         return Err(fail(400, "Choose a supported attachment up to 2 MB."));
     }
@@ -1295,69 +1295,7 @@ fn attachment_file(attachment: &Attachment) -> Result<Value, Failure> {
 }
 
 fn attachment_bytes(data: &str) -> Option<Vec<u8>> {
-    base64_decode(data)
-}
-
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    let bytes = input.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
-    let chunks = bytes.len() / 4;
-    for (index, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let padding = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
-        if padding > 2 || (padding > 0 && index + 1 != chunks) {
-            return None;
-        }
-        let first = base64_value(chunk[0])?;
-        let second = base64_value(chunk[1])?;
-        output.push((first << 2) | (second >> 4));
-        if padding < 2 {
-            let third = base64_value(chunk[2])?;
-            output.push((second << 4) | (third >> 2));
-            if padding < 1 {
-                let fourth = base64_value(chunk[3])?;
-                output.push((third << 6) | fourth);
-            }
-        }
-    }
-    Some(output)
-}
-
-fn base64_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let first = chunk[0] as u32;
-        let second = chunk.get(1).copied().unwrap_or(0) as u32;
-        let third = chunk.get(2).copied().unwrap_or(0) as u32;
-        let combined = (first << 16) | (second << 8) | third;
-        output.push(TABLE[((combined >> 18) & 0x3f) as usize] as char);
-        output.push(TABLE[((combined >> 12) & 0x3f) as usize] as char);
-        output.push(if chunk.len() > 1 {
-            TABLE[((combined >> 6) & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            TABLE[(combined & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    output
+    crate::util::base64_decode(data)
 }
 
 struct Technical {
@@ -4333,7 +4271,7 @@ mod tests {
         body["attachments"] = json!([{
             "name": "notes.txt",
             "mimeType": "text/plain",
-            "data": base64_encode(b"hello")
+            "data": crate::util::base64_encode(b"hello")
         }]);
         let reply = test.call(&stub, "POST", "/api/feedback", body);
         assert_eq!(reply.status, 200, "{:?}", reply.body);
@@ -4351,7 +4289,7 @@ mod tests {
         bad["attachments"] = json!([{
             "name": "notes.txt",
             "mimeType": "image/png",
-            "data": base64_encode(b"hello")
+            "data": crate::util::base64_encode(b"hello")
         }]);
         let rejected = test.call(&stub, "POST", "/api/feedback", bad);
         assert_eq!(rejected.status, 400, "{:?}", rejected.body);
