@@ -38,10 +38,8 @@ The last run's counts and reasons show on the **Sources** tab.
 
 In work you started, Nod can save the text of a CV (against the version it read), save a CV's PDF, add a CV from a file you sent in the chat, update your profile fields, and prepare or adjust the referral message for one person. Invite limits, no-luck days, waves and apply limits stay your choice on the **Profile** tab. A saved message never gains a link or contact the message did not have, and it stays near its original length. Nod writes your profile, main CV and scan settings into the workspace folder `shared/career-ops` when you or your schedule ask, and rewrites only the files that changed.
 
-Nod saves a tailored CV PDF for a posting from your own work or from that company's apply chat. Each saved PDF replaces the previous one for the posting.
-
-After you have asked at least one person, Nod offers once to set up a weekly report. The report itself is not part of this build.
+Nod saves a tailored CV PDF for a posting in work you started. Each saved PDF replaces the previous one for the posting.
 
 ## Not included
 
-The weekly job report, the browser helper that logs LinkedIn invites, the automatic apply rule and the job mail safety check for every Gmail read are not part of this build.
+The weekly job report and its offer, importing postings from a workspace file (career-ops history, email or web exports), the main-CV and CV-file shortcuts of the fork tool, the browser helper that logs LinkedIn invites, the automatic apply rule and the job mail safety check for every Gmail read are not part of this build.

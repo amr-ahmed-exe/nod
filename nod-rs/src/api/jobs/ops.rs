@@ -412,7 +412,7 @@ pub(in crate::api) fn cv_save(
         && int_field(&profile_state(store), "revision").unwrap_or(0) == 0
         && let Some(object) = view.as_object_mut()
     {
-        object.insert("next".to_string(), json!("The profile is still empty. Draft it from this CV now with profile_update, then run jobs sync, as the job-search guide describes."));
+        object.insert("next".to_string(), json!("The profile is still empty. Draft it from this CV now with profile_update, then run jobs sync so the CV and scan config reach the workspace."));
     }
     Ok(view)
 }
@@ -532,11 +532,10 @@ fn sent_file(store: &Store, owner: &str, thread: &str, path: &str) -> Result<Val
 pub(in crate::api) fn cv_get_by_file(
     store: &Store,
     owner: &str,
+    thread: &str,
     path: &str,
 ) -> Result<Value, String> {
-    let id = attached_id(path).ok_or_else(|| {
-        "workspaceFile must be a file the owner sent in this conversation.".to_string()
-    })?;
+    let id = text(&sent_file(store, owner, thread, path)?, "id");
     let cv = cv_rows(store, owner, false, None)
         .into_iter()
         .find(|cv| text(cv, "artifactId") == id)
@@ -569,7 +568,7 @@ pub(in crate::api) fn cv_add(
     let mut view = cv_summary(store, owner, &cv);
     if let Some(object) = view.as_object_mut() {
         object.insert("added".to_string(), json!(true));
-        object.insert("next".to_string(), json!("Convert it now as the job-search guide describes: extract its text, save the markdown with cv_save, then draft the profile."));
+        object.insert("next".to_string(), json!("Convert it now: extract its text, save the markdown with cv_save, then draft the profile."));
     }
     Ok(view)
 }
@@ -818,17 +817,11 @@ pub(in crate::api) fn cv_tailored(
     store: &Store,
     owner: &str,
     workspace: &Workspace,
-    own_company: Option<&str>,
-    owner_work: bool,
     posting_id: &str,
 ) -> Result<Value, String> {
     let id = parse_uuid(posting_id, "postingId").map_err(reply_error)?;
     let posting = owned_get(store, "job_postings", owner, &id)
         .ok_or_else(|| "Posting not found.".to_string())?;
-    let company = text(&posting, "companyId");
-    if !owner_work && (company.is_empty() || own_company != Some(company.as_str())) {
-        return Err("Only work started by an owner message, or the company's own apply chat, can save a tailored CV for its postings.".to_string());
-    }
     let path = format!("{CV_FOLDER}/output/tailored-{id}.pdf");
     let bytes = pdf_bytes(workspace, &path, "tailored PDF")?;
     let plain = |value: &str| {
@@ -1107,7 +1100,7 @@ mod tests {
     }
 
     #[test]
-    fn tailored_cvs_save_only_for_the_owner_or_the_companys_apply_chat() {
+    fn tailored_cvs_save_a_pdf_for_a_posting() {
         let store = Store::open_in_memory().expect("store");
         let files = RefCell::new(BTreeMap::new());
         let posting = uuid();
@@ -1123,17 +1116,8 @@ mod tests {
             format!("{CV_FOLDER}/output/tailored-{posting}.pdf"),
             b"%PDF-1.7 data".to_vec(),
         );
-        let refused = run(&files, |workspace| {
-            cv_tailored(&store, "owner", workspace, None, false, &posting)
-        });
-        assert!(refused.unwrap_err().contains("apply chat"));
-        let other = uuid();
-        let refused = run(&files, |workspace| {
-            cv_tailored(&store, "owner", workspace, Some(&other), false, &posting)
-        });
-        assert!(refused.is_err());
         let saved = run(&files, |workspace| {
-            cv_tailored(&store, "owner", workspace, Some(&company), false, &posting)
+            cv_tailored(&store, "owner", workspace, &posting)
         })
         .expect("saved");
         assert!(saved["uploadFile"].as_str().unwrap().contains(&posting));
