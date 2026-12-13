@@ -438,7 +438,6 @@ pub fn models_internal(store: &Store) -> Value {
     state
 }
 
-/// Resolves the connection and model metadata for either an explicit selection or global selection.
 pub fn selected_model_override(
     store: &Store,
     override_sel: Option<&Value>,
@@ -467,7 +466,6 @@ pub fn configuration(store: &Store, runtime_ready: bool) -> Value {
     configuration_for_bot(store, runtime_ready, None)
 }
 
-/// Returns effective model/runtime configuration, honoring a bot's custom model & backups if set.
 pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<&str>) -> Value {
     let (model_ov, backups_ov) = bot_id
         .and_then(|id| bots::get_bot(store, id))

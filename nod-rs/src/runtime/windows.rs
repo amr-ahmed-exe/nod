@@ -291,7 +291,6 @@ pub fn pick_runtime_archive(initial: Option<&Path>) -> Result<Option<PathBuf>, S
     }
 }
 
-/// Restricts a runtime directory ACL to the current Windows user and SYSTEM cleanly.
 pub fn protect_profile_directory(paths: &[&Path]) -> Result<(), String> {
     #[cfg(not(windows))]
     {

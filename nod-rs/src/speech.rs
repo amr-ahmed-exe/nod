@@ -321,7 +321,10 @@ pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, name: &str) -> Result
         return post_multipart_transcription(
             &url,
             ("Authorization", format!("Bearer {}", conn.key)),
-            &[("HTTP-Referer", "https://nod.n8n.io"), ("X-Title", "Nod")],
+            &[
+                ("HTTP-Referer", "https://github.com/amr-ahmed-exe/nod"),
+                ("X-Title", "Nod"),
+            ],
             &[
                 ("model", "openai/gpt-transcribe"),
                 ("response_format", "json"),
@@ -644,7 +647,7 @@ pub fn synthesize(
         let response = match agent
             .post(&target.normalized_url)
             .set("Authorization", &format!("Bearer {}", conn.key))
-            .set("HTTP-Referer", "https://nod.n8n.io")
+            .set("HTTP-Referer", "https://github.com/amr-ahmed-exe/nod")
             .set("X-Title", "Nod")
             .set("Content-Type", "application/json")
             .send_string(

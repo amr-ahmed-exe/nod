@@ -560,7 +560,6 @@ pub fn save_generated_page_for_owner(
     Ok((artifact_summary(&artifact), page_view(store, &doc)))
 }
 
-/// Parses an attribute value inside a tag header string.
 pub fn parse_tag_attr(attrs: &str, name: &str) -> String {
     for quote in ['"', '\''] {
         let needle = format!("{name}={quote}");
@@ -588,8 +587,6 @@ fn unwrap_html_fence(body: &str) -> &str {
     trimmed
 }
 
-/// Extracts `<nod-page ...>...</nod-page>` blocks (and saves/updates each page), returning
-/// `(stripped_text, saved_artifacts, saved_pages)`.
 pub fn extract_and_save_pages(
     store: &Store,
     live: &crate::server::Live,
@@ -1017,7 +1014,6 @@ mod tests {
         assert_eq!(created.body["title"], "Revenue Report");
         let page_id = created.body["id"].as_str().unwrap().to_string();
 
-        // Duplicate digest rejected with 409
         let dup = call(
             &store,
             &live,
@@ -1028,7 +1024,6 @@ mod tests {
         );
         assert_eq!(dup.status, 409);
 
-        // Rename works, and stale `current` returns 409
         let renamed = call(
             &store,
             &live,
@@ -1050,7 +1045,6 @@ mod tests {
         );
         assert_eq!(conflict.status, 409);
 
-        // Archive and restore version 1
         let archived = call(
             &store,
             &live,

@@ -7,7 +7,6 @@ use std::collections::HashSet;
 pub const MAIN_BOT_ID: &str = "main";
 pub const GROUP_ROOM_ID: &str = "group";
 
-/// Resolved chat room target (either shared Group Chat or a single bot's 1-on-1 thread).
 #[derive(Debug, Clone)]
 pub struct ActiveRoom {
     pub is_group: bool,
@@ -64,14 +63,12 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
 }
 
-/// Ensures the Main Bot and Group Room metadata exist in SQLite.
 pub fn seed(store: &Store) {
     ensure_seeded(store);
     super::bot_migration::run(store);
     retire_pending(store, &remove_schedule);
 }
 
-/// Lazily initializes Main Bot and `bots_meta` for fresh or migrated databases.
 pub fn ensure_seeded(store: &Store) -> Value {
     if !store.exists("bots", MAIN_BOT_ID) {
         let now = iso_now();
@@ -126,12 +123,10 @@ pub fn ensure_seeded(store: &Store) -> Value {
     meta
 }
 
-/// Returns current `bots_meta` setting.
 pub fn meta(store: &Store) -> Value {
     ensure_seeded(store)
 }
 
-/// Looks up a bot record by id, falling back to `ensure_seeded`.
 pub fn is_archived(bot: &Value) -> bool {
     bot.get("archivedAt").is_some_and(|value| !value.is_null())
 }
@@ -259,12 +254,10 @@ pub fn memory_mode(bot: &Value) -> String {
     }
 }
 
-/// Returns the Main Bot record.
 pub fn main_bot(store: &Store) -> Option<Value> {
     get_bot(store, MAIN_BOT_ID)
 }
 
-/// Resolves the effective room and thread from explicit query/body hints or saved selection.
 pub fn active_room_context(
     store: &Store,
     req_bot: Option<&str>,
@@ -378,7 +371,6 @@ pub fn active_room_context(
     }
 }
 
-/// Resolves which bot owns a memory request (never `"group"`, always a concrete bot id).
 pub fn resolve_memory_bot_id(store: &Store, requested: Option<&str>) -> String {
     let m = ensure_seeded(store);
     let candidate = requested
@@ -400,7 +392,6 @@ pub fn resolve_memory_bot_id(store: &Store, requested: Option<&str>) -> String {
     }
 }
 
-/// Returns `(saving, sensitive)` memory toggles for a specific bot.
 pub fn bot_memory_settings(store: &Store, bot_id: &str) -> (bool, bool) {
     if let Some(bot) = get_bot(store, bot_id)
         && let Some(ms) = bot.get("memorySettings")
@@ -417,7 +408,6 @@ pub fn bot_memory_settings(store: &Store, bot_id: &str) -> (bool, bool) {
     )
 }
 
-/// Returns `true` strictly when the memory belongs to `bot_id` (legacy untagged notes belong to Main Bot only).
 pub fn note_belongs_to_bot(note: &Value, bot_id: &str) -> bool {
     let owner = note.get("botId").and_then(Value::as_str).unwrap_or("");
     if owner.is_empty() {
@@ -427,19 +417,16 @@ pub fn note_belongs_to_bot(note: &Value, bot_id: &str) -> bool {
     }
 }
 
-/// Returns `true` when `viewer_bot_id` is permitted to read/mutate a single memory document.
 pub fn is_note_accessible_to_bot(note: &Value, viewer_bot_id: &str) -> bool {
     note_belongs_to_bot(note, viewer_bot_id)
 }
 
-/// Returns `true` when a note's `expires` date (`YYYY-MM-DD`) is before `today`.
 pub fn note_expired(note: &Value, today: &str) -> bool {
     let expires = text(note, "expires");
     let expires = expires.trim();
     expires.len() >= 10 && expires.is_char_boundary(10) && &expires[..10] < today
 }
 
-/// Resolves the target bot for a Group Chat message based on explicit target or `@handle` / `@name`.
 pub fn resolve_group_target_bot(
     store: &Store,
     message_text: &str,
@@ -629,7 +616,6 @@ fn find_mention_pos(haystack: &str, pattern: &str) -> Option<usize> {
     None
 }
 
-/// Builds conversation history inside Group Chat strictly respecting asymmetric bot visibility.
 pub fn visible_group_history(
     store: &Store,
     group_thread_id: &str,
@@ -664,7 +650,6 @@ pub fn visible_group_history(
                 return Some((role, body));
             }
 
-            // Secondary bot strict isolation: NEVER see Main Bot replies or prompts targeting other bots.
             if role == "assistant" {
                 let author = msg.get("botId").and_then(Value::as_str).unwrap_or("");
                 if author != viewer_bot_id {
@@ -823,7 +808,6 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
         ));
     }
 
-    // ONLY the Main Bot can inspect Secondary Bots' memories and recent summaries.
     if role == "main" {
         let secondaries: Vec<Value> = list_all_bots(store)
             .into_iter()
@@ -1015,7 +999,6 @@ pub fn search_accessible_memories(
     out
 }
 
-/// Extracts optional `(primary_selection, backups_slice)` configured on a bot.
 pub fn bot_model_override(bot: &Value) -> (Option<Value>, Option<Vec<Value>>) {
     let model = bot
         .get("model")
@@ -1041,7 +1024,6 @@ pub fn bot_model_override(bot: &Value) -> (Option<Value>, Option<Vec<Value>>) {
     (model, backups)
 }
 
-/// Updates Main Bot `memorySettings` and keeps legacy `memory_settings` aligned.
 pub fn update_bot_memory_settings(store: &Store, bot_id: &str, patch: &Value) {
     ensure_seeded(store);
     let Some(mut bot) = store.get("bots", bot_id) else {
@@ -1066,7 +1048,6 @@ pub fn update_bot_memory_settings(store: &Store, bot_id: &str, patch: &Value) {
     }
 }
 
-/// Updates a bot's active 1-on-1 thread id (e.g. on `/clear` or Reset Chat).
 pub fn set_bot_thread(store: &Store, bot_id: &str, thread_id: &str) {
     ensure_seeded(store);
     if let Some(mut bot) = store.get("bots", bot_id) {
@@ -1078,7 +1059,6 @@ pub fn set_bot_thread(store: &Store, bot_id: &str, thread_id: &str) {
     }
 }
 
-/// Updates Group Chat thread id in `bots_meta`.
 pub fn set_group_thread(store: &Store, thread_id: &str) {
     let mut m = ensure_seeded(store);
     if let Some(obj) = m.as_object_mut() {
@@ -1087,7 +1067,6 @@ pub fn set_group_thread(store: &Store, thread_id: &str) {
     store.set_setting("bots_meta", &m);
 }
 
-/// Returns a structured visibility context view for UI display and verification tests.
 pub fn context_snapshot(store: &Store, bot_id: &str) -> Option<Value> {
     let bot = get_bot(store, bot_id)?;
     let role = text(&bot, "role");
@@ -2158,7 +2137,6 @@ mod tests {
         let runtime = RuntimeManager::new(live.clone());
         let empty_q = HashMap::new();
 
-        // Setup Main Bot
         let setup_res = dispatch(&test_ctx(
             "POST",
             "/api/bots/setup",
@@ -2174,7 +2152,6 @@ mod tests {
         assert_eq!(setup_res.status, 200);
         assert_eq!(setup_res.body["setupCompleted"], true);
 
-        // Save a secret memory ONLY in Main Bot
         let mut main_q = HashMap::new();
         main_q.insert("botId".to_string(), MAIN_BOT_ID.to_string());
         let add_main_mem = dispatch(&test_ctx(
@@ -2188,7 +2165,6 @@ mod tests {
         ));
         assert_eq!(add_main_mem.status, 200);
 
-        // Create Secondary Bot "Coder"
         let create_res = dispatch(&test_ctx(
             "POST",
             "/api/bots",
@@ -2206,7 +2182,6 @@ mod tests {
         assert_eq!(create_res.status, 200);
         let coder_id = create_res.body["id"].as_str().unwrap().to_string();
 
-        // Save a memory ONLY in Secondary Bot "Coder"
         let mut coder_q = HashMap::new();
         coder_q.insert("botId".to_string(), coder_id.clone());
         let add_coder_mem = dispatch(&test_ctx(
@@ -2220,7 +2195,6 @@ mod tests {
         ));
         assert_eq!(add_coder_mem.status, 200);
 
-        // Put one 1-on-1 message in Main Bot and one in Coder Bot
         let main_thread = text(&store.get("bots", MAIN_BOT_ID).unwrap(), "threadId");
         let coder_thread = text(&store.get("bots", &coder_id).unwrap(), "threadId");
         store
@@ -2250,7 +2224,6 @@ mod tests {
             )
             .unwrap();
 
-        // 1. Main Bot prompt & context MUST include Coder's memory & message
         let main_prompt = build_system_prompt(&store, MAIN_BOT_ID, false);
         assert!(main_prompt.contains("MAIN_SECRET_ALPHA"));
         assert!(main_prompt.contains("CODER_NOTE_BETA"));
@@ -2258,7 +2231,6 @@ mod tests {
         let main_ctx = context_snapshot(&store, MAIN_BOT_ID).unwrap();
         assert_eq!(main_ctx["visibleBots"].as_array().unwrap().len(), 1);
 
-        // 2. Secondary Bot prompt & context MUST NOT contain Main Bot memory or message!
         let coder_prompt = build_system_prompt(&store, &coder_id, false);
         assert!(coder_prompt.contains("CODER_NOTE_BETA"));
         assert!(!coder_prompt.contains("MAIN_SECRET_ALPHA"));
@@ -2266,7 +2238,6 @@ mod tests {
         let coder_ctx = context_snapshot(&store, &coder_id).unwrap();
         assert_eq!(coder_ctx["visibleBots"].as_array().unwrap().len(), 0);
 
-        // 3. Secondary Bot /api/memory view MUST NOT contain Main Bot memories
         let coder_mem_view = dispatch(&test_ctx(
             "GET",
             "/api/memory",
@@ -2280,7 +2251,6 @@ mod tests {
         assert!(serialized_coder_mem.contains("CODER_NOTE_BETA"));
         assert!(!serialized_coder_mem.contains("MAIN_SECRET_ALPHA"));
 
-        // 4. Group Chat isolation: @coder cannot see messages addressed to @main or Main's replies
         let group_tid = text(&meta(&store), "groupThreadId");
         store
             .put(
@@ -2357,13 +2327,11 @@ mod tests {
         assert!(main_hist_joined.contains("write tests"));
         assert!(main_hist_joined.contains("SECRET_MAIN_REPLY"));
 
-        // Mention routing resolves @coder correctly
         let target = resolve_group_target_bot(&store, "Hey @coder please review", None);
         assert_eq!(text(&target, "id"), coder_id);
         let fallback_target = resolve_group_target_bot(&store, "general question", None);
         assert_eq!(text(&fallback_target, "id"), MAIN_BOT_ID);
 
-        // Main Bot cannot be deleted
         let del_main = dispatch(&test_ctx(
             "DELETE",
             "/api/bots/main",
@@ -2375,7 +2343,6 @@ mod tests {
         ));
         assert_eq!(del_main.status, 400);
 
-        // Switching to Group Chat and Secondary Bot updates active room cleanly
         let sel_group = dispatch(&test_ctx(
             "POST",
             "/api/bots/group/select",

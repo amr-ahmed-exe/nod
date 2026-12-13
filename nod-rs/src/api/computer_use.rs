@@ -5,7 +5,6 @@ use super::trust::{
 use super::{Ctx, Reply};
 use serde_json::{Value, json};
 
-/// Handles `/api/computer-use*` endpoints using live runtime status and TrustGuard policy.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;

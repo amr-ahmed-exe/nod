@@ -426,9 +426,9 @@ fn proxy_request_once(
                 body,
             })
         }
-        Err(ureq::Error::Transport(t)) => {
-            Err(format!("Could not reach app connection service: {t}"))
-        }
+        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
+            &format!("Could not reach app connection service: {t}"),
+        )),
     }
 }
 
@@ -2927,7 +2927,9 @@ fn mcp_post(
             let snippet: String = detail.chars().take(400).collect();
             Err(format!("MCP server answered HTTP {code}: {snippet}"))
         }
-        Err(ureq::Error::Transport(t)) => Err(format!("Could not reach MCP server: {t}")),
+        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
+            &format!("Could not reach MCP server: {t}"),
+        )),
     }
 }
 
@@ -4089,6 +4091,16 @@ pub fn search_connected_tools(
     result
 }
 
+fn starts_with_ascii_ci(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.len() >= prefix.len() && haystack[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
 fn strip_html_to_text(raw: &str) -> String {
     let mut cleaned = String::with_capacity(raw.len());
     let mut in_tag = false;
@@ -4096,21 +4108,21 @@ fn strip_html_to_text(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let rest_lower = raw[i..].to_ascii_lowercase();
+        let rest = &bytes[i..];
         if let Some(end_tag) = skip_block {
-            if let Some(pos) = rest_lower.find(end_tag) {
+            if let Some(pos) = find_ascii_ci(rest, end_tag.as_bytes()) {
                 i += pos + end_tag.len();
                 skip_block = None;
                 continue;
             }
             break;
         }
-        if rest_lower.starts_with("<script") {
+        if starts_with_ascii_ci(rest, b"<script") {
             skip_block = Some("</script>");
             i += 7;
             continue;
         }
-        if rest_lower.starts_with("<style") {
+        if starts_with_ascii_ci(rest, b"<style") {
             skip_block = Some("</style>");
             i += 6;
             continue;
@@ -4240,6 +4252,20 @@ pub fn connected_apps_summary(store: &Store) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn strip_html_to_text_is_linear_and_handles_blocks() {
+        let big = "<p>word</p>".repeat(200_000);
+        let started = std::time::Instant::now();
+        let text = strip_html_to_text(&big);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(text.starts_with("word word"));
+        assert_eq!(
+            strip_html_to_text("a<SCRIPT>x()</Script>b<style>p{}</STYLE>c"),
+            "abc"
+        );
+    }
+
     #[test]
     fn proxy_origin_rejects_cleartext_private_and_credentialed_addresses() {
         assert!(validated_proxy_origin("http://169.254.169.254").is_err());
@@ -4271,7 +4297,6 @@ mod tests {
         assert!(never_ends.unwrap_err().contains("every page"));
     }
 
-    use super::*;
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
     use std::collections::HashMap;

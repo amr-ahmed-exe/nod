@@ -1,5 +1,3 @@
-//! Guest Docker transport and container readiness probes.
-
 use crate::runtime::errors::{Redactor, RuntimeError};
 use crate::runtime::{storage, windows, wsl};
 use serde::Serialize;
@@ -54,7 +52,6 @@ fn server_environment_from(
         .collect()
 }
 
-/// Configuration for invoking Docker inside the WSL distribution or on a Linux server host.
 #[derive(Debug, Clone)]
 pub struct DockerTransport {
     pub exe: PathBuf,
@@ -70,7 +67,6 @@ pub struct ServerContainers {
 }
 
 impl DockerTransport {
-    /// Selects bundled `bin/docker.exe` when present, falling back to trusted direct `wsl.exe` execution.
     pub fn for_manifest(
         manifest: &crate::runtime::assets::RuntimeManifest,
         distribution: String,
@@ -124,7 +120,6 @@ impl DockerTransport {
         self.server.is_none() && (self.exe == windows::wsl_exe() || !self.exe.is_file())
     }
 
-    /// Builds the clean environment vector expected by `wsl-docker_windows.go` and `wsl.exe`.
     pub fn environment(&self, _include_secrets: bool) -> Vec<(String, String)> {
         if self.is_server() {
             return server_environment();
@@ -164,7 +159,6 @@ impl DockerTransport {
         env
     }
 
-    /// Runs `docker <args>` inside a cleared environment with bounded output and timeout.
     pub fn run(
         &self,
         args: &[&str],
@@ -186,7 +180,6 @@ impl DockerTransport {
         )
     }
 
-    /// Runs `docker <args>` with optional stdin input.
     pub fn run_with_input(
         &self,
         args: &[&str],
@@ -261,7 +254,6 @@ where
     }
 }
 
-/// Aggregated health report across all required guest services.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceHealth {
@@ -273,12 +265,10 @@ pub struct ServiceHealth {
 }
 
 impl ServiceHealth {
-    /// Returns true only when Docker and both required containers pass live health probes.
     pub fn all_ready(&self) -> bool {
         self.docker_ready && self.workspace_ready && self.browser_ready
     }
 
-    /// Converts the health snapshot to JSON for API and bridge status payloads.
     pub fn to_json(&self) -> Value {
         json!({
             "docker": self.docker_ready,
@@ -311,7 +301,6 @@ pub fn browser_network(identity: &str) -> String {
     format!("nod-browser-{identity}")
 }
 
-/// Verifies that the Docker daemon responds. The server proxy allows `/version` but not `/info`.
 pub fn check_docker(docker: &DockerTransport) -> Result<String, String> {
     let out = if docker.is_server() {
         docker.run(
@@ -333,7 +322,6 @@ pub fn check_docker(docker: &DockerTransport) -> Result<String, String> {
     }
 }
 
-/// Checks whether a container is currently running via `docker inspect`.
 pub fn container_running(docker: &DockerTransport, name: &str) -> Result<bool, String> {
     let out = docker.run(
         &["inspect", "-f", "{{.State.Running}}", name],
@@ -346,7 +334,6 @@ pub fn container_running(docker: &DockerTransport, name: &str) -> Result<bool, S
     Ok(out.stdout.trim() == "true")
 }
 
-/// Verifies the workspace container is running and can run a command.
 pub fn check_workspace(docker: &DockerTransport, identity: &str) -> Result<(), String> {
     let container = docker.workspace_name(identity);
     if !container_running(docker, &container)? {
@@ -367,7 +354,6 @@ pub fn check_workspace(docker: &DockerTransport, identity: &str) -> Result<(), S
     Ok(())
 }
 
-/// Verifies the hardened private browser container is running. The container's own healthcheck owns the socket probe.
 pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), String> {
     let container = docker.browser_name(identity);
     if !container_running(docker, &container)? {
@@ -390,7 +376,6 @@ pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), Str
     Ok(())
 }
 
-/// Probes Docker, the workspace, and the browser once without mutating state.
 pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     let mut details = Vec::new();
     let docker_ready = match check_docker(docker) {
@@ -435,7 +420,6 @@ pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     }
 }
 
-/// Polls guest service probes until all services pass health checks or the deadline expires.
 pub fn wait_until_ready(
     docker: &DockerTransport,
     identity: &str,

@@ -6,10 +6,9 @@ use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 pub const DEMO: &str = "demo";
-const NOD_REFERER: &str = "https://nod.n8n.io";
+const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
 const NOD_TITLE: &str = "nod";
 
-/// Metadata for an individual model returned by provider discovery.
 #[derive(Debug, Clone)]
 pub struct ModelChoiceMeta {
     pub id: String,
@@ -20,14 +19,10 @@ pub struct ModelChoiceMeta {
     pub pricing: Option<Value>,
 }
 
-/// Live streaming update emitted while running a model request.
 #[derive(Debug, Clone, Copy)]
 pub enum StreamEvent<'a> {
-    /// Human-readable status step (e.g., switching to a model or preparing response).
     Step(&'a str),
-    /// Full accumulated reasoning/thinking buffer observed so far.
     Thinking(&'a str),
-    /// Incremental assistant response text chunk (append-only).
     Delta(&'a str),
 }
 
@@ -269,7 +264,6 @@ fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<()
     Ok(())
 }
 
-/// Output from a completion attempt including which connection/model served it.
 #[derive(Debug, Clone)]
 pub struct CompletionOutcome {
     pub text: String,
@@ -475,6 +469,7 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
             } else {
                 format!("The provider rejected the request to {url} (HTTP {code}): {clean}")
             };
+            let message = crate::runtime::errors::redact_url_queries(&message);
             let retryable = code == 408
                 || code == 429
                 || code >= 500
@@ -489,7 +484,9 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
         }
         ureq::Error::Transport(transport) => HttpFailure {
             status: None,
-            message: format!("Could not reach {url}: {transport}"),
+            message: crate::runtime::errors::redact_url_queries(&format!(
+                "Could not reach {url}: {transport}"
+            )),
             retryable: true,
         },
     }
@@ -502,10 +499,10 @@ fn classify_stream_error(url: &str, error: ureq::Error) -> HttpFailure {
     {
         return HttpFailure {
             status: None,
-            message: format!(
+            message: crate::runtime::errors::redact_url_queries(&format!(
                 "{} ({transport})",
                 silence_message(url).trim_end_matches('.')
-            ),
+            )),
             retryable: false,
         };
     }
@@ -524,12 +521,16 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
         .map_err(|error| classify_http_error(url, error))?;
     let body = response.into_string().map_err(|error| HttpFailure {
         status: None,
-        message: format!("Could not read the response from {url}: {error}"),
+        message: crate::runtime::errors::redact_url_queries(&format!(
+            "Could not read the response from {url}: {error}"
+        )),
         retryable: true,
     })?;
     serde_json::from_str(&body).map_err(|error| HttpFailure {
         status: None,
-        message: format!("The response from {url} was not JSON: {error}"),
+        message: crate::runtime::errors::redact_url_queries(&format!(
+            "The response from {url} was not JSON: {error}"
+        )),
         retryable: false,
     })
 }
@@ -544,11 +545,16 @@ fn post_json_completion(
     let response = request
         .send_string(&body.to_string())
         .map_err(|error| classify_stream_error(url, error).message)?;
-    let text = response
-        .into_string()
-        .map_err(|error| format!("Could not read the response from {url}: {error}"))?;
-    serde_json::from_str(&text)
-        .map_err(|error| format!("The response from {url} was not JSON: {error}"))
+    let text = response.into_string().map_err(|error| {
+        crate::runtime::errors::redact_url_queries(&format!(
+            "Could not read the response from {url}: {error}"
+        ))
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        crate::runtime::errors::redact_url_queries(&format!(
+            "The response from {url} was not JSON: {error}"
+        ))
+    })
 }
 
 fn bearer_detailed(url: &str, key: &str) -> Result<Value, HttpFailure> {
@@ -622,7 +628,6 @@ fn excluded(id: &str) -> bool {
     .any(|needle| id.contains(needle))
 }
 
-/// Discovers available models for a provider using rich metadata where available.
 pub fn list_model_choices(
     provider: &str,
     key: &str,
@@ -789,7 +794,6 @@ pub fn list_model_choices(
     }
 }
 
-/// Checks whether refreshing a provider fails only due to temporary rate limiting (`429`).
 pub fn is_refresh_rate_limited(
     provider: &str,
     key: &str,
@@ -1191,7 +1195,6 @@ fn is_tools_unsupported_message(msg: &str) -> bool {
         && (lower.contains("tool") || lower.contains("function"))
 }
 
-/// Runs a completion using primary selection and configured backup models on pre-answer failure.
 pub fn complete_with_selection(
     store: &Store,
     primary_override: Option<&Value>,
@@ -1209,7 +1212,6 @@ pub fn complete_with_selection(
     )
 }
 
-/// Runs a streaming completion with real-time step, thinking, and delta callbacks.
 pub fn complete_with_selection_stream<F>(
     store: &Store,
     primary_override: Option<&Value>,
@@ -1382,7 +1384,6 @@ fn complete(store: &Store, history: &[(String, String)]) -> Result<String, Strin
     complete_with_selection(store, None, None, None, history).map(|outcome| outcome.text)
 }
 
-/// Separates `<think>...</think>` blocks from final visible reply text.
 pub fn split_think_tags(raw: &str) -> (String, String) {
     let mut visible = String::with_capacity(raw.len());
     let mut thinking = String::new();
@@ -1432,10 +1433,8 @@ impl ThinkStreamSplitter {
                 continue;
             }
             if !flush {
-                // Keep any trailing partial prefix like `<thi` or `</th` until more arrives.
                 let keep = longest_tag_suffix(&lower, tag);
                 let safe_end = self.pending.len().saturating_sub(keep);
-                // Ensure UTF-8 char boundary.
                 let safe_end = floor_char_boundary(&self.pending, safe_end);
                 if safe_end > 0 {
                     let ready = &self.pending[..safe_end];
@@ -1586,7 +1585,9 @@ where
     })?;
     let raw_text = response.into_string().map_err(|err| {
         (
-            format!("Could not read the response from {url}: {err}"),
+            crate::runtime::errors::redact_url_queries(&format!(
+                "Could not read the response from {url}: {err}"
+            )),
             true,
             false,
         )
@@ -1604,7 +1605,9 @@ where
 {
     let value: Value = serde_json::from_str(raw_text).map_err(|err| {
         (
-            format!("The response from {url} was not JSON: {err}"),
+            crate::runtime::errors::redact_url_queries(&format!(
+                "The response from {url} was not JSON: {err}"
+            )),
             false,
             false,
         )
@@ -1875,7 +1878,9 @@ where
     if is_json {
         let raw_text = response.into_string().map_err(|err| {
             (
-                format!("Could not read the response from {url}: {err}"),
+                crate::runtime::errors::redact_url_queries(&format!(
+                    "Could not read the response from {url}: {err}"
+                )),
                 true,
                 false,
             )
@@ -1901,7 +1906,11 @@ where
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
             Err(err) if is_silence(&err) => {
-                return Err((silence_message(url), false, !answer.is_empty()));
+                return Err((
+                    crate::runtime::errors::redact_url_queries(&silence_message(url)),
+                    false,
+                    !answer.is_empty(),
+                ));
             }
             Err(err) => {
                 let (vis_tail, think_tail) = splitter.finish();
@@ -1927,15 +1936,20 @@ where
                     )
                     .map_err(|(fallback_err, retryable, emitted)| {
                         (
-                            format!("Stream interrupted from {url}: {err} ({fallback_err})"),
+                            crate::runtime::errors::redact_url_queries(&format!(
+                                "Stream interrupted from {url}: {err} ({fallback_err})"
+                            )),
                             retryable,
                             emitted,
                         )
                     });
                 }
                 let partial = format!(
-                    "{}\n\n[Stream interrupted from {url}: {err}]",
-                    answer.trim_end()
+                    "{}\n\n[{}]",
+                    answer.trim_end(),
+                    crate::runtime::errors::redact_url_queries(&format!(
+                        "Stream interrupted from {url}: {err}"
+                    ))
                 );
                 return Ok(OpenAiRoundOutput {
                     emitted_delta: !answer.is_empty(),
@@ -2887,7 +2901,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = std::thread::spawn(move || {
-            // First request (stream: true): send headers with broken chunked encoding so read_line fails.
             let (mut s1, _) = listener.accept().unwrap();
             let _ = read_full_req(&mut s1);
             let _ = s1.write_all(
@@ -2896,7 +2909,6 @@ mod tests {
             let _ = s1.shutdown(Shutdown::Both);
             drop(s1);
 
-            // Second request (stream: false fallback): respond cleanly with complete JSON.
             let (mut s2, _) = listener.accept().unwrap();
             let req2 = read_full_req(&mut s2);
             assert!(req2.contains("\"stream\":false"), "unexpected req2: {req2}");

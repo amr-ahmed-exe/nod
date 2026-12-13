@@ -26,7 +26,6 @@ const UNKNOWN_WINDOW_MS: i64 = 300_000;
 const QUEUE_LIMIT: usize = 5;
 const MAX_ATTEMPTS: i64 = 10;
 const LIST_LIMIT: usize = 50;
-const DEFAULT_FEEDBACK_URL: &str = "https://internal.users.n8n.cloud/webhook/nod/feedback";
 
 const MIME_TYPES: [&str; 7] = [
     "image/png",
@@ -1690,9 +1689,7 @@ struct EnvDelivery {
 
 impl EnvDelivery {
     fn new() -> Self {
-        let url = std::env::var("NOD_FEEDBACK_URL")
-            .ok()
-            .unwrap_or_else(|| DEFAULT_FEEDBACK_URL.to_string());
+        let url = std::env::var("NOD_FEEDBACK_URL").ok().unwrap_or_default();
         let enabled = std::env::var("NOD_FEEDBACK_ENABLED").as_deref() != Ok("false");
         let prefix_raw = std::env::var("NOD_FEEDBACK_RECEIPT_URL_PREFIX")
             .ok()
@@ -1709,31 +1706,20 @@ impl EnvDelivery {
         if !enabled || url.trim().is_empty() {
             return disabled;
         }
-        if url != DEFAULT_FEEDBACK_URL && prefix_raw.is_none() {
-            return disabled;
-        }
         let Some(endpoint) = parse_url(&url) else {
             return disabled;
         };
-        let prefix = if url == DEFAULT_FEEDBACK_URL {
-            None
-        } else {
-            let Some(value) = prefix_raw.as_deref().and_then(parse_url) else {
-                return disabled;
-            };
-            if value.path == "/" || !value.path.ends_with('/') {
-                return disabled;
-            }
-            Some(ReceiptPrefix {
-                origin: value.origin,
-                path: value.path,
-            })
+        let Some(value) = prefix_raw.as_deref().and_then(parse_url) else {
+            return disabled;
         };
-        let recipient = if url == DEFAULT_FEEDBACK_URL {
-            "n8n".to_string()
-        } else {
-            endpoint.host.clone()
-        };
+        if value.path == "/" || !value.path.ends_with('/') {
+            return disabled;
+        }
+        let prefix = Some(ReceiptPrefix {
+            origin: value.origin,
+            path: value.path,
+        });
+        let recipient = endpoint.host.clone();
         Self {
             endpoint: Some(url),
             token,

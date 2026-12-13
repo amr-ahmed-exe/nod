@@ -1,5 +1,3 @@
-//! Embedded local HTTP + SSE server with owner-scoped desktop token authentication.
-
 use crate::api::{self, Ctx, Reply};
 use crate::db::Store;
 use crate::runtime::RuntimeManager;
@@ -29,7 +27,6 @@ const SSE_SUBSCRIBERS: usize = 16;
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
 
-/// Running local HTTP/SSE desktop backend bound strictly to loopback `127.0.0.1`.
 pub struct LocalServer {
     pub origin: String,
     #[allow(dead_code)]
@@ -42,7 +39,6 @@ pub struct LocalServer {
     pub runtime: Arc<RuntimeManager>,
 }
 
-/// Shared SSE broadcaster used by both API mutations and `RuntimeManager` transitions.
 pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
     active_sse: AtomicUsize,
@@ -59,7 +55,6 @@ impl Default for Live {
 }
 
 impl Live {
-    /// Creates an empty SSE subscriber registry.
     pub fn new() -> Self {
         Self {
             subscribers: Mutex::new(Vec::new()),
@@ -145,7 +140,6 @@ impl Live {
             .unwrap_or("http://127.0.0.1:3000")
     }
 
-    /// Broadcasts a JSON event frame to all active `/api/events` listeners.
     pub fn broadcast(&self, value: &Value) {
         let payload = format!("data: {value}\n\n");
         if let Ok(mut subscribers) = self.subscribers.lock() {
@@ -153,7 +147,6 @@ impl Live {
         }
     }
 
-    /// Emits a topic refresh event on `/api/events`.
     pub fn notify(&self, topic: &str) {
         self.broadcast(&json!({ "type": "refresh", "topic": topic }));
     }
@@ -300,7 +293,6 @@ impl LocalServer {
         crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
     }
 
-    /// Builds the single-use bootstrap URL that seeds the WebView `HttpOnly; SameSite=Strict` cookie.
     pub fn bootstrap_url(&self, next_path: &str) -> String {
         let safe_next = if next_path == "/setup.html" {
             "/setup.html"
@@ -1109,10 +1101,6 @@ fn find_web_root() -> Option<PathBuf> {
         PathBuf::from("web"),
         PathBuf::from("../web"),
         PathBuf::from("../../web"),
-        PathBuf::from("../src-ts/dist/web"),
-        PathBuf::from("src-ts/dist/web"),
-        PathBuf::from("../../src-ts/dist/web"),
-        PathBuf::from("../../../src-ts/dist/web"),
     ];
 
     if let Ok(exe) = std::env::current_exe()
@@ -1245,9 +1233,6 @@ impl Read for EventStream {
 }
 
 fn sse_frame(payload: &str) -> Vec<u8> {
-    // tiny_http streams an unknown-length body through chunked_transfer::Encoder,
-    // which only pushes a chunk downstream when a single write overflows its
-    // 8 KiB buffer. Keeping every frame at least 8 KiB + 1 forces immediate flush.
     const FRAME: usize = 8 * 1024 + 1;
     let mut frame = Vec::with_capacity(FRAME.max(payload.len()));
     frame.extend_from_slice(payload.as_bytes());

@@ -683,7 +683,7 @@ function applyConfiguration(
   next: AnalyticsConfiguration | undefined,
   nextSurface: 'web' | 'desktop',
 ) {
-  if (!next?.enabled) {
+  if (!next?.enabled || !posthogConfig.key) {
     if ((next || configuration) && desktopAppOpeningAvailable())
       void requestNativeOpening(false, null).catch(() => {});
     suspendAnalytics();

@@ -147,7 +147,6 @@ fn handoff_failure(error: BridgeError, fallback: &str) -> Reply {
     Reply::json(409, body)
 }
 
-/// Handles `/api/browser` and `/api/browser-handoff` routes strictly against live runtime health.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;

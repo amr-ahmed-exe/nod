@@ -157,6 +157,7 @@ pub fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
         || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
         || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
         || (o[0] == 0)
+        || o[0] >= 240
 }
 
 pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
@@ -173,6 +174,13 @@ pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
         || (seg[0] & 0xfe00) == 0xfc00
         || (seg[0] & 0xffc0) == 0xfe80
         || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+        || seg[0] == 0x2002
+        || (seg[0] == 0x0064
+            && seg[1] == 0xff9b
+            && seg[2] == 0
+            && seg[3] == 0
+            && seg[4] == 0
+            && seg[5] == 0)
 }
 
 pub fn is_disallowed_ip(ip: IpAddr) -> bool {
@@ -734,6 +742,28 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(blocked.class, OutboundErrorClass::PrivateIpRejected);
+    }
+
+    #[test]
+    fn nat64_6to4_and_reserved_ipv4_are_disallowed() {
+        for blocked in [
+            "64:ff9b::808:808",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2002:0808:0808::1",
+            "240.0.0.1",
+            "255.255.254.1",
+        ] {
+            assert!(is_disallowed_ip(blocked.parse().unwrap()), "{blocked}");
+        }
+        for allowed in [
+            "8.8.8.8",
+            "223.255.255.1",
+            "2606:4700:4700::1111",
+            "64:ff9c::1",
+        ] {
+            assert!(!is_disallowed_ip(allowed.parse().unwrap()), "{allowed}");
+        }
     }
 
     #[test]

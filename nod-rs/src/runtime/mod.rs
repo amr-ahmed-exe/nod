@@ -1,5 +1,3 @@
-//! Private computer lifecycle manager orchestrating WSL2, assets, guest Docker, and health.
-
 pub mod assets;
 pub mod browser_bridge;
 pub mod confined;
@@ -39,7 +37,6 @@ use std::time::{Duration, Instant};
 const LABEL_MANAGED_BY: &str = "io.nod.managed=true";
 const STOP_TIMEOUT_SECS: &str = "20";
 
-/// Network isolation script applied inside the WSL guest before starting workloads.
 const PROTECT_NETWORKS_SCRIPT: &str = r#"set -eu
 ensure_chain() {
   local table="$1"
@@ -73,7 +70,6 @@ fi
 
 type BridgeCallback = Box<dyn Fn(&str, Value) + Send + Sync>;
 
-/// Thread-safe owner of Nod's Windows Private Computer runtime lifecycle.
 pub struct RuntimeManager {
     paths: RwLock<RuntimePaths>,
     status: Mutex<Status>,
@@ -88,7 +84,6 @@ pub struct RuntimeManager {
 }
 
 impl RuntimeManager {
-    /// Creates a new `RuntimeManager` starting cleanly in `Idle` without guessing readiness.
     pub fn new(live: Arc<Live>) -> Arc<Self> {
         let mut paths = RuntimePaths::discover();
         let saved_settings = storage::read_json(&paths.settings_path);
@@ -122,7 +117,6 @@ impl RuntimeManager {
         manager
     }
 
-    /// Registers the Wry WebView push notifier used for `onStatus` and `onPreferences`.
     pub fn set_bridge_notifier(&self, cb: BridgeCallback) {
         if let Ok(mut guard) = self.bridge.lock() {
             *guard = Some(cb);
@@ -143,7 +137,6 @@ impl RuntimeManager {
         self.transition_status(Phase::Ready, "Private computer is ready.", None);
     }
 
-    /// Returns a cloned snapshot of the current runtime status.
     pub fn status(&self) -> Status {
         self.status
             .lock()
@@ -151,17 +144,14 @@ impl RuntimeManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
     }
 
-    /// Returns the JSON status payload consumed by both `setup.html` and the main React app.
     pub fn status_json(&self) -> Value {
         self.status().to_json()
     }
 
-    /// Returns true strictly when all startup stages and service health probes have succeeded.
     pub fn is_ready(&self) -> bool {
         self.status().state == Phase::Ready
     }
 
-    /// Returns true only when the runtime is ready and live browser health is passing.
     pub fn browser_ready(&self) -> bool {
         if !self.is_ready() {
             return false;
@@ -179,7 +169,6 @@ impl RuntimeManager {
         false
     }
 
-    /// Returns a live health probe when the runtime has state and transport present.
     pub fn probe_live_health(&self) -> Option<ServiceHealth> {
         let paths = self.paths.read().ok()?.clone();
         let docker = self.docker_transport(&paths)?;
@@ -219,7 +208,6 @@ impl RuntimeManager {
         )
     }
 
-    /// Starts background warmup when runtime is still `Idle`.
     pub fn warmup(self: &Arc<Self>) {
         if self.status().state != Phase::Idle {
             return;
@@ -230,7 +218,6 @@ impl RuntimeManager {
         });
     }
 
-    /// Runs single-flight setup & startup, joining any in-progress setup run safely.
     pub fn prepare(&self, retry: bool) -> Status {
         let (lock, cvar) = &self.setup_gate;
         let mut active = match lock.lock() {
@@ -269,7 +256,6 @@ impl RuntimeManager {
         self.status()
     }
 
-    /// Requests elevated Windows WSL2 installation and reports restart requirement cleanly.
     pub fn install_wsl(&self) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -320,7 +306,6 @@ impl RuntimeManager {
         self.status()
     }
 
-    /// Opens native Windows file picker (when `archive` is None), validates/installs archive, and prepares runtime.
     pub fn import_runtime(&self, archive: Option<PathBuf>) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -362,7 +347,6 @@ impl RuntimeManager {
         }
     }
 
-    /// Lets the user select an alternate storage folder for the WSL virtual disk without erasing data.
     pub fn choose_computer_directory(&self, dir: Option<PathBuf>) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -404,7 +388,6 @@ impl RuntimeManager {
         self.prepare(true)
     }
 
-    /// Gracefully stops guest containers, terminates the WSL distro, and kills the holder process.
     pub fn stop(&self) -> Result<Status, RuntimeError> {
         self.cancelled.store(true, Ordering::SeqCst);
         let redactor = self.redactor();
@@ -549,7 +532,6 @@ impl RuntimeManager {
         Ok(())
     }
 
-    /// Returns the startup log file path.
     pub fn startup_log_path(&self) -> PathBuf {
         self.paths
             .read()
@@ -557,7 +539,6 @@ impl RuntimeManager {
             .unwrap_or_else(|_| RuntimePaths::discover().startup_log_path)
     }
 
-    /// Reads desktop `settings.json` with v2 defaults matching legacy `settings.mjs`.
     pub fn get_settings(&self) -> Value {
         let paths = self.paths_snapshot();
         let existing = storage::read_json(&paths.settings_path).unwrap_or_else(|| json!({}));
@@ -611,7 +592,6 @@ impl RuntimeManager {
         Ok(self.get_settings())
     }
 
-    /// Reads desktop `preferences.json` with theme/desktop defaults.
     pub fn get_preferences(&self) -> Value {
         let paths = self.paths_snapshot();
         let existing = storage::read_json(&paths.preferences_path).unwrap_or_else(|| json!({}));
@@ -640,7 +620,6 @@ impl RuntimeManager {
         })
     }
 
-    /// Merges, persists, and pushes updated `preferences.json` to listeners.
     pub fn save_preferences(&self, patch: Value) -> Result<Value, String> {
         let paths = self.paths_snapshot();
         let mut current = storage::read_json(&paths.preferences_path)
@@ -671,7 +650,6 @@ impl RuntimeManager {
         Ok(prefs)
     }
 
-    /// Reads chat read cursor for `(owner_id, thread_id)`.
     pub fn get_chat_read_cursor(&self, owner_id: &str, thread_id: &str) -> Value {
         let paths = self.paths_snapshot();
         let all = storage::read_json(&paths.chat_read_cursors_path).unwrap_or_else(|| json!({}));
@@ -681,7 +659,6 @@ impl RuntimeManager {
             .unwrap_or(Value::Null)
     }
 
-    /// Persists chat read cursor for `(owner_id, thread_id)`.
     pub fn set_chat_read_cursor(
         &self,
         owner_id: &str,
@@ -883,7 +860,6 @@ impl RuntimeManager {
             let required = assets::required_bytes(&manifest);
             storage::check_space(&paths.computer_root, required)?;
         } else {
-            // Ensure free check isn't skipped unexpectedly when starting existing distro
             let _ = manifest.installed_bytes();
         }
 

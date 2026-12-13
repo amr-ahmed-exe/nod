@@ -667,9 +667,44 @@ pub fn is_absolute_path(value: &str) -> bool {
         || value.starts_with("\\\\")
 }
 
+pub fn redact_url_queries(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | '<' | ']'))
+            .unwrap_or(tail.len());
+        let token = &tail[..end];
+        let url = token.trim_end_matches([':', ',', '.', ';']);
+        let cut = url.find(['?', '#']).unwrap_or(url.len());
+        out.push_str(&url[..cut]);
+        out.push_str(&token[url.len()..]);
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_queries_and_fragments_are_removed_from_error_text() {
+        let text = "Could not reach https://api.example.test/v1/models?key=abc123&x=1#frag: refused (see http://h.test/a?t=1)";
+        let clean = redact_url_queries(text);
+        assert_eq!(
+            clean,
+            "Could not reach https://api.example.test/v1/models: refused (see http://h.test/a)"
+        );
+        assert_eq!(redact_url_queries("no urls here"), "no urls here");
+    }
 
     #[test]
     fn secret_patterns_are_redacted() {

@@ -1,5 +1,3 @@
-//! Owner-scoped local files routes adhering strictly to user preferences and path boundaries.
-
 use super::{Ctx, Reply, preferences_state, text};
 use crate::runtime::confined::{self, WorkspaceError, WorkspaceRoot};
 use crate::util::{iso_now, sha256_hex, uuid};
@@ -210,7 +208,6 @@ pub struct TurnFiles<'a> {
     pub changes: &'a mut usize,
 }
 
-/// Handles `/api/local-files*` routes safely under user preference opt-in and secret filtering.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if !ctx.path.starts_with("/api/local-files") {
         return None;
