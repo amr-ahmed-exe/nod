@@ -150,11 +150,11 @@ pub fn report(store: &Store, owner: &str, since_ms: i64, now_ms: i64) -> Value {
             .unwrap_or(0)
     };
     applied.sort_by_key(|posting| std::cmp::Reverse(applied_at(posting)));
-    applied.truncate(MOST_APPLICATIONS);
     let recent = applied
         .iter()
         .filter(|posting| applied_at(posting) >= since_ms)
         .count() as i64;
+    applied.truncate(MOST_APPLICATIONS);
     let company_of = |id: &str, fallback: &str| {
         names
             .get(id)

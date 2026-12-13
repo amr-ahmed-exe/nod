@@ -14,26 +14,33 @@ fn draft_event(owner: &str, person: &str) -> String {
         .collect()
 }
 
-fn first_drafts(store: &Store, owner: &str) -> HashSet<String> {
-    store
-        .job_events_oldest(owner, "draft", EARLY_DRAFTS)
-        .unwrap_or_else(|error| {
+pub fn first_drafts(store: &Store, owner: &str) -> Option<HashSet<String>> {
+    match store.job_events_oldest(owner, "draft", EARLY_DRAFTS) {
+        Ok(events) => Some(
+            events
+                .iter()
+                .map(|event| text(event, "sourceRef"))
+                .collect(),
+        ),
+        Err(error) => {
             eprintln!("Could not read the first drafts: {error}");
-            Vec::new()
-        })
-        .iter()
-        .map(|event| text(event, "sourceRef"))
-        .collect()
+            None
+        }
+    }
+}
+
+pub fn is_early_in(first: Option<&HashSet<String>>, person: &str) -> bool {
+    first.is_some_and(|first| first.contains(person) || (first.len() as i64) < EARLY_DRAFTS)
 }
 
 pub fn is_early(store: &Store, owner: &str, person: &str) -> bool {
-    let first = first_drafts(store, owner);
-    first.contains(person) || (first.len() as i64) < EARLY_DRAFTS
+    is_early_in(first_drafts(store, owner).as_ref(), person)
 }
 
 pub fn record_draft(store: &Store, owner: &str, person: &str) {
-    if first_drafts(store, owner).len() as i64 >= EARLY_DRAFTS {
-        return;
+    match first_drafts(store, owner) {
+        Some(first) if (first.len() as i64) < EARLY_DRAFTS => {}
+        _ => return,
     }
     let id = draft_event(owner, person);
     let event = json!({

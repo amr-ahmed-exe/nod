@@ -2635,11 +2635,12 @@ pub(super) fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Val
             .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
             .then_with(|| text(left, "id").cmp(&text(right, "id")))
     });
+    let first = super::job_events::first_drafts(store, owner);
     let mut detail = found.company;
     detail["people"] = Value::Array(
         people
             .iter()
-            .map(|person| person_view(store, person))
+            .map(|person| person_view_in(store, person, first.as_ref()))
             .collect(),
     );
     detail["postings"] = Value::Array(
@@ -2758,6 +2759,15 @@ fn person_owner(person: &Value) -> String {
 }
 
 pub(super) fn person_view(store: &Store, person: &Value) -> Value {
+    let first = super::job_events::first_drafts(store, &person_owner(person));
+    person_view_in(store, person, first.as_ref())
+}
+
+fn person_view_in(
+    store: &Store,
+    person: &Value,
+    first: Option<&std::collections::HashSet<String>>,
+) -> Value {
     let times = person_times(person);
     let mut clean_times = Map::new();
     for status in PERSON_STATUSES {
@@ -2792,7 +2802,7 @@ pub(super) fn person_view(store: &Store, person: &Value) -> Value {
             "state": if draft_state.is_empty() { "edited" } else { draft_state.as_str() },
             "reason": text(person, "draftReason"),
             "note": text(person, "draftNote"),
-            "early": super::job_events::is_early(store, &person_owner(person), &text(person, "id")),
+            "early": super::job_events::is_early_in(first, &text(person, "id")),
             "language": language,
             "languageBy": person.get("draftLanguageBy").cloned().unwrap_or(Value::Null),
             "templateRevision": person.get("draftTemplateRevision").cloned().unwrap_or(Value::Null),

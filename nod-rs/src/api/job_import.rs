@@ -354,7 +354,7 @@ fn fields(lines: &[String], title: Option<&str>) -> Found {
         }
     }
     if company.is_empty() {
-        let lower = name.to_lowercase();
+        let lower = name.to_ascii_lowercase();
         if let Some(index) = lower.find(" at ").or_else(|| lower.find(" @ ")) {
             let role = name[..index].trim().to_string();
             let employer = name[index + 3..].trim().to_string();
@@ -630,6 +630,14 @@ mod tests {
         assert_eq!(history.not_added, 1);
         assert_eq!(history.rows[1]["title"], json!("=cmd"));
         assert!(scan_history("a\tb", NOW).is_err());
+    }
+
+    #[test]
+    fn a_non_ascii_title_without_a_company_does_not_panic() {
+        let found = fields(&[], Some("\u{130}\u{130} at \u{65e5}\u{672c}"));
+        assert_eq!(found.company, "\u{65e5}\u{672c}");
+        let plain = fields(&[], Some("Data Engineer at Acme"));
+        assert_eq!(plain.title, "Data Engineer");
     }
 
     #[test]
