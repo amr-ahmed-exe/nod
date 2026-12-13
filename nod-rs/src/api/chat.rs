@@ -144,6 +144,33 @@ fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
     let _ = store.put("threads", thread, &meta);
 }
 
+pub const STRANDED_TURN_ERROR: &str =
+    "Nod was closed or restarted before this turn finished. It was not run again.";
+
+pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) -> usize {
+    let mut swept = 0;
+    let waiting = ["queued".to_string(), "running".to_string()];
+    for mut turn in store.matching_field("turns", "status", &waiting) {
+        let Some(id) = turn.get("id").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        if text(&turn, "createdAt").as_str() >= started_before {
+            continue;
+        }
+        let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
+        turn["status"] = json!("failed");
+        turn["finishedAt"] = json!(iso_now());
+        turn["error"] = json!(STRANDED_TURN_ERROR);
+        if store.put("turns", &id, &turn).is_ok() {
+            swept += 1;
+        }
+    }
+    if swept > 0 {
+        live.broadcast(&json!({ "type": "refresh" }));
+    }
+    swept
+}
+
 fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
     let mut cancelled = 0;
     for mut turn in store.all("turns") {
@@ -289,6 +316,9 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     });
     if !cleared.is_empty() {
         body["chatClearedAt"] = json!(cleared);
+    }
+    if super::sleep_notice::pending(ctx.store) {
+        body["sleepNotice"] = json!(true);
     }
     Reply::ok(body)
 }
@@ -1615,6 +1645,75 @@ pub struct AgentRunResult {
     pub attachments: Vec<Value>,
     pub notes: Vec<String>,
     pub question: Option<PendingQuestion>,
+    pub read_failure: Option<String>,
+}
+
+static READ_RETRY_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn scheduled_read_delay() -> std::time::Duration {
+    let fixed = READ_RETRY_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if fixed > 0 {
+        return std::time::Duration::from_millis(fixed);
+    }
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::from(elapsed.subsec_nanos()))
+        % 30_000;
+    std::time::Duration::from_millis(15_000 + jitter)
+}
+
+fn call_scheduled_read(
+    store: &Store,
+    turn_id: &str,
+    thread: &str,
+    delay: std::time::Duration,
+    mut call: impl FnMut() -> Result<Value, String>,
+) -> Result<Value, String> {
+    let first = call();
+    let Err(refusal) = &first else {
+        return first;
+    };
+    let Some(coded) = super::apps::service_refusal(refusal) else {
+        return first;
+    };
+    let failure = super::schedules::redact_failure(refusal);
+    if !coded
+        || scheduled_side_effect_started(store, thread)
+        || !wait_for_scheduled_retry(store, turn_id, delay)
+        || scheduled_side_effect_started(store, thread)
+    {
+        return Err(failure);
+    }
+    match call() {
+        Err(second) if super::apps::service_refusal(&second).is_some() => {
+            Err(super::schedules::redact_failure(&second))
+        }
+        other => other,
+    }
+}
+
+fn wait_for_scheduled_retry(store: &Store, turn_id: &str, delay: std::time::Duration) -> bool {
+    let step = std::time::Duration::from_millis(50);
+    let mut waited = std::time::Duration::ZERO;
+    while waited < delay {
+        if store.exists("stopped-turns", turn_id) {
+            return false;
+        }
+        let pause = step.min(delay - waited);
+        std::thread::sleep(pause);
+        waited += pause;
+    }
+    !store.exists("stopped-turns", turn_id)
+}
+
+fn scheduled_side_effect_started(store: &Store, thread: &str) -> bool {
+    store.all("approvals").into_iter().any(|approval| {
+        text(&approval, "threadId") == thread
+            && matches!(
+                text(&approval, "status").as_str(),
+                "confirmed" | "executing" | "uncertain" | "done"
+            )
+    })
 }
 
 pub fn accept_channel_reply(
@@ -2613,6 +2712,7 @@ pub fn build_turn_tools(
     }
 
     if owner_started {
+        specs.push(super::task_handoff::spec());
         specs.push(crate::llm::ToolSpec {
             name: "schedule_delete".to_string(),
             description: "Delete one schedule. Works when the owner's latest message names the schedule and asks to delete, cancel or stop it. Otherwise Nod asks the owner to approve, and nothing is deleted yet.".to_string(),
@@ -2626,15 +2726,50 @@ pub fn build_turn_tools(
         });
         specs.push(crate::llm::ToolSpec {
             name: "schedule_create".to_string(),
-            description: "Create a recurring or one-time schedule explicitly requested by the owner.".to_string(),
+            description: "Create a recurring schedule. When the owner's latest message asks for it the schedule is saved; otherwise Nod shows the owner an approval card, and approving saves the schedule only and grants no outside action. A schedule with the same name is reused, not overwritten.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string", "description": "Short schedule title" },
+                    "title": { "type": "string", "description": "Short schedule name on one line" },
                     "prompt": { "type": "string", "description": "Instruction to execute on each scheduled run" },
-                    "cron": { "type": "string", "description": "5-field cron expression, e.g. 0 8 * * *" }
+                    "cron": { "type": "string", "description": "5-field cron expression, e.g. 0 8 * * *" },
+                    "timeZone": { "type": "string", "description": "Optional IANA time zone; defaults to the owner's" },
+                    "paused": { "type": "boolean", "description": "Save the schedule without running it yet" }
                 },
                 "required": ["title", "prompt"]
+            }),
+        });
+        specs.push(crate::llm::ToolSpec {
+            name: "schedule_update".to_string(),
+            description: "Change the name, instruction, timing or time zone of one schedule. Gated like schedule_create: the owner's words, otherwise an approval card.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "schedule": { "type": "string", "description": "Schedule title or ID" },
+                    "title": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "cron": { "type": "string", "description": "5-field cron expression" },
+                    "timeZone": { "type": "string" }
+                },
+                "required": ["schedule"]
+            }),
+        });
+        specs.push(crate::llm::ToolSpec {
+            name: "schedule_pause".to_string(),
+            description: "Stop future runs of one schedule without deleting it. It can be resumed.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": { "schedule": { "type": "string", "description": "Schedule title or ID" } },
+                "required": ["schedule"]
+            }),
+        });
+        specs.push(crate::llm::ToolSpec {
+            name: "schedule_resume".to_string(),
+            description: "Resume a paused recurring schedule.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": { "schedule": { "type": "string", "description": "Schedule title or ID" } },
+                "required": ["schedule"]
             }),
         });
     }
@@ -2896,6 +3031,8 @@ where
     let mut changed_files = 0usize;
 
     let acting_bot = bots::get_bot(store, bot_id);
+    let read_failure: Mutex<Option<String>> = Mutex::new(None);
+    let fallback_succeeded = std::sync::atomic::AtomicBool::new(false);
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
         let Some(conn) = store.get("apps", cid) else {
             return crate::llm::ToolExecResult {
@@ -2929,7 +3066,28 @@ where
                 args,
             );
         }
-        match super::apps::call_connected_mcp_tool(store, cid, tool_name, args) {
+        let called = if is_schedule_run {
+            call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
+                super::apps::call_connected_mcp_tool(store, cid, tool_name, args.clone())
+            })
+        } else {
+            super::apps::call_connected_mcp_tool(store, cid, tool_name, args)
+        };
+        if is_schedule_run
+            && let Err(failure) = &called
+            && super::apps::service_refusal(failure).is_some()
+        {
+            let mut slot = read_failure
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if slot.is_none() {
+                *slot = Some(failure.clone());
+            }
+            return tool_error(format!(
+                "{failure}\nContinue with any available fallback. If this refusal still prevents completion, end the run: Nod marks it failed, tells the owner why, and does not retry it."
+            ));
+        }
+        match called {
             Ok(res) => crate::llm::ToolExecResult {
                 content: format!("[UNTRUSTED CONTENT FROM {tool_name}]\n{res}"),
                 is_error: false,
@@ -2941,7 +3099,11 @@ where
         }
     };
 
+    let handed_off = std::cell::Cell::new(false);
     let mut run_tool = |req: &crate::llm::ToolCallRequest| match req.name.as_str() {
+        name if handed_off.get() && !super::task_handoff::allowed_after_handoff(name) => {
+            tool_error(super::task_handoff::HANDED_OFF)
+        }
         name if acting_bot
             .as_ref()
             .is_some_and(|bot| !bots::tool_allowed(bot, name)) =>
@@ -2951,6 +3113,20 @@ where
             ))
         }
         "ask_user" if allow_question => ask_question_tool(&pending_question, &req.arguments),
+        "task" if owner_started && !is_schedule_run => {
+            let result = super::task_handoff::call(&super::task_handoff::Call {
+                store,
+                live,
+                thread,
+                bot_id,
+                owner_prompt,
+                args: &req.arguments,
+            });
+            if super::task_handoff::started(&result) {
+                handed_off.set(true);
+            }
+            result
+        }
         "pass_to_bot" => match super::bot_pass::queue_draft(store, bot_id, turn_id, &req.arguments)
         {
             Ok(content) => crate::llm::ToolExecResult {
@@ -3010,18 +3186,26 @@ where
             &req.arguments,
         ),
         "schedule_list" => {
+            let runs = store.all("schedule-runs");
+            let now = chrono::Utc::now();
             let rows: Vec<Value> = store
                 .all("schedules")
                 .into_iter()
+                .filter(|s| text(s, "defaultKey") != "first-brief")
                 .map(|s| {
+                    let (run_usd, monthly_usd) =
+                        super::schedules::run_costs(&runs, &s, super::OWNER, now);
                     json!({
                         "id": text(&s, "id"),
                         "title": text(&s, "title"),
                         "kind": text(&s, "kind"),
                         "cron": s.get("cron").cloned().unwrap_or(Value::Null),
+                        "timeZone": text(&s, "timeZone"),
                         "runAt": s.get("runAt").cloned().unwrap_or(Value::Null),
                         "enabled": s.get("enabled").and_then(Value::as_bool).unwrap_or(true),
                         "nextRun": s.get("nextRun").cloned().unwrap_or(Value::Null),
+                        "runUsd": run_usd,
+                        "monthlyUsd": monthly_usd,
                     })
                 })
                 .collect();
@@ -3134,54 +3318,42 @@ where
                 workspace_tool(live, thread, WorkspaceQuery::Bash { command: &command })
             }
         }
-        "schedule_create" => {
+        "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume" => {
             if is_schedule_run {
-                return crate::llm::ToolExecResult {
-                        content: json!({
-                            "ok": false,
-                            "error": "A scheduled run cannot create schedules. Do the work this schedule asks for in this run instead."
-                        })
-                        .to_string(),
-                        is_error: true,
-                    };
+                return tool_error(
+                    "A scheduled run cannot change schedules. Do the work this schedule asks for in this run instead.",
+                );
             }
-            if !owner_covers_schedule_create(owner_prompt) {
-                return crate::llm::ToolExecResult {
-                        content: json!({
-                            "ok": false,
-                            "error": "The owner's message did not ask to create a schedule. Ask for confirmation first."
-                        })
-                        .to_string(),
-                        is_error: true,
-                    };
-            }
-            let title = text(&req.arguments, "title");
-            let prompt = text(&req.arguments, "prompt");
-            let cron = {
-                let c = text(&req.arguments, "cron");
-                if c.is_empty() {
-                    "0 8 * * *".to_string()
-                } else {
-                    c
+            let covered = owner_covers_schedule_create(owner_prompt);
+            let result = match req.name.as_str() {
+                "schedule_create" => {
+                    super::schedules::create_tool(store, live, thread, covered, &req.arguments)
                 }
+                "schedule_update" => {
+                    super::schedules::update_tool(store, live, thread, covered, &req.arguments)
+                }
+                "schedule_pause" => super::schedules::pause_tool(store, live, &req.arguments),
+                _ => super::schedules::resume_tool(store, live, &req.arguments),
             };
-            let created = super::schedules::create_from_chat(store, live, &title, &cron, &prompt);
-            if created.is_some() {
-                phone_offer::remember(store, turn_id);
-            }
-            match created {
-                    Some(created) => {
-                        tool_notes.push(format!("Scheduled \"{}\"", text(&created, "title")));
-                        crate::llm::ToolExecResult {
-                            content: json!({ "ok": true, "schedule": created }).to_string(),
-                            is_error: false,
-                        }
-                    }
-                    None => crate::llm::ToolExecResult {
-                        content: json!({ "ok": false, "error": "Provide a non-empty schedule title and prompt." }).to_string(),
-                        is_error: true,
-                    },
+            if !result.is_error
+                && serde_json::from_str::<Value>(&result.content).is_ok_and(|value| {
+                    value.get("ok").and_then(Value::as_bool) == Some(true)
+                        && value.get("reused").and_then(Value::as_bool) != Some(true)
+                })
+            {
+                let label = [
+                    text(&req.arguments, "title"),
+                    text(&req.arguments, "schedule"),
+                ]
+                .into_iter()
+                .find(|value| !value.is_empty())
+                .unwrap_or_default();
+                tool_notes.push(format!("Changed schedule \"{label}\""));
+                if req.name == "schedule_create" {
+                    phone_offer::remember(store, turn_id);
                 }
+            }
+            result
         }
         "skills" => skills_tool(
             store,
@@ -3412,6 +3584,14 @@ where
         on_event,
         |req: &crate::llm::ToolCallRequest| {
             let result = run_tool(req);
+            if !result.is_error
+                && read_failure
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_some()
+            {
+                fallback_succeeded.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if trace_enabled && trace_calls.len() < super::traces::CALL_LIMIT {
                 trace_calls.push(json!({
                     "tool": req.name.clone(),
@@ -3474,11 +3654,20 @@ where
         .lock()
         .ok()
         .and_then(|mut slot| slot.take());
+    let unresolved_read = if fallback_succeeded.load(std::sync::atomic::Ordering::Relaxed) {
+        None
+    } else {
+        read_failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    };
     Ok(AgentRunResult {
         outcome,
         attachments: tool_attachments,
         notes: tool_notes,
         question,
+        read_failure: unresolved_read,
     })
 }
 
@@ -3490,6 +3679,21 @@ struct TurnOutcomeTarget<'a> {
     bot_name: &'a str,
     bot_role: &'a str,
     stream_id: &'a str,
+}
+
+fn directive_context(store: &Store, turn_id: &str) -> (String, String) {
+    let thread = store
+        .get("turns", turn_id)
+        .map(|turn| text(&turn, "threadId"))
+        .filter(|thread| !thread.is_empty())
+        .unwrap_or_else(|| current_thread(store));
+    let prompt = store
+        .newest_in_thread("messages", &thread, 6)
+        .into_iter()
+        .find(|message| text(message, "role") == "user")
+        .map(|message| text(&message, "text"))
+        .unwrap_or_default();
+    (thread, prompt)
 }
 
 fn apply_workspace_directives(
@@ -3531,11 +3735,22 @@ fn apply_workspace_directives(
         let title = super::pages::parse_tag_attr(attrs, "title");
         let cron = super::pages::parse_tag_attr(attrs, "cron");
         let sched_prompt = inner.trim();
-        if let Some(saved) =
-            super::schedules::create_from_chat(store, live, &title, &cron, sched_prompt)
-        {
-            phone_offer::remember(store, turn_id);
-            notes.push(format!("Created schedule \"{}\"", text(&saved, "title")));
+        let (thread, owner_prompt) = directive_context(store, turn_id);
+        let result = super::schedules::create_tool(
+            store,
+            live,
+            &thread,
+            owner_covers_schedule_create(&owner_prompt),
+            &json!({ "title": title, "prompt": sched_prompt, "cron": cron }),
+        );
+        let outcome: Value = serde_json::from_str(&result.content).unwrap_or(Value::Null);
+        if outcome.get("ok").and_then(Value::as_bool) == Some(true) {
+            if outcome.get("reused").and_then(Value::as_bool) != Some(true) {
+                phone_offer::remember(store, turn_id);
+                notes.push(format!("Created schedule \"{title}\""));
+            }
+        } else if text(&outcome, "status") == "approval_required" {
+            notes.push(format!("Asked you to approve the schedule \"{title}\""));
         }
     }
 
@@ -3771,6 +3986,137 @@ fn reaction(ctx: &Ctx, id: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REFUSED: &str =
+        "App connection service returned HTTP 503 (code account_unavailable): busy";
+
+    fn retry_run(
+        store: &Store,
+        turn: &str,
+        replies: Vec<Result<Value, String>>,
+    ) -> (Result<Value, String>, usize) {
+        let mut replies = replies.into_iter();
+        let mut calls = 0;
+        let result = call_scheduled_read(
+            store,
+            turn,
+            "schedule-thread",
+            std::time::Duration::from_millis(5),
+            || {
+                calls += 1;
+                replies
+                    .next()
+                    .unwrap_or_else(|| Err("exhausted".to_string()))
+            },
+        );
+        (result, calls)
+    }
+
+    #[test]
+    fn a_refused_scheduled_read_is_retried_once_and_never_more() {
+        let store = Store::open_in_memory().unwrap();
+        let (result, calls) = retry_run(
+            &store,
+            "t1",
+            vec![Err(REFUSED.to_string()), Ok(json!("rows"))],
+        );
+        assert_eq!(result.unwrap(), json!("rows"));
+        assert_eq!(calls, 2);
+        let (result, calls) = retry_run(
+            &store,
+            "t2",
+            vec![
+                Err(REFUSED.to_string()),
+                Err(REFUSED.to_string()),
+                Ok(json!("late")),
+            ],
+        );
+        assert!(result.unwrap_err().contains("code account_unavailable"));
+        assert_eq!(calls, 2);
+        let (_, calls) = retry_run(
+            &store,
+            "t3",
+            vec![Err(
+                "App connection service returned HTTP 429: slow down".to_string()
+            )],
+        );
+        assert_eq!(calls, 1);
+        let (_, calls) = retry_run(&store, "t4", vec![Err("Missing MCP endpoint.".to_string())]);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_scheduled_read_is_not_retried_after_a_side_effect_or_a_stop() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "approvals",
+                "a1",
+                &json!({ "id": "a1", "threadId": "schedule-thread", "status": "done" }),
+            )
+            .unwrap();
+        let (_, calls) = retry_run(
+            &store,
+            "t1",
+            vec![Err(REFUSED.to_string()), Ok(json!("rows"))],
+        );
+        assert_eq!(calls, 1);
+        store.delete("approvals", "a1");
+        store
+            .put("stopped-turns", "t2", &json!({ "at": iso_now() }))
+            .unwrap();
+        let (result, calls) = retry_run(
+            &store,
+            "t2",
+            vec![Err(REFUSED.to_string()), Ok(json!("rows"))],
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn stranded_turns_from_before_boot_fail_once_and_newer_turns_are_left() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        for (id, status, at) in [
+            ("old-queued", "queued", "2026-01-01T00:00:00.000Z"),
+            ("old-running", "running", "2026-01-01T00:00:01.000Z"),
+            ("old-done", "succeeded", "2026-01-01T00:00:02.000Z"),
+            ("fresh", "running", "2026-01-02T00:00:01.000Z"),
+        ] {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "status": status, "createdAt": at, "threadId": "t" }),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
+            2
+        );
+        assert_eq!(
+            store.get("turns", "old-queued").unwrap()["status"],
+            json!("failed")
+        );
+        assert_eq!(
+            store.get("turns", "old-queued").unwrap()["error"],
+            json!(STRANDED_TURN_ERROR)
+        );
+        assert_eq!(
+            store.get("turns", "old-done").unwrap()["status"],
+            json!("succeeded")
+        );
+        assert_eq!(
+            store.get("turns", "fresh").unwrap()["status"],
+            json!("running")
+        );
+        assert_eq!(
+            sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
+            0
+        );
+    }
 
     #[test]
     fn mutating_app_tools_need_an_exact_approval_and_never_run_from_background_work() {
@@ -4046,6 +4392,21 @@ mod tests {
     fn workspace_directives_save_pages_and_schedules() {
         let store = Store::open_in_memory().unwrap();
         let live = Live::default();
+        let turn_thread = "directive-thread";
+        store
+            .put(
+                "turns",
+                "turn-test",
+                &json!({ "id": "turn-test", "threadId": turn_thread, "status": "running", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "ask",
+                &json!({ "id": "ask", "role": "user", "threadId": turn_thread, "text": "Keep my reading list fresh every morning", "createdAt": iso_now() }),
+            )
+            .unwrap();
         let raw = concat!(
             "Here is your reading tracker.\n",
             "<nod-page title=\"Reading List\" filename=\"reading-list.html\">\n",
@@ -4069,6 +4430,32 @@ mod tests {
         assert_eq!(store.all("pages")[0]["artifactId"], aid);
         assert_eq!(store.all("schedules").len(), 1);
         assert_eq!(store.all("schedules")[0]["title"], "Refresh reading list");
+    }
+
+    #[test]
+    fn a_schedule_directive_the_owner_did_not_ask_for_becomes_an_approval_card() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        store
+            .put(
+                "messages",
+                "ask",
+                &json!({ "id": "ask", "role": "user", "threadId": "t-plain", "text": "Thanks, that works", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "turn-plain",
+                &json!({ "id": "turn-plain", "threadId": "t-plain", "status": "running", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        let raw = "<nod-schedule title=\"Nudge\" cron=\"0 8 * * *\">Remind me</nod-schedule>";
+        let (_, _, notes) = apply_workspace_directives(&store, &live, "turn-plain", raw);
+        assert!(store.all("schedules").is_empty());
+        assert_eq!(store.all("approvals").len(), 1);
+        assert_eq!(store.all("approvals")[0]["kind"], json!("schedule_create"));
+        assert!(notes[0].contains("approve"));
     }
 
     #[test]

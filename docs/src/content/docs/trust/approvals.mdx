@@ -41,7 +41,7 @@ The card expires after 10 minutes. Nod keeps at most 20 pending cards in one cha
 Some tools need the owner's latest message to cover the work, rather than a card:
 
 - `workspace_bash` runs only the exact command your message asks for, and never in a schedule.
-- `schedule_create` creates a schedule only when your message asks for that schedule.
+- `schedule_create` and `schedule_update` save a change only when your message asks for it. Otherwise a card appears. Approving it saves the schedule only and grants no outside action: a run can read and draft, and anything else needs your own words in chat. The card shows the name, the timing in plain words, the time zone when it differs from yours and whether the schedule starts paused, never the instruction text. A name with a line break or an instruction with hidden characters is refused.
 - A local file read, import, or a save that the card path handles, needs the file named with its extension.
 
 A card for a schedule delete appears when your message doesn't already cover the delete.

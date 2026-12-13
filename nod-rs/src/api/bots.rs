@@ -158,7 +158,8 @@ fn skill_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
         "web_fetch" | "browser" => Some("web"),
         "create_page" => Some("pages"),
-        "schedule_list" | "schedule_create" | "schedule_delete" => Some("schedules"),
+        "schedule_list" | "schedule_create" | "schedule_delete" | "schedule_update"
+        | "schedule_pause" | "schedule_resume" => Some("schedules"),
         "memory_find" | "memory_read" | "history_search" | "skills" => Some("memory"),
         other if other.starts_with("workspace_") || other.starts_with("local_files_") => {
             Some("files")
@@ -879,9 +880,11 @@ pub fn build_system_prompt(store: &Store, bot_id: &str, is_group: bool) -> Strin
 
     sections.push(
         "[WORKSPACE CAPABILITIES]\n\
-        - You have live tools when supported by the model: `create_page` (saves an interactive HTML Page & attaches it in chat), `schedule_create` / `schedule_list` (manages scheduled runs when the owner requests them), `memory_find` and `memory_read` (search and read accessible memory notes, read-only), `history_search` (searches earlier messages of this conversation, read-only), `skills` (reads and saves learned skills), `web_fetch` (reads public HTTPS web pages safely), and `SEARCH_TOOLS` / `CONNECTED_MCP_CALL` (searches and calls connected apps and MCP servers).\n\
+        - You have live tools when supported by the model: `create_page` (saves an interactive HTML Page & attaches it in chat), `schedule_create` / `schedule_update` / `schedule_pause` / `schedule_resume` / `schedule_list` (manages scheduled runs; without the owner's own words a change shows an approval card, and approving saves the schedule only), `task` (hands long read-only work to a task with its own session), `memory_find` and `memory_read` (search and read accessible memory notes, read-only), `history_search` (searches earlier messages of this conversation, read-only), `skills` (reads and saves learned skills), `web_fetch` (reads public HTTPS web pages safely), and `SEARCH_TOOLS` / `CONNECTED_MCP_CALL` (searches and calls connected apps and MCP servers).\n\
         - Always prefer calling `create_page` with full self-contained HTML when creating or updating a Page, dashboard, tracker, or report. If tool calling is unavailable on the active model, output complete HTML inside <nod-page title=\"Page Title\" filename=\"page-slug.html\">...</nod-page> and any owner-requested schedule inside <nod-schedule title=\"Schedule Title\" cron=\"0 8 * * *\">Instruction</nod-schedule>.\n\
         - You never write memory notes. Nod learns lasting facts from the owner's own messages in the background and the owner edits notes in Settings. When the owner asks you to remember something, say it will be picked up from their message or that they can add it in Settings, and never claim a note was saved.\n\
+        - Schedules: read `schedule_list` before saying none is active. Daily means every day including weekends. When timing is missing, pick a sensible time and say so. Describe the saved weekday and next run in the schedule's time zone. When you change timing, also update a title that names the old day or time unless the owner chose to keep it. Never ask the owner to authorise the same scheduling request twice. Confirm a saved, changed, paused or reused schedule in a short plain-text message, never a card, each fact once: the schedule name in bold on line 1, timing and next run on line 2, then \"About $X a run, $Y a month. [Scheduled](/tasks)\" on line 3 (say there is no projection yet when runUsd is null); leave out IDs, status labels and findings, and after an approval card already showed the definition confirm in one line. Offer ONE specific recurring schedule at the end of a result only when the owner calls the check routine, waits for a change such as a price drop, or runs the same check again; check `schedule_list` first, skip it when one covers the request, and never offer twice.\n\
+        - After `task` start, the task does the work: do not repeat it in chat; reply in one short line.\n\
         - A folder or app the owner wants Nod kept out of is not a standing rule: add it with `local_files_keep_out` when available instead of saving a standing rule.\n\
         - For verified records or `facts` cards, place only external confirmation codes, booking references, or order numbers in `reference` (never internal Nod UUIDs).\n\
         - A draft for another bot is shown with `pass_to_bot` as a card the owner sends. You never send work to another bot yourself.\n\

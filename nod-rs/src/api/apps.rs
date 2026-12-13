@@ -342,6 +342,58 @@ fn pinned_app_agent(
     Ok(target.pinned_agent(connect, read))
 }
 
+const SERVICE_REFUSAL_CODES: &[&str] = &[
+    "rate_limited",
+    "installation_busy",
+    "public_budget_exceeded",
+    "provider_rate_limited",
+    "service_unavailable",
+    "security_service_unavailable",
+    "public_access_unavailable",
+    "provider_unavailable",
+    "provider_request_failed",
+    "catalog_unavailable",
+    "operation_timeout",
+    "invalid_limit_configuration",
+    "invalid_provider_response",
+    "unsafe_provider_response",
+    "connections_unavailable",
+    "not_found",
+    "installation_enrollment_required",
+    "installation_revoked",
+    "browser_pairing_required",
+    "account_unavailable",
+    "account_revoking",
+    "toolkit_unavailable",
+    "invalid_callback",
+    "invalid_ui_origin",
+    "invalid_authentication",
+    "expired_authentication",
+    "request_already_used",
+    "json_required",
+    "invalid_json",
+    "invalid_request",
+    "request_too_large",
+    "request_timeout",
+    "upload_busy",
+    "file_too_large",
+    "tool_account_mismatch",
+    "invalid_upload_session",
+    "invalid_file_data",
+    "invalid_storage_destination",
+    "file_upload_failed",
+    "file_verification_failed",
+];
+
+pub fn service_refusal(error: &str) -> Option<bool> {
+    let rest = error.strip_prefix("App connection service returned HTTP ")?;
+    let status = rest.get(..3)?;
+    if status != "429" && status != "503" {
+        return None;
+    }
+    Some(rest[3..].starts_with(" (code "))
+}
+
 fn proxy_signed_request(
     store: &Store,
     origin: &str,
@@ -443,10 +495,20 @@ fn proxy_signed_request(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| resp.body.chars().take(240).collect());
-        return Err(format!(
-            "App connection service returned HTTP {}: {detail}",
-            resp.status
-        ));
+        let code = serde_json::from_str::<Value>(&resp.body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .filter(|code| SERVICE_REFUSAL_CODES.contains(&code.as_str()));
+        return Err(match code {
+            Some(code) => format!(
+                "App connection service returned HTTP {} (code {code}): {detail}",
+                resp.status
+            ),
+            None => format!(
+                "App connection service returned HTTP {}: {detail}",
+                resp.status
+            ),
+        });
     }
 
     serde_json::from_str(&resp.body)
@@ -2782,11 +2844,7 @@ fn save_mcp_connection(
         "connectedAt": iso_now(),
     });
     ctx.store.put("apps", &connection_id, &record)?;
-    let _ = super::schedule_runner::schedule_first_morning_brief_if_eligible(
-        ctx.store,
-        ctx.owner,
-        chrono::Utc::now(),
-    );
+    let _ = super::schedule_runner::plan_first_brief(ctx.store, chrono::Utc::now());
     notify_apps(ctx);
     Ok(public_connection(&record))
 }

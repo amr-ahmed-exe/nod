@@ -1,27 +1,25 @@
 ---
 title: Task sessions
-description: What this Rust build does instead of separate agent task sessions.
+description: How chat hands long read-only work to a task with its own session.
 sidebar:
   order: 5
 ---
 
-Separate agent task sessions are not available in this Rust build.
+Chat can hand long read-only work to a task with the `task` tool. A task has its own session, keyed by the task's ID, separate from the chat thread and from every schedule.
 
-Each bot has one chat thread and one workspace folder. A message runs one turn there. A schedule saves a prompt and a bot. When it fires, it uses that bot's instructions and memory but a fresh schedule thread and workspace: its history is one prompt, and its result goes to the schedule's run record, not the bot's chat. There is no task transcript, task folder, task ledger or coordinator model call.
+## How a hand-off works
 
-## What that means
+- `start` needs a title, what done looks like and one short acknowledgement for you. It saves the task, posts that acknowledgement in chat and queues the task's first turn together. An open task with the same `key` is reused instead of started again.
+- `update` changes the title, steps, what is being waited for or the current step. `finish` closes the task with a short result that is posted in chat, and the Scheduled page's done list jumps to it. `list` shows open tasks. `reply` forwards your own message to the chosen open tasks. `stop` with an ID stops one task, and with no ID stops all open tasks. Schedules are kept.
+- After a start, the rest of that chat turn may only reply, ask, use memory or skills, search tools or start another task. Anything else is refused with a note that the task does this work, so the work isn't done twice.
+- A task ends with plain text, which becomes its result. A task that ends with nothing is asked once for its result; if it is still empty the turn is marked failed.
+- Up to 12 tasks can be open and 3 run at once. A turn left queued or running when Nod closed is marked failed on the next start and never re-run.
 
-- A schedule's run sees the bot's instructions and memory, not the bot's chat messages or workspace files.
-- A schedule run doesn't use the bot's chat history and doesn't post a chat message. A run that comes due while Nod was stopped too long is saved as skipped instead.
-- Files a schedule writes stay in its own schedule workspace; a chat turn doesn't read them.
-- There is no task card, task progress checklist, task-specific **Stop**, or task reply target.
-- The `tasks` API exists but the Rust agent doesn't create task records. The Scheduled page shows schedules and their runs.
+## Limits
 
-## Where work does stay separate
-
-- The workspace and browser are separate from your Windows files unless you turn on [local files](/connect/local-files/).
-- Each schedule keeps its own prompt, model, time zone, enabled state, revision and run history.
-- A connected app reads through its own account and tool. A browser step needs its own approval card.
+- A task can read and draft only. It can't change an app, send, book or ask for an approval card, so anything of that kind stays in chat. The brief grants no permission.
+- A task can't start tasks or change schedules.
+- A schedule run can't start a task.
 
 ## Related resources
 

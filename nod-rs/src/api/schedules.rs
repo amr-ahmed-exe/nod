@@ -69,7 +69,7 @@ pub fn start_scheduler(store: std::sync::Arc<Store>, live: std::sync::Arc<crate:
     super::schedule_runner::start_scheduler(store, live);
 }
 
-fn valid_uuid(value: &str) -> bool {
+pub fn valid_uuid(value: &str) -> bool {
     value.len() == 36
         && value.as_bytes()[8] == b'-'
         && value.as_bytes()[13] == b'-'
@@ -369,6 +369,8 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
         .filter(|value| value.is_object())
         .cloned()
         .unwrap_or(Value::Null);
+    let runs = store.all("schedule-runs");
+    let (run_usd, monthly_usd) = run_costs(&runs, schedule, owner, chrono::Utc::now());
     json!({
         "id": id,
         "title": text(schedule, "title"),
@@ -390,8 +392,94 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map_or(Value::Null, |id| json!(id)),
-        "monthlyUsd": Value::Null
+        "runUsd": run_usd.map_or(Value::Null, |value| json!(value)),
+        "monthlyUsd": monthly_usd.map_or(Value::Null, |value| json!(value))
     })
+}
+
+const COST_SAMPLE: usize = 10;
+const MONTH_SECONDS: f64 = 30.0 * 86_400.0;
+const PROJECTION_OCCURRENCES: usize = 200;
+
+fn priced_costs(runs: &[Value], owner: &str, schedule_id: Option<&str>) -> (bool, Vec<f64>) {
+    let mut finished: Vec<&Value> = runs
+        .iter()
+        .filter(|run| owned(run, owner))
+        .filter(|run| schedule_id.is_none_or(|id| text(run, "scheduleId") == id))
+        .filter(|run| {
+            !matches!(
+                text(run, "status").as_str(),
+                "queued" | "running" | "waiting" | ""
+            )
+        })
+        .collect();
+    finished.sort_by(|a, b| {
+        text(b, "createdAt")
+            .cmp(&text(a, "createdAt"))
+            .then_with(|| text(b, "id").cmp(&text(a, "id")))
+    });
+    finished.truncate(COST_SAMPLE);
+    let any = !finished.is_empty();
+    let costs = finished
+        .iter()
+        .filter_map(|run| run.get("costUsd").and_then(Value::as_f64))
+        .filter(|cost| cost.is_finite() && *cost > 0.0)
+        .collect();
+    (any, costs)
+}
+
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    Some(if values.len() % 2 == 1 {
+        values[middle]
+    } else {
+        (values[middle - 1] + values[middle]) / 2.0
+    })
+}
+
+fn runs_per_month(cron: &str, time_zone: &str, from: chrono::DateTime<chrono::Utc>) -> Option<f64> {
+    let occurrences = Cron::parse(cron)?.next_runs(from, zone(time_zone), PROJECTION_OCCURRENCES);
+    let limit = from + chrono::Duration::days(365);
+    let within: Vec<_> = occurrences
+        .into_iter()
+        .take_while(|at| *at <= limit)
+        .collect();
+    let (first, last) = (within.first()?, within.last()?);
+    let span = (*last - *first).num_seconds() as f64;
+    (within.len() >= 2 && span > 0.0).then(|| (within.len() - 1) as f64 * MONTH_SECONDS / span)
+}
+
+pub fn run_costs(
+    runs: &[Value],
+    schedule: &Value,
+    owner: &str,
+    from: chrono::DateTime<chrono::Utc>,
+) -> (Option<f64>, Option<f64>) {
+    if schedule.get("enabled").and_then(Value::as_bool) != Some(true)
+        || text(schedule, "kind") != "recurring"
+    {
+        return (None, None);
+    }
+    let (has_own, own) = priced_costs(runs, owner, Some(&text(schedule, "id")));
+    let sample = if !own.is_empty() {
+        own
+    } else if has_own {
+        Vec::new()
+    } else {
+        priced_costs(runs, owner, None).1
+    };
+    let Some(run) = median(sample) else {
+        return (None, None);
+    };
+    let Some(count) = runs_per_month(&text(schedule, "cron"), &text(schedule, "timeZone"), from)
+    else {
+        return (None, None);
+    };
+    (Some(run), Some(run * count))
 }
 
 fn latest_run(store: &Store, schedule_id: &str, owner: &str) -> Option<Value> {
@@ -494,7 +582,9 @@ fn run_view(_store: &Store, run: &Value) -> Value {
         "messageId": run.get("messageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
         "messagePreview": message_text.map(message_preview),
         "messageText": message_text.map(|value| json!(value)).unwrap_or(Value::Null),
-        "attachmentMessageId": run.get("attachmentMessageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null)
+        "attachmentMessageId": run.get("attachmentMessageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "quiet": text(run, "status") == "succeeded" && message_text.is_none(),
+        "costUsd": run.get("costUsd").and_then(Value::as_f64).map_or(Value::Null, |value| json!(value))
     })
 }
 
@@ -504,6 +594,7 @@ fn list(ctx: &Ctx) -> Reply {
         .all("schedules")
         .into_iter()
         .filter(|schedule| owned(schedule, ctx.owner))
+        .filter(|schedule| text(schedule, "defaultKey") != "first-brief")
         .collect();
     schedules.sort_by(|a, b| {
         text(b, "createdAt")
@@ -1273,6 +1364,21 @@ pub fn record_observation(
     }))
 }
 
+pub struct NewSchedule<'a> {
+    pub title: &'a str,
+    pub cron: &'a str,
+    pub prompt: &'a str,
+    pub time_zone: Option<&'a str>,
+    pub paused: bool,
+    pub default_key: Option<&'a str>,
+}
+
+pub struct Created {
+    pub view: Value,
+    pub reused: bool,
+}
+
+#[cfg(test)]
 pub fn create_from_chat(
     store: &Store,
     live: &crate::server::Live,
@@ -1280,41 +1386,48 @@ pub fn create_from_chat(
     raw_cron: &str,
     raw_prompt: &str,
 ) -> Option<Value> {
-    let title = raw_title.trim();
-    let prompt = raw_prompt.trim();
+    create_scheduled(
+        store,
+        live,
+        &NewSchedule {
+            title: raw_title,
+            cron: raw_cron,
+            prompt: raw_prompt,
+            time_zone: None,
+            paused: false,
+            default_key: None,
+        },
+    )
+    .map(|created| created.view)
+}
+
+pub fn create_scheduled(
+    store: &Store,
+    live: &crate::server::Live,
+    input: &NewSchedule<'_>,
+) -> Option<Created> {
+    let title = input.title.trim();
+    let prompt = input.prompt.trim();
     if title.is_empty() || prompt.is_empty() {
         return None;
     }
-    let cron_expr = if Cron::parse(raw_cron.trim()).is_some() {
-        raw_cron.trim()
-    } else {
-        "0 8 * * *"
-    };
-    let tz_name = crate::util::local_zone().name();
-
-    if let Some(mut existing) = store
-        .all("schedules")
-        .into_iter()
-        .find(|s| text(s, "title").eq_ignore_ascii_case(title))
-    {
-        let id = text(&existing, "id");
-        existing["prompt"] = json!(prompt);
-        existing["cron"] = json!(cron_expr);
-        existing["timeZone"] = json!(tz_name);
-        existing["enabled"] = json!(true);
-        existing["nextRun"] = json!(super::schedule_runner::next_run_at(
-            cron_expr,
-            tz_name,
-            chrono::Utc::now()
-        ));
-        let rev = existing
-            .get("revision")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        existing["revision"] = json!(rev + 1);
-        let _ = store.put("schedules", &id, &existing);
-        live.broadcast(&json!({ "type": "refresh" }));
-        return Some(schedule_view(store, &existing));
+    let cron_expr = input.cron.trim();
+    let tz_name = input
+        .time_zone
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| owner_time_zone(store));
+    if validate_cron(cron_expr, &tz_name).is_err() {
+        return None;
+    }
+    if let Some(existing) = store.all("schedules").into_iter().find(|schedule| {
+        owned(schedule, super::OWNER) && text(schedule, "title").eq_ignore_ascii_case(title)
+    }) {
+        return Some(Created {
+            view: schedule_view(store, &existing),
+            reused: true,
+        });
     }
 
     let id = uuid();
@@ -1327,7 +1440,7 @@ pub fn create_from_chat(
         "cron": cron_expr,
         "runAt": Value::Null,
         "timeZone": tz_name,
-        "enabled": true,
+        "enabled": !input.paused,
         "revision": 0,
         "nextRun": Value::Null,
         "activeRun": Value::Null,
@@ -1338,10 +1451,616 @@ pub fn create_from_chat(
         "skipped": json!([]),
         "createdAt": iso_now()
     });
+    if let Some(key) = input.default_key {
+        schedule["defaultKey"] = json!(key);
+    }
     schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
-    let _ = store.put("schedules", &id, &schedule);
+    store.put("schedules", &id, &schedule).ok()?;
     live.broadcast(&json!({ "type": "refresh" }));
-    Some(schedule_view(store, &schedule))
+    Some(Created {
+        view: schedule_view(store, &schedule),
+        reused: false,
+    })
+}
+
+pub fn owner_time_zone(store: &Store) -> String {
+    super::preferences_state(store)
+        .get("timeZone")
+        .and_then(Value::as_str)
+        .filter(|name| name.parse::<chrono_tz::Tz>().is_ok())
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::util::local_zone().name().to_string())
+}
+
+fn hidden_character(character: char) -> bool {
+    matches!(
+        character,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    ) || (character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
+}
+
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+fn join_words(values: &[String]) -> String {
+    match values.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn weekday_words(weekday: &str) -> Option<String> {
+    if weekday == "*" {
+        return Some("Every day".to_string());
+    }
+    if weekday == "1-5" {
+        return Some("Every weekday".to_string());
+    }
+    let mut values = Vec::new();
+    for part in weekday.split(',') {
+        let value: usize = part.parse().ok().filter(|value| *value <= 7)?;
+        if !values.contains(&(value % 7)) {
+            values.push(value % 7);
+        }
+    }
+    values.sort_by_key(|value| (value + 6) % 7);
+    if values.len() == 2 && values.contains(&0) && values.contains(&6) {
+        return Some("Every Saturday and Sunday".to_string());
+    }
+    let names: Vec<String> = values
+        .iter()
+        .map(|value| WEEKDAYS[*value].to_string())
+        .collect();
+    Some(format!("Every {}", join_words(&names)))
+}
+
+fn clock_words(hour: u32, minute: u32) -> String {
+    let twelve = match hour % 12 {
+        0 => 12,
+        other => other,
+    };
+    format!(
+        "{twelve}:{minute:02} {}",
+        if hour < 12 { "AM" } else { "PM" }
+    )
+}
+
+pub fn timing_words(cron: &str) -> String {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    let [minute, hour, day, month, weekday] = fields[..] else {
+        return "On a custom schedule".to_string();
+    };
+    let minute_value: Option<u32> = minute.parse().ok().filter(|value| *value < 60);
+    let hours: Option<Vec<u32>> = hour
+        .split(',')
+        .map(|part| part.parse::<u32>().ok().filter(|value| *value < 24))
+        .collect();
+    if month == "*"
+        && let (Some(minute), Some(mut hours)) = (minute_value, hours)
+    {
+        hours.sort_unstable();
+        hours.dedup();
+        let times: Vec<String> = hours
+            .iter()
+            .map(|hour| clock_words(*hour, minute))
+            .collect();
+        if day == "*"
+            && let Some(label) = weekday_words(weekday)
+        {
+            return format!("{label} at {}", join_words(&times));
+        }
+        if weekday == "*"
+            && let Ok(date) = day.parse::<u32>()
+            && (1..=31).contains(&date)
+        {
+            return format!("Day {date} of every month at {}", join_words(&times));
+        }
+    }
+    format!("On the schedule {cron}")
+}
+
+fn clean_schedule_args(
+    args: &Value,
+) -> Result<(String, String, String, Option<String>, bool), String> {
+    let title = text(args, "title").trim().to_string();
+    let prompt = text(args, "prompt").trim().to_string();
+    if title.is_empty() || prompt.is_empty() {
+        return Err("Provide a non-empty schedule title and prompt.".to_string());
+    }
+    if title.contains(['\n', '\r']) {
+        return Err("A schedule name cannot contain a line break.".to_string());
+    }
+    if title.chars().any(hidden_character) || prompt.chars().any(hidden_character) {
+        return Err(
+            "The schedule contains hidden characters. Rewrite it in plain text.".to_string(),
+        );
+    }
+    if title.chars().count() > MAX_TITLE || prompt.chars().count() > MAX_PROMPT {
+        return Err("The schedule name or instruction is too long.".to_string());
+    }
+    let cron = {
+        let value = text(args, "cron");
+        if value.trim().is_empty() {
+            "0 8 * * *".to_string()
+        } else {
+            value.trim().to_string()
+        }
+    };
+    let time_zone = match args.get("timeZone") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) if name.trim().is_empty() => None,
+        Some(Value::String(name)) if name.trim().parse::<chrono_tz::Tz>().is_ok() => {
+            Some(name.trim().to_string())
+        }
+        Some(_) => return Err("Choose a valid time zone.".to_string()),
+    };
+    let paused = args.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    Ok((title, prompt, cron, time_zone, paused))
+}
+
+fn tool_text(value: Value, is_error: bool) -> crate::llm::ToolExecResult {
+    crate::llm::ToolExecResult {
+        content: value.to_string(),
+        is_error,
+    }
+}
+
+fn created_result(created: Created) -> crate::llm::ToolExecResult {
+    let view = &created.view;
+    tool_text(
+        json!({
+            "ok": true,
+            "reused": created.reused,
+            "schedule": {
+                "id": text(view, "id"),
+                "title": text(view, "title"),
+                "cron": view["cron"],
+                "timeZone": text(view, "timeZone"),
+                "enabled": view["enabled"],
+                "nextRun": view["nextRun"],
+                "runUsd": view["runUsd"],
+                "monthlyUsd": view["monthlyUsd"]
+            },
+            "note": if created.reused {
+                "A schedule with this name already exists and was left unchanged. Use schedule_update to change it."
+            } else {
+                "Saved. Confirm it in one short plain-text message."
+            }
+        }),
+        false,
+    )
+}
+
+struct Card<'a> {
+    kind: &'a str,
+    title: &'a str,
+    summary: &'a str,
+    preview: &'a str,
+}
+
+fn approval_result(
+    store: &Store,
+    live: &crate::server::Live,
+    thread: &str,
+    card: Card<'_>,
+    action: Value,
+) -> crate::llm::ToolExecResult {
+    let title = card.title;
+    let requested = super::approvals::request_with_preview(
+        store,
+        thread,
+        card.kind,
+        title,
+        card.summary,
+        action,
+        Some(card.preview),
+    );
+    if requested.is_ok() {
+        live.broadcast(&json!({ "type": "refresh" }));
+    }
+    match requested {
+        Ok(view) if text(&view, "status") == "pending" => tool_text(
+            json!({
+                "ok": false,
+                "status": "approval_required",
+                "approvalId": text(&view, "id"),
+                "title": title,
+                "note": "The owner decides on this card. Approving saves the schedule only and grants no outside action. Say in one or two sentences what each run does and its limits, then ask the owner to approve."
+            }),
+            false,
+        ),
+        Ok(view) => tool_text(
+            json!({
+                "ok": false,
+                "status": text(&view, "status"),
+                "title": title,
+                "note": "The owner already decided on this exact schedule. Do not ask again."
+            }),
+            false,
+        ),
+        Err(error) => tool_error(error),
+    }
+}
+
+fn answers_first_brief(store: &Store, thread: &str) -> bool {
+    store
+        .newest_in_thread("messages", thread, 6)
+        .into_iter()
+        .any(|message| {
+            text(&message, "role") == "assistant"
+                && text(&message, "scheduleDefaultKey") == "first-brief"
+        })
+}
+
+fn is_daily(cron: &str) -> bool {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    matches!(fields[..], [minute, hour, "*", "*", "*"]
+        if minute.parse::<u32>().is_ok() && hour.parse::<u32>().is_ok())
+}
+
+pub fn create_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    thread: &str,
+    covered: bool,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let (title, prompt, cron, time_zone, paused) = match clean_schedule_args(args) {
+        Ok(parsed) => parsed,
+        Err(error) => return tool_error(error),
+    };
+    let zone_name = time_zone.clone().unwrap_or_else(|| owner_time_zone(store));
+    if validate_cron(&cron, &zone_name).is_err() {
+        return tool_error("Check the cron expression: use five fields such as 0 8 * * *.");
+    }
+    if covered {
+        let default_key =
+            (is_daily(&cron) && answers_first_brief(store, thread)).then_some("morning-brief");
+        return match create_scheduled(
+            store,
+            live,
+            &NewSchedule {
+                title: &title,
+                cron: &cron,
+                prompt: &prompt,
+                time_zone: time_zone.as_deref(),
+                paused,
+                default_key,
+            },
+        ) {
+            Some(created) => created_result(created),
+            None => tool_error("The schedule was not saved."),
+        };
+    }
+    let owner_zone = owner_time_zone(store);
+    let mut preview = vec![
+        format!("Name: {title}"),
+        format!("When: {}", timing_words(&cron)),
+    ];
+    if zone_name != owner_zone {
+        preview.push(format!("Time zone: {zone_name}"));
+    }
+    if paused {
+        preview.push("Starts paused".to_string());
+    }
+    let summary = format!(
+        "Saves the schedule \"{title}\" ({}). Approving saves it only and grants no outside action; each run can read and draft.",
+        timing_words(&cron)
+    );
+    approval_result(
+        store,
+        live,
+        thread,
+        Card {
+            kind: "schedule_create",
+            title: &format!("Schedule \"{title}\""),
+            summary: &summary,
+            preview: &preview.join("\n"),
+        },
+        json!({
+            "title": title,
+            "prompt": prompt,
+            "cron": cron,
+            "timeZone": zone_name,
+            "paused": paused
+        }),
+    )
+}
+
+pub fn create_approved(store: &Store, live: &crate::server::Live, action: &Value) -> Value {
+    let (title, prompt, cron, time_zone, paused) = match clean_schedule_args(action) {
+        Ok(parsed) => parsed,
+        Err(error) => return json!({ "ok": false, "error": error }),
+    };
+    match create_scheduled(
+        store,
+        live,
+        &NewSchedule {
+            title: &title,
+            cron: &cron,
+            prompt: &prompt,
+            time_zone: time_zone.as_deref(),
+            paused,
+            default_key: None,
+        },
+    ) {
+        Some(created) => json!({
+            "ok": true,
+            "reused": created.reused,
+            "schedule": created.view
+        }),
+        None => json!({ "ok": false, "error": "The schedule was not saved." }),
+    }
+}
+
+fn find_schedule(store: &Store, requested: &str) -> Result<Value, String> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Err("Name the schedule.".to_string());
+    }
+    let all: Vec<Value> = store
+        .all("schedules")
+        .into_iter()
+        .filter(|schedule| owned(schedule, super::OWNER))
+        .collect();
+    let mut matches: Vec<Value> = all
+        .iter()
+        .filter(|schedule| text(schedule, "id").eq_ignore_ascii_case(requested))
+        .cloned()
+        .collect();
+    if matches.is_empty() {
+        matches = all
+            .into_iter()
+            .filter(|schedule| {
+                text(schedule, "title")
+                    .trim()
+                    .eq_ignore_ascii_case(requested)
+            })
+            .collect();
+    }
+    match matches.len() {
+        0 => Err(format!("No schedule is named \"{requested}\".")),
+        1 => Ok(matches.remove(0)),
+        _ => Err("More than one schedule has that name. Ask the owner which one.".to_string()),
+    }
+}
+
+pub fn pause_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let mut schedule = match find_schedule(store, &text(args, "schedule")) {
+        Ok(schedule) => schedule,
+        Err(error) => return tool_error(error),
+    };
+    let id = text(&schedule, "id");
+    if text(&schedule, "kind") == "once" && schedule["enabled"] == json!(false) {
+        let last = latest_run(store, &id, super::OWNER);
+        return tool_text(
+            json!({
+                "ok": true,
+                "paused": false,
+                "note": "This one-time schedule already ran. Report its last run instead.",
+                "lastRun": last.map(|run| run_view(store, &run)).unwrap_or(Value::Null)
+            }),
+            false,
+        );
+    }
+    let revision = schedule
+        .get("revision")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    schedule["enabled"] = json!(false);
+    schedule["nextRun"] = Value::Null;
+    schedule["revision"] = json!(revision + 1);
+    if let Err(error) = store.put("schedules", &id, &schedule) {
+        return tool_error(error);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+    let view = schedule_view(store, &schedule);
+    tool_text(
+        json!({
+            "ok": true,
+            "paused": true,
+            "schedule": {
+                "id": id,
+                "title": text(&view, "title"),
+                "enabled": view["enabled"],
+                "nextRun": view["nextRun"]
+            }
+        }),
+        false,
+    )
+}
+
+pub fn resume_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let mut schedule = match find_schedule(store, &text(args, "schedule")) {
+        Ok(schedule) => schedule,
+        Err(error) => return tool_error(error),
+    };
+    let id = text(&schedule, "id");
+    if text(&schedule, "kind") != "recurring" {
+        return tool_error("Only a recurring schedule can be resumed.");
+    }
+    let revision = schedule
+        .get("revision")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    schedule["enabled"] = json!(true);
+    schedule["revision"] = json!(revision + 1);
+    schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
+    if let Err(error) = store.put("schedules", &id, &schedule) {
+        return tool_error(error);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+    let view = schedule_view(store, &schedule);
+    tool_text(
+        json!({
+            "ok": true,
+            "schedule": {
+                "id": id,
+                "title": text(&view, "title"),
+                "enabled": view["enabled"],
+                "nextRun": view["nextRun"],
+                "runUsd": view["runUsd"],
+                "monthlyUsd": view["monthlyUsd"]
+            }
+        }),
+        false,
+    )
+}
+
+fn update_fields(args: &Value) -> Result<serde_json::Map<String, Value>, String> {
+    let mut changes = serde_json::Map::new();
+    for key in ["title", "prompt", "cron", "timeZone"] {
+        match args.get(key) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(value)) if !value.trim().is_empty() => {
+                changes.insert(key.to_string(), json!(value.trim()));
+            }
+            Some(_) => return Err(format!("Check the {key} you want to change.")),
+        }
+    }
+    if changes.is_empty() {
+        return Err("Choose a title, prompt, cron or timeZone to change.".to_string());
+    }
+    if let Some(title) = changes.get("title").and_then(Value::as_str)
+        && (title.contains(['\n', '\r']) || title.chars().any(hidden_character))
+    {
+        return Err(
+            "A schedule name cannot contain a line break or hidden characters.".to_string(),
+        );
+    }
+    if let Some(prompt) = changes.get("prompt").and_then(Value::as_str)
+        && prompt.chars().any(hidden_character)
+    {
+        return Err(
+            "The schedule contains hidden characters. Rewrite it in plain text.".to_string(),
+        );
+    }
+    if let Some(zone) = changes.get("timeZone").and_then(Value::as_str)
+        && zone.parse::<chrono_tz::Tz>().is_err()
+    {
+        return Err("Choose a valid time zone.".to_string());
+    }
+    Ok(changes)
+}
+
+pub fn update_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    thread: &str,
+    covered: bool,
+    args: &Value,
+) -> crate::llm::ToolExecResult {
+    let schedule = match find_schedule(store, &text(args, "schedule")) {
+        Ok(schedule) => schedule,
+        Err(error) => return tool_error(error),
+    };
+    let changes = match update_fields(args) {
+        Ok(changes) => changes,
+        Err(error) => return tool_error(error),
+    };
+    let id = text(&schedule, "id");
+    let title = text(&schedule, "title");
+    let cron = changes
+        .get("cron")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| text(&schedule, "cron"));
+    let zone_name = changes
+        .get("timeZone")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| text(&schedule, "timeZone"));
+    if text(&schedule, "kind") == "recurring" && validate_cron(&cron, &zone_name).is_err() {
+        return tool_error("Check the cron expression: use five fields such as 0 8 * * *.");
+    }
+    if covered {
+        let result = update_approved(
+            store,
+            live,
+            &json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+        );
+        let failed = result.get("ok").and_then(Value::as_bool) != Some(true);
+        return tool_text(result, failed);
+    }
+    let mut preview = vec![format!("Schedule: {title}")];
+    for (key, value) in &changes {
+        if key == "prompt" {
+            preview.push("Instruction: changed".to_string());
+        } else if key == "cron" {
+            preview.push(format!("When: {}", timing_words(&cron)));
+        } else {
+            preview.push(format!("{key}: {}", value.as_str().unwrap_or_default()));
+        }
+    }
+    approval_result(
+        store,
+        live,
+        thread,
+        Card {
+            kind: "schedule_update",
+            title: &format!("Change schedule \"{title}\""),
+            summary: &format!(
+                "Changes the schedule \"{title}\". Approving saves the change only and grants no outside action."
+            ),
+            preview: &preview.join("\n"),
+        },
+        json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+    )
+}
+
+pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value) -> Value {
+    let id = text(action, "scheduleId");
+    let Some(mut schedule) = store
+        .get("schedules", &id)
+        .filter(|schedule| owned(schedule, super::OWNER))
+    else {
+        return json!({ "ok": false, "error": "That schedule is no longer there." });
+    };
+    let Some(changes) = action.get("changes").filter(|value| value.is_object()) else {
+        return json!({ "ok": false, "error": "The approval is missing the changes." });
+    };
+    let Ok(changes) = update_fields(changes) else {
+        return json!({ "ok": false, "error": "The approved changes are not valid." });
+    };
+    for (key, value) in &changes {
+        schedule[key] = value.clone();
+    }
+    if text(&schedule, "kind") == "recurring"
+        && validate_cron(&text(&schedule, "cron"), &text(&schedule, "timeZone")).is_err()
+    {
+        return json!({ "ok": false, "error": "Check the cron expression and time zone." });
+    }
+    let revision = schedule
+        .get("revision")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    schedule["revision"] = json!(revision + 1);
+    schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
+    if let Err(error) = store.put("schedules", &id, &schedule) {
+        return json!({ "ok": false, "error": error });
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+    json!({ "ok": true, "schedule": schedule_view(store, &schedule) })
 }
 
 pub fn delete_by_id(store: &Store, id: &str) -> Value {
@@ -1372,6 +2091,10 @@ fn covers_removal(prompt: &str, title: &str) -> bool {
     ]
     .iter()
     .any(|cue| prompt.contains(cue))
+}
+
+pub fn redact_failure(error: &str) -> String {
+    crate::runtime::errors::Redactor::default().redact(error, 2000)
 }
 
 fn tool_error(message: impl Into<String>) -> crate::llm::ToolExecResult {
@@ -1963,5 +2686,92 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn run_cost_is_the_median_of_priced_runs_and_projects_a_month() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let created = create_schedule(
+            &store,
+            json!({ "title": "Daily", "prompt": "Review", "kind": "recurring", "cron": "0 8 * * *", "timeZone": "UTC" }),
+        );
+        let id = created["id"].as_str().unwrap().to_string();
+        for (index, cost) in [json!(0.1), json!(0.2), json!(3.0), Value::Null]
+            .iter()
+            .enumerate()
+        {
+            let run = format!("00000000-0000-4000-8000-00000000000{index}");
+            store
+                .put(
+                    "schedule-runs",
+                    &run,
+                    &json!({
+                        "id": run, "owner": "owner-test", "scheduleId": id, "status": "succeeded",
+                        "createdAt": format!("2026-01-0{}T08:00:00.000Z", index + 1), "costUsd": cost
+                    }),
+                )
+                .unwrap();
+        }
+        let listed = send(&store, "GET", "/api/schedules", Value::Null);
+        let view = &listed.body[0];
+        assert_eq!(view["runUsd"], json!(0.2));
+        let ratio = view["monthlyUsd"].as_f64().unwrap() / 0.2;
+        assert!((ratio - 30.0).abs() < 0.5, "{ratio}");
+
+        let patched = send(
+            &store,
+            "PATCH",
+            &format!("/api/schedules/{id}"),
+            json!({ "enabled": false }),
+        );
+        assert_eq!(patched.status, 200, "{:?}", patched.body);
+        assert_eq!(patched.body["runUsd"], Value::Null);
+        assert_eq!(patched.body["monthlyUsd"], Value::Null);
+    }
+
+    #[test]
+    fn pause_resume_and_duplicate_titles_report_what_happened() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Live::default();
+        let args = json!({ "title": "Morning", "prompt": "Brief me", "cron": "0 8 * * *" });
+        let first = create_tool(&store, &live, "t", true, &args);
+        let first: Value = serde_json::from_str(&first.content).unwrap();
+        assert_eq!(first["reused"], json!(false));
+        let again = create_tool(
+            &store,
+            &live,
+            "t",
+            true,
+            &json!({ "title": "morning", "prompt": "Other", "cron": "0 9 * * *" }),
+        );
+        let again: Value = serde_json::from_str(&again.content).unwrap();
+        assert_eq!(again["reused"], json!(true));
+        assert_eq!(store.all("schedules").len(), 1);
+        assert_eq!(store.all("schedules")[0]["prompt"], json!("Brief me"));
+
+        let paused = pause_tool(&store, &live, &json!({ "schedule": "Morning" }));
+        let paused: Value = serde_json::from_str(&paused.content).unwrap();
+        assert_eq!(paused["schedule"]["enabled"], json!(false));
+        assert_eq!(paused["schedule"]["nextRun"], Value::Null);
+        let resumed = resume_tool(&store, &live, &json!({ "schedule": "Morning" }));
+        let resumed: Value = serde_json::from_str(&resumed.content).unwrap();
+        assert_eq!(resumed["schedule"]["enabled"], json!(true));
+        assert!(resumed["schedule"]["nextRun"].is_string());
+    }
+
+    #[test]
+    fn timing_words_read_multi_hour_and_weekend_schedules() {
+        assert_eq!(
+            timing_words("0 9,17 * * 1-5"),
+            "Every weekday at 9:00 AM and 5:00 PM"
+        );
+        assert_eq!(
+            timing_words("30 7 * * 0,6"),
+            "Every Saturday and Sunday at 7:30 AM"
+        );
+        assert_eq!(timing_words("0 0 * * *"), "Every day at 12:00 AM");
+        assert_eq!(timing_words("*/5 * * * *"), "On the schedule */5 * * * *");
     }
 }

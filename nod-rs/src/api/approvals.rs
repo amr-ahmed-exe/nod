@@ -252,6 +252,8 @@ fn execute(
                 .ok_or_else(|| "The approval is missing the schedule.".to_string())?;
             Ok(super::schedules::delete_by_id(store, id))
         }
+        "schedule_create" => Ok(super::schedules::create_approved(store, live, action)),
+        "schedule_update" => Ok(super::schedules::update_approved(store, live, action)),
         "local_file_move" | "local_file_export" | "local_file_trash" | "local_file_write"
         | "local_file_edit" | "local_file_folder" => {
             if !super::local_files::tool_available(store) {
@@ -496,6 +498,97 @@ mod tests {
                 &json!({ "scheduleId": "abd", "title": "9am reminder" })
             )
         );
+    }
+
+    #[test]
+    fn schedule_create_without_the_owner_words_asks_and_saves_only_on_approval() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let args = json!({
+            "title": "Price check",
+            "prompt": "Check the price of the flight",
+            "cron": "0 9,17 * * 1-5"
+        });
+        let asked = schedules::create_tool(&store, &live, "thread-plain", false, &args);
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["status"], "approval_required");
+        assert!(store.all("schedules").is_empty());
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let stored = store.get(COLLECTION, &approval_id).unwrap();
+        assert!(
+            !stored["preview"]
+                .as_str()
+                .unwrap()
+                .contains("Check the price")
+        );
+        assert!(
+            stored["preview"]
+                .as_str()
+                .unwrap()
+                .contains("Every weekday at 9:00 AM and 5:00 PM")
+        );
+
+        let again = schedules::create_tool(&store, &live, "thread-plain", false, &args);
+        let again: Value = serde_json::from_str(&again.content).unwrap();
+        assert_eq!(again["approvalId"], payload["approvalId"]);
+
+        let path = format!("/api/approvals/{approval_id}/decision");
+        let allow = || {
+            dispatch(&request_ctx(
+                "POST",
+                &path,
+                &HashMap::new(),
+                json!({ "decision": "allow" }),
+                &store,
+                &live,
+                &runtime,
+            ))
+        };
+        let decided = allow();
+        assert_eq!(decided.status, 200, "{:?}", decided.body);
+        assert_eq!(decided.body["status"], "done");
+        assert_eq!(store.all("schedules").len(), 1);
+        assert_eq!(allow().status, 409);
+        assert_eq!(store.all("schedules").len(), 1);
+
+        let declined_args = json!({ "title": "Declined", "prompt": "Never", "cron": "0 7 * * *" });
+        let declined = schedules::create_tool(&store, &live, "thread-plain", false, &declined_args);
+        let declined: Value = serde_json::from_str(&declined.content).unwrap();
+        let decline_path = format!(
+            "/api/approvals/{}/decision",
+            declined["approvalId"].as_str().unwrap()
+        );
+        let denied = dispatch(&request_ctx(
+            "POST",
+            &decline_path,
+            &HashMap::new(),
+            json!({ "decision": "deny" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(denied.status, 200);
+        assert_eq!(store.all("schedules").len(), 1);
+
+        let multiline = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            true,
+            &json!({ "title": "Two\nlines", "prompt": "x", "cron": "0 7 * * *" }),
+        );
+        assert!(multiline.is_error);
+        let hidden = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            true,
+            &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
+        );
+        assert!(hidden.is_error);
     }
 
     #[test]
