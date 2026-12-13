@@ -105,7 +105,7 @@ function Allowlist({
               <Checkbox
                 checked={covered || value.includes(option.id)}
                 disabled={covered}
-                onChange={(event) => toggle(option.id, event.target.checked)}
+                onCheckedChange={(checked) => toggle(option.id, checked)}
               />
               {option.label}
             </label>

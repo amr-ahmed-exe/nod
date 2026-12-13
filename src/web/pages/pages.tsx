@@ -9,7 +9,6 @@ import {
   type PageView,
 } from '../../shared/pages';
 import { SandboxedFrame, sandboxedDocument } from '../components/attachment-frame';
-import { PageTitle } from '../components/page-title';
 import { Button, Input, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
 import { api, apiBytes, apiResponse, errorMessage, post, responseError } from '../lib/api';
@@ -510,7 +509,6 @@ export function Pages() {
   return (
     <div className="content-page secondary-page pages-page" data-analytics-private>
       <header className="page-heading secondary-heading">
-        <PageTitle path="/artifacts" />
         <div className="secondary-heading-actions">
           <Button
             size="sm"

@@ -291,5 +291,11 @@
     "unicorn/switch-case-braces": "off",
     "unicorn/text-encoding-identifier-case": "off"
   },
-  "ignorePatterns": ["docs/dist/**", "desktop/dist/**", "dist/**", "nod-rs/**"]
+  "ignorePatterns": [
+    "docs/dist/**",
+    "desktop/dist/**",
+    "dist/**",
+    "nod-rs/**",
+    "src/web/lib/clay/**"
+  ]
 }

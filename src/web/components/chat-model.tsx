@@ -4,7 +4,7 @@ import { appPages } from '../../shared/app-links';
 import { routeModel, type ModelSelection, type WorkUsageResponse } from '../../shared/models';
 import { useModels } from '../hooks/use-models';
 import { usePageData } from '../hooks/use-page-data';
-import { modelOf, taskTarget } from './model-choices';
+import { modelOf, taskTarget } from './model-targets';
 import { ModelPicker, type ModelTarget } from './models';
 
 function ChatModelLine({

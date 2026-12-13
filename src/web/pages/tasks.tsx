@@ -27,18 +27,16 @@ import { InlineName } from '../components/inline-name';
 import { WorkspaceCommandDialog, WorkspaceCommandLine } from '../components/workspace-command';
 import { pageDataCache } from '../lib/page-data-cache';
 import { api } from '../lib/api';
-import { PageTitle } from '../components/page-title';
 import { NewPlan, PlanToast, ScheduleTask } from '../components/plan-controls';
 import { Button, Loading, Notice } from '../components/ui';
 import { MessageText } from '../components/message';
 import { usePageData } from '../hooks/use-page-data';
-import { desktopSettingsAvailable } from '../lib/desktop';
 import { captureAnalytics } from '../lib/analytics';
+import { desktopRuntimeAvailable } from '../lib/desktop';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { post, errorMessage } from '../lib/api';
 import { ScheduleRow } from './schedule';
 import { ScheduleIdeas } from '../components/schedule-ideas';
-import { LiveLine } from '../components/live-line';
 import { WorkModel } from '../components/model-choices';
 
 const icons = {
@@ -54,8 +52,6 @@ const icons = {
 const closed = (task: Task) => task.status === 'done' || task.status === 'cancelled';
 const showMessage = (messageId: string) =>
   window.dispatchEvent(new window.CustomEvent('nod:focus-message', { detail: { messageId } }));
-const openChat = (taskId: string) =>
-  window.dispatchEvent(new window.CustomEvent('nod:open-chat', { detail: { taskId } }));
 
 function TaskActivity({ id }: { id: string }) {
   const data = usePageData<TaskDetail>(`/api/tasks/${id}`);
@@ -142,17 +138,10 @@ function TaskCommands({ id }: { id: string }) {
   );
 }
 
-export function TaskCard({
-  task,
-  live,
-  pinned = false,
-}: {
-  task: Task;
-  live?: Activity;
-  pinned?: boolean;
-}) {
+export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
   const headingId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [toggled, setExpanded] = useState(false);
+  const expanded = open || toggled;
   const [showActivity, setShowActivity] = useState(false);
   const [showCommands, setShowCommands] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -171,21 +160,24 @@ export function TaskCard({
         : 'todo';
   const chevron = <ChevronDown size={16} aria-hidden="true" className="task-preview-chevron" />;
   const handoffMessage = task.browserHandoff ? task.questionMessageId : null;
+  const startMessage =
+    task.status === 'done'
+      ? (task.finishMessageId ?? task.messageId)
+      : (task.questionMessageId ?? task.messageId);
   const line =
-    !pinned && expanded && task.status === 'needs_you'
+    expanded && task.status === 'needs_you'
       ? task.now || 'Waiting for your answer'
       : taskHeadline(task);
-  const showLive = live && (task.status === 'working' || task.status === 'queued') ? live : null;
-  const shownInChat = pinned && ['needs_you', 'done', 'cancelled'].includes(task.status);
   return (
     <article className="task-preview" data-status={task.status} aria-labelledby={headingId}>
       <h2 className="task-preview-heading">
         <button
           type="button"
-          className={`task-preview-head${showLive ? ' task-preview-head-live' : ''}`}
-          aria-expanded={expanded}
+          className="task-preview-head"
+          aria-expanded={open ? undefined : expanded}
           aria-controls={`${headingId}-body`}
           onClick={() => {
+            if (open) return;
             if (!expanded) captureAnalytics('task_action', { action: 'expand' });
             setExpanded(!expanded);
           }}
@@ -202,22 +194,15 @@ export function TaskCard({
               />
               {taskLabels[task.status]}
             </span>
-            {chevron}
+            {!open && chevron}
           </span>
-          {!showLive && !shownInChat && (
-            <span className="task-preview-line">
-              <Markdown allowedElements={[]} unwrapDisallowed>
-                {line}
-              </Markdown>
-            </span>
-          )}
+          <span className="task-preview-line">
+            <Markdown allowedElements={[]} unwrapDisallowed>
+              {line}
+            </Markdown>
+          </span>
         </button>
       </h2>
-      {showLive && (
-        <div className="task-preview-live-line">
-          <LiveLine item={showLive} />
-        </div>
-      )}
       <div
         className="task-preview-disclosure"
         id={`${headingId}-body`}
@@ -238,7 +223,7 @@ export function TaskCard({
                 await pageDataCache.refresh('/api/tasks', true);
               }}
             />
-            {!pinned && task.status === 'needs_you' && task.question && (
+            {task.status === 'needs_you' && task.question && (
               <div className="task-preview-question">
                 <MessageText text={task.question} />
               </div>
@@ -303,23 +288,11 @@ export function TaskCard({
                 )}
               </ul>
             )}
-            {!pinned && !closed(task) && task.work && <WorkModel task={task} />}
+            {!closed(task) && task.work && <WorkModel task={task} />}
             {(task.revision ?? 0) > (task.appliedRevision ?? 0) && !closed(task) && (
               <p className="task-preview-meta">Owner update queued</p>
             )}
             <div className="task-preview-actions">
-              {closed(task) && task.finishMessageId && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    captureAnalytics('task_action', { action: 'open_chat' });
-                    showMessage(task.finishMessageId!);
-                  }}
-                >
-                  Jump to finish
-                </Button>
-              )}
               {handoffMessage ? (
                 <Button
                   variant="ghost"
@@ -333,17 +306,17 @@ export function TaskCard({
                   Open browser
                 </Button>
               ) : (
-                !pinned && (
+                startMessage && (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      captureAnalytics('task_action', { action: 'open_chat' });
-                      openChat(task.id);
+                      captureAnalytics('task_action', { action: 'show_in_chat' });
+                      showMessage(startMessage);
                     }}
                   >
                     <MessageSquare size={16} aria-hidden="true" />
-                    Open chat
+                    Show in chat
                   </Button>
                 )
               )}
@@ -440,8 +413,16 @@ export function Scheduled({
 }) {
   const schedules = usePageData<Schedule[]>('/api/schedules');
   const tasks = usePageData<Task[]>('/api/tasks');
-  const open = (tasks.data ?? []).filter((task) => !closed(task));
   const finished = (tasks.data ?? []).filter(closed);
+  const running = new Set(activity.flatMap((item) => (item.taskId ? [item.taskId] : [])));
+  const open = (tasks.data ?? []).filter(
+    (task) =>
+      !closed(task) &&
+      !(
+        task.messageId &&
+        (task.status === 'queued' || task.status === 'working' || running.has(task.id))
+      ),
+  );
   const upcoming = (schedules.data ?? [])
     .filter((schedule) => schedule.enabled && schedule.nextRun)
     .sort((a, b) => a.nextRun!.localeCompare(b.nextRun!) || a.id.localeCompare(b.id));
@@ -454,23 +435,11 @@ export function Scheduled({
   useEffect(() => {
     if (hasActiveInactiveSchedule && inactiveGroup.current) inactiveGroup.current.open = true;
   }, [hasActiveInactiveSchedule, showInactiveByDefault]);
-  const [sleepReminderDismissed, setSleepReminderDismissed] = useState(() => {
-    try {
-      return window.localStorage.getItem('nod.desktopSleepReminderDismissed') === '1';
-    } catch {
-      return true;
-    }
-  });
-  const showSleepReminder =
-    desktopSettingsAvailable() &&
-    !sleepReminderDismissed &&
-    upcoming.some((s) => !(s as Schedule & { firstMorningBrief?: boolean }).firstMorningBrief);
   const empty = Boolean(schedules.data && !schedules.data.length);
   return (
     <div className="content-page secondary-page tasks-page">
       <PlanToast />
       <header className="page-heading secondary-heading">
-        <PageTitle path="/tasks" />
         <div className="secondary-heading-actions">
           <Button variant="ghost" size="sm" onClick={() => onAsk('Show my rules')}>
             Rules
@@ -478,22 +447,10 @@ export function Scheduled({
           {!empty && <NewPlan onAsk={onAsk} />}
         </div>
       </header>
-      {showSleepReminder && (
-        <Notice>
-          Scheduled runs need this computer awake at the scheduled time.{' '}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              try {
-                window.localStorage.setItem('nod.desktopSleepReminderDismissed', '1');
-              } catch {}
-              setSleepReminderDismissed(true);
-            }}
-          >
-            Got it
-          </Button>
-        </Notice>
+      {desktopRuntimeAvailable() && (
+        <p className="schedule-computer-note">
+          Scheduled tasks don't run while your computer is off or asleep.
+        </p>
       )}
       {schedules.error && (
         <LoadError
@@ -523,49 +480,25 @@ export function Scheduled({
                   schedule={schedule}
                   activity={activity}
                   onAsk={onAsk}
-                  defaultOpen={upcoming.length === 1}
                 />
               ))}
             </div>
           ) : empty ? (
             <section className="schedule-empty" aria-labelledby="schedule-empty-title">
               <span className="schedule-empty-icon" aria-hidden="true">
-                <CalendarClock size={32} />
+                <CalendarClock size={18} />
               </span>
-              <h2 id="schedule-empty-title">Your first schedule</h2>
-              <p>
-                Set up a reminder, a regular summary or a check-in. Nod will help you work out what
-                to do and when.
-              </p>
+              <div className="schedule-empty-text">
+                <h2 id="schedule-empty-title">Create your first schedule</h2>
+                <p>
+                  Set up a reminder, a regular summary or a check-in. Nod will help you work out
+                  what to do and when.
+                </p>
+              </div>
               <NewPlan onAsk={onAsk} />
-              <span className="schedule-empty-note">Start with a conversation.</span>
             </section>
           ) : (
             <p className="muted">No upcoming schedules.</p>
-          )}
-          {open.length > 0 && (
-            <div className="saved-plan-list open-task-list">
-              {open.map((task) => (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  live={activity.find((item) => item.taskId === task.id)}
-                />
-              ))}
-            </div>
-          )}
-          {finished.length > 0 && (
-            <details className="schedule-inactive">
-              <summary>
-                Finished <span>{finished.length}</span>
-                <ChevronDown size={16} aria-hidden="true" />
-              </summary>
-              <div className="saved-plan-list">
-                {finished.map((task) => (
-                  <TaskCard key={task.id} task={task} />
-                ))}
-              </div>
-            </details>
           )}
           {inactive.length > 0 && (
             <details className="schedule-inactive" ref={inactiveGroup} open={showInactiveByDefault}>
@@ -580,15 +513,34 @@ export function Scheduled({
                     schedule={schedule}
                     activity={activity}
                     onAsk={onAsk}
-                    defaultOpen={!upcoming.length && inactive.length === 1}
                   />
                 ))}
               </div>
             </details>
           )}
-          <ScheduleIdeas first={empty} onAsk={onAsk} />
         </>
       )}
+      {open.length > 0 && (
+        <div className="saved-plan-list open-task-list">
+          {open.map((task) => (
+            <TaskCard key={task.id} task={task} />
+          ))}
+        </div>
+      )}
+      {finished.length > 0 && (
+        <details className="schedule-inactive">
+          <summary>
+            Finished <span>{finished.length}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <div className="saved-plan-list">
+            {finished.map((task) => (
+              <TaskCard key={task.id} task={task} />
+            ))}
+          </div>
+        </details>
+      )}
+      {schedules.data && <ScheduleIdeas first={empty} onAsk={onAsk} />}
     </div>
   );
 }

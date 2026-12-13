@@ -59,7 +59,7 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
           <Checkbox
             checked={link.useAgentModel}
             disabled={busy}
-            onChange={(event) => void save(link.agentId, event.target.checked)}
+            onCheckedChange={(checked) => void save(link.agentId, checked)}
           />
           Use the bot's model
         </label>

@@ -452,16 +452,20 @@ function PersonCard({
         </p>
       )}
       <div className="jobs-actions jobs-person-actions">
-        <Button size="sm" variant="secondary" asChild>
-          <a href={person.profileUrl} target="_blank" rel="noopener noreferrer">
-            Open profile
-          </a>
+        <Button
+          size="sm"
+          variant="secondary"
+          render={<a href={person.profileUrl} target="_blank" rel="noopener noreferrer" />}
+        >
+          Open profile
         </Button>
         {person.messageUrl && (
-          <Button size="sm" variant="secondary" asChild>
-            <a href={person.messageUrl} target="_blank" rel="noopener noreferrer">
-              Message
-            </a>
+          <Button
+            size="sm"
+            variant="secondary"
+            render={<a href={person.messageUrl} target="_blank" rel="noopener noreferrer" />}
+          >
+            Message
           </Button>
         )}
         <label className="jobs-inline-field" htmlFor={statusId}>
@@ -668,7 +672,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           <Checkbox
             checked={ticked}
             disabled={busy}
-            onChange={(event) => void choose(event.target.checked)}
+            onCheckedChange={(checked) => void choose(checked)}
           />
           <span>No luck, apply here</span>
         </label>

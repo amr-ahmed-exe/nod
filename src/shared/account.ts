@@ -44,6 +44,9 @@ export interface AccountSettings {
   onboardingCompleted: boolean;
   usageData: boolean;
   traces: boolean;
+  teamBotsNotified: boolean;
+  teamBotsDismissed: boolean;
+  botsIntroSeen: boolean;
 }
 
 export interface SessionResponse {
@@ -63,6 +66,9 @@ export interface AccountUpdate {
   onboardingCompleted?: true;
   usageData?: boolean;
   traces?: boolean;
+  teamBotsNotified?: true;
+  teamBotsDismissed?: true;
+  botsIntroSeen?: true;
 }
 
 export type AccountPreferences = Preferences;

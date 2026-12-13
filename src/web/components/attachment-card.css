@@ -13,7 +13,7 @@
   pointer-events: none;
 }
 
-.file-actions > :is(.button, a, .tooltip-disabled-trigger) {
+.file-actions > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root) {
   flex: none;
   width: 32px;
   height: 32px;
@@ -23,7 +23,7 @@
   pointer-events: auto;
 }
 
-.file-actions > :is(.button, a, .tooltip-disabled-trigger):hover {
+.file-actions > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root):hover {
   color: var(--foreground);
   background: var(--control-hover);
 }
@@ -39,20 +39,26 @@
   margin: 0;
 }
 
-.attachment-card > .file-actions > :is(.button, a, .tooltip-disabled-trigger),
-.attachment-image-item > .file-actions > :is(.button, a, .tooltip-disabled-trigger),
-.attachment-video-toolbar :is(.button, a, .tooltip-disabled-trigger) {
+.attachment-card > .file-actions > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root),
+.attachment-image-item
+  > .file-actions
+  > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root),
+.attachment-video-toolbar :is(.button, a, .tooltip-disabled-trigger, .action-menu-root) {
   background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
 
-.attachment-card > .file-actions > :is(.button, a, .tooltip-disabled-trigger):hover,
-.attachment-image-item > .file-actions > :is(.button, a, .tooltip-disabled-trigger):hover,
-.attachment-video-toolbar :is(.button, a, .tooltip-disabled-trigger):hover {
+.attachment-card
+  > .file-actions
+  > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root):hover,
+.attachment-image-item
+  > .file-actions
+  > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root):hover,
+.attachment-video-toolbar :is(.button, a, .tooltip-disabled-trigger, .action-menu-root):hover {
   background: var(--control-hover);
 }
 
-.file-actions > .tooltip-disabled-trigger > .button {
+.file-actions > :is(.tooltip-disabled-trigger, .action-menu-root) > .button {
   width: 100%;
   height: 100%;
   border-radius: inherit;
@@ -61,6 +67,9 @@
   box-shadow: none;
 }
 
+.file-action-notice-positioner {
+  z-index: 90;
+}
 .file-action-notice {
   z-index: 90;
   display: flex;
@@ -68,8 +77,8 @@
   gap: 8px;
   flex-wrap: wrap;
   width: max-content;
-  max-width: min(240px, calc(100vw - 24px), var(--radix-popover-content-available-width));
-  max-height: var(--radix-popover-content-available-height);
+  max-width: min(240px, calc(100vw - 24px), var(--available-width));
+  max-height: var(--available-height);
   overflow: auto;
   padding: 6px 8px;
   border-radius: var(--control-radius);
@@ -183,6 +192,14 @@
   height: 100%;
 }
 
+.attachment-card.is-page {
+  width: 420px;
+}
+
+.attachment-card.is-page.has-preview {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .attachment-card-preview.is-wide {
   width: 100%;
   min-height: 0;
@@ -196,6 +213,16 @@
   width: 250cqw;
   height: 156.25cqw;
   transform: scale(0.4);
+}
+
+.attachment-card.is-page .attachment-card-details {
+  min-height: 0;
+  padding: 12px 96px 12px 12px;
+}
+
+.attachment-card.is-page > .file-actions {
+  top: auto;
+  bottom: 10px;
 }
 
 .attachment-card-preview .attachment-pdf-page {
@@ -260,7 +287,7 @@
 }
 
 @media (pointer: coarse) {
-  .file-actions > :is(.button, a, .tooltip-disabled-trigger),
+  .file-actions > :is(.button, a, .tooltip-disabled-trigger, .action-menu-root),
   .attachment-video-toolbar > .button {
     width: 44px;
     height: 44px;
@@ -459,25 +486,23 @@
   fill: var(--accent);
 }
 
-.audio-player-position {
+.audio-player-seek {
   position: absolute;
-  top: 50%;
+  inset: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.audio-player-seek[data-disabled] {
+  cursor: default;
+}
+
+.audio-player-position {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  transform: translate(-50%, -50%);
   pointer-events: none;
-}
-
-.audio-player-track input[type='range'] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .audio-player-info {

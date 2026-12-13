@@ -81,11 +81,9 @@ export function NewRoomDialog({
               <Checkbox
                 checked={chosen.includes(agent.id)}
                 disabled={!chosen.includes(agent.id) && chosen.length >= roomLimits.members}
-                onChange={(event) =>
+                onCheckedChange={(checked) =>
                   setChosen((current) =>
-                    event.target.checked
-                      ? [...current, agent.id]
-                      : current.filter((id) => id !== agent.id),
+                    checked ? [...current, agent.id] : current.filter((id) => id !== agent.id),
                   )
                 }
               />

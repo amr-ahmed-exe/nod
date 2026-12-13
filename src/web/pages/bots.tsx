@@ -7,8 +7,7 @@ import { BotPicture } from '../components/bot-picture';
 import { BotDialog, botStarters, type BotStarter } from '../components/chat-agent';
 import { NewRoomDialog } from '../components/chat-room';
 import { CalendarClock, Ellipsis, MessageCircle, Plus, Users } from '../components/icons';
-import { modelOf } from '../components/model-choices';
-import { PageTitle } from '../components/page-title';
+import { modelOf } from '../components/model-targets';
 import { agentSchedulesPath } from '../components/schedule-agent';
 import {
   Button,
@@ -158,10 +157,7 @@ function RemoveBot({
   return (
     <DialogContent
       className="delete-plan-dialog"
-      onOpenAutoFocus={(event) => {
-        event.preventDefault();
-        document.querySelector<HTMLButtonElement>('[data-keep-bot]')?.focus();
-      }}
+      initialFocus={() => document.querySelector<HTMLElement>('[data-keep-bot]') ?? true}
     >
       <DialogTitle>Remove bot?</DialogTitle>
       <DialogDescription>
@@ -211,7 +207,6 @@ export function Bots({
   return (
     <div className="content-page secondary-page bots-page" data-analytics-private>
       <header className="page-heading secondary-heading">
-        <PageTitle path="/bots" />
         <div className="secondary-heading-actions">
           <Button onClick={() => setOpen({ kind: 'new' })}>
             <Plus size={16} aria-hidden="true" />

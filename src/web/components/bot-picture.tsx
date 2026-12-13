@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import { Popover } from '@base-ui/react/popover';
 import { agentColors, agentPictureTypes, type Agent, type AgentColor } from '../../shared/agents';
 import type { Artifact } from '../../shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Bot, FileImage, Pencil } from './icons';
-import { Button, Notice } from './ui';
+import { Button, Notice, PopoverPositioner, PopoverRoot } from './ui';
+import './bot-picture.css';
 
 export type BotLook = Pick<Agent, 'color' | 'imageId'>;
 
@@ -157,75 +158,72 @@ export function PictureEditor({
     }
   }
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button type="button" className="bot-picture-button" aria-label="Change picture">
-          <BotPicture bot={value} size="xl" />
-          <span className="bot-picture-badge" aria-hidden="true">
-            <Pencil size={12} />
-          </span>
-        </button>
+    <PopoverRoot open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        render={<button type="button" className="bot-picture-button" aria-label="Change picture" />}
+      >
+        <BotPicture bot={value} size="xl" />
+        <span className="bot-picture-badge" aria-hidden="true">
+          <Pencil size={12} />
+        </span>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
-          className="menu bot-picture-editor"
-          align="start"
-          sideOffset={8}
-          collisionPadding={12}
-        >
-          <div className="bot-color-row" role="radiogroup" aria-label="Background">
-            {agentColors.map((color) => (
-              <button
-                key={color}
-                type="button"
-                role="radio"
-                className="bot-color"
-                data-color={color}
-                aria-checked={value.color === color}
-                aria-label={colorNames[color]}
-                title={colorNames[color]}
-                onClick={() => onChange({ ...value, color })}
-              />
-            ))}
-          </div>
-          <div className="bot-picture-upload">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => file.current?.click()}
-            >
-              <FileImage size={16} aria-hidden="true" />
-              {busy ? 'Uploading…' : value.imageId ? 'Replace image' : 'Upload image'}
-            </Button>
-            {value.imageId && (
+        <PopoverPositioner align="start" sideOffset={8} collisionPadding={12}>
+          <Popover.Popup className="menu bot-picture-editor">
+            <div className="bot-color-row" role="radiogroup" aria-label="Background">
+              {agentColors.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  role="radio"
+                  className="bot-color"
+                  data-color={color}
+                  aria-checked={value.color === color}
+                  aria-label={colorNames[color]}
+                  title={colorNames[color]}
+                  onClick={() => onChange({ ...value, color })}
+                />
+              ))}
+            </div>
+            <div className="bot-picture-upload">
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 disabled={busy}
-                onClick={() => onChange({ ...value, imageId: null })}
+                onClick={() => file.current?.click()}
               >
-                Use default icon
+                <FileImage size={16} aria-hidden="true" />
+                {busy ? 'Uploading…' : value.imageId ? 'Replace image' : 'Upload image'}
               </Button>
-            )}
-            <input
-              ref={file}
-              type="file"
-              hidden
-              accept={agentPictureTypes.join(',')}
-              onChange={(event) => {
-                const chosen = event.target.files?.[0];
-                event.target.value = '';
-                if (chosen) void upload(chosen);
-              }}
-            />
-          </div>
-          <p className="field-hint">PNG, JPEG, WebP or GIF. Nod crops it to a square.</p>
-          {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
-        </Popover.Content>
+              {value.imageId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => onChange({ ...value, imageId: null })}
+                >
+                  Use default icon
+                </Button>
+              )}
+              <input
+                ref={file}
+                type="file"
+                hidden
+                accept={agentPictureTypes.join(',')}
+                onChange={(event) => {
+                  const chosen = event.target.files?.[0];
+                  event.target.value = '';
+                  if (chosen) void upload(chosen);
+                }}
+              />
+            </div>
+            <p className="field-hint">PNG, JPEG, WebP or GIF. Nod crops it to a square.</p>
+            {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
+          </Popover.Popup>
+        </PopoverPositioner>
       </Popover.Portal>
-    </Popover.Root>
+    </PopoverRoot>
   );
 }
