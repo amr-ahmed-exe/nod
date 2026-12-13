@@ -158,3 +158,20 @@ export type JobTemplatesView = {
   examples: boolean;
   revision: number;
 };
+
+export type JobAutoApplyStatus = {
+  state: 'started' | 'refused' | 'waiting';
+  reason: string;
+  started: number;
+  at: string;
+} | null;
+
+export type JobAutomationView = {
+  rules: string;
+  paused: boolean;
+  coveredBy: 'rules' | 'schedule' | null;
+  refusal: string | null;
+  limits: { daily: number; perCompany: number; startedToday: number };
+  waiting: number;
+  status: JobAutoApplyStatus;
+};
