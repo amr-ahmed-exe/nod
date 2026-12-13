@@ -1906,6 +1906,60 @@ impl JobLimits {
     }
 }
 
+pub(super) struct AutoApply {
+    pub due: Vec<(String, String)>,
+    pub started_today: i64,
+    pub daily: i64,
+    pub per_company: i64,
+}
+
+pub(super) fn auto_apply(store: &Store, owner: &str) -> AutoApply {
+    let limits = JobLimits::from_state(&profile_state(store));
+    let mut due: Vec<(String, String, i64)> = summaries(store, owner, None, None)
+        .into_iter()
+        .map(|summary| summary.company)
+        .filter(|company| {
+            company.pointer("/noLuck/choice").and_then(Value::as_str) == Some("auto")
+                && company.pointer("/noLuck/by").and_then(Value::as_str) == Some("rule")
+                && company
+                    .get("openPostings")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    > 0
+                && company
+                    .pointer("/applyChat/state")
+                    .and_then(Value::as_str)
+                    .is_none_or(|state| state == "lost")
+        })
+        .map(|company| {
+            let since = millis(company.pointer("/noLuck/since").and_then(Value::as_str));
+            (
+                text(&company, "id"),
+                text(&company, "name"),
+                since.unwrap_or(0),
+            )
+        })
+        .collect();
+    due.sort_by(|left, right| (left.2, &left.0).cmp(&(right.2, &right.0)));
+    let day = iso_ms(local_day_start(store, 0));
+    let started_today = store
+        .on_or_after_day("job_events", &["createdAt"], &day)
+        .unwrap_or_default()
+        .iter()
+        .filter(|event| {
+            text(event, "owner") == owner
+                && text(event, "kind") == "apply_started"
+                && text(event, "source") == "apply-auto"
+        })
+        .count() as i64;
+    AutoApply {
+        due: due.into_iter().map(|(id, name, _)| (id, name)).collect(),
+        started_today,
+        daily: limits.apply_daily,
+        per_company: limits.apply_per_company,
+    }
+}
+
 pub(super) fn company_key(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     let mut words: Vec<String> = lower

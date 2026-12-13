@@ -25,6 +25,7 @@ pub mod job_sources;
 pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
+pub mod mail_screen;
 pub mod memory;
 pub mod misc;
 mod model_check;

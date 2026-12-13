@@ -1294,6 +1294,13 @@ pub fn tool(
             Ok(input) => input,
             Err(error) => return bridge_tool_failure(error),
         };
+        let page = input
+            .get("expectUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if let Some(blocked) = super::job_apply::site_gate(store, live, thread, page) {
+            return blocked;
+        }
         live.set_browser_state(thread, Some(&title));
         return request_browser_approval(store, thread, action, input);
     }

@@ -1185,6 +1185,24 @@ fn later(retry_from: &mut Option<String>, date: &str) {
 pub struct ScanOutput {
     pub result: Value,
     pub run: Value,
+    pub notices: Vec<String>,
+}
+
+const LABEL_WORDS: [(&str, &str); 3] = [
+    ("interview", "an invitation to an interview or a next step"),
+    ("rejection", "a rejection"),
+    ("other", "a reply about the application"),
+];
+
+fn who(name: &str, company: &str) -> String {
+    let name = plain(name, 80);
+    let company = plain(company, 80);
+    match (name.is_empty(), company.is_empty()) {
+        (false, false) => format!("{name} ({company})"),
+        (false, true) => name,
+        (true, false) => format!("Someone at {company}"),
+        (true, true) => "Someone".to_string(),
+    }
 }
 
 pub type MailReader<'a> = dyn Fn(&str, usize) -> Result<Vec<Value>, String> + 'a;
@@ -1245,6 +1263,7 @@ pub fn scan(
     let mut person_replies: Vec<Value> = Vec::new();
     let mut employer_replies: Vec<Value> = Vec::new();
     let mut to_ask: Vec<Value> = Vec::new();
+    let mut notices: Vec<String> = Vec::new();
     let mut retried: Vec<String> = Vec::new();
     let mut labelled = 0;
     let mut deferred = 0;
@@ -1356,6 +1375,10 @@ pub fn scan(
                     if is_accept {
                         claim(store, owner, mail, "mail_accept", by, &[("personId", &id)]);
                         set_person_status(store, owner, &person, "accepted", &mail.date);
+                        notices.push(format!(
+                            "{} accepted your LinkedIn invitation. Nod marked them accepted on the Jobs page.",
+                            who(&text(&person, "name"), &company)
+                        ));
                         accepted.push(json!({
                             "personId": id,
                             "name": text(&person, "name"),
@@ -1372,6 +1395,10 @@ pub fn scan(
                             &[("personId", &id)],
                         );
                         set_person_status(store, owner, &person, "replied", &mail.date);
+                        notices.push(format!(
+                            "{} replied to you on LinkedIn. Nod marked them replied on the Jobs page. Read and answer it on LinkedIn yourself.",
+                            who(&text(&person, "name"), &company)
+                        ));
                         person_replies.push(json!({
                             "personId": id,
                             "name": text(&person, "name"),
@@ -1479,6 +1506,18 @@ pub fn scan(
         if let Some(note) = note {
             entry["note"] = json!(note);
         }
+        let words = LABEL_WORDS
+            .iter()
+            .find(|(label, _)| *label == outcome)
+            .map_or("a reply", |(_, words)| *words);
+        notices.push(format!(
+            "{} replied to you by email{}: {words}. Read it in your mail app. Nod recorded it on the Jobs page and did not reply or change your calendar.",
+            plain(&target.company.name, 80),
+            target
+                .posting
+                .map(|posting| format!(" about {}", plain(&posting.title, 80)))
+                .unwrap_or_default()
+        ));
         employer_replies.push(entry);
     }
     counts.insert("accepted".to_string(), json!(accepted.len()));
@@ -1563,6 +1602,7 @@ pub fn scan(
         ""
     };
     Ok(ScanOutput {
+        notices,
         result: json!({
             "counts": Value::Object(counts),
             "accepted": accepted,
@@ -1570,7 +1610,7 @@ pub fn scan(
             "employerReplies": employer_replies,
             "toAsk": to_ask,
             "reasons": reasons,
-            "next": format!("{asking}Never reply to these emails, message anyone or change the calendar because of them.{quiet}")
+            "next": format!("{asking}Nod already told the owner about each accept and reply above, so do not repeat them. Never reply to these emails, message anyone or change the calendar because of them.{quiet}")
         }),
         run,
     })
@@ -1693,6 +1733,10 @@ mod tests {
         let reader = |_: &str, _: usize| Ok(messages.clone());
         let output = scan(&store, "owner", &state(), ACCOUNT, &reader, &never).expect("scan");
         assert_eq!(output.result["counts"]["accepted"], json!(1));
+        assert_eq!(output.notices.len(), 1);
+        assert!(
+            output.notices[0].starts_with("Ada Lovelace (Acme) accepted your LinkedIn invitation")
+        );
         assert_eq!(output.result["counts"]["noHeaders"], json!(0));
         assert_eq!(output.result["counts"]["unverified"], json!(2));
         assert_eq!(
@@ -1705,6 +1749,7 @@ mod tests {
         );
         let again = scan(&store, "owner", &state(), ACCOUNT, &reader, &never).expect("rescan");
         assert_eq!(again.result["counts"]["accepted"], json!(0));
+        assert!(again.notices.is_empty());
         assert_eq!(again.result["counts"]["seenBefore"], json!(3));
     }
 
@@ -1804,6 +1849,12 @@ mod tests {
         };
         let output = scan(&store, "owner", &state(), ACCOUNT, &reader, &label).expect("scan");
         assert_eq!(calls.get(), 1);
+        assert_eq!(output.notices.len(), 1);
+        assert!(
+            output.notices[0]
+                .contains("Acme replied to you by email about Data Engineer: a rejection")
+        );
+        assert!(output.notices[0].contains("did not reply"));
         assert_eq!(output.result["counts"]["employerReplies"], json!(1));
         assert_eq!(
             output.result["employerReplies"][0]["posting"],
@@ -1826,6 +1877,7 @@ mod tests {
         let reader = |_: &str, _: usize| Ok(fresh.clone());
         let later = scan(&store, "owner", &state(), ACCOUNT, &reader, &retry).expect("retry run");
         assert_eq!(later.result["counts"]["employerReplies"], json!(0));
+        assert!(later.notices.is_empty());
         assert!(!store.exists("job_events", &event_id("owner", "m3")));
         assert!(later.run["retryFrom"].is_string());
     }

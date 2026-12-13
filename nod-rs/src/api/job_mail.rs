@@ -498,8 +498,52 @@ pub(super) fn run_match(
     let mut updated = state(store);
     updated["run"] = output.run;
     store.set_setting(SETTING, &updated);
+    ping(store, live, &output.notices);
     live.notify("jobs");
     Ok(output.result)
+}
+
+const MOST_PINGS: usize = 5;
+
+fn ping(store: &Store, live: &crate::server::Live, notices: &[String]) {
+    let Some(bot) = super::bots::main_bot(store) else {
+        return;
+    };
+    let thread = text_of(&bot, "threadId");
+    if thread.is_empty() {
+        return;
+    }
+    let mut lines: Vec<String> = notices.iter().take(MOST_PINGS).cloned().collect();
+    if notices.len() > MOST_PINGS {
+        lines.push(format!(
+            "{} more accepts and replies were recorded on the Jobs page.",
+            notices.len() - MOST_PINGS
+        ));
+    }
+    for body in lines {
+        let id = crate::util::uuid();
+        let message = json!({
+            "id": id,
+            "owner": crate::api::OWNER,
+            "threadId": thread,
+            "botId": text_of(&bot, "id"),
+            "botName": text_of(&bot, "name"),
+            "botRole": text_of(&bot, "role"),
+            "role": "assistant",
+            "text": body,
+            "processSteps": [],
+            "jobNotice": true,
+            "createdAt": crate::util::iso_now(),
+            "attachments": [],
+            "reaction": Value::Null
+        });
+        if store.put("messages", &id, &message).is_ok() {
+            super::channels::queue_proactive(store, &id, &body);
+        }
+    }
+    if !notices.is_empty() {
+        live.broadcast(&json!({ "type": "refresh" }));
+    }
 }
 
 fn label_mail(
@@ -861,5 +905,40 @@ mod tests {
             json!({ "state": "later" }),
         );
         assert_eq!(bad_state.status, 400);
+    }
+
+    #[test]
+    fn pings_reach_the_main_chat_and_are_capped() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Live::default();
+        let notices: Vec<String> = (0..8)
+            .map(|index| format!("Person {index} (Acme) accepted your LinkedIn invitation."))
+            .collect();
+        super::ping(&store, &live, &notices);
+        let thread = super::text_of(&super::super::bots::main_bot(&store).unwrap(), "threadId");
+        let sent: Vec<Value> = store
+            .matching_field("messages", "threadId", &[thread])
+            .into_iter()
+            .filter(|message| message["jobNotice"] == json!(true))
+            .collect();
+        assert_eq!(sent.len(), super::MOST_PINGS + 1);
+        assert!(
+            sent.iter()
+                .all(|message| message["role"] == json!("assistant"))
+        );
+        assert!(
+            sent.iter()
+                .any(|message| super::text_of(message, "text").starts_with("3 more accepts"))
+        );
+        super::ping(&store, &live, &[]);
+        assert_eq!(
+            store
+                .all("messages")
+                .iter()
+                .filter(|m| m["jobNotice"] == json!(true))
+                .count(),
+            sent.len()
+        );
     }
 }

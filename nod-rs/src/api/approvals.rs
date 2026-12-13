@@ -290,6 +290,8 @@ fn execute(
                 _ => super::local_files::trash_approved(store, action),
             })
         }
+        "job_apply_site" => super::job_apply::approve_site(store, action),
+        "job_limits" => super::jobs::ops::limits_approved(store, action),
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, action),
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
@@ -1104,5 +1106,172 @@ mod tests {
             json!("executing")
         );
         drop(receipt);
+    }
+
+    fn apply_chat(store: &Store, id: &str, name: &str, thread: &str) {
+        store
+            .put(
+                "job_companies",
+                id,
+                &json!({ "id": id, "owner": crate::api::OWNER, "name": name, "key": name.to_lowercase(), "status": "no_luck", "applySessionId": thread }),
+            )
+            .unwrap();
+    }
+
+    fn decide_with(store: &Arc<Store>, live: &Arc<Live>, id: &str, decision: &str) -> Reply {
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let query = HashMap::new();
+        let path = format!("/api/approvals/{id}/decision");
+        dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": decision }),
+            store,
+            live,
+            &runtime,
+        ))
+    }
+
+    #[test]
+    fn an_apply_site_approval_covers_one_company_and_one_site_and_runs_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        apply_chat(&store, "company-a", "Acme", "chat-a");
+        apply_chat(&store, "company-b", "Beta", "chat-b");
+        let step = "https://boards.example.com/acme/senior-engineer";
+        assert!(super::super::job_apply::site_gate(&store, &live, "plain-chat", step).is_none());
+        let asked = super::super::job_apply::site_gate(&store, &live, "chat-a", step).unwrap();
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["status"], "approval_required");
+        let id = payload["approvalId"].as_str().unwrap().to_string();
+        let card = store.get(COLLECTION, &id).unwrap();
+        assert_eq!(card["kind"], "job_apply_site");
+        assert_eq!(card["action"]["site"], "https://boards.example.com/acme");
+        assert_eq!(card["action"]["companyId"], "company-a");
+        assert!(store.get("job_companies", "company-a").unwrap()["applyOrigins"].is_null());
+
+        let allowed = decide_with(&store, &live, &id, "allow");
+        assert_eq!(allowed.status, 200, "{:?}", allowed.body);
+        assert_eq!(allowed.body["status"], "done");
+        assert_eq!(decide_with(&store, &live, &id, "allow").status, 409);
+        let origins = store.get("job_companies", "company-a").unwrap()["applyOrigins"].clone();
+        assert_eq!(origins, json!(["https://boards.example.com/acme"]));
+
+        assert!(super::super::job_apply::site_gate(&store, &live, "chat-a", step).is_none());
+        let other_site = "https://boards.example.com/other/1";
+        assert!(super::super::job_apply::site_gate(&store, &live, "chat-a", other_site).is_some());
+        let other_company =
+            super::super::job_apply::site_gate(&store, &live, "chat-b", step).unwrap();
+        assert!(other_company.content.contains("approval_required"));
+        let unknown = super::super::job_apply::site_gate(
+            &store,
+            &live,
+            "chat-a",
+            "https://boards.greenhouse.io/embed/job_app",
+        )
+        .unwrap();
+        assert!(unknown.is_error, "{}", unknown.content);
+        assert!(unknown.content.contains("which company"));
+
+        let denied_id =
+            serde_json::from_str::<Value>(&other_company.content).unwrap()["approvalId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        assert_eq!(decide_with(&store, &live, &denied_id, "deny").status, 200);
+        let refused = super::super::job_apply::site_gate(&store, &live, "chat-b", step).unwrap();
+        assert!(refused.is_error, "{}", refused.content);
+        assert!(store.get("job_companies", "company-b").unwrap()["applyOrigins"].is_null());
+    }
+
+    #[test]
+    fn a_job_limit_change_asks_unless_the_owner_gave_the_exact_numbers() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let run = |prompt: &str, args: Value| {
+            super::super::job_tool::run(
+                &super::super::job_tool::ToolCtx {
+                    store: &store,
+                    live: &live,
+                    thread: "chat-limits",
+                    turn_id: "turn-limits",
+                    owner_started: true,
+                    schedule_id: None,
+                    owner_prompt: prompt,
+                },
+                &args,
+            )
+        };
+        let daily =
+            || super::super::jobs::profile_state(&store)["profile"]["applyLimits"]["daily"].clone();
+        assert_eq!(daily(), json!(3));
+        let ask = json!({ "action": "profile_update", "profile": { "name": "Ada", "applyLimits": { "daily": 8 } } });
+        let asked = run("Update my profile", ask.clone());
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["data"]["limits"]["status"], "approval_required");
+        assert_eq!(payload["data"]["profile"]["name"], "Ada");
+        assert_eq!(daily(), json!(3));
+        let id = payload["data"]["limits"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let stored = store.get(COLLECTION, &id).unwrap();
+        assert_eq!(stored["kind"], "job_limits");
+        assert_eq!(
+            stored["action"]["change"],
+            json!({ "applyLimits": { "daily": 8 } })
+        );
+        let again = run("Update my profile", ask.clone());
+        assert_eq!(
+            serde_json::from_str::<Value>(&again.content).unwrap()["data"]["limits"]["approvalId"],
+            json!(id)
+        );
+        let approved = decide_with(&store, &live, &id, "allow");
+        assert_eq!(approved.body["status"], "done", "{:?}", approved.body);
+        assert_eq!(daily(), json!(8));
+        assert_eq!(decide_with(&store, &live, &id, "allow").status, 409);
+
+        let wrong = run(
+            "Apply to 5 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 6 } } }),
+        );
+        assert!(
+            wrong.content.contains("approval_required"),
+            "{}",
+            wrong.content
+        );
+        assert_eq!(daily(), json!(8));
+        let exact = run(
+            "Please apply to 6 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 6 } } }),
+        );
+        assert!(
+            !exact.is_error && !exact.content.contains("approval_required"),
+            "{}",
+            exact.content
+        );
+        assert_eq!(daily(), json!(6));
+
+        let stale = run(
+            "Update my profile",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 2 } } }),
+        );
+        let stale_id =
+            serde_json::from_str::<Value>(&stale.content).unwrap()["data"]["limits"]["approvalId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        run(
+            "Apply to 7 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 7 } } }),
+        );
+        let late = decide_with(&store, &live, &stale_id, "allow");
+        assert_eq!(late.body["status"], "failed", "{:?}", late.body);
+        assert_eq!(daily(), json!(7));
     }
 }

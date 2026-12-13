@@ -590,10 +590,58 @@ fn merged(base: &Value, patch: &Map<String, Value>) -> Value {
     Value::Object(out)
 }
 
+pub(in crate::api) fn limit_change(store: &Store, args: &Value) -> Result<Value, String> {
+    let Some(patch) = args.get("profile").and_then(Value::as_object) else {
+        return Ok(json!({}));
+    };
+    let state = profile_state(store);
+    let current = &state["profile"];
+    let mut change = Map::new();
+    for field in LIMIT_FIELDS {
+        let Some(asked) = patch.get(field) else {
+            continue;
+        };
+        let asked = asked
+            .as_object()
+            .ok_or_else(|| format!("{field} must be an object."))?;
+        let differing: Map<String, Value> = asked
+            .iter()
+            .filter(|(name, value)| current[field].get(name.as_str()) != Some(value))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        if !differing.is_empty() {
+            change.insert(field.to_string(), Value::Object(differing));
+        }
+    }
+    let change = Value::Object(change);
+    if let Some(object) = change.as_object().filter(|object| !object.is_empty()) {
+        validate_profile(&merged(current, object))?;
+    }
+    Ok(change)
+}
+
+pub(in crate::api) fn limits_before(store: &Store, change: &Value) -> Value {
+    let state = profile_state(store);
+    let mut before = Map::new();
+    for (field, values) in change.as_object().into_iter().flatten() {
+        let mut kept = Map::new();
+        for name in values
+            .as_object()
+            .into_iter()
+            .flat_map(|values| values.keys())
+        {
+            kept.insert(name.clone(), state["profile"][field][name].clone());
+        }
+        before.insert(field.clone(), Value::Object(kept));
+    }
+    Value::Object(before)
+}
+
 pub(in crate::api) fn profile_update(
     store: &Store,
     owner: &str,
     args: &Value,
+    with_limits: bool,
 ) -> Result<Value, String> {
     let patch = match args.get("profile") {
         None | Some(Value::Null) => None,
@@ -618,24 +666,21 @@ pub(in crate::api) fn profile_update(
     if patch.is_none() && portals.is_none() {
         return Err("profile_update needs profile, portals or both.".to_string());
     }
+    let change = limit_change(store, args)?;
     let state = profile_state(store);
     let current = &state["profile"];
     let mut profile = current.clone();
     if let Some(patch) = patch {
+        let mut kept = patch.clone();
         for field in LIMIT_FIELDS {
-            let Some(asked) = patch.get(field) else {
-                continue;
-            };
-            let same = asked.as_object().is_some_and(|asked| {
-                asked
-                    .iter()
-                    .all(|(name, value)| current[field].get(name) == Some(value))
-            });
-            if !same {
-                return Err("Changing invite limits, no-luck days, waves or apply limits is the owner's choice on the Jobs page, Profile tab.".to_string());
+            kept.remove(field);
+        }
+        if with_limits && let Some(change) = change.as_object() {
+            for (field, values) in change {
+                kept.insert(field.clone(), values.clone());
             }
         }
-        profile = validate_profile(&merged(current, patch))?;
+        profile = validate_profile(&merged(current, &kept))?;
     }
     let revision =
         save_profile(store, owner, &profile, portals, "nod", None).map_err(reply_error)?;
@@ -643,6 +688,35 @@ pub(in crate::api) fn profile_update(
         "revision": revision,
         "profile": profile
     }))
+}
+
+pub(in crate::api) fn limits_approved(store: &Store, action: &Value) -> Result<Value, String> {
+    let change = action
+        .get("change")
+        .and_then(Value::as_object)
+        .filter(|change| !change.is_empty())
+        .ok_or_else(|| "The approval is missing the limits.".to_string())?;
+    let before = action.get("current").cloned().unwrap_or(Value::Null);
+    let state = profile_state(store);
+    let current = &state["profile"];
+    for (field, values) in change {
+        for name in values
+            .as_object()
+            .into_iter()
+            .flat_map(|values| values.keys())
+        {
+            if current[field][name] != before[field][name] {
+                return Ok(json!({
+                    "ok": false,
+                    "error": "The job search limits changed after Nod asked, so nothing was changed. Ask again."
+                }));
+            }
+        }
+    }
+    let profile = validate_profile(&merged(current, change))?;
+    let revision =
+        save_profile(store, crate::api::OWNER, &profile, None, "nod", None).map_err(reply_error)?;
+    Ok(json!({ "ok": true, "revision": revision }))
 }
 
 fn person_in(store: &Store, owner: &str, id: &str) -> Result<Value, String> {
@@ -1009,24 +1083,36 @@ mod tests {
     }
 
     #[test]
-    fn profile_update_merges_fields_and_leaves_limits_to_the_owner() {
+    fn profile_update_merges_fields_and_holds_back_limit_changes() {
         let store = Store::open_in_memory().expect("store");
         let saved = profile_update(
             &store,
             "owner",
             &json!({ "profile": { "name": "Ada", "targetRoles": ["Engineer"] } }),
+            false,
         )
         .expect("saved");
         assert_eq!(saved["profile"]["name"], json!("Ada"));
         assert_eq!(saved["profile"]["followUpDays"], json!(3));
-        let refused = profile_update(
-            &store,
-            "owner",
-            &json!({ "profile": { "inviteLimits": { "daily": 500 } } }),
+        let asked = json!({ "profile": { "name": "Ada B", "inviteLimits": { "daily": 12, "weekly": 80 } } });
+        let change = limit_change(&store, &asked).expect("change");
+        assert_eq!(change, json!({ "inviteLimits": { "daily": 12 } }));
+        let held = profile_update(&store, "owner", &asked, false).expect("held");
+        assert_eq!(held["profile"]["name"], json!("Ada B"));
+        assert_eq!(held["profile"]["inviteLimits"]["daily"], json!(15));
+        let applied = profile_update(&store, "owner", &asked, true).expect("applied");
+        assert_eq!(applied["profile"]["inviteLimits"]["daily"], json!(12));
+        assert!(
+            limit_change(
+                &store,
+                &json!({ "profile": { "applyLimits": { "daily": 500 } } })
+            )
+            .is_err()
         );
-        assert!(refused.unwrap_err().contains("owner's choice"));
-        assert!(profile_update(&store, "owner", &json!({})).is_err());
-        assert!(profile_update(&store, "owner", &json!({ "profile": { "bogus": 1 } })).is_err());
+        assert!(profile_update(&store, "owner", &json!({}), true).is_err());
+        assert!(
+            profile_update(&store, "owner", &json!({ "profile": { "bogus": 1 } }), true).is_err()
+        );
     }
 
     #[test]

@@ -304,6 +304,132 @@ pub fn bot_change_gate(owner_started: bool, scheduled: bool, covered: bool) -> G
     if covered { Gate::Run } else { Gate::Ask }
 }
 
+pub(super) fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub(super) fn has_phrase(words: &[String], phrase: &str) -> bool {
+    let wanted = words_of(phrase);
+    !wanted.is_empty() && words.windows(wanted.len()).any(|window| window == wanted)
+}
+
+pub(super) fn mentions(words: &[String], cues: &[&str]) -> bool {
+    cues.iter().any(|cue| has_phrase(words, cue))
+}
+
+pub fn own_settings_gate(what: &str, owner_started: bool, scheduled: bool, covered: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(format!(
+            "{what} changes Nod's own settings, and only work the owner started in chat can ask for it. It did not run."
+        ));
+    }
+    if covered { Gate::Run } else { Gate::Ask }
+}
+
+const LIMIT_CUES: [(&str, &str, &[&str]); 8] = [
+    ("inviteLimits", "daily", &["daily", "day"]),
+    ("inviteLimits", "weekly", &["weekly", "week"]),
+    ("noLuck", "noAcceptDays", &["accept", "accepted", "accepts"]),
+    ("noLuck", "noReplyDays", &["reply", "replies", "replied"]),
+    ("waves", "size", &["wave", "waves"]),
+    ("waves", "max", &["wave", "waves"]),
+    ("applyLimits", "daily", &["daily", "day"]),
+    ("applyLimits", "perCompany", &["company", "each", "per"]),
+];
+const LIMIT_TOPICS: [(&str, &[&str]); 4] = [
+    (
+        "inviteLimits",
+        &["invite", "invites", "invitation", "invitations"],
+    ),
+    ("noLuck", &["luck", "days", "day"]),
+    ("waves", &["wave", "waves"]),
+    (
+        "applyLimits",
+        &["apply", "applying", "application", "applications"],
+    ),
+];
+
+pub fn limits_covered(prompt: &str, change: &Value) -> bool {
+    let words = words_of(prompt);
+    let Some(fields) = change.as_object().filter(|fields| !fields.is_empty()) else {
+        return false;
+    };
+    fields.iter().all(|(field, values)| {
+        let Some(values) = values.as_object() else {
+            return false;
+        };
+        let topic = LIMIT_TOPICS
+            .iter()
+            .find(|(name, _)| name == field)
+            .is_some_and(|(_, cues)| mentions(&words, cues));
+        topic
+            && values.iter().all(|(name, value)| {
+                let number = value.as_i64().map(|number| number.to_string());
+                let cues = LIMIT_CUES
+                    .iter()
+                    .find(|(group, entry, _)| group == field && entry == name)
+                    .map(|(_, _, cues)| *cues);
+                number.is_some_and(|number| words.contains(&number))
+                    && cues.is_some_and(|cues| mentions(&words, cues))
+            })
+    })
+}
+
+const APPLY_CUES: [&str; 5] = [
+    "apply",
+    "applies",
+    "applying",
+    "application",
+    "applications",
+];
+const NEGATIONS: [&str; 7] = ["not", "never", "dont", "don", "stop", "without", "no"];
+
+pub fn apply_rule_covers(text: &str) -> bool {
+    text.split(['.', '!', '?', '\n']).any(|sentence| {
+        let words = words_of(sentence);
+        mentions(&words, &APPLY_CUES)
+            && has_phrase(&words, "no luck")
+            && !words.iter().enumerate().any(|(index, word)| {
+                NEGATIONS.contains(&word.as_str())
+                    && !(word == "no" && words.get(index + 1).is_some_and(|next| next == "luck"))
+            })
+    })
+}
+
+pub fn automatic_apply_gate(covered: bool, paused: bool) -> Gate {
+    if paused {
+        return Gate::Refuse(
+            "Automatic apply did not start: preparation is paused. Tell Nod to resume preparation."
+                .to_string(),
+        );
+    }
+    if covered {
+        Gate::Run
+    } else {
+        Gate::Refuse(
+            "Automatic apply did not start: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Add that rule on the Account page, or tick No luck, apply here on a company."
+                .to_string(),
+        )
+    }
+}
+
+pub fn apply_site_gate(approved: bool, declined: bool) -> Gate {
+    if approved {
+        return Gate::Run;
+    }
+    if declined {
+        return Gate::Refuse(
+            "The owner said no to applying on this site for this company. Enter nothing on it: find the job on the company's own careers site, or stop and say why."
+                .to_string(),
+        );
+    }
+    Gate::Ask
+}
+
 pub fn app_tool_gate(
     connection: &Value,
     tool_name: &str,
@@ -595,5 +721,59 @@ mod tests {
 
         assert!(local_files_gate(true).is_ok());
         assert!(local_files_gate(false).is_err());
+    }
+
+    #[test]
+    fn automatic_apply_needs_a_rule_that_asks_for_it_and_never_runs_while_paused() {
+        assert!(apply_rule_covers(
+            "When a company is marked no luck, apply to its matching jobs. Ask me before the final Submit."
+        ));
+        assert!(apply_rule_covers(
+            "Every morning apply to companies marked no luck"
+        ));
+        assert!(!apply_rule_covers(
+            "Never apply when a company is marked no luck."
+        ));
+        assert!(!apply_rule_covers(
+            "Don't apply for anything. Mark companies no luck."
+        ));
+        assert!(!apply_rule_covers(
+            "Tell me about jobs at companies with no luck."
+        ));
+        assert_eq!(automatic_apply_gate(true, false), Gate::Run);
+        assert!(matches!(
+            automatic_apply_gate(false, false),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(automatic_apply_gate(true, true), Gate::Refuse(_)));
+    }
+
+    #[test]
+    fn a_limit_change_runs_only_when_the_owner_gave_those_exact_numbers() {
+        let change = json!({ "applyLimits": { "daily": 5 }, "inviteLimits": { "weekly": 40 } });
+        assert!(limits_covered(
+            "Set my weekly invite limit to 40 and apply to 5 companies a day",
+            &change
+        ));
+        assert!(!limits_covered("Set my weekly invite limit to 40", &change));
+        assert!(!limits_covered(
+            "Raise my invites to 50 a week and apply to 5 companies a day",
+            &change
+        ));
+        assert!(!limits_covered(
+            "Be more aggressive with applications",
+            &change
+        ));
+        assert!(!limits_covered("anything", &json!({})));
+        assert_eq!(own_settings_gate("x", true, false, true), Gate::Run);
+        assert_eq!(own_settings_gate("x", true, false, false), Gate::Ask);
+        assert!(matches!(
+            own_settings_gate("x", true, true, true),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(
+            own_settings_gate("x", false, false, true),
+            Gate::Refuse(_)
+        ));
     }
 }

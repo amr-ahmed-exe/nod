@@ -3302,10 +3302,13 @@ where
             return refused_scheduled_read(&read_failure, failure.clone());
         }
         match called {
-            Ok(res) => crate::llm::ToolExecResult {
-                content: format!("[UNTRUSTED CONTENT FROM {tool_name}]\n{res}"),
-                is_error: false,
-            },
+            Ok(res) => {
+                let res = super::mail_screen::screen(store, live, turn_id, &res);
+                crate::llm::ToolExecResult {
+                    content: format!("[UNTRUSTED CONTENT FROM {tool_name}]\n{res}"),
+                    is_error: false,
+                }
+            }
             Err(err) => crate::llm::ToolExecResult {
                 content: json!({ "ok": false, "error": err }).to_string(),
                 is_error: true,
@@ -3685,6 +3688,7 @@ where
                 turn_id,
                 owner_started: owner_started && !is_schedule_run,
                 schedule_id: if is_schedule_run { schedule_id } else { None },
+                owner_prompt,
             },
             &req.arguments,
         ),

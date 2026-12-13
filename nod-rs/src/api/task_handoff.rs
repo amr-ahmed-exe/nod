@@ -424,6 +424,52 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     }))
 }
 
+pub struct SessionWork<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub done_when: &'a str,
+    pub brief: &'a str,
+}
+
+pub fn start_session(store: &Store, live: &Live, work: &SessionWork<'_>) -> Result<(), String> {
+    let now = iso_now();
+    let id = work.id;
+    store.put(
+        "tasks",
+        id,
+        &json!({
+            "id": id,
+            "owner": super::OWNER,
+            "sessionId": id,
+            "threadId": id,
+            "botId": bots::MAIN_BOT_ID,
+            "state": "open",
+            "title": clip(work.title, TITLE_CHARS),
+            "doneWhen": clip(work.done_when, TEXT_CHARS),
+            "now": "",
+            "steps": [],
+            "stepIndex": 0,
+            "waitingFor": [],
+            "nextCheck": Value::Null,
+            "key": "",
+            "brief": clip(work.brief, BRIEF_CHARS),
+            "revision": 1,
+            "appliedRevision": 0,
+            "result": "",
+            "source": "chat",
+            "createdAt": now,
+            "updatedAt": now
+        }),
+    )?;
+    if let Err(failure) = queue_turn(store, id, false, &uuid()) {
+        store.delete("tasks", id);
+        return Err(failure);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+    wake();
+    Ok(())
+}
+
 fn find_open(store: &Store, id: &str) -> Result<Value, String> {
     store
         .get("tasks", id.trim())

@@ -1,4 +1,4 @@
-use super::trust::{Gate, bot_change_gate};
+use super::trust::{Gate, bot_change_gate, has_phrase, mentions, words_of};
 use super::{approvals, bots, text};
 use crate::db::Store;
 use crate::llm::{ToolExecResult, ToolSpec};
@@ -78,23 +78,6 @@ fn reply(value: Value) -> ToolExecResult {
         content: value.to_string(),
         is_error: false,
     }
-}
-
-fn words_of(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-fn has_phrase(words: &[String], phrase: &str) -> bool {
-    let wanted = words_of(phrase);
-    !wanted.is_empty() && words.windows(wanted.len()).any(|window| window == wanted)
-}
-
-fn mentions(words: &[String], cues: &[&str]) -> bool {
-    cues.iter().any(|cue| has_phrase(words, cue))
 }
 
 fn fields_covered(words: &[String], args: &Value, create: bool) -> bool {

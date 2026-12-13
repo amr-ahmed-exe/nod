@@ -95,6 +95,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
             super::memory::learning::sweep(&store, &live);
             super::onboarding_offer::sweep(&store, &live);
             super::task_handoff::sweep(&store, &live);
+            super::job_apply::sweep(&store, &live);
             super::task_handoff::wait_for_work(Duration::from_secs(interval));
         }
     });

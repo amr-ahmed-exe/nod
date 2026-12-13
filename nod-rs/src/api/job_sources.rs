@@ -411,6 +411,85 @@ pub fn site_of(raw: &str) -> String {
     labels[labels.len() - take..].join(".")
 }
 
+const TENANT_HOSTS: [&str; 8] = [
+    ".myworkdayjobs.com",
+    ".icims.com",
+    ".taleo.net",
+    ".bamboohr.com",
+    ".recruitee.com",
+    ".teamtailor.com",
+    ".breezy.hr",
+    ".applytojob.com",
+];
+const GREENHOUSE_HOSTS: [&str; 3] = [
+    "boards.greenhouse.io",
+    "job-boards.greenhouse.io",
+    "job-boards.eu.greenhouse.io",
+];
+const NOT_TENANTS: [&str; 2] = ["embed", "j"];
+const GENERIC_WORDS: [&str; 6] = ["recruiting", "apply", "jobs", "careers", "career", "public"];
+
+pub fn apply_site(raw: &str) -> Option<String> {
+    let parts = parse_parts(raw)?;
+    let default_port = match parts.scheme.as_str() {
+        "https" => "443",
+        _ => "80",
+    };
+    let authority = match parts.port.as_deref() {
+        Some(port) if port != default_port => format!("{}:{port}", parts.host),
+        _ => parts.host.clone(),
+    };
+    let origin = format!("{}://{authority}", parts.scheme);
+    if TENANT_HOSTS
+        .iter()
+        .any(|suffix| parts.host.ends_with(suffix))
+    {
+        return Some(origin);
+    }
+    let segments: Vec<String> = parts
+        .path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let named = |key: &str| {
+        parts
+            .query
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.to_ascii_lowercase())
+            .filter(|value| {
+                (1..=100).contains(&value.len())
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
+            .map(|tenant| format!("{origin}/{tenant}"))
+    };
+    let first = segments.first().map(String::as_str);
+    let second = segments.get(1).map(String::as_str);
+    if GREENHOUSE_HOSTS.contains(&parts.host.as_str()) && first == Some("embed") {
+        return named("for");
+    }
+    let successfactors = parts.host.rsplit_once('.').is_some_and(|(rest, tld)| {
+        matches!(tld, "com" | "eu")
+            && (rest == "successfactors" || rest.ends_with(".successfactors"))
+    });
+    if successfactors {
+        return named("company");
+    }
+    if first.is_some_and(|word| NOT_TENANTS.contains(&word)) {
+        return None;
+    }
+    match (first, second) {
+        (Some(first), Some(second)) if GENERIC_WORDS.contains(&first) => {
+            Some(format!("{origin}/{first}/{second}"))
+        }
+        (Some(first), _) => Some(format!("{origin}/{first}")),
+        _ => Some(origin),
+    }
+}
+
 pub fn host_of(raw: &str) -> String {
     parse_parts(raw).map(|parts| parts.host).unwrap_or_default()
 }
