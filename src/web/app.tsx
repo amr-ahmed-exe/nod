@@ -196,6 +196,9 @@ function Workspace({
       navigate('/');
     })();
   };
+  const activeRoom = state?.roomId
+    ? state.rooms?.find((room) => room.id === state.roomId)
+    : undefined;
   const openRoom = (id: string) => selectChat(`/api/rooms/${encodeURIComponent(id)}/select`);
   const navigateFromNav = (to: string) => {
     if (to === '/' && state?.roomId) selectChat('/api/bots/main/select');
@@ -348,7 +351,7 @@ function Workspace({
               bots={bots}
               activity={state?.activity}
               activeId={openBotId}
-              mainActive={path === '/'}
+              mainActive={path === '/' && !activeRoom}
               nodLine={nodLine}
               nodWorking={nodWorking}
               nodUnread={path !== '/' && (unread.count > 0 || unread.pending)}
@@ -383,16 +386,11 @@ function Workspace({
                 {inSettings && <SettingsNav path={path} account={account} onNavigate={navigate} />}
                 {!inSettings && <PageHeader path={path} />}
                 <div className="chat-route chat-surface" hidden={path !== '/'}>
-                  {state && <ChatTop toolsRef={setMainTools} />}
-                  {state?.roomId && state.rooms?.some((room) => room.id === state.roomId) && (
-                    <RoomHeader
-                      room={state.rooms.find((room) => room.id === state.roomId)!}
-                      bots={bots}
-                      refresh={refresh}
-                    />
-                  )}
+                  {state && <ChatTop room={activeRoom?.name} toolsRef={setMainTools} />}
+                  {activeRoom && <RoomHeader room={activeRoom} bots={bots} refresh={refresh} />}
                   {state ? (
                     <Chat
+                      room={activeRoom?.name}
                       turnTraces={session.capabilities.turnTraces === true}
                       onReset={
                         session.capabilities.turnTraces === true

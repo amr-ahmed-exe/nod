@@ -124,7 +124,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="secondary"
             onClick={() =>
               edit({
                 rules: draft.rules.trim()

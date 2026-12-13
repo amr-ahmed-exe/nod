@@ -1332,13 +1332,24 @@ function finishProgram(prog, vs, fs) {
   }
 }
 
+function softwareRenderer(context) {
+  const info = context.getExtension('WEBGL_debug_renderer_info');
+  const renderer = info ? String(context.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  return /swiftshader|llvmpipe|softpipe|basic render|software/i.test(renderer);
+}
+
 function startInit() {
   if (state !== 'loading') return;
   try {
     glCanvas = document.createElement('canvas');
     glCanvas.width = glCanvas.height = MAX;
-    gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
-    if (!gl) {
+    gl = glCanvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      failIfMajorPerformanceCaveat: true,
+    });
+    if (!gl || softwareRenderer(gl)) {
       fail();
       return;
     }

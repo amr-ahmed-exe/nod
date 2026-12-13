@@ -663,10 +663,12 @@ export function Chat({
   onDismissFeedbackDiscovery,
   onReturnToMemory,
   chat,
+  room,
   turnTraces = false,
   onReset,
 }: {
   chat?: Bot;
+  room?: string;
   turnTraces?: boolean;
   onReset?(threadId: string): Promise<unknown>;
   ownerId: string;
@@ -3414,8 +3416,8 @@ export function Chat({
             <ChatComposer
               key={`${ownerId}.${threadId}.${chat?.id ?? ''}`}
               active={visible}
-              name={chat?.name ?? 'Nod'}
-              placeholder={chat ? `Message ${chat.name}` : undefined}
+              name={chat?.name ?? room ?? 'Nod'}
+              placeholder={chat ? `Message ${chat.name}` : room ? `Message ${room}` : undefined}
               ref={composer}
               draftKey={`nod.chat-draft.${ownerId}.${threadId}${chat ? `.${chat.id}` : ''}`}
               privateReply={Boolean(state.verificationRequests?.length)}

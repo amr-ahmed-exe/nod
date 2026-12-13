@@ -682,9 +682,11 @@ export function BotNav({
 
 export function ChatTop({
   bot,
+  room,
   toolsRef,
 }: {
   bot?: Bot;
+  room?: string;
   toolsRef?(element: HTMLDivElement | null): void;
 }) {
   const panel = useContext(PanelContext);
@@ -711,7 +713,7 @@ export function ChatTop({
           ) : (
             <NodAvatar size="sm" paused={!panel.running && !panel.needs} />
           )}
-          <span className="chat-pill-name">{bot?.name ?? 'Nod'}</span>
+          <span className="chat-pill-name">{bot?.name ?? room ?? 'Nod'}</span>
           {(panel.needs > 0 || panel.running > 0) && (
             <span className="chat-pill-work" data-needs={panel.needs > 0 || undefined}>
               {panel.needs > 0 ? (
