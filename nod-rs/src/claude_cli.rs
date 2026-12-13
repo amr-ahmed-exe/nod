@@ -773,10 +773,7 @@ pub fn sign_in(previous: Option<&Account>, cancel: &AtomicBool) -> Result<Accoun
     if let Some(found) = version(&command)
         && !at_least(found, MINIMUM_VERSION)
     {
-        return Err(CliError::failed(format!(
-            "Claude Code {}.{}.{} is too old. Run `claude update`, then connect again.",
-            found[0], found[1], found[2]
-        )));
+        return Err(CliError::failed(too_old_message(found)));
     }
     sign_in_with(&command, previous, cancel)
 }
@@ -943,7 +940,6 @@ fn spawn_rows(stdout: impl Read + Send + 'static) -> Rows {
     let shared = Arc::clone(&native_error);
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
-        let mut sent = 0_usize;
         while let Ok(Some(line)) = read_line_capped(&mut reader) {
             if line.first() != Some(&b'{') {
                 continue;
@@ -954,11 +950,9 @@ fn spawn_rows(stdout: impl Read + Send + 'static) -> Rows {
             if let Some(message) = native_error_of(&row) {
                 *shared.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
             }
-            if sent < 1000 {
-                sent += 1;
-                if sender.send(row).is_err() {
-                    break;
-                }
+            let kind = row.get("type").and_then(Value::as_str);
+            if matches!(kind, Some("result" | "control_response")) && sender.send(row).is_err() {
+                break;
             }
         }
     });
@@ -1678,6 +1672,11 @@ pub fn message_round(
     stopped: &dyn Fn() -> bool,
 ) -> Result<Value, String> {
     let command = locate().map_err(|error| error.message)?;
+    if let Some(found) = version(&command)
+        && !at_least(found, MINIMUM_VERSION)
+    {
+        return Err(too_old_message(found));
+    }
     round_with(
         &command,
         config_dir,
@@ -1688,7 +1687,33 @@ pub fn message_round(
     )
 }
 
+fn too_old_message(found: [u32; 3]) -> String {
+    format!(
+        "Claude Code {}.{}.{} is too old. Run `claude update`, then connect again.",
+        found[0], found[1], found[2]
+    )
+}
+
 fn round_with(
+    command: &Path,
+    config_dir: Option<&str>,
+    upstream: &str,
+    payload: &Value,
+    stopped: &dyn Fn() -> bool,
+    start_timeout: Duration,
+) -> Result<Value, String> {
+    round_unredacted(
+        command,
+        config_dir,
+        upstream,
+        payload,
+        stopped,
+        start_timeout,
+    )
+    .map_err(|error| crate::runtime::errors::Redactor::default().redact(&error, 2000))
+}
+
+fn round_unredacted(
     command: &Path,
     config_dir: Option<&str>,
     upstream: &str,
@@ -2309,6 +2334,35 @@ mod tests {
             "{error}"
         );
         assert!(!error.to_ascii_lowercase().contains("billing"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn upstream_errors_are_redacted_before_they_leave_the_round() {
+        if !node_available() {
+            return;
+        }
+        let dir = temp("redact");
+        let command = write_cli(&dir, "claude.js", ROUND_CLI);
+        let (upstream, seen) = upstream_reply(
+            400,
+            "{\"type\":\"error\",\"error\":{\"message\":\"bad key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 rejected\"}}".to_string(),
+        );
+        let error = round_with(
+            &command,
+            None,
+            &upstream,
+            &payload(),
+            &|| false,
+            Duration::from_secs(30),
+        )
+        .unwrap_err();
+        let _ = seen.join();
+        assert!(error.contains("400"), "{error}");
+        assert!(
+            !error.contains("abcdefghijklmnopqrstuvwxyz0123456789"),
+            "{error}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

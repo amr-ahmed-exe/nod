@@ -48,7 +48,7 @@ fn model_entry(id: &str, name: &str) -> Value {
     json!({
         "id": id,
         "name": name,
-        "efforts": ["off", "low", "medium", "high"],
+        "efforts": ["off"],
         "images": false,
         "contextWindow": 200_000
     })
