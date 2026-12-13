@@ -159,7 +159,7 @@ fn skill_for_tool(tool: &str) -> Option<&'static str> {
         "web_fetch" | "browser" => Some("web"),
         "create_page" => Some("pages"),
         "schedule_list" | "schedule_create" | "schedule_delete" => Some("schedules"),
-        "memory_find" => Some("memory"),
+        "memory_find" | "skills" => Some("memory"),
         other if other.starts_with("workspace_") || other.starts_with("local_files_") => {
             Some("files")
         }
@@ -682,7 +682,6 @@ pub fn visible_group_history(
     history
 }
 
-/// Builds the system prompt for `bot_id`, enforcing asymmetric read-only visibility for Main Bot only.
 const SKILL_LINES: usize = 40;
 const SKILL_LINE_CHARS: usize = 160;
 
@@ -2544,6 +2543,8 @@ mod tests {
         assert!(tool_allowed(&main, "schedule_create"));
         assert!(tool_allowed(&open, "schedule_create"));
         assert!(!tool_allowed(&narrow, "schedule_create"));
+        assert!(tool_allowed(&open, "skills"));
+        assert!(!tool_allowed(&narrow, "skills"));
     }
 
     #[test]

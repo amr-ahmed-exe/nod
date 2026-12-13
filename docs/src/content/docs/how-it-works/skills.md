@@ -16,7 +16,7 @@ For how to use skills, see [Skills](/use/skills/).
 
 ## The skills tool
 
-Nod and every bot get one `skills` tool. `list` returns names and descriptions, `read` returns one skill, `save` and `patch` write a learned skill, and `add` offers an outside skill for your approval. The prompt lists the skills Nod can read, up to 40 lines, and tells it to read a matching skill before the flow and check it against what it sees. Skills are one shared store, so a fix saved from one chat is seen by every other chat and bot. A bot's own skills list in its settings limits capabilities, not this store.
+Nod and every bot get one `skills` tool. `list` returns names and descriptions, `read` returns one skill, `save` and `patch` write a learned skill, and `add` offers an outside skill for your approval. The prompt lists the skills Nod can read, up to 40 lines, and tells it to read a matching skill before the flow and check it against what it sees. Skills are one shared store, so a fix saved from one chat is seen by every other chat and bot. A secondary bot can use the `skills` tool only when its skills list in settings includes `memory`.
 
 `save` and `patch` work only in chat, a task or a schedule you started, never in background work, and only while **Save new notes** is on. They refuse a skill you edited or added, and a name that an added skill already uses.
 
@@ -47,7 +47,7 @@ In chat, `add` stores a draft for one day and shows an approval card bound to th
 
 ## Learning from finished tasks
 
-When a task you started finishes with at least two steps, or after you revised it, a background review reads the last 30 steps, your messages (each cut to 600 characters), a short result and the skills that exist, all with secrets redacted and treated as data. It may propose a skill or a corrected version of a skill the task read and did not already change. It never replaces a skill the task did not read, never touches one you edited, and goes through the same preparation as any other save. A failure logs only a short error class, and nothing is retried.
+This review is built but not active in this version: no task reaches the finished state yet, so the review never runs. Skills are learned through the `skills` tool until then. Once it is active, when a task you started finishes with at least two steps, or after you revised it, a background review reads the last 30 steps, your messages (each cut to 600 characters), a short result and the skills that exist, all with secrets redacted and treated as data. It may propose a skill or a corrected version of a skill the task read and did not already change. It never replaces a skill the task did not read, never touches one you edited, and goes through the same preparation as any other save. A failure logs only a short error class, and nothing is retried.
 
 ## Related resources
 

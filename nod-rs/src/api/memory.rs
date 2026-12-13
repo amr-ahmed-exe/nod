@@ -560,8 +560,7 @@ fn plan_trim(
         )
         .collect();
     order.sort();
-    let mut dropped = 0;
-    loop {
+    let fits = |dropped: usize| {
         let gone = &order[..dropped];
         let notes: Vec<&(String, Archived)> = archive
             .iter()
@@ -575,22 +574,29 @@ fn plan_trim(
             .filter(|(index, _)| !gone.iter().any(|row| row.1 && row.2 == *index))
             .map(|(_, row)| row)
             .collect();
-        if tree_len(entries, &notes, skills, &kept, settings) <= MAX_BYTES {
-            let mut drops = Drops::default();
-            for (_, is_skill, index) in gone {
-                if *is_skill {
-                    drops.skills.push(skill_archive[*index].0.clone());
-                } else {
-                    drops.notes.push(archive[*index].0.clone());
-                }
-            }
-            return Some(drops);
-        }
-        if dropped >= order.len() {
-            return None;
-        }
-        dropped += 1;
+        tree_len(entries, &notes, skills, &kept, settings) <= MAX_BYTES
+    };
+    if !fits(order.len()) {
+        return None;
     }
+    let (mut low, mut high) = (0, order.len());
+    while low < high {
+        let middle = (low + high) / 2;
+        if fits(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    let mut drops = Drops::default();
+    for (_, is_skill, index) in &order[..low] {
+        if *is_skill {
+            drops.skills.push(skill_archive[*index].0.clone());
+        } else {
+            drops.notes.push(archive[*index].0.clone());
+        }
+    }
+    Some(drops)
 }
 
 fn drop_archive(store: &Store, agent: Option<&str>, drops: &Drops) {
@@ -1555,9 +1561,21 @@ fn archived_view(entry: &Archived, sources: &[(String, Value)]) -> Value {
     value
 }
 
-fn skill_view(skill: &Skill) -> Value {
+fn skill_task(store: &Store, turn: &str) -> Value {
+    store
+        .get("turns", turn)
+        .and_then(|turn| store.get("tasks", &text(&turn, "taskId")))
+        .map(|task| text(&task, "title"))
+        .filter(|title| !title.is_empty())
+        .map_or(Value::Null, Value::from)
+}
+
+fn skill_view(store: &Store, skill: &Skill) -> Value {
     let mut view = skill_json(skill);
-    view["task"] = Value::Null;
+    view["task"] = skill
+        .turn
+        .as_deref()
+        .map_or(Value::Null, |turn| skill_task(store, turn));
     view
 }
 
@@ -1592,7 +1610,10 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
         .rev()
         .map(|(_, entry)| archived_view(entry, &sources))
         .collect();
-    let mut skill_views: Vec<Value> = skills.iter().map(skill_view).collect();
+    let mut skill_views: Vec<Value> = skills
+        .iter()
+        .map(|skill| skill_view(store, skill))
+        .collect();
     skill_views.sort_by(|left, right| {
         text(right, "updated")
             .cmp(&text(left, "updated"))
