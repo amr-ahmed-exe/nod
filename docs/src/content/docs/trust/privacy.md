@@ -11,7 +11,7 @@ Nod keeps your data on your computer, or on your server if you self-host.
 
 - **Nod sends no usage analytics in this build.** The **Share usage data** switch stays off and does nothing. There is no PostHog project, survey, feature flag or session replay.
 - **Conversation traces are local.** They stay off until a developer sets `NOD_DEVTOOLS` and turns them on, and they are stored only in Nod's PostgreSQL database for at most 14 days. Nod does not send them to n8n or LangSmith.
-- **Connected services process content.** Your model services receive the conversation and what Nod reads for your work. Managed app calls pass through n8n's connection service and Composio; this includes email content when Nod reads mail through a managed Gmail connection. Connecting an account grants access, and a connected app tool runs only when it declares itself read-only.
+- **Connected services process content.** Your model services receive the conversation and what Nod reads for your work. Managed app calls pass through n8n's connection service and Composio; this includes email content when Nod reads mail through a managed Gmail connection. Connecting an account grants access, and a connected app tool that changes data runs only after you allow its card.
 - **Saved passwords and cards are in Vault.** The Windows app encrypts them with Windows DPAPI for the current Windows user. A Linux desktop or headless server stores them in its private data folder, protected by file ownership and permissions. Nod's browser never fills a saved value.
 - **Feedback leaves only when you send it.** See [Feedback](#feedback).
 
@@ -57,7 +57,7 @@ See [Conversation traces](/trust/conversation-traces/).
 
 The default app connection service is Composio, with Zero Data Retention (ZDR) enabled for its project. For covered calls, Composio doesn't write request arguments, response data, or error text to its execution logs. It still stores metadata such as the tool name, time and status, and the access token needed to keep your apps connected. Files, trigger events and tool-search queries have separate retention rules. Nod disables Composio's session sandbox. A custom connection service has its own settings; ask its operator what applies.
 
-ZDR doesn't limit the permissions you grant to an app. A connected tool in this build is read-only, so Nod calls it only for reads; there is no app write tool.
+ZDR doesn't limit the permissions you grant to an app. Nod calls a connected tool directly only to read; a write runs only after you allow its card.
 
 ## Feedback
 

@@ -39,7 +39,7 @@ flowchart TD
 Nod doesn't scan outside text for injection phrases. A pattern list misses new wording and flags harmless text. The limits are structural:
 
 - A browser mutation needs the owner's approval for its exact arguments, and a scheduled or background run can't approve one.
-- A connected app tool runs only when it declares itself read-only or when it is one of Nod's own discovery calls. There is no connected-app write tool.
+- A connected app tool that reads runs directly. One that changes data needs a card bound to its exact arguments, and scheduled or background work can't request one.
 - `workspace_bash` runs only when the owner's latest message names that exact command, and never in a schedule.
 - A write, edit, move, trash or save on the owner's computer needs a card or the owner's words.
 - Provider keys and the owner access token stay in the server process, not the workspace.

@@ -256,6 +256,19 @@ struct CandidateError {
 
 type CandidateResult = Result<CandidateOutput, CandidateError>;
 
+pub const TURN_STOPPED: &str = "The owner stopped this turn, so Nod ran no further actions.";
+
+fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<(), CandidateError> {
+    if stopped() {
+        return Err(CandidateError {
+            message: TURN_STOPPED.to_string(),
+            retryable: false,
+            emitted_any,
+        });
+    }
+    Ok(())
+}
+
 /// Output from a completion attempt including which connection/model served it.
 #[derive(Debug, Clone)]
 pub struct CompletionOutcome {
@@ -969,7 +982,7 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_candidate_with_tools<E, H>(
+fn run_candidate_with_tools<E, H, S>(
     candidate: &ModelCandidate,
     history: &[(String, String)],
     system_prompt: Option<&str>,
@@ -977,10 +990,12 @@ fn run_candidate_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let full_history: Vec<(String, String)> =
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
@@ -1005,6 +1020,7 @@ where
             max_rounds,
             on_event,
             on_tool,
+            stopped,
         );
     }
     if candidate.provider == "google" {
@@ -1017,6 +1033,7 @@ where
             max_rounds,
             on_event,
             on_tool,
+            stopped,
         );
     }
     let base = if candidate.provider == "compatible" {
@@ -1054,6 +1071,7 @@ where
         max_rounds,
         on_event,
         on_tool,
+        stopped,
     )
 }
 
@@ -1114,11 +1132,12 @@ where
             content: String::new(),
             is_error: true,
         },
+        || false,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn complete_with_tools_stream<E, H>(
+pub fn complete_with_tools_stream<E, H, S>(
     store: &Store,
     primary_override: Option<&Value>,
     backups_override: Option<&[Value]>,
@@ -1128,10 +1147,12 @@ pub fn complete_with_tools_stream<E, H>(
     max_rounds: usize,
     mut on_event: E,
     mut on_tool: H,
+    stopped: S,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let state = crate::api::models_internal(store);
     let connections = state
@@ -1178,6 +1199,7 @@ where
             max_rounds,
             &mut on_event,
             &mut on_tool,
+            &stopped,
         );
         if let Err(ref err) = attempt
             && !err.emitted_any
@@ -1192,6 +1214,7 @@ where
                 1,
                 &mut on_event,
                 &mut on_tool,
+                &stopped,
             );
         }
         match attempt {
@@ -1223,6 +1246,9 @@ where
                 });
             }
             Err(err) => {
+                if err.message == TURN_STOPPED {
+                    return Err(err.message);
+                }
                 errors.push(format!(
                     "{}/{}: {}",
                     candidate.provider, candidate.model_id, err.message
@@ -1533,7 +1559,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_openai_tool_loop<E, H>(
+fn run_openai_tool_loop<E, H, S>(
     base: &str,
     model_id: &str,
     key: &str,
@@ -1542,10 +1568,12 @@ fn run_openai_tool_loop<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     let mut messages: Vec<Value> = history
@@ -1575,6 +1603,7 @@ where
     let mut ran_tool = false;
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let round_tools: &[Value] = if round + 1 < rounds || rounds == 1 {
             &tools_json
         } else {
@@ -1638,6 +1667,7 @@ where
         }));
 
         for tc in out.tool_calls {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             ran_tool = true;
             let args: Value = if tc.arguments_raw.trim().is_empty() {
@@ -2004,7 +2034,7 @@ fn brief(value: &Value) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn anthropic_complete_with_tools<E, H>(
+fn anthropic_complete_with_tools<E, H, S>(
     model: &str,
     key: &str,
     system_prompt: Option<&str>,
@@ -2013,10 +2043,12 @@ fn anthropic_complete_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let mut messages: Vec<Value> = history
         .iter()
@@ -2047,6 +2079,7 @@ where
     let mut last_answer = String::new();
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let mut payload = json!({ "model": model, "max_tokens": 8192, "messages": messages });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["system"] = json!(sys);
@@ -2163,6 +2196,7 @@ where
         messages.push(json!({ "role": "assistant", "content": parts }));
         let mut result_blocks = Vec::new();
         for tc in tool_uses {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
             let res = on_tool(&tc);
@@ -2188,7 +2222,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn google_complete_with_tools<E, H>(
+fn google_complete_with_tools<E, H, S>(
     model: &str,
     key: &str,
     system_prompt: Option<&str>,
@@ -2197,10 +2231,12 @@ fn google_complete_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let mut contents: Vec<Value> = Vec::new();
     for (role, text) in history {
@@ -2239,6 +2275,7 @@ where
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let mut payload = json!({ "contents": contents });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
@@ -2331,6 +2368,7 @@ where
         contents.push(json!({ "role": "model", "parts": parts }));
         let mut resp_parts = Vec::new();
         for fc in fn_calls {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             on_event(StreamEvent::Step(&format!("Running {}…", fc.name)));
             let res = on_tool(&fc);
@@ -2855,6 +2893,7 @@ mod tests {
                     is_error: false,
                 }
             },
+            || false,
         )
         .unwrap();
 
@@ -2863,6 +2902,80 @@ mod tests {
         assert_eq!(called[0].1["title"], json!("Reading"));
         assert_eq!(outcome.text, "Created your page!");
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_stop_during_a_tool_call_runs_no_further_tools_or_model_rounds() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let sse = concat!(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[",
+                "{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"create_page\",\"arguments\":\"{\\\"title\\\":\\\"One\\\"}\"}},",
+                "{\"index\":1,\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"create_page\",\"arguments\":\"{\\\"title\\\":\\\"Two\\\"}\"}}",
+                "]}}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let mut response = Response::from_string(sse).with_status_code(StatusCode(200));
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                response.add_header(h);
+            }
+            let _ = req.respond(response);
+            server
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .unwrap()
+                .is_some()
+        });
+
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-stop",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock Stop",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "stop-model", "name": "Stop Model" }],
+                    "key": "sk-stop"
+                }],
+                "selection": { "connectionId": "conn-stop", "modelId": "stop-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let tools = vec![ToolSpec {
+            name: "create_page".to_string(),
+            description: "Save an HTML page".to_string(),
+            parameters: json!({ "type": "object", "properties": { "title": { "type": "string" } } }),
+        }];
+        let stop = std::cell::Cell::new(false);
+        let mut called = Vec::new();
+        let outcome = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "make two pages".to_string())],
+            &tools,
+            4,
+            |_| {},
+            |req| {
+                called.push(req.arguments["title"].clone());
+                stop.set(true);
+                ToolExecResult {
+                    content: json!({ "ok": true }).to_string(),
+                    is_error: false,
+                }
+            },
+            || stop.get(),
+        );
+
+        assert_eq!(outcome.unwrap_err(), TURN_STOPPED);
+        assert_eq!(called, vec![json!("One")]);
+        assert!(!handle.join().unwrap(), "the model was called after Stop");
     }
 
     #[test]

@@ -57,7 +57,7 @@ The worker writes the turn status and the reply to PostgreSQL. The web client re
 
 ## Stop and failures
 
-**Stop** marks the thread's queued and running turns `cancelled` in the `stopped-turns` collection and clears the live activity line. The running turn checks that marker before it saves a reply and before another tool step. A model request already in flight can still finish, and an outside action that already started can still complete.
+**Stop** marks the thread's queued and running turns `cancelled` in the `stopped-turns` collection and clears the live activity line. The running turn checks that marker before each model round, before each tool call and before it saves a reply, so no further tool runs once you press Stop. A model request already in flight can still finish, and an outside action that already started can still complete.
 
 Stop does not retry a model request or a tool. The next message starts a new turn with the saved messages as history.
 

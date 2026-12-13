@@ -287,7 +287,7 @@ This Rust build does not run a separate decision model. The server applies fixed
 
 - A browser mutation waits for your approval of its exact arguments, and a scheduled or background run cannot approve one.
 - The browser refuses a selector that looks like a password, one-time code, card number or security code.
-- A connected app tool runs only when it declares itself read-only.
+- A connected app tool that changes data runs only after you allow its card.
 - `workspace_bash` runs only a command your latest message names, and never in a schedule.
 - A local file write, edit, move, trash or save needs your words or a card in the desktop app.
 

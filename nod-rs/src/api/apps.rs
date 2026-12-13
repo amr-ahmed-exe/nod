@@ -3543,6 +3543,42 @@ pub fn call_connected_mcp_tool(
     })
 }
 
+pub const APPROVED_TOOL_KIND: &str = "app_tool";
+const APPROVED_RESULT_CHARS: usize = 12_000;
+
+pub fn execute_approved_tool(store: &Store, action: &Value) -> Result<Value, String> {
+    let connection_id = action
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "The approval is missing the connected app.".to_string())?;
+    let tool_name = action
+        .get("tool")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "The approval is missing the app tool.".to_string())?;
+    if !store.exists("apps", connection_id) {
+        return Err("The connected app account was removed before this call ran.".to_string());
+    }
+    let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
+    match call_connected_mcp_tool(store, connection_id, tool_name, input) {
+        Ok(result) => {
+            let failed = result
+                .get("isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let shown = result.to_string();
+            let result = if shown.chars().count() > APPROVED_RESULT_CHARS {
+                Value::String(shown.chars().take(APPROVED_RESULT_CHARS).collect())
+            } else {
+                result
+            };
+            Ok(json!({ "ok": !failed, "result": result }))
+        }
+        Err(error) => Ok(json!({ "ok": false, "uncertain": true, "error": error })),
+    }
+}
+
 pub fn search_connected_tools(
     store: &Store,
     query: &str,

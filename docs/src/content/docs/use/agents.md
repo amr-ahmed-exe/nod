@@ -71,7 +71,7 @@ A room is one chat where several of your bots answer you, each in its own voice.
 
 ## Hand work to a bot
 
-Main can send the owner's exact brief to another bot with `agent_send` and read that bot's recent chat with `agent_read`. The result comes back as untrusted data. When your words don't cover the delegation, Nod asks you first. A bot that receives work answers in its own chat, and you can open it from the Bots page.
+Main can send the owner's exact brief to another bot with `agent_send` and read that bot's recent chat with `agent_read`. The result comes back as untrusted data. When your words don't cover the delegation, Nod asks you first. The brief isn't your words to the receiving bot: it can't change a connected app, run a shell command, create a schedule or change a file on your computer because of it. A bot that receives work answers in its own chat, and you can open it from the Bots page.
 
 ## The Bots page
 

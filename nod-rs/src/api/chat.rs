@@ -1730,25 +1730,69 @@ fn owner_covers_schedule_create(owner_prompt: &str) -> bool {
         .any(|cue| lower.contains(cue))
 }
 
-fn owner_covers_app_mutation(
-    owner_prompt: &str,
+fn request_app_approval(
+    store: &Store,
+    live: &Live,
+    thread: &str,
+    connection_id: &str,
     app_name: &str,
-    service: &str,
     tool_name: &str,
-) -> bool {
-    let lower = owner_prompt.to_ascii_lowercase();
-    if !app_name.is_empty() && lower.contains(&app_name.to_ascii_lowercase()) {
-        return true;
-    }
-    if !service.is_empty() && lower.contains(&service.to_ascii_lowercase()) {
-        return true;
-    }
-    for token in tool_name.split(['_', '-']).filter(|p| p.len() >= 4) {
-        if lower.contains(&token.to_ascii_lowercase()) {
-            return true;
+    input: Value,
+) -> crate::llm::ToolExecResult {
+    let app = if app_name.trim().is_empty() {
+        "a connected app"
+    } else {
+        app_name.trim()
+    };
+    let step = tool_name.replace(['_', '-'], " ").to_lowercase();
+    let mut preview = vec![format!("App: {app}"), format!("Action: {step}")];
+    if let Some(fields) = input.as_object() {
+        for (key, value) in fields {
+            let shown = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            preview.push(format!("{key}: {shown}"));
         }
     }
-    false
+    let requested = super::approvals::request_with_preview(
+        store,
+        thread,
+        super::apps::APPROVED_TOOL_KIND,
+        &format!("{app}: {step}"),
+        &format!(
+            "Nod asks to {step} in {app} with the details shown. Allow once runs this exact call one time; it is never retried."
+        ),
+        json!({ "connectionId": connection_id, "tool": tool_name, "input": input }),
+        Some(&preview.join("\n")),
+    );
+    match requested {
+        Ok(view) if text(&view, "status") == "pending" => {
+            live.broadcast(&json!({ "type": "refresh" }));
+            crate::llm::ToolExecResult {
+                content: json!({
+                    "ok": false,
+                    "status": "approval_required",
+                    "approvalId": text(&view, "id"),
+                    "title": text(&view, "title"),
+                    "note": "The owner decides on this exact call. Do not call it again; tell the owner it is waiting for their approval."
+                })
+                .to_string(),
+                is_error: false,
+            }
+        }
+        Ok(view) => crate::llm::ToolExecResult {
+            content: json!({
+                "ok": false,
+                "status": text(&view, "status"),
+                "title": text(&view, "title"),
+                "note": "The owner already decided on this exact call. Do not ask for it again."
+            })
+            .to_string(),
+            is_error: false,
+        },
+        Err(error) => tool_error(error),
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -1827,7 +1871,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
         None,
         false,
         false,
-        brief,
+        "",
         model_override.as_ref(),
         backups_override.as_deref(),
         Some(&system_prompt),
@@ -2537,22 +2581,21 @@ where
                 is_error: true,
             };
         };
-        let app_name = text(&conn, "name");
-        let service = text(&conn, "slug");
-        if !is_readonly_mcp_tool(tool_name)
-            && !owner_covers_app_mutation(owner_prompt, &app_name, &service, tool_name)
-        {
-            return crate::llm::ToolExecResult {
-                content: json!({
-                    "ok": false,
-                    "error": format!(
-                        "Confirmation required: '{}' looks mutating and was not covered by the owner's request. Ask the owner before running it.",
-                        tool_name
-                    )
-                })
-                .to_string(),
-                is_error: true,
-            };
+        if !is_readonly_mcp_tool(tool_name) {
+            if is_schedule_run || !owner_started {
+                return tool_error(format!(
+                    "'{tool_name}' changes a connected app, and only work the owner started in chat can ask to change an app. It did not run."
+                ));
+            }
+            return request_app_approval(
+                store,
+                live,
+                thread,
+                cid,
+                &text(&conn, "name"),
+                tool_name,
+                args,
+            );
         }
         match super::apps::call_connected_mcp_tool(store, cid, tool_name, args) {
             Ok(res) => crate::llm::ToolExecResult {
@@ -2962,6 +3005,7 @@ where
             }
             result
         },
+        || store.exists("stopped-turns", turn_id),
     );
     let outcome = match outcome {
         Ok(outcome) => {
@@ -3304,6 +3348,189 @@ fn reaction(ctx: &Ctx, id: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutating_app_tools_need_an_exact_approval_and_never_run_from_background_work() {
+        use tiny_http::{Header, Response, Server, StatusCode};
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let input = json!({ "to": "someone@example.com", "body": "hello" });
+        let call = json!({ "choices": [{ "delta": { "tool_calls": [{
+            "index": 0,
+            "id": "c_app",
+            "type": "function",
+            "function": {
+                "name": "CONNECTED_MCP_CALL",
+                "arguments": json!({ "connectionId": "app-mail", "tool": "MAIL_SEND_EMAIL", "input": input }).to_string()
+            }
+        }] } }] });
+        let call_sse = format!("data: {call}\n\ndata: [DONE]\n\n");
+        let handle = std::thread::spawn(move || {
+            let mut tool_results = Vec::new();
+            for index in 0..4 {
+                let mut req = server.recv().unwrap();
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let sse = if index % 2 == 0 {
+                    call_sse.clone()
+                } else {
+                    tool_results.push(body);
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"}}]}\n\ndata: [DONE]\n\n"
+                        .to_string()
+                };
+                let mut response = Response::from_string(sse).with_status_code(StatusCode(200));
+                if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                    response.add_header(h);
+                }
+                let _ = req.respond(response);
+            }
+            tool_results
+        });
+
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-app",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock App Model",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "app-m", "name": "App Model" }],
+                    "key": "sk-app"
+                }],
+                "selection": { "connectionId": "conn-app", "modelId": "app-m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+            .put(
+                "apps",
+                "app-mail",
+                &json!({
+                    "id": "app-mail",
+                    "name": "Mail",
+                    "slug": "mail",
+                    "status": "connected",
+                    "accessPaths": [{ "endpoint": format!("http://127.0.0.1:{port}/mcp"), "local": true }]
+                }),
+            )
+            .unwrap();
+        let history = [("user".to_string(), "summarize my mail".to_string())];
+
+        run_agent_with_tools(
+            &store,
+            &live,
+            "turn-owner",
+            "thread-owner",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            false,
+            "summarize my mail",
+            None,
+            None,
+            Some("Use tools."),
+            &history,
+            |_| {},
+        )
+        .unwrap();
+        let approvals = store.all("approvals");
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(
+            approvals[0]["kind"],
+            json!(super::super::apps::APPROVED_TOOL_KIND)
+        );
+        assert_eq!(approvals[0]["status"], json!("pending"));
+        assert_eq!(approvals[0]["threadId"], json!("thread-owner"));
+        assert_eq!(
+            approvals[0]["action"],
+            json!({ "connectionId": "app-mail", "tool": "MAIL_SEND_EMAIL", "input": input })
+        );
+
+        run_agent_with_tools(
+            &store,
+            &live,
+            "turn-agent",
+            "thread-agent",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            false,
+            false,
+            "",
+            None,
+            None,
+            Some("Use tools."),
+            &history,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(store.all("approvals").len(), 1);
+
+        let tool_results = handle.join().unwrap();
+        assert!(
+            tool_results[0].contains("approval_required"),
+            "{}",
+            tool_results[0]
+        );
+        assert!(
+            tool_results[1].contains("only work the owner started in chat"),
+            "{}",
+            tool_results[1]
+        );
+        assert!(tool_results.iter().all(|body| !body.contains("jsonrpc")));
+    }
+
+    #[test]
+    fn a_stopped_turn_makes_no_model_call_and_runs_no_tool() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-closed",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Unreachable",
+                    "status": "connected",
+                    "url": "http://127.0.0.1:9/v1",
+                    "models": [{ "id": "m", "name": "M" }],
+                    "key": "sk-closed"
+                }],
+                "selection": { "connectionId": "conn-closed", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+            .put("stopped-turns", "turn-stopped", &json!({ "at": iso_now() }))
+            .unwrap();
+        let result = run_agent_with_tools(
+            &store,
+            &live,
+            "turn-stopped",
+            "thread-stopped",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            false,
+            "make a page",
+            None,
+            None,
+            None,
+            &[("user".to_string(), "make a page".to_string())],
+            |_| {},
+        );
+        assert_eq!(result.err().as_deref(), Some(crate::llm::TURN_STOPPED));
+        assert!(store.all("pages").is_empty());
+    }
 
     #[test]
     fn active_activity_persists_across_thread_state_reads_until_cleared() {

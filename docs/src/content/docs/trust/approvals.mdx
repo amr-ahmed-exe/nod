@@ -1,6 +1,6 @@
 ---
 title: Approvals and browser steps
-description: Which Nod actions run directly, which wait for your approval, and howudio the server binds a card to one step.
+description: Which Nod actions run directly, which wait for your approval, and how the server binds a card to one step.
 sidebar:
   order: 5
 ---
@@ -17,7 +17,7 @@ These run without an approval card:
 - Reading a public web page: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
 - Reading a workspace file: `workspace_ls`, `workspace_read`, `workspace_find` and `workspace_grep`.
 - Listing or reading a file in Desktop, Documents or Downloads when [local files](/connect/local-files/) are on and the owner names it with its extension.
-- Searching your connected app accounts for a tool, or running a tool that declares itself read-only.
+- Searching your connected app accounts for a tool, or running a tool that only reads.
 - Listing [schedules](/use/schedules/), finding a [memory](/use/memory/) note and fetching a public URL.
 
 The workspace has no provider keys and no host files. A read there can't act in your accounts.
@@ -30,6 +30,7 @@ The workspace has no provider keys and no host files. A read there can't act in 
 | Save, write or edit a file on this PC     | The destination and the complete new text or every exact replacement                        | You, in the desktop app    |
 | Move, trash or create a folder on this PC | The source and destination, or the new folder name                                          | You, in the desktop app    |
 | Delete a schedule                         | Its title and the next run                                                                  | You                        |
+| Change data in a connected app            | The app, the action and every argument it will send                                         | You, in chat or in the app |
 
 A card carries one action and its arguments. **Allow once** runs that action; **Deny** changes nothing. Editing the action needs a new card.
 
@@ -42,13 +43,11 @@ Some tools need the owner's latest message to cover the work, rather than a card
 - `workspace_bash` runs only the exact command your message asks for, and never in a schedule.
 - `schedule_create` creates a schedule only when your message asks for that schedule.
 - A local file read, import, or a save that the card path handles, needs the file named with its extension.
-- A connected app tool must declare itself read-only. There is no connected-app write tool in this build.
 
 A card for a schedule delete appears when your message doesn't already cover the delete.
 
 ## What this build doesn't do
 
-- It doesn't send email, post, message, delete or buy through a connected app.
 - It doesn't fill a saved password, card or code into the browser.
 - It doesn't save a sign-in session, or hand a page to you to control.
 - It doesn't drive native apps. See [Computer use](/connect/computer-use/).
@@ -62,6 +61,7 @@ A scheduled or background run may read public pages, scroll, wait, take a screen
 - click, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
 - run `workspace_bash`;
 - read or change a file on your computer;
+- change data in a connected app;
 - delete a schedule.
 
 A needed change waits for you in chat. It says what it wanted to do and which page or schedule it needs.
@@ -90,6 +90,7 @@ For a browser step, a page that changed after the card is shown stops the action
 | Approval cards and one-use claims      | [`nod-rs/src/api/approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs)     |
 | Browser bindings and mutation approval | [`nod-rs/src/api/browser.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/browser.rs)         |
 | Local file checks and cards            | [`nod-rs/src/api/local_files.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/local_files.rs) |
+| Connected app call approval            | [`nod-rs/src/api/chat.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/chat.rs)               |
 | Schedule delete approval               | [`nod-rs/src/api/schedules.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/schedules.rs)     |
 
 ## Related resources

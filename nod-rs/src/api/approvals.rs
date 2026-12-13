@@ -269,6 +269,7 @@ fn execute(
                 _ => super::local_files::trash_approved(store, action),
             })
         }
+        super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, action),
         kind if kind.starts_with("browser_") => {
             super::browser::execute_approved(runtime, live, kind, action)
         }
@@ -403,6 +404,63 @@ mod tests {
             "{:?}",
             first.body
         );
+
+        let second = dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(second.status, 409, "{:?}", second.body);
+    }
+
+    #[test]
+    fn a_failed_app_approval_is_uncertain_and_never_runs_again() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-app-approval";
+        let mut query = HashMap::new();
+        query.insert("threadId".to_string(), thread.to_string());
+        store
+            .put(
+                "apps",
+                "app-closed",
+                &json!({
+                    "id": "app-closed",
+                    "name": "Mail",
+                    "status": "connected",
+                    "accessPaths": [{ "endpoint": "http://127.0.0.1:9/mcp", "local": true }]
+                }),
+            )
+            .unwrap();
+
+        let view = request(
+            &store,
+            thread,
+            super::super::apps::APPROVED_TOOL_KIND,
+            "Run MAIL_SEND_EMAIL in Mail",
+            "Allow one call.",
+            json!({ "connectionId": "app-closed", "tool": "MAIL_SEND_EMAIL", "input": { "to": "someone@example.com" } }),
+        )
+        .unwrap();
+        let path = format!("/api/approvals/{}/decision", text(&view, "id"));
+
+        let first = dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        assert_eq!(first.body["status"], json!("uncertain"), "{:?}", first.body);
 
         let second = dispatch(&request_ctx(
             "POST",
