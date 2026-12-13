@@ -3248,32 +3248,39 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 let (cat_name, logo_opt, categories) = catalog_metadata_for_slug(&slug);
                 let final_name = if name.is_empty() { cat_name } else { name };
                 let replaced = text(&disc, "reconnectId");
-                let kept_id = ctx
-                    .store
-                    .get("apps", &replaced)
-                    .filter(|old| {
-                        !replaced.is_empty()
-                            && owned_doc(old, ctx.owner)
-                            && text(old, "slug") == slug
-                            && text(old, "kind") == "composio_proxy"
-                            && text(old, "connectionId") == conn_id
-                    })
-                    .map(|_| replaced.clone());
-                let mut record = json!({
-                    "id": kept_id.unwrap_or_else(uuid),
-                    "connectionId": conn_id,
-                    "slug": slug,
-                    "name": final_name,
-                    "kind": "composio_proxy",
-                    "proxyOrigin": proxy_origin,
-                    "description": "",
-                    "categories": categories,
-                    "status": "connected",
-                    "triggersEnabled": false,
-                    "supportsTriggers": false,
-                    "accountName": final_name,
-                    "connectedAt": iso_now(),
+                let kept = ctx.store.get("apps", &replaced).filter(|old| {
+                    !replaced.is_empty()
+                        && owned_doc(old, ctx.owner)
+                        && text(old, "slug") == slug
+                        && text(old, "kind") == "composio_proxy"
+                        && text(old, "connectionId") == conn_id
                 });
+                let mut record = match kept {
+                    Some(mut old) => {
+                        if let Some(obj) = old.as_object_mut() {
+                            obj.insert("status".to_string(), json!("connected"));
+                            obj.insert("proxyOrigin".to_string(), json!(proxy_origin));
+                            obj.insert("connectedAt".to_string(), json!(iso_now()));
+                            obj.remove("accountActive");
+                        }
+                        old
+                    }
+                    None => json!({
+                        "id": uuid(),
+                        "connectionId": conn_id,
+                        "slug": slug,
+                        "name": final_name,
+                        "kind": "composio_proxy",
+                        "proxyOrigin": proxy_origin,
+                        "description": "",
+                        "categories": categories,
+                        "status": "connected",
+                        "triggersEnabled": false,
+                        "supportsTriggers": false,
+                        "accountName": final_name,
+                        "connectedAt": iso_now(),
+                    }),
+                };
                 if let Some(logo) = logo_opt {
                     record["logoUrl"] = json!(logo);
                 }
@@ -5800,7 +5807,9 @@ mod tests {
                     "id": old_id,
                     "connectionId": "ca-same",
                     "slug": "gmail",
-                    "name": "Gmail",
+                    "name": "Work mail",
+                    "accountEmail": "me@example.test",
+                    "triggersEnabled": true,
                     "kind": "composio_proxy",
                     "status": "connected",
                     "accountActive": false
@@ -5896,6 +5905,9 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(text(&remaining[0], "id"), old_id);
         assert_eq!(remaining[0]["accountActive"], Value::Null);
+        assert_eq!(remaining[0]["triggersEnabled"], json!(true));
+        assert_eq!(text(&remaining[0], "name"), "Work mail");
+        assert_eq!(text(&remaining[0], "accountEmail"), "me@example.test");
     }
 
     #[test]
