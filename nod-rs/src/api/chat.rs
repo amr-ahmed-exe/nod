@@ -2833,7 +2833,7 @@ pub fn build_turn_tools(
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "botId": { "type": "string", "description": "Id of the other bot, from agent_list or the bots you were told about" },
+                    "botId": { "type": "string", "description": "Id of the other bot, from the bots tool list action or the bots you were told about" },
                     "body": { "type": "string", "description": "The text exactly as the other bot should read it, at most 8,000 characters" }
                 },
                 "required": ["botId", "body"]

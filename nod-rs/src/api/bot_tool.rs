@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const CREATE_CUES: [&str; 7] = ["create", "make", "add", "new", "set up", "build", "start"];
 const UPDATE_CUES: [&str; 9] = [
-    "rename", "change", "update", "edit", "switch", "give", "set ", "turn", "adjust",
+    "rename", "change", "update", "edit", "switch", "give", "set", "turn", "adjust",
 ];
 const ARCHIVE_CUES: [&str; 7] = [
     "delete",
@@ -17,6 +17,14 @@ const ARCHIVE_CUES: [&str; 7] = [
     "get rid of",
     "drop",
     "stop using",
+];
+const FIELD_CUES: [(&str, &[&str]); 6] = [
+    ("name", &["rename", "name", "call"]),
+    ("job", &["job", "role", "purpose"]),
+    ("instructions", &["instructions", "instruction", "prompt"]),
+    ("memoryMode", &["memory"]),
+    ("apps", &["app", "apps", "account", "accounts"]),
+    ("skills", &["skill", "skills"]),
 ];
 const PROFILE_KEYS: [&str; 6] = [
     "name",
@@ -72,27 +80,48 @@ fn reply(value: Value) -> ToolExecResult {
     }
 }
 
-fn mentions(prompt: &str, cues: &[&str]) -> bool {
-    let lower = prompt.to_lowercase();
-    cues.iter().any(|cue| lower.contains(cue))
+fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
-pub fn owner_covers(prompt: &str, action: &str, bot_name: &str) -> bool {
-    let lower = prompt.to_lowercase();
+fn has_phrase(words: &[String], phrase: &str) -> bool {
+    let wanted = words_of(phrase);
+    !wanted.is_empty() && words.windows(wanted.len()).any(|window| window == wanted)
+}
+
+fn mentions(words: &[String], cues: &[&str]) -> bool {
+    cues.iter().any(|cue| has_phrase(words, cue))
+}
+
+fn fields_covered(words: &[String], args: &Value, create: bool) -> bool {
+    FIELD_CUES.iter().all(|(key, cues)| {
+        let supplied = args.get(*key).is_some_and(|value| !value.is_null());
+        let free = create && (*key == "name" || *key == "job");
+        !supplied || free || mentions(words, cues)
+    })
+}
+
+pub fn owner_covers(prompt: &str, action: &str, bot_name: &str, args: &Value) -> bool {
+    let words = words_of(prompt);
     match action {
-        "create" => lower.contains("bot") && mentions(prompt, &CREATE_CUES),
+        "create" => {
+            mentions(&words, &["bot", "bots"])
+                && mentions(&words, &CREATE_CUES)
+                && fields_covered(&words, args, true)
+        }
         "update" | "archive" => {
-            let name = bot_name.trim().to_lowercase();
-            name.chars().count() >= 2
-                && lower.contains(&name)
-                && mentions(
-                    prompt,
-                    if action == "update" {
-                        &UPDATE_CUES
-                    } else {
-                        &ARCHIVE_CUES
-                    },
-                )
+            let name = bot_name.trim();
+            if name.chars().count() < 2 || !has_phrase(&words, name) {
+                return false;
+            }
+            if action == "archive" {
+                return mentions(&words, &ARCHIVE_CUES);
+            }
+            mentions(&words, &UPDATE_CUES) && fields_covered(&words, args, false)
         }
         _ => false,
     }
@@ -244,7 +273,7 @@ pub fn run(ctx: &ToolCtx<'_>, args: &Value) -> ToolExecResult {
         .as_ref()
         .map(|bot| text(bot, "name"))
         .unwrap_or_default();
-    let covered = owner_covers(ctx.owner_prompt, &action, &name);
+    let covered = owner_covers(ctx.owner_prompt, &action, &name, args);
     let gate = bot_change_gate(ctx.owner_started, ctx.scheduled, covered);
     if let Gate::Refuse(reason) = &gate {
         return failure(reason.clone());
@@ -376,19 +405,47 @@ mod tests {
 
     #[test]
     fn only_the_owners_words_about_the_change_cover_it() {
-        assert!(owner_covers(
+        let none = json!({});
+        let yes = |prompt: &str, action: &str, name: &str, args: &Value| {
+            owner_covers(prompt, action, name, args)
+        };
+        assert!(yes(
             "Please create a new bot for travel",
             "create",
-            ""
+            "",
+            &none
         ));
-        assert!(!owner_covers("Create a travel plan", "create", ""));
-        assert!(!owner_covers("what bots do I have", "create", ""));
-        assert!(owner_covers("rename Scout to Atlas", "update", "Scout"));
-        assert!(!owner_covers("rename my folder", "update", "Scout"));
-        assert!(!owner_covers("update the report", "update", "Scout"));
-        assert!(owner_covers("delete Scout", "archive", "Scout"));
-        assert!(!owner_covers("delete the old files", "archive", "Scout"));
-        assert!(!owner_covers("Scout is great", "archive", "Scout"));
+        assert!(!yes("Create a travel plan", "create", "", &none));
+        assert!(!yes("what bots do I have", "create", "", &none));
+        assert!(!yes("add both files to the report", "create", "", &none));
+        assert!(!yes("make a robot arm", "create", "", &none));
+        assert!(!yes("start at the bottom", "create", "", &none));
+        assert!(!yes(
+            "make a new bot",
+            "create",
+            "",
+            &json!({ "skills": ["mail"] })
+        ));
+        assert!(yes(
+            "rename Scout to Atlas",
+            "update",
+            "Scout",
+            &json!({ "name": "Atlas" })
+        ));
+        assert!(!yes("rename my folder", "update", "Scout", &none));
+        assert!(!yes("update the report", "update", "Scout", &none));
+        assert!(!yes("also set the maximum", "update", "Al", &none));
+        assert!(!yes("also set the maximum", "update", "Max", &none));
+        assert!(!yes(
+            "rename Scout to Atlas",
+            "update",
+            "Scout",
+            &json!({ "name": "Atlas", "apps": ["a1"] })
+        ));
+        assert!(yes("delete Scout", "archive", "Scout", &none));
+        assert!(!yes("delete the old files", "archive", "Scout", &none));
+        assert!(!yes("Scout is great", "archive", "Scout", &none));
+        assert!(!yes("remove Scouting notes", "archive", "Scout", &none));
     }
 
     #[test]
