@@ -712,6 +712,7 @@ pub fn conversation_section(store: &Store) -> String {
         .into_iter()
         .find(|message| {
             message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
+                && message.get("fromAgent").and_then(Value::as_bool) != Some(true)
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
         });

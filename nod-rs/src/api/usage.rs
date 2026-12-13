@@ -204,8 +204,11 @@ pub fn monthly_limit_reached(store: &Store) -> bool {
         return false;
     };
     let start = month_start(store);
+    let day = (start - chrono::Duration::days(2))
+        .format("%Y-%m-%d")
+        .to_string();
     let spent: f64 = store
-        .all(USAGE)
+        .on_or_after_day(USAGE, &["at", "createdAt", "startedAt"], &day)
         .iter()
         .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
         .map(billed_cost)

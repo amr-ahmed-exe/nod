@@ -286,6 +286,24 @@ impl Store {
         }
     }
 
+    pub fn on_or_after_day(&self, collection: &str, fields: &[&str], day: &str) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        let columns: Vec<String> = fields
+            .iter()
+            .map(|field| format!("body->>'{field}'"))
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND COALESCE({}) >= $2 ORDER BY seq",
+            columns.join(", ")
+        );
+        client
+            .query(&sql, &[&collection, &day])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
     pub fn all(&self, collection: &str) -> Vec<Value> {
         self.pairs(collection)
             .into_iter()

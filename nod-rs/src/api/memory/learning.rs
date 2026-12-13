@@ -110,7 +110,9 @@ pub(crate) fn learnable(
     cutoff: &str,
     offered: &HashSet<String>,
 ) -> Option<OwnerText> {
-    if text(message, "role") != "user" {
+    if text(message, "role") != "user"
+        || message.get("fromAgent").and_then(Value::as_bool) == Some(true)
+    {
         return None;
     }
     let id = text(message, "id");
@@ -555,11 +557,12 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
     let Some(last) = rows.last() else {
         return Sweep::Idle;
     };
-    let next = format!("{}/{}", text(last, "createdAt"), text(last, "id"));
+    let mut next = format!("{}/{}", text(last, "createdAt"), text(last, "id"));
     let offered = offered_titles(store);
     let zone = text(&super::super::preferences_state(store), "timeZone");
     let mut grouped: BTreeMap<Option<String>, Vec<OwnerText>> = BTreeMap::new();
     let mut room = INPUT_CHARS;
+    let mut included: Option<String> = None;
     for row in &rows {
         let Some(message) = learnable(row, &limit, &offered) else {
             continue;
@@ -569,12 +572,16 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         };
         let size = message.text.chars().count();
         if size > room {
+            if let Some(previous) = included {
+                next = previous;
+            }
             break;
         }
         room -= size;
+        included = Some(format!("{}/{}", text(row, "createdAt"), text(row, "id")));
         grouped.entry(scope).or_default().push(message);
     }
-    let mut failed = false;
+    let mut failure: Option<String> = None;
     let mut learned = 0;
     for (scope, messages) in &grouped {
         let agent = scope.as_deref();
@@ -587,19 +594,25 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
             "memory": index_lines(&read_entries(store, OWNER, agent)),
             "messages": numbered(messages, &zone)
         });
-        let proposed = ask(&instructions(scope_settings.sensitive), &input.to_string())
-            .ok()
-            .and_then(|reply| ops_of(&reply));
-        let Some(ops) = proposed else {
-            failed = true;
+        let reply = match ask(&instructions(scope_settings.sensitive), &input.to_string()) {
+            Ok(reply) => reply,
+            Err(error) => {
+                failure = Some(error);
+                continue;
+            }
+        };
+        let Some(ops) = ops_of(&reply) else {
+            failure = Some("The model reply had no memory operations.".to_string());
             continue;
         };
         match write_scope(store, agent, messages, &ops) {
             Ok(written) => learned += written,
-            Err(_) => failed = true,
+            Err(error) => failure = Some(error),
         }
     }
-    if failed {
+    if let Some(cause) = failure {
+        let redactor = super::super::traces::redactor(store);
+        eprintln!("Memory learning failed: {}", redactor.redact(&cause, 400));
         let retries = settings.retries + 1;
         if retries >= MAX_RETRIES {
             set_watermark(store, Some(&next), 0);
@@ -933,6 +946,9 @@ mod tests {
         let old = "2026-01-02T10:00:00.000Z";
         let base = |body: &str| json!({ "id": FIRST, "role": "user", "text": body, "createdAt": old, "attachments": [] });
         assert!(learnable(&base("I like tea"), &cutoff(), &offered).is_some());
+        let mut brief = base("I like tea");
+        brief["fromAgent"] = json!(true);
+        assert!(learnable(&brief, &cutoff(), &offered).is_none());
         assert!(learnable(&base("Help me plan meals"), &cutoff(), &offered).is_none());
         let mut answered = base("Approve");
         answered["cardAnswer"] = json!(true);

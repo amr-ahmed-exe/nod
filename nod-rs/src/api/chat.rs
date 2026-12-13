@@ -1968,7 +1968,8 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             "createdAt": now,
             "attachments": [],
             "reaction": Value::Null,
-            "targetBotId": agent_id
+            "targetBotId": agent_id,
+            "fromAgent": true
         }),
     )?;
     store.put(
