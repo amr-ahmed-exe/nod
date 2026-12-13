@@ -43,7 +43,7 @@ A read that the connection service refuses with a known code is tried one more t
 
 The first time you connect an app, Nod plans one **Your first morning brief** for the next 08:00 in your time zone. It runs once, is hidden from the Scheduled page, and ends by offering the brief every morning. Saying yes saves a daily schedule. On the desktop app Nod shows a one-time notice that schedules need the computer awake, offering to open Nod at login and keep the computer awake when plugged in.
 
-A run that has nothing to send replies with `NO_REPLY`, or with one short line that only says so, such as "Nothing new to report.", is recorded as succeeded and shows **Checked — nothing to send**. A run holds a short lease that Nod renews while it works; if the worker that was running it disappears, the run fails with a message saying so. A run with a result posts it in your chat.
+A run that has nothing to send replies with `NO_REPLY`. A schedule that watches connected apps also counts one short line that only says so, such as "Nothing new to report.", as quiet. Either is recorded as succeeded and shows **Checked — nothing to send**. A run holds a short lease that Nod renews while it works; if the worker that was running it disappears, the run fails with a message saying so. A run with a result posts it in your chat.
 
 A scheduled run can:
 
