@@ -45,7 +45,6 @@ pub const TOOL_ACTIONS: &[&str] = &[
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
 const HANDOFF_CLOSED: &str = "The browser opens here when Nod hands it to you.";
 const FRAME_MIN_BYTES: usize = 8;
-const FRAME_MAX_BYTES: usize = 4 * 1024 * 1024;
 const HANDOFF_INPUT_BYTES: usize = 64 * 1024;
 const HANDOFF_INPUT_COUNT: usize = 200;
 const HANDOFF_TEXT_CHARS: usize = 4000;
@@ -383,8 +382,7 @@ fn valid_jpeg(bytes: &[u8]) -> bool {
 }
 
 fn valid_frame(bytes: &[u8]) -> bool {
-    (FRAME_MIN_BYTES..=FRAME_MAX_BYTES).contains(&bytes.len())
-        && (valid_png(bytes) || valid_jpeg(bytes))
+    bytes.len() >= FRAME_MIN_BYTES && (valid_png(bytes) || valid_jpeg(bytes))
 }
 
 fn frame_input() -> Option<Value> {
@@ -2415,7 +2413,7 @@ mod tests {
         assert!(valid_frame(&png));
         assert!(!valid_frame(b"GIF89a-not-an-accepted-frame"));
         assert!(!valid_frame(&jpeg[..4]));
-        jpeg.resize(FRAME_MAX_BYTES + 1, 0);
+        jpeg.resize(SCREEN_BYTES + 1, 0);
         assert!(!valid_frame(&jpeg));
         assert_eq!(frame_input(), Some(json!({ "format": "jpeg" })));
     }

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +49,8 @@ import {
   readDownload,
 } from './downloads.ts';
 
+const TAB_CHECK_MS = 1500;
+
 interface BrowserState {
   id: string;
   queue: Promise<unknown>;
@@ -59,6 +61,7 @@ interface BrowserState {
   typed?: { value: string; origin: string; field: number; fresh: boolean; at: number };
   accounts?: { value: string; origin: string; at: number }[];
   pageSize?: [number, number];
+  tabsCheckedAt?: number;
   tabs: TabMemory;
   signInMethods?: { document: string; origin: string; controls: Map<string, BoundSignInControl> };
   privateDocument?: string;
@@ -725,20 +728,13 @@ export function createAgentBrowserComputer(options: {
     return browserTabList.parse(data.tabs);
   }
 
-  async function followTabs(state: BrowserState, signal?: AbortSignal) {
-    const tabs = await browserTabs(state, signal).catch((error: unknown) => {
-      signal?.throwIfAborted();
-      if (error instanceof DaemonCommandError) return [];
-      throw error;
-    });
+  async function followTabs(state: BrowserState, signal?: AbortSignal, throttleMs = 0) {
+    if (throttleMs && state.tabsCheckedAt && Date.now() - state.tabsCheckedAt < throttleMs) return;
+    const tabs = await browserTabs(state, signal);
+    state.tabsCheckedAt = Date.now();
     const target = followTab(tabs, state.tabs);
     if (!target || tabs.find((tab) => tab.active)?.tabId === target) return;
-    try {
-      await command(state, { action: 'tab_switch', tabId: target }, { signal });
-    } catch (error) {
-      if (!(error instanceof DaemonCommandError)) throw error;
-      return;
-    }
+    await command(state, { action: 'tab_switch', tabId: target }, { signal });
     state.pageSize = undefined;
     if (viewport)
       await command(
@@ -2129,7 +2125,7 @@ export function createAgentBrowserComputer(options: {
     if (state.saved.navigationFailed) throw new BrowserActionError('browser_navigation_failed');
     if (state.recovered && state.saved.sensitive && !state.secrets.size)
       throw new Error('Reopen the login page before continuing this browser session.');
-    await followTabs(state, signal);
+    await followTabs(state, signal, TAB_CHECK_MS);
     await currentUrl(state, signal);
     if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
     const jpeg = format === 'jpeg';
@@ -2156,9 +2152,13 @@ export function createAgentBrowserComputer(options: {
       await devtools?.mask(false).catch(() => {});
       devtools?.close();
     }
-    const buffer = jpeg
-      ? await readFile(path).finally(() => rm(path, { force: true }))
-      : await screens.accept(state.id, path);
+    if (jpeg) {
+      await chmod(path, 0o600);
+      const frame = await readFile(path).finally(() => rm(path, { force: true }));
+      if (!frame.length) throw new Error('The browser screenshot is empty.');
+      return frame;
+    }
+    const buffer = await screens.accept(state.id, path);
     if (!buffer.length) throw new Error('The browser screenshot is empty.');
     state.saved.capturedAt = new Date().toISOString();
     await saveState(state);
@@ -2187,7 +2187,7 @@ export function createAgentBrowserComputer(options: {
     if (state.injecting) throw new BrowserLockedError();
     return serialize(state, async () => {
       if (state.injecting) throw new BrowserLockedError();
-      await followTabs(state, signal);
+      await followTabs(state, signal, TAB_CHECK_MS);
       if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
       if (input.type === 'copy') {
         const devtools = await inspector(state, signal);

@@ -191,6 +191,18 @@ fn check_time(args: &Value) -> Result<Option<Value>, String> {
         })
 }
 
+fn handoff_open(store: &Store, task: &Value) -> bool {
+    let flagged = ["browserHandoff", "handoff"]
+        .iter()
+        .any(|key| task.get(*key).and_then(Value::as_bool) == Some(true));
+    let turn = text(task, "turnId");
+    flagged
+        || (!turn.is_empty()
+            && store
+                .get("browser_handoffs", &turn)
+                .is_some_and(|doc| text(&doc, "status") == "pending"))
+}
+
 fn latest_owner_message(store: &Store, thread: &str) -> Option<String> {
     store
         .newest_in_thread("messages", thread, 12)
@@ -661,10 +673,9 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         return error("There is no owner message to forward.");
     }
     if ids.iter().any(|id| {
-        call.store.get("tasks", id).is_some_and(|task| {
-            task.get("browserHandoff").and_then(Value::as_bool) == Some(true)
-                && text(&task, "state") == "open"
-        })
+        call.store
+            .get("tasks", id)
+            .is_some_and(|task| text(&task, "state") == "open" && handoff_open(call.store, &task))
     }) {
         return error(WAITING_ON_BROWSER);
     }
