@@ -31,14 +31,21 @@ type Namespace = {
   quiescing?: boolean;
 };
 
+function requestThread(request: BrowserRequest) {
+  return 'threadId' in request
+    ? request.threadId
+    : request.method === 'injectCredentials' || request.method === 'fillCard'
+      ? request.input.threadId
+      : undefined;
+}
+
+function bindBot(computer: Computer, request: BrowserRequest) {
+  const threadId = requestThread(request);
+  if (threadId && request.botId) computer.bind?.(threadId, request.botId);
+}
+
 function metadata(computer?: Computer, request?: BrowserRequest): BrowserMetadata {
-  const threadId =
-    request &&
-    ('threadId' in request
-      ? request.threadId
-      : request.method === 'injectCredentials' || request.method === 'fillCard'
-        ? request.input.threadId
-        : undefined);
+  const threadId = request && requestThread(request);
   try {
     const screen = threadId ? computer?.screenStatus(threadId) : undefined;
     return browserMetadata.parse({
@@ -108,6 +115,9 @@ async function dispatch(
       return computer.clear(request.threadId);
     case 'discard':
       return computer.discard(request.threadId);
+    case 'retire':
+      await computer.retire?.(request.botId);
+      return null;
     case 'view':
     case 'dispose':
     case 'quiesce':
@@ -279,6 +289,7 @@ export async function startContainerBrowserWorker(
           if (entry.pending.has(input.id)) throw new Error();
           if (input.method === 'view') viewing = entry.computer;
           const done = entry.computer.then(async (computer) => {
+            bindBot(computer, input);
             if (input.method === 'view') return view(computer, input.threadId, input.id);
             const result = await dispatch(computer, input, controller.signal, upload);
             return input.method === 'download'

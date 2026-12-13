@@ -182,6 +182,7 @@ impl RuntimeManager {
 
     pub fn browser_request(
         &self,
+        bot: &str,
         thread: &str,
         method: &str,
         input: Option<Value>,
@@ -201,7 +202,7 @@ impl RuntimeManager {
             &docker,
             &container,
             &paths.data_dir,
-            thread,
+            browser_bridge::Session { bot, thread },
             method,
             input.as_ref(),
             timeout,

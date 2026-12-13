@@ -297,7 +297,7 @@ fn execute(
             super::memory::added::execute_approved(store, action)
         }
         kind if kind.starts_with("browser_") => {
-            super::browser::execute_approved(runtime, live, kind, action)
+            super::browser::execute_approved(store, runtime, live, kind, action)
         }
         other => Err(format!("An approval for {other} cannot be run yet.")),
     }

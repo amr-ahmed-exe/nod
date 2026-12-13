@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAgentBrowserComputer } from './index.ts';
+import { browserProfileKey, createAgentBrowserComputer } from './index.ts';
 import type { watchBrowser } from './browser-watch.ts';
 
 const lock = vi.hoisted(() => ({ target: '' }));
@@ -265,7 +265,7 @@ describe('reopen after a crash', () => {
 describe('owner restart', () => {
   it('tells the model the browser was restarted when a session cannot attach to a stuck browser', async () => {
     const value = await ready({ failAttach: 'Browser connection timed out' });
-    const profile = join(value.root, 'runtime', 'profiles', 'owner');
+    const profile = join(value.root, 'runtime', 'profiles', 'main');
     const stuck = spawn(
       process.execPath,
       ['-e', 'setTimeout(() => {}, 60000)', '--', `--user-data-dir=${profile}`],
@@ -294,5 +294,148 @@ describe('owner restart', () => {
     ).rejects.not.toMatchObject({
       code: 'browser_restarted',
     });
+  });
+});
+
+describe('one browser profile per bot', () => {
+  const launches = (runs: string[][]) => runs.filter((args) => args.includes('--profile'));
+  const profileOf = (args: string[]) => args[args.indexOf('--profile') + 1]!;
+  const sessionOf = (args: string[]) => args[args.indexOf('--session') + 1]!;
+  const profiles = (root: string) => join(root, 'runtime', 'profiles');
+
+  it('launches a separate Chromium and profile for each bot and shares one per bot', async () => {
+    const { computer, runs, root } = await ready();
+    computer.bind!('thread-a1', 'bot-a');
+    computer.bind!('thread-a2', 'bot-a');
+    computer.bind!('thread-b1', 'bot-b');
+    await computer.act('thread-a1', { action: 'open', url: page });
+    await computer.act('thread-a2', { action: 'open', url: page });
+    await computer.act('thread-b1', { action: 'open', url: page });
+    const started = launches(runs);
+    expect(started).toHaveLength(2);
+    expect(started.map(profileOf)).toEqual([
+      join(profiles(root), browserProfileKey('bot-a')),
+      join(profiles(root), browserProfileKey('bot-b')),
+    ]);
+    expect(browserProfileKey('bot-a')).not.toBe(browserProfileKey('bot-b'));
+    expect(new Set(started.map(sessionOf)).size).toBe(2);
+    expect(new Set(started.map((args) => args[args.indexOf('--proxy') + 1])).size).toBe(2);
+  });
+
+  it('uses the main profile when a session has no bot and never switches a started session', async () => {
+    const { computer, runs, root } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    computer.bind!('thread-a', 'bot-a');
+    await computer.act('thread-a', { action: 'open', url: page });
+    expect(launches(runs).map(profileOf)).toEqual([join(profiles(root), 'main')]);
+    computer.bind!('thread-main', 'main');
+    await computer.act('thread-main', { action: 'open', url: page });
+    expect(launches(runs)).toHaveLength(1);
+  });
+
+  it('rejects an identifier that is not a safe profile key', async () => {
+    const { computer } = await ready();
+    for (const botId of ['../escape', 'a/b', '', 'x'.repeat(101), 'bot a'])
+      expect(() => computer.bind!('thread-a', botId)).toThrow();
+    await expect(computer.retire!('../escape')).rejects.toThrow();
+    await expect(computer.retire!('main')).rejects.toThrow();
+    expect(browserProfileKey('Bot_1-a')).toMatch(/^b-[0-9a-f]{20}$/);
+    expect(browserProfileKey()).toBe('main');
+  });
+
+  it('keeps other bots profiles during the first-launch cleanup but removes legacy ones', async () => {
+    const { computer, root } = await ready();
+    const keep = browserProfileKey('bot-b');
+    for (const name of ['owner', 'sk-legacy', 'thread-old', keep, 'main'])
+      await mkdir(join(profiles(root), name), { recursive: true });
+    computer.bind!('thread-a', 'bot-a');
+    await computer.act('thread-a', { action: 'open', url: page });
+    expect((await readdir(profiles(root))).sort()).toEqual([keep, 'main'].sort());
+  });
+
+  it('restarts one bot without touching another', async () => {
+    const value = await ready();
+    const { computer, runs, root } = value;
+    computer.bind!('thread-a', 'bot-a');
+    computer.bind!('thread-b', 'bot-b');
+    await computer.act('thread-b', { action: 'open', url: page });
+    const profile = join(profiles(root), browserProfileKey('bot-a'));
+    const stuck = spawn(
+      process.execPath,
+      ['-e', 'setTimeout(() => {}, 60000)', '--', `--user-data-dir=${profile}`],
+      { stdio: 'ignore' },
+    );
+    cleanups.push(async () => {
+      lock.target = '';
+      stuck.kill('SIGKILL');
+    });
+    lock.target = `${hostname()}-${stuck.pid}`;
+    value.crash('Browser connection timed out');
+    const gone = new Promise((done) => stuck.once('exit', done));
+    await expect(computer.act('thread-a', { action: 'open', url: page })).rejects.toMatchObject({
+      code: 'browser_restarted',
+    });
+    await gone;
+    lock.target = '';
+    value.recover();
+    const botB = sessionOf(
+      launches(runs).find((args) => profileOf(args).endsWith(browserProfileKey('bot-b')))!,
+    );
+    const closes = runs.filter(
+      (args) => sessionOf(args) === botB && args.at(-1) === 'close' && !args.includes('--cdp'),
+    );
+    expect(closes).toHaveLength(0);
+    const started = launches(runs).length;
+    await computer.act('thread-b', { action: 'tab_list' });
+    expect(launches(runs)).toHaveLength(started);
+  });
+
+  it('closes a bot Chromium when its last session closes and keeps the others running', async () => {
+    const { computer, runs } = await ready();
+    computer.bind!('thread-a1', 'bot-a');
+    computer.bind!('thread-a2', 'bot-a');
+    computer.bind!('thread-b', 'bot-b');
+    for (const thread of ['thread-a1', 'thread-a2', 'thread-b'])
+      await computer.act(thread, { action: 'open', url: page });
+    const sessionA = sessionOf(
+      launches(runs).find((args) => profileOf(args).endsWith(browserProfileKey('bot-a')))!,
+    );
+    const ownerCloses = (session: string) =>
+      runs.filter(
+        (args) => sessionOf(args) === session && args.at(-1) === 'close' && !args.includes('--cdp'),
+      );
+    await computer.close('thread-a1');
+    expect(ownerCloses(sessionA)).toHaveLength(0);
+    await computer.close('thread-a2');
+    expect(ownerCloses(sessionA)).toHaveLength(1);
+    expect(launches(runs)).toHaveLength(2);
+    await computer.act('thread-a1', { action: 'open', url: page });
+    expect(launches(runs)).toHaveLength(3);
+  });
+
+  it('deletes only the removed bot profile and closes its Chromium', async () => {
+    const { computer, runs, root } = await ready();
+    computer.bind!('thread-a', 'bot-a');
+    computer.bind!('thread-b', 'bot-b');
+    await computer.act('thread-a', { action: 'open', url: page });
+    await computer.act('thread-b', { action: 'open', url: page });
+    const dirA = join(profiles(root), browserProfileKey('bot-a'));
+    const dirB = join(profiles(root), browserProfileKey('bot-b'));
+    for (const dir of [dirA, dirB]) {
+      await mkdir(join(dir, 'Default'), { recursive: true });
+      await writeFile(join(dir, 'Default', 'Cookies'), 'cookie');
+    }
+    await computer.retire!('bot-a');
+    await expect(readdir(dirA)).rejects.toThrow();
+    expect(await readFile(join(dirB, 'Default', 'Cookies'), 'utf8')).toBe('cookie');
+    const sessionA = sessionOf(launches(runs).find((args) => profileOf(args) === dirA)!);
+    expect(
+      runs.filter(
+        (args) =>
+          sessionOf(args) === sessionA && args.at(-1) === 'close' && !args.includes('--cdp'),
+      ),
+    ).toHaveLength(1);
+    await computer.act('thread-a', { action: 'open', url: page });
+    expect(launches(runs).map(profileOf).at(-1)).toBe(join(profiles(root), 'main'));
   });
 });

@@ -370,6 +370,26 @@ pub fn active_room_context(
     }
 }
 
+pub fn browser_bot(store: &Store, browser: &str) -> String {
+    let from_turn = |field: &str| {
+        store
+            .try_newest_by_field("turns", field, browser, 1)
+            .ok()
+            .and_then(|turns| turns.into_iter().next())
+            .map(|turn| text(&turn, "botId"))
+            .filter(|id| !id.is_empty())
+    };
+    store
+        .all("bots")
+        .into_iter()
+        .find(|bot| text(bot, "threadId") == browser)
+        .map(|bot| text(&bot, "id"))
+        .filter(|id| !id.is_empty())
+        .or_else(|| from_turn("sessionId"))
+        .or_else(|| from_turn("threadId"))
+        .unwrap_or_else(|| MAIN_BOT_ID.to_string())
+}
+
 pub fn resolve_memory_bot_id(store: &Store, requested: Option<&str>) -> String {
     let m = ensure_seeded(store);
     let candidate = requested
@@ -2009,7 +2029,7 @@ pub fn retire_bot(store: &Store, live: &crate::server::Live, bot: &Value) -> Res
     }
     for thread in bot_threads(store, bot) {
         runtime
-            .browser_request(&thread, "clear", None, CLEAR_TIMEOUT)
+            .browser_request(&id, &thread, "clear", None, CLEAR_TIMEOUT)
             .map_err(|error| {
                 format!(
                     "The private browser could not clear a session: {}",
@@ -2017,6 +2037,14 @@ pub fn retire_bot(store: &Store, live: &crate::server::Live, bot: &Value) -> Res
                 )
             })?;
     }
+    runtime
+        .browser_request(&id, "", "retire", None, CLEAR_TIMEOUT)
+        .map_err(|error| {
+            format!(
+                "The private browser could not remove the bot's profile: {}",
+                error.message
+            )
+        })?;
     Ok(())
 }
 
@@ -2704,6 +2732,21 @@ mod tests {
         assert_eq!(retire_pending(&store, &remove), 1);
         assert!(!store.get("bots", id).unwrap()["retiredAt"].is_null());
         assert!(store.get("schedules", "s1").is_none());
+    }
+
+    #[test]
+    fn a_browser_session_belongs_to_the_bot_that_owns_its_thread() {
+        let store = Store::open_in_memory().unwrap();
+        seed_all(&store);
+        let coder = "b2222222-2222-4222-8222-222222222222";
+        store.put("bots", coder, &json!({ "id": coder, "name": "Coder", "role": "secondary", "threadId": "coder-thread" })).unwrap();
+        store.put("turns", "t1", &json!({ "id": "t1", "threadId": "group-thread", "sessionId": "session-1", "botId": coder, "createdAt": iso_now() })).unwrap();
+        assert_eq!(browser_bot(&store, "coder-thread"), coder);
+        assert_eq!(browser_bot(&store, "session-1"), coder);
+        assert_eq!(browser_bot(&store, "group-thread"), coder);
+        assert_eq!(browser_bot(&store, "unknown-thread"), MAIN_BOT_ID);
+        let main = text(&store.get("bots", MAIN_BOT_ID).unwrap(), "threadId");
+        assert_eq!(browser_bot(&store, &main), MAIN_BOT_ID);
     }
 
     #[test]

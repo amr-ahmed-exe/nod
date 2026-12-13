@@ -13,11 +13,13 @@ const transferData = z
   .max(Math.ceil(transferBytes / 3) * 4)
   .regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
+const thread = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+export const browserBotId = thread;
 const identity = {
   id: z.uuid(),
   namespace: z.string().regex(/^sk-[a-f0-9]{24}$/),
+  botId: browserBotId.optional(),
 };
-const thread = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const selector = z.string().min(1);
 const point = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict();
 const browserDownloadInput = z
@@ -275,6 +277,7 @@ export const browserRequest = z.discriminatedUnion('method', [
   z.object({ ...identity, method: z.literal('close'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('clear'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('discard'), threadId: thread }).strict(),
+  z.object({ ...identity, method: z.literal('retire'), botId: browserBotId }).strict(),
   z.object({ ...identity, method: z.literal('dispose') }).strict(),
   z.object({ ...identity, method: z.literal('quiesce') }).strict(),
 ]);

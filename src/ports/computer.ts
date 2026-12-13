@@ -201,6 +201,8 @@ export interface Computer {
   hold(threadId: string, held: boolean): Promise<void>;
   close(threadId: string): Promise<void>;
   clear(threadId: string): Promise<void>;
+  bind?(threadId: string, botId: string): void;
+  retire?(botId: string): Promise<void>;
   discard(threadId: string): Promise<void>;
   dispose(): Promise<void>;
 }

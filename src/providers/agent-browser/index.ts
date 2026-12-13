@@ -50,8 +50,32 @@ import {
   readDownload,
 } from './downloads.ts';
 
+const profileKeyPattern = /^(?:main|b-[0-9a-f]{20})$/;
+const mainProfile = 'main';
+const botIdentity = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/, 'Invalid bot identifier.');
+
+export function browserProfileKey(botId?: string): string {
+  if (botId === undefined || botId === mainProfile) return mainProfile;
+  return `b-${createHash('sha256').update(botIdentity.parse(botId)).digest('hex').slice(0, 20)}`;
+}
+
+interface ProfileGroup {
+  key: string;
+  session: string;
+  profile: string;
+  proxy?: ReturnType<typeof createBrowserProxy>;
+  cdpUrl?: string;
+  launching?: Promise<string>;
+  closing?: Promise<void>;
+  watch?: Awaited<ReturnType<typeof watchBrowser>>;
+  socketDir?: string;
+  restart?: Promise<boolean>;
+  restarted?: number;
+}
+
 interface BrowserState {
   id: string;
+  group: ProfileGroup;
   queue: Promise<unknown>;
   injecting: boolean;
   secrets: Set<string>;
@@ -286,20 +310,12 @@ export function createAgentBrowserComputer(options: {
   let refSequence = 0;
   const discarded = new Set<string>();
   const runtimeRoot = resolve(options.dataRoot, 'runtime');
-  const ownerSession = 'owner';
-  const ownerProfile = resolve(runtimeRoot, 'profiles', ownerSession);
+  const profilesRoot = resolve(runtimeRoot, 'profiles');
   const attachOnly = resolve(runtimeRoot, 'attach-only');
   const incomingDownloads = resolve(runtimeRoot, 'incoming-downloads');
-  const owner: {
-    proxy?: ReturnType<typeof createBrowserProxy>;
-    cdpUrl?: string;
-    launching?: Promise<string>;
-    replaced?: boolean;
-    watch?: Awaited<ReturnType<typeof watchBrowser>>;
-    socketDir?: string;
-    restart?: Promise<boolean>;
-    restarted?: number;
-  } = {};
+  const groups = new Map<string, ProfileGroup>();
+  const sessionProfiles = new Map<string, string>();
+  let swept: Promise<void> | undefined;
   const screens = createScreenStore(runtimeRoot);
   const screenStatuses = new Map<string, ReturnType<NonNullable<Computer['screenStatus']>>>();
   const namespace = `sk-${createHash('sha256').update(runtimeRoot).digest('hex').slice(0, 12)}`;
@@ -391,13 +407,36 @@ export function createAgentBrowserComputer(options: {
     if (discarded.has(id)) throw new Error('This conversation was reset. Its browser is gone.');
   }
 
+  function groupFor(key: string): ProfileGroup {
+    if (!profileKeyPattern.test(key)) throw new Error('Invalid browser profile.');
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        session: browserSessionId(`owner-${key}`),
+        profile: resolve(profilesRoot, key),
+      };
+      groups.set(key, group);
+    }
+    return group;
+  }
+
+  function bind(id: string, botId: string) {
+    const thread = threadIdentity(id);
+    const key = browserProfileKey(botId);
+    if (!sessionProfiles.has(thread)) sessionProfiles.set(thread, key);
+  }
+
   function stateFor(id: string): BrowserState {
     if (disposed) throw new Error('The browser service has stopped.');
     assertNotDiscarded(id);
     let state = browsers.get(id);
     if (!state) {
+      const key = sessionProfiles.get(id) ?? mainProfile;
+      sessionProfiles.set(id, key);
       state = {
         id,
+        group: groupFor(key),
         queue: Promise.resolve(),
         injecting: false,
         secrets: new Set(),
@@ -516,7 +555,7 @@ export function createAgentBrowserComputer(options: {
   async function shutDown(state: BrowserState) {
     const socket = state.socket ?? (await daemonSocket(state).catch(() => undefined));
     for (const tab of sessionTabs(state))
-      if (tab !== state.targetId) await closeTab(tab).catch(() => {});
+      if (tab !== state.targetId) await closeTab(state.group, tab).catch(() => {});
     try {
       await command(state, { action: 'tab_close' }, { timeoutMs: 5000 });
       await command(state, { action: 'close' }, { timeoutMs: 5000 });
@@ -528,14 +567,14 @@ export function createAgentBrowserComputer(options: {
   }
 
   function sessionTabs(state: BrowserState) {
-    if (state.root && owner.watch?.open()) return owner.watch.tabs(state.root);
+    if (state.root && state.group.watch?.open()) return state.group.watch.tabs(state.root);
     return state.targetId ? [state.targetId] : [];
   }
 
-  function closeTab(tab: string) {
-    if (owner.watch?.open()) return owner.watch.closeTab(tab);
-    if (!owner.cdpUrl) return Promise.resolve({});
-    return ownerCommand(['tab', 'close', tab]).then(() => ({}));
+  function closeTab(group: ProfileGroup, tab: string) {
+    if (group.watch?.open()) return group.watch.closeTab(tab);
+    if (!group.cdpUrl) return Promise.resolve({});
+    return ownerCommand(group, ['tab', 'close', tab]).then(() => ({}));
   }
 
   function forgetTabs(state: BrowserState) {
@@ -545,8 +584,9 @@ export function createAgentBrowserComputer(options: {
   }
 
   async function followTabs(state: BrowserState, signal?: AbortSignal) {
-    if (!state.socket || !state.root || !owner.watch?.open()) return;
-    const tabs = owner.watch.tabs(state.root);
+    const watch = state.group.watch;
+    if (!state.socket || !state.root || !watch?.open()) return;
+    const tabs = watch.tabs(state.root);
     const opened = tabs.filter((tab) => !state.seenTabs.has(tab));
     for (const tab of tabs) state.seenTabs.add(tab);
     const next =
@@ -568,7 +608,7 @@ export function createAgentBrowserComputer(options: {
         signal?.aborted ||
         error instanceof DaemonTransportError ||
         !state.targetId ||
-        !owner.watch.tabs(state.root).includes(state.targetId)
+        !watch.tabs(state.root).includes(state.targetId)
       )
         throw error;
       return;
@@ -616,20 +656,18 @@ export function createAgentBrowserComputer(options: {
     );
     await Promise.all([socket, pidFile].map((path) => path && rm(path, { force: true })));
     delete state.socket;
-    for (const tab of sessionTabs(state)) await closeTab(tab).catch(() => {});
+    for (const tab of sessionTabs(state)) await closeTab(state.group, tab).catch(() => {});
     forgetTabs(state);
   }
 
-  async function killOwnerDaemon() {
-    if (!owner.socketDir) return;
-    const base = resolve(owner.socketDir, browserSessionId(ownerSession));
+  async function killOwnerDaemon(group: ProfileGroup) {
+    if (!group.socketDir) return;
+    const base = resolve(group.socketDir, group.session);
     const socket = `${base}.sock`;
     const pidFile = `${base}.pid`;
     const daemon = Number(await readFile(pidFile, 'utf8').catch(() => ''));
     await killGroups(
-      (await owned(daemon, 'environ', `AGENT_BROWSER_SESSION=${browserSessionId(ownerSession)}\0`))
-        ? [daemon]
-        : [],
+      (await owned(daemon, 'environ', `AGENT_BROWSER_SESSION=${group.session}\0`)) ? [daemon] : [],
     );
     await Promise.all([socket, pidFile].map((path) => rm(path, { force: true })));
   }
@@ -639,43 +677,45 @@ export function createAgentBrowserComputer(options: {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
     );
     stopped.catch(() => {});
+    const group = state.group;
     restarting.add(state);
     try {
-      owner.restart ??= (async () => {
+      group.restart ??= (async () => {
         const lock = /^(.+)-(\d+)$/.exec(
-          await readlink(resolve(ownerProfile, 'SingletonLock')).catch(() => ''),
+          await readlink(resolve(group.profile, 'SingletonLock')).catch(() => ''),
         );
         const browser = Number(lock?.[2]);
         if (
           lock?.[1] !== hostname() ||
-          !(await owned(browser, 'cmdline', `--user-data-dir=${ownerProfile}\0`)) ||
+          !(await owned(browser, 'cmdline', `--user-data-dir=${group.profile}\0`)) ||
           !signalProcess(browser, 0)
         )
           return false;
-        const others = () => [...browsers.values()].filter((entry) => !restarting.has(entry));
+        const others = () =>
+          [...browsers.values()].filter((entry) => entry.group === group && !restarting.has(entry));
         for (let waited = 0; others().some((entry) => entry.busy); waited += 250) {
           if (waited >= 60_000) return false;
           await delay(250);
         }
         if (others().some((entry) => entry.injecting || holding(entry))) return false;
-        if (Date.now() - (owner.restarted ?? 0) < 600_000) return false;
-        owner.restarted = Date.now();
-        owner.watch?.close();
-        delete owner.cdpUrl;
+        if (Date.now() - (group.restarted ?? 0) < 600_000) return false;
+        group.restarted = Date.now();
+        group.watch?.close();
+        delete group.cdpUrl;
         await killGroups([browser]);
-        await killOwnerDaemon();
+        await killOwnerDaemon(group);
         return true;
-      })().finally(() => delete owner.restart);
-      return await Promise.race([owner.restart, stopped]);
+      })().finally(() => delete group.restart);
+      return await Promise.race([group.restart, stopped]);
     } finally {
       restarting.delete(state);
     }
   }
 
-  async function ownerCommand(args: string[], signal?: AbortSignal) {
+  async function ownerCommand(group: ProfileGroup, args: string[], signal?: AbortSignal) {
     const result = await run(
       executable,
-      ['--namespace', namespace, '--session', browserSessionId(ownerSession), '--json', ...args],
+      ['--namespace', namespace, '--session', group.session, '--json', ...args],
       { cwd: runtimeRoot, env: serviceEnvironment(), signal, timeoutMs: 15_000 },
     );
     const response = JSON.parse(result.stdout.trim() || '{}') as {
@@ -697,54 +737,59 @@ export function createAgentBrowserComputer(options: {
     return { config, initScript };
   }
 
-  function ownerBrowser(saved: StoredScreen, signal?: AbortSignal): Promise<string> {
-    owner.launching ??= (async () => {
-      if (owner.cdpUrl) {
-        if (!owner.watch?.open()) await watchOwner(owner.cdpUrl).catch(() => {});
-        return owner.cdpUrl;
+  function ownerBrowser(
+    group: ProfileGroup,
+    saved: StoredScreen,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    group.launching ??= (async () => {
+      await group.closing;
+      if (group.cdpUrl) {
+        if (!group.watch?.open()) await watchOwner(group, group.cdpUrl).catch(() => {});
+        return group.cdpUrl;
       }
-      return launchOwner(saved, signal);
-    })().finally(() => delete owner.launching);
-    return owner.launching;
+      return launchOwner(group, saved, signal);
+    })().finally(() => delete group.launching);
+    return group.launching;
   }
 
-  async function launchOwner(saved: StoredScreen, signal?: AbortSignal) {
-    const { config, initScript } = await browserFiles();
-    if (!owner.replaced) {
-      owner.replaced = true;
+  async function sessionInfo(group: ProfileGroup) {
+    const info = await run(
+      executable,
+      ['--namespace', namespace, '--session', group.session, 'session', 'info', '--json'],
+      { cwd: runtimeRoot, env: serviceEnvironment(), timeoutMs: 30_000 },
+    ).catch(() => undefined);
+    return z
+      .object({ data: z.object({ socketDir: z.string() }) })
+      .safeParse(JSON.parse(info?.stdout.trim() || '{}')).data?.data.socketDir;
+  }
+
+  function sweepOnce(group: ProfileGroup) {
+    swept ??= (async () => {
       const service = { cwd: runtimeRoot, env: serviceEnvironment(), timeoutMs: 30_000 };
       await run(executable, ['--namespace', namespace, 'close', '--all'], service).catch(() => {});
-      const info = await run(
-        executable,
-        [
-          '--namespace',
-          namespace,
-          '--session',
-          browserSessionId(ownerSession),
-          'session',
-          'info',
-          '--json',
-        ],
-        service,
-      ).catch(() => undefined);
-      const socketDir = z
-        .object({ data: z.object({ socketDir: z.string() }) })
-        .safeParse(JSON.parse(info?.stdout.trim() || '{}')).data?.data.socketDir;
-      owner.socketDir = socketDir;
-      for (const profile of await readdir(resolve(runtimeRoot, 'profiles')).catch(() => []))
-        if (profile !== ownerSession)
-          await rm(resolve(runtimeRoot, 'profiles', profile), { recursive: true, force: true });
+      const socketDir = await sessionInfo(group);
+      for (const profile of await readdir(profilesRoot).catch(() => []))
+        if (!profileKeyPattern.test(profile))
+          await rm(resolve(profilesRoot, profile), { recursive: true, force: true });
       if (socketDir)
         for (const file of await readdir(socketDir).catch(() => []))
           if (file.endsWith('.target')) await rm(resolve(socketDir, file), { force: true });
-    }
-    owner.proxy ??= createBrowserProxy({ privateNetwork });
-    const proxyUrl = await owner.proxy.url();
+    })();
+    return swept;
+  }
+
+  async function launchOwner(group: ProfileGroup, saved: StoredScreen, signal?: AbortSignal) {
+    const { config, initScript } = await browserFiles();
+    await sweepOnce(group);
+    group.socketDir ??= await sessionInfo(group);
+    group.proxy ??= createBrowserProxy({ privateNetwork });
+    const proxyUrl = await group.proxy.url();
     const lockHost = /^(.+)-\d+$/.exec(
-      await readlink(resolve(ownerProfile, 'SingletonLock')).catch(() => ''),
+      await readlink(resolve(group.profile, 'SingletonLock')).catch(() => ''),
     )?.[1];
     if (lockHost !== undefined && lockHost !== hostname())
-      await rm(resolve(ownerProfile, 'SingletonLock'), { force: true });
+      await rm(resolve(group.profile, 'SingletonLock'), { force: true });
     const timeZone = browserTimeZone(saved.timeZone);
     const locale = browserLocale(saved.locale);
     const result = await run(
@@ -755,9 +800,9 @@ export function createAgentBrowserComputer(options: {
         '--namespace',
         namespace,
         '--session',
-        browserSessionId(ownerSession),
+        group.session,
         '--profile',
-        ownerProfile,
+        group.profile,
         ...(options.browserExecutable ? ['--executable-path', options.browserExecutable] : []),
         ...(headed ? ['--headed'] : []),
         '--no-webmcp',
@@ -803,54 +848,56 @@ export function createAgentBrowserComputer(options: {
           ? redactBrowserText(response.error, []).replace(internalPaths, '[browser data]')
           : undefined,
       );
-    const { cdpUrl } = await ownerCommand(['get', 'cdp-url'], signal);
+    const { cdpUrl } = await ownerCommand(group, ['get', 'cdp-url'], signal);
     if (typeof cdpUrl !== 'string' || !cdpUrl.startsWith('ws://127.0.0.1:'))
       throw new BrowserActionError('browser_start_failed');
-    await watchOwner(cdpUrl).catch(() => {});
-    owner.cdpUrl = cdpUrl;
+    await watchOwner(group, cdpUrl).catch(() => {});
+    group.cdpUrl = cdpUrl;
     return cdpUrl;
   }
 
-  async function watchOwner(cdpUrl: string) {
-    owner.watch?.close();
-    owner.watch = await (options.watch ?? watchBrowser)({
+  async function watchOwner(group: ProfileGroup, cdpUrl: string) {
+    group.watch?.close();
+    group.watch = await (options.watch ?? watchBrowser)({
       cdpUrl,
       closed: () => {
-        if (owner.cdpUrl === cdpUrl) delete owner.cdpUrl;
+        if (group.cdpUrl === cdpUrl) delete group.cdpUrl;
       },
       changed: () => {
-        for (const state of browsers.values()) for (const wake of state.views ?? []) wake();
+        for (const state of browsers.values())
+          if (state.group === group) for (const wake of state.views ?? []) wake();
       },
       incoming: incomingDownloads,
       initScript: withoutPasskeys,
       sessions: () =>
         [...browsers.values()].flatMap((state) =>
-          state.root
+          state.group === group && state.root
             ? [{ root: state.root, directory: resolve(runtimeRoot, 'downloads', state.id) }]
             : [],
         ),
     });
   }
 
-  async function downloadChannel() {
-    if (owner.watch?.open()) return;
-    if (!owner.cdpUrl) throw new Error('Open the file website first.');
-    await watchOwner(owner.cdpUrl);
+  async function downloadChannel(group: ProfileGroup) {
+    if (group.watch?.open()) return;
+    if (!group.cdpUrl) throw new Error('Open the file website first.');
+    await watchOwner(group, group.cdpUrl);
   }
 
   async function openWindow(state: BrowserState) {
-    if (!owner.socketDir) return;
-    const window = await owner.watch?.newWindow().catch(() => undefined);
+    const group = state.group;
+    if (!group.socketDir) return;
+    const window = await group.watch?.newWindow().catch(() => undefined);
     if (!window) return;
     try {
       await writeFile(
-        resolve(owner.socketDir, `${browserSessionId(state.id)}.target`),
+        resolve(group.socketDir, `${browserSessionId(state.id)}.target`),
         JSON.stringify({ targetId: window, url: 'about:blank', pinned: true }),
         { mode: 0o600 },
       );
       return window;
     } catch {
-      await closeTab(window).catch(() => {});
+      await closeTab(group, window).catch(() => {});
     }
   }
 
@@ -943,7 +990,7 @@ export function createAgentBrowserComputer(options: {
     if (action !== 'navigate' && action !== 'close')
       throw new Error('Reopen this page before continuing browser actions.');
     const { config, initScript } = await browserFiles();
-    const cdpUrl = await ownerBrowser(state.saved, options.signal);
+    const cdpUrl = await ownerBrowser(state.group, state.saved, options.signal);
     const timeZone = browserTimeZone(state.saved.timeZone);
     const attach = [
       '--config',
@@ -1036,9 +1083,9 @@ export function createAgentBrowserComputer(options: {
       if (failed) throw new DaemonCommandError(reason);
       return response.data ?? {};
     } finally {
-      if (window && window !== state.root) await closeTab(window).catch(() => {});
-      if (action !== 'close' && state.browser !== cdpUrl && !owner.watch?.open())
-        delete owner.cdpUrl;
+      if (window && window !== state.root) await closeTab(state.group, window).catch(() => {});
+      if (action !== 'close' && state.browser !== cdpUrl && !state.group.watch?.open())
+        delete state.group.cdpUrl;
     }
   }
 
@@ -1265,11 +1312,12 @@ export function createAgentBrowserComputer(options: {
   }
 
   async function alive(state: BrowserState) {
-    if (!state.socket || state.browser !== owner.cdpUrl) return false;
+    const group = state.group;
+    if (!state.socket || state.browser !== group.cdpUrl) return false;
     if (
       state.root &&
-      owner.watch?.open() &&
-      !(await owner.watch.openTabs(state.root).catch(() => [])).length
+      group.watch?.open() &&
+      !(await group.watch.openTabs(state.root).catch(() => [])).length
     )
       return false;
     return requestDaemon(
@@ -1746,7 +1794,7 @@ export function createAgentBrowserComputer(options: {
         const type = await evaluate(state, 'document.contentType', signal, { readOnly: true });
         if (type === 'application/pdf') url = current;
         else {
-          await downloadChannel();
+          await downloadChannel(state.group);
           const file =
             (await completedDownloads(directory))[0] ??
             (await nextDownload(directory, new Set(), signal));
@@ -1782,7 +1830,7 @@ export function createAgentBrowserComputer(options: {
             await evaluate(state, `delete window[${JSON.stringify(key)}]`).catch(() => {});
         }
       }
-      await downloadChannel();
+      await downloadChannel(state.group);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const capture = await createDownloadCapture(directory);
       const anchor = target ? undefined : `nod-download-${randomUUID()}`;
@@ -2845,6 +2893,37 @@ export function createAgentBrowserComputer(options: {
     });
   }
 
+  function releaseGroup(group: ProfileGroup) {
+    if (disposed || [...browsers.values()].some((entry) => entry.group === group)) return;
+    group.closing ??= (async () => {
+      group.watch?.close();
+      if (group.cdpUrl) await ownerCommand(group, ['close']).catch(() => {});
+      delete group.cdpUrl;
+      await killOwnerDaemon(group);
+      const proxy = group.proxy;
+      delete group.proxy;
+      await proxy?.dispose();
+    })().finally(() => delete group.closing);
+    return group.closing;
+  }
+
+  async function retire(botId: string): Promise<void> {
+    const key = browserProfileKey(botId);
+    if (key === mainProfile) throw new Error('The main browser profile cannot be removed.');
+    const group = groupFor(key);
+    await Promise.all(
+      [...browsers.values()]
+        .filter((entry) => entry.group === group)
+        .map((entry) => closeBrowser(entry.id)),
+    );
+    for (const [thread, profile] of sessionProfiles)
+      if (profile === key) sessionProfiles.delete(thread);
+    await releaseGroup(group);
+    await group.closing;
+    await rm(group.profile, { recursive: true, force: true });
+    groups.delete(key);
+  }
+
   async function closeBrowser(id: string, stale = false, idleAt?: number): Promise<void> {
     const state = browsers.get(threadIdentity(id));
     if (!state) return;
@@ -2865,6 +2944,7 @@ export function createAgentBrowserComputer(options: {
       for (const directory of state.uploads) await rm(directory, { recursive: true, force: true });
       state.uploads.clear();
       if (browsers.get(id) === state) browsers.delete(id);
+      await releaseGroup(state.group);
       screenStatuses.set(
         id,
         state.saved.capturedAt
@@ -2892,6 +2972,7 @@ export function createAgentBrowserComputer(options: {
 
   async function remove(id: string): Promise<void> {
     await closeBrowser(id);
+    sessionProfiles.delete(id);
     await Promise.all([
       rm(resolve(runtimeRoot, 'downloads', id), { recursive: true, force: true }),
       rm(resolve(runtimeRoot, `screen-${id}.capture.png`), { force: true }),
@@ -2915,6 +2996,8 @@ export function createAgentBrowserComputer(options: {
     typedLogin,
     view,
     screenStatus: (id) => screenStatuses.get(threadIdentity(id)) ?? { state: 'unavailable' },
+    bind,
+    retire,
     injectCredentials: tracked(injectCredentials),
     fillCard: tracked(fillCard),
     cardDestinations: tracked(cardDestinations),
@@ -2929,11 +3012,13 @@ export function createAgentBrowserComputer(options: {
     dispose: async () => {
       disposed = true;
       const results = await Promise.allSettled([...browsers.keys()].map((id) => closeBrowser(id)));
-      owner.watch?.close();
-      if (owner.cdpUrl) await ownerCommand(['close']).catch(() => {});
-      await killOwnerDaemon();
+      for (const group of groups.values()) {
+        group.watch?.close();
+        if (group.cdpUrl) await ownerCommand(group, ['close']).catch(() => {});
+        await killOwnerDaemon(group);
+      }
       await rm(cacheRoot, { recursive: true, force: true }).catch(() => {});
-      await owner.proxy?.dispose();
+      await Promise.allSettled([...groups.values()].map((group) => group.proxy?.dispose()));
       if (results.some((result) => result.status === 'rejected'))
         throw new Error('The browser service could not finish closing its sessions.');
     },

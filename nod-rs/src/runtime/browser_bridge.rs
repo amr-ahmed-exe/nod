@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
-const METHODS: &[&str] = &["act", "clear", "currentPage", "screenshot"];
+const METHODS: &[&str] = &["act", "clear", "currentPage", "retire", "screenshot"];
 
 #[derive(Debug, Clone)]
 pub struct BridgeError {
@@ -72,16 +72,17 @@ fn request_id() -> Result<String, BridgeError> {
     ))
 }
 
-fn valid_thread(thread: &str) -> bool {
-    !thread.is_empty()
-        && thread.len() <= 100
-        && thread
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn request_frame(
     data_dir: &Path,
+    bot: &str,
     thread: &str,
     method: &str,
     input: Option<&Value>,
@@ -91,7 +92,11 @@ fn request_frame(
             "That private browser method is not supported.",
         ));
     }
-    if !valid_thread(thread) {
+    if !valid_identifier(bot) {
+        return Err(BridgeError::unavailable("The browser bot ID is invalid."));
+    }
+    let retiring = method == "retire";
+    if !retiring && !valid_identifier(thread) {
         return Err(BridgeError::unavailable(
             "The browser thread ID is invalid.",
         ));
@@ -104,7 +109,10 @@ fn request_frame(
     request.insert("id".to_string(), json!(id.clone()));
     request.insert("namespace".to_string(), json!(namespace(data_dir)));
     request.insert("method".to_string(), json!(method));
-    request.insert("threadId".to_string(), json!(thread));
+    request.insert("botId".to_string(), json!(bot));
+    if !retiring {
+        request.insert("threadId".to_string(), json!(thread));
+    }
     if let Some(input) = input {
         request.insert("input".to_string(), input.clone());
     }
@@ -225,16 +233,21 @@ fn unfinished_message(method: &str, timeout: Duration) -> String {
     )
 }
 
+pub struct Session<'a> {
+    pub bot: &'a str,
+    pub thread: &'a str,
+}
+
 pub fn call(
     docker: &DockerTransport,
     container: &str,
     data_dir: &Path,
-    thread: &str,
+    session: Session<'_>,
     method: &str,
     input: Option<&Value>,
     timeout: Duration,
 ) -> Result<Value, BridgeError> {
-    let (id, frame) = request_frame(data_dir, thread, method, input)?;
+    let (id, frame) = request_frame(data_dir, session.bot, session.thread, method, input)?;
     let mut child: Child = command(docker, container)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -331,6 +344,7 @@ mod tests {
     fn frames_carry_the_namespace_thread_and_input_when_bridged() {
         let (id, frame) = request_frame(
             Path::new("/var/lib/nod"),
+            "bot-1",
             "thread-1",
             "act",
             Some(&json!({ "action": "open", "url": "https://example.com" })),
@@ -340,14 +354,20 @@ mod tests {
         assert_eq!(frame["request"]["id"], json!(id));
         assert_eq!(frame["request"]["method"], json!("act"));
         assert_eq!(frame["request"]["threadId"], json!("thread-1"));
+        assert_eq!(frame["request"]["botId"], json!("bot-1"));
         assert_eq!(frame["request"]["input"]["action"], json!("open"));
         assert_eq!(
             frame["request"]["namespace"],
             json!(namespace(Path::new("/var/lib/nod")))
         );
-        let (_, reading) =
-            request_frame(Path::new("/var/lib/nod"), "thread-1", "currentPage", None)
-                .expect("reading");
+        let (_, reading) = request_frame(
+            Path::new("/var/lib/nod"),
+            "main",
+            "thread-1",
+            "currentPage",
+            None,
+        )
+        .expect("reading");
         assert!(reading["request"].get("input").is_none());
     }
 
@@ -355,6 +375,7 @@ mod tests {
     fn screenshot_frames_carry_the_requested_format() {
         let (_, frame) = request_frame(
             Path::new("/var/lib/nod"),
+            "main",
             "thread-1",
             "screenshot",
             Some(&json!({ "format": "jpeg" })),
@@ -366,12 +387,31 @@ mod tests {
 
     #[test]
     fn frames_refuse_foreign_methods_and_threads() {
-        assert!(request_frame(Path::new("/data"), "thread", "deleteProfile", None).is_err());
-        assert!(request_frame(Path::new("/data"), "../thread", "currentPage", None).is_err());
-        assert!(request_frame(Path::new("/data"), "", "currentPage", None).is_err());
-        assert!(request_frame(Path::new("/data"), "thread", "act", None).is_err());
+        assert!(
+            request_frame(Path::new("/data"), "main", "thread", "deleteProfile", None).is_err()
+        );
+        assert!(
+            request_frame(Path::new("/data"), "main", "../thread", "currentPage", None).is_err()
+        );
+        assert!(request_frame(Path::new("/data"), "main", "", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "main", "thread", "act", None).is_err());
         let long = "a".repeat(101);
-        assert!(request_frame(Path::new("/data"), &long, "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "main", &long, "currentPage", None).is_err());
+        assert!(
+            request_frame(Path::new("/data"), "../bot", "thread", "currentPage", None).is_err()
+        );
+        assert!(request_frame(Path::new("/data"), "", "thread", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), &long, "thread", "currentPage", None).is_err());
+    }
+
+    #[test]
+    fn retiring_a_bot_sends_its_id_without_a_thread() {
+        let (_, frame) =
+            request_frame(Path::new("/data"), "bot-1", "", "retire", None).expect("retire");
+        assert_eq!(frame["request"]["method"], json!("retire"));
+        assert_eq!(frame["request"]["botId"], json!("bot-1"));
+        assert!(frame["request"].get("threadId").is_none());
+        assert!(request_frame(Path::new("/data"), "", "", "retire", None).is_err());
     }
 
     #[test]
