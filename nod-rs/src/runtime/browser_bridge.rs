@@ -11,7 +11,15 @@ use std::time::{Duration, Instant};
 const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
-const METHODS: &[&str] = &["act", "clear", "currentPage", "retire", "screenshot"];
+const METHODS: &[&str] = &[
+    "act",
+    "clear",
+    "control",
+    "currentPage",
+    "retire",
+    "screenshot",
+    "typedLogin",
+];
 
 #[derive(Debug, Clone)]
 pub struct BridgeError {
@@ -101,9 +109,19 @@ fn request_frame(
             "The browser thread ID is invalid.",
         ));
     }
-    if method == "act" && !input.is_some_and(Value::is_object) {
+    if matches!(method, "act" | "control") && !input.is_some_and(Value::is_object) {
         return Err(BridgeError::unavailable("The browser action is missing."));
     }
+    let since = if method == "typedLogin" {
+        Some(
+            input
+                .and_then(|value| value.get("since"))
+                .and_then(Value::as_u64)
+                .ok_or_else(|| BridgeError::unavailable("The sign-in check needs a start time."))?,
+        )
+    } else {
+        None
+    };
     let id = request_id()?;
     let mut request = serde_json::Map::new();
     request.insert("id".to_string(), json!(id.clone()));
@@ -113,7 +131,9 @@ fn request_frame(
     if !retiring {
         request.insert("threadId".to_string(), json!(thread));
     }
-    if let Some(input) = input {
+    if let Some(since) = since {
+        request.insert("since".to_string(), json!(since));
+    } else if let Some(input) = input {
         request.insert("input".to_string(), input.clone());
     }
     let frame = json!({ "type": "request", "request": Value::Object(request) });
@@ -402,6 +422,33 @@ mod tests {
         );
         assert!(request_frame(Path::new("/data"), "", "thread", "currentPage", None).is_err());
         assert!(request_frame(Path::new("/data"), &long, "thread", "currentPage", None).is_err());
+    }
+
+    #[test]
+    fn handoff_control_and_typed_login_reach_the_worker_in_its_shape() {
+        let input = json!({ "type": "click", "x": 10, "y": 20 });
+        let (_, frame) = request_frame(
+            Path::new("/data"),
+            "main",
+            "thread",
+            "control",
+            Some(&input),
+        )
+        .expect("control");
+        assert_eq!(frame["request"]["method"], json!("control"));
+        assert_eq!(frame["request"]["input"], input);
+        assert!(request_frame(Path::new("/data"), "main", "thread", "control", None).is_err());
+        let (_, frame) = request_frame(
+            Path::new("/data"),
+            "main",
+            "thread",
+            "typedLogin",
+            Some(&json!({ "since": 1700000000000u64 })),
+        )
+        .expect("typedLogin");
+        assert_eq!(frame["request"]["since"], json!(1700000000000u64));
+        assert!(frame["request"].get("input").is_none());
+        assert!(request_frame(Path::new("/data"), "main", "thread", "typedLogin", None).is_err());
     }
 
     #[test]
