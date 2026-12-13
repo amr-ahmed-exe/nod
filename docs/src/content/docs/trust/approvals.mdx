@@ -85,7 +85,7 @@ For a browser step, a page that changed after the card is shown stops the action
 
 ## Usage
 
-Connected app tools count as reads when the server marks them read-only with the MCP `readOnlyHint` annotation. Without the annotation, Nod falls back to the tool name. A tool marked as changing things always needs a card. The card shows the account name Nod saved for the connection, never one the model supplies, and control characters in the arguments are shown as spaces so they cannot add lines.
+Connected app tools count as reads only by their name. A server's `readOnlyHint` annotation is never trusted to skip a card, because a connected server is not part of the product. A tool the server marks as changing things always needs a card. The card shows the account name Nod saved for the connection, never one the model supplies, and control characters in the arguments are shown as spaces so they cannot add lines.
 
 **Usage** lists each approved or refused action, its thread, its time and its outcome. Known secret values are removed. Browser screenshots stay chat attachments.
 
