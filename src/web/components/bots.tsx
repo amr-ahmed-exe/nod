@@ -411,7 +411,7 @@ function RemoveBotDialog({
   );
 }
 
-const sidebarFootPaths = new Set(['/apps', '/channels', '/artifacts']);
+const sidebarFootPaths = new Set(['/jobs', '/apps', '/channels', '/artifacts']);
 
 export function BotNav({
   bots,
