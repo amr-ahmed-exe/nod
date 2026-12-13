@@ -762,10 +762,9 @@ pub fn list_model_choices(
                     .get("priceSheet")
                     .and_then(Value::as_str)
                     .unwrap_or(prices::BIFROST_DATASHEET);
-                if let Ok(index) = prices::fetch_index(sheet) {
-                    for choice in &mut choices {
-                        choice.pricing = index.pricing(&choice.id);
-                    }
+                let index = prices::fetch_index(sheet)?;
+                for choice in &mut choices {
+                    choice.pricing = index.pricing(&choice.id);
                 }
             }
             Ok(choices)
@@ -3277,6 +3276,31 @@ mod tests {
         assert_eq!(known.pricing.as_ref().unwrap()["input"], json!(1.0));
         let other = models.iter().find(|model| model.id == "unknown").unwrap();
         assert!(other.pricing.is_none());
+    }
+
+    #[test]
+    fn a_bifrost_price_sheet_that_fails_names_the_status() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let (body, status) = if req.url().contains("sheet") {
+                    ("gone", 503)
+                } else {
+                    ("{\"data\":[{\"id\":\"one-model\"}]}", 200)
+                };
+                let _ =
+                    req.respond(Response::from_string(body).with_status_code(StatusCode(status)));
+            }
+        });
+        let settings = json!({
+            "url": format!("http://127.0.0.1:{port}/v1"),
+            "priceSheet": format!("http://127.0.0.1:{port}/sheet")
+        });
+        let error = list_model_choices("bifrost", "", &settings).unwrap_err();
+        handle.join().unwrap();
+        assert!(error.contains("503"), "{error}");
     }
 
     #[test]

@@ -2809,7 +2809,10 @@ fn answer_approval_text(
     reply_to: Option<&str>,
 ) -> Option<String> {
     let thread = main_thread(store)?;
-    let card = reply_to.and_then(|provider_message| find_approval_id(store, provider_message));
+    let card = match reply_to {
+        Some(provider_message) => Some(find_approval_id(store, provider_message)?),
+        None => None,
+    };
     let decide = |id: &str, approved: bool| decide_approval(store, live, id, approved);
     let answered = super::approval_reply::answer_on_channel(
         store,
