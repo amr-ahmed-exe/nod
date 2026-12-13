@@ -360,7 +360,7 @@ function Workspace({
                 <RoomList
                   rooms={state?.rooms ?? []}
                   bots={bots}
-                  activeId={state?.roomId}
+                  activeId={path === '/' ? state?.roomId : undefined}
                   onOpen={openRoom}
                 />
               }

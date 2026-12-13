@@ -392,7 +392,7 @@
   height: 100%;
   min-height: 0;
 }
-:is(.chat-route, .bot-chat-route) > :not(.chat-top) {
+:is(.chat-route, .bot-chat-route) > :not(.chat-top, .chat-room) {
   flex: 1;
   min-height: 0;
 }

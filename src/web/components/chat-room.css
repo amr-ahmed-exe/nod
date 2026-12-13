@@ -53,7 +53,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 60px 16px 8px;
   border-bottom: 1px solid var(--border);
   font-size: var(--text-control);
 }
@@ -121,7 +121,7 @@
   background: var(--hover);
 }
 .room-row[aria-current='page'] {
-  background: var(--accent);
+  background: color-mix(in srgb, var(--surface-inset), var(--foreground) 4%);
 }
 .room-row > span {
   overflow: hidden;
