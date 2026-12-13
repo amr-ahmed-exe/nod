@@ -36,6 +36,7 @@ import {
   DaemonTransportError,
   type StoredScreen,
 } from './screens.ts';
+import { chooseTab, followTab, newTabMemory, type TabMemory } from './tabs.ts';
 import {
   completedDownloads,
   createDownloadCapture,
@@ -58,6 +59,7 @@ interface BrowserState {
   typed?: { value: string; origin: string; field: number; fresh: boolean; at: number };
   accounts?: { value: string; origin: string; at: number }[];
   pageSize?: [number, number];
+  tabs: TabMemory;
   signInMethods?: { document: string; origin: string; controls: Map<string, BoundSignInControl> };
   privateDocument?: string;
   sealedDocument?: string;
@@ -356,6 +358,7 @@ export function createAgentBrowserComputer(options: {
         secrets: new Set(),
         refs: new Map(),
         refVersions: new Map(),
+        tabs: newTabMemory(),
         uploads: new Set(),
         started: false,
         lastUsed: Date.now(),
@@ -642,6 +645,7 @@ export function createAgentBrowserComputer(options: {
       });
       state.recovered = false;
       state.pageSize = undefined;
+      state.tabs = newTabMemory();
       if (viewport)
         await command(
           state,
@@ -719,6 +723,29 @@ export function createAgentBrowserComputer(options: {
   async function browserTabs(state: BrowserState, signal?: AbortSignal) {
     const data = await command(state, { action: 'tab_list' }, { signal });
     return browserTabList.parse(data.tabs);
+  }
+
+  async function followTabs(state: BrowserState, signal?: AbortSignal) {
+    const tabs = await browserTabs(state, signal).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      if (error instanceof DaemonCommandError) return [];
+      throw error;
+    });
+    const target = followTab(tabs, state.tabs);
+    if (!target || tabs.find((tab) => tab.active)?.tabId === target) return;
+    try {
+      await command(state, { action: 'tab_switch', tabId: target }, { signal });
+    } catch (error) {
+      if (!(error instanceof DaemonCommandError)) throw error;
+      return;
+    }
+    state.pageSize = undefined;
+    if (viewport)
+      await command(
+        state,
+        { action: 'viewport', width: viewport.width, height: viewport.height },
+        { signal },
+      );
   }
 
   async function saveState(state: BrowserState) {
@@ -1027,6 +1054,7 @@ export function createAgentBrowserComputer(options: {
         if (!state.started) throw new BrowserActionError('browser_not_open');
         if (input.action !== 'reload' && (await privateDocumentOpen(state, signal)))
           throw new BrowserActionError('browser_card_paused');
+        await followTabs(state, signal);
         await onTarget(state, input, signal);
         if (input.action === 'tab_list') {
           const tabs = await browserTabs(state, signal);
@@ -1042,6 +1070,8 @@ export function createAgentBrowserComputer(options: {
         }
         if (input.action === 'tab_switch') {
           await command(state, { action: 'tab_switch', tabId: input.tabId }, { signal });
+          if (input.tabId) chooseTab(state.tabs, input.tabId);
+          state.pageSize = undefined;
         }
         if (input.action === 'click') {
           if (gesture) await movePointer(state, gesture, signal);
@@ -2091,19 +2121,31 @@ export function createAgentBrowserComputer(options: {
     });
   }
 
-  async function captureScreen(state: BrowserState, signal?: AbortSignal): Promise<Buffer> {
+  async function captureScreen(
+    state: BrowserState,
+    signal?: AbortSignal,
+    format: 'png' | 'jpeg' = 'png',
+  ): Promise<Buffer> {
     if (state.saved.navigationFailed) throw new BrowserActionError('browser_navigation_failed');
     if (state.recovered && state.saved.sensitive && !state.secrets.size)
       throw new Error('Reopen the login page before continuing this browser session.');
+    await followTabs(state, signal);
     await currentUrl(state, signal);
     if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
-    const path = resolve(runtimeRoot, `screen-${state.id}.capture.png`);
+    const jpeg = format === 'jpeg';
+    const path = resolve(runtimeRoot, `screen-${state.id}.capture.${jpeg ? 'jpg' : 'png'}`);
     const devtools = state.secrets.size ? await inspector(state) : undefined;
     try {
       await devtools?.mask(true, [...state.secrets], false);
       await observationCommand(
         state,
-        { action: 'screenshot', path, fullPage: false, annotate: false },
+        {
+          action: 'screenshot',
+          path,
+          fullPage: false,
+          annotate: false,
+          ...(jpeg && { format: 'jpeg', quality: 60 }),
+        },
         { signal },
       );
       if (await privateDocumentOpen(state, signal)) {
@@ -2114,7 +2156,10 @@ export function createAgentBrowserComputer(options: {
       await devtools?.mask(false).catch(() => {});
       devtools?.close();
     }
-    const buffer = await screens.accept(state.id, path);
+    const buffer = jpeg
+      ? await readFile(path).finally(() => rm(path, { force: true }))
+      : await screens.accept(state.id, path);
+    if (!buffer.length) throw new Error('The browser screenshot is empty.');
     state.saved.capturedAt = new Date().toISOString();
     await saveState(state);
     screenStatuses.set(state.id, { state: 'live', capturedAt: state.saved.capturedAt });
@@ -2142,6 +2187,7 @@ export function createAgentBrowserComputer(options: {
     if (state.injecting) throw new BrowserLockedError();
     return serialize(state, async () => {
       if (state.injecting) throw new BrowserLockedError();
+      await followTabs(state, signal);
       if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
       if (input.type === 'copy') {
         const devtools = await inspector(state, signal);
@@ -2284,7 +2330,11 @@ export function createAgentBrowserComputer(options: {
     }
   }
 
-  async function getScreenshot(id: string, signal?: AbortSignal): Promise<Buffer | null> {
+  async function getScreenshot(
+    id: string,
+    signal?: AbortSignal,
+    format?: 'png' | 'jpeg',
+  ): Promise<Buffer | null> {
     const state = await recoverBrowser(id);
     if (!state?.started) return lastKnownScreen(id);
     if (state.injecting) throw new BrowserLockedError();
@@ -2292,7 +2342,7 @@ export function createAgentBrowserComputer(options: {
       if (state.injecting) throw new BrowserLockedError();
       signal?.throwIfAborted();
       try {
-        return await captureScreen(state, signal);
+        return await captureScreen(state, signal, format);
       } catch (error) {
         signal?.throwIfAborted();
         if (!state.recovered || error instanceof BrowserLockedError) throw error;

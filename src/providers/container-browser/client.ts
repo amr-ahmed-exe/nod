@@ -459,8 +459,15 @@ export function createBridgeComputer(options: {
     }
   }
 
-  async function image(id: string, signal?: AbortSignal) {
-    const value = await call({ method: 'screenshot', threadId: threadIdentity(id) }, signal);
+  async function image(id: string, signal?: AbortSignal, format?: 'png' | 'jpeg') {
+    const value = await call(
+      {
+        method: 'screenshot',
+        threadId: threadIdentity(id),
+        ...(format && { input: { format } }),
+      },
+      signal,
+    );
     if (value === null) return null;
     if (
       typeof value !== 'string' ||

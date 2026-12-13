@@ -162,7 +162,11 @@ export interface Computer {
     input: BrowserUploadInput,
     signal?: AbortSignal,
   ): Promise<BrowserObservation>;
-  screenshot(threadId: string, signal?: AbortSignal): Promise<Buffer | null>;
+  screenshot(
+    threadId: string,
+    signal?: AbortSignal,
+    format?: 'png' | 'jpeg',
+  ): Promise<Buffer | null>;
   control(
     threadId: string,
     input: BrowserHandoffInput,

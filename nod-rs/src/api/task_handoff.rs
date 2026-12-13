@@ -23,6 +23,7 @@ const ALLOWED_AFTER_HANDOFF: [&str; 6] = [
     "skills",
     "SEARCH_TOOLS",
 ];
+pub const WAITING_ON_BROWSER: &str = "This task is waiting on an open browser handoff. Point the owner to the Browser panel or Open browser on the task card instead of sending a task reply.";
 pub const HANDED_OFF: &str = "Not run: this request is already handed to a task, which does this work. Do not repeat it in chat; answer the owner in one short line.";
 const PLANNED_CHECK: &str =
     "This task's planned check is due. Check what changed, then update or finish the task.";
@@ -658,6 +659,14 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
     };
     if request.is_empty() {
         return error("There is no owner message to forward.");
+    }
+    if ids.iter().any(|id| {
+        call.store.get("tasks", id).is_some_and(|task| {
+            task.get("browserHandoff").and_then(Value::as_bool) == Some(true)
+                && text(&task, "state") == "open"
+        })
+    }) {
+        return error(WAITING_ON_BROWSER);
     }
     let owner_message = latest_owner_message(call.store, call.thread).unwrap_or_default();
     let mut forwarded = Vec::new();
@@ -1312,6 +1321,38 @@ mod tests {
         assert!(hidden_from_background(&store, None).is_empty());
         let visible = bots::conversation_section(&store, &hidden_from_background(&store, None));
         assert!(visible.contains("Research the flight options"));
+    }
+
+    #[test]
+    fn a_reply_is_refused_while_the_task_waits_on_a_browser_handoff() {
+        let store = Store::open_in_memory().unwrap();
+        owner_says(
+            &store,
+            "u1",
+            "Sign in and check",
+            "2026-01-02T00:00:00.000Z",
+        );
+        call_with(
+            &store,
+            json!({ "action": "start", "title": "Check", "doneWhen": "d", "message": "On it.", "key": "c" }),
+        );
+        let id = text(&store.all("tasks")[0], "id");
+        let mut task = store.get("tasks", &id).unwrap();
+        task["browserHandoff"] = json!(true);
+        store.put("tasks", &id, &task).unwrap();
+        let refused = call_with(
+            &store,
+            json!({ "action": "reply", "ids": [id], "request": "Go on" }),
+        );
+        assert!(refused.is_error);
+        assert!(refused.content.contains("open browser handoff"));
+        task["browserHandoff"] = json!(false);
+        store.put("tasks", &id, &task).unwrap();
+        let accepted = call_with(
+            &store,
+            json!({ "action": "reply", "ids": [id], "request": "Go on" }),
+        );
+        assert!(!accepted.is_error);
     }
 
     #[test]

@@ -352,6 +352,19 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_frames_carry_the_requested_format() {
+        let (_, frame) = request_frame(
+            Path::new("/var/lib/nod"),
+            "thread-1",
+            "screenshot",
+            Some(&json!({ "format": "jpeg" })),
+        )
+        .unwrap();
+        assert_eq!(frame["request"]["method"], json!("screenshot"));
+        assert_eq!(frame["request"]["input"]["format"], json!("jpeg"));
+    }
+
+    #[test]
     fn frames_refuse_foreign_methods_and_threads() {
         assert!(request_frame(Path::new("/data"), "thread", "deleteProfile", None).is_err());
         assert!(request_frame(Path::new("/data"), "../thread", "currentPage", None).is_err());

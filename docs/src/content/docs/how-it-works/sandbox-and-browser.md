@@ -98,6 +98,8 @@ Chromium runs headed on a private virtual display. A snapshot returns the page a
 
 The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault.
 
+When a page opens a popup, such as a sign-in window, the session follows the new tab for its actions and for the handoff view, and returns to the page that opened it when the popup closes. The popup goes through the same public-address proxy as every other tab, and a `tab_switch` by the model stays in force until that tab closes. The handoff view streams JPEG frames of the active tab, no larger than 4 MiB each, in place of PNG; a screenshot attached to the chat stays PNG.
+
 ## Browser mutations
 
 Reading runs directly: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`. A screenshot becomes a chat attachment.

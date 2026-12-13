@@ -45,6 +45,7 @@ pub const TOOL_ACTIONS: &[&str] = &[
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
 const HANDOFF_CLOSED: &str = "The browser opens here when Nod hands it to you.";
 const FRAME_MIN_BYTES: usize = 8;
+const FRAME_MAX_BYTES: usize = 4 * 1024 * 1024;
 const HANDOFF_INPUT_BYTES: usize = 64 * 1024;
 const HANDOFF_INPUT_COUNT: usize = 200;
 const HANDOFF_TEXT_CHARS: usize = 4000;
@@ -375,6 +376,19 @@ fn valid_png(bytes: &[u8]) -> bool {
     !bytes.is_empty()
         && bytes.len() <= SCREEN_BYTES
         && bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+fn valid_jpeg(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= SCREEN_BYTES && bytes.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+fn valid_frame(bytes: &[u8]) -> bool {
+    (FRAME_MIN_BYTES..=FRAME_MAX_BYTES).contains(&bytes.len())
+        && (valid_png(bytes) || valid_jpeg(bytes))
+}
+
+fn frame_input() -> Option<Value> {
+    Some(json!({ "format": "jpeg" }))
 }
 
 fn unready_from(runtime_status: Option<&Value>, fallback: String) -> Reply {
@@ -1653,13 +1667,13 @@ fn handoff_navigate(ctx: &Ctx) -> Reply {
 }
 
 #[allow(clippy::result_large_err)]
-fn capture_png(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
+fn capture_frame(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
     match ctx
         .runtime
-        .browser_request(browser, "screenshot", None, SCREENSHOT_TIMEOUT)
+        .browser_request(browser, "screenshot", frame_input(), SCREENSHOT_TIMEOUT)
     {
         Ok(Value::String(encoded)) => match decode_base64(&encoded) {
-            Some(bytes) if bytes.len() >= FRAME_MIN_BYTES && valid_png(&bytes) => Ok(bytes),
+            Some(bytes) if valid_frame(&bytes) => Ok(bytes),
             _ => Err(Reply::json(
                 502,
                 json!({ "error": "The private browser screen could not be read." }),
@@ -1783,11 +1797,12 @@ impl std::io::Read for FrameStream {
             let frame = match self.runtime.browser_request(
                 &self.browser,
                 "screenshot",
-                None,
+                frame_input(),
                 SCREENSHOT_TIMEOUT,
             ) {
-                Ok(Value::String(encoded)) => decode_base64(&encoded)
-                    .filter(|bytes| bytes.len() >= FRAME_MIN_BYTES && valid_png(bytes)),
+                Ok(Value::String(encoded)) => {
+                    decode_base64(&encoded).filter(|bytes| valid_frame(bytes))
+                }
                 _ => None,
             };
             let Some(frame) = frame else {
@@ -1836,7 +1851,7 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
     let Some(browser) = active_handoff_browser(ctx, &turn_id) else {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
-    let bytes = match capture_png(ctx, &browser) {
+    let bytes = match capture_frame(ctx, &browser) {
         Ok(bytes) => bytes,
         Err(reply) => return reply,
     };
@@ -2388,6 +2403,21 @@ mod tests {
             .status,
             400
         );
+    }
+
+    #[test]
+    fn handoff_frames_accept_jpeg_and_png_within_the_web_cap() {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.resize(64, 0);
+        let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        png.resize(64, 0);
+        assert!(valid_frame(&jpeg));
+        assert!(valid_frame(&png));
+        assert!(!valid_frame(b"GIF89a-not-an-accepted-frame"));
+        assert!(!valid_frame(&jpeg[..4]));
+        jpeg.resize(FRAME_MAX_BYTES + 1, 0);
+        assert!(!valid_frame(&jpeg));
+        assert_eq!(frame_input(), Some(json!({ "format": "jpeg" })));
     }
 
     #[test]
