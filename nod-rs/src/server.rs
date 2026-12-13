@@ -8,7 +8,7 @@ use crate::runtime::storage;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TrySendError};
@@ -745,7 +745,7 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
         "Content-Type",
         "text/event-stream; charset=utf-8",
     );
-    push_header(&mut headers, "Cache-Control", "no-cache, no-store");
+    push_header(&mut headers, "Cache-Control", "no-store, no-transform");
     push_header(&mut headers, "Connection", "keep-alive");
     push_header(&mut headers, "X-Accel-Buffering", "no");
 
@@ -783,7 +783,7 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
     }
     if let Some((reader, content_type)) = stream {
         push_header(&mut headers, "Content-Type", &content_type);
-        push_header(&mut headers, "Cache-Control", "no-store");
+        push_header(&mut headers, "Cache-Control", "no-store, no-transform");
         for (name, val) in &extra_headers {
             push_header(&mut headers, name, val);
         }
@@ -798,9 +798,19 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
             "application/json; charset=utf-8".to_string(),
         )
     });
+    let accepts_gzip = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
+    let (bytes, compressed) = if accepts_gzip && content_type.starts_with("application/json") {
+        compress_json(bytes)
+    } else {
+        (bytes, false)
+    };
     let length = bytes.len();
     push_header(&mut headers, "Content-Type", &content_type);
     push_header(&mut headers, "Cache-Control", "no-store");
+    if compressed {
+        push_header(&mut headers, "Content-Encoding", "gzip");
+    }
+    push_header(&mut headers, "Vary", "Accept-Encoding");
     for (name, val) in &extra_headers {
         push_header(&mut headers, name, val);
     }
@@ -813,6 +823,39 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
     );
     add_security_headers(&mut response, cors_origin);
     let _ = request.respond(response);
+}
+
+const COMPRESS_MIN_BYTES: usize = 4 * 1024;
+const COMPRESS_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|part| {
+        let mut pieces = part.split(';');
+        let coding = pieces.next().unwrap_or_default().trim();
+        if !coding.eq_ignore_ascii_case("gzip") {
+            return false;
+        }
+        pieces
+            .filter_map(|parameter| parameter.trim().strip_prefix("q="))
+            .all(|quality| quality.trim().parse::<f32>().is_ok_and(|q| q > 0.0))
+    })
+}
+
+fn compress_json(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    if bytes.len() < COMPRESS_MIN_BYTES || bytes.len() > COMPRESS_MAX_BYTES {
+        return (bytes, false);
+    }
+    let mut encoder = flate2::write::GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 4),
+        flate2::Compression::fast(),
+    );
+    if encoder.write_all(&bytes).is_err() {
+        return (bytes, false);
+    }
+    match encoder.finish() {
+        Ok(packed) if packed.len() < bytes.len() => (packed, true),
+        _ => (bytes, false),
+    }
 }
 
 fn send_json_error(
@@ -1317,6 +1360,23 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_json_is_gzipped_only_when_the_client_accepts_it() {
+        assert!(accepts_gzip("br, gzip;q=0.5"));
+        assert!(!accepts_gzip("gzip;q=0, identity"));
+        assert!(!accepts_gzip("identity"));
+        let body = vec![b'a'; 20_000];
+        let (packed, compressed) = compress_json(body.clone());
+        assert!(compressed && packed.len() < body.len());
+        let mut restored = Vec::new();
+        flate2::read::GzDecoder::new(packed.as_slice())
+            .read_to_end(&mut restored)
+            .expect("gunzip");
+        assert_eq!(restored, body);
+        let (small, small_compressed) = compress_json(b"{}".to_vec());
+        assert!(!small_compressed && small == b"{}");
+    }
 
     #[test]
     fn query_values_decode_percent_escapes_and_plus() {

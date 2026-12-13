@@ -174,6 +174,18 @@ impl DockerTransport {
         self.run_with_input(args, None, timeout, false)
     }
 
+    pub fn run_recovering(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<wsl::CommandOutput, String> {
+        recover_daemon(
+            || self.run(args, timeout, false),
+            DAEMON_RECOVERY,
+            thread::sleep,
+        )
+    }
+
     /// Runs `docker <args>` with optional stdin input.
     pub fn run_with_input(
         &self,
@@ -202,6 +214,49 @@ impl DockerTransport {
             let arg_strings: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
             wsl::run_command(&self.exe, &arg_strings, &env, timeout, input)
         }
+    }
+}
+
+pub const DAEMON_RECOVERY: Duration = Duration::from_secs(15);
+
+pub fn daemon_unavailable(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "cannot connect to the docker daemon",
+        "is the docker daemon running",
+        "error during connect",
+        "write eof",
+        "connection refused",
+        "is restarting",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn recover_daemon<F, S>(
+    mut attempt: F,
+    window: Duration,
+    mut sleep: S,
+) -> Result<wsl::CommandOutput, String>
+where
+    F: FnMut() -> Result<wsl::CommandOutput, String>,
+    S: FnMut(Duration),
+{
+    let mut waited = Duration::ZERO;
+    let mut delay = Duration::from_millis(250);
+    loop {
+        let result = attempt();
+        let reason = match &result {
+            Ok(output) if output.success() => return result,
+            Ok(output) => output.combined(),
+            Err(error) => error.clone(),
+        };
+        if !daemon_unavailable(&reason) || waited >= window {
+            return result;
+        }
+        sleep(delay);
+        waited += delay;
+        delay = (delay * 2).min(Duration::from_secs(1));
     }
 }
 
@@ -459,6 +514,66 @@ mod tests {
         assert!(!transport.uses_direct_wsl());
         assert_eq!(transport.workspace_name("ignored"), "nod-workspace-demo");
         assert_eq!(transport.browser_name("ignored"), "nod-browser-demo");
+    }
+
+    fn output(code: i32, stderr: &str) -> wsl::CommandOutput {
+        wsl::CommandOutput {
+            code: Some(code),
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            timed_out: false,
+        }
+    }
+
+    #[test]
+    fn daemon_blips_are_retried_with_backoff_and_other_failures_are_not() {
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let result = recover_daemon(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Ok(output(
+                        1,
+                        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+                    ))
+                } else {
+                    Ok(output(0, ""))
+                }
+            },
+            DAEMON_RECOVERY,
+            |pause| pauses.push(pause),
+        )
+        .unwrap();
+        assert!(result.success());
+        assert_eq!(
+            pauses,
+            vec![Duration::from_millis(250), Duration::from_millis(500)]
+        );
+
+        let mut denied = 0;
+        let failed = recover_daemon(
+            || {
+                denied += 1;
+                Ok(output(1, "permission denied"))
+            },
+            DAEMON_RECOVERY,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(denied, 1);
+        assert!(!failed.success());
+
+        let mut stuck = 0;
+        let _ = recover_daemon(
+            || {
+                stuck += 1;
+                Err("write EOF".to_string())
+            },
+            DAEMON_RECOVERY,
+            |_| {},
+        );
+        assert!(stuck > 3 && stuck < 40);
     }
 
     #[test]

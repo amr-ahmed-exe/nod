@@ -481,6 +481,8 @@ pub fn resolve_and_validate_with(
             ));
         }
     }
+    let mut ips = ips;
+    ips.sort_by_key(|ip| ip.is_ipv6());
     let resolved_ips = ips
         .into_iter()
         .map(|ip| SocketAddr::new(ip, port))
@@ -693,6 +695,45 @@ mod tests {
         fn resolve(&self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, String> {
             Err("nxdomain internal.secret.corp".to_string())
         }
+    }
+
+    #[test]
+    fn public_answers_pin_ipv4_first_and_a_private_answer_still_blocks() {
+        let resolver = FlippingResolver {
+            calls: AtomicUsize::new(0),
+            first: vec![
+                "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap(),
+                "93.184.216.34".parse().unwrap(),
+            ],
+            second: vec![],
+        };
+        let target = resolve_and_validate_with(
+            "https://api.example.io/v1",
+            RequestClass::AppCatalog,
+            false,
+            false,
+            &resolver,
+        )
+        .unwrap();
+        assert!(target.resolved_ips[0].is_ipv4());
+        assert!(target.resolved_ips[1].is_ipv6());
+        let mixed = FlippingResolver {
+            calls: AtomicUsize::new(0),
+            first: vec![
+                "2606:2800:220:1::1".parse().unwrap(),
+                "10.0.0.5".parse().unwrap(),
+            ],
+            second: vec![],
+        };
+        let blocked = resolve_and_validate_with(
+            "https://api.example.io/v1",
+            RequestClass::AppCatalog,
+            false,
+            false,
+            &mixed,
+        )
+        .unwrap_err();
+        assert_eq!(blocked.class, OutboundErrorClass::PrivateIpRejected);
     }
 
     #[test]

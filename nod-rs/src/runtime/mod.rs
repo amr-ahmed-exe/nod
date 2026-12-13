@@ -460,10 +460,9 @@ impl RuntimeManager {
             };
             if let Some(docker) = docker {
                 for container in [browser_container(&identity), workspace_container(&identity)] {
-                    let _ = docker.run(
+                    let _ = docker.run_recovering(
                         &["stop", "--time", STOP_TIMEOUT_SECS, &container],
                         Duration::from_secs(30),
-                        false,
                     );
                 }
             }
@@ -1597,6 +1596,20 @@ fn default_container_memory(total_memory_bytes: Option<u64>, is_browser: bool) -
     }
 }
 
+fn browser_scratch_sizes(browser_memory: &str) -> (String, String) {
+    if browser_memory == "768m" {
+        (
+            "/tmp:size=256m".to_string(),
+            "/home/node:uid=1000,gid=1000,mode=700,size=64m".to_string(),
+        )
+    } else {
+        (
+            "/tmp:size=512m".to_string(),
+            "/home/node:uid=1000,gid=1000,mode=700,size=128m".to_string(),
+        )
+    }
+}
+
 fn host_total_memory_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -1736,6 +1749,7 @@ fn ensure_browser_container(
         return Ok(());
     }
     let browser_mem = container_memory_budget("NOD_BROWSER_MEMORY", true);
+    let (browser_tmp, browser_home) = browser_scratch_sizes(&browser_mem);
     let out = docker
         .run(
             &[
@@ -1764,9 +1778,9 @@ fn ensure_browser_container(
                 "--shm-size",
                 "256m",
                 "--tmpfs",
-                "/tmp:size=512m",
+                &browser_tmp,
                 "--tmpfs",
-                "/home/node:uid=1000,gid=1000,mode=700,size=128m",
+                &browser_home,
                 "--volume",
                 &data_vol,
                 &image.reference,
@@ -2012,6 +2026,8 @@ mod tests {
         assert_eq!(default_container_memory(Some(sixteen_gb), false), "1g");
         assert_eq!(default_container_memory(Some(sixteen_gb), true), "1g");
         assert_eq!(default_container_memory(None, false), "1g");
+        assert_eq!(browser_scratch_sizes("768m").0, "/tmp:size=256m");
+        assert_eq!(browser_scratch_sizes("1g").0, "/tmp:size=512m");
     }
 
     #[test]

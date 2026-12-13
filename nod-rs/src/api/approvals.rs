@@ -22,9 +22,10 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if ctx.path == "/api/approvals" && ctx.method == "GET" {
         let thread = ctx.param("threadId");
-        return Some(Reply::ok(json!({
-            "approvals": list(ctx.store, thread.as_deref())
-        })));
+        return Some(match list(ctx.store, thread.as_deref()) {
+            Ok(rows) => Reply::ok(json!({ "approvals": rows })),
+            Err(error) => Reply::error(500, error),
+        });
     }
     let rest = ctx.path.strip_prefix("/api/approvals/")?;
     let id = rest.strip_suffix("/decision")?;
@@ -117,28 +118,27 @@ pub fn request_with_preview(
     let at = iso_now();
     let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &at);
     let ttl_start = crate::util::iso(crate::util::now() - chrono::Duration::minutes(TTL_MINUTES));
-    for approval in store.all(COLLECTION) {
-        if text(&approval, "owner") != crate::api::OWNER
-            || text(&approval, "threadId") != thread
-            || text(&approval, "hash") != hash
+    let in_thread = store.try_matching_any(COLLECTION, &[("threadId", &[thread.to_string()])])?;
+    for approval in in_thread.iter() {
+        if text(approval, "owner") != crate::api::OWNER
+            || text(approval, "threadId") != thread
+            || text(approval, "hash") != hash
         {
             continue;
         }
-        let status = text(&approval, "status");
+        let status = text(approval, "status");
         if status == "denied" || status == "expired" || status == "failed" {
-            if text(&approval, "createdAt") > ttl_start {
-                return Ok(public_view(&approval));
+            if text(approval, "createdAt") > ttl_start {
+                return Ok(public_view(approval));
             }
             continue;
         }
-        return Ok(public_view(&approval));
+        return Ok(public_view(approval));
     }
-    let pending = store
-        .all(COLLECTION)
-        .into_iter()
+    let pending = in_thread
+        .iter()
         .filter(|approval| {
             text(approval, "owner") == crate::api::OWNER
-                && text(approval, "threadId") == thread
                 && text(approval, "status") == "pending"
                 && !is_expired(approval)
         })
@@ -343,18 +343,21 @@ fn execute(
     }
 }
 
-pub fn list(store: &Store, thread: Option<&str>) -> Vec<Value> {
+pub fn list(store: &Store, thread: Option<&str>) -> Result<Vec<Value>, String> {
     let now = iso_now();
-    let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &now);
-    let mut rows: Vec<Value> = store
-        .all(COLLECTION)
+    store.expire_pending_approvals_tx(crate::api::OWNER, &now)?;
+    let limit = LIST_LIMIT as i64 * 4;
+    let newest = match thread {
+        Some(thread) => store.try_newest_in_thread(COLLECTION, thread, limit)?,
+        None => store.try_newest_by_field(COLLECTION, "owner", crate::api::OWNER, limit)?,
+    };
+    let mut rows: Vec<Value> = newest
         .into_iter()
         .filter(|approval| text(approval, "owner") == crate::api::OWNER)
-        .filter(|approval| thread.is_none_or(|value| text(approval, "threadId") == value))
         .collect();
     rows.sort_by_key(|approval| std::cmp::Reverse(text(approval, "createdAt")));
     rows.truncate(LIST_LIMIT);
-    rows.iter().map(public_view).collect()
+    Ok(rows.iter().map(public_view).collect())
 }
 
 fn public_view(approval: &Value) -> Value {
@@ -815,7 +818,7 @@ mod tests {
         );
         assert!(!covered_result.is_error, "{}", covered_result.content);
         assert!(!store.exists("schedules", &covered_id));
-        assert_eq!(list(&store, Some(thread)).len(), 1);
+        assert_eq!(list(&store, Some(thread)).expect("list").len(), 1);
 
         let denied_schedule =
             schedules::create_from_chat(&store, &live, "Old reminders", "0 7 * * *", "Old prompt")
@@ -873,7 +876,7 @@ mod tests {
         let mut stored = store.get(COLLECTION, &expiring_approval).unwrap();
         stored["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
         store.put(COLLECTION, &expiring_approval, &stored).unwrap();
-        let swept = list(&store, Some(thread));
+        let swept = list(&store, Some(thread)).expect("list");
         let expired = swept
             .iter()
             .find(|row| text(row, "id") == expiring_approval)

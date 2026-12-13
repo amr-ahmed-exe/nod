@@ -200,28 +200,16 @@ fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
     cancelled
 }
 
-pub fn messages(store: &Store, thread: &str) -> Vec<Value> {
+pub fn try_messages(store: &Store, thread: &str) -> Result<Vec<Value>, String> {
     let cleared = text(&thread_meta(store, thread), "chatClearedAt");
-    store
-        .all("messages")
-        .into_iter()
-        .filter(|message| {
-            if message.get("threadId").and_then(Value::as_str) != Some(thread) {
-                return false;
-            }
-            if message
-                .get("hiddenAt")
-                .map(|value| !value.is_null())
-                .unwrap_or(false)
-            {
-                return false;
-            }
-            if cleared.is_empty() || !text(message, "taskId").is_empty() {
-                return true;
-            }
-            text(message, "createdAt") >= cleared
-        })
-        .collect()
+    store.try_thread_messages(thread, &cleared)
+}
+
+pub fn messages(store: &Store, thread: &str) -> Vec<Value> {
+    try_messages(store, thread).unwrap_or_else(|error| {
+        eprintln!("Could not load the chat history: {error}");
+        Vec::new()
+    })
 }
 
 pub fn message_view(message: &Value) -> Value {
@@ -293,6 +281,10 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         Some(room.bot_id.as_str())
     };
     let cleared = text(&thread_meta(ctx.store, &room.thread_id), "chatClearedAt");
+    let thread_tasks = match tasks::threads_tasks(ctx.store, &thread_ids) {
+        Ok(rows) => rows,
+        Err(error) => return Reply::error(500, error),
+    };
     let mut body = json!({
         "threadId": room.thread_id,
         "botId": room.bot_id,
@@ -301,7 +293,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "turns": all_turns,
         "activity": activity,
         "bots": super::bot_view::summaries(ctx.store),
-        "tasks": tasks::threads_tasks(ctx.store, &thread_ids),
+        "tasks": thread_tasks,
         "agents": agents::agent_views(ctx.store),
         "rooms": agents::room_views(ctx.store),
         "roomId": room.room_id,
@@ -463,7 +455,10 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
         return Reply::error(404, "Message not found.");
     }
     let thread = text(&target, "threadId");
-    let mut rows = messages(ctx.store, &thread);
+    let mut rows = match try_messages(ctx.store, &thread) {
+        Ok(rows) => rows,
+        Err(error) => return Reply::error(500, error),
+    };
     let target_at = text(&target, "createdAt");
     rows.sort_by_key(|message| text(message, "createdAt"));
     if let Some(instant) = parse_iso(&target_at) {
@@ -1753,13 +1748,16 @@ fn wait_for_scheduled_retry(store: &Store, turn_id: &str, delay: std::time::Dura
 }
 
 fn scheduled_side_effect_started(store: &Store, thread: &str) -> bool {
-    store.all("approvals").into_iter().any(|approval| {
-        text(&approval, "threadId") == thread
-            && matches!(
-                text(&approval, "status").as_str(),
-                "confirmed" | "executing" | "uncertain" | "done"
-            )
-    })
+    store
+        .newest_in_thread("approvals", thread, 200)
+        .iter()
+        .any(|approval| {
+            text(approval, "threadId") == thread
+                && matches!(
+                    text(approval, "status").as_str(),
+                    "confirmed" | "executing" | "uncertain" | "done"
+                )
+        })
 }
 
 pub fn accept_channel_reply(
@@ -4219,6 +4217,46 @@ mod tests {
             },
         );
         (result, calls)
+    }
+
+    #[test]
+    fn thread_history_is_filtered_in_the_query_by_thread_hidden_and_clear_marker() {
+        let store = Store::open_in_memory().unwrap();
+        let put = |id: &str, thread: &str, at: &str, extra: Value| {
+            let mut message = json!({ "id": id, "threadId": thread, "createdAt": at, "text": id });
+            crate::db::merge(&mut message, &extra);
+            store.put("messages", id, &message).unwrap();
+        };
+        put("old", "main", "2026-01-01T00:00:00.000Z", json!({}));
+        put(
+            "task",
+            "main",
+            "2026-01-01T00:00:01.000Z",
+            json!({ "taskId": "t1" }),
+        );
+        put("new", "main", "2026-01-03T00:00:00.000Z", json!({}));
+        put(
+            "hidden",
+            "main",
+            "2026-01-03T00:00:01.000Z",
+            json!({ "hiddenAt": "x" }),
+        );
+        put("other", "side", "2026-01-03T00:00:02.000Z", json!({}));
+        let ids =
+            |rows: Vec<Value>| -> Vec<String> { rows.iter().map(|row| text(row, "id")).collect() };
+        assert_eq!(
+            ids(try_messages(&store, "main").unwrap()),
+            vec!["old", "task", "new"]
+        );
+        set_thread_meta(
+            &store,
+            "main",
+            json!({ "chatClearedAt": "2026-01-02T00:00:00.000Z" }),
+        );
+        assert_eq!(
+            ids(try_messages(&store, "main").unwrap()),
+            vec!["task", "new"]
+        );
     }
 
     #[test]

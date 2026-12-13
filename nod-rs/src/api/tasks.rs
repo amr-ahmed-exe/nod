@@ -126,13 +126,37 @@ struct Snapshot<'a> {
 }
 
 impl<'a> Snapshot<'a> {
-    fn load(store: &'a Store) -> Self {
-        Self {
+    fn load(store: &'a Store, tasks: &[Value]) -> Result<Self, String> {
+        let ids: Vec<String> = tasks.iter().map(|task| text(task, "id")).collect();
+        let turn_ids: Vec<String> = tasks
+            .iter()
+            .map(|task| text(task, "turnId"))
+            .filter(|id| !id.is_empty())
+            .collect();
+        let sessions: Vec<String> = tasks
+            .iter()
+            .map(|task| text(task, "sessionId"))
+            .filter(|id| !id.is_empty())
+            .collect();
+        let turns = store.try_matching_any(
+            "turns",
+            &[
+                ("taskId", &ids),
+                ("id", &turn_ids),
+                ("sessionId", &sessions),
+            ],
+        )?;
+        let mut linked_turns: Vec<String> = turns.iter().map(|turn| text(turn, "id")).collect();
+        linked_turns.sort();
+        linked_turns.dedup();
+        let messages =
+            store.try_matching_any("messages", &[("taskId", &ids), ("turnId", &linked_turns)])?;
+        Ok(Self {
             store,
-            turns: store.all("turns"),
-            messages: store.all("messages"),
+            turns,
+            messages,
             bot_threads: super::bot_view::thread_bot_map(store),
-        }
+        })
     }
 
     fn turns_for(&self, task: &Value) -> Vec<&Value> {
@@ -451,13 +475,16 @@ impl<'a> Snapshot<'a> {
 }
 
 fn list(ctx: &Ctx) -> Reply {
-    let snapshot = Snapshot::load(ctx.store);
     let tasks: Vec<Value> = ctx
         .store
         .all("tasks")
         .into_iter()
         .filter(|task| owned(task, ctx.owner))
         .collect();
+    let snapshot = match Snapshot::load(ctx.store, &tasks) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::error(500, error),
+    };
     let views: Vec<Value> = select_rows(tasks)
         .iter()
         .map(|task| snapshot.task_view(task))
@@ -465,25 +492,28 @@ fn list(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(views))
 }
 
-pub fn threads_tasks(store: &Store, threads: &[&str]) -> Vec<Value> {
-    let snapshot = Snapshot::load(store);
-    let tasks: Vec<Value> = store
+pub fn threads_tasks(store: &Store, threads: &[&str]) -> Result<Vec<Value>, String> {
+    let owned_tasks: Vec<Value> = store
         .all("tasks")
         .into_iter()
+        .filter(|task| owned(task, crate::api::OWNER))
+        .collect();
+    let snapshot = Snapshot::load(store, &owned_tasks)?;
+    let tasks: Vec<Value> = owned_tasks
+        .into_iter()
         .filter(|task| {
-            owned(task, crate::api::OWNER)
-                && (threads.contains(&text(task, "threadId").as_str())
-                    || threads.contains(&text(task, "id").as_str())
-                    || snapshot
-                        .turns_for(task)
-                        .iter()
-                        .any(|turn| threads.contains(&text(turn, "threadId").as_str())))
+            threads.contains(&text(task, "threadId").as_str())
+                || threads.contains(&text(task, "id").as_str())
+                || snapshot
+                    .turns_for(task)
+                    .iter()
+                    .any(|turn| threads.contains(&text(turn, "threadId").as_str()))
         })
         .collect();
-    select_rows(tasks)
+    Ok(select_rows(tasks)
         .iter()
         .map(|task| snapshot.task_view(task))
-        .collect()
+        .collect())
 }
 
 fn detail(ctx: &Ctx, id: &str) -> Reply {
@@ -493,7 +523,10 @@ fn detail(ctx: &Ctx, id: &str) -> Reply {
     let Some(task) = stored_task(ctx, id) else {
         return Reply::error(404, "Task not found.");
     };
-    let snapshot = Snapshot::load(ctx.store);
+    let snapshot = match Snapshot::load(ctx.store, std::slice::from_ref(&task)) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::error(500, error),
+    };
     Reply::ok(json!({
         "task": snapshot.task_view(&task),
         "events": snapshot.events(&task)
@@ -690,7 +723,10 @@ fn set_model(ctx: &Ctx, id: &str) -> Reply {
         }
         ctx.refresh();
     }
-    let snapshot = Snapshot::load(ctx.store);
+    let snapshot = match Snapshot::load(ctx.store, std::slice::from_ref(&task)) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::error(500, error),
+    };
     Reply::ok(snapshot.task_view(&task))
 }
 
@@ -704,7 +740,10 @@ fn schedule_draft(ctx: &Ctx, id: &str) -> Reply {
     if text(&task, "state") != "done" {
         return Reply::error(404, "Completed task not found.");
     }
-    let snapshot = Snapshot::load(ctx.store);
+    let snapshot = match Snapshot::load(ctx.store, std::slice::from_ref(&task)) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::error(500, error),
+    };
     let mut linked: Vec<&Value> = snapshot
         .messages_for(&task)
         .into_iter()
@@ -817,7 +856,10 @@ fn stop(ctx: &Ctx, id: &str) -> Reply {
     let Some(mut task) = stored_task(ctx, id) else {
         return Reply::error(404, "Task not found.");
     };
-    let snapshot = Snapshot::load(ctx.store);
+    let snapshot = match Snapshot::load(ctx.store, std::slice::from_ref(&task)) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::error(500, error),
+    };
     let now = iso_now();
     let turns: Vec<Value> = snapshot
         .turns_for(&task)
@@ -1717,7 +1759,7 @@ mod tests {
             )
             .expect("turn");
 
-        let rows = threads_tasks(&store, &["main"]);
+        let rows = threads_tasks(&store, &["main"]).expect("tasks");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], json!("10000000-0000-4000-8000-000000000001"));
     }

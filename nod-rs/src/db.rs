@@ -208,6 +208,18 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_approvals_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='approvals';
+                 CREATE INDEX IF NOT EXISTS docs_messages_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_messages_turn
+                    ON docs((body->>'turnId'))
+                    WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_turns_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_session
+                    ON docs((body->>'sessionId'))
+                    WHERE collection='turns';
                  CREATE INDEX IF NOT EXISTS docs_messages_text_search
                     ON docs USING gin (to_tsvector('english',coalesce(body->>'text','')))
                     WHERE collection='messages';
@@ -260,36 +272,42 @@ impl Store {
         .unwrap_or(false)
     }
 
-    pub fn get(&self, collection: &str, id: &str) -> Option<Value> {
-        let mut client = self.connect().ok()?;
+    pub fn try_get(&self, collection: &str, id: &str) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt(
                 "SELECT body FROM docs WHERE collection=$1 AND id=$2",
                 &[&collection, &id],
             )
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
+    }
+
+    pub fn get(&self, collection: &str, id: &str) -> Option<Value> {
+        report("read", self.try_get(collection, id)).flatten()
     }
 
     pub fn exists(&self, collection: &str, id: &str) -> bool {
         self.get(collection, id).is_some()
     }
 
+    pub fn try_pairs(&self, collection: &str) -> Result<Vec<(String, Value)>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT id, body FROM docs WHERE collection=$1 ORDER BY seq",
+                &[&collection],
+            )
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| (row.get(0), row.get(1)))
+                    .collect()
+            })
+            .map_err(read_failure)
+    }
+
     pub fn pairs(&self, collection: &str) -> Vec<(String, Value)> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
-        match client.query(
-            "SELECT id, body FROM docs WHERE collection=$1 ORDER BY seq",
-            &[&collection],
-        ) {
-            Ok(rows) => rows
-                .into_iter()
-                .map(|row| (row.get(0), row.get(1)))
-                .collect(),
-            Err(_) => Vec::new(),
-        }
+        report("read", self.try_pairs(collection)).unwrap_or_default()
     }
 
     pub fn on_or_after_day(&self, collection: &str, fields: &[&str], day: &str) -> Vec<Value> {
@@ -317,17 +335,78 @@ impl Store {
             .collect()
     }
 
-    pub fn delete(&self, collection: &str, id: &str) -> bool {
+    pub fn try_delete(&self, collection: &str, id: &str) -> Result<bool, String> {
         self.execute(
             "DELETE FROM docs WHERE collection=$1 AND id=$2",
             &[&collection, &id],
         )
         .map(|count| count > 0)
-        .unwrap_or(false)
+    }
+
+    pub fn delete(&self, collection: &str, id: &str) -> bool {
+        report("delete", self.try_delete(collection, id)).unwrap_or(false)
+    }
+
+    pub fn try_clear(&self, collection: &str) -> Result<(), String> {
+        self.execute("DELETE FROM docs WHERE collection=$1", &[&collection])
+            .map(|_| ())
     }
 
     pub fn clear(&self, collection: &str) {
-        let _ = self.execute("DELETE FROM docs WHERE collection=$1", &[&collection]);
+        report("delete", self.try_clear(collection));
+    }
+
+    pub fn try_matching_any(
+        &self,
+        collection: &str,
+        fields: &[(&str, &[String])],
+    ) -> Result<Vec<Value>, String> {
+        let wanted: Vec<(&str, &[String])> = fields
+            .iter()
+            .copied()
+            .filter(|(_, values)| !values.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from("SELECT body FROM docs WHERE collection=$1 AND (");
+        let mut params: Vec<&(dyn postgres::types::ToSql + Sync)> = vec![&collection];
+        for (index, (field, values)) in wanted.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(" OR ");
+            }
+            let column = if *field == "id" {
+                "id".to_string()
+            } else {
+                format!("body->>'{}'", field.replace('\'', ""))
+            };
+            sql.push_str(&format!("{column} = ANY(${})", index + 2));
+            params.push(values);
+        }
+        sql.push_str(") ORDER BY seq");
+        let mut client = self.connect()?;
+        client
+            .query(&sql, &params)
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn try_thread_messages(
+        &self,
+        thread_id: &str,
+        cleared_at: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'threadId'=$1
+                   AND (body->'hiddenAt' IS NULL OR body->'hiddenAt'='null'::jsonb)
+                   AND ($2::text='' OR coalesce(body->>'taskId','')<>'' OR body->>'createdAt' >= $2)
+                 ORDER BY seq",
+                &[&thread_id, &cleared_at],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
     }
 
     pub fn patch(&self, collection: &str, id: &str, patch: &Value) -> Option<Value> {
@@ -353,10 +432,13 @@ impl Store {
         Some(current)
     }
 
-    pub fn newest_in_thread(&self, collection: &str, thread_id: &str, limit: i64) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    pub fn try_newest_in_thread(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query(
                 "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
@@ -364,7 +446,33 @@ impl Store {
                 &[&collection, &thread_id, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
+    }
+
+    pub fn newest_in_thread(&self, collection: &str, thread_id: &str, limit: i64) -> Vec<Value> {
+        report(
+            "read",
+            self.try_newest_in_thread(collection, thread_id, limit),
+        )
+        .unwrap_or_default()
+    }
+
+    pub fn try_newest_by_field(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>$2=$3
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
+                &[&collection, &field, &value, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
     }
 
     pub fn newest_by_field(
@@ -374,17 +482,11 @@ impl Store {
         value: &str,
         limit: i64,
     ) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
-        client
-            .query(
-                "SELECT body FROM docs WHERE collection=$1 AND body->>$2=$3
-                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
-                &[&collection, &field, &value, &limit],
-            )
-            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+        report(
+            "read",
+            self.try_newest_by_field(collection, field, value, limit),
+        )
+        .unwrap_or_default()
     }
 
     pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Vec<Value> {
@@ -577,12 +679,17 @@ impl Store {
             .map(|row| row.get(0))
     }
 
-    pub fn set_setting(&self, key: &str, value: &Value) {
-        let _ = self.execute(
+    pub fn try_set_setting(&self, key: &str, value: &Value) -> Result<(), String> {
+        self.execute(
             "INSERT INTO settings(key,body) VALUES($1,$2)
              ON CONFLICT(key) DO UPDATE SET body=EXCLUDED.body",
             &[&key, value],
-        );
+        )
+        .map(|_| ())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &Value) {
+        report("write", self.try_set_setting(key, value));
     }
 
     pub fn compact(&self) {
@@ -1273,6 +1380,20 @@ fn describe(error: &postgres::Error) -> String {
     match error.as_db_error() {
         Some(details) => format!("{} ({})", details.message(), details.code().code()),
         None => error.to_string(),
+    }
+}
+
+fn read_failure(error: postgres::Error) -> String {
+    format!("The database failed: {}", describe(&error))
+}
+
+fn report<T>(operation: &str, result: Result<T, String>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            eprintln!("Database {operation} failed: {error}");
+            None
+        }
     }
 }
 

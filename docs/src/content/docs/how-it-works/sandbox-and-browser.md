@@ -58,6 +58,10 @@ Both containers drop all capabilities, set `no-new-privileges` and have a proces
 
 The self-hosted stack sets memory in `compose.yaml` through `NOD_SERVER_MEMORY` (256 MB), `NOD_WORKSPACE_MEMORY` (1 GB) and `NOD_BROWSER_MEMORY` (1 GB). It does not set a CPU limit. Lower a memory limit in `.env` when the Docker VM is small. The Windows runtime reads `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`; the CPU values are fixed.
 
+On a Windows host with 8 GB of memory or less, the workspace gets 512 MB and the browser 768 MB. A browser container under 2 GB keeps at most two live browser sessions, closes a session's browser after 15 idle seconds, and gives the browser a 256 MB scratch disk instead of 512 MB. A closed session reopens its last page on its next step. When every live session is in use, a new page does not open and the error says the browser sessions are busy.
+
+When the Docker daemon briefly stops answering during shutdown, Nod retries stopping the containers for up to 15 seconds instead of leaving them running. Workspace file tools refuse a Windows path such as `C:\Users\...` and say to use the files tool, and a failed file write names its reason, such as `no_space` or `read_only`. Public hosts resolve to an IPv4 address first when both families answer, and every answer must still be public.
+
 ## Command permission
 
 Every model-issued workspace command passes the same turn checks as the other tools. The runtime supplies the exact command, its folder and its time limit. It waits behind an earlier approval and checks Stop and application shutdown again before dispatch. A command that is not covered by the owner's latest message is refused, and a scheduled run cannot start one. No pending shell approval is saved.
