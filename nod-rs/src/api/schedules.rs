@@ -3052,7 +3052,7 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_with_no_runs_is_priced_from_recent_chat_turns_and_the_projection_is_cached() {
+    fn a_schedule_with_no_runs_is_priced_from_recent_chat_turns() {
         let store = Store::open_in_memory().unwrap();
         for (index, cost) in [0.1, 0.2, 3.0].into_iter().enumerate() {
             store

@@ -502,6 +502,10 @@ fn begin_run(
     };
     let worker_run = initial_run.clone();
     let worker_default_key = text(&schedule, "defaultKey");
+    let worker_may_decline = schedule
+        .get("watch")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
 
     thread::spawn(move || {
         let _claim = claim;
@@ -591,6 +595,7 @@ fn begin_run(
                 cost_usd: cost,
                 agent: &worker_agent,
                 default_key: &worker_default_key,
+                may_decline: worker_may_decline,
             },
         );
     });
@@ -602,6 +607,7 @@ pub struct FinishDetails<'a> {
     pub cost_usd: f64,
     pub agent: &'a str,
     pub default_key: &'a str,
+    pub may_decline: bool,
 }
 
 fn finish_run(
@@ -628,7 +634,10 @@ fn finish_run(
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
-            Ok(text) if is_no_reply_sentinel(&text) || is_quiet_decline(&text) => {
+            Ok(text)
+                if is_no_reply_sentinel(&text)
+                    || (details.may_decline && is_quiet_decline(&text)) =>
+            {
                 ("succeeded", None, None)
             }
             Ok(text) => ("succeeded", Some(text), None),
@@ -1523,6 +1532,7 @@ mod tests {
                 cost_usd: 0.0,
                 agent: "main",
                 default_key: "",
+                may_decline: false,
             },
         );
         let run = store.get("schedule-runs", "run-1").expect("run");
@@ -1690,6 +1700,7 @@ mod tests {
                 cost_usd: 0.0,
                 agent: "main",
                 default_key: "",
+                may_decline: false,
             },
         );
         assert_eq!(
@@ -1729,6 +1740,7 @@ mod tests {
             cost_usd: 0.25,
             agent: "main",
             default_key: "first-brief",
+            may_decline: false,
         };
         let loud = run("loud");
         finish_run(
@@ -1750,6 +1762,30 @@ mod tests {
         let stored = store.get("schedule-runs", "quiet").unwrap();
         assert_eq!(stored["status"], json!("succeeded"));
         assert!(stored["messageId"].is_null());
+        assert!(stored["messageText"].is_null());
+        let report = run("report");
+        finish_run(
+            &store,
+            &live,
+            &report,
+            Ok("No results.".to_string()),
+            details(),
+        );
+        let stored = store.get("schedule-runs", "report").unwrap();
+        assert_eq!(stored["messageText"], json!("No results."));
+        let watch = run("watch");
+        let watching = FinishDetails {
+            may_decline: true,
+            ..details()
+        };
+        finish_run(
+            &store,
+            &live,
+            &watch,
+            Ok("No updates.".to_string()),
+            watching,
+        );
+        let stored = store.get("schedule-runs", "watch").unwrap();
         assert!(stored["messageText"].is_null());
     }
 

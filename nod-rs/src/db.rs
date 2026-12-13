@@ -247,8 +247,9 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_artifacts_group
                     ON docs((body->>'groupId'))
                     WHERE collection='artifacts';
-                 CREATE INDEX IF NOT EXISTS docs_artifacts_created
-                    ON docs((body->>'createdAt'),id)
+                 DROP INDEX IF EXISTS docs_artifacts_created;
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_created_group
+                    ON docs((body->>'createdAt'),(COALESCE(NULLIF(body->>'groupId',''), id)))
                     WHERE collection='artifacts';
                  CREATE INDEX IF NOT EXISTS docs_artifacts_source
                     ON docs((body->>'threadId'),(body->>'sourcePath'))

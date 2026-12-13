@@ -581,6 +581,8 @@ fn list(store: &Store) -> ToolExecResult {
     reply(json!({ "tasks": rows }))
 }
 
+const MAX_PLANNED_WAKES: u64 = 20;
+
 fn queue_turn(store: &Store, id: &str, planned: bool, turn_id: &str) -> bool {
     store.put_once(
         "turns",
@@ -786,7 +788,12 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             &digest[16..20],
             &digest[20..32]
         );
-        let queued = queue_turn(store, &id, true, &turn_id);
+        let wakes = task
+            .get("plannedWakes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let capped = wakes >= MAX_PLANNED_WAKES;
+        let queued = !capped && queue_turn(store, &id, true, &turn_id);
         let cleared = store
             .transition_doc_tx("tasks", &id, |current| {
                 if text(current, "nextCheck") != check {
@@ -794,10 +801,22 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
                 }
                 let mut next = current.clone();
                 next["nextCheck"] = Value::Null;
+                next["plannedWakes"] = json!(wakes + 1);
                 next["updatedAt"] = json!(iso_now());
                 Ok(Some(next))
             })
             .is_ok();
+        if capped && cleared {
+            post_task_message(
+                store,
+                &task,
+                &format!(
+                    "\u{201c}{}\u{201d} is still open. It stopped planning checks after {MAX_PLANNED_WAKES} in a row; reply to continue.",
+                    text(&task, "title")
+                ),
+            );
+            woke = true;
+        }
         woke |= queued && cleared;
     }
     woke
@@ -938,6 +957,19 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
         return;
     };
     let planned = turn.get("planned").and_then(Value::as_bool) == Some(true);
+    if !planned
+        && task
+            .get("plannedWakes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+    {
+        let _ = store.transition_doc_tx("tasks", &text(&task, "id"), |current| {
+            let mut next = current.clone();
+            next["plannedWakes"] = json!(0);
+            Ok(Some(next))
+        });
+    }
     let mut system = bots::build_background_system_prompt(
         store,
         &text(&task, "botId"),
@@ -983,7 +1015,6 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
     if current
         .as_ref()
         .is_none_or(|current| text(current, "state") != "open")
-        && answer.is_ok()
     {
         settle_turn(store, turn, "succeeded", None);
         live.broadcast(&json!({ "type": "refresh" }));
@@ -999,7 +1030,17 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
             }
             settle_turn(store, turn, "succeeded", None);
         }
-        Ok(result) if planned && result.is_empty() => settle_turn(store, turn, "succeeded", None),
+        Ok(result) if planned && result.is_empty() => {
+            post_task_message(
+                store,
+                &task,
+                &format!(
+                    "\u{201c}{}\u{201d} is still open, but its planned check ended with no result and no next check.",
+                    text(&task, "title")
+                ),
+            );
+            settle_turn(store, turn, "succeeded", None);
+        }
         Ok(result) if !result.is_empty() => {
             match close_task(store, live, &text(&task, "id"), &result) {
                 Ok(()) => settle_turn(store, turn, "succeeded", None),
@@ -1208,6 +1249,31 @@ mod tests {
             json!({ "action": "update", "id": id, "nextCheck": "2999-01-01T00:00:00Z" }),
         );
         assert!(!resume_due(&store, now));
+    }
+
+    #[test]
+    fn planned_checks_stop_waking_a_task_after_the_cap_and_tell_the_owner() {
+        let store = Store::open_in_memory().unwrap();
+        let started = call_with(
+            &store,
+            json!({ "action": "start", "title": "Flights", "doneWhen": "Options listed", "message": "On it." }),
+        );
+        assert!(!started.is_error, "{}", started.content);
+        let id = text(&store.all("tasks")[0], "id");
+        settle_all(&store);
+        call_with(
+            &store,
+            json!({ "action": "update", "id": id, "nextCheck": "2020-01-01T00:00:00.000Z" }),
+        );
+        let mut task = store.get("tasks", &id).unwrap();
+        task["plannedWakes"] = json!(MAX_PLANNED_WAKES);
+        store.put("tasks", &id, &task).unwrap();
+        let turns = store.all("turns").len();
+        let messages = store.all("messages").len();
+        assert!(resume_due(&store, crate::util::now()));
+        assert_eq!(store.all("turns").len(), turns);
+        assert_eq!(store.all("messages").len(), messages + 1);
+        assert!(store.get("tasks", &id).unwrap()["nextCheck"].is_null());
     }
 
     #[test]
