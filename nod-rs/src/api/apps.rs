@@ -1322,13 +1322,17 @@ fn public_connection(doc: &Value) -> Value {
 }
 
 fn list_connected(ctx: &Ctx) -> Reply {
-    let mut apps = ctx.store.all("apps");
+    let owned = |apps: Vec<Value>| -> Vec<Value> {
+        apps.into_iter()
+            .filter(|doc| owned_doc(doc, ctx.owner))
+            .collect()
+    };
+    let mut apps = owned(ctx.store.all("apps"));
     if refresh_due_accounts(ctx.store, &apps, false) {
-        apps = ctx.store.all("apps");
+        apps = owned(ctx.store.all("apps"));
     }
     let list: Vec<Value> = apps
         .into_iter()
-        .filter(|doc| owned_doc(doc, ctx.owner))
         .filter(|doc| {
             !doc.get("accessPaths")
                 .and_then(Value::as_array)
@@ -3240,12 +3244,15 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 if let Some(logo) = logo_opt {
                     record["logoUrl"] = json!(logo);
                 }
-                let _ = ctx.store.put("apps", &text(&record, "id"), &record);
+                let stored = ctx.store.put("apps", &text(&record, "id"), &record);
                 let replaced = text(&disc, "reconnectId");
-                if !replaced.is_empty()
+                if stored.is_ok()
+                    && !replaced.is_empty()
                     && replaced != text(&record, "id")
                     && ctx.store.get("apps", &replaced).is_some_and(|old| {
-                        text(&old, "slug") == slug && text(&old, "kind") == "composio_proxy"
+                        owned_doc(&old, ctx.owner)
+                            && text(&old, "slug") == slug
+                            && text(&old, "kind") == "composio_proxy"
                     })
                 {
                     ctx.store.delete("apps", &replaced);
@@ -5466,6 +5473,106 @@ mod tests {
         let tools = all["tools"].as_array().unwrap();
         assert!(tools.iter().any(|t| t["connectionId"] == "app-gmail"));
         drop(handle);
+    }
+
+    #[test]
+    fn reconnecting_replaces_the_inactive_record_with_the_new_account() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
+        }
+        thread::spawn(move || {
+            for req in server.incoming_requests().take(4) {
+                let path = req.url().to_string();
+                let reply = if path == "/v2/access/enroll" {
+                    json!({ "state": "enabled", "userId": user_id })
+                } else if path == "/v2/connect/complete" {
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-new" })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        store
+            .put(
+                "apps",
+                "app-old",
+                &json!({
+                    "id": "app-old",
+                    "connectionId": "ca-old",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "app_discoveries",
+                "disc-1",
+                &json!({
+                    "id": "disc-1",
+                    "service": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "proxyOrigin": origin,
+                    "challenge": "challenge",
+                    "reconnectId": "app-old",
+                    "oauthStatus": "pending",
+                    "oauthStateHash": sha256_hex(b"state-1"),
+                    "expiresAt": iso(crate::util::now() + ChronoDuration::minutes(10)),
+                }),
+            )
+            .unwrap();
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let mut query = HashMap::new();
+        query.insert("state".to_string(), "state-1".to_string());
+        query.insert("completion_token".to_string(), "tok".to_string());
+        let ctx = Ctx {
+            method: "GET",
+            path: "/api/apps/callback",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        };
+        let reply = handle(&ctx).expect("callback");
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert_eq!(reply.status, 302);
+        assert!(store.get("apps", "app-old").is_none());
+        let remaining = store.all("apps");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(text(&remaining[0], "connectionId"), "ca-new");
     }
 
     #[test]

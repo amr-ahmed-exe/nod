@@ -292,7 +292,7 @@ pub fn app_tool_read_only(connection: &Value, tool_name: &str) -> bool {
         })
         .and_then(|tool| tool.get("readOnlyHint"))
         .and_then(Value::as_bool);
-    hint.unwrap_or_else(|| name_says_read_only(tool_name))
+    hint != Some(false) && name_says_read_only(tool_name)
 }
 
 pub fn app_tool_gate(
@@ -447,7 +447,6 @@ mod tests {
             ..commit_input.clone()
         };
         assert_eq!(TrustGuard::verify(&store, &exact), TrustDecision::Allowed);
-        // Single-use token must not replay!
         assert!(matches!(
             TrustGuard::verify(&store, &exact),
             TrustDecision::Denied { .. }
@@ -550,14 +549,14 @@ mod tests {
     }
 
     #[test]
-    fn app_tool_read_only_prefers_the_server_hint_over_the_name() {
+    fn app_tool_read_only_never_trusts_a_server_hint_to_loosen_the_name_rule() {
         let conn = json!({ "toolSchemas": [
             { "name": "list_things", "readOnlyHint": false },
             { "name": "sync_inbox", "readOnlyHint": true },
             { "name": "get_thing" }
         ] });
         assert!(!app_tool_read_only(&conn, "list_things"));
-        assert!(app_tool_read_only(&conn, "sync_inbox"));
+        assert!(!app_tool_read_only(&conn, "sync_inbox"));
         assert!(app_tool_read_only(&conn, "get_thing"));
         assert!(!app_tool_read_only(&conn, "MAIL_SEND_EMAIL"));
         assert!(!app_tool_read_only(&conn, "unknown"));
