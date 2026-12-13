@@ -1,13 +1,7 @@
 import type { ClayAvatarConfig } from '../../../shared/clay-avatar';
 
 export type ClayAvatarState =
-  | 'idle'
-  | 'thinking'
-  | 'working'
-  | 'asking'
-  | 'done'
-  | 'stuck'
-  | 'sleeping';
+  'idle' | 'thinking' | 'working' | 'asking' | 'done' | 'stuck' | 'sleeping';
 
 export interface ClayAvatarInstance {
   set(
