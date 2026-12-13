@@ -313,7 +313,7 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-fn iso_ms(value: i64) -> String {
+pub(super) fn iso_ms(value: i64) -> String {
     iso_now_from_millis(value)
 }
 
@@ -323,13 +323,13 @@ fn iso_now_from_millis(value: i64) -> String {
         .unwrap_or_else(iso_now)
 }
 
-fn millis(value: Option<&str>) -> Option<i64> {
+pub(super) fn millis(value: Option<&str>) -> Option<i64> {
     value
         .and_then(parse_iso)
         .map(|date| date.timestamp_millis())
 }
 
-fn time_zone(store: &Store) -> chrono_tz::Tz {
+pub(super) fn time_zone(store: &Store) -> chrono_tz::Tz {
     let preferences = preferences_state(store);
     crate::util::zone(
         preferences
@@ -961,6 +961,22 @@ fn convert_cv(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(json!({ "ok": true, "conversion": "started" }))
 }
 
+pub(super) fn make_main(store: &Store, owner: &str, cv: &Value) -> Result<(), String> {
+    let wanted = text(cv, "id");
+    for existing in owned_docs(store, "cvs", owner) {
+        let existing_id = text(&existing, "id");
+        if existing_id == wanted || is_main(&existing) {
+            let mut updated = existing.clone();
+            updated["isMain"] = json!(existing_id == wanted);
+            if existing_id == wanted {
+                updated["updatedAt"] = json!(iso_now());
+            }
+            store.put("cvs", &existing_id, &updated)?;
+        }
+    }
+    Ok(())
+}
+
 fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
     let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
     match (ctx.method, parts.as_slice()) {
@@ -975,16 +991,8 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
                 Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
             }
             Ok(cv) => {
-                for existing in owned_docs(ctx.store, "cvs", ctx.owner) {
-                    let existing_id = text(&existing, "id");
-                    if existing_id == text(&cv, "id") || is_main(&existing) {
-                        let mut updated = existing.clone();
-                        updated["isMain"] = json!(existing_id == text(&cv, "id"));
-                        if existing_id == text(&cv, "id") {
-                            updated["updatedAt"] = json!(iso_now());
-                        }
-                        let _ = ctx.store.put("cvs", &existing_id, &updated);
-                    }
+                if let Err(error) = make_main(ctx.store, ctx.owner, &cv) {
+                    return Reply::error(500, error);
                 }
                 match one_cv(ctx.store, ctx.owner, id, false) {
                     Ok(cv) => {
@@ -2740,6 +2748,15 @@ fn get_company_view(store: &Store, owner: &str, id: &str) -> Value {
     company_detail(store, owner, id).unwrap_or(Value::Null)
 }
 
+fn person_owner(person: &Value) -> String {
+    let owner = text(person, "owner");
+    if owner.is_empty() {
+        super::OWNER.to_string()
+    } else {
+        owner
+    }
+}
+
 pub(super) fn person_view(store: &Store, person: &Value) -> Value {
     let times = person_times(person);
     let mut clean_times = Map::new();
@@ -2775,7 +2792,7 @@ pub(super) fn person_view(store: &Store, person: &Value) -> Value {
             "state": if draft_state.is_empty() { "edited" } else { draft_state.as_str() },
             "reason": text(person, "draftReason"),
             "note": text(person, "draftNote"),
-            "early": bool_field(person, "draftEarly"),
+            "early": super::job_events::is_early(store, &person_owner(person), &text(person, "id")),
             "language": language,
             "languageBy": person.get("draftLanguageBy").cloned().unwrap_or(Value::Null),
             "templateRevision": person.get("draftTemplateRevision").cloned().unwrap_or(Value::Null),
@@ -3362,6 +3379,7 @@ pub(super) fn make_draft(
     if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
         return Err(Reply::error(500, error));
     }
+    super::job_events::record_draft(store, &person_owner(person), &text(person, "id"));
     Ok((true, Vec::new(), Some("filled".to_string())))
 }
 
@@ -3536,6 +3554,7 @@ pub(super) fn store_draft(
     if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
         return Err(Reply::error(500, error));
     }
+    super::job_events::record_draft(store, &person_owner(person), &text(person, "id"));
     Ok(updated)
 }
 

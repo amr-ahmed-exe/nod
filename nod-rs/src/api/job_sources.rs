@@ -872,6 +872,13 @@ pub fn decode_entities(raw: &str) -> String {
             "quot" => Some('"'),
             "apos" | "#39" => Some('\''),
             "nbsp" => Some(' '),
+            "middot" => Some('\u{b7}'),
+            "bull" => Some('\u{2022}'),
+            "ndash" => Some('\u{2013}'),
+            "mdash" => Some('\u{2014}'),
+            "hellip" => Some('\u{2026}'),
+            "rsquo" | "lsquo" => Some('\u{2019}'),
+            "ldquo" | "rdquo" => Some('"'),
             _ => name
                 .strip_prefix("#x")
                 .or_else(|| name.strip_prefix("#X"))

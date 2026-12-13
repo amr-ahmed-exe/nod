@@ -417,6 +417,41 @@ pub fn automatic_apply_gate(covered: bool, paused: bool) -> Gate {
     }
 }
 
+pub fn tailored_cv_gate(
+    owner_started: bool,
+    scheduled: bool,
+    own_chat: bool,
+    covered: bool,
+    paused: bool,
+) -> Gate {
+    if scheduled {
+        return Gate::Refuse(
+            "A scheduled run cannot save a tailored CV. Ask the owner in chat, or let the company's own apply chat do it.".to_string(),
+        );
+    }
+    if owner_started {
+        return Gate::Run;
+    }
+    if !own_chat {
+        return Gate::Refuse(
+            "Only work started by an owner message, or the company's own apply chat, can save a tailored CV for its postings.".to_string(),
+        );
+    }
+    if paused {
+        return Gate::Refuse(
+            "The tailored CV was not saved: preparation is paused. Tell Nod to resume preparation."
+                .to_string(),
+        );
+    }
+    if covered {
+        Gate::Run
+    } else {
+        Gate::Refuse(
+            "The tailored CV was not saved: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Tell Nod in chat to apply, or add that to a schedule instruction.".to_string(),
+        )
+    }
+}
+
 pub fn apply_site_gate(approved: bool, declined: bool) -> Gate {
     if approved {
         return Gate::Run;

@@ -260,6 +260,9 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_page_versions_page
                     ON docs((body->>'pageId'))
                     WHERE collection='page_versions';
+                 CREATE INDEX IF NOT EXISTS docs_job_events_kind
+                    ON docs((body->>'owner'),(body->>'kind'),(body->>'createdAt'))
+                    WHERE collection='job_events';
                  CREATE TABLE IF NOT EXISTS settings(
                     key TEXT PRIMARY KEY,
                     body JSONB NOT NULL
@@ -408,6 +411,50 @@ impl Store {
 
     pub fn delete(&self, collection: &str, id: &str) -> bool {
         report("delete", self.try_delete(collection, id)).unwrap_or(false)
+    }
+
+    pub fn job_events_since(
+        &self,
+        owner: &str,
+        kind: &str,
+        since: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+                 AND body->>'kind'=$2 AND body->>'createdAt'>=$3 \
+                 ORDER BY body->>'createdAt' DESC LIMIT $4",
+                &[&owner, &kind, &since, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn job_events_oldest(
+        &self,
+        owner: &str,
+        kind: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+                 AND body->>'kind'=$2 ORDER BY body->>'createdAt', id LIMIT $3",
+                &[&owner, &kind, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn prune_job_events(&self, owner: &str, source: &str, before: &str) -> Result<u64, String> {
+        self.execute(
+            "DELETE FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+             AND body->>'source'=$2 AND body->>'createdAt'<$3",
+            &[&owner, &source, &before],
+        )
     }
 
     pub fn try_clear(&self, collection: &str) -> Result<(), String> {

@@ -240,7 +240,7 @@ fn quiet_now(store: &Store) -> bool {
     }
 }
 
-fn rules_cover(store: &Store) -> bool {
+pub(super) fn rules_cover(store: &Store) -> bool {
     let preferences = crate::api::preferences_state(store);
     trust::apply_rule_covers(&text(&preferences, "rules"))
         || store.all("schedules").iter().any(|schedule| {

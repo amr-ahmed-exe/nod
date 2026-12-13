@@ -573,6 +573,104 @@ pub(in crate::api) fn cv_add(
     Ok(view)
 }
 
+fn pick_cv(store: &Store, owner: &str, args: &Value) -> Result<Value, String> {
+    match (text(args, "id"), args.get("label")) {
+        (id, None | Some(Value::Null)) if !id.is_empty() => {
+            one_cv(store, owner, &id, false).map_err(reply_error)
+        }
+        (id, Some(Value::String(label))) if id.is_empty() && !label.trim().is_empty() => {
+            let wanted = cv_label(label).to_lowercase();
+            let mut found: Vec<Value> = cv_rows(store, owner, false, None)
+                .into_iter()
+                .filter(|cv| text(cv, "label").to_lowercase() == wanted)
+                .collect();
+            match found.len() {
+                1 => Ok(found.remove(0)),
+                0 => Err(
+                    "No CV has that label. Read setup_status for the CVs and their ids."
+                        .to_string(),
+                ),
+                _ => Err(
+                    "More than one CV has that label. Use its id from setup_status.".to_string(),
+                ),
+            }
+        }
+        _ => Err("cv_main needs id or label, not both.".to_string()),
+    }
+}
+
+pub(in crate::api) fn cv_main(store: &Store, owner: &str, args: &Value) -> Result<Value, String> {
+    let cv = pick_cv(store, owner, args)?;
+    make_main(store, owner, &cv)?;
+    let fresh = one_cv(store, owner, &text(&cv, "id"), false).map_err(reply_error)?;
+    Ok(cv_summary(store, owner, &fresh))
+}
+
+fn share_name(label: &str, name: &str) -> String {
+    let base = if name.to_lowercase().ends_with(".pdf") {
+        name.to_string()
+    } else {
+        format!("{}.pdf", label.replace(['/', '\\'], "-"))
+    };
+    let cleaned: String = base
+        .chars()
+        .map(|character| {
+            if character.is_control() || "/\\:*?\"<>|".contains(character) {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let joined = cleaned.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let trimmed = joined.trim_start_matches('.');
+    if trimmed.is_empty() {
+        "CV.pdf".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+pub(in crate::api) fn cv_file(
+    store: &Store,
+    owner: &str,
+    workspace: &Workspace,
+    args: &Value,
+) -> Result<Value, String> {
+    let cv = match text(args, "id") {
+        id if !id.is_empty() => one_cv(store, owner, &id, false).map_err(reply_error)?,
+        _ => cv_rows(store, owner, false, None)
+            .into_iter()
+            .find(is_main)
+            .ok_or_else(|| {
+                "There is no main CV yet. The owner can add one on the Jobs page or send it in chat."
+                    .to_string()
+            })?,
+    };
+    let view = cv_view(store, owner, &cv);
+    let pdf = view.get("pdf").filter(|pdf| pdf.is_object()).ok_or_else(|| {
+        let stale = int_field(&cv, "pdfRevision").is_some_and(|made| Some(made) != int_field(&cv, "revision"));
+        if stale {
+            "This CV's text changed after its PDF was made. Make the PDF again from the current text, as the job-search guide's cv-pdf reference describes.".to_string()
+        } else {
+            "This CV has no PDF for its current text yet. Make it as the job-search guide's cv-pdf reference describes.".to_string()
+        }
+    })?;
+    let bytes = store
+        .try_blob(&text(pdf, "id"))?
+        .ok_or_else(|| "The CV's PDF is no longer stored. Make the PDF again.".to_string())?;
+    let name = share_name(&text(&cv, "label"), &text(pdf, "name"));
+    let path = format!("{CV_FOLDER}/cv-pdf/{name}");
+    (workspace.write)(&path, &bytes)
+        .map_err(|error| format!("Could not copy the CV's PDF to {path}: {error}"))?;
+    Ok(json!({
+        "workspaceFile": format!("/workspace/{}/{path}", workspace.thread),
+        "name": name,
+        "label": text(&cv, "label"),
+        "main": is_main(&cv)
+    }))
+}
+
 fn merged(base: &Value, patch: &Map<String, Value>) -> Value {
     let mut out = base.as_object().cloned().unwrap_or_default();
     for (key, value) in patch {
@@ -876,6 +974,9 @@ pub(in crate::api) fn draft_save(
     }
     if now * 10 < then * 6 {
         return Err("This makes the message much shorter than it was. Keep the owner's words and length; change only what fits this person.".to_string());
+    }
+    if changes.is_empty() && super::super::job_events::is_early(store, owner, &id) {
+        return Err("This is one of the owner's first 10 messages, so draft_save needs changes: one or two short sentences on what you changed and why.".to_string());
     }
     if changes.is_empty() && body.trim() != before.trim() {
         return Err(

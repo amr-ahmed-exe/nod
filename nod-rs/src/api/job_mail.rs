@@ -259,6 +259,11 @@ pub(super) fn status_value(store: &Store, owner: &str) -> Value {
             .is_some_and(|items| !items.is_empty())
         && invited;
     shown["offer"] = json!(offer);
+    let asked = store
+        .matching_field("job_people", "owner", &[owner.to_string()])
+        .iter()
+        .any(|person| super::jobs::person_time(person, "asked").is_some());
+    shown["reportOffer"] = json!(text_of(&saved, "reportOfferedAt").is_empty() && asked);
     shown
 }
 
@@ -300,7 +305,8 @@ pub(super) fn offer_made(store: &Store, offer: &str) -> Result<Value, String> {
     let mut saved = state(store);
     let key = match offer {
         "job_mail" => "offeredAt",
-        _ => return Err("offer must be job_mail.".to_string()),
+        "weekly_report" => "reportOfferedAt",
+        _ => return Err("offer must be job_mail or weekly_report.".to_string()),
     };
     if text_of(&saved, key).is_empty() {
         saved[key] = json!(iso_now());
@@ -498,6 +504,7 @@ pub(super) fn run_match(
     let mut updated = state(store);
     updated["run"] = output.run;
     store.set_setting(SETTING, &updated);
+    super::job_events::prune(store, owner);
     ping(store, live, &output.notices);
     live.notify("jobs");
     Ok(output.result)

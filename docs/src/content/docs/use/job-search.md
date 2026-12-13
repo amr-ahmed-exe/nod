@@ -14,6 +14,7 @@ Ask Nod to look for roles, or add sources on the **Sources** tab. Nod reads only
 - **Careers pages.** Give Nod a page address and it reads the structured job data and the job links on it, up to 1 MB and 100 postings at a time.
 - **Telegram channels.** Add a public channel by name. Nod reads its public web preview at `t.me/s/<channel>`, imports what is new since the last read, and shows a specific error on the channel when the preview is private or missing.
 - **Postings Nod finds with the browser.** Nod adds them with their link, title and company.
+- **A file in the workspace.** In work you started, or a schedule, Nod imports a file of at most 6 MB with `import` and a source. `career-ops` reads `data/scan-history.tsv` and keeps the rows added in the last 30 days (a weekly full scan also records when it ran). `email` reads a JSON array of up to 200 job-alert emails, each with `html` or `text`, and takes one posting per job link, with its company and place from the lines next to it. `web` reads a JSON array of up to 500 postings with a link, title and optionally company, place, date and summary. A scheduled run imports from `email` or `career-ops` only while that switch is on in the **Sources** tab. The path must be inside the chat's workspace; a missing or larger file is refused with the reason.
 
 Every address goes through the same guard as the browser and web tools: private, local and internal addresses are refused, and the reply keeps its size and time limits. A posting seen twice, by link or by company, title and place, is merged and keeps each source. Nod tracks the company of each posting; placeholder names such as "Confidential" are not tracked.
 
@@ -47,7 +48,19 @@ The last run's counts and reasons show on the **Sources** tab.
 
 In work you started, Nod can save the text of a CV (against the version it read), save a CV's PDF, add a CV from a file you sent in the chat, update your profile fields, and prepare or adjust the referral message for one person. Changing the invite limits, no-luck days, waves or apply limits through Nod shows a **Change the job search limits** card with the old and new numbers, unless your message gave those exact new numbers; nothing changes until you approve it, and a card for numbers that changed meanwhile is refused. You can also change them yourself on the **Profile** tab. A saved message never gains a link or contact the message did not have, and it stays near its original length. Nod writes your profile, main CV and scan settings into the workspace folder `shared/career-ops` when you or your schedule ask, and rewrites only the files that changed.
 
-Nod saves a tailored CV PDF for a posting in work you started. Each saved PDF replaces the previous one for the posting.
+`cv_main` makes another CV the main one, by its id or its label, and `cv_file` copies the main CV's PDF, or another CV's, into the workspace so Nod can send it to you with `share_file`. Both are for work you started.
+
+For the first 10 referral messages Nod ever saves, a change Nod makes to a message must come with a one or two sentence note of what changed and why, even when nothing changed. You see that note next to the message. Nod keeps this count in a small ledger of events (the first 10 messages, the mail it has read and the apply chats it started), scoped to you and indexed. Mail events older than 180 days are removed; they cannot come back, because Nod reads only the last 14 days of mail.
+
+Nod saves a tailored CV PDF for a posting in work you started, or in that company's own apply chat. A chat Nod started by itself saves one only while your rules or an enabled schedule still tell Nod to apply when a company is marked no luck and preparation is not paused; a scheduled run never does, and a posting of another company is refused. Each saved PDF replaces the previous one for the posting.
+
+## Weekly report
+
+`report` reads how the search is going: the week's invites, accepts, requests, replies and referrals, applications, employer replies, interviews and rejections, the funnel from invited to referred overall and by company, language and template version, each application's outcome, and the follow-ups that are due. It counts only your own records. With `page` it also writes the numbers as a page in the workspace (`shared/job-search/weekly.html`) that Nod publishes under **Pages**. The page paints its own background and text, so it reads in every theme, and it escapes every name it shows. Once someone has been asked for a referral, `mail_status` offers the report; Nod records that it offered it, so the offer comes once. A weekly schedule is created only when you say yes.
+
+## The job-search guide
+
+`guide` gives Nod the built-in steps for each part of the search: setup, scanning, evaluating, CV PDFs, companies, applying, referral messages, job mail and the weekly report. It is fixed text that ships with Nod. It never grants permission; the trust check and your approvals still decide every send and apply.
 
 ## Browser helper
 
@@ -59,4 +72,4 @@ A browser helper is a companion extension you install separately; it isn't part 
 
 ## Not included
 
-The weekly job report and its offer, importing postings from a workspace file (career-ops history, email or web exports), the main-CV and CV-file shortcuts of the fork tool and the helper's no-luck tick are not part of this build.
+The helper's no-luck tick is not part of this build.
