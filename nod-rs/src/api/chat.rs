@@ -239,22 +239,27 @@ fn turn_view(mut turn: Value, bot: Option<&String>) -> Value {
     turn
 }
 
-pub fn turns(store: &Store, thread: &str) -> Vec<Value> {
-    store.newest_in_thread("turns", thread, 50)
+pub fn turns(store: &Store, thread: &str) -> Result<Vec<Value>, String> {
+    store.try_newest_in_thread("turns", thread, 50)
 }
 
 fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
     let room = room_for_ctx(ctx, force_group);
     let pending_answer_choices =
         interactions::pending_message_ids(ctx.store, ctx.owner, &room.thread_id);
-    let page = history_page(ctx.store, &room.thread_id, None, None, TaskScope::Any);
+    let page = match history_page(ctx.store, &room.thread_id, None, None, TaskScope::Any) {
+        Ok(page) => page,
+        Err(error) => {
+            return Reply::error(500, format!("Could not read the conversation: {error}"));
+        }
+    };
     let bot_threads = super::bot_view::thread_bot_map(ctx.store);
     let mut pending_answer_choices = pending_answer_choices;
     let mut thread_ids: Vec<&str> = vec![room.thread_id.as_str()];
-    let mut all_turns: Vec<Value> = turns(ctx.store, &room.thread_id)
-        .into_iter()
-        .map(|turn| turn_view(turn, None))
-        .collect();
+    let mut all_turns: Vec<Value> = match turns(ctx.store, &room.thread_id) {
+        Ok(rows) => rows.into_iter().map(|turn| turn_view(turn, None)).collect(),
+        Err(error) => return Reply::error(500, format!("Could not read the turns: {error}")),
+    };
     let mut activity: Vec<Value> = thread_activity(&room.thread_id);
     for (thread, bot) in &bot_threads {
         if *thread == room.thread_id {
@@ -264,12 +269,10 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         pending_answer_choices.extend(interactions::pending_message_ids(
             ctx.store, ctx.owner, thread,
         ));
-        all_turns.extend(
-            ctx.store
-                .newest_in_thread("turns", thread, BOT_TURNS)
-                .into_iter()
-                .map(|turn| turn_view(turn, Some(bot))),
-        );
+        match ctx.store.try_newest_in_thread("turns", thread, BOT_TURNS) {
+            Ok(rows) => all_turns.extend(rows.into_iter().map(|turn| turn_view(turn, Some(bot)))),
+            Err(error) => return Reply::error(500, format!("Could not read the turns: {error}")),
+        }
         activity.extend(thread_activity(thread).into_iter().map(|mut item| {
             item["botId"] = json!(bot);
             item
@@ -327,7 +330,7 @@ pub fn history_page(
     before: Option<&str>,
     before_id: Option<&str>,
     scope: TaskScope<'_>,
-) -> Value {
+) -> Result<Value, String> {
     const PAGE: usize = 60;
     const BATCH: i64 = 200;
     let cleared = text(&thread_meta(store, thread), "chatClearedAt");
@@ -362,7 +365,7 @@ pub fn history_page(
                 (has_id || !id.is_empty()).then_some(id.as_str()),
             )
         });
-        let batch = store.thread_page("messages", thread, bound, BATCH);
+        let batch = store.thread_page("messages", thread, bound, BATCH)?;
         let fetched = batch.len();
         for message in &batch {
             if keep(message) {
@@ -384,7 +387,7 @@ pub fn history_page(
     rows.truncate(PAGE);
     rows.reverse();
     let views: Vec<Value> = rows.iter().map(message_view).collect();
-    json!({ "messages": views, "hasMore": has_more })
+    Ok(json!({ "messages": views, "hasMore": has_more }))
 }
 
 fn list(ctx: &Ctx) -> Reply {
@@ -403,13 +406,16 @@ fn list(ctx: &Ctx) -> Reply {
         None | Some("main") => TaskScope::Main,
         Some(id) => TaskScope::Task(id),
     };
-    Reply::ok(history_page(
+    match history_page(
         ctx.store,
         &thread,
         ctx.param("before").as_deref(),
         ctx.param("beforeId").as_deref(),
         scope,
-    ))
+    ) {
+        Ok(page) => Reply::ok(page),
+        Err(error) => Reply::error(500, format!("Could not read the conversation: {error}")),
+    }
 }
 
 fn search(ctx: &Ctx) -> Reply {
@@ -421,9 +427,11 @@ fn search(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Search text must be 200 characters or fewer.");
     }
     let thread = room_for_ctx(ctx, false).thread_id;
-    let views: Vec<Value> = ctx
-        .store
-        .search("messages", &thread, &query, 50)
+    let hits = match ctx.store.search("messages", &thread, &query, 50) {
+        Ok(hits) => hits,
+        Err(error) => return Reply::error(500, format!("Search failed: {error}")),
+    };
+    let views: Vec<Value> = hits
         .into_iter()
         .map(|(message, snippet)| {
             let mut view = message_view(&message);
@@ -3420,7 +3428,11 @@ where
                 .into_iter()
                 .filter(|s| text(s, "defaultKey") != "first-brief")
                 .map(|s| {
-                    let runs = super::schedules::cost_runs(store, &text(&s, "id"));
+                    let runs = super::schedules::cost_runs(store, &text(&s, "id"))
+                        .unwrap_or_else(|error| {
+                            eprintln!("Could not read the run costs of a schedule: {error}");
+                            Vec::new()
+                        });
                     let (run_usd, monthly_usd) =
                         super::schedules::run_costs(&runs, &s, super::OWNER, now);
                     json!({

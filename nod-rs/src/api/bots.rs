@@ -692,9 +692,15 @@ fn language_sample(message: Option<Value>) -> Value {
     json!({ "at": text(&message, "createdAt"), "text": clipped })
 }
 
+fn newest_for_style(store: &Store, role: &str, limit: i64) -> Vec<Value> {
+    store.newest_messages(role, limit).unwrap_or_else(|error| {
+        eprintln!("Could not read recent {role} messages for the language sample: {error}");
+        Vec::new()
+    })
+}
+
 pub fn conversation_section(store: &Store, hidden: &HashSet<String>) -> String {
-    let owner = store
-        .newest_messages("user", 8 + hidden.len() as i64)
+    let owner = newest_for_style(store, "user", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
             !hidden.contains(&text(message, "id"))
@@ -703,8 +709,7 @@ pub fn conversation_section(store: &Store, hidden: &HashSet<String>) -> String {
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
         });
-    let nod = store
-        .newest_messages("assistant", 8 + hidden.len() as i64)
+    let nod = newest_for_style(store, "assistant", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
             !hidden.contains(&text(message, "id"))
@@ -1270,13 +1275,16 @@ fn bot_messages(ctx: &Ctx, id: &str) -> Reply {
     let Some(bot) = active_bot(ctx.store, id).filter(|_| !foreign(ctx)) else {
         return removed();
     };
-    Reply::ok(super::chat::history_page(
+    match super::chat::history_page(
         ctx.store,
         &text(&bot, "threadId"),
         ctx.param("before").as_deref(),
         ctx.param("beforeId").as_deref(),
         super::chat::TaskScope::Main,
-    ))
+    ) {
+        Ok(page) => Reply::ok(page),
+        Err(error) => Reply::error(500, format!("Could not read the conversation: {error}")),
+    }
 }
 
 fn bot_work(ctx: &Ctx, id: &str) -> Reply {
@@ -1652,10 +1660,18 @@ pub fn create_record(store: &Store, owner: &str, request: &Value) -> Result<Stri
     let id = uuid();
     let now = iso_now();
     let thread_id = uuid();
-    let accent = profile
-        .accent
-        .clone()
-        .unwrap_or_else(|| ACCENTS[store.count("bots") % ACCENTS.len()].to_string());
+    let accent = match profile.accent.clone() {
+        Some(accent) => accent,
+        None => {
+            let count = store.count("bots").map_err(|error| {
+                Box::new(Reply::error(
+                    500,
+                    format!("Could not count the bots to pick an accent: {error}"),
+                ))
+            })?;
+            ACCENTS[count % ACCENTS.len()].to_string()
+        }
+    };
     let bot = json!({
         "id": id,
         "name": name,

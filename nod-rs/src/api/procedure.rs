@@ -38,8 +38,13 @@ pub fn record_use(store: &Store, turn_id: &str, kind: &str, name: &str) {
 }
 
 fn prune_events(store: &Store) {
-    if store.count(SKILL_EVENTS) <= EVENTS_PRUNE_ABOVE {
-        return;
+    match store.count(SKILL_EVENTS) {
+        Ok(count) if count <= EVENTS_PRUNE_ABOVE => return,
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("Skill events were not pruned: {error}");
+            return;
+        }
     }
     let mut events: Vec<(String, String)> = store
         .pairs(SKILL_EVENTS)
@@ -264,9 +269,10 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
         if id.is_empty()
             || task.get("curatedAt").is_some()
             || text(&task, "updatedAt") < since
-            || store
-                .patch("tasks", &id, &json!({ "curatedAt": iso_now() }))
-                .is_none()
+            || !matches!(
+                store.patch("tasks", &id, &json!({ "curatedAt": iso_now() })),
+                Ok(Some(_))
+            )
         {
             continue;
         }
@@ -402,15 +408,21 @@ mod tests {
         finished_task(&quiet, 1);
         assert!(gather(&quiet, "task-1").is_none());
 
-        store.patch("tasks", "task-1", &json!({ "activityKey": "background" }));
+        store
+            .patch("tasks", "task-1", &json!({ "activityKey": "background" }))
+            .unwrap();
         assert!(gather(&store, "task-1").is_none());
-        store.patch(
-            "tasks",
-            "task-1",
-            &json!({ "activityKey": "", "state": "open" }),
-        );
+        store
+            .patch(
+                "tasks",
+                "task-1",
+                &json!({ "activityKey": "", "state": "open" }),
+            )
+            .unwrap();
         assert!(gather(&store, "task-1").is_none());
-        store.patch("tasks", "task-1", &json!({ "state": "done" }));
+        store
+            .patch("tasks", "task-1", &json!({ "state": "done" }))
+            .unwrap();
         store.set_setting("memory_settings", &json!({ "saving": false }));
         assert!(gather(&store, "task-1").is_none());
     }
@@ -525,7 +537,7 @@ mod tests {
                 .unwrap();
         }
         prune_events(&store);
-        assert_eq!(store.count(SKILL_EVENTS), EVENTS_KEEP);
+        assert_eq!(store.count(SKILL_EVENTS).unwrap(), EVENTS_KEEP);
         assert!(store.exists(SKILL_EVENTS, &format!("turn-{}", EVENTS_PRUNE_ABOVE + 4)));
         assert!(!store.exists(SKILL_EVENTS, "turn-0"));
     }

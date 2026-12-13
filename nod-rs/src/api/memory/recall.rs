@@ -57,6 +57,13 @@ fn day_start(zone: chrono_tz::Tz, value: &str) -> Option<chrono::DateTime<chrono
         .map(|moment| moment.with_timezone(&chrono::Utc))
 }
 
+fn history_failure(error: &str) -> Value {
+    json!({
+        "ok": false,
+        "error": format!("history_search could not read the conversation: {error}")
+    })
+}
+
 fn clip(body: &str) -> (String, bool) {
     if body.chars().count() <= EXCERPT_CHARS {
         return (body.to_string(), false);
@@ -105,10 +112,17 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
         };
         let at = text(&center, "createdAt");
         let mut before =
-            store.thread_page("messages", thread_id, Some((&at, Some(&around))), CONTEXT);
+            match store.thread_page("messages", thread_id, Some((&at, Some(&around))), CONTEXT) {
+                Ok(rows) => rows,
+                Err(error) => return history_failure(&error),
+            };
         before.reverse();
-        let after: Vec<Value> = store
-            .thread_window(thread_id, (Some(&at), None), false, CONTEXT + 4, 0)
+        let following =
+            match store.thread_window(thread_id, (Some(&at), None), false, CONTEXT + 4, 0) {
+                Ok(rows) => rows,
+                Err(error) => return history_failure(&error),
+            };
+        let after: Vec<Value> = following
             .into_iter()
             .filter(|message| {
                 (text(message, "createdAt"), text(message, "id")) > (at.clone(), around.clone())
@@ -164,18 +178,27 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
                 "error": "history_search needs a query, a date range or an around message id."
             });
         }
-        let rows: Vec<Value> = store
-            .thread_window(thread_id, window, newest, (PAGE + 1) as i64, offset as i64)
-            .into_iter()
-            .filter(usable)
-            .collect();
+        let fetched = match store.thread_window(
+            thread_id,
+            window,
+            newest,
+            (PAGE + 1) as i64,
+            offset as i64,
+        ) {
+            Ok(rows) => rows,
+            Err(error) => return history_failure(&error),
+        };
+        let rows: Vec<Value> = fetched.into_iter().filter(usable).collect();
         let more = rows.len() > PAGE;
         let rows: Vec<Value> = rows.into_iter().take(PAGE).collect();
         let total = offset + rows.len() + usize::from(more);
         (rows, !more, total)
     } else {
-        let mut found: Vec<Value> = store
-            .search("messages", thread_id, query, SEARCH_LIMIT)
+        let hits = match store.search("messages", thread_id, query, SEARCH_LIMIT) {
+            Ok(hits) => hits,
+            Err(error) => return history_failure(&error),
+        };
+        let mut found: Vec<Value> = hits
             .into_iter()
             .map(|(message, _)| message)
             .filter(usable)

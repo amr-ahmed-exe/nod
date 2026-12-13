@@ -1168,9 +1168,16 @@ pub fn plan_first_brief(store: &Store, now: DateTime<Utc>) -> Option<String> {
     }
     if !store.exists("first-briefs", "migrated") {
         let _ = store.put("first-briefs", "migrated", &json!({ "at": iso(now) }));
-        if !store.newest_messages("user", 1).is_empty() {
-            let _ = store.put("first-briefs", owner, &json!({ "at": iso(now) }));
-            return None;
+        match store.newest_messages("user", 1) {
+            Ok(rows) if !rows.is_empty() => {
+                let _ = store.put("first-briefs", owner, &json!({ "at": iso(now) }));
+                return None;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("The first brief could not read the owner's messages: {error}");
+                return None;
+            }
         }
     }
     let has_model = models_internal(store)
@@ -1188,8 +1195,13 @@ pub fn plan_first_brief(store: &Store, now: DateTime<Utc>) -> Option<String> {
     if !has_app {
         return None;
     }
-    if !store.put_once("first-briefs", owner, &json!({ "at": iso(now) })) {
-        return None;
+    match store.put_once("first-briefs", owner, &json!({ "at": iso(now) })) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(error) => {
+            eprintln!("The first brief could not be claimed: {error}");
+            return None;
+        }
     }
     if !store.all("schedules").is_empty() {
         return None;

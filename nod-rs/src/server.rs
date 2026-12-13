@@ -437,16 +437,37 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         return;
     }
 
-    let mut body_bytes = Vec::new();
-    let mut limited = request.as_reader().take((body_limit + 1) as u64);
-    if limited.read_to_end(&mut body_bytes).is_err() {
-        send_json_error(request, 400, "Could not read request body.", cors_origin);
-        return;
-    }
-    if body_bytes.len() > body_limit {
-        send_json_error(request, 413, "Request payload exceeds limit.", cors_origin);
-        return;
-    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(BODY_READ_SECONDS);
+    let body_bytes = match read_bounded_body(request.as_reader(), body_limit, deadline) {
+        Ok(bytes) => bytes,
+        Err(BodyFailure::TooLarge) => {
+            send_json_error(
+                request,
+                413,
+                &format!("Request payload exceeds the {body_limit} byte limit for this route."),
+                cors_origin,
+            );
+            return;
+        }
+        Err(BodyFailure::TooSlow(seconds)) => {
+            send_json_error(
+                request,
+                408,
+                &format!("The request body did not arrive within {seconds} seconds."),
+                cors_origin,
+            );
+            return;
+        }
+        Err(BodyFailure::Unreadable(error)) => {
+            send_json_error(
+                request,
+                400,
+                &format!("Could not read the request body: {error}"),
+                cors_origin,
+            );
+            return;
+        }
+    };
 
     if path == "/api/webhooks/whatsapp" && request.method() == &Method::Post {
         let signature = request_header(&request, "X-Hub-Signature-256").map(str::to_string);
@@ -791,8 +812,8 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
         )
     });
     let accepts_gzip = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
-    let (bytes, compressed) = if accepts_gzip && content_type.starts_with("application/json") {
-        compress_json(bytes)
+    let (bytes, compressed) = if accepts_gzip && is_compressible(&content_type) {
+        compress_body(bytes)
     } else {
         (bytes, false)
     };
@@ -817,8 +838,54 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
     let _ = request.respond(response);
 }
 
-const COMPRESS_MIN_BYTES: usize = 4 * 1024;
+const COMPRESS_MIN_BYTES: usize = 1024;
 const COMPRESS_MAX_BYTES: usize = 16 * 1024 * 1024;
+const BODY_READ_SECONDS: u64 = 300;
+const BODY_CHUNK_BYTES: usize = 64 * 1024;
+
+fn is_compressible(content_type: &str) -> bool {
+    let kind = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    kind == "application/json"
+        || kind == "application/javascript"
+        || kind == "image/svg+xml"
+        || (kind.starts_with("text/") && kind != "text/event-stream")
+}
+
+enum BodyFailure {
+    TooLarge,
+    TooSlow(u64),
+    Unreadable(String),
+}
+
+fn read_bounded_body(
+    reader: &mut dyn Read,
+    limit: usize,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, BodyFailure> {
+    let mut body = Vec::new();
+    let mut chunk = vec![0u8; BODY_CHUNK_BYTES.min(limit + 1)];
+    loop {
+        if std::time::Instant::now() >= deadline {
+            return Err(BodyFailure::TooSlow(BODY_READ_SECONDS));
+        }
+        let wanted = chunk.len().min(limit + 1 - body.len());
+        let count = reader
+            .read(&mut chunk[..wanted])
+            .map_err(|error| BodyFailure::Unreadable(error.to_string()))?;
+        if count == 0 {
+            return Ok(body);
+        }
+        body.extend_from_slice(&chunk[..count]);
+        if body.len() > limit {
+            return Err(BodyFailure::TooLarge);
+        }
+    }
+}
 
 fn accepts_gzip(value: &str) -> bool {
     value.split(',').any(|part| {
@@ -833,7 +900,7 @@ fn accepts_gzip(value: &str) -> bool {
     })
 }
 
-fn compress_json(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+fn compress_body(bytes: Vec<u8>) -> (Vec<u8>, bool) {
     if bytes.len() < COMPRESS_MIN_BYTES || bytes.len() > COMPRESS_MAX_BYTES {
         return (bytes, false);
     }
@@ -1186,6 +1253,17 @@ fn serve_bytes(request: tiny_http::Request, name: &str, data: &[u8], cors_origin
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
     push_header(&mut headers, "Content-Type", mime.as_ref());
+    let accepts = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
+    let (packed, compressed) = if accepts && is_compressible(mime.as_ref()) {
+        compress_body(data.to_vec())
+    } else {
+        (Vec::new(), false)
+    };
+    let data: &[u8] = if compressed { &packed } else { data };
+    if compressed {
+        push_header(&mut headers, "Content-Encoding", "gzip");
+    }
+    push_header(&mut headers, "Vary", "Accept-Encoding");
     if name.starts_with("assets/") {
         push_header(
             &mut headers,
@@ -1348,19 +1426,47 @@ mod tests {
 
     #[test]
     fn large_json_is_gzipped_only_when_the_client_accepts_it() {
+        assert!(is_compressible("application/json; charset=utf-8"));
+        assert!(is_compressible("text/javascript"));
+        assert!(is_compressible("image/svg+xml"));
+        assert!(!is_compressible("text/event-stream"));
+        assert!(!is_compressible("image/png"));
         assert!(accepts_gzip("br, gzip;q=0.5"));
         assert!(!accepts_gzip("gzip;q=0, identity"));
         assert!(!accepts_gzip("identity"));
         let body = vec![b'a'; 20_000];
-        let (packed, compressed) = compress_json(body.clone());
+        let (packed, compressed) = compress_body(body.clone());
         assert!(compressed && packed.len() < body.len());
         let mut restored = Vec::new();
         flate2::read::GzDecoder::new(packed.as_slice())
             .read_to_end(&mut restored)
             .expect("gunzip");
         assert_eq!(restored, body);
-        let (small, small_compressed) = compress_json(b"{}".to_vec());
+        let (small, small_compressed) = compress_body(b"{}".to_vec());
         assert!(!small_compressed && small == b"{}");
+    }
+
+    struct Trickle(usize);
+
+    impl Read for Trickle {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(5));
+            let count = output.len().min(self.0).min(3);
+            output[..count].fill(b'x');
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_request_body_is_bounded_in_size_and_in_time() {
+        let far = std::time::Instant::now() + Duration::from_secs(30);
+        let body = read_bounded_body(&mut std::io::Cursor::new(b"hello".to_vec()), 10, far);
+        assert!(matches!(body, Ok(bytes) if bytes == b"hello"));
+        let big = read_bounded_body(&mut std::io::Cursor::new(vec![b'a'; 11]), 10, far);
+        assert!(matches!(big, Err(BodyFailure::TooLarge)));
+        let soon = std::time::Instant::now() + Duration::from_millis(40);
+        let slow = read_bounded_body(&mut Trickle(usize::MAX), usize::MAX / 2, soon);
+        assert!(matches!(slow, Err(BodyFailure::TooSlow(_))));
     }
 
     #[test]

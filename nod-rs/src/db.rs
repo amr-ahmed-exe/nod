@@ -322,7 +322,7 @@ impl Store {
         .map(|_| ())
     }
 
-    pub fn put_once(&self, collection: &str, id: &str, body: &Value) -> bool {
+    pub fn put_once(&self, collection: &str, id: &str, body: &Value) -> Result<bool, String> {
         let updated = iso_now();
         self.execute(
             "INSERT INTO docs(collection,id,body,updated_at) VALUES($1,$2,$3,$4)
@@ -330,7 +330,6 @@ impl Store {
             &[&collection, &id, body, &updated],
         )
         .map(|changed| changed > 0)
-        .unwrap_or(false)
     }
 
     pub fn try_get(&self, collection: &str, id: &str) -> Result<Option<Value>, String> {
@@ -371,10 +370,13 @@ impl Store {
         report("read", self.try_pairs(collection)).unwrap_or_default()
     }
 
-    pub fn on_or_after_day(&self, collection: &str, fields: &[&str], day: &str) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    pub fn on_or_after_day(
+        &self,
+        collection: &str,
+        fields: &[&str],
+        day: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         let columns: Vec<String> = fields
             .iter()
             .map(|field| format!("body->>'{field}'"))
@@ -386,7 +388,7 @@ impl Store {
         client
             .query(&sql, &[&collection, &day])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
     pub fn all(&self, collection: &str) -> Vec<Value> {
@@ -470,16 +472,23 @@ impl Store {
             .map_err(read_failure)
     }
 
-    pub fn patch(&self, collection: &str, id: &str, patch: &Value) -> Option<Value> {
-        let mut client = self.connect().ok()?;
-        let mut transaction = client.transaction().ok()?;
-        let row = transaction
+    pub fn patch(
+        &self,
+        collection: &str,
+        id: &str,
+        patch: &Value,
+    ) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(read_failure)?;
+        let Some(row) = transaction
             .query_opt(
                 "SELECT body FROM docs WHERE collection=$1 AND id=$2 FOR UPDATE",
                 &[&collection, &id],
             )
-            .ok()
-            .flatten()?;
+            .map_err(read_failure)?
+        else {
+            return Ok(None);
+        };
         let mut current: Value = row.get(0);
         merge(&mut current, patch);
         let updated = iso_now();
@@ -488,9 +497,9 @@ impl Store {
                 "UPDATE docs SET body=$3, updated_at=$4 WHERE collection=$1 AND id=$2",
                 &[&collection, &id, &current, &updated],
             )
-            .ok()?;
-        transaction.commit().ok()?;
-        Some(current)
+            .map_err(read_failure)?;
+        transaction.commit().map_err(read_failure)?;
+        Ok(Some(current))
     }
 
     pub fn try_newest_in_thread(
@@ -578,7 +587,7 @@ impl Store {
         value: &str,
         order: &str,
         limit: i64,
-    ) -> Vec<Value> {
+    ) -> Result<Vec<Value>, String> {
         let clean =
             |name: &str| -> String { name.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
         let sql = format!(
@@ -587,13 +596,11 @@ impl Store {
             clean(field),
             clean(order)
         );
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+        let mut client = self.connect()?;
         client
             .query(&sql, &[&collection, &value, &limit])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
     pub fn matching_pair(
@@ -730,10 +737,8 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query(
                 "SELECT body FROM docs WHERE collection=$1
@@ -741,7 +746,7 @@ impl Store {
                 &[&collection, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
     pub fn thread_window(
@@ -751,10 +756,8 @@ impl Store {
         newest_first: bool,
         limit: i64,
         offset: i64,
-    ) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         let order = if newest_first {
             "ORDER BY body->>'createdAt' DESC, id DESC"
         } else {
@@ -770,13 +773,11 @@ impl Store {
         client
             .query(&sql, &[&thread_id, &range.0, &range.1, &limit, &offset])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
-    pub fn newest_messages(&self, role: &str, limit: i64) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    pub fn newest_messages(&self, role: &str, limit: i64) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query(
                 "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
@@ -784,13 +785,16 @@ impl Store {
                 &[&role, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
-    pub fn messages_after(&self, role: &str, after: (&str, &str), limit: i64) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    pub fn messages_after(
+        &self,
+        role: &str,
+        after: (&str, &str),
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query(
                 "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
@@ -799,16 +803,19 @@ impl Store {
                 &[&role, &after.0, &after.1, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
-    pub fn matching_field(&self, collection: &str, field: &str, values: &[String]) -> Vec<Value> {
+    pub fn try_matching_field(
+        &self,
+        collection: &str,
+        field: &str,
+        values: &[String],
+    ) -> Result<Vec<Value>, String> {
         if values.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+        let mut client = self.connect()?;
         let column: String = field
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -819,7 +826,11 @@ impl Store {
         client
             .query(&sql, &[&collection, &values])
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
+    }
+
+    pub fn matching_field(&self, collection: &str, field: &str, values: &[String]) -> Vec<Value> {
+        report("read", self.try_matching_field(collection, field, values)).unwrap_or_default()
     }
 
     pub fn thread_page(
@@ -828,10 +839,8 @@ impl Store {
         thread_id: &str,
         before: Option<(&str, Option<&str>)>,
         limit: i64,
-    ) -> Vec<Value> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
         let rows = match before {
             None => client.query(
                 "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
@@ -852,21 +861,18 @@ impl Store {
             ),
         };
         rows.map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
-    pub fn count(&self, collection: &str) -> usize {
-        let Ok(mut client) = self.connect() else {
-            return 0;
-        };
+    pub fn count(&self, collection: &str) -> Result<usize, String> {
+        let mut client = self.connect()?;
         client
             .query_one(
                 "SELECT COUNT(*) FROM docs WHERE collection=$1",
                 &[&collection],
             )
-            .ok()
             .map(|row| row.get::<_, i64>(0).max(0) as usize)
-            .unwrap_or(0)
+            .map_err(read_failure)
     }
 
     pub fn search(
@@ -875,12 +881,11 @@ impl Store {
         thread: &str,
         query: &str,
         limit: usize,
-    ) -> Vec<(Value, String)> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<(Value, String)>, String> {
+        let mut client = self.connect()?;
         let limit = i64::try_from(limit).unwrap_or(50);
-        match client.query(
+        client
+            .query(
             "SELECT body,
                     ts_headline('english',coalesce(body->>'text',''),websearch_to_tsquery('english',$3),
                         'StartSel=\"\", StopSel=\"\", MaxWords=35, MinWords=15, ShortWord=0')
@@ -893,13 +898,13 @@ impl Store {
              ORDER BY (body->>'createdAt') DESC, id DESC
              LIMIT $4",
             &[&collection, &thread, &query, &limit],
-        ) {
-            Ok(rows) => rows
-                .into_iter()
+        )
+        .map(|rows| {
+            rows.into_iter()
                 .map(|row| (row.get(0), row.get(1)))
-                .collect(),
-            Err(_) => Vec::new(),
-        }
+                .collect()
+        })
+        .map_err(read_failure)
     }
 
     #[allow(dead_code)]
@@ -915,13 +920,16 @@ impl Store {
         row.get(0)
     }
 
-    pub fn setting(&self, key: &str) -> Option<Value> {
-        let mut client = self.connect().ok()?;
+    pub fn try_setting(&self, key: &str) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt("SELECT body FROM settings WHERE key=$1", &[&key])
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        report("read", self.try_setting(key)).flatten()
     }
 
     pub fn try_set_setting(&self, key: &str, value: &Value) -> Result<(), String> {
@@ -960,23 +968,24 @@ impl Store {
         Ok(id)
     }
 
-    pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
-        let mut client = self.connect().ok()?;
+    pub fn try_blob(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt("SELECT body FROM blobs WHERE id=$1", &[&id])
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
     }
 
-    pub fn messages_mentioning(&self, needles: &[String]) -> Vec<Value> {
+    pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
+        report("read", self.try_blob(id)).flatten()
+    }
+
+    pub fn messages_mentioning(&self, needles: &[String]) -> Result<Vec<Value>, String> {
         if needles.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let patterns: Vec<String> = needles.iter().map(|needle| format!("%{needle}%")).collect();
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+        let mut client = self.connect()?;
         client
             .query(
                 "SELECT body FROM docs WHERE collection='messages'
@@ -985,7 +994,7 @@ impl Store {
                 &[&patterns],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-            .unwrap_or_default()
+            .map_err(read_failure)
     }
 
     pub fn delete_blob(&self, id: &str) {
@@ -1805,13 +1814,61 @@ mod tests {
     #[test]
     fn put_once_claims_an_id_only_for_the_first_writer() {
         let store = Store::open_in_memory().unwrap();
-        assert!(store.put_once("whatsapp-inbound", "m1", &json!({ "from": "a" })));
-        assert!(!store.put_once("whatsapp-inbound", "m1", &json!({ "from": "b" })));
+        assert!(
+            store
+                .put_once("whatsapp-inbound", "m1", &json!({ "from": "a" }))
+                .unwrap()
+        );
+        assert!(
+            !store
+                .put_once("whatsapp-inbound", "m1", &json!({ "from": "b" }))
+                .unwrap()
+        );
         assert_eq!(
             store.get("whatsapp-inbound", "m1").unwrap()["from"],
             json!("a")
         );
-        assert_eq!(store.count("whatsapp-inbound"), 1);
+        assert_eq!(store.count("whatsapp-inbound").unwrap(), 1);
+    }
+
+    #[test]
+    fn readers_and_writers_report_a_database_failure_instead_of_an_empty_value() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put("messages", "m1", &json!({ "threadId": "t" }))
+            .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .batch_execute("ALTER TABLE docs RENAME TO docs_gone")
+            .unwrap();
+        let failed = |result: Result<(), String>| {
+            let error = result.unwrap_err();
+            assert!(error.contains("The database failed"), "{error}");
+            assert!(error.contains("docs"), "{error}");
+        };
+        failed(
+            store
+                .thread_window("t", (None, None), true, 5, 0)
+                .map(|_| ()),
+        );
+        failed(store.thread_page("messages", "t", None, 5).map(|_| ()));
+        failed(store.newest_messages("user", 5).map(|_| ()));
+        failed(store.messages_after("user", ("", ""), 5).map(|_| ()));
+        failed(store.count("messages").map(|_| ()));
+        failed(store.search("messages", "t", "x", 5).map(|_| ()));
+        failed(store.patch("messages", "m1", &json!({})).map(|_| ()));
+        failed(store.put_once("messages", "m2", &json!({})).map(|_| ()));
+        failed(
+            store
+                .try_matching_field("messages", "threadId", &["t".to_string()])
+                .map(|_| ()),
+        );
+        store
+            .connect()
+            .unwrap()
+            .batch_execute("ALTER TABLE docs_gone RENAME TO docs")
+            .unwrap();
     }
 
     #[test]
@@ -1822,6 +1879,7 @@ mod tests {
             .unwrap();
         let patched = store
             .patch("bots", "b1", &json!({ "color": null, "effort": "high" }))
+            .unwrap()
             .unwrap();
         assert_eq!(patched, json!({ "name": "Nod", "effort": "high" }));
         assert_eq!(store.get("bots", "b1").unwrap(), patched);
@@ -1864,7 +1922,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let hits = store.search("messages", "t1", "deploy", 50);
+        let hits = store.search("messages", "t1", "deploy", 50).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0["id"], json!("m1"));
         assert!(hits[0].1.contains("deployment"));

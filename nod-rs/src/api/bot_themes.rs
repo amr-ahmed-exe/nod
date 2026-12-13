@@ -102,15 +102,15 @@ pub(crate) fn checked_themes(raw: &Value, allow_sensitive: bool) -> Option<Vec<S
     Some(out)
 }
 
-fn only_hello(store: &Store, thread: &str) -> Option<Value> {
-    let rows = store.thread_page("messages", thread, None, 2);
+fn only_hello(store: &Store, thread: &str) -> Result<Option<Value>, String> {
+    let rows = store.thread_page("messages", thread, None, 2)?;
     let [hello] = rows.as_slice() else {
-        return None;
+        return Ok(None);
     };
-    (text(hello, "role") == "assistant"
+    Ok((text(hello, "role") == "assistant"
         && text(hello, "turnId").is_empty()
         && hello.get("suggestions").is_none_or(Value::is_null))
-    .then(|| hello.clone())
+    .then(|| hello.clone()))
 }
 
 pub(crate) fn offer(store: &Store, bot_id: &str, ask: Ask<'_>) -> Result<&'static str, String> {
@@ -118,7 +118,7 @@ pub(crate) fn offer(store: &Store, bot_id: &str, ask: Ask<'_>) -> Result<&'stati
     if !saving {
         return Ok("memory_off");
     }
-    if super::usage::monthly_limit_reached(store) {
+    if super::usage::monthly_limit_reached(store)? {
         return Ok("limit_reached");
     }
     let Some(bot) = bots::get_bot(store, bot_id).filter(|bot| text(bot, "archivedAt").is_empty())
@@ -126,14 +126,14 @@ pub(crate) fn offer(store: &Store, bot_id: &str, ask: Ask<'_>) -> Result<&'stati
         return Ok("gone");
     };
     let thread = text(&bot, "threadId");
-    if only_hello(store, &thread).is_none() {
+    if only_hello(store, &thread)?.is_none() {
         return Ok("chat_started");
     }
     let limit = learning::cutoff();
     let offered = learning::offered_titles(store);
     let mut room = INPUT_CHARS;
     let mut messages: Vec<String> = Vec::new();
-    for row in store.newest_messages("user", SCAN) {
+    for row in store.newest_messages("user", SCAN)? {
         if messages.len() >= RECENT {
             break;
         }
@@ -166,7 +166,7 @@ pub(crate) fn offer(store: &Store, bot_id: &str, ask: Ask<'_>) -> Result<&'stati
     if themes.is_empty() {
         return Ok("none");
     }
-    let Some(hello) = only_hello(store, &thread) else {
+    let Some(hello) = only_hello(store, &thread)? else {
         return Ok("chat_started");
     };
     let greeting = format!(
@@ -185,7 +185,7 @@ pub(crate) fn offer(store: &Store, bot_id: &str, ask: Ask<'_>) -> Result<&'stati
                 "text": greeting,
                 "suggestions": { "intro": greeting, "tasks": tasks }
             }),
-        )
+        )?
         .ok_or_else(|| "The first message of the new bot is gone.".to_string())?;
     learning::remember_offered_titles(store, &themes);
     Ok("offered")

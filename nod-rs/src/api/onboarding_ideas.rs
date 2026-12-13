@@ -330,8 +330,13 @@ fn complete(store: &Store, live: &Live, instructions: &str, input: &str) -> Resu
 }
 
 pub(crate) fn mine_connected(store: &Store, live: &Live) -> Option<(String, String, Vec<Value>)> {
-    if super::usage::monthly_limit_reached(store) {
-        return None;
+    match super::usage::monthly_limit_reached(store) {
+        Ok(false) => {}
+        Ok(true) => return None,
+        Err(error) => {
+            eprintln!("Onboarding ideas could not read the usage limit: {error}");
+            return None;
+        }
     }
     let profile = store
         .get("memories", "onboarding")

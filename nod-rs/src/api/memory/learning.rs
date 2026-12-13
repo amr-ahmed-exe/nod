@@ -574,8 +574,14 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         return Sweep::Idle;
     };
     let limit = cutoff();
-    let rows: Vec<Value> = store
-        .messages_after("user", (from, after), BATCH)
+    let fetched = match store.messages_after("user", (from, after), BATCH) {
+        Ok(rows) => rows,
+        Err(error) => {
+            eprintln!("Memory learning could not read the next messages: {error}");
+            return Sweep::Failed;
+        }
+    };
+    let rows: Vec<Value> = fetched
         .into_iter()
         .take_while(|row| text(row, "createdAt").as_str() <= limit.as_str())
         .collect();
@@ -687,8 +693,13 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
     let live = Arc::clone(live);
     std::thread::spawn(move || {
         for _ in 0..BATCHES_PER_SWEEP {
-            if super::super::usage::monthly_limit_reached(&store) {
-                break;
+            match super::super::usage::monthly_limit_reached(&store) {
+                Ok(false) => {}
+                Ok(true) => break,
+                Err(error) => {
+                    eprintln!("Memory learning could not read the usage limit: {error}");
+                    break;
+                }
             }
             let outcome = reflect_batch(&store, &|instructions, input| {
                 ask_model(&store, &live, instructions, input)

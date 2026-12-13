@@ -210,25 +210,25 @@ fn current_activity(store: &Store) -> Activity {
     })
 }
 
-pub fn monthly_limit_reached(store: &Store) -> bool {
+pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
     let Some(monthly) = store
-        .setting(LIMIT_SETTING)
+        .try_setting(LIMIT_SETTING)?
         .filter(Value::is_object)
         .and_then(|value| number_of(&value, "monthlyUsd"))
     else {
-        return false;
+        return Ok(false);
     };
     let start = month_start(store);
     let day = (start - chrono::Duration::days(2))
         .format("%Y-%m-%d")
         .to_string();
     let spent: f64 = store
-        .on_or_after_day(USAGE, &["at", "createdAt", "startedAt"], &day)
+        .on_or_after_day(USAGE, &["at", "createdAt", "startedAt"], &day)?
         .iter()
         .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
         .map(billed_cost)
         .sum();
-    spent >= monthly
+    Ok(spent >= monthly)
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {

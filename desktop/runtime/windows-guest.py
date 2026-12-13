@@ -36,19 +36,34 @@ def ready():
         return subprocess.run([docker, 'info'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
     except subprocess.TimeoutExpired:
         return False
-if not ready():
+def running():
+    return subprocess.run(['pidof', 'dockerd'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+def launch():
+    for stale in ['/var/run/docker.pid', '/var/run/docker.sock']:
+        try:
+            os.remove(stale)
+        except FileNotFoundError:
+            pass
     with open('/var/log/nod-docker.log', 'ab') as log:
-        subprocess.Popen(['/usr/local/bin/dockerd', '--config-file=/etc/docker/daemon.json', '--host=unix:///var/run/docker.sock'], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        return subprocess.Popen(['/usr/local/bin/dockerd', '--config-file=/etc/docker/daemon.json', '--host=unix:///var/run/docker.sock'], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+engine = None
+restarts = 0
+if not ready() and not running():
+    engine = launch()
 deadline = time.monotonic() + 300
 while time.monotonic() < deadline:
     if ready():
         break
+    if engine is not None and engine.poll() is not None and restarts < 5:
+        restarts += 1
+        time.sleep(2)
+        engine = launch()
     time.sleep(0.5)
 else:
     with open('/var/log/nod-docker.log', 'rb') as log:
         log.seek(max(0, log.seek(0, os.SEEK_END) - 4096))
         lines = [line for line in log.read().decode(errors='replace').split('\n') if line.strip()]
-    sys.exit('Docker did not start: ' + (lines[-1][-200:] if lines else 'no log'))
+    sys.exit('Docker did not start after ' + str(restarts) + ' restarts: ' + (lines[-1][-200:] if lines else 'no log'))
 if sys.argv[1] == 'start':
     sys.exit(0)
 name = config.get('name')

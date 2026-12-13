@@ -369,7 +369,10 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
         .filter(|value| value.is_object())
         .cloned()
         .unwrap_or(Value::Null);
-    let runs = cost_runs(store, &id);
+    let runs = cost_runs(store, &id).unwrap_or_else(|error| {
+        eprintln!("Could not read the run costs of schedule {id}: {error}");
+        Vec::new()
+    });
     let (run_usd, monthly_usd) = run_costs(&runs, schedule, owner, chrono::Utc::now());
     json!({
         "id": id,
@@ -401,17 +404,17 @@ fn schedule_view(store: &Store, schedule: &Value) -> Value {
 const COST_SAMPLE: usize = 10;
 const COST_FETCH: i64 = 40;
 
-pub fn cost_runs(store: &Store, schedule_id: &str) -> Vec<Value> {
-    let own = store.newest_by_field("schedule-runs", "scheduleId", schedule_id, COST_FETCH);
+pub fn cost_runs(store: &Store, schedule_id: &str) -> Result<Vec<Value>, String> {
+    let own = store.try_newest_by_field("schedule-runs", "scheduleId", schedule_id, COST_FETCH)?;
     if !own.is_empty() {
-        return own;
+        return Ok(own);
     }
-    let any = store.newest_in_collection("schedule-runs", COST_FETCH);
+    let any = store.newest_in_collection("schedule-runs", COST_FETCH)?;
     if !any.is_empty() {
-        return any;
+        return Ok(any);
     }
-    store
-        .newest_by_field_ordered("usage_entries", "source", "chat", "at", COST_FETCH)
+    Ok(store
+        .newest_by_field_ordered("usage_entries", "source", "chat", "at", COST_FETCH)?
         .into_iter()
         .map(|entry| {
             json!({
@@ -421,7 +424,7 @@ pub fn cost_runs(store: &Store, schedule_id: &str) -> Vec<Value> {
                 "costUsd": entry.get("costUsd").cloned().unwrap_or(Value::Null)
             })
         })
-        .collect()
+        .collect())
 }
 
 const PROJECTION_CACHE_LIMIT: usize = 512;
@@ -3072,7 +3075,7 @@ mod tests {
             .unwrap();
         let schedule = json!({ "id": "s1", "kind": "recurring", "enabled": true, "cron": "0 8 * * *", "timeZone": "UTC" });
         let from = chrono::Utc::now();
-        let runs = cost_runs(&store, "s1");
+        let runs = cost_runs(&store, "s1").unwrap();
         let (run, monthly) = run_costs(&runs, &schedule, super::super::OWNER, from);
         assert_eq!(run, Some(0.2));
         let ratio = monthly.unwrap() / 0.2;

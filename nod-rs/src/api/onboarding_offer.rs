@@ -367,10 +367,16 @@ fn check(store: &Store) -> Check {
     let Some(requested) = parse_iso(&text(&state, "requestedAt")) else {
         return close();
     };
-    if now() > requested + Duration::days(WINDOW_DAYS)
-        || !store.newest_messages("user", 1).is_empty()
-    {
+    if now() > requested + Duration::days(WINDOW_DAYS) {
         return close();
+    }
+    match store.newest_messages("user", 1) {
+        Ok(rows) if !rows.is_empty() => return close(),
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("The first-week offer could not read the owner's messages: {error}");
+            return Check::Waiting;
+        }
     }
     if now() < requested + Duration::minutes(QUIET_MINUTES) || quiet_now(store) {
         return Check::Waiting;
@@ -535,18 +541,29 @@ mod tests {
         request(&store);
         assert_eq!(offer_due(&store), Outcome::Waiting);
         let thread = main_thread(&store);
-        assert!(store.thread_page("messages", &thread, None, 5).is_empty());
+        assert!(
+            store
+                .thread_page("messages", &thread, None, 5)
+                .unwrap()
+                .is_empty()
+        );
 
         store.set_setting(
             SETTING,
             &json!({ "requestedAt": iso(now() - Duration::minutes(3)) }),
         );
         assert_eq!(offer_due(&store), Outcome::Posted);
-        let posted = store.thread_page("messages", &thread, None, 5);
+        let posted = store.thread_page("messages", &thread, None, 5).unwrap();
         assert_eq!(posted.len(), 1);
         assert_eq!(posted[0]["suggestions"]["offer"], json!(true));
         assert_eq!(offer_due(&store), Outcome::Closed);
-        assert_eq!(store.thread_page("messages", &thread, None, 5).len(), 1);
+        assert_eq!(
+            store
+                .thread_page("messages", &thread, None, 5)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -577,6 +594,11 @@ mod tests {
         );
         assert_eq!(offer_due(&quiet), Outcome::Waiting);
         let thread = main_thread(&quiet);
-        assert!(quiet.thread_page("messages", &thread, None, 5).is_empty());
+        assert!(
+            quiet
+                .thread_page("messages", &thread, None, 5)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

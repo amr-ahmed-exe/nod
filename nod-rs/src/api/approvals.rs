@@ -885,11 +885,15 @@ mod tests {
         );
         let crash_body: Value = serde_json::from_str(&crash_pending.content).unwrap();
         let crash_approval = crash_body["approvalId"].as_str().unwrap().to_string();
-        assert!(store.put_once(
-            CLAIMS,
-            &crash_approval,
-            &json!({ "approvalId": &crash_approval, "at": iso_now() })
-        ));
+        assert!(
+            store
+                .put_once(
+                    CLAIMS,
+                    &crash_approval,
+                    &json!({ "approvalId": &crash_approval, "at": iso_now() })
+                )
+                .unwrap()
+        );
         let crash_path = format!("/api/approvals/{crash_approval}/decision");
         let crashed = dispatch(&request_ctx(
             "POST",

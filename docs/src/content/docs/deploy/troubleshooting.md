@@ -107,11 +107,21 @@ wsl --list --verbose
 
 A `nod-<id>` entry should exist. Don't start or stop it with another distribution's commands, and don't change your default WSL distribution: Nod addresses its distribution by name. If the entry is missing, reopen Nod and let setup import the runtime again.
 
+### Nod's private computer started, but its container engine would not start
+
+A computer that stopped uncleanly can leave its container engine failed, for example after a power loss or when Windows ended WSL while it was running. While the computer starts, Nod removes the engine's stale process and socket files and starts the engine again up to five times. If the engine still does not answer, setup stops with `NOD_COMPUTER_DOCKER_UNAVAILABLE` and shows the engine's last log line. Select **Try again** first.
+
+If the same error returns, the computer's disk may be damaged. Select **Show startup log**, then [report a bug](#report-a-bug-with-a-diagnostic-report) and paste the lines around the error into your description. To set up a new private computer, select **Reset private computer…** and confirm. This permanently deletes your workspace files, the tools Nod installed there and the browser profiles in Nod's browser, including the sites you signed in to. Your conversations, memory, settings and connected apps stay, because Nod keeps them outside the private computer.
+
 ### Windows keeps offering the same update
 
 Quit Nod from the tray, then download and run the newest installer over the existing app. Don't uninstall or delete your data first. If Windows blocks the installer, check the publisher and the file's signature before allowing it.
 
 ## Server
+
+### A request is rejected as too large or too slow
+
+Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that takes longer than five minutes to arrive gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it, so a proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and file downloads are never compressed or buffered.
 
 ### The server container is unhealthy
 

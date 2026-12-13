@@ -497,6 +497,16 @@ impl RuntimeManager {
         Ok(self.status())
     }
 
+    pub fn reset_computer(&self) -> Status {
+        match self.remove_private_computer() {
+            Ok(()) => self.prepare(true),
+            Err(failure) => {
+                self.fail_status(&failure);
+                self.status()
+            }
+        }
+    }
+
     pub(crate) fn remove_private_computer(&self) -> Result<(), RuntimeError> {
         if self.server.is_some() {
             return Err(RuntimeError::new(
@@ -1070,6 +1080,9 @@ impl RuntimeManager {
         }
         if !out.success() {
             let combined = out.combined();
+            if guest_engine_failed(&combined) {
+                return Err(RuntimeError::engine_unavailable(combined, redactor));
+            }
             if is_unrepairable_wsl_code(&combined) {
                 return Err(RuntimeError::command_failed(
                     "guest",
@@ -1085,7 +1098,8 @@ impl RuntimeManager {
                 redactor,
             ));
         }
-        health::check_docker(docker).map_err(|err| RuntimeError::not_ready(err, redactor))?;
+        health::check_docker(docker)
+            .map_err(|err| RuntimeError::engine_unavailable(err, redactor))?;
         Ok(())
     }
 
@@ -1431,6 +1445,10 @@ impl Drop for RuntimeManager {
             let _ = child.wait();
         }
     }
+}
+
+fn guest_engine_failed(output: &str) -> bool {
+    output.contains("Docker did not start")
 }
 
 fn remove_managed_computer_path(paths: &RuntimePaths, path: &Path) -> Result<(), RuntimeError> {
@@ -1917,6 +1935,34 @@ mod tests {
             .unwrap();
         assert_eq!(saved["onboardingPreferenceStep"], json!("complete"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_container_engine_offers_a_reset_and_keeps_the_guest_reason() {
+        let output =
+            "Docker did not start after 5 restarts: failed to start daemon: pid file found";
+        assert!(guest_engine_failed(output));
+        assert!(!guest_engine_failed("The Nod computer identity changed."));
+        let failure = RuntimeError::engine_unavailable(output, &Redactor::default());
+        let shown = failure.to_json();
+        assert_eq!(
+            shown["code"],
+            json!(errors::NOD_COMPUTER_DOCKER_UNAVAILABLE)
+        );
+        assert_eq!(shown["needsComputerReset"], json!(true));
+        assert_eq!(shown["needsWsl"], json!(false));
+        assert!(
+            shown["details"]
+                .as_str()
+                .unwrap()
+                .contains("pid file found")
+        );
+        let mut status = Status::idle("x", None);
+        status.fail(&failure);
+        assert_eq!(
+            status.to_json()["runtime"]["needsComputerReset"],
+            json!(true)
+        );
     }
 
     #[test]

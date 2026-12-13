@@ -7,6 +7,7 @@ pub const NOD_COMPUTER_STORAGE_FULL: &str = "NOD_COMPUTER_STORAGE_FULL";
 pub const NOD_COMPUTER_CONFIGURATION_INVALID: &str = "NOD_COMPUTER_CONFIGURATION_INVALID";
 pub const NOD_COMPUTER_CONFIGURATION_MISSING: &str = "NOD_COMPUTER_CONFIGURATION_MISSING";
 pub const NOD_COMPUTER_NOT_READY: &str = "NOD_COMPUTER_NOT_READY";
+pub const NOD_COMPUTER_DOCKER_UNAVAILABLE: &str = "NOD_COMPUTER_DOCKER_UNAVAILABLE";
 pub const NOD_COMPUTER_REGISTRATION_MISSING: &str = "NOD_COMPUTER_REGISTRATION_MISSING";
 pub const NOD_WSL_COMMAND_FAILED: &str = "NOD_WSL_COMMAND_FAILED";
 pub const NOD_WSL_IMPORT_FAILED: &str = "NOD_WSL_IMPORT_FAILED";
@@ -67,6 +68,7 @@ pub struct RuntimeError {
     pub needs_wsl: bool,
     pub needs_runtime_archive: bool,
     pub needs_storage: bool,
+    pub needs_computer_reset: bool,
     pub retryable: bool,
     pub exit_code: Option<i64>,
     pub wsl_code: Option<String>,
@@ -106,6 +108,7 @@ impl RuntimeError {
             needs_wsl: false,
             needs_runtime_archive: false,
             needs_storage: false,
+            needs_computer_reset: false,
             retryable: true,
             exit_code: None,
             wsl_code: None,
@@ -161,6 +164,7 @@ impl RuntimeError {
             "needsWsl": self.needs_wsl,
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
+            "needsComputerReset": self.needs_computer_reset,
             "restartRequired": self.restart_required,
             "unsupported": self.unsupported,
             "needsServerConnection": self.needs_server_connection,
@@ -375,6 +379,20 @@ impl RuntimeError {
     pub fn needs_storage(mut self) -> Self {
         self.needs_storage = true;
         self
+    }
+
+    pub fn engine_unavailable(detail: impl AsRef<str>, redactor: &Redactor) -> Self {
+        let mut error = Self::new(
+            NOD_COMPUTER_DOCKER_UNAVAILABLE,
+            "Nod’s private computer started, but its container engine would not start. A computer that stopped uncleanly can leave the engine failed. Select Try again. If it keeps failing, reset the private computer.",
+        )
+        .step("health")
+        .retryable(true)
+        .action("retry", "Try again")
+        .action("reset-computer", "Reset private computer");
+        error.needs_computer_reset = true;
+        error.details = redactor.redact(detail.as_ref(), DETAILS_LIMIT);
+        error
     }
 
     pub fn unsupported(mut self) -> Self {

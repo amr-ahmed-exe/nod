@@ -185,7 +185,13 @@ fn pass(ctx: &Ctx, id: &str) -> Reply {
         );
     }
     let claim = json!({ "id": id, "botId": target_id, "at": iso_now(), "submitted": Value::Null });
-    if !ctx.store.put_once(COLLECTION, id, &claim) {
+    let claimed = match ctx.store.put_once(COLLECTION, id, &claim) {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            return Reply::error(500, format!("Could not claim the pass: {error}"));
+        }
+    };
+    if !claimed {
         return Reply::ok(json!({
             "botId": target_id,
             "alreadySent": true,
@@ -217,7 +223,12 @@ fn pass(ctx: &Ctx, id: &str) -> Reply {
     let mut record = claim;
     record["submitted"] = submitted.clone();
     let _ = ctx.store.put(COLLECTION, id, &record);
-    ctx.store.patch("messages", id, &json!({ "passed": true }));
+    if let Err(error) = ctx.store.patch("messages", id, &json!({ "passed": true })) {
+        return Reply::error(
+            500,
+            format!("The pass was sent but the card could not be marked: {error}"),
+        );
+    }
     ctx.refresh();
     Reply::ok(json!({ "botId": target_id, "alreadySent": false, "submitted": submitted }))
 }

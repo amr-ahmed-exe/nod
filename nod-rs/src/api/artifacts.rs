@@ -414,8 +414,8 @@ fn strip_links(input: &str, ids: &[String]) -> String {
     out
 }
 
-fn scrub_messages(store: &Store, ids: &[String]) {
-    for mut message in store.messages_mentioning(ids) {
+fn scrub_messages(store: &Store, ids: &[String]) -> Result<(), String> {
+    for mut message in store.messages_mentioning(ids)? {
         let message_id = text(&message, "id");
         if message_id.is_empty() {
             continue;
@@ -441,8 +441,9 @@ fn scrub_messages(store: &Store, ids: &[String]) {
         if empty && message.get("hiddenAt").is_none_or(Value::is_null) {
             message["hiddenAt"] = json!(iso_now());
         }
-        let _ = store.put("messages", &message_id, &message);
+        store.put("messages", &message_id, &message)?;
     }
+    Ok(())
 }
 
 pub fn delete(ctx: &Ctx, id: &str) -> Reply {
@@ -455,19 +456,37 @@ pub fn delete(ctx: &Ctx, id: &str) -> Reply {
         ctx.store.delete("artifacts", artifact);
         ctx.store.delete_blob(artifact);
     }
-    for page in ctx.store.matching_field("pages", "artifactId", &ids) {
+    let pages = match ctx.store.try_matching_field("pages", "artifactId", &ids) {
+        Ok(pages) => pages,
+        Err(error) => {
+            return Reply::error(500, format!("Could not read the artifact's pages: {error}"));
+        }
+    };
+    for page in pages {
         if owner_ok(&page, ctx.owner) {
             let page_id = text(&page, "id");
-            for version in
-                ctx.store
-                    .matching_field("page_versions", "pageId", std::slice::from_ref(&page_id))
-            {
+            let versions = match ctx.store.try_matching_field(
+                "page_versions",
+                "pageId",
+                std::slice::from_ref(&page_id),
+            ) {
+                Ok(versions) => versions,
+                Err(error) => {
+                    return Reply::error(500, format!("Could not read the page versions: {error}"));
+                }
+            };
+            for version in versions {
                 ctx.store.delete("page_versions", &text(&version, "id"));
             }
             ctx.store.delete("pages", &page_id);
         }
     }
-    scrub_messages(ctx.store.as_ref(), &ids);
+    if let Err(error) = scrub_messages(ctx.store.as_ref(), &ids) {
+        return Reply::error(
+            500,
+            format!("Could not remove the artifact from messages: {error}"),
+        );
+    }
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "id": id }))
 }
@@ -762,7 +781,7 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(removed.status, 200);
-        assert_eq!(store.count("artifacts"), 0);
+        assert_eq!(store.count("artifacts").unwrap(), 0);
         let first = store.get("messages", "m1").unwrap();
         assert_eq!(first["text"], json!("the report"));
         assert_eq!(first["attachments"], json!([]));

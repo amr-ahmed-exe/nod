@@ -181,7 +181,14 @@ fn collect_messages(
     let cap = if plan.mode == "aggregate" { 30 } else { 15 };
     let mut found: Vec<Found> = Vec::new();
     for query in &queries {
-        for (message, _) in store.search("messages", thread, query, PER_QUERY) {
+        let hits = match store.search("messages", thread, query, PER_QUERY) {
+            Ok(hits) => hits,
+            Err(error) => {
+                eprintln!("Memory brief skipped the message search for one query: {error}");
+                continue;
+            }
+        };
+        for (message, _) in hits {
             let id = text(&message, "id");
             let role = text(&message, "role");
             if id == current
@@ -369,7 +376,11 @@ pub(crate) fn for_turn(
     request: &str,
 ) -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(DEADLINE_SECONDS);
-    if super::super::usage::monthly_limit_reached(store) {
+    let limited = super::super::usage::monthly_limit_reached(store).unwrap_or_else(|error| {
+        eprintln!("Memory brief could not read the usage limit, so it skips the model: {error}");
+        true
+    });
+    if limited {
         return build(store, bot_id, thread, current, request, None);
     }
     build(

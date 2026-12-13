@@ -1682,7 +1682,9 @@ fn accept_whatsapp_payload(
                     continue;
                 }
                 let key = format!("whatsapp:{account_id}:{message_id}");
-                if !mark_update(store, owner, &key, "whatsapp", timestamp.timestamp()) {
+                if !mark_update(store, owner, &key, "whatsapp", timestamp.timestamp())
+                    .map_err(inbound_failure)?
+                {
                     replayed += 1;
                     continue;
                 }
@@ -1701,7 +1703,7 @@ fn accept_whatsapp_payload(
                 };
                 match event {
                     Event::Message(inbound) => {
-                        if record_inbound(store, owner, &inbound) {
+                        if record_inbound(store, owner, &inbound).map_err(inbound_failure)? {
                             events.push(if paired_in_batch {
                                 Event::PairedMessage(inbound)
                             } else {
@@ -1715,7 +1717,7 @@ fn accept_whatsapp_payload(
                         if pairing_senders.len() >= MAX_PAIRING_ATTEMPTS_PER_BATCH {
                             continue;
                         }
-                        if record_discarded(store, owner, &inbound) {
+                        if record_discarded(store, owner, &inbound).map_err(inbound_failure)? {
                             pairing_senders.push(from.to_string());
                             events.push(Event::Pairing(inbound));
                         }
@@ -1760,7 +1762,7 @@ fn accept_telegram_update(
         ));
     };
     let key = format!("telegram:{account_id}:{update_id}");
-    if !mark_update(store, owner, &key, "telegram", update_id) {
+    if !mark_update(store, owner, &key, "telegram", update_id).map_err(inbound_failure)? {
         return Ok(Accepted {
             events: Vec::new(),
             replayed: 1,
@@ -1811,10 +1813,10 @@ fn accept_telegram_update(
         match parse_telegram_message(message, &account_id, &allowed, doc) {
             Some(TelegramEvent::Message(inbound)) => {
                 if inbound.pairing_code.is_some() {
-                    if record_discarded(store, owner, &inbound) {
+                    if record_discarded(store, owner, &inbound).map_err(inbound_failure)? {
                         events.push(Event::Pairing(inbound));
                     }
-                } else if record_inbound(store, owner, &inbound) {
+                } else if record_inbound(store, owner, &inbound).map_err(inbound_failure)? {
                     events.push(Event::Message(inbound));
                 } else {
                     replayed += 1;
@@ -1861,10 +1863,23 @@ fn stale(at: DateTime<Utc>) -> bool {
     delta.num_seconds() > MAX_UPDATE_AGE_SECONDS || delta.num_seconds() < -MAX_FUTURE_SECONDS
 }
 
-fn mark_update(store: &Store, owner: &str, key: &str, provider: &str, update_id: i64) -> bool {
-    if store.count(UPDATES) > 5_000 {
-        for (id, _) in store.pairs(UPDATES).into_iter().take(1_000) {
-            store.delete(UPDATES, &id);
+fn inbound_failure(error: String) -> (u16, String) {
+    (
+        500,
+        format!("Could not record the incoming channel message: {error}"),
+    )
+}
+
+fn mark_update(
+    store: &Store,
+    owner: &str,
+    key: &str,
+    provider: &str,
+    update_id: i64,
+) -> Result<bool, String> {
+    if store.count(UPDATES)? > 5_000 {
+        for (id, _) in store.try_pairs(UPDATES)?.into_iter().take(1_000) {
+            store.try_delete(UPDATES, &id)?;
         }
     }
     store.put_once(
@@ -2418,7 +2433,7 @@ fn inbound_uuid(owner: &str, source: &str) -> String {
     )
 }
 
-fn record_inbound(store: &Store, owner: &str, inbound: &Inbound) -> bool {
+fn record_inbound(store: &Store, owner: &str, inbound: &Inbound) -> Result<bool, String> {
     store.put_once(
         INBOX,
         &inbound.source_id,
@@ -2445,7 +2460,7 @@ fn record_inbound(store: &Store, owner: &str, inbound: &Inbound) -> bool {
     )
 }
 
-fn record_discarded(store: &Store, owner: &str, inbound: &Inbound) -> bool {
+fn record_discarded(store: &Store, owner: &str, inbound: &Inbound) -> Result<bool, String> {
     store.put_once(
         INBOX,
         &inbound.source_id,
@@ -3367,13 +3382,16 @@ fn finish_outbox(
 }
 
 fn write_outbox(store: &Store, id: &str, patch: &Value) -> bool {
+    let mut last = "the outgoing reply row is missing".to_string();
     for _ in 0..2 {
-        if store.patch(OUTBOX, id, patch).is_some() {
-            return true;
+        match store.patch(OUTBOX, id, patch) {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            Err(error) => last = error,
         }
     }
     eprintln!(
-        "[Channels] Saving the delivery state \"{}\" for an outgoing reply failed after two attempts, so the reply is uncertain until Nod restarts.",
+        "[Channels] Saving the delivery state \"{}\" for an outgoing reply failed after two attempts, so the reply is uncertain until Nod restarts: {last}",
         pointer_text(patch, "/state")
     );
     false
@@ -3503,7 +3521,21 @@ fn last_channel_target(store: &Store) -> Option<Inbound> {
         if !enabled(&doc) || allowed.is_empty() {
             continue;
         }
-        let rows = store.newest_by_field_ordered(INBOX, "provider", provider, "receivedAt", 20);
+        let rows = match store.newest_by_field_ordered(
+            INBOX,
+            "provider",
+            provider,
+            "receivedAt",
+            20,
+        ) {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!(
+                    "[Channels] Could not read the recent {provider} messages to find a reply target: {error}"
+                );
+                continue;
+            }
+        };
         let Some(row) = rows.into_iter().find(|row| {
             pointer_text(row, "/owner") == crate::api::OWNER
                 && pointer_text(row, "/senderId").trim_start_matches('+')
@@ -4601,13 +4633,13 @@ mod tests {
             source_id: "channel:telegram:123456:42:5".to_string(),
             ..target.clone()
         };
-        assert!(record_discarded(&store, crate::api::OWNER, &discarded));
+        assert!(record_discarded(&store, crate::api::OWNER, &discarded).unwrap());
         let other = Inbound {
             sender_id: "99".to_string(),
             source_id: "channel:telegram:123456:99:6".to_string(),
             ..target
         };
-        assert!(record_discarded(&store, crate::api::OWNER, &other));
+        assert!(record_discarded(&store, crate::api::OWNER, &other).unwrap());
         let found = last_channel_target(&store).expect("a start message counts as writing");
         assert_eq!(found.sender_id, "42");
         store
@@ -4622,7 +4654,7 @@ mod tests {
         assert_eq!(row["state"], json!("pending"));
         assert_eq!(row["dispatch"], json!("background"));
         assert_eq!(row["text"], json!("Open Nod to continue privately."));
-        assert_eq!(store.count("messages"), 1);
+        assert_eq!(store.count("messages").unwrap(), 1);
     }
 
     struct ProviderMock {

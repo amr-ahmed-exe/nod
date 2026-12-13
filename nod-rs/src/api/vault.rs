@@ -2162,7 +2162,8 @@ fn forget_expired_holds(store: &Store, owner: &str) {
         let expired = parse_iso(&text_any(&selection, "expiresAt", "expires_at"))
             .is_none_or(|expires| expires <= current);
         if expired {
-            let _ = store.patch(
+            patch_logged(
+                store,
                 SELECTIONS,
                 &key,
                 &json!({ "ciphertext": "", "blocked": true, "loginLabel": "" }),
@@ -2438,13 +2439,21 @@ fn claim_use(
     store
         .put(USES, &row.id(), &use_doc)
         .map_err(|error| VaultFailure::new(500, error))?;
-    store.patch(REQUESTS, &row.key, &json!({ "status": "consumed" }));
+    store
+        .patch(REQUESTS, &row.key, &json!({ "status": "consumed" }))
+        .map_err(|error| VaultFailure::new(500, error))?;
     Ok(())
+}
+
+fn patch_logged(store: &Store, collection: &str, key: &str, patch: &Value) {
+    if let Err(error) = store.patch(collection, key, patch) {
+        eprintln!("Vault could not update a {collection} record: {error}");
+    }
 }
 
 fn mark_failed(store: &Store, row: &RequestRow) {
     if row.status == "pending" {
-        let _ = store.patch(REQUESTS, &row.key, &json!({ "failedAt": iso_now() }));
+        patch_logged(store, REQUESTS, &row.key, &json!({ "failedAt": iso_now() }));
     }
 }
 
@@ -2799,9 +2808,12 @@ fn begin_fresh_request(
     store
         .put(REQUESTS, &id, &fresh)
         .map_err(|error| VaultFailure::new(500, error))?;
-    store.patch(REQUESTS, &row.key, &json!({ "status": "superseded" }));
+    store
+        .patch(REQUESTS, &row.key, &json!({ "status": "superseded" }))
+        .map_err(|error| VaultFailure::new(500, error))?;
     if let Some((selection_key, _)) = selection_for(store, owner, &row.root_turn_id, &row.origin) {
-        let _ = store.patch(
+        patch_logged(
+            store,
             SELECTIONS,
             &selection_key,
             &json!({ "ciphertext": "", "blocked": true, "loginLabel": "" }),
@@ -3041,7 +3053,8 @@ fn retry_request(ctx: &Ctx, token: &str) -> Result<Value, VaultFailure> {
         let should_retry = other.status == "pending"
             || (other.status == "consumed" && operation.as_deref() == Some("uncertain"));
         if should_retry {
-            let _ = ctx.store.patch(
+            patch_logged(
+                ctx.store,
                 REQUESTS,
                 &other.key,
                 &json!({ "status": "retried", "flowExpiresAt": expires }),

@@ -1041,7 +1041,12 @@ fn claim(
     for (key, value) in refs {
         event[*key] = json!(value);
     }
-    store.put_once("job_events", &event_id(owner, &mail.id), &event)
+    store
+        .put_once("job_events", &event_id(owner, &mail.id), &event)
+        .unwrap_or_else(|error| {
+            eprintln!("Could not record the mail event: {error}");
+            false
+        })
 }
 
 fn seen(store: &Store, owner: &str, mail_id: &str) -> bool {

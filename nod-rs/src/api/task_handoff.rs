@@ -459,14 +459,12 @@ const LANGUAGE_SAMPLE_CHARS: usize = 60;
 fn language_notice(store: &Store, task: &Value) -> Option<String> {
     let since = text(task, "createdAt");
     let seen = text(task, "languageSeen");
-    let latest = store
-        .newest_messages("user", 5)
-        .into_iter()
-        .find(|message| {
-            message.get("fromAgent").and_then(Value::as_bool) != Some(true)
-                && message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
-                && !text(message, "text").trim().is_empty()
-        })?;
+    let recent = store.newest_messages("user", 5).ok()?;
+    let latest = recent.into_iter().find(|message| {
+        message.get("fromAgent").and_then(Value::as_bool) != Some(true)
+            && message.get("cardAnswer").and_then(Value::as_bool) != Some(true)
+            && !text(message, "text").trim().is_empty()
+    })?;
     if text(&latest, "createdAt") <= since || text(&latest, "id") == seen {
         return None;
     }
@@ -477,11 +475,13 @@ fn language_notice(store: &Store, task: &Value) -> Option<String> {
     } else {
         ""
     };
-    store.patch(
-        "tasks",
-        &text(task, "id"),
-        &json!({ "languageSeen": text(&latest, "id") }),
-    )?;
+    store
+        .patch(
+            "tasks",
+            &text(task, "id"),
+            &json!({ "languageSeen": text(&latest, "id") }),
+        )
+        .ok()??;
     Some(format!(
         "The owner wrote again since this task started, so this task is not finished yet. Language sample of their latest message: \"{sample}{cut}\". Owner-facing text follows the language of their latest message. If your result is not in that language, call finish again with the result in it; otherwise call finish again unchanged."
     ))
@@ -583,7 +583,7 @@ fn list(store: &Store) -> ToolExecResult {
 
 const MAX_PLANNED_WAKES: u64 = 20;
 
-fn queue_turn(store: &Store, id: &str, planned: bool, turn_id: &str) -> bool {
+fn queue_turn(store: &Store, id: &str, planned: bool, turn_id: &str) -> Result<bool, String> {
     store.put_once(
         "turns",
         turn_id,
@@ -687,8 +687,8 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         if call.store.put("tasks", &id, &task).is_err() {
             continue;
         }
-        if !busy {
-            queue_turn(call.store, &id, false, &uuid());
+        if !busy && let Err(error) = queue_turn(call.store, &id, false, &uuid()) {
+            eprintln!("Could not queue a turn for task {id}: {error}");
         }
         forwarded.push(id);
     }
@@ -793,7 +793,11 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             .and_then(Value::as_u64)
             .unwrap_or(0);
         let capped = wakes >= MAX_PLANNED_WAKES;
-        let queued = !capped && queue_turn(store, &id, true, &turn_id);
+        let queued = !capped
+            && queue_turn(store, &id, true, &turn_id).unwrap_or_else(|error| {
+                eprintln!("Could not queue the planned check of task {id}: {error}");
+                false
+            });
         let cleared = store
             .transition_doc_tx("tasks", &id, |current| {
                 if text(current, "nextCheck") != check {
