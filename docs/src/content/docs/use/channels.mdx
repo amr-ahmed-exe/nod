@@ -17,6 +17,14 @@ If the desktop app runs Nod, quitting it stops Telegram and WhatsApp replies. Th
 
 Nod replies in the app you wrote from. A message from Telegram gets its answer on Telegram, and a schedule you set up there sends its results there too. Everything also shows in the chat in the Nod app.
 
+Schedule results and other messages Nod starts itself go to the chat app you wrote from most recently, Telegram or WhatsApp. A Telegram Start or a WhatsApp pairing message counts as writing, so the first scheduled run after pairing reaches your phone. Private links and files are replaced by a note to open Nod. WhatsApp's Cloud API only accepts them within 24 hours of your last message, so Nod skips the phone after that and the message stays in the app.
+
+Every reply Nod sends to a chat app is saved before it is sent, with a state: pending, sent, failed or uncertain. A send that certainly did not reach the service (no connection, or the service refused it with a client error) is tried again up to three times, 30 seconds apart. A send that may have arrived, such as a timeout after the request left or a server error, is marked uncertain and never sent again, so you never get a duplicate. The reply is always in the Nod app. **Channels** shows the counts for each state.
+
+On Telegram, an approval that waits for you and a question with choices come with buttons under the message. Choice buttons are numbered like the list in the text and cut at 60 characters. A tap is answered once: "Answer recorded.", "This was already answered." or "This request expired. Ask Nod again if you still want it.", and the buttons are then removed. An expired approval never runs.
+
+On WhatsApp you can send your first request right after the pairing code. Nod checks the code before it reads that request. A paired owner's request in the same delivery is then handled normally, and a wrong code never unlocks anything.
+
 Nod uses your conversation language for pairing notices and approval guidance. Its model writes the message; the server adds permitted file links. If an attachment cannot be read, its caption still helps set the recovery message’s language; the failed attachment does not start a task.
 
 ## Before you start

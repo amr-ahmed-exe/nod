@@ -512,6 +512,31 @@ impl Store {
         .unwrap_or_default()
     }
 
+    pub fn newest_by_field_ordered(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        order: &str,
+        limit: i64,
+    ) -> Vec<Value> {
+        let clean =
+            |name: &str| -> String { name.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{}'=$2
+             ORDER BY body->>'{}' DESC NULLS LAST, id DESC LIMIT $3",
+            clean(field),
+            clean(order)
+        );
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(&sql, &[&collection, &value, &limit])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
     pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Vec<Value> {
         let Ok(mut client) = self.connect() else {
             return Vec::new();

@@ -714,6 +714,7 @@ fn post_result(
     }
     let id = text(&message, "id");
     store.put("messages", &id, &message).ok()?;
+    super::channels::queue_proactive(store, &id, body);
     Some(id)
 }
 
@@ -755,7 +756,9 @@ fn post_failure_notice(store: &Store, agent: &str, run: &Value, reason: &str, li
     );
     message["presentation"] = presentation;
     let id = text(&message, "id");
-    let _ = store.put("messages", &id, &message);
+    if store.put("messages", &id, &message).is_ok() {
+        super::channels::queue_proactive(store, &id, &text(&message, "text"));
+    }
 }
 
 fn preview(value: &str) -> String {
