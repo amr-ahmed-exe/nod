@@ -310,7 +310,7 @@ fn finish(call: &Call<'_>) -> ToolExecResult {
     }
     match close_task(call.store, call.live, &id, &result) {
         Ok(()) => {
-            cancel_turns(call.store, &id);
+            settle_turns_after_finish(call.store, &id);
             reply(json!({ "ok": true, "id": id }))
         }
         Err(failure) => error(failure),
@@ -323,7 +323,14 @@ fn close_task(store: &Store, live: &Live, id: &str, result: &str) -> Result<(), 
     let bot = bots::get_bot(store, &text(&task, "botId"));
     let message_id = uuid();
     let now = iso_now();
-    store.put(
+    let open = task.clone();
+    task["state"] = json!("done");
+    task["result"] = json!(clip(result, TEXT_CHARS));
+    task["finishMessageId"] = json!(message_id);
+    task["closedAt"] = json!(now);
+    task["updatedAt"] = json!(now);
+    store.put("tasks", id, &task)?;
+    if let Err(failure) = store.put(
         "messages",
         &message_id,
         &json!({
@@ -341,13 +348,10 @@ fn close_task(store: &Store, live: &Live, id: &str, result: &str) -> Result<(), 
             "attachments": [],
             "reaction": Value::Null
         }),
-    )?;
-    task["state"] = json!("done");
-    task["result"] = json!(clip(result, TEXT_CHARS));
-    task["finishMessageId"] = json!(message_id);
-    task["closedAt"] = json!(now);
-    task["updatedAt"] = json!(now);
-    store.put("tasks", id, &task)?;
+    ) {
+        let _ = store.put("tasks", id, &open);
+        return Err(failure);
+    }
     live.broadcast(&json!({ "type": "refresh" }));
     Ok(())
 }
@@ -420,6 +424,26 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
     reply(json!({ "ok": true, "forwarded": forwarded }))
 }
 
+fn settle_turns_after_finish(store: &Store, id: &str) {
+    for mut turn in store.matching_field("turns", "taskId", &[id.to_string()]) {
+        let running = match text(&turn, "status").as_str() {
+            "running" => true,
+            "queued" => false,
+            _ => continue,
+        };
+        let turn_id = text(&turn, "id");
+        let _ = store.put("stopped-turns", &turn_id, &json!({ "at": iso_now() }));
+        turn["status"] = json!(if running { "succeeded" } else { "cancelled" });
+        turn["finishedAt"] = json!(iso_now());
+        turn["error"] = if running {
+            Value::Null
+        } else {
+            json!("Stopped.")
+        };
+        let _ = store.put("turns", &turn_id, &turn);
+    }
+}
+
 fn cancel_turns(store: &Store, id: &str) {
     for mut turn in store.matching_field("turns", "taskId", &[id.to_string()]) {
         if !matches!(text(&turn, "status").as_str(), "queued" | "running") {
@@ -488,7 +512,17 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
         }
         let (store, live) = (Arc::clone(store), Arc::clone(live));
         thread::spawn(move || {
-            run_turn(&store, &live, &running);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_turn(&store, &live, &running)
+            }));
+            if outcome.is_err() {
+                settle_turn(
+                    &store,
+                    &running,
+                    "failed",
+                    Some("The task worker stopped unexpectedly."),
+                );
+            }
             RUNNING_WORKERS.fetch_sub(1, Ordering::SeqCst);
             wake();
         });
@@ -499,7 +533,10 @@ fn settle_turn(store: &Store, turn: &Value, status: &str, failure: Option<&str>)
     let mut settled = store
         .get("turns", &text(turn, "id"))
         .unwrap_or(turn.clone());
-    if matches!(text(&settled, "status").as_str(), "cancelled") {
+    if matches!(
+        text(&settled, "status").as_str(),
+        "cancelled" | "succeeded" | "failed"
+    ) {
         return;
     }
     settled["status"] = json!(status);

@@ -252,9 +252,8 @@ fn advance(schedule: &mut Value, now: DateTime<Utc>) -> Option<DueAction> {
 
 fn last_run_status(store: &Store, schedule_id: &str) -> Option<String> {
     store
-        .all("schedule-runs")
+        .matching_field("schedule-runs", "scheduleId", &[schedule_id.to_string()])
         .into_iter()
-        .filter(|run| text(run, "scheduleId") == schedule_id)
         .max_by(|a, b| {
             text(a, "scheduledFor")
                 .cmp(&text(b, "scheduledFor"))
@@ -625,7 +624,11 @@ fn finish_run(
         match result {
             Ok(text) if is_no_reply_sentinel(&text) => ("succeeded", None, None),
             Ok(text) => ("succeeded", Some(text), None),
-            Err(error) => ("failed", None, Some(error)),
+            Err(error) => (
+                "failed",
+                None,
+                Some(super::schedules::redact_failure(&error)),
+            ),
         }
     };
     run["status"] = json!(status);
@@ -718,6 +721,8 @@ fn post_failure_notice(store: &Store, agent: &str, run: &Value, reason: &str, li
     let Some((thread, bot)) = agent_thread(store, agent) else {
         return;
     };
+    let reason = super::schedules::redact_failure(reason);
+    let reason = reason.trim().trim_end_matches('.');
     let title: String = text(run, "title").chars().take(120).collect();
     let schedule_id = text(run, "scheduleId");
     if title.is_empty() || !super::schedules::valid_uuid(&schedule_id) {
@@ -785,14 +790,17 @@ pub fn stop(
     }) else {
         return Err("Schedule run not found.".to_string());
     };
-    let Some(mut run) = store.all("schedule-runs").into_iter().find(|run| {
-        text(run, "scheduleId") == id
-            && text(run, "turnId") == turn_id
-            && run
-                .get("owner")
-                .and_then(Value::as_str)
-                .is_none_or(|value| value == owner)
-    }) else {
+    let Some(mut run) = store
+        .matching_field("schedule-runs", "turnId", &[turn_id.to_string()])
+        .into_iter()
+        .find(|run| {
+            text(run, "scheduleId") == id
+                && run
+                    .get("owner")
+                    .and_then(Value::as_str)
+                    .is_none_or(|value| value == owner)
+        })
+    else {
         return Err("Schedule run not found.".to_string());
     };
     let status = text(&run, "status");
@@ -832,14 +840,13 @@ fn fail_running_run(store: &Store, live: &Live, mut run: Value, cause: &str, lin
     let run_id = text(&run, "id");
     let turn_id = text(&run, "turnId");
     let schedule_id = text(&run, "scheduleId");
-    if turn_id.is_empty() {
-        return;
+    if !turn_id.is_empty() {
+        let _ = store.put(
+            "stopped-turns",
+            &turn_id,
+            &json!({ "at": iso_now(), "owner": schedule_owner(&run) }),
+        );
     }
-    let _ = store.put(
-        "stopped-turns",
-        &turn_id,
-        &json!({ "at": iso_now(), "owner": schedule_owner(&run) }),
-    );
     run["status"] = json!("failed");
     run["error"] = json!(cause);
     if let Some(link) = link {
@@ -848,7 +855,9 @@ fn fail_running_run(store: &Store, live: &Live, mut run: Value, cause: &str, lin
     if store.put("schedule-runs", &run_id, &run).is_err() {
         return;
     }
-    release_active_run(store, &schedule_id, &turn_id);
+    if !turn_id.is_empty() {
+        release_active_run(store, &schedule_id, &turn_id);
+    }
     let agent = store
         .get("schedules", &schedule_id)
         .map(|schedule| text(&schedule, "agentId"))
@@ -863,11 +872,7 @@ fn fail_running_run(store: &Store, live: &Live, mut run: Value, cause: &str, lin
 }
 
 fn running_runs(store: &Store) -> Vec<Value> {
-    store
-        .all("schedule-runs")
-        .into_iter()
-        .filter(|run| text(run, "status") == "running")
-        .collect()
+    store.matching_field("schedule-runs", "status", &["running".to_string()])
 }
 
 fn enforce_run_cap(store: &Store, live: &Live, now: DateTime<Utc>, cap: ChronoDuration) {

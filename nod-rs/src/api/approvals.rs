@@ -254,6 +254,8 @@ fn execute(
         }
         "schedule_create" => Ok(super::schedules::create_approved(store, live, action)),
         "schedule_update" => Ok(super::schedules::update_approved(store, live, action)),
+        "schedule_pause" => Ok(super::schedules::pause_approved(store, live, action)),
+        "schedule_resume" => Ok(super::schedules::resume_approved(store, live, action)),
         "local_file_move" | "local_file_export" | "local_file_trash" | "local_file_write"
         | "local_file_edit" | "local_file_folder" => {
             if !super::local_files::tool_available(store) {
@@ -511,7 +513,7 @@ mod tests {
             "prompt": "Check the price of the flight",
             "cron": "0 9,17 * * 1-5"
         });
-        let asked = schedules::create_tool(&store, &live, "thread-plain", false, &args);
+        let asked = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
         assert!(!asked.is_error, "{}", asked.content);
         let payload: Value = serde_json::from_str(&asked.content).unwrap();
         assert_eq!(payload["status"], "approval_required");
@@ -531,7 +533,7 @@ mod tests {
                 .contains("Every weekday at 9:00 AM and 5:00 PM")
         );
 
-        let again = schedules::create_tool(&store, &live, "thread-plain", false, &args);
+        let again = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
         let again: Value = serde_json::from_str(&again.content).unwrap();
         assert_eq!(again["approvalId"], payload["approvalId"]);
 
@@ -555,7 +557,8 @@ mod tests {
         assert_eq!(store.all("schedules").len(), 1);
 
         let declined_args = json!({ "title": "Declined", "prompt": "Never", "cron": "0 7 * * *" });
-        let declined = schedules::create_tool(&store, &live, "thread-plain", false, &declined_args);
+        let declined =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, &declined_args);
         let declined: Value = serde_json::from_str(&declined.content).unwrap();
         let decline_path = format!(
             "/api/approvals/{}/decision",
@@ -578,6 +581,7 @@ mod tests {
             &live,
             "thread-plain",
             true,
+            false,
             &json!({ "title": "Two\nlines", "prompt": "x", "cron": "0 7 * * *" }),
         );
         assert!(multiline.is_error);
@@ -586,6 +590,7 @@ mod tests {
             &live,
             "thread-plain",
             true,
+            false,
             &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
         );
         assert!(hidden.is_error);

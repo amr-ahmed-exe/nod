@@ -199,6 +199,12 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_schedules_agent
                     ON docs((body->>'agentId'))
                     WHERE collection='schedules';
+                 CREATE INDEX IF NOT EXISTS docs_schedule_runs_schedule
+                    ON docs((body->>'scheduleId'))
+                    WHERE collection='schedule-runs';
+                 CREATE INDEX IF NOT EXISTS docs_schedule_runs_status
+                    ON docs((body->>'status'))
+                    WHERE collection='schedule-runs';
                  CREATE INDEX IF NOT EXISTS docs_approvals_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='approvals';
@@ -356,6 +362,40 @@ impl Store {
                 "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
                  ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
                 &[&collection, &thread_id, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn newest_by_field(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        limit: i64,
+    ) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>$2=$3
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
+                &[&collection, &field, &value, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $2",
+                &[&collection, &limit],
             )
             .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
             .unwrap_or_default()

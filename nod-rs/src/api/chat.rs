@@ -1890,6 +1890,16 @@ fn is_readonly_mcp_tool(tool_name: &str) -> bool {
         .any(|prefix| lower.starts_with(prefix) || lower.contains(&format!("_{prefix}")))
 }
 
+fn owner_covers_schedule_toggle(owner_prompt: &str) -> bool {
+    let lower = owner_prompt.to_ascii_lowercase();
+    [
+        "pause", "resume", "unpause", "turn off", "turn on", "disable", "enable", "stop ",
+        "restart",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue))
+}
+
 fn owner_covers_schedule_create(owner_prompt: &str) -> bool {
     let lower = owner_prompt.to_ascii_lowercase();
     let cues = [
@@ -3186,13 +3196,13 @@ where
             &req.arguments,
         ),
         "schedule_list" => {
-            let runs = store.all("schedule-runs");
             let now = chrono::Utc::now();
             let rows: Vec<Value> = store
                 .all("schedules")
                 .into_iter()
                 .filter(|s| text(s, "defaultKey") != "first-brief")
                 .map(|s| {
+                    let runs = super::schedules::cost_runs(store, &text(&s, "id"));
                     let (run_usd, monthly_usd) =
                         super::schedules::run_costs(&runs, &s, super::OWNER, now);
                     json!({
@@ -3326,14 +3336,31 @@ where
             }
             let covered = owner_covers_schedule_create(owner_prompt);
             let result = match req.name.as_str() {
-                "schedule_create" => {
-                    super::schedules::create_tool(store, live, thread, covered, &req.arguments)
-                }
+                "schedule_create" => super::schedules::create_tool(
+                    store,
+                    live,
+                    thread,
+                    covered,
+                    super::schedules::is_affirmative_reply(owner_prompt),
+                    &req.arguments,
+                ),
                 "schedule_update" => {
                     super::schedules::update_tool(store, live, thread, covered, &req.arguments)
                 }
-                "schedule_pause" => super::schedules::pause_tool(store, live, &req.arguments),
-                _ => super::schedules::resume_tool(store, live, &req.arguments),
+                "schedule_pause" => super::schedules::pause_tool(
+                    store,
+                    live,
+                    thread,
+                    covered || owner_covers_schedule_toggle(owner_prompt),
+                    &req.arguments,
+                ),
+                _ => super::schedules::resume_tool(
+                    store,
+                    live,
+                    thread,
+                    covered || owner_covers_schedule_toggle(owner_prompt),
+                    &req.arguments,
+                ),
             };
             if !result.is_error
                 && serde_json::from_str::<Value>(&result.content).is_ok_and(|value| {
@@ -3741,6 +3768,7 @@ fn apply_workspace_directives(
             live,
             &thread,
             owner_covers_schedule_create(&owner_prompt),
+            super::schedules::is_affirmative_reply(&owner_prompt),
             &json!({ "title": title, "prompt": sched_prompt, "cron": cron }),
         );
         let outcome: Value = serde_json::from_str(&result.content).unwrap_or(Value::Null);
