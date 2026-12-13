@@ -336,6 +336,8 @@ fn valid_clock_time(value: &str) -> bool {
     }
 }
 
+const MOST_RULE_CHARACTERS: usize = 8000;
+
 fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
     let Some(patch) = patch.as_object() else {
         return Err("Preferences update must be an object.".to_string());
@@ -353,6 +355,17 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
             && !value.as_str().is_some_and(valid_clock_time)
         {
             return Err("Quiet hours use a 24-hour time such as 22:00.".to_string());
+        }
+    }
+    for key in ["rules", "notificationRule"] {
+        if let Some(value) = patch.get(key)
+            && !value
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= MOST_RULE_CHARACTERS)
+        {
+            return Err(format!(
+                "{key} must be text of at most {MOST_RULE_CHARACTERS} characters."
+            ));
         }
     }
     for key in ["quietHoursEnabled", "localFilesEnabled", "proactivePaused"] {
@@ -652,5 +665,11 @@ mod tests {
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": false })).is_ok());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": 0 })).is_err());
         assert!(validate_preferences_patch(&json!([])).is_err());
+        assert!(validate_preferences_patch(&json!({ "rules": "Apply when no luck." })).is_ok());
+        assert!(validate_preferences_patch(&json!({ "rules": 5 })).is_err());
+        assert!(
+            validate_preferences_patch(&json!({ "rules": "a".repeat(MOST_RULE_CHARACTERS + 1) }))
+                .is_err()
+        );
     }
 }

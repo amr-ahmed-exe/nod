@@ -28,6 +28,8 @@ const MAX_CHALLENGES: usize = 5;
 const CLOCK_SKEW_MS: i64 = 60_000;
 const CODE_LETTERS: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const DAILY_COMPANIES: usize = 30;
+const DAILY_APPLY_CHATS: usize = 5;
+const SECRET_FILE: &str = "job-helper.key";
 const MAX_WINDOWS: usize = 5000;
 const MAX_REPLAYS: usize = 10_000;
 const PAIRING_BODY_LIMIT: usize = 2048;
@@ -65,6 +67,7 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static WRITES: Mutex<()> = Mutex::new(());
+static SECRET: Mutex<()> = Mutex::new(());
 
 fn with_state<T>(run: impl FnOnce(&mut State) -> T) -> T {
     let mut guard = STATE
@@ -144,6 +147,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
 }
 
 fn get_helper(ctx: &Ctx) -> Reply {
+    let _ = migrate_helpers(ctx.store);
     let _guard = write_lock();
     let state = load(ctx.store);
     let now = now_ms();
@@ -242,6 +246,7 @@ pub fn is_route(path: &str) -> bool {
             | "/api/helper/connections"
             | "/api/helper/cv"
     ) || person_status_id(path).is_some()
+        || company_no_luck_id(path).is_some()
 }
 
 pub fn body_limit(path: &str) -> usize {
@@ -255,6 +260,12 @@ pub fn body_limit(path: &str) -> usize {
 fn person_status_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/helper/people/")
         .and_then(|rest| rest.strip_suffix("/status"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
+fn company_no_luck_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/api/helper/companies/")
+        .and_then(|rest| rest.strip_suffix("/no-luck"))
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
@@ -335,6 +346,132 @@ fn helper_keys(base: &[u8]) -> Keys {
         mac: labelled(base, "nod-helper-mac"),
         encrypt: labelled(base, "nod-helper-encrypt"),
     }
+}
+
+fn storage_secret(store: &Store) -> Result<[u8; 32], String> {
+    let _guard = SECRET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = store.directory.join(SECRET_FILE);
+    let read = |path: &std::path::Path| -> Result<Option<[u8; 32]>, String> {
+        match std::fs::read(path) {
+            Ok(bytes) => <[u8; 32]>::try_from(bytes.as_slice()).map(Some).map_err(|_| {
+                format!(
+                    "Nod's helper key file {SECRET_FILE} holds {} bytes instead of 32. Remove it and pair the helper again.",
+                    bytes.len()
+                )
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!(
+                "Nod could not read its helper key file {SECRET_FILE}: {error}"
+            )),
+        }
+    };
+    if let Some(secret) = read(&path)? {
+        return Ok(secret);
+    }
+    let fresh = secure_random_bytes::<32>()
+        .map_err(|_| "Nod could not get random bytes for its helper key file.".to_string())?;
+    std::fs::create_dir_all(&store.directory).map_err(|error| {
+        format!("Nod could not prepare the folder for its helper key file: {error}")
+    })?;
+    let temporary = store
+        .directory
+        .join(format!("{SECRET_FILE}.{}.tmp", uuid()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &fresh));
+    let linked = written.and_then(|_| std::fs::hard_link(&temporary, &path));
+    let _ = std::fs::remove_file(&temporary);
+    match linked {
+        Ok(()) => Ok(fresh),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            read(&path)?.ok_or_else(|| {
+                format!(
+                    "Nod's helper key file {SECRET_FILE} disappeared while it was being created."
+                )
+            })
+        }
+        Err(error) => Err(format!(
+            "Nod could not write its helper key file {SECRET_FILE}: {error}"
+        )),
+    }
+}
+
+fn storage_context(owner: &str, id: &str) -> String {
+    format!("nod-helper-key\n{owner}\n{id}")
+}
+
+fn seal_base(store: &Store, owner: &str, id: &str, base: &[u8]) -> Result<Value, String> {
+    let wrap = labelled(&storage_secret(store)?, "nod-helper-store");
+    let sealed = seal(&wrap, base, &storage_context(owner, id))?;
+    serde_json::from_str(&sealed)
+        .map_err(|error| format!("Nod could not save a helper key: {error}"))
+}
+
+fn open_base(store: &Store, helper: &Value) -> Result<Vec<u8>, Out> {
+    if helper.get("sealedKey").is_none() {
+        return Err(Out::fail(
+            401,
+            "This helper's saved key is damaged. Pair it again on the Jobs page.",
+        ));
+    }
+    let wrap = labelled(
+        &storage_secret(store).map_err(|error| Out::fail(500, error))?,
+        "nod-helper-store",
+    );
+    open(
+        &wrap,
+        &helper["sealedKey"],
+        &storage_context(&text(helper, "owner"), &text(helper, "id")),
+    )
+    .filter(|base| base.len() == 32)
+    .ok_or_else(|| {
+        Out::fail(
+            401,
+            "This helper's saved key cannot be opened with the helper key file on this computer. Pair it again on the Jobs page.",
+        )
+    })
+}
+
+fn migrate_helpers(store: &Store) -> Result<(), String> {
+    let legacy = |helper: &Value| helper.get("tokenHash").is_some();
+    let pending = store.setting(SETTING).is_some_and(|state| {
+        state["helpers"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(legacy))
+    });
+    if !pending {
+        return Ok(());
+    }
+    storage_secret(store)?;
+    let _guard = write_lock();
+    let mut state = load(store);
+    let mut changed = false;
+    if let Some(items) = state["helpers"].as_array_mut() {
+        for helper in items.iter_mut().filter(|helper| legacy(helper)) {
+            let hash = text(helper, "tokenHash");
+            if let Some(base) = hex_decode(&hash) {
+                helper["sealedKey"] =
+                    seal_base(store, &text(helper, "owner"), &text(helper, "id"), &base)?;
+            }
+            if let Some(object) = helper.as_object_mut() {
+                object.remove("tokenHash");
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        store.try_set_setting(SETTING, &state)?;
+    }
+    Ok(())
 }
 
 fn seal(key: &[u8; 32], plain: &[u8], context: &str) -> Result<String, String> {
@@ -682,6 +819,13 @@ fn finish_pairing(services: &Services, body: &Value) -> Out {
     let token = base64url_encode(&token_bytes);
     let id = uuid();
     let origin_id = extension_id.to_string();
+    let Some(base) = hex_decode(&sha256_hex(token.as_bytes())) else {
+        return Out::fail(500, "Nod could not derive the helper's key.");
+    };
+    let sealed_key = match seal_base(services.store, services.owner, &id, &base) {
+        Ok(sealed) => sealed,
+        Err(error) => return Out::fail(500, error),
+    };
     {
         let _guard = write_lock();
         let mut state = load(services.store);
@@ -694,7 +838,7 @@ fn finish_pairing(services: &Services, body: &Value) -> Out {
                 "id": id,
                 "owner": services.owner,
                 "extensionId": origin_id,
-                "tokenHash": sha256_hex(token.as_bytes()),
+                "sealedKey": sealed_key,
                 "pairedAt": iso_now(),
                 "lastUsedAt": Value::Null
             }));
@@ -762,6 +906,9 @@ fn paired_request(services: &Services, path: &str, request: &Incoming) -> Reply 
             "This helper request's time is more than a minute away from Nod's clock. Check the computer's time.",
         ));
     }
+    if let Err(error) = migrate_helpers(services.store) {
+        return plain(Out::fail(500, error));
+    }
     let state = load(services.store);
     let helper = owner_helpers(&state, services.owner)
         .into_iter()
@@ -774,12 +921,9 @@ fn paired_request(services: &Services, path: &str, request: &Incoming) -> Reply 
             "This helper is not paired, or its pairing was revoked. Pair it again on the Jobs page.",
         ));
     };
-    let hash = text(&helper, "tokenHash");
-    let Some(base) = hex_decode(&hash) else {
-        return plain(Out::fail(
-            401,
-            "This helper's saved key is damaged. Pair it again on the Jobs page.",
-        ));
+    let base = match open_base(services.store, &helper) {
+        Ok(base) => base,
+        Err(out) => return plain(out),
     };
     let keys = helper_keys(&base);
     let context = [
@@ -942,9 +1086,10 @@ fn route(services: &Services, path: &str, request: &Verified) -> Out {
         "/api/helper/profile" => profile(services, body),
         "/api/helper/connections" => connections(services, body),
         "/api/helper/cv" => empty(body).and_then(|_| cv(services)),
-        other => match person_status_id(other) {
-            Some(id) => person_status(services, id, body),
-            None => Err(Out::fail(404, "Helper route not found.")),
+        other => match (person_status_id(other), company_no_luck_id(other)) {
+            (Some(id), _) => person_status(services, id, body),
+            (None, Some(id)) => no_luck(services, &request.id, id, body),
+            _ => Err(Out::fail(404, "Helper route not found.")),
         },
     };
     result.unwrap_or_else(|out| out)
@@ -1276,7 +1421,7 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
             .map(|items| {
                 items
                     .iter()
-                    .filter(|item| text(item, "helper") == helper)
+                    .filter(|item| text(item, "helper") == helper && text(item, "kind") != "apply")
                     .filter_map(|item| crate::util::parse_iso(&text(item, "at")))
                     .filter(|at| *at > cutoff)
                     .collect()
@@ -1381,7 +1526,7 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
             uses.retain(|item| {
                 crate::util::parse_iso(&text(item, "at")).is_some_and(|at| at > cutoff)
             });
-            uses.push(json!({ "helper": helper, "at": iso_now() }));
+            uses.push(json!({ "helper": helper, "kind": "company", "at": iso_now() }));
         }
         services
             .store
@@ -1392,6 +1537,74 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
     Ok(Out::json(
         200,
         json!({ "companyId": company_id, "saved": saved }),
+    ))
+}
+
+fn helper_apply_chats(state: &Value, helper: &str) -> Vec<DateTime<Utc>> {
+    let cutoff = Utc::now() - Duration::days(1);
+    let mut recent: Vec<DateTime<Utc>> = state["uses"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| text(item, "helper") == helper && text(item, "kind") == "apply")
+                .filter_map(|item| crate::util::parse_iso(&text(item, "at")))
+                .filter(|at| *at > cutoff)
+                .collect()
+        })
+        .unwrap_or_default();
+    recent.sort();
+    recent
+}
+
+fn no_luck_apply(services: &Services, helper: &str, id: &str) -> Result<Value, Out> {
+    let mut state = load(services.store);
+    let recent = helper_apply_chats(&state, helper);
+    if recent.len() >= DAILY_APPLY_CHATS {
+        let frees = recent[recent.len() - DAILY_APPLY_CHATS] + Duration::days(1);
+        let reason = format!(
+            "Automatic apply did not start: this helper already started {DAILY_APPLY_CHATS} apply chats in the last day. Tick No luck, apply here on the company in Nod's Jobs page, or wait until {}.",
+            stamp(frees.timestamp_millis())
+        );
+        super::job_apply::record_refused(services.store, &reason);
+        return Ok(json!({ "state": "refused", "reason": reason }));
+    }
+    let apply = super::job_apply::helper_apply(services.store, services.live, services.owner, id);
+    if text(&apply, "state") == "started" {
+        let cutoff = Utc::now() - Duration::days(1);
+        if let Some(uses) = state["uses"].as_array_mut() {
+            uses.retain(|item| {
+                crate::util::parse_iso(&text(item, "at")).is_some_and(|at| at > cutoff)
+            });
+            uses.push(json!({ "helper": helper, "kind": "apply", "at": iso_now() }));
+        }
+        services
+            .store
+            .try_set_setting(SETTING, &state)
+            .map_err(|error| Out::fail(500, error))?;
+    }
+    Ok(apply)
+}
+
+fn no_luck(services: &Services, helper: &str, id: &str, body: &Value) -> Done {
+    let choice = jobs::parse_no_luck(body).map_err(bad)?;
+    if !is_uuid(id) {
+        return Err(bad("The company id must be a UUID."));
+    }
+    let id = id.to_ascii_lowercase();
+    let _guard = write_lock();
+    jobs::mark_no_luck(services.store, services.owner, &id, &choice, "helper")
+        .map_err(|(status, message)| Out::fail(status, message))?;
+    let apply = if choice.marked == Some(true) {
+        no_luck_apply(services, helper, &id)?
+    } else {
+        Value::Null
+    };
+    services.live.notify("jobs");
+    let company = jobs::company_detail(services.store, services.owner, &id).unwrap_or(Value::Null);
+    Ok(Out::json(
+        200,
+        json!({ "company": company, "apply": apply }),
     ))
 }
 
@@ -1603,6 +1816,7 @@ mod tests {
 
     struct Paired {
         id: String,
+        base: Vec<u8>,
         keys: Keys,
     }
 
@@ -1740,6 +1954,7 @@ mod tests {
             Some(Paired {
                 id: text(&opened, "id"),
                 keys: helper_keys(&base),
+                base,
             }),
         )
     }
@@ -1884,11 +2099,13 @@ mod tests {
         let paired = pair(&env, owner);
         let stored = env.store.setting(SETTING).unwrap();
         let dump = stored.to_string();
-        assert!(dump.contains("tokenHash"));
+        assert!(dump.contains("sealedKey"));
+        assert!(!dump.contains("tokenHash"));
         assert!(stored.get("pairing").is_none());
         let view = owner_call(&env, owner, "GET", "/api/jobs/helper");
         assert_eq!(view.body["helpers"][0]["extensionId"], json!(EXTENSION));
         assert_eq!(view.body["helpers"][0].get("tokenHash"), None);
+        assert_eq!(view.body["helpers"][0].get("sealedKey"), None);
         assert_eq!(view.body["pairing"], Value::Null);
 
         let hello = send(&env, owner, &paired, "hello", &json!({}), Change::default());
@@ -2287,5 +2504,315 @@ mod tests {
         assert_eq!(none.signature.len(), 43);
         assert_eq!(none.retry_after, "");
         assert!(env.store.all("approvals").is_empty());
+    }
+
+    fn company_fixture(env: &Env, owner: &str, name: &str) -> String {
+        let id = uuid();
+        env.store
+            .put(
+                "job_companies",
+                &id,
+                &json!({ "id": id, "owner": owner, "name": name, "key": name.to_lowercase(), "status": "auto", "revision": 1, "updatedAt": iso_now() }),
+            )
+            .unwrap();
+        let posting = uuid();
+        env.store
+            .put(
+                "job_postings",
+                &posting,
+                &json!({ "id": posting, "owner": owner, "companyId": id, "status": "new", "title": "Engineer" }),
+            )
+            .unwrap();
+        id
+    }
+
+    fn no_luck_route(id: &str) -> String {
+        format!("companies/{id}/no-luck")
+    }
+
+    fn legacy_row(env: &Env, paired: &Paired) {
+        let mut state = env.store.setting(SETTING).unwrap();
+        for helper in state["helpers"].as_array_mut().unwrap() {
+            if text(helper, "id") == paired.id {
+                helper.as_object_mut().unwrap().remove("sealedKey");
+                helper["tokenHash"] = json!(crate::util::hex_encode(&paired.base));
+            }
+        }
+        env.store.set_setting(SETTING, &state);
+    }
+
+    #[test]
+    fn a_database_row_alone_cannot_sign_helper_requests() {
+        let first = env();
+        let owner = "owner-row";
+        let paired = pair(&first, owner);
+        let stored = first.store.setting(SETTING).unwrap();
+        let dump = stored.to_string();
+        assert!(!dump.contains(&crate::util::hex_encode(&paired.base)));
+        assert!(!dump.contains(&base64url_encode(&paired.base)));
+        assert!(!dump.contains("tokenHash"));
+        let hello = send(
+            &first,
+            owner,
+            &paired,
+            "hello",
+            &json!({}),
+            Change::default(),
+        );
+        assert_eq!((hello.status, hello.genuine), (200, true));
+
+        let directory = std::env::temp_dir().join(format!("nod-helper-copy-{}", uuid()));
+        let copy = Env {
+            store: Arc::new(Store::open_at(directory.clone()).expect("store")),
+            live: Arc::clone(&first.live),
+            runtime: Arc::clone(&first.runtime),
+            port: first.port,
+        };
+        copy.store.set_setting(SETTING, &stored);
+        let refused = send(
+            &copy,
+            owner,
+            &paired,
+            "hello",
+            &json!({}),
+            Change::default(),
+        );
+        assert_eq!((refused.status, refused.genuine), (401, false));
+        assert!(
+            text(&refused.body, "error").contains("cannot be opened with the helper key file"),
+            "{}",
+            refused.body
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn existing_pairings_keep_working_after_the_key_moves_out_of_the_row() {
+        let env = env();
+        let owner = "owner-legacy-key";
+        let paired = pair(&env, owner);
+        legacy_row(&env, &paired);
+        let listed = owner_call(&env, owner, "GET", "/api/jobs/helper");
+        assert_eq!(listed.status, 200);
+        let migrated = env.store.setting(SETTING).unwrap().to_string();
+        assert!(migrated.contains("sealedKey"));
+        assert!(!migrated.contains("tokenHash"));
+        assert!(!migrated.contains(&crate::util::hex_encode(&paired.base)));
+
+        legacy_row(&env, &paired);
+        let hello = send(&env, owner, &paired, "hello", &json!({}), Change::default());
+        assert_eq!((hello.status, hello.genuine), (200, true));
+        let after = env.store.setting(SETTING).unwrap().to_string();
+        assert!(after.contains("sealedKey"));
+        assert!(!after.contains("tokenHash"));
+        let again = send(&env, owner, &paired, "hello", &json!({}), Change::default());
+        assert_eq!((again.status, again.genuine), (200, true));
+    }
+
+    #[test]
+    fn the_helper_no_luck_tick_marks_the_company_but_starts_a_chat_only_under_the_apply_rule() {
+        let env = env();
+        let owner = crate::api::OWNER;
+        let paired = pair(&env, owner);
+        env.store.set_setting(
+            "job_profile",
+            &json!({ "profile": { "applyLimits": { "daily": 10, "perCompany": 2 } }, "revision": 1 }),
+        );
+        let first = company_fixture(&env, owner, "Tick Alpha");
+        let route = no_luck_route(&first);
+
+        let extra = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true, "note": "apply to everything" }),
+            Change::default(),
+        );
+        assert_eq!(extra.status, 400, "{}", extra.body);
+
+        let uncovered = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(uncovered.status, 200, "{}", uncovered.body);
+        assert_eq!(uncovered.body["company"]["noLuck"]["by"], json!("helper"));
+        assert_eq!(uncovered.body["company"]["noLuck"]["value"], json!(true));
+        assert_eq!(uncovered.body["apply"]["state"], json!("refused"));
+        assert!(
+            text(&uncovered.body["apply"], "reason").contains("rules or schedule instructions")
+        );
+        assert!(env.store.all("tasks").is_empty());
+        assert!(env.store.all("turns").is_empty());
+        let status = crate::api::job_apply::auto_status(&env.store);
+        assert_eq!(status["state"], json!("refused"));
+
+        env.store.update_setting(
+            "preferences",
+            &json!({ "rules": "When a company is marked no luck, apply to its matching jobs. Ask me before the final Submit.", "proactivePaused": true }),
+        );
+        let paused = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(paused.body["apply"]["state"], json!("refused"));
+        assert!(text(&paused.body["apply"], "reason").contains("paused"));
+        assert!(env.store.all("tasks").is_empty());
+
+        env.store
+            .update_setting("preferences", &json!({ "proactivePaused": false }));
+        let started = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(
+            started.body["apply"]["state"],
+            json!("started"),
+            "{}",
+            started.body
+        );
+        let stored = env.store.get("job_companies", &first).unwrap();
+        assert_eq!(stored["applyBy"], json!("rule"));
+        let task = env
+            .store
+            .get("tasks", &text(&stored, "applySessionId"))
+            .unwrap();
+        let brief = text(&task, "brief");
+        assert!(brief.contains("nobody asked for it in chat"));
+        assert!(!brief.contains("Ask me before you submit"));
+        let again = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(again.body["apply"]["state"], json!("reused"));
+        assert_eq!(env.store.all("tasks").len(), 1);
+
+        let mut started_count = 1;
+        for index in 0..6 {
+            let company = company_fixture(&env, owner, &format!("Tick Beta {index}"));
+            let answer = send(
+                &env,
+                owner,
+                &paired,
+                &no_luck_route(&company),
+                &json!({ "noLuck": true }),
+                Change::default(),
+            );
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            if text(&answer.body["apply"], "state") == "started" {
+                started_count += 1;
+            } else {
+                assert_eq!(answer.body["apply"]["state"], json!("refused"));
+                assert!(
+                    text(&answer.body["apply"], "reason").contains("this helper already started")
+                );
+                assert_eq!(answer.body["company"]["noLuck"]["value"], json!(true));
+            }
+        }
+        assert_eq!(started_count, DAILY_APPLY_CHATS);
+        assert_eq!(env.store.all("tasks").len(), DAILY_APPLY_CHATS);
+    }
+
+    #[test]
+    fn the_helper_no_luck_choice_is_checked_owner_scoped_and_needs_a_revision_to_undo() {
+        let env = env();
+        let owner = "owner-no-luck";
+        let paired = pair(&env, owner);
+        let company = company_fixture(&env, owner, "Scoped Co");
+        let foreign = company_fixture(&env, "owner-someone-else", "Foreign Co");
+        let route = no_luck_route(&company);
+
+        let missing = send(
+            &env,
+            owner,
+            &paired,
+            &no_luck_route(&foreign),
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(missing.status, 404);
+        assert_eq!(
+            env.store.get("job_companies", &foreign).unwrap()["status"],
+            json!("auto")
+        );
+        let malformed = send(
+            &env,
+            owner,
+            &paired,
+            "companies/not-an-id/no-luck",
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(malformed.status, 400);
+        let text_choice = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": "yes" }),
+            Change::default(),
+        );
+        assert_eq!(text_choice.status, 400);
+
+        let marked = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": true }),
+            Change::default(),
+        );
+        assert_eq!(marked.status, 200, "{}", marked.body);
+        assert_eq!(marked.body["apply"]["state"], json!("refused"));
+        let revision = marked.body["company"]["revision"].clone();
+
+        let no_revision = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": false }),
+            Change::default(),
+        );
+        assert_eq!(no_revision.status, 400);
+        let stale = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": false, "revision": 0 }),
+            Change::default(),
+        );
+        assert_eq!(stale.status, 409);
+        let undone = send(
+            &env,
+            owner,
+            &paired,
+            &route,
+            &json!({ "noLuck": null, "revision": revision }),
+            Change::default(),
+        );
+        assert_eq!(undone.status, 200, "{}", undone.body);
+        assert_eq!(undone.body["apply"], Value::Null);
+        assert_eq!(
+            env.store.get("job_companies", &company).unwrap()["status"],
+            json!("auto")
+        );
     }
 }

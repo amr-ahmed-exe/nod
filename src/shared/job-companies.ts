@@ -34,7 +34,7 @@ export type JobCompanyCounts = {
 
 export type JobNoLuck = {
   value: boolean;
-  by: 'owner' | 'rule' | null;
+  by: 'owner' | 'rule' | 'helper' | null;
   since: string | null;
   choice: JobNoLuckChoice;
 };

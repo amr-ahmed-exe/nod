@@ -48,6 +48,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/jobs/cvs") => Some(cvs(ctx)),
         ("POST", "/api/jobs/cvs") => Some(upload_cv(ctx)),
         ("GET", "/api/jobs/profile") => Some(profile(ctx)),
+        ("GET", "/api/jobs/automation") => Some(Reply::ok(super::job_apply::automation_view(
+            ctx.store, ctx.owner,
+        ))),
         ("PUT", "/api/jobs/profile") | ("POST", "/api/jobs/profile") => Some(update_profile(ctx)),
         ("GET", "/api/jobs/profile/revisions") => Some(profile_revisions(ctx)),
         ("GET", "/api/jobs/templates") => Some(templates(ctx)),
@@ -2664,58 +2667,65 @@ fn get_company(ctx: &Ctx, id: &str) -> Reply {
     }
 }
 
-fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
-    let object = match required_object(&ctx.body, "The no-luck choice") {
-        Ok(object) => object,
-        Err(error) => return Reply::error(400, error),
-    };
-    if let Err(error) = strict_keys(object, &["noLuck", "revision"], "The no-luck choice") {
-        return Reply::error(400, error);
-    }
+pub(super) struct NoLuckChoice {
+    pub marked: Option<bool>,
+    revision: Option<i64>,
+}
+
+pub(super) fn parse_no_luck(body: &Value) -> Result<NoLuckChoice, String> {
+    let object = required_object(body, "The no-luck choice")?;
+    strict_keys(object, &["noLuck", "revision"], "The no-luck choice")?;
     let Some(choice) = object.get("noLuck") else {
-        return Reply::error(400, "The no-luck choice needs noLuck.");
+        return Err("The no-luck choice needs noLuck.".to_string());
     };
     if !choice.is_boolean() && !choice.is_null() {
-        return Reply::error(400, "The no-luck choice must be true, false or null.");
+        return Err("The no-luck choice must be true, false or null.".to_string());
     }
     let revision = match object.get("revision") {
         None => None,
         Some(value) => match value.as_i64() {
             Some(number) if number >= 0 => Some(number),
             _ => {
-                return Reply::error(
-                    400,
-                    "The company revision must be a whole number of 0 or more.",
-                );
+                return Err("The company revision must be a whole number of 0 or more.".to_string());
             }
         },
     };
     if choice.as_bool() != Some(true) && revision.is_none() {
-        return Reply::error(
-            400,
-            "Unticking or handing the choice back to Nod needs the company's revision.",
+        return Err(
+            "Unticking or handing the choice back to Nod needs the company's revision.".to_string(),
         );
     }
-    let id = match parse_uuid(id, "The company id") {
-        Ok(id) => id,
-        Err(reply) => return reply,
-    };
-    let Some(mut company) = owned_get(ctx.store, "job_companies", ctx.owner, &id) else {
-        return Reply::error(404, "Company not found.");
+    Ok(NoLuckChoice {
+        marked: choice.as_bool(),
+        revision,
+    })
+}
+
+pub(super) fn mark_no_luck(
+    store: &Store,
+    owner: &str,
+    id: &str,
+    choice: &NoLuckChoice,
+    by: &str,
+) -> Result<(), (u16, String)> {
+    let Some(mut company) = owned_get(store, "job_companies", owner, id) else {
+        return Err((404, "Company not found.".to_string()));
     };
     let current_revision = int_field(&company, "revision").unwrap_or(0);
-    if choice.as_bool() != Some(true) && revision != Some(current_revision) {
-        return Reply::error(
+    if choice.marked != Some(true) && choice.revision != Some(current_revision) {
+        return Err((
             409,
-            "This company changed since you loaded it. Reload it, then make your choice again.",
-        );
+            "This company changed since you loaded it. Reload it, then make your choice again."
+                .to_string(),
+        ));
     }
-    let status = match choice.as_bool() {
+    let status = match choice.marked {
         Some(true) => "no_luck",
         Some(false) => "keep_trying",
         None => "auto",
     };
-    if text(&company, "status") != status {
+    let taken_over = status == "no_luck" && by == "owner" && text(&company, "noLuckBy") != "owner";
+    if text(&company, "status") != status || taken_over {
         company["status"] = json!(status);
         company["noLuckAt"] = if status == "no_luck" {
             json!(iso_now())
@@ -2723,17 +2733,32 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
             Value::Null
         };
         company["noLuckBy"] = if status == "no_luck" {
-            json!("owner")
+            json!(by)
         } else {
             Value::Null
         };
         company["revision"] = json!(current_revision + 1);
         company["updatedAt"] = json!(iso_now());
-        if let Err(error) = ctx.store.put("job_companies", &id, &company) {
-            return Reply::error(500, error);
-        }
+        store
+            .put("job_companies", id, &company)
+            .map_err(|error| (500, error))?;
     }
-    let apply = if choice.as_bool() == Some(true) {
+    Ok(())
+}
+
+fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
+    let choice = match parse_no_luck(&ctx.body) {
+        Ok(choice) => choice,
+        Err(error) => return Reply::error(400, error),
+    };
+    let id = match parse_uuid(id, "The company id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    if let Err((status, error)) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
+        return Reply::error(status, error);
+    }
+    let apply = if choice.marked == Some(true) {
         super::job_apply::continue_or_start(ctx, &id)
     } else {
         Value::Null
@@ -5418,5 +5443,48 @@ mod tests {
         assert_eq!(initial.body["items"][1]["done"], json!(false));
         assert_eq!(initial.body["items"][2]["done"], json!(false));
         assert_eq!(initial.body["mainCv"], Value::Null);
+    }
+
+    #[test]
+    fn the_automation_view_reports_the_rule_pause_limits_and_why_apply_refused() {
+        let (store, live, runtime) = test_env();
+        let read = || {
+            call(
+                &store,
+                &live,
+                &runtime,
+                "GET",
+                "/api/jobs/automation",
+                Value::Null,
+            )
+        };
+        let none = read();
+        assert_eq!(none.status, 200);
+        assert_eq!(none.body["coveredBy"], Value::Null);
+        assert_eq!(none.body["paused"], json!(false));
+        assert!(
+            text(&none.body, "refusal").contains("rules or schedule instructions"),
+            "{}",
+            none.body
+        );
+        assert_eq!(none.body["limits"]["daily"], json!(3));
+        assert_eq!(none.body["limits"]["startedToday"], json!(0));
+
+        store.update_setting(
+            "preferences",
+            &json!({ "rules": "When a company is marked no luck, apply to its matching jobs." }),
+        );
+        let covered = read();
+        assert_eq!(covered.body["coveredBy"], json!("rules"));
+        assert_eq!(covered.body["refusal"], Value::Null);
+
+        store.update_setting("preferences", &json!({ "proactivePaused": true }));
+        let paused = read();
+        assert_eq!(paused.body["paused"], json!(true));
+        assert!(text(&paused.body, "refusal").contains("paused"));
+        assert_eq!(
+            text(&paused.body, "rules"),
+            "When a company is marked no luck, apply to its matching jobs."
+        );
     }
 }

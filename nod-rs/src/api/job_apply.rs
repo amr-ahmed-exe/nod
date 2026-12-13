@@ -240,13 +240,43 @@ fn quiet_now(store: &Store) -> bool {
     }
 }
 
-pub(super) fn rules_cover(store: &Store) -> bool {
+fn cover_source(store: &Store) -> Option<&'static str> {
     let preferences = crate::api::preferences_state(store);
-    trust::apply_rule_covers(&text(&preferences, "rules"))
-        || store.all("schedules").iter().any(|schedule| {
+    if trust::apply_rule_covers(&text(&preferences, "rules")) {
+        return Some("rules");
+    }
+    store
+        .all("schedules")
+        .iter()
+        .any(|schedule| {
             schedule.get("enabled").and_then(Value::as_bool) == Some(true)
                 && trust::apply_rule_covers(&text(schedule, "prompt"))
         })
+        .then_some("schedule")
+}
+
+pub(super) fn rules_cover(store: &Store) -> bool {
+    cover_source(store).is_some()
+}
+
+pub(super) fn automation_view(store: &Store, owner: &str) -> Value {
+    let preferences = crate::api::preferences_state(store);
+    let paused = preferences.get("proactivePaused").and_then(Value::as_bool) == Some(true);
+    let source = cover_source(store);
+    let reason = match trust::automatic_apply_gate(source.is_some(), paused) {
+        Gate::Refuse(reason) => json!(reason),
+        _ => Value::Null,
+    };
+    let plan = jobs::auto_apply(store, owner);
+    json!({
+        "rules": text(&preferences, "rules"),
+        "paused": paused,
+        "coveredBy": source,
+        "refusal": reason,
+        "limits": { "daily": plan.daily, "perCompany": plan.per_company, "startedToday": plan.started_today },
+        "waiting": plan.due.len(),
+        "status": auto_status(store)
+    })
 }
 
 fn record_auto(store: &Store, state: &str, reason: &str, started: usize) {
@@ -319,6 +349,54 @@ fn start_automatic(store: &Store, live: &Live, id: &str, name: &str, per_company
         return false;
     }
     true
+}
+
+pub(super) fn record_refused(store: &Store, reason: &str) {
+    record_auto(store, "refused", reason, 0);
+}
+
+pub(super) fn helper_apply(store: &Store, live: &Live, owner: &str, id: &str) -> Value {
+    let Some(company) = jobs::owned_get(store, "job_companies", owner, id) else {
+        return json!({ "state": "failed", "error": "Company not found." });
+    };
+    if !text(&company, "applySessionId").is_empty() {
+        return json!({ "state": "reused" });
+    }
+    let paused = crate::api::preferences_state(store)
+        .get("proactivePaused")
+        .and_then(Value::as_bool)
+        == Some(true);
+    if let Gate::Refuse(reason) = trust::automatic_apply_gate(rules_cover(store), paused) {
+        record_auto(store, "refused", &reason, 0);
+        return json!({ "state": "refused", "reason": reason });
+    }
+    let open = jobs::company_detail(store, owner, id)
+        .and_then(|detail| detail.get("openPostings").and_then(Value::as_i64))
+        .unwrap_or(0);
+    if open == 0 {
+        return json!({ "state": "no_postings" });
+    }
+    let daily = jobs::auto_daily_limit(store);
+    if daily - jobs::auto_started_today(store, owner) <= 0 {
+        let reason = format!(
+            "Automatic apply did not start: Nod already started {daily} apply chats by itself today, which is the daily limit."
+        );
+        record_auto(store, "refused", &reason, 0);
+        return json!({ "state": "refused", "reason": reason });
+    }
+    if quiet_now(store) {
+        let reason = "Quiet hours are on, so Nod waits until they end.";
+        record_auto(store, "waiting", reason, 0);
+        return json!({ "state": "waiting", "reason": reason });
+    }
+    let per_company = jobs::auto_apply(store, owner).per_company;
+    if start_automatic(store, live, id, &text(&company, "name"), per_company) {
+        record_auto(store, "started", "", 1);
+        live.notify("jobs");
+        json!({ "state": "started" })
+    } else {
+        json!({ "state": "reused" })
+    }
 }
 
 pub fn automatic_pass(store: &Store, live: &Live) -> usize {

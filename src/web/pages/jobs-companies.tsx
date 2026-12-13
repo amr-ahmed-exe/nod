@@ -151,7 +151,11 @@ function NoLuckBadge({ company }: { company: JobCompany }) {
   if (!company.noLuck.value) return null;
   return (
     <span className="jobs-badge jobs-badge-warning">
-      {company.noLuck.by === 'owner' ? 'No luck' : 'No luck · automatic'}
+      {company.noLuck.by === 'owner'
+        ? 'No luck'
+        : company.noLuck.by === 'helper'
+          ? 'No luck · helper'
+          : 'No luck · automatic'}
     </span>
   );
 }
@@ -531,6 +535,8 @@ function noLuckText(company: JobCompany, limits: Limits, format: ReturnType<type
   const since = company.noLuck.since ? formatDateTime(company.noLuck.since, format) : '';
   const rule = `you invited ${plural(limits.waves.max, 'person', 'people')} there and none of them helped: nobody accepted within ${plural(limits.noAcceptDays, 'day')}, or replied within ${plural(limits.noReplyDays, 'day')} of being asked`;
   const applies = `opens one chat to apply on the company's own careers site, for at most ${plural(limits.apply.daily, 'company', 'companies')} a day, and asks you before each final Submit while your rule says so`;
+  if (company.noLuck.choice === 'no_luck' && company.noLuck.by === 'helper')
+    return `Your browser helper reported no luck${since ? ` on ${since}` : ''}. Nod opens an apply chat by itself only while your rules say to; tick No luck, apply here to start one as yourself.`;
   if (company.noLuck.choice === 'no_luck')
     return `You marked it no luck${since ? ` on ${since}` : ''}. Nod opens one chat to apply on the company's own careers site.`;
   if (company.noLuck.choice === 'keep_trying')
