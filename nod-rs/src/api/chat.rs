@@ -1012,24 +1012,14 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     let worker_message_id = message_id.clone();
     let room_is_group = room.is_group;
     thread::spawn(move || {
-        let _lease = match worker_store.lock_turn(&thread_for_worker) {
-            Ok(lease) => lease,
-            Err(error) => {
-                finish_turn(&worker_store, &worker_turn, "failed", Some(&error));
-                worker_live.broadcast(&json!({ "type": "refresh" }));
-                return;
-            }
-        };
-        if worker_store.exists("stopped-turns", &worker_turn) {
-            finish_turn(&worker_store, &worker_turn, "cancelled", Some("Stopped."));
-            worker_live.broadcast(&json!({ "type": "refresh" }));
+        let Ok(_lease) = start_turn(
+            &worker_store,
+            &worker_live,
+            &thread_for_worker,
+            &worker_turn,
+        ) else {
             return;
-        }
-        if let Some(mut running) = worker_store.get("turns", &worker_turn) {
-            running["status"] = json!("running");
-            running["startedAt"] = json!(iso_now());
-            let _ = worker_store.put("turns", &worker_turn, &running);
-        }
+        };
         worker_live.broadcast(&json!({ "type": "refresh" }));
 
         let history = if room_is_group {
@@ -1502,24 +1492,9 @@ fn run_room_agents(
     member_ids: Vec<String>,
     first_turn: String,
 ) {
-    let _lease = match store.lock_turn(&thread) {
-        Ok(lease) => lease,
-        Err(error) => {
-            finish_turn(&store, &first_turn, "failed", Some(&error));
-            live.broadcast(&json!({ "type": "refresh" }));
-            return;
-        }
-    };
-    if store.exists("stopped-turns", &first_turn) {
-        finish_turn(&store, &first_turn, "cancelled", Some("Stopped."));
-        live.broadcast(&json!({ "type": "refresh" }));
+    let Ok(_lease) = start_turn(&store, &live, &thread, &first_turn) else {
         return;
-    }
-    if let Some(mut running) = store.get("turns", &first_turn) {
-        running["status"] = json!("running");
-        running["startedAt"] = json!(iso_now());
-        let _ = store.put("turns", &first_turn, &running);
-    }
+    };
     let mut queue = targets;
     let mut responded: Vec<String> = Vec::new();
     let mut extra_turns = 0;
@@ -1907,7 +1882,7 @@ pub fn accept_channel_reply(
         "id": turn_id,
         "threadId": thread,
         "botId": bot_id,
-        "status": "running",
+        "status": "queued",
         "source": "user",
         "sessionId": accepted.session_id.clone().unwrap_or_else(|| thread.clone()),
         "parentTurnId": accepted.turn_id.clone().map(Value::from).unwrap_or(Value::Null),
@@ -1919,6 +1894,10 @@ pub fn accept_channel_reply(
     });
     store.put("turns", &turn_id, &turn).ok()?;
     interactions::fulfill(store, super::OWNER, &accepted.id).ok()?;
+    let _lease = match start_turn(store, live, &thread, &turn_id) {
+        Ok(lease) => lease,
+        Err(error) => return Some(format!("Could not answer right now: {error}")),
+    };
     let history = conversation(store, &thread, &message_id, &accepted.text);
     let system_prompt = bots::build_system_prompt(store, &bot_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&bot);
@@ -2245,7 +2224,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             "id": turn_id,
             "threadId": thread,
             "botId": agent_id,
-            "status": "running",
+            "status": "queued",
             "source": "user",
             "sessionId": thread.clone(),
             "parentTurnId": Value::Null,
@@ -2255,6 +2234,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
         }),
     )?;
     live.notify("session");
+    let _lease = start_turn(store, live, &thread, &turn_id)?;
     let history = conversation(store, &thread, &user_id, brief);
     let system_prompt = bots::build_system_prompt(store, &agent_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&agent);
@@ -2916,13 +2896,14 @@ pub fn build_turn_tools(
         });
         specs.push(crate::llm::ToolSpec {
             name: "schedule_create".to_string(),
-            description: "Create a recurring schedule. When the owner's latest message asks for it the schedule is saved; otherwise Nod shows the owner an approval card, and approving saves the schedule only and grants no outside action. A schedule with the same name is reused, not overwritten.".to_string(),
+            description: "Create a schedule: recurring with cron, or one run with runAt. When the owner's latest message asks for it the schedule is saved; otherwise Nod shows the owner an approval card, and approving saves the schedule only and grants no outside action. A schedule with the same name is reused, not overwritten.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short schedule name on one line" },
                     "prompt": { "type": "string", "description": "Instruction to execute on each scheduled run" },
-                    "cron": { "type": "string", "description": "5-field cron expression, e.g. 0 8 * * *" },
+                    "cron": { "type": "string", "description": "5-field cron expression for repeating runs, e.g. 0 8 * * *" },
+                    "runAt": { "type": "string", "description": "One run only, instead of cron: a future ISO 8601 date and time with its UTC offset, e.g. 2026-12-16T09:00:00+02:00" },
                     "timeZone": { "type": "string", "description": "Optional IANA time zone; defaults to the owner's" },
                     "paused": { "type": "boolean", "description": "Save the schedule without running it yet" }
                 },
@@ -3230,6 +3211,11 @@ pub fn run_agent_with_tools<E>(
 where
     E: FnMut(StreamEvent<'_>),
 {
+    let _lease = if holds_turn(thread) {
+        None
+    } else {
+        Some(begin_turn(store, thread)?)
+    };
     let trace_started = iso_now();
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
@@ -4291,6 +4277,62 @@ fn with_model_alternative(store: &Store, error: String) -> String {
     }
 }
 
+thread_local! {
+    static HELD_THREADS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub const NESTED_TURN: &str =
+    "A turn is already running on this chat here, so a second turn cannot start inside it.";
+
+pub struct TurnHold {
+    thread: String,
+    _lease: crate::db::TurnLease,
+}
+
+impl Drop for TurnHold {
+    fn drop(&mut self) {
+        HELD_THREADS.with(|held| held.borrow_mut().retain(|thread| thread != &self.thread));
+    }
+}
+
+fn holds_turn(thread: &str) -> bool {
+    HELD_THREADS.with(|held| held.borrow().iter().any(|held| held == thread))
+}
+
+pub fn begin_turn(store: &Store, thread: &str) -> Result<TurnHold, String> {
+    if holds_turn(thread) {
+        return Err(NESTED_TURN.to_string());
+    }
+    let lease = store.lock_turn(thread)?;
+    HELD_THREADS.with(|held| held.borrow_mut().push(thread.to_string()));
+    Ok(TurnHold {
+        thread: thread.to_string(),
+        _lease: lease,
+    })
+}
+
+fn start_turn(store: &Store, live: &Live, thread: &str, turn_id: &str) -> Result<TurnHold, String> {
+    let hold = match begin_turn(store, thread) {
+        Ok(hold) => hold,
+        Err(error) => {
+            finish_turn(store, turn_id, "failed", Some(&error));
+            live.broadcast(&json!({ "type": "refresh" }));
+            return Err(error);
+        }
+    };
+    if store.exists("stopped-turns", turn_id) {
+        finish_turn(store, turn_id, "cancelled", Some("Stopped."));
+        live.broadcast(&json!({ "type": "refresh" }));
+        return Err("Stopped.".to_string());
+    }
+    if let Some(mut running) = store.get("turns", turn_id) {
+        running["status"] = json!("running");
+        running["startedAt"] = json!(iso_now());
+        let _ = store.put("turns", turn_id, &running);
+    }
+    Ok(hold)
+}
+
 fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) {
     let mut turn = store.get("turns", turn_id).unwrap_or_else(|| {
         json!({
@@ -5206,6 +5248,54 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_waits_a_bounded_time_for_its_chat_never_nests_and_the_queue_is_capped() {
+        let store = Store::open_in_memory().unwrap();
+        let lease = store.lock_turn("thread-bounded").unwrap();
+        let started = Instant::now();
+        let refused = store
+            .lock_turn_within("thread-bounded", StdDuration::from_millis(200))
+            .err()
+            .unwrap();
+        assert!(started.elapsed() < StdDuration::from_secs(10));
+        assert!(
+            refused.starts_with("Another turn was still running on this chat"),
+            "{refused}"
+        );
+
+        std::thread::scope(|scope| {
+            let waiters: Vec<_> = (0..crate::db::TurnLease::QUEUE)
+                .map(|_| {
+                    scope.spawn(|| {
+                        store
+                            .lock_turn_within("thread-bounded", StdDuration::from_secs(60))
+                            .map(drop)
+                    })
+                })
+                .collect();
+            std::thread::sleep(StdDuration::from_millis(800));
+            let started = Instant::now();
+            let full = store
+                .lock_turn_within("thread-bounded", StdDuration::from_secs(60))
+                .err()
+                .unwrap();
+            assert!(started.elapsed() < StdDuration::from_secs(10));
+            assert!(full.contains("already waiting on this chat"), "{full}");
+            drop(lease);
+            for waiter in waiters {
+                waiter.join().unwrap().unwrap();
+            }
+        });
+
+        let held = begin_turn(&store, "thread-bounded").unwrap();
+        assert_eq!(
+            begin_turn(&store, "thread-bounded").err().as_deref(),
+            Some(NESTED_TURN)
+        );
+        drop(held);
+        assert!(begin_turn(&store, "thread-bounded").is_ok());
+    }
+
+    #[test]
     fn clearing_the_chat_hides_old_messages_but_keeps_them_searchable() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::api::seed(&store);
@@ -5435,8 +5525,24 @@ mod tests {
         )
         .unwrap();
         let live = Live::default();
-        let reply = accept_channel_reply(&store, &live, "2", "telegram").unwrap();
+        let answer_turn = || {
+            store
+                .all("turns")
+                .into_iter()
+                .find(|turn| text(turn, "parentTurnId") == "question-turn")
+        };
+        let lease = store.lock_turn("thread-channel").unwrap();
+        let reply = std::thread::scope(|scope| {
+            let answering = scope.spawn(|| accept_channel_reply(&store, &live, "2", "telegram"));
+            std::thread::sleep(StdDuration::from_millis(400));
+            assert!(!answering.is_finished());
+            assert_eq!(answer_turn().unwrap()["status"], json!("queued"));
+            drop(lease);
+            answering.join().unwrap()
+        })
+        .unwrap();
         assert!(!reply.trim().is_empty());
+        assert_ne!(answer_turn().unwrap()["status"], json!("queued"));
         assert_eq!(
             store.get("card_interactions", &card_id).unwrap()["status"],
             json!("fulfilled")
@@ -5448,11 +5554,7 @@ mod tests {
             .unwrap();
         assert_eq!(user["text"], json!("Beta"));
         assert_eq!(user["channel"], json!("telegram"));
-        let answer_turn = store
-            .all("turns")
-            .into_iter()
-            .find(|turn| text(turn, "parentTurnId") == "question-turn")
-            .unwrap();
+        let answer_turn = answer_turn().unwrap();
         assert_eq!(answer_turn["sessionId"], json!("thread-channel"));
         assert_eq!(
             answer_turn["sourceId"],

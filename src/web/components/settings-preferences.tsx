@@ -18,10 +18,11 @@ import {
   desktopZoomAvailable,
   getDesktopZoomFactor,
   setDesktopZoomFactor,
+  type DesktopSettingsChange,
 } from '../lib/desktop';
 import { savePreferences } from '../lib/preferences';
 import { localeRegion } from '../../shared/date-locale';
-import { communityLinks, legalLinks } from '../../shared/onboarding';
+import { projectUrl } from '../../shared/app-links';
 import {
   dateFormatFrom,
   formatCalendarDate,
@@ -235,6 +236,12 @@ export function GeneralPreferences({
       }
     }
   }
+  function saveNative(change: DesktopSettingsChange) {
+    setError('');
+    void native.save(change).catch((cause) => {
+      if (active.current) setError(errorMessage(cause));
+    });
+  }
   const theme = normalizeThemePreference(desktop ? native.settings?.theme : account.theme);
   const themeBusy = desktop ? native.busy || !native.settings : account.saving;
   const region = data ? (localeRegion(data.locale) ?? 'auto') : 'auto';
@@ -378,9 +385,7 @@ export function GeneralPreferences({
               checked={native.settings.launchAtLogin}
               disabled={native.busy}
               aria-label="Open at login"
-              onCheckedChange={(launchAtLogin) =>
-                void native.save({ launchAtLogin }).catch(() => {})
-              }
+              onCheckedChange={(launchAtLogin) => saveNative({ launchAtLogin })}
             />
           </div>
           <p className="field-hint">Starts Nod in the background when you sign in.</p>
@@ -392,7 +397,7 @@ export function GeneralPreferences({
                   checked={native.settings.keepAwake}
                   disabled={native.busy}
                   aria-label="Keep this computer awake when plugged in"
-                  onCheckedChange={(keepAwake) => void native.save({ keepAwake }).catch(() => {})}
+                  onCheckedChange={(keepAwake) => saveNative({ keepAwake })}
                 />
               </div>
               <p className="field-hint">
@@ -406,27 +411,11 @@ export function GeneralPreferences({
       <section className="account-region account-links" aria-labelledby={`${id}-community`}>
         <h3 id={`${id}-community`}>Community</h3>
         <p className="field-hint">
-          Talk with other Nod users on{' '}
-          <a href={communityLinks.discord} target="_blank" rel="noreferrer">
-            Discord
-          </a>{' '}
-          or share ideas in the{' '}
-          <a href={communityLinks.forum} target="_blank" rel="noreferrer">
-            n8n Labs forum
+          Report problems and share ideas in the{' '}
+          <a href={`${projectUrl}/issues`} target="_blank" rel="noreferrer">
+            Nod GitHub issues
           </a>
           .
-        </p>
-      </section>
-      <section className="account-region account-links" aria-labelledby={`${id}-legal`}>
-        <h3 id={`${id}-legal`}>Legal</h3>
-        <p className="field-hint">
-          <a href={legalLinks.terms} target="_blank" rel="noreferrer">
-            Terms of Use
-          </a>
-          {' · '}
-          <a href={legalLinks.privacy} target="_blank" rel="noreferrer">
-            Privacy policy
-          </a>
         </p>
       </section>
       {error && <Notice>{error}</Notice>}

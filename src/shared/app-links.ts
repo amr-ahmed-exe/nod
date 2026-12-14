@@ -21,6 +21,12 @@ export const appPageLinks = Object.entries(appPages)
   .map(([path, label]) => `[${label}](${path})`)
   .join(', ');
 
-export function appPageUrl(path: NonNullable<ReturnType<typeof appPagePath>>) {
-  return `https://nod.n8n.io/docs/open/#${path}`;
+export function appPageLocation(path: NonNullable<ReturnType<typeof appPagePath>>) {
+  return `Nod > ${Object.hasOwn(appPages, path) ? appPages[path as keyof typeof appPages] : 'Prepared work'}`;
+}
+
+export const projectUrl = 'https://github.com/amr-ahmed-exe/nod';
+
+export function docsPageUrl(file: string) {
+  return `${projectUrl}/blob/main/docs/src/content/docs/${file}`;
 }

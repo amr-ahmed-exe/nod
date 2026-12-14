@@ -10,74 +10,6 @@
   font-size: var(--text-control);
   line-height: 1.45;
 }
-.ob-join-card {
-  width: min(492px, calc(100% - 44px));
-  margin-left: 44px;
-  padding: 14px 16px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--card-radius);
-  background: var(--surface);
-}
-.ob-join-form {
-  display: grid;
-  gap: 12px;
-}
-.ob-join-form > .input {
-  width: 100%;
-  min-height: 36px;
-  height: 36px;
-  padding: 6px 12px;
-}
-.ob-join-consent {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.ob-join-consent > .checkbox {
-  margin: 1px 0 0;
-}
-.ob-join-consent > .checkbox[aria-invalid='true'] {
-  outline: 2px solid var(--error);
-  outline-offset: 2px;
-}
-.ob-join-consent a {
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.ob-join-consent a:hover {
-  color: var(--link-hover);
-}
-.ob .ob-join-consent-note {
-  width: calc(100% - 44px);
-  margin: -12px 0 0 44px;
-  padding-left: 16px;
-  color: var(--muted-foreground);
-  font-size: 11px;
-  line-height: 1.45;
-}
-.ob-join-feedback {
-  margin-top: 2px;
-  font-size: 12px;
-}
-.ob-join-error {
-  color: var(--error);
-}
-.ob-join-retry {
-  margin-left: 8px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .ob-join-community {
   width: min(492px, calc(100% - 44px));
   margin-left: 44px;
@@ -105,13 +37,8 @@
     gap: 16px;
     padding-top: 20px;
   }
-  .ob-join-card,
   .ob-join-community {
     width: 100%;
     margin-left: 0;
-  }
-  .ob-join-form > .input {
-    min-height: 44px;
-    height: 44px;
   }
 }

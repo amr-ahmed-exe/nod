@@ -192,7 +192,7 @@ function Month({ view }: { view: TrustView }) {
       : undefined;
   const notes = [
     month.planUsd > 0 &&
-      `Your ChatGPT plan covered about ${money(month.planUsd)}${month.spentUsd > 0 ? ' more' : ''} at API prices.`,
+      `Your subscription plan covered about ${money(month.planUsd)}${month.spentUsd > 0 ? ' more' : ''} at API prices.`,
     month.unpriced && 'Some usage has no price in Nod, such as a local or free model.',
     month.backgroundUsd > 0 &&
       `${money(month.backgroundUsd)} was background work: source checks, schedules and tasks Nod started.`,
@@ -319,7 +319,7 @@ function UsageSummary({
     timeZone: format.timeZone,
   });
   const resets = date(Date.parse(month.start) + month.days * day + day / 2, format);
-  const planNote = month.planUsd > 0 ? ' beyond your ChatGPT plan' : '';
+  const planNote = month.planUsd > 0 ? ' beyond your subscription plan' : '';
   const limitForm = (close: () => void) => (
     <MonthlyLimit
       view={view}

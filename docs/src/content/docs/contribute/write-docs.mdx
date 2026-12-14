@@ -55,7 +55,7 @@ On every pull request that changes `README.md`, `CONTRIBUTING.md` or the site, t
 
 ## Publish the docs
 
-This fork has no hosted docs site and its workflow deploys nothing. The **Docs** workflow only checks and builds. To read the docs as a site, run `pnpm --dir docs build` and serve `docs/dist` from any static host, with the site under `/docs/`. A host needs no secret from this repository.
+This fork has no hosted docs site and its workflow deploys nothing. The **Docs** workflow only checks and builds. The app links to the page files on GitHub instead. To read the docs as a site, run `pnpm --dir docs build` and serve `docs/dist` from any static host, with the site under `/docs/`. Set `DOCS_SITE` to the host's origin, such as `https://docs.example.com`, when you build, so the sitemap and canonical links use it. Without it, they use `http://localhost:4321`. A host needs no secret from this repository.
 
 The sample response headers in `docs/public/_headers` and the reporting routes in `docs/public/.well-known/security.txt` come with the build. If you host the site, review both for your own address before you publish.
 

@@ -339,9 +339,16 @@ pub fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
     fs::rename(source, target)
 }
 
+const LOG_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
+
 pub fn append_log_line(path: &Path, line: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
+    }
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() >= LOG_LIMIT_BYTES) {
+        let previous = path.with_extension("log.1");
+        let _ = fs::remove_file(&previous);
+        let _ = fs::rename(path, &previous);
     }
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = file.write_all(format!("[{}] {}\n", now_iso(), line).as_bytes());
@@ -381,6 +388,22 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_log_rolls_over_to_one_previous_file() {
+        let dir = std::env::temp_dir().join(format!("nod-log-roll-{}", random_suffix(8)));
+        let log = dir.join("startup.log");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&log, vec![b'x'; LOG_LIMIT_BYTES as usize]).unwrap();
+        fs::write(dir.join("startup.log.1"), b"older").unwrap();
+        append_log_line(&log, "fresh");
+        assert_eq!(
+            fs::metadata(dir.join("startup.log.1")).unwrap().len(),
+            LOG_LIMIT_BYTES
+        );
+        assert!(fs::read_to_string(&log).unwrap().ends_with("fresh\n"));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[cfg(windows)]
     #[test]

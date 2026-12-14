@@ -126,6 +126,41 @@ async function thinMac(root, architecture) {
   }
 }
 
+const windowsRuntimeFiles = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll'];
+
+async function windowsRuntimeDirectory() {
+  const vswhere = join(
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    'Microsoft Visual Studio',
+    'Installer',
+    'vswhere.exe',
+  );
+  const installation = (
+    await run(vswhere, ['-latest', '-products', '*', '-property', 'installationPath'], {
+      output: 'stdout',
+    }).catch(() => '')
+  ).trim();
+  if (!installation) throw new Error('Visual Studio with the C++ build tools is not installed.');
+  const redist = join(installation, 'VC', 'Redist', 'MSVC');
+  const versions = (await readdir(redist, { withFileTypes: true }).catch(() => []))
+    .filter((entry) => entry.isDirectory() && /^\d+\./.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }));
+  for (const version of versions) {
+    const x64 = join(redist, version, 'x64');
+    const crt = (await readdir(x64, { withFileTypes: true }).catch(() => [])).find(
+      (entry) => entry.isDirectory() && /^Microsoft\.VC\d+\.CRT$/.test(entry.name),
+    );
+    if (crt) return join(x64, crt.name);
+  }
+  throw new Error(`No Visual C++ x64 runtime found under ${redist}.`);
+}
+
+async function copyWindowsRuntime(bin) {
+  const source = await windowsRuntimeDirectory();
+  for (const name of windowsRuntimeFiles) await cp(join(source, name), join(bin, name));
+}
+
 export async function copyPostgres({
   target,
   platform = process.platform,
@@ -149,6 +184,7 @@ export async function copyPostgres({
           : 'tar';
     await run(tar, ['-xJf', join(work, 'postgres.txz'), '-C', output], { timeout: 600_000 });
     if (build.architecture) await thinMac(output, build.architecture);
+    if (platform === 'win32') await copyWindowsRuntime(join(output, 'bin'));
     await cp(
       join(dirname(fileURLToPath(import.meta.url)), '..', 'licenses', 'postgresql.md'),
       join(output, 'LICENSE.md'),

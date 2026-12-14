@@ -3,9 +3,8 @@ import { DataSharing } from '../../../components/data-sharing';
 import { LockKeyhole, MousePointerClick, ShieldCheck, Sparkles } from '../../../components/icons';
 import { NodGlyph } from '../../../components/motion';
 import { Button } from '../../../components/ui';
-import { appPages } from '../../../../shared/app-links';
+import { appPages, projectUrl } from '../../../../shared/app-links';
 import { desktopRuntimeAvailable } from '../../../lib/desktop';
-import { legalLinks } from '../../../../shared/onboarding';
 import type { StepProps } from '..';
 
 function differentiators(local: boolean) {
@@ -23,7 +22,7 @@ function differentiators(local: boolean) {
     {
       icon: LockKeyhole,
       title: `Runs on your ${local ? 'computer' : 'server'}`,
-      text: 'Nod works in a private workspace. Sign in with your AI provider or use your own key.',
+      text: 'Nod works in a private workspace with the AI provider you connect.',
     },
     {
       icon: ShieldCheck,
@@ -95,14 +94,10 @@ export function Welcome({
 export function WelcomeNote() {
   return (
     <p className="ob-welcome-note">
-      This is a preview version of Nod, developed by n8n
+      This is a community fork of Nod, which n8n first developed
       <br />
-      <a className="ob-link" href={legalLinks.terms} target="_blank" rel="noreferrer">
-        Terms of Use
-      </a>
-      {' · '}
-      <a className="ob-link" href={legalLinks.privacy} target="_blank" rel="noreferrer">
-        Privacy policy
+      <a className="ob-link" href={projectUrl} target="_blank" rel="noreferrer">
+        Source on GitHub
       </a>
     </p>
   );

@@ -24,6 +24,28 @@ const REQUEST_QUEUE: usize = 64;
 const HEALTH_QUEUE: usize = 8;
 const HEALTH_WORKERS: usize = 1;
 const SSE_SUBSCRIBERS: usize = 16;
+const STREAM_RESPONSES: usize = 8;
+
+static ACTIVE_STREAMS: AtomicUsize = AtomicUsize::new(0);
+
+struct StreamSlot;
+
+impl StreamSlot {
+    fn acquire() -> Option<Self> {
+        ACTIVE_STREAMS
+            .try_update(Ordering::SeqCst, Ordering::Relaxed, |n| {
+                (n < STREAM_RESPONSES).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        ACTIVE_STREAMS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
 
@@ -861,6 +883,10 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
         push_header(&mut headers, "Location", location);
     }
     if let Some((reader, content_type)) = stream {
+        let Some(slot) = StreamSlot::acquire() else {
+            send_json_error(request, 503, "stream capacity exhausted", cors_origin);
+            return;
+        };
         push_header(&mut headers, "Content-Type", &content_type);
         push_header(&mut headers, "Cache-Control", "no-store, no-transform");
         for (name, val) in &extra_headers {
@@ -868,7 +894,10 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
         }
         let mut response = Response::new(StatusCode(status), headers, reader, None, None);
         add_security_headers(&mut response, cors_origin);
-        let _ = request.respond(response);
+        thread::spawn(move || {
+            let _slot = slot;
+            let _ = request.respond(response);
+        });
         return;
     }
     let (bytes, content_type) = raw.unwrap_or_else(|| {

@@ -1,21 +1,21 @@
 ---
 title: Install the desktop app
-description: Install Nod on Windows 11 x64, complete setup, connect to a server and keep the app up to date.
+description: Install Nod on Windows 11 x64, complete setup and keep the app up to date.
 sidebar:
   order: 2
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-The desktop app is the quickest way to run Nod. This build runs on **Windows 11 x64**. It does not build a macOS app. The Linux x64 client connects to a server instead. You don't need Docker Desktop, Node.js or a Rust toolchain to use the installed app.
+The desktop app is the quickest way to run Nod. This build runs on **Windows 11 x64**. It does not build a macOS app. You don't need Docker Desktop, Node.js or a Rust toolchain to use the installed app.
 
-Already have a [Nod server](/deploy/self-host/)? Choose **Connect to a server** on first launch and enter its address and access token. To connect or switch servers after setup, use **Replay onboarding… → Change server**.
+The desktop app always runs its own local assistant. It can't connect to a [Nod server](/deploy/self-host/). To use a server, open its address in a browser.
 
-For a local assistant, have a [supported model service](/connect/models/) ready with its required credentials, a ChatGPT plan that supports sign-in, or a [local model](/connect/local-models/) server such as Ollama. Paid providers bill you for use. A local model costs nothing per request. A remote assistant uses the models configured on its server.
+Have a [supported model service](/connect/models/) ready with its required credentials, a Claude plan with Claude Code on this computer, or a [local model](/connect/local-models/) server such as Ollama. Paid providers bill you for use. A local model costs nothing per request.
 
 ## Install Nod
 
-You need Windows 11 x64 with hardware virtualization and at least 20 GB of free disk space. A local assistant also needs WSL 2. Nod installs and updates WSL itself with `wsl --install --no-distribution --web-download`; you do not install a Store distribution named Alpine. Nod imports its own Alpine 3.21 distribution, named `nod-<id>`, from its runtime archive.
+You need Windows 11 x64 with hardware virtualization and at least 20 GB of free disk space. Nod also needs WSL 2. Nod installs and updates WSL itself with `wsl --install --no-distribution --web-download`; you do not install a Store distribution named Alpine. Nod imports its own Alpine 3.21 distribution, named `nod-<id>`, from its runtime archive.
 
 The app and runtime are about 1.3 GB to download.
 
@@ -27,9 +27,9 @@ The app and runtime are about 1.3 GB to download.
 
 2. Run the installer. Windows shows the publisher named by the release's signing certificate, or none for an unsigned build. SmartScreen can warn about a new or self-signed release. Choose the app's install folder, then select **Install**. Use an empty folder or the current Nod folder. The installer installs Nod for your Windows account, adds it to the Start menu, and opens it. The default per-user location is `%LOCALAPPDATA%\Programs\nod`.
 
-3. At Welcome, choose **Connect to a server** to use an existing assistant, or **Get started** to start a local one.
+3. At Welcome, choose **Get started**.
 
-   Local setup offers an optional email connection, a few optional questions about you, a model if none works yet, and a choice about local conversation traces. Nod sends no usage data. Other apps can be connected later from the first chat or **Apps**.
+   Setup offers an optional email connection, a few optional questions about you, a model if none works yet, and a choice about local conversation traces. Nod sends no usage data. Other apps can be connected later from the first chat or **Apps**.
 
 4. If Nod needs WSL, select **Install WSL** and approve the administrator request. If Windows needs a restart, open Nod again afterwards. Your saved connections and settings are kept.
 
@@ -49,7 +49,7 @@ If the download fails, select **Try again**. A verified earlier attempt is reuse
 
 ### Install from PowerShell instead
 
-Quit Nod, then run this in Windows PowerShell 5.1 or PowerShell 7:
+Choose **Turn Off Nod** in the tray menu, then run this in Windows PowerShell 5.1 or PowerShell 7:
 
 ```powershell title="PowerShell"
 irm https://raw.githubusercontent.com/amr-ahmed-exe/nod/main/deployment/n8n/install.ps1 | iex
@@ -59,53 +59,29 @@ Use a normal PowerShell window, not **Run as administrator**. The script finds t
 
 ## Linux x64
 
-Nod publishes a Linux x64 graphical client and a headless server binary. The graphical `.deb` or `.tar.gz` connects to a Nod server; it doesn't start a private computer on that machine. Use the [self-hosted Compose stack](/deploy/self-host/) to run the server.
+Releases also carry Linux x64 files: a headless server binary and a graphical `.deb` and `.tar.gz`. The graphical build doesn't start a private computer on Linux, and it can't connect to a server, so it can't run an assistant. On Linux, run the server with the [self-hosted Compose stack](/deploy/self-host/) and open it in a browser.
 
 There is no Flatpak and no macOS build.
 
-## Connect to a server
-
-On the Welcome screen, choose **Connect to a server**. Enter the server's **HTTPS** address and the value of its `NOD_AUTH_TOKEN`, then select **Connect and restart app**.
-
-Nod accepts HTTP only for loopback addresses such as `http://localhost:4310`, including an SSH tunnel. For an HTTP-only server on another device, open the tunnel first:
-
-```sh title="Your computer"
-ssh -L 4310:127.0.0.1:4310 <user>@<server-address>
-```
-
-Then enter `http://localhost:4310` in Nod.
-
-Nod checks the connection before saving the token in Windows secure storage. A rejected token shows a 401 or 403 error. Check the token on the server and try again. Closing the desktop app does not stop the server.
-
-Choose **Replay onboarding… → Change server → Use this computer** to return to the local assistant. Connecting does not copy or migrate local chats to the server.
-
 ## Keep Nod running
 
-For a local assistant, closing the window keeps Nod in the notification area. **Quit Nod** from the tray stops Nod and its private computer. If Windows restarts or the computer sleeps, schedules resume only when Nod starts again and the computer is awake.
+Closing the window keeps Nod in the notification area. **Turn Off Nod** in the tray menu stops Nod and its private computer. If Windows restarts or the computer sleeps, schedules resume only when Nod starts again and the computer is awake.
 
 Nod tries to turn on **Open at login** when setup finishes. If Windows blocks this setting, setup still finishes. Keep it on in **Settings → General** if you rely on schedules.
 
-When connected to a server, the server keeps the assistant, channels and schedules running after you quit the app or put your computer to sleep. The server must stay running and connected.
-
-## Change the app font size
-
-Open **Settings → General → Appearance** and use the **Font size** controls. The reset button returns to 100%. These set the same app zoom as **View → Zoom Out** and **View → Zoom In**, or `Ctrl-` and `Ctrl+`.
-
 ## Update Nod
 
-Nod checks for updates after it starts, every six hours while it is open, and after Windows wakes if a check is due. A downloaded update waits for **Restart to update**. The installer and any changed runtime file are checked against the release's `SHA256SUMS` before Nod uses them.
+Nod checks for updates 15 seconds after it starts and every six hours while it is open. To check now, choose **Check for Updates…** in the tray menu. A downloaded update waits for **Restart to update**. Nod checks the downloaded `nod-windows-x86_64.exe` against the SHA-256 that the release lists before it uses it.
 
-If a check or download fails, Nod shows the failed step and its error reason. You can keep using Nod and select **Try again**, or download the newest installer from the releases page. An interrupted download keeps its verified bytes across retries. A corrupt file is removed.
+If a check or download fails, Nod shows the failed step and its error reason. You can keep using Nod and select **Try again**, or download the newest installer from the releases page. A failed check waits for the next six-hour check unless you check again. An interrupted download starts again from the beginning. A file that fails its SHA-256 check is removed.
 
-In-app updates keep your profile, chats, saved keys and private computer. Updating removes older cached installers after the new version is installed.
+In-app updates keep your profile, chats, saved keys and private computer. Restarting to update replaces `nod.exe` and removes the downloaded file.
 
 Installing a newer release by hand over an existing installation also keeps your data. Don't uninstall first.
 
-Updating a connected desktop client does not update its server. Follow [Server operations](/deploy/server-operations/) to update the server separately.
-
 ## Where your data lives
 
-For a local assistant, Nod's PostgreSQL database, workspace and browser run on your computer. The Windows app carries PostgreSQL 17.12 and starts a private database on first launch, so you don't install PostgreSQL or set `DATABASE_URL`. When connected to a server, the server stores them along with model credentials and the Composio identity. Every client using the same server reaches the same assistant and connected accounts. Your device keeps its server address, encrypted access token, preferences and client data, such as unsent drafts and downloaded files.
+Nod's PostgreSQL database, workspace and browser run on your computer. The Windows app carries PostgreSQL 17.12 and starts a private database on first launch, so you don't install PostgreSQL or set `DATABASE_URL`.
 
 | What                         | Where                                          |
 | ---------------------------- | ---------------------------------------------- |
@@ -124,7 +100,7 @@ Windows file permissions protect the profile. No tested backup, restore or downg
 
 ## Remove Nod
 
-Uninstalling Nod deletes its local profile, bots, saved keys, WebView2 data and private WSL computer, including a private computer stored in a custom folder. Reinstalling starts with a fresh profile. This does not revoke keys at their providers or delete data on a connected server.
+Uninstalling Nod deletes its local profile, bots, saved keys, WebView2 data and private WSL computer, including a private computer stored in a custom folder. Reinstalling starts with a fresh profile. This does not revoke keys at their providers.
 
 To remove only conversations and the private computer but keep the app installed, choose **Remove all data** in **Settings → Privacy & data**. If setup cannot finish, choose **Remove all data…** in the Nod menu. Review the warning, then confirm. Nod stops the computer and deletes its files, then restarts and opens setup.
 
@@ -138,14 +114,14 @@ If a setup error shows **Details**, select it to read more information.
 
 | Problem                                           | Try this                                                                                                                                                                                                 |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setup stops with an error                         | Select **Try again**, or **Report bug** to restart Nod and open a report once it's back. If Nod can't restart, select **Show startup log**. When connected to a server, select **Reconnect to server**.  |
+| Setup stops with an error                         | Select **Try again**, or **Report bug** to restart Nod and open a report once it's back. If Nod can't restart, select **Show startup log**.                                                              |
 | Nod asks for a runtime file                       | Select **Choose runtime file** and pick `nod-Runtime-win32-x64.tar.gz` from the same release.                                                                                                            |
 | WSL says `Invalid distribution name: 'Alpine'`    | Alpine is not in WSL's online list or installed distros. Nod imports its own Alpine 3.21 runtime as `nod-<id>`. Don't run `wsl --install -d Alpine`; open Nod and let its private-computer setup finish. |
 | Windows can't download the runtime                | Put `nod-Runtime-win32-x64.tar.gz` and `runtime-win32-x64.json` from the same release next to `nod-Setup-x64.exe` and run the installer again.                                                           |
 | Windows says WSL is missing                       | Select **Install WSL** in Nod, approve the administrator request, restart the PC and open Nod again. If firmware virtualization is off, turn it on first.                                                |
 | Windows setup says Nod needs more free disk space | Allow at least 20 GB, or edit **Choose folder** to put the private computer on another drive. The download and unpack still need system-drive space.                                                     |
-| Windows keeps offering the same update            | Quit Nod from the tray, then download and run the newest installer over the existing app. Don't uninstall or delete your data first.                                                                     |
-| A scheduled task didn't run                       | Check that the machine running your assistant was awake and Nod was running. For a remote assistant, check the server.                                                                                   |
+| Windows keeps offering the same update            | Choose **Turn Off Nod** in the tray menu, then download and run the newest installer over the existing app. Don't uninstall or delete your data first.                                                   |
+| A scheduled task didn't run                       | Check that the computer was awake and Nod was running.                                                                                                                                                   |
 
 :::caution
 Don't delete the profile or the private computer to fix a problem. You'd lose your conversations, workspace and saved keys.

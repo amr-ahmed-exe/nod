@@ -13,13 +13,27 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 
 ## Prompt
 
-`nod-rs/src/api/bots.rs` builds the system prompt from the bot record. It contains:
+`nod-rs/src/api/bots.rs` builds the system prompt from the bot record. Text that rarely changes comes first:
 
+- the workspace rules, the map of what Nod can do and the conversation style;
 - the bot's name, handle, role and description;
 - its owner-written instructions;
+- the connected apps and skills the bot may use, when the bot limits them.
+
+A `[CURRENT CONTEXT]` section follows with what changes between turns:
+
 - its memory notes, and shared notes when the bot uses `own_and_shared`;
-- the connected apps and skills the bot may use, when the bot limits them;
-- for the main bot, a read-only list of secondary bots and their saved summaries.
+- for the main bot, a read-only list of secondary bots and their saved summaries;
+- learned skills and connected apps;
+- short samples of the latest owner and Nod messages, used only to pick the reply language.
+
+### Prompt caching
+
+`nod-rs/src/llm.rs` asks providers to reuse the unchanged start of a request:
+
+- **Anthropic API:** the system prompt goes as two blocks, and Nod marks three cache breakpoints: the end of the fixed text, the last tool definition and the latest message. Another chat with the same bot reads the fixed text from the cache, and each tool round of a turn reads the earlier rounds. The last round of a turn sends no tools, so it doesn't reuse the cache. Anthropic skips caching a prefix below the model's minimum length.
+- **Claude plan:** Claude Code sends the request and manages its own cache.
+- **OpenAI:** each request carries a `prompt_cache_key` of `nod-` and a hash of the fixed text, never an ID or prompt text. Other OpenAI-compatible providers don't get the field, because some reject fields they don't know. Their automatic caching still gains from the fixed text coming first.
 
 One chat room has its own thread. A group room has one thread shared by the bots addressed in it. The runtime keeps the transcript in PostgreSQL and gives the model the recent messages for that thread with each turn.
 
@@ -77,7 +91,7 @@ A mutating browser step becomes an approval card bound to the exact arguments. T
 
 ## Usage
 
-Each model request writes one row to `model_usage`. A reply, task, schedule, memory request and approval review write their own row. Totals read those rows. A missing price stays unknown, and an absent or unpriced request is not turned into a guessed cost. A request records the cost the provider billed when it returns one, otherwise the model's listed price applied to its input, output and cache tokens.
+Each model request writes one row to `model_usage`. A reply, task, schedule, memory request and approval review write their own row. Totals read those rows. A missing price stays unknown, and an absent or unpriced request is not turned into a guessed cost. A request records the cost the provider billed when it returns one, otherwise the model's listed price applied to its input, output and cache tokens. Cache reads and writes the provider reports are recorded separately and use the model's cache rates when its price lists them, otherwise its input rate.
 
 <Aside type="caution" title="Upstream page"">
 This page describes the Rust turn loop. The upstream Pi session and codemode pages do not apply to this build.

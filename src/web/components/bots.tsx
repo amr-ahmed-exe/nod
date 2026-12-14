@@ -22,7 +22,12 @@ import {
   pickBotName,
   type BotMemoryMode,
 } from '../../shared/bots';
-import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../shared/clay-avatar';
+import {
+  defaultBotClayAvatar,
+  defaultNodClayAvatar,
+  parseClayAvatar,
+  pickBotClayAvatar,
+} from '../../shared/clay-avatar';
 import { api, errorMessage } from '../lib/api';
 import { botActivity, botLine, botPath, type Bot } from '../lib/bots';
 import { clayRoles, useClayAvailable } from '../lib/clay-avatar';
@@ -311,7 +316,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
         mode="edit"
         initialName={name}
         avatar={avatar}
-        fallbackAvatar={parseClayAvatar(avatar) ?? defaultNodClayAvatar}
+        fallbackAvatar={parseClayAvatar(avatar) ?? defaultBotClayAvatar}
         busy={busy}
         error={error}
         onClearError={() => setError('')}
@@ -365,15 +370,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   );
 }
 
-function RemoveBotDialog({
-  bot,
-  onClose,
-  onRemoved,
-}: {
-  bot: Bot;
-  onClose(): void;
-  onRemoved(): void;
-}) {
+function RemoveBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function remove() {
@@ -382,7 +379,6 @@ function RemoveBotDialog({
     try {
       await removeBot(bot.id);
       toast(`Removed ${bot.name}`);
-      onRemoved();
       onClose();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -394,8 +390,7 @@ function RemoveBotDialog({
       <DialogContent className="delete-plan-dialog">
         <DialogTitle>Remove {bot.name}?</DialogTitle>
         <DialogDescription>
-          Stops its chat and work, and deletes its schedules and memory. Its files stay in the
-          workspace.
+          Stops its chat and work, and deletes its schedules. Its files and the notes it saved stay.
         </DialogDescription>
         {error && <Notice kind="error">{error}</Notice>}
         <div className="delete-plan-actions">
@@ -667,14 +662,7 @@ export function BotNav({
         <EditBotDialog key={editing.id} bot={editing} onClose={() => setEditing(undefined)} />
       )}
       {removing && (
-        <RemoveBotDialog
-          key={removing.id}
-          bot={removing}
-          onClose={() => setRemoving(undefined)}
-          onRemoved={() => {
-            if (removing.id === activeId) onNavigate('/');
-          }}
-        />
+        <RemoveBotDialog key={removing.id} bot={removing} onClose={() => setRemoving(undefined)} />
       )}
     </nav>
   );
@@ -925,7 +913,7 @@ function AvatarField({
       setMenuOpen(true);
     }
   }, [available, clayOpen, bot]);
-  const fallback = parseClayAvatar(avatar) ?? defaultNodClayAvatar;
+  const fallback = parseClayAvatar(avatar) ?? defaultBotClayAvatar;
   return (
     <span className="avatar-wrap" ref={root}>
       <button
@@ -1049,7 +1037,7 @@ export function NewBotDialog({ bots, onCreated }: { bots: Bot[]; onCreated(bot: 
     }
   }
   if (available) {
-    const fallback = parseClayAvatar(clayAvatar) ?? defaultNodClayAvatar;
+    const fallback = parseClayAvatar(clayAvatar) ?? defaultBotClayAvatar;
     return (
       <ClayAvatarDialog
         open={open}
@@ -1364,12 +1352,16 @@ const PanelContext = createContext<{
   toggle(): void;
   needs: number;
   running: number;
+  open: Task[];
 }>({
   shown: false,
   toggle() {},
   needs: 0,
   running: 0,
+  open: [],
 });
+
+export const usePanel = () => useContext(PanelContext);
 
 function useFirstWork(
   chat: string,
@@ -1488,7 +1480,9 @@ export function PanelProvider({
     };
   }, [available]);
   return (
-    <PanelContext.Provider value={{ shown, toggle, needs, running: work.open.length - needs }}>
+    <PanelContext.Provider
+      value={{ shown, toggle, needs, running: work.open.length - needs, open: work.open }}
+    >
       {children}
       {(shown || leavingFrom === path) && (
         <BotPanel

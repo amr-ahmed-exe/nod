@@ -18,8 +18,8 @@ use crate::runtime::errors::{
     is_missing_wsl_exit, is_unrepairable_wsl_code, parse_wsl_code,
 };
 use crate::runtime::health::{
-    DockerTransport, ServiceHealth, browser_container, browser_network, control_network,
-    workspace_container, workspace_network,
+    DockerTransport, LiveHealth, ServiceHealth, browser_container, browser_network,
+    control_network, workspace_container, workspace_network,
 };
 use crate::runtime::state::{PersistedState, Phase, SetupPlan, Status};
 use crate::runtime::storage::RuntimePaths;
@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 const LABEL_MANAGED_BY: &str = "io.nod.managed=true";
 const STOP_TIMEOUT_SECS: &str = "20";
+const LIVE_HEALTH_TTL: Duration = Duration::from_secs(5);
 
 const PROTECT_NETWORKS_SCRIPT: &str = r#"set -eu
 ensure_chain() {
@@ -77,7 +78,7 @@ pub struct RuntimeManager {
     cancelled: AtomicBool,
     holder: Mutex<Option<Child>>,
     persisted: Mutex<Option<PersistedState>>,
-    latest_health: Mutex<Option<ServiceHealth>>,
+    live_health: LiveHealth,
     live: Arc<Live>,
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
@@ -107,7 +108,7 @@ impl RuntimeManager {
             cancelled: AtomicBool::new(false),
             holder: Mutex::new(None),
             persisted: Mutex::new(saved_state),
-            latest_health: Mutex::new(None),
+            live_health: LiveHealth::new(LIVE_HEALTH_TTL),
             live,
             bridge: Mutex::new(None),
             server,
@@ -125,15 +126,13 @@ impl RuntimeManager {
 
     #[cfg(test)]
     pub(crate) fn force_ready_for_test(&self) {
-        if let Ok(mut guard) = self.latest_health.lock() {
-            *guard = Some(ServiceHealth {
-                docker_ready: true,
-                workspace_ready: true,
-                browser_ready: true,
-                checked_at: storage::now_iso(),
-                detail: None,
-            });
-        }
+        self.live_health.record(ServiceHealth {
+            docker_ready: true,
+            workspace_ready: true,
+            browser_ready: true,
+            checked_at: storage::now_iso(),
+            detail: None,
+        });
         self.transition_status(Phase::Ready, "Private computer is ready.", None);
     }
 
@@ -153,31 +152,18 @@ impl RuntimeManager {
     }
 
     pub fn browser_ready(&self) -> bool {
-        if !self.is_ready() {
-            return false;
-        }
-        if let Some(report) = self
-            .latest_health
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            && report.all_ready()
-            && let Some(health) = self.probe_live_health()
-        {
-            return health.browser_ready;
-        }
-        false
+        self.is_ready()
+            && self
+                .live_health
+                .current(|| self.probe_live_health())
+                .is_some_and(|health| health.browser_ready)
     }
 
-    pub fn probe_live_health(&self) -> Option<ServiceHealth> {
+    fn probe_live_health(&self) -> Option<ServiceHealth> {
         let paths = self.paths.read().ok()?.clone();
         let docker = self.docker_transport(&paths)?;
         let identity = storage::identity_for(&paths.distribution);
-        let report = health::probe_all(&docker, &identity);
-        if let Ok(mut guard) = self.latest_health.lock() {
-            *guard = Some(report.clone());
-        }
-        Some(report)
+        Some(health::probe_all(&docker, &identity))
     }
 
     pub fn browser_request(
@@ -393,9 +379,7 @@ impl RuntimeManager {
         self.cancelled.store(true, Ordering::SeqCst);
         let redactor = self.redactor();
         if self.server.is_some() {
-            if let Ok(mut guard) = self.latest_health.lock() {
-                *guard = None;
-            }
+            self.live_health.clear();
             self.transition_status(
                 Phase::Idle,
                 "Nod server stopped; its Docker containers stay running.",
@@ -490,9 +474,7 @@ impl RuntimeManager {
                 return Err(error);
             }
         }
-        if let Ok(mut guard) = self.latest_health.lock() {
-            *guard = None;
-        }
+        self.live_health.clear();
         self.transition_status(Phase::Idle, "Private computer stopped.", None);
         self.log_line("Private computer stopped cleanly.");
         Ok(self.status())
@@ -1165,9 +1147,7 @@ impl RuntimeManager {
     }
 
     fn mark_server_ready(&self, report: ServiceHealth) {
-        if let Ok(mut guard) = self.latest_health.lock() {
-            *guard = Some(report.clone());
-        }
+        self.live_health.record(report.clone());
         if let Ok(mut guard) = self.status.lock() {
             guard.health = Some(report.to_json());
             guard.transition(Phase::Ready, "Private computer is ready.", Some(1.0));
@@ -1343,9 +1323,7 @@ impl RuntimeManager {
         if let Ok(mut guard) = self.persisted.lock() {
             *guard = Some(persisted);
         }
-        if let Ok(mut guard) = self.latest_health.lock() {
-            *guard = Some(report.clone());
-        }
+        self.live_health.record(report.clone());
         if let Ok(mut guard) = self.status.lock() {
             guard.health = Some(report.to_json());
             guard.transition(Phase::Ready, "Private computer is ready.", Some(1.0));
@@ -1668,6 +1646,23 @@ fn container_memory_budget(env_key: &str, is_browser: bool) -> String {
         })
 }
 
+fn container_cpus(docker: &DockerTransport) -> String {
+    let engine = docker
+        .run(
+            &["info", "--format", "{{.NCPU}}"],
+            Duration::from_secs(10),
+            false,
+        )
+        .ok()
+        .filter(|out| out.success())
+        .and_then(|out| out.stdout.trim().parse::<u32>().ok());
+    cpu_limit(engine).to_string()
+}
+
+fn cpu_limit(engine_cpus: Option<u32>) -> u32 {
+    engine_cpus.filter(|n| *n > 0).map_or(2, |n| n.min(2))
+}
+
 fn ensure_workspace_container(
     docker: &DockerTransport,
     manifest: &RuntimeManifest,
@@ -1685,6 +1680,7 @@ fn ensure_workspace_container(
         return Ok(());
     }
     let ws_mem = container_memory_budget("NOD_WORKSPACE_MEMORY", false);
+    let cpus = container_cpus(docker);
     let out = docker
         .run(
             &[
@@ -1708,7 +1704,7 @@ fn ensure_workspace_container(
                 "--memory-swap",
                 &ws_mem,
                 "--cpus",
-                "2",
+                &cpus,
                 "--volume",
                 &ws_vol,
                 "--volume",
@@ -1744,6 +1740,7 @@ fn ensure_browser_container(
         return Ok(());
     }
     let browser_mem = container_memory_budget("NOD_BROWSER_MEMORY", true);
+    let cpus = container_cpus(docker);
     let (browser_tmp, browser_home) = browser_scratch_sizes(&browser_mem);
     let out = docker
         .run(
@@ -1769,7 +1766,7 @@ fn ensure_browser_container(
                 "--memory-swap",
                 &browser_mem,
                 "--cpus",
-                "2",
+                &cpus,
                 "--shm-size",
                 "256m",
                 "--tmpfs",
@@ -1883,6 +1880,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn containers_never_ask_for_more_cpus_than_the_engine_has() {
+        assert_eq!(cpu_limit(Some(1)), 1);
+        assert_eq!(cpu_limit(Some(8)), 2);
+        assert_eq!(cpu_limit(Some(0)), 2);
+        assert_eq!(cpu_limit(None), 2);
+    }
+
+    #[test]
     fn settings_and_preferences_round_trip() {
         let dir = std::env::temp_dir().join(format!("nod-rt-test-{}", storage::random_suffix(8)));
         let _ = fs::remove_dir_all(&dir);
@@ -1908,7 +1913,7 @@ mod tests {
             cancelled: AtomicBool::new(false),
             holder: Mutex::new(None),
             persisted: Mutex::new(None),
-            latest_health: Mutex::new(None),
+            live_health: LiveHealth::new(LIVE_HEALTH_TTL),
             live,
             bridge: Mutex::new(None),
             server: None,
@@ -1992,7 +1997,7 @@ mod tests {
             cancelled: AtomicBool::new(false),
             holder: Mutex::new(None),
             persisted: Mutex::new(None),
-            latest_health: Mutex::new(None),
+            live_health: LiveHealth::new(LIVE_HEALTH_TTL),
             live,
             bridge: Mutex::new(None),
             server: None,

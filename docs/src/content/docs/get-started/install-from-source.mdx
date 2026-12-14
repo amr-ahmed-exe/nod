@@ -11,15 +11,15 @@ Run Nod from source if you want to change its code or run the headless Linux ser
 
 ## Requirements
 
-| You need         | Version or detail                                                                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rust             | Stable 1.85 or newer                                                                                                                                        |
-| Node.js          | 24.21.0 or newer                                                                                                                                            |
-| pnpm             | 10.34.5, enabled through Corepack                                                                                                                           |
-| Docker           | Docker Engine or Docker Desktop with Compose v2. A headless Linux server needs Docker Engine and a Docker socket.                                           |
-| Git              | Any recent version                                                                                                                                          |
-| OpenSSL          | For self-hosted setup and tokens                                                                                                                            |
-| Model connection | A [supported model service](/connect/models/) with its credentials, a ChatGPT plan that supports sign-in, or a [local model](/connect/local-models/) server |
+| You need         | Version or detail                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust             | Stable 1.85 or newer                                                                                                                                    |
+| Node.js          | 24.21.0 or newer                                                                                                                                        |
+| pnpm             | 10.34.5, enabled through Corepack                                                                                                                       |
+| Docker           | Docker Engine or Docker Desktop with Compose v2. A headless Linux server needs Docker Engine and a Docker socket.                                       |
+| Git              | Any recent version                                                                                                                                      |
+| OpenSSL          | For self-hosted setup and tokens                                                                                                                        |
+| Model connection | A [supported model service](/connect/models/) with its credentials, a Claude plan in the desktop app, or a [local model](/connect/local-models/) server |
 
 The Windows desktop build also needs Windows 11 x64, WSL 2 and hardware virtualization. The Linux headless build has no GUI or WSL dependency.
 
@@ -52,10 +52,11 @@ The server stores profiles, workspace files and logs in `NOD_DATA_DIR` and its d
 
 The supported way to run those containers is the [self-hosted Compose stack](/deploy/self-host/). It builds this binary, starts the proxy, workspace and browser, and waits for health. Use it for a real server.
 
-For a short local check of the binary itself:
+The headless server refuses to start without `DATABASE_URL`. Only the desktop app starts its own database. Nod doesn't load a `.env` file, so pass every setting in the environment. For a short local check of the binary itself, point it at a PostgreSQL database you created for the check:
 
 ```sh title="Terminal"
 NOD_SERVER=1 \
+DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/<database>" \
 NOD_AUTH_TOKEN="$(openssl rand -hex 32)" \
 NOD_DATA_DIR="$PWD/.local" \
 WORKSPACE_CONTAINER=nod-workspace-local \
@@ -63,7 +64,7 @@ BROWSER_CONTAINER=nod-browser-local \
 ./nod-rs/target/release/nod --headless --host 127.0.0.1 --port 4310
 ```
 
-The server starts, but its runtime stays unavailable until both named containers run and the Docker proxy accepts the server's exec requests. Open `http://localhost:4310`, enter the token, and finish onboarding once the runtime reports ready.
+Without `--port`, the headless server listens on port `3000`. The server starts, but its runtime stays unavailable until both named containers run and the Docker proxy accepts the server's exec requests. Open `http://localhost:4310`, enter the token, and finish onboarding once the runtime reports ready.
 
 ## Saved credentials
 
@@ -75,7 +76,7 @@ See [Vault](/trust/vault/) and [Configuration](/deploy/configuration/#vault). Ne
 
 ## Data and updates
 
-Source runs keep data in `NOD_DATA_DIR`, `.local` by default. There is no tested backup, restore or downgrade yet. Don't delete the profile or runtime files to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
+Source runs keep data in `NOD_DATA_DIR`. Without it, Nod uses `%APPDATA%\Nod` on Windows and a `nod-data` folder in the working directory elsewhere. There is no tested backup, restore or downgrade yet. Don't delete the profile or runtime files to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
 
 Update with `git pull`, `pnpm install --frozen-lockfile`, then rebuild and restart. Rust data formats can change during this preview; keep the data and the matching source revision together.
 

@@ -72,19 +72,6 @@ export function profileAsksWhoFor(
 ) {
   return scope !== 'personal' && profileBusinessRoles.some((role) => roles.includes(role));
 }
-export const communityLinks = {
-  discord: 'https://discord.gg/n8n',
-  forum: 'https://community.n8n.io/c/n8n-labs/48',
-} as const;
-export const legalLinks = {
-  terms: 'https://n8n.io/legal/nod-terms-of-use/',
-  privacy: 'https://n8n.io/legal/privacy/',
-} as const;
-export const updatesEmailConsent = {
-  version: 2,
-  text: 'I agree that n8n GmbH links my email to my Nod usage data and emails me about Nod and other n8n products.',
-  privacyUrl: legalLinks.privacy,
-} as const;
 export function connectedGmail(connection: Connection) {
   return (
     connection.slug === 'gmail' &&

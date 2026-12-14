@@ -439,15 +439,14 @@ export interface MessageWork {
   onOpen?(): void;
 }
 
-export function WorkLabel({ work, mark = true }: { work: MessageWork; mark?: boolean }) {
+function WorkLabel({ work }: { work: MessageWork }) {
   const content = (
     <>
-      {mark &&
-        (work.status !== 'idle' ? (
-          <TaskMark status={work.status} size={22} />
-        ) : (
-          work.done && <TaskMark status="done" size={22} />
-        ))}
+      {work.status !== 'idle' ? (
+        <TaskMark status={work.status} size={22} />
+      ) : (
+        work.done && <TaskMark status="done" size={22} />
+      )}
       <span className="message-work-title">{work.title}</span>
       {work.status === 'working' && (
         <span className="message-work-step">

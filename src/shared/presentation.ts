@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appPagePath, appPageUrl } from './app-links.ts';
+import { appPageLocation, appPagePath } from './app-links.ts';
 import { previewableUrl, publicActionUrl } from './link-preview.ts';
 
 const text = (length: number) =>
@@ -1389,7 +1389,7 @@ export function presentationText(value: Presentation) {
     for (const item of value.items ?? []) lines.push(`${item.label}: ${item.value}`);
     if (value.action) {
       const appPath = appPagePath(value.action.url);
-      const href = appPath ? appPageUrl(appPath) : value.action.url;
+      const href = appPath ? appPageLocation(appPath) : value.action.url;
       lines.push(value.action.label ? `${value.action.label}: ${href}` : href);
     }
   }

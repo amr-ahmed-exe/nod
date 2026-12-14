@@ -13,6 +13,19 @@ use std::time::Duration;
 const VERSION: u8 = 1;
 const PASSWORD_BYTES: usize = 32;
 const START_ATTEMPTS: u8 = 3;
+const WINDOWS_DLL_NOT_FOUND: i32 = 0xC000_0135_u32 as i32;
+const WINDOWS_POSTGRES_FILES: [&str; 10] = [
+    "initdb.exe",
+    "postgres.exe",
+    "pg_ctl.exe",
+    "libpq.dll",
+    "libintl-9.dll",
+    "libiconv-2.dll",
+    "libcrypto-3-x64.dll",
+    "libssl-3-x64.dll",
+    "icuuc67.dll",
+    "icudt67.dll",
+];
 
 static RUNNING: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 
@@ -21,12 +34,16 @@ pub fn start() -> Result<String, String> {
     create_directory(&root)?;
     let state_path = root.join("state.json");
     let saved = read_state(&state_path)?;
+    let data = native_path(&root.join("data"));
     if let Some(state) = &saved
         && let Some(url) = resumed(state)
     {
+        if let Ok(bin) = postgres_bin() {
+            *RUNNING.lock().unwrap_or_else(|error| error.into_inner()) =
+                Some((native_path(&bin), data));
+        }
         return Ok(url);
     }
-    let data = native_path(&root.join("data"));
     if saved.is_none() && data.join("PG_VERSION").is_file() {
         return Err(format!(
             "Nod's database settings are missing, so Nod can't open its saved database. Remove {} to start a new one.",
@@ -136,10 +153,36 @@ fn postgres_bin() -> Result<PathBuf, String> {
             .join("bin"),
     ] {
         if candidate.join(tool("initdb")).is_file() {
+            let missing = missing_postgres_files(&candidate, cfg!(windows));
+            if !missing.is_empty() {
+                return Err(format!(
+                    "Nod's database files are missing from the installation ({}). Reinstall Nod or check whether security software quarantined files in the Nod folder.",
+                    missing.join(", ")
+                ));
+            }
             return Ok(candidate);
         }
     }
     Err("Nod's bundled PostgreSQL is missing. Reinstall Nod.".to_string())
+}
+
+fn missing_postgres_files(bin: &Path, windows: bool) -> Vec<&'static str> {
+    if !windows {
+        return Vec::new();
+    }
+    WINDOWS_POSTGRES_FILES
+        .into_iter()
+        .filter(|name| !bin.join(name).is_file())
+        .collect()
+}
+
+fn tool_failure(action: &str, code: Option<i32>, detail: &str) -> String {
+    if code == Some(WINDOWS_DLL_NOT_FOUND) {
+        return format!(
+            "{action}: Windows could not load a required library (0xC0000135). Install the latest Microsoft Visual C++ Redistributable (x64) or reinstall Nod, and check whether security software is blocking Nod's database files."
+        );
+    }
+    format!("{action}: {detail}")
 }
 
 fn tool(name: &str) -> String {
@@ -228,9 +271,10 @@ fn initdb(bin: &Path, root: &Path, data: &Path, password: &str) -> Result<(), St
     let _ = fs::remove_file(&password_file);
     let output = result.map_err(|error| format!("Could not create Nod's database: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "Could not create Nod's database: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+        return Err(tool_failure(
+            "Could not create Nod's database",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).trim(),
         ));
     }
     let config = data.join("postgresql.conf");
@@ -270,7 +314,11 @@ fn start_ctl(bin: &Path, data: &Path, log: &Path, port: u16) -> Result<(), Strin
             .chars()
             .rev()
             .collect::<String>();
-        return Err(format!("Could not start Nod's database: {tail}"));
+        return Err(tool_failure(
+            "Could not start Nod's database",
+            status.code(),
+            &tail,
+        ));
     }
     Ok(())
 }
@@ -319,7 +367,13 @@ fn command(path: &Path) -> Command {
                 command.env(name, value);
             }
         }
-        command.env("PATH", Path::new(&root).join("System32"));
+        let system32 = Path::new(&root).join("System32");
+        let search = match path.parent() {
+            Some(bin) => std::env::join_paths([bin, system32.as_path()])
+                .unwrap_or_else(|_| system32.clone().into_os_string()),
+            None => system32.into_os_string(),
+        };
+        command.env("PATH", search);
     }
     #[cfg(not(windows))]
     {
@@ -378,6 +432,31 @@ fn native_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_install_missing_database_files_names_them() {
+        let bin = std::env::temp_dir().join(format!("nod-pg-bin-{}", std::process::id()));
+        fs::create_dir_all(&bin).unwrap();
+        for name in WINDOWS_POSTGRES_FILES {
+            fs::write(bin.join(name), b"").unwrap();
+        }
+        assert!(missing_postgres_files(&bin, true).is_empty());
+        fs::remove_file(bin.join("icuuc67.dll")).unwrap();
+        fs::remove_file(bin.join("libpq.dll")).unwrap();
+        assert_eq!(
+            missing_postgres_files(&bin, true),
+            vec!["libpq.dll", "icuuc67.dll"]
+        );
+        assert!(missing_postgres_files(&bin, false).is_empty());
+        let _ = fs::remove_dir_all(bin);
+        assert!(
+            tool_failure("Could not start", Some(WINDOWS_DLL_NOT_FOUND), "").contains("0xC0000135")
+        );
+        assert_eq!(
+            tool_failure("Could not start", Some(1), "bad config"),
+            "Could not start: bad config"
+        );
+    }
 
     #[test]
     fn state_requires_a_lowercase_password_and_a_real_port() {

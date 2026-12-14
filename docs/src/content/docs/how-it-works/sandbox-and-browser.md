@@ -98,6 +98,12 @@ Chromium runs headed on a private virtual display. A snapshot returns the page a
 
 The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault. Its only cookies are the ones pages set in the bot's own profile.
 
+The browser proxy checks all the addresses for a website. It blocks the connection if any address is private or reserved. If one public address does not respond, the proxy can connect to another address from the same lookup. It sends the request only once.
+
+If navigation fails, Nod checks that the tab shows the requested address before it reads a partial page. For known network errors, Nod reports the Chromium error code and omits the address from the error.
+
+The handoff view accepts input after the first image loads and the server confirms the handoff. An open view keeps the session active even when the page does not change. A late click or keystroke cannot reopen a closed browser.
+
 When a page opens a popup, such as a sign-in window, the session follows the new tab for its actions and for the handoff view, and returns to the page that opened it when the popup closes. A `tab_switch` by the model stays in force until that tab closes. The handoff view streams JPEG frames of the active tab in place of PNG; a screenshot attached to the chat stays PNG.
 
 ## One browser per bot, a window per session

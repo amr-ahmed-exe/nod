@@ -85,6 +85,13 @@ Function ${UN}CloseNod
     StrCpy $1 1
     Goto nod_check
   nod_closed:
+  SetShellVarContext current
+  IfFileExists "$APPDATA\Nod\database\data\postmaster.pid" 0 postgres_closed
+  IfFileExists "$INSTDIR\postgres\bin\pg_ctl.exe" 0 postgres_closed
+    DetailPrint "Stopping Nod's database..."
+    nsExec::Exec '"$INSTDIR\postgres\bin\pg_ctl.exe" stop --pgdata "$APPDATA\Nod\database\data" --mode fast --wait --timeout 60'
+    Pop $0
+  postgres_closed:
   ClearErrors
 FunctionEnd
 !macroend
@@ -105,6 +112,25 @@ Section "nod"
   directory_marked:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   File /r "${APP_DIR}\*"
+  IfFileExists "$INSTDIR\postgres\bin\initdb.exe" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\postgres.exe" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\pg_ctl.exe" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\libpq.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\libintl-9.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\libiconv-2.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\libcrypto-3-x64.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\libssl-3-x64.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\icuuc67.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\icudt67.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\vcruntime140.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\vcruntime140_1.dll" 0 install_incomplete
+  IfFileExists "$INSTDIR\postgres\bin\msvcp140.dll" 0 install_incomplete
+  Goto install_complete
+  install_incomplete:
+    MessageBox MB_ICONSTOP "Nod's database files did not install completely. Check whether security software quarantined files in the Nod folder, then run this installer again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  install_complete:
   IfFileExists "$EXEDIR\nod-Runtime-win32-x64.tar.gz" 0 runtime_copied
     CreateDirectory "$INSTDIR\resources\engine\windows-runtime"
     ClearErrors

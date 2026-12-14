@@ -1,4 +1,4 @@
-import { plainText } from '../lib/markdown';
+import { plainText } from '../../shared/plain-text';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { visit } from 'unist-util-visit';
@@ -47,6 +47,7 @@ export function ChatTools({
 }) {
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const author = bots.find((bot) => bot.id === botId)?.name ?? 'Nod';
   const drawer = useArtifactDrawer();
   const desktop = desktopSettingsAvailable();
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -313,7 +314,7 @@ export function ChatTools({
                       {message ? (
                         <>
                           <span className="chat-search-meta">
-                            <strong>{message.role === 'user' ? 'You' : 'Nod'}</strong>
+                            <strong>{message.role === 'user' ? 'You' : author}</strong>
                             <time dateTime={message.createdAt}>
                               {formatDateTime(message.createdAt, dateFormat)}
                             </time>

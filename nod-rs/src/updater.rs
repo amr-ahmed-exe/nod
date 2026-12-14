@@ -389,6 +389,17 @@ impl UpdateManager {
             })?;
             hasher.update(&buf[..n]);
             received += n as u64;
+            if received > download_limit(expected_size) {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                return Err((
+                    "downloading",
+                    format!(
+                        "The update download is larger than the {} bytes the release lists.",
+                        download_limit(expected_size)
+                    ),
+                ));
+            }
             if let Some(raw_pct) = received.saturating_mul(100).checked_div(total) {
                 let pct = raw_pct.min(99) as u8;
                 if pct >= last_pct.saturating_add(5) {
@@ -580,16 +591,29 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     }
 }
 
-fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
+const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024;
+
+fn download_limit(expected_size: u64) -> u64 {
+    if expected_size == 0 {
+        MAX_UPDATE_BYTES
+    } else {
+        expected_size.min(MAX_UPDATE_BYTES)
+    }
+}
+
+pub(crate) fn run_after_exit(
+    windows_script: &str,
+    unix_script: &str,
+    env: &[(&str, &Path)],
+) -> Result<(), String> {
+    let pid = std::process::id().to_string();
     #[cfg(windows)]
-    {
+    let mut cmd = {
         use crate::runtime::windows;
-        let pid = std::process::id();
         let script = format!(
-            "$p={pid}; while (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}; \
-            Copy-Item -LiteralPath $env:NOD_UPD_SRC -Destination $env:NOD_UPD_DST -Force; \
-            Remove-Item -LiteralPath $env:NOD_UPD_SRC -Force -ErrorAction SilentlyContinue; \
-            Start-Process -FilePath $env:NOD_UPD_DST"
+            "$ErrorActionPreference = 'Stop'; \
+            while (Get-Process -Id $env:NOD_AFTER_PID -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}; \
+            {windows_script}"
         );
         let mut cmd = std::process::Command::new(windows::powershell_exe());
         cmd.args([
@@ -600,26 +624,60 @@ fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
             "-Command",
             &script,
         ]);
-        cmd.env("NOD_UPD_SRC", staged);
-        cmd.env("NOD_UPD_DST", current_exe);
         windows::hide_console(&mut cmd);
-        cmd.spawn()
-            .map_err(|e| format!("Could not launch updater swapper: {e}"))?;
-        Ok(())
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let _ = windows_script;
+        let script = format!(
+            "while kill -0 \"$NOD_AFTER_PID\" 2>/dev/null; do sleep 0.2; done; {unix_script}"
+        );
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", &script]);
+        cmd
+    };
+    #[cfg(windows)]
+    let _ = unix_script;
+    cmd.env_remove("DATABASE_URL");
+    cmd.env("NOD_AFTER_PID", &pid);
+    for (name, value) in env {
+        cmd.env(name, value);
     }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not start the helper that runs after Nod quits: {e}"))
+}
+
+fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(staged, perms)
+        fs::set_permissions(staged, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("Could not mark update executable: {e}"))?;
-        let _ =
-            fs::rename(staged, current_exe).or_else(|_| fs::copy(staged, current_exe).map(|_| ()));
-        std::process::Command::new(current_exe)
-            .spawn()
-            .map_err(|e| format!("Could not restart Nod: {e}"))?;
-        Ok(())
     }
+    let log = data_directory().join("logs").join("update.log");
+    run_after_exit(
+        "try { \
+            Copy-Item -LiteralPath $env:NOD_UPD_SRC -Destination ($env:NOD_UPD_DST + '.new') -Force; \
+            [System.IO.File]::Replace(($env:NOD_UPD_DST + '.new'), $env:NOD_UPD_DST, [NullString]::Value); \
+            Remove-Item -LiteralPath $env:NOD_UPD_SRC -Force -ErrorAction SilentlyContinue \
+        } catch { \
+            Remove-Item -LiteralPath ($env:NOD_UPD_DST + '.new') -Force -ErrorAction SilentlyContinue; \
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $env:NOD_UPD_LOG) | Out-Null; \
+            Add-Content -LiteralPath $env:NOD_UPD_LOG -Value ('[' + (Get-Date).ToUniversalTime().ToString('o') + '] Update could not replace nod.exe: ' + $_.Exception.Message) \
+        }; \
+        Start-Process -FilePath $env:NOD_UPD_DST",
+        "if cp -f \"$NOD_UPD_SRC\" \"$NOD_UPD_DST.new\" && mv -f \"$NOD_UPD_DST.new\" \"$NOD_UPD_DST\"; then rm -f \"$NOD_UPD_SRC\"; \
+        else rm -f \"$NOD_UPD_DST.new\"; mkdir -p \"$(dirname \"$NOD_UPD_LOG\")\"; \
+        echo \"[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Update could not replace nod\" >> \"$NOD_UPD_LOG\"; fi; \
+        exec \"$NOD_UPD_DST\"",
+        &[
+            ("NOD_UPD_SRC", staged),
+            ("NOD_UPD_DST", current_exe),
+            ("NOD_UPD_LOG", &log),
+        ],
+    )
 }
 
 #[cfg(test)]

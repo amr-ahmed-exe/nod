@@ -50,7 +50,7 @@ Nothing is measured against upstream for speed or quality. For the memory figure
 
 ## Services this build contacts
 
-Nod contacts the model provider you connect, the apps and sites you ask it to use, and GitHub for update checks. Managed app sign-in goes through a connection service that n8n hosts by default, and through Composio; you can [change it](/deploy/configuration/#apps-and-composio). No analytics, feedback or trace endpoint is set by default. See [Your data and privacy](/trust/privacy/).
+Nod contacts the model provider you connect, the apps and sites you ask it to use, and GitHub for update checks and the desktop runtime download. Managed apps go through a connection service that n8n hosts at `composio.n8n.cloud` by default, and through Composio. That covers the app list, sign-in and every call Nod makes to a connected managed app. You can [change it](/deploy/configuration/#apps-and-composio). Links in the app to Nod's docs and community open this repository on GitHub. No analytics, feedback or trace endpoint is set by default. See [Your data and privacy](/trust/privacy/).
 
 ## Related resources
 

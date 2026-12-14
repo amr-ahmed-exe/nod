@@ -7,7 +7,7 @@ sidebar:
 
 This page explains how Nod turns your messages and schedules into work, and what a turn can and can't do.
 
-The short version: one thread holds the chat for one bot or room. Sending a message stores it and starts one turn in a worker thread. A turn calls the model, runs tools, saves its reply and ends. A scheduled run starts a turn with the schedule's saved instruction. A turn is never queued behind another turn in the same thread, and nothing is retried automatically.
+The short version: one thread holds the chat for one bot or room. Sending a message stores it and starts one turn in a worker thread. A turn calls the model, runs tools, saves its reply and ends. A scheduled run starts a turn with the schedule's saved instruction. Turns in one thread run one at a time, and nothing is retried automatically.
 
 ## One thread per bot
 
@@ -24,7 +24,7 @@ The thread ID is also the workspace folder: `/workspace/<thread ID>`. The browse
 
 ## Every send is a turn
 
-A turn is one run of the Rust agent loop. The server creates a `turns` row with status `running` and a source of `user`, then starts a worker thread.
+A turn is one run of the Rust agent loop. The server creates a `turns` row with status `queued` and a source of `user`, then starts a worker thread.
 
 | Source     | Created by                              | What the turn does                                                                    |
 | ---------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -33,14 +33,17 @@ A turn is one run of the Rust agent loop. The server creates a `turns` row with 
 
 There is no separate task, observer or event turn in this build.
 
+Before it loads the history or calls the model, every turn takes its thread's lease: a chat message, a Telegram or WhatsApp card answer, a brief from another bot, a scheduled run and a task turn alike. While another turn holds the lease, the new turn stays `queued` for up to 30 minutes, then fails with that cause. At most 8 turns can wait on one thread, and one more fails at once. A turn can't start a second turn on its own thread. A turn refused by the lease is never run again.
+
 A schedule fires only while Nod runs. With the Windows app, Nod must be open and the computer awake. On a server, the schedule runner runs with the server process. Its result is saved in the schedule's run history; the schedule doesn't write into the bot's chat. If a recurring run comes due after Nod was stopped for longer than the late window (15 minutes), the run is saved as **skipped** and the next time runs. A one-time run that comes due late runs once. Nod never retries a failed model request as a new turn.
 
 ## The turn loop
 
 ```mermaid
 flowchart TD
-  send[Owner message or due schedule] --> row[Save message and turn<br/>status running]:::accent
-  row --> prompt[Build the bot system prompt]
+  send[Owner message or due schedule] --> row[Save message and turn<br/>status queued]:::accent
+  row --> lease[Take the thread lease<br/>status running]
+  lease --> prompt[Build the bot system prompt]
   prompt --> history[Load the thread messages]
   history --> model[Ask the selected model]
   model --> call{{Tool calls?}}

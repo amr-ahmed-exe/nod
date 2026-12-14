@@ -1,7 +1,7 @@
 import { createContext } from 'react';
 import type { Activity } from '../../shared/contracts';
 import type { Bot } from '../../shared/bots';
-import { plainText } from './markdown';
+import { plainText } from '../../shared/plain-text';
 
 export type { Bot };
 

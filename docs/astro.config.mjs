@@ -7,7 +7,7 @@ import mermaid from 'astro-mermaid';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsTxt from 'starlight-llms-txt';
 
-const site = 'https://nod.n8n.io';
+const site = process.env.DOCS_SITE || 'http://localhost:4321';
 const base = '/docs/';
 const prefix = base.replace(/\/$/, '');
 const withBase = (url) =>
@@ -70,10 +70,7 @@ export default defineConfig({
   },
   vite: { server: { fs: { allow: ['.', '../public/fonts', '../public/logos', '../src/apps'] } } },
   integrations: [
-    sitemap({
-      filter: (page) => !/\/docs\/(next|open)\/$/.test(page),
-      customPages: [`${site}/`],
-    }),
+    sitemap(),
     mermaid({
       theme: 'base',
       autoTheme: false,

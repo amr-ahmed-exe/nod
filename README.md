@@ -202,7 +202,7 @@ flowchart TB
 <p align="center">Install the app, connect a model and your apps, then ask for something<br />in the app, on Telegram, or on WhatsApp.</p>
 
 1. Download `nod-Setup-x64.exe` from [Releases](https://github.com/amr-ahmed-exe/nod/releases/latest) and run it. Choose an empty folder for the install.
-2. At Welcome, choose **Get started** for a local assistant, or **Connect to a server** if you already run one.
+2. At Welcome, choose **Get started**. To use Nod on a server, open the server in a browser instead; see [Host your own server](#host-your-own-server).
 3. Keep the internet on while Nod downloads and imports its private computer. This takes a few minutes.
 4. Connect the model you want, then the apps. See [Your first conversation](docs/src/content/docs/get-started/first-conversation.mdx).
 

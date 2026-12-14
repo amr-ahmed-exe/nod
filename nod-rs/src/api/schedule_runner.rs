@@ -74,12 +74,8 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
         chat::sweep_stranded_turns(store.as_ref(), &live, &booted_at);
         recover_interrupted(store.as_ref(), &live);
         let interval = tick_seconds();
-        let mut last_tick = Utc::now();
         loop {
             let now = Utc::now();
-            if now - last_tick > ChronoDuration::seconds(PAUSE_GAP_SECONDS) {
-                fail_paused_runs(store.as_ref(), &live, last_tick, desktop_mode());
-            }
             enforce_run_cap(
                 store.as_ref(),
                 &live,
@@ -89,14 +85,17 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
             renew_leases(store.as_ref(), &live, now);
             plan_first_brief(store.as_ref(), now);
             run_due(&store, &live, now);
-            last_tick = Utc::now();
             bots::retire_archived(store.as_ref(), &live);
             super::procedure::sweep(&store, &live);
             super::memory::learning::sweep(&store, &live);
             super::onboarding_offer::sweep(&store, &live);
             super::task_handoff::sweep(&store, &live);
             super::job_apply::sweep(&store, &live);
+            let waited_from = Utc::now();
             super::task_handoff::wait_for_work(Duration::from_secs(interval));
+            if paused_while_waiting(waited_from, Utc::now(), interval) {
+                fail_paused_runs(store.as_ref(), &live, waited_from, desktop_mode());
+            }
         }
     });
 }
@@ -511,7 +510,10 @@ fn begin_run(
     thread::spawn(move || {
         let _claim = claim;
         let mut cost = 0.0;
-        let model_res = if worker_store.exists("stopped-turns", &worker_turn) {
+        let lease = chat::begin_turn(worker_store.as_ref(), &sid);
+        let model_res = if let Err(error) = &lease {
+            Err(error.clone())
+        } else if worker_store.exists("stopped-turns", &worker_turn) {
             Err("Stopped.".to_string())
         } else {
             let mut system =
@@ -943,6 +945,11 @@ fn enforce_run_cap(store: &Store, live: &Live, now: DateTime<Utc>, cap: ChronoDu
             fail_running_run(store, live, run, CAP_CAUSE, None);
         }
     }
+}
+
+fn paused_while_waiting(waited_from: DateTime<Utc>, now: DateTime<Utc>, interval: u64) -> bool {
+    let expected = i64::try_from(interval).unwrap_or(i64::MAX / 2);
+    now - waited_from > ChronoDuration::seconds(expected.saturating_add(PAUSE_GAP_SECONDS))
 }
 
 fn fail_paused_runs(store: &Store, live: &Live, last_tick: DateTime<Utc>, desktop: bool) {
@@ -1494,6 +1501,47 @@ mod tests {
     }
 
     #[test]
+    fn a_scheduled_turn_waits_while_another_turn_holds_its_thread() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let id = "lease-held-schedule";
+        let held = schedule(id, "2026-01-01T08:00:00Z");
+        store.put("schedules", id, &held).expect("schedule");
+        let lease = store.lock_turn(id).expect("lease");
+        let active = begin_now(
+            Arc::clone(&store),
+            Arc::clone(&live),
+            id,
+            held,
+            RunInput {
+                scheduled_for: None,
+                note: "",
+                job_id: None,
+                skipped: &[],
+            },
+        )
+        .expect("run");
+        let turn = text(&active, "turnId");
+        let status = || {
+            store
+                .all("schedule-runs")
+                .into_iter()
+                .find(|run| text(run, "turnId") == turn)
+                .map(|run| text(&run, "status"))
+        };
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(status().as_deref(), Some("running"));
+        drop(lease);
+        for _ in 0..500 {
+            if status().as_deref() != Some("running") {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("The scheduled turn should run once the thread lease is released.");
+    }
+
+    #[test]
     fn stop_fences_a_running_run_and_clears_the_active_run() {
         let store = Arc::new(Store::open_in_memory().expect("store"));
         let live = Arc::new(Live::default());
@@ -1720,6 +1768,15 @@ mod tests {
             store.get("schedule-runs", "r1").unwrap()["error"],
             json!(CAP_CAUSE)
         );
+    }
+
+    #[test]
+    fn only_time_lost_while_waiting_counts_as_a_pause() {
+        let start = at("2026-01-01T08:00:00Z");
+        assert!(!paused_while_waiting(start, at("2026-01-01T08:01:00Z"), 30));
+        assert!(!paused_while_waiting(start, at("2026-01-01T08:01:30Z"), 30));
+        assert!(paused_while_waiting(start, at("2026-01-01T08:01:31Z"), 30));
+        assert!(paused_while_waiting(start, at("2026-01-01T09:00:00Z"), 30));
     }
 
     #[test]

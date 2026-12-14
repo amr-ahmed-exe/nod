@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { apiResponse, responseError } from '../lib/api';
 import { shorten } from '../../shared/text.ts';
+import { docsPageUrl } from '../../shared/app-links';
 import { NodGlyph } from './motion';
 import { Button, Field, Input, Notice } from './ui';
 
@@ -73,7 +74,7 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
           Keep this token private. It gives full access to your assistant.{' '}
           <a
             className="ob-link"
-            href="https://nod.n8n.io/docs/deploy/self-host/"
+            href={docsPageUrl('deploy/self-host.mdx')}
             target="_blank"
             rel="noreferrer"
           >

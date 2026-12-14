@@ -1,4 +1,4 @@
-import { plainText } from './lib/markdown';
+import { plainText } from '../shared/plain-text';
 import {
   lazy,
   Suspense,
@@ -219,6 +219,12 @@ function Workspace({
     return () => window.removeEventListener('nod:open-chat', open);
   }, [state?.tasks]);
   const openBot = bots.find((bot) => bot.id === openBotId);
+  const shownBot = useRef<string | undefined>(undefined);
+  if (openBot) shownBot.current = openBot.id;
+  const botRemoved = Boolean(state && openBotId && !openBot && shownBot.current === openBotId);
+  useEffect(() => {
+    if (botRemoved) replaceNavigation('/');
+  }, [botRemoved]);
   const inSettings = path.startsWith('/settings') || path === '/usage' || path === '/vault';
   const chatTone = openBot ? parseClayAvatar(openBot.avatar)?.color : undefined;
   useEffect(() => {
@@ -479,7 +485,7 @@ function Workspace({
                 </Suspense>
                 {!settingsPage(path) &&
                   !preparedWorkId(path) &&
-                  !(openBotId && (openBot || !state)) &&
+                  !(openBotId && (openBot || !state || botRemoved)) &&
                   !sidebarItems.some((item) => item.path === path) && (
                     <div className="empty-state">
                       <h1>This page isn’t here.</h1>
@@ -794,7 +800,6 @@ function AuthenticatedApp({
             user={session.user!}
             onFeedback={openFeedback}
             usageShared={Boolean(session.analytics?.enabled)}
-            updatesEmail={session.capabilities.updatesEmail}
             traces={account.traces}
             onTraces={account.onTraces}
             onComplete={async () => {

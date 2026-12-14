@@ -9,19 +9,17 @@ Configure a source install or self-hosted server through environment variables. 
 
 ## How settings work
 
-- A source install reads `.env` in the repository folder. Git ignores it. Create it from `.env.example` and keep it readable only by you.
-- The [self-hosting stack](/deploy/self-host/) has its own `.env` in `deployment/self-host/`. Keep it private and include it in your backup.
-- For a direct source install, a variable set in your shell wins over the same variable in the repository `.env`.
+- The Nod binary doesn't load a `.env` file. A direct source install reads only the environment of the process that starts it, so set variables in your shell or service manager. `.env.example` in the repository lists the names, but Nod doesn't read it.
+- The [self-hosting stack](/deploy/self-host/) has its own `.env` in `deployment/self-host/`. Compose reads it, not Nod. Keep it private and include it in your backup.
 - For the self-hosting stack, put application settings in its private `.env`. Compose passes this file to the server through `env_file`; no edits to `compose.yaml` are needed. It does not forward arbitrary variables from your host shell. Keep `NOD_AUTH_TOKEN` and the reserved `NOD_VAULT_KEY` value in `.env` and unset shell overrides before setup or Compose.
-- Nod reads settings when it starts. After editing `.env`, [apply the configuration changes](#apply-configuration-changes).
+- Nod reads settings when it starts. After changing them, [apply the configuration changes](#apply-configuration-changes).
 - Most things don't need a variable. You connect models, apps and channels in the app, and Nod saves them encrypted.
 - The desktop app doesn't read `.env`. When connected to a server, it uses that server's configuration. Its server address and token are client settings.
 
 ```mermaid
 flowchart LR
-  shell["Direct source:<br/>shell variables"]:::accent -- take precedence over --> file[Repository .env]
-  file --> server[Nod server<br/>reads at start]
-  compose[Self-host stack .env] --> server
+  shell["Direct source:<br/>shell variables"]:::accent --> server[Nod server<br/>reads at start]
+  compose[Self-host stack .env] -- Compose env_file --> server
   app[Settings in the app] --> db[(Encrypted<br/>in the database)]
   db --> server
 ```
@@ -40,15 +38,14 @@ For a direct source install, stop and start the Nod process. The desktop app doe
 
 ## Server and data
 
-| Variable                  | What it does                                                                                                                                                                                                                    | Default                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `PORT`                    | The local port for the app and API.                                                                                                                                                                                             | `4310`                                              |
-| `NOD_HOST`                | The address the server listens on. Use `0.0.0.0` inside the self-hosting container. A non-loopback address requires `NOD_AUTH_TOKEN`.                                                                                           | `127.0.0.1`                                         |
-| `NOD_AUTH_TOKEN`          | The access token for the web and desktop clients: at least 43 letters, digits, `_`, or `-`. Required for a remote bind or public URL. Never printed in startup logs.                                                            | Unset; local installs generate a private access key |
-| `NOD_DATA_DIR`            | The folder for local data: profiles, workspace files, logs and uploaded files.                                                                                                                                                  | OS app data folder                                  |
-| `DATABASE_URL`            | PostgreSQL connection string for the document store. Required for a headless server. The Windows app starts its own local database when this is unset. Every chat, task, schedule, memory note and Vault entry is stored there. | None; a headless server refuses to start without it |
-| `NOD_PUBLIC_URL`          | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.                                                              | `http://localhost:<PORT>`                           |
-| `NOD_PRIVACY_NOTICE_FILE` | A Markdown privacy notice served at `/privacy`.                                                                                                                                                                                 | No notice                                           |
+| Variable         | What it does                                                                                                                                                                                                                    | Default                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `PORT`           | The local port for the app and API. Only the headless build (`--no-default-features`) reads it, falling back to `NOD_PORT`. The desktop app reads `NOD_PORT` only.                                                              | `3000`; the self-hosting stack sets `4310`          |
+| `NOD_HOST`       | The address the server listens on. Use `0.0.0.0` inside the self-hosting container. A non-loopback address requires `NOD_AUTH_TOKEN`.                                                                                           | `127.0.0.1`                                         |
+| `NOD_AUTH_TOKEN` | The access token for the web and desktop clients: at least 43 letters, digits, `_`, or `-`. Required for a remote bind or public URL. Never printed in startup logs.                                                            | Unset; local installs generate a private access key |
+| `NOD_DATA_DIR`   | The folder for local data: profiles, workspace files, logs and uploaded files.                                                                                                                                                  | OS app data folder                                  |
+| `DATABASE_URL`   | PostgreSQL connection string for the document store. Required for a headless server. The Windows app starts its own local database when this is unset. Every chat, task, schedule, memory note and Vault entry is stored there. | None; a headless server refuses to start without it |
+| `NOD_PUBLIC_URL` | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.                                                              | `http://localhost:<PORT>`                           |
 
 App sign-in pages and callbacks use `NOD_PUBLIC_URL`, including through an SSH tunnel. See [Connect apps on the server](/deploy/self-host/#connect-apps-on-the-server). You can write `NOD_PUBLIC_URL` with or without the default port (`:443` for HTTPS, `:80` for HTTP). Nod uses the form without it. If Nod shows [This host is not permitted.](/deploy/troubleshooting/#this-host-is-not-permitted), the request's `Host` header does not match the configured host. Check the browser address and make sure your reverse proxy preserves the public `Host` header.
 

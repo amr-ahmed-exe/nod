@@ -1423,6 +1423,7 @@ pub fn record_observation(
 pub struct NewSchedule<'a> {
     pub title: &'a str,
     pub cron: &'a str,
+    pub run_at: Option<&'a str>,
     pub prompt: &'a str,
     pub time_zone: Option<&'a str>,
     pub paused: bool,
@@ -1448,6 +1449,7 @@ pub fn create_from_chat(
         &NewSchedule {
             title: raw_title,
             cron: raw_cron,
+            run_at: None,
             prompt: raw_prompt,
             time_zone: None,
             paused: false,
@@ -1474,7 +1476,13 @@ pub fn create_scheduled(
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| owner_time_zone(store));
-    if validate_cron(cron_expr, &tz_name).is_err() {
+    let kind = if input.run_at.is_some() {
+        "once"
+    } else {
+        "recurring"
+    };
+    let cron = input.run_at.is_none().then_some(cron_expr);
+    if validate_timing(kind, cron, input.run_at, &tz_name, !input.paused, false).is_err() {
         return None;
     }
     if let Some(existing) = store.all("schedules").into_iter().find(|schedule| {
@@ -1492,9 +1500,9 @@ pub fn create_scheduled(
         "owner": super::OWNER,
         "title": title,
         "prompt": prompt,
-        "kind": "recurring",
-        "cron": cron_expr,
-        "runAt": Value::Null,
+        "kind": kind,
+        "cron": cron,
+        "runAt": input.run_at,
         "timeZone": tz_name,
         "enabled": !input.paused,
         "revision": 0,
@@ -1627,9 +1635,48 @@ pub fn timing_words(cron: &str) -> String {
     format!("On the schedule {cron}")
 }
 
-fn clean_schedule_args(
-    args: &Value,
-) -> Result<(String, String, String, Option<String>, bool), String> {
+struct ScheduleArgs {
+    title: String,
+    prompt: String,
+    cron: String,
+    run_at: Option<String>,
+    time_zone: Option<String>,
+    paused: bool,
+}
+
+impl ScheduleArgs {
+    fn when(&self) -> String {
+        match &self.run_at {
+            Some(at) => format!("Once, at {at}"),
+            None => timing_words(&self.cron),
+        }
+    }
+
+    fn timing_error(&self, zone_name: &str) -> Option<String> {
+        match &self.run_at {
+            Some(at) => {
+                validate_timing("once", None, Some(at), zone_name, !self.paused, false).err()
+            }
+            None => validate_cron(&self.cron, zone_name).err().map(|_| {
+                "Check the cron expression: use five fields such as 0 8 * * *.".to_string()
+            }),
+        }
+    }
+
+    fn new_schedule<'a>(&'a self, default_key: Option<&'a str>) -> NewSchedule<'a> {
+        NewSchedule {
+            title: &self.title,
+            cron: &self.cron,
+            run_at: self.run_at.as_deref(),
+            prompt: &self.prompt,
+            time_zone: self.time_zone.as_deref(),
+            paused: self.paused,
+            default_key,
+        }
+    }
+}
+
+fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
     let title = text(args, "title").trim().to_string();
     let prompt = text(args, "prompt").trim().to_string();
     if title.is_empty() || prompt.is_empty() {
@@ -1663,7 +1710,25 @@ fn clean_schedule_args(
         Some(_) => return Err("Choose a valid time zone.".to_string()),
     };
     let paused = args.get("paused").and_then(Value::as_bool).unwrap_or(false);
-    Ok((title, prompt, cron, time_zone, paused))
+    let run_at = parse_run_at(args)?;
+    if run_at.is_some() && !text(args, "cron").trim().is_empty() {
+        return Err(
+            "Give either a cron for a repeating schedule or runAt for a one-off, not both."
+                .to_string(),
+        );
+    }
+    Ok(ScheduleArgs {
+        title,
+        prompt,
+        cron: if run_at.is_some() {
+            String::new()
+        } else {
+            cron
+        },
+        run_at,
+        time_zone,
+        paused,
+    })
 }
 
 fn tool_text(value: Value, is_error: bool) -> crate::llm::ToolExecResult {
@@ -1788,47 +1853,38 @@ pub fn create_tool(
     brief_reply: bool,
     args: &Value,
 ) -> crate::llm::ToolExecResult {
-    let (title, prompt, cron, time_zone, paused) = match clean_schedule_args(args) {
+    let parsed = match clean_schedule_args(args) {
         Ok(parsed) => parsed,
         Err(error) => return tool_error(error),
     };
-    let zone_name = time_zone.clone().unwrap_or_else(|| owner_time_zone(store));
-    if validate_cron(&cron, &zone_name).is_err() {
-        return tool_error("Check the cron expression: use five fields such as 0 8 * * *.");
+    let zone_name = parsed
+        .time_zone
+        .clone()
+        .unwrap_or_else(|| owner_time_zone(store));
+    if let Some(error) = parsed.timing_error(&zone_name) {
+        return tool_error(error);
     }
     let default_key =
-        (is_daily(&cron) && answers_first_brief(store, thread)).then_some("morning-brief");
+        (parsed.run_at.is_none() && is_daily(&parsed.cron) && answers_first_brief(store, thread))
+            .then_some("morning-brief");
+    let title = parsed.title.clone();
     if covered || (brief_reply && default_key.is_some()) {
-        return match create_scheduled(
-            store,
-            live,
-            &NewSchedule {
-                title: &title,
-                cron: &cron,
-                prompt: &prompt,
-                time_zone: time_zone.as_deref(),
-                paused,
-                default_key,
-            },
-        ) {
+        return match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
             Some(created) => created_result(created),
             None => tool_error("The schedule was not saved."),
         };
     }
     let owner_zone = owner_time_zone(store);
-    let mut preview = vec![
-        format!("Name: {title}"),
-        format!("When: {}", timing_words(&cron)),
-    ];
+    let mut preview = vec![format!("Name: {title}"), format!("When: {}", parsed.when())];
     if zone_name != owner_zone {
         preview.push(format!("Time zone: {zone_name}"));
     }
-    if paused {
+    if parsed.paused {
         preview.push("Starts paused".to_string());
     }
     let summary = format!(
         "Saves the schedule \"{title}\" ({}). Approving saves it only and grants no outside action; each run can read and draft.",
-        timing_words(&cron)
+        parsed.when()
     );
     approval_result(
         store,
@@ -1842,33 +1898,26 @@ pub fn create_tool(
         },
         json!({
             "title": title,
-            "prompt": prompt,
-            "cron": cron,
+            "prompt": parsed.prompt,
+            "cron": parsed.cron,
+            "runAt": parsed.run_at,
             "timeZone": zone_name,
-            "paused": paused,
+            "paused": parsed.paused,
             "defaultKey": default_key
         }),
     )
 }
 
 pub fn create_approved(store: &Store, live: &crate::server::Live, action: &Value) -> Value {
-    let (title, prompt, cron, time_zone, paused) = match clean_schedule_args(action) {
+    let parsed = match clean_schedule_args(action) {
         Ok(parsed) => parsed,
         Err(error) => return json!({ "ok": false, "error": error }),
     };
-    match create_scheduled(
-        store,
-        live,
-        &NewSchedule {
-            title: &title,
-            cron: &cron,
-            prompt: &prompt,
-            time_zone: time_zone.as_deref(),
-            paused,
-            default_key: (text(action, "defaultKey") == "morning-brief" && is_daily(&cron))
-                .then_some("morning-brief"),
-        },
-    ) {
+    let default_key = (text(action, "defaultKey") == "morning-brief"
+        && parsed.run_at.is_none()
+        && is_daily(&parsed.cron))
+    .then_some("morning-brief");
+    match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
         Some(created) => json!({
             "ok": true,
             "reused": created.reused,
@@ -2954,6 +3003,62 @@ mod tests {
         let resumed: Value = serde_json::from_str(&resumed.content).unwrap();
         assert_eq!(resumed["schedule"]["enabled"], json!(true));
         assert!(resumed["schedule"]["nextRun"].is_string());
+    }
+
+    #[test]
+    fn a_tool_schedule_with_run_at_runs_once_and_its_approval_keeps_the_time() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let live = Live::default();
+        let at = iso(chrono::Utc::now() + chrono::Duration::days(2));
+        let saved = create_tool(
+            &store,
+            &live,
+            "t",
+            true,
+            false,
+            &json!({ "title": "Invoice check", "prompt": "Check for a reply", "runAt": at }),
+        );
+        assert!(!saved.is_error, "{}", saved.content);
+        let schedule = find_schedule(&store, "Invoice check").unwrap();
+        assert_eq!(schedule["kind"], json!("once"));
+        assert_eq!(schedule["cron"], Value::Null);
+        assert_eq!(schedule["runAt"], json!(at));
+        assert_eq!(schedule["nextRun"], json!(at));
+
+        let past = iso(chrono::Utc::now() - chrono::Duration::hours(1));
+        for args in [
+            json!({ "title": "Late", "prompt": "Check", "runAt": past }),
+            json!({ "title": "Both", "prompt": "Check", "runAt": at, "cron": "0 9 * * *" }),
+            json!({ "title": "Bad", "prompt": "Check", "runAt": "next tuesday" }),
+        ] {
+            assert!(create_tool(&store, &live, "t", true, false, &args).is_error);
+        }
+
+        let asked = create_tool(
+            &store,
+            &live,
+            "t",
+            false,
+            false,
+            &json!({ "title": "Follow up", "prompt": "Check again", "runAt": at }),
+        );
+        let asked: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(asked["status"], "approval_required");
+        assert!(find_schedule(&store, "Follow up").is_err());
+        let action = json!({
+            "title": "Follow up",
+            "prompt": "Check again",
+            "cron": "",
+            "runAt": at,
+            "paused": false
+        });
+        let approved = create_approved(&store, &live, &action);
+        assert_eq!(approved["ok"], json!(true), "{approved}");
+        assert_eq!(
+            find_schedule(&store, "Follow up").unwrap()["kind"],
+            json!("once")
+        );
     }
 
     #[test]

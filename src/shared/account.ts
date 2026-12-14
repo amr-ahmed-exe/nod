@@ -57,7 +57,6 @@ export interface SessionResponse {
     developer: boolean;
     turnTraces?: boolean;
     traces: boolean;
-    updatesEmail: boolean;
   };
 }
 

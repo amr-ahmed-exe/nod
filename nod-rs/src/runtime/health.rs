@@ -3,6 +3,7 @@ use crate::runtime::{storage, windows, wsl};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -420,6 +421,85 @@ pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     }
 }
 
+pub struct LiveHealth {
+    ttl: Duration,
+    state: Mutex<LiveState>,
+    settled: Condvar,
+}
+
+#[derive(Default)]
+struct LiveState {
+    report: Option<(Instant, ServiceHealth)>,
+    epoch: u64,
+    probing: bool,
+}
+
+struct InFlight<'a>(&'a LiveHealth);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.state().probing = false;
+        self.0.settled.notify_all();
+    }
+}
+
+impl LiveHealth {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            state: Mutex::new(LiveState::default()),
+            settled: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, LiveState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn record(&self, report: ServiceHealth) {
+        let mut state = self.state();
+        state.epoch += 1;
+        state.report = Some((Instant::now(), report));
+    }
+
+    pub fn clear(&self) {
+        let mut state = self.state();
+        state.epoch += 1;
+        state.report = None;
+    }
+
+    pub fn current(&self, probe: impl FnOnce() -> Option<ServiceHealth>) -> Option<ServiceHealth> {
+        let mut state = self.state();
+        loop {
+            if let Some((at, report)) = &state.report
+                && (state.probing || at.elapsed() < self.ttl)
+            {
+                return Some(report.clone());
+            }
+            if !state.probing {
+                break;
+            }
+            state = self
+                .settled
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.probing = true;
+        let epoch = state.epoch;
+        drop(state);
+        let in_flight = InFlight(self);
+        let result = probe();
+        if let Some(report) = &result {
+            let mut state = self.state();
+            if state.epoch == epoch {
+                state.report = Some((Instant::now(), report.clone()));
+            }
+        }
+        drop(in_flight);
+        result
+    }
+}
+
 pub fn wait_until_ready(
     docker: &DockerTransport,
     identity: &str,
@@ -467,6 +547,51 @@ mod tests {
         assert!(!health.all_ready());
         health.browser_ready = true;
         assert!(health.all_ready());
+    }
+
+    #[test]
+    fn live_health_runs_one_probe_per_ttl_and_keeps_the_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let failed = ServiceHealth {
+            docker_ready: true,
+            workspace_ready: true,
+            browser_ready: false,
+            checked_at: "2026-01-01T00:00:00Z".into(),
+            detail: Some("Container nod-browser-test is not running.".into()),
+        };
+        let probes = AtomicUsize::new(0);
+        let probe = || {
+            probes.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(50));
+            Some(failed.clone())
+        };
+
+        let cache = LiveHealth::new(Duration::from_secs(60));
+        thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| cache.current(probe)))
+                .collect();
+            for caller in callers {
+                let report = caller.join().unwrap().unwrap();
+                assert!(!report.browser_ready);
+                assert_eq!(report.detail, failed.detail);
+            }
+        });
+        for _ in 0..20 {
+            assert!(!cache.current(probe).unwrap().browser_ready);
+        }
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let expired = LiveHealth::new(Duration::ZERO);
+        let mut healthy = failed.clone();
+        healthy.browser_ready = true;
+        expired.record(healthy);
+        assert!(!expired.current(probe).unwrap().browser_ready);
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        cache.clear();
+        assert!(!cache.current(probe).unwrap().browser_ready);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
     }
 
     #[test]

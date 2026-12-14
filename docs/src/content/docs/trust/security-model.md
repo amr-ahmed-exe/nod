@@ -103,9 +103,9 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 ## Report a vulnerability
 
-Report it privately through [GitHub private vulnerability reporting](https://github.com/amr-ahmed-exe/nod/security/advisories/new), or through n8n's [Vulnerability Disclosure Program](https://n8n.io/report-a-vulnerability/). Don't open a public issue, and never include real passwords, keys or other people's data.
+Report it privately through [GitHub private vulnerability reporting](https://github.com/amr-ahmed-exe/nod/security/advisories/new), as this repository's [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md) describes. Upstream n8n doesn't handle reports for this fork. Don't open a public issue, and never include real passwords, keys or other people's data.
 
-The team aims to acknowledge your report within 3 business days and to share a first assessment within 10 business days. Confirmed issues get a GitHub security advisory. Read the full [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md) for scope and research rules.
+The team aims to acknowledge your report within 3 business days and to share a first assessment within 10 business days. Confirmed issues get a GitHub security advisory. The security policy also covers scope and research rules.
 
 ## Where this is enforced
 

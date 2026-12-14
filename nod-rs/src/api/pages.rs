@@ -1294,7 +1294,7 @@ mod tests {
         .unwrap();
         assert_eq!(foreign_page.status, 404);
 
-        let foreign_blob = super::super::misc::handle(&Ctx {
+        let foreign_blob = super::super::browser::handle(&Ctx {
             method: "GET",
             path: &format!("/api/artifacts/{art2_id}"),
             query: &HashMap::new(),

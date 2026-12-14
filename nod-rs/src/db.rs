@@ -105,6 +105,11 @@ pub enum ApprovalClaimError {
     Internal(String),
 }
 
+impl TurnLease {
+    pub const WAIT: Duration = Duration::from_secs(30 * 60);
+    pub const QUEUE: usize = 8;
+}
+
 impl Drop for TurnLease {
     fn drop(&mut self) {
         let _ = self
@@ -1071,6 +1076,12 @@ impl Store {
     }
 
     pub fn lock_turn(&self, key: &str) -> Result<TurnLease, String> {
+        self.lock_turn_within(key, TurnLease::WAIT)
+    }
+
+    pub fn lock_turn_within(&self, key: &str, wait: Duration) -> Result<TurnLease, String> {
+        static WAITING: std::sync::Mutex<std::collections::BTreeMap<i64, usize>> =
+            std::sync::Mutex::new(std::collections::BTreeMap::new());
         let scope = match &self.schema {
             Some(schema) => format!("{schema}:{key}"),
             None => key.to_string(),
@@ -1081,13 +1092,66 @@ impl Store {
         let mut bytes = [0u8; 8];
         bytes.copy_from_slice(&digest[..8]);
         let advisory = i64::from_be_bytes(bytes) & i64::MAX;
-        let mut client = postgres::Client::connect(&self.url, NoTls)
-            .map_err(|error| format!("The database is unavailable: {}", describe(&error)))?;
-        client
-            .query_one("SELECT pg_advisory_lock($1)", &[&advisory])
-            .map_err(|error| format!("Could not lock the conversation: {}", describe(&error)))?;
+        {
+            let mut waiting = WAITING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let count = waiting.entry(advisory).or_insert(0);
+            if *count >= TurnLease::QUEUE {
+                return Err(format!(
+                    "{} turns are already waiting on this chat, so this turn did not run.",
+                    TurnLease::QUEUE
+                ));
+            }
+            *count += 1;
+        }
+        let locked = (|| {
+            let mut client = postgres::Client::connect(&self.url, NoTls)
+                .map_err(|error| format!("The database is unavailable: {}", describe(&error)))?;
+            let timeout = format!("{}ms", wait.as_millis().max(1));
+            client
+                .query_one("SELECT set_config('lock_timeout', $1, false)", &[&timeout])
+                .map_err(|error| {
+                    format!(
+                        "Could not limit the wait for this chat: {}",
+                        describe(&error)
+                    )
+                })?;
+            match client.query_one("SELECT pg_advisory_lock($1)", &[&advisory]) {
+                Ok(_) => Ok(client),
+                Err(error) => Err(match error.code() {
+                    Some(&postgres::error::SqlState::LOCK_NOT_AVAILABLE) => {
+                        let seconds = wait.as_millis().div_ceil(1000);
+                        let waited = if seconds >= 60 {
+                            format!("{} min", seconds / 60)
+                        } else {
+                            format!("{seconds} s")
+                        };
+                        format!(
+                            "Another turn was still running on this chat after {waited}, so this turn did not run."
+                        )
+                    }
+                    Some(&postgres::error::SqlState::T_R_DEADLOCK_DETECTED) => {
+                        "Two chats were each waiting for the other's turn, so this turn did not run."
+                            .to_string()
+                    }
+                    _ => format!("Could not lock the conversation: {}", describe(&error)),
+                }),
+            }
+        })();
+        {
+            let mut waiting = WAITING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(count) = waiting.get_mut(&advisory) {
+                *count -= 1;
+                if *count == 0 {
+                    waiting.remove(&advisory);
+                }
+            }
+        }
         Ok(TurnLease {
-            client,
+            client: locked?,
             key: advisory,
         })
     }
@@ -1754,6 +1818,9 @@ pub fn data_directory() -> PathBuf {
         && !custom.trim().is_empty()
     {
         return PathBuf::from(custom);
+    }
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("nod-test-data-{}", std::process::id()));
     }
     for variable in ["APPDATA", "LOCALAPPDATA"] {
         if let Ok(root) = std::env::var(variable)
