@@ -1369,14 +1369,15 @@ mod tests {
         let ack = text(&task, "messageId");
         let hidden = hidden_from_background(&store, None);
         assert!(hidden.contains("u1") && hidden.contains(&ack));
-        let section = bots::conversation_section(&store, &hidden);
+        let section = bots::conversation_section(&store, None, &hidden);
         assert!(section.contains("Earlier question about invoices"));
         assert!(!section.contains("Research the flight options"));
         assert!(!section.contains("On it."));
         assert!(!hidden_from_background(&store, Some(&text(&task, "id"))).contains("u1"));
         settle_all(&store);
         assert!(hidden_from_background(&store, None).is_empty());
-        let visible = bots::conversation_section(&store, &hidden_from_background(&store, None));
+        let visible =
+            bots::conversation_section(&store, None, &hidden_from_background(&store, None));
         assert!(visible.contains("Research the flight options"));
     }
 

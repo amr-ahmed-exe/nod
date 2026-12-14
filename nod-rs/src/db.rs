@@ -835,6 +835,24 @@ impl Store {
             .map_err(read_failure)
     }
 
+    pub fn newest_thread_messages(
+        &self,
+        role: &str,
+        thread: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
+                   AND body->>'threadId'=$2
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
+                &[&role, &thread, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
     pub fn messages_after(
         &self,
         role: &str,

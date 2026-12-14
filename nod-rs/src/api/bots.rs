@@ -712,15 +712,23 @@ fn language_sample(message: Option<Value>) -> Value {
     json!({ "at": text(&message, "createdAt"), "text": clipped })
 }
 
-fn newest_for_style(store: &Store, role: &str, limit: i64) -> Vec<Value> {
-    store.newest_messages(role, limit).unwrap_or_else(|error| {
+fn newest_for_style(store: &Store, thread: Option<&str>, role: &str, limit: i64) -> Vec<Value> {
+    let newest = match thread {
+        Some(thread) => store.newest_thread_messages(role, thread, limit),
+        None => store.newest_messages(role, limit),
+    };
+    newest.unwrap_or_else(|error| {
         eprintln!("Could not read recent {role} messages for the language sample: {error}");
         Vec::new()
     })
 }
 
-pub fn conversation_section(store: &Store, hidden: &HashSet<String>) -> String {
-    let owner = newest_for_style(store, "user", 8 + hidden.len() as i64)
+pub fn conversation_section(
+    store: &Store,
+    thread: Option<&str>,
+    hidden: &HashSet<String>,
+) -> String {
+    let owner = newest_for_style(store, thread, "user", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
             !hidden.contains(&text(message, "id"))
@@ -729,7 +737,7 @@ pub fn conversation_section(store: &Store, hidden: &HashSet<String>) -> String {
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
         });
-    let nod = newest_for_style(store, "assistant", 8 + hidden.len() as i64)
+    let nod = newest_for_style(store, thread, "assistant", 8 + hidden.len() as i64)
         .into_iter()
         .find(|message| {
             !hidden.contains(&text(message, "id"))
@@ -895,7 +903,9 @@ fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<S
         sections.push(skills);
     }
 
-    sections.push(conversation_section(store, hidden));
+    let own_thread = text(&bot, "threadId");
+    let style_thread = (role != "main").then_some(own_thread.as_str());
+    sections.push(conversation_section(store, style_thread, hidden));
 
     let apps_ctx = super::apps::connected_apps_summary(store);
     if !apps_ctx.is_empty() {
@@ -2382,7 +2392,7 @@ mod tests {
                     "threadId": main_thread,
                     "role": "user",
                     "text": "MAIN_PRIVATE_MSG",
-                    "createdAt": iso_now()
+                    "createdAt": "2026-01-02T00:00:00.000Z"
                 }),
             )
             .unwrap();
@@ -2395,7 +2405,7 @@ mod tests {
                     "threadId": coder_thread,
                     "role": "user",
                     "text": "CODER_TASK_MSG",
-                    "createdAt": iso_now()
+                    "createdAt": "2026-01-01T00:00:00.000Z"
                 }),
             )
             .unwrap();
