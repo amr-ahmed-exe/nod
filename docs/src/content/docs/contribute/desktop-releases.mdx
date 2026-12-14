@@ -108,17 +108,15 @@ If the video fails quality checks, cannot be made, fails validation or cannot be
 2. Capture the real frontend at the saved `source` commit in a separate detached worktree. Use synthetic fixtures. Keep captures and rendered files outside the repository. A published tag is not needed.
 3. Render and inspect the MP4, poster and contact sheet as the skill directs. If it fails quality checks, use the text notes fallback above. For fixes, make the opening frame show that this is an improved Nod. Show specific corrections and invite users to update. Use an animated text summary when there is no useful screen. Do not invent features, demonstrations or measured improvements.
 4. Attach the MP4 to the draft release PR. Use a GitHub CLI version whose `gh pr edit --help` lists `--attach`, or attach it through GitHub in the browser. Keep the PR description in a temporary file and preserve its existing text when using `--body-file`. Check the resulting player and copy its `https://github.com/user-attachments/assets/...` URL. Do not add the video as a release asset.
-5. Record the URL on the draft release branch. Replace `VIDEO_URL` with the attachment URL:
+5. Record the URL by running **Prepare desktop release** again with the same version and highlights, plus the video. The workflow computes the digest and resets the release PR. Replace `VIDEO_URL` with the attachment URL:
 
    ```sh
-   node .github/scripts/prepare-desktop-release.mjs --video VIDEO_URL
-   git add desktop/release.json
-   git commit -m 'chore(release): add the release video'
-   node .github/scripts/prepare-desktop-release.mjs --check
-   node .github/scripts/prepare-desktop-release.mjs --notes /tmp/nod-release-notes.md
+   gh workflow run prepare-desktop-release.yml --repo amr-ahmed-exe/nod --ref main \
+     --raw-field version=0.8.0 --field highlights=@/tmp/nod-release-highlights.md \
+     --raw-field video='{"url":"VIDEO_URL"}'
    ```
 
-6. Push the manifest update to the authorized release PR. Check the video without signing in, read the generated notes, and mark the PR ready after review. If the version, source or highlights change, regenerate the video before recording a new URL. If a new video cannot meet the standard, clear the saved video and continue with text notes.
+6. Check the video without signing in, read the generated notes, and mark the PR ready after review. If the version, source or highlights change, regenerate the video before recording a new URL. If a new video cannot meet the standard, clear the saved video and continue with text notes.
 
 The optional `video` object saves its attachment `url` and a `releaseSha256` digest of the version, source commit and highlights. Missing video metadata and `video: null` are accepted. Checks reject malformed video metadata and mismatched digests. Clear rejected video metadata to continue without it. The digest binds the recorded metadata; a reviewer must still check the video's claims, quality and public access.
 
@@ -167,7 +165,7 @@ The **Build desktop release** workflow runs on `main` by hand for a draft or a r
 | **automatic** | Use the version and notes from the merged release pull request | Pick the next patch without a version pull request. Use for recovery only. |
 | **publish**   | Leave a draft to inspect                                       | Publish after every check passes                                           |
 
-When **automatic** is on, also supply **highlights**. The **video** input is optional. When available, supply the JSON `video` object for the selected version, exact `main` commit and those highlights. A candidate automatic plan can be saved outside the repository and completed with `node .github/scripts/prepare-desktop-release.mjs --video VIDEO_URL /tmp/nod-release-plan.json`. Pass only its `video` object as the workflow input. Omit the input when a video cannot be made or does not meet the quality standard. The source-bound release plan saves the copy and optional video metadata. Normal builds use the merged version PR's metadata.
+When **automatic** is on, also supply **highlights**. The **video** input is optional. When available, supply the JSON `video` object for the selected version, exact `main` commit and those highlights. Pass it as `{"url":"VIDEO_URL"}`; the workflow adds the digest. Omit the input when a video cannot be made or does not meet the quality standard. The source-bound release plan saves the copy and optional video metadata. Normal builds use the merged version PR's metadata.
 
 Release builds run one at a time, and up to 100 runs can wait in the queue. A failed build can reuse its matching draft. Published assets are never replaced.
 
