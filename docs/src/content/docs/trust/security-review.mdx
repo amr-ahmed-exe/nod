@@ -32,11 +32,10 @@ flowchart LR
   server --> chat[Telegram<br/>WhatsApp]
   server --> workspace[Workspace<br/>no keys]:::muted
   server --> browser[Browser<br/>no keys]:::muted --> sites[Websites]
-  server -. sharing on, bounded .-> analytics[Usage analytics]:::muted
-  server -. opt-in, scrubbed .-> traces[Conversation traces]:::muted
+  server -. local only .-> traces[Conversation traces]:::muted
 ```
 
-Model requests go to the provider the user connects. Managed app requests and results pass through the configured connection service and Composio; n8n hosts the default service. Direct MCP connections bypass that service. Feedback, bounded usage analytics and scrubbed [conversation traces](/trust/conversation-traces/) are optional.
+Model requests go to the provider the user connects. Managed app requests and results pass through the configured connection service and Composio; n8n hosts the default service. Direct MCP connections bypass that service. Feedback is off unless an operator configures a collector, there is no usage analytics, and [conversation traces](/trust/conversation-traces/) stay in the local database.
 
 ## What Nod stores
 
@@ -78,11 +77,11 @@ Tests use synthetic data and disposable PostgreSQL databases and schemas. They n
 
 ## Common questions
 
-**Does n8n see our conversations?** Managed app requests and results pass through n8n when you use its default connection service. They can include conversation content used in app actions. Feedback goes to the recipient named in the dialog, n8n by default. It selects a diagnostic report by default, with an exact preview and one-click opt-out, and remembers your choice on this device. Reports include recent messages, tool inputs and results, and logs for support, debugging and product improvement. Known secrets and recognized personal details are masked, but redaction can miss information. Credential fields, screenshots, binary data, system prompts and model thinking are omitted. New desktop drafts also include a removable screenshot when capture is available; private screens, embedded browsers, dialogs, and unsent text or files prevent capture. Feedback text and attachments are sent as provided. See [Feedback](/trust/privacy/#feedback). Usage analytics are on by default for new owners, retain existing choices, and exclude private content. They never capture screen recordings or session replays. You can turn them off in Settings. Conversation traces are opt-in: with n8n's trace service configured, scrubbed model requests and replies go to the Nod team's LangSmith project for 14 days, without any account or device identifier.
+**Does n8n see our conversations?** Only through the default managed-app connection service, which n8n hosts. Managed app requests and results pass through it and Composio, and can include conversation content used in app actions. Direct MCP connections, model requests, feedback and traces do not go to n8n. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use another service. Feedback goes only to a collector the operator configures, and the dialog names it. A report includes recent messages, tool inputs and results, and logs after best-effort redaction. Known secrets and recognized personal details are masked, but redaction can miss information. See [Feedback](/trust/privacy/#feedback).
 
-**Does Nod train on our data?** Nod doesn't train models, and n8n doesn't use conversation traces to train AI models. The model provider you connect processes requests under its own terms.
+**Does Nod train on our data?** Nod doesn't train models. The model provider you connect processes requests under its own terms.
 
-**Can we choose the model?** Yes. Users choose from the [supported model services](/connect/models/), including ChatGPT plan sign-in. They can also add an OpenAI-compatible server, such as Ollama, at an address reachable from Nod's server. Operators can provide [environment settings](/connect/models/#set-connections-in-server-settings) for every API-key provider and OpenAI-compatible server. There's no setting yet that limits which providers users can add.
+**Can we choose the model?** Yes. Users choose from the [supported model services](/connect/models/), including ChatGPT plan sign-in. They can also add an OpenAI-compatible server, such as Ollama, at an address reachable from Nod's server. There's no setting yet that limits which providers users can add.
 
 **Is there single sign-on or an admin console?** No. Each local or self-hosted assistant belongs to one person. A self-hosted server uses one access token across that person's clients. There are no organization accounts.
 

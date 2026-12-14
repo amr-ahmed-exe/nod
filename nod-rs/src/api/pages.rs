@@ -13,14 +13,15 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let path = ctx.path;
 
     if path == "/api/artifacts" && method == "GET" {
-        return Some(list_artifacts(ctx));
+        return Some(super::artifacts::list(ctx));
     }
     if let Some(rest) = path.strip_prefix("/api/artifacts/") {
         let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
         return match (method, parts.as_slice()) {
             ("GET", [id, "download"]) => Some(download_artifact(ctx, id)),
-            ("GET", [id, "versions"]) => Some(list_artifact_versions(ctx, id)),
-            ("DELETE", [id]) => Some(delete_artifact(ctx, id)),
+            ("GET", [id, "versions"]) => Some(super::artifacts::versions(ctx, id)),
+            ("GET", [id, "metadata"]) => Some(super::artifacts::metadata(ctx, id)),
+            ("DELETE", [id]) => Some(super::artifacts::delete(ctx, id)),
             _ => None,
         };
     }
@@ -47,7 +48,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
 }
 
-fn normalize_title(raw: &str) -> String {
+pub(super) fn normalize_title(raw: &str) -> String {
     let collapsed: String = raw
         .chars()
         .map(|c| {
@@ -112,7 +113,7 @@ fn decode_html_entities(raw: &str) -> String {
     out
 }
 
-fn derive_title_from_html(html: &str, fallback_name: &str) -> String {
+pub(super) fn derive_title_from_html(html: &str, fallback_name: &str) -> String {
     let lower = html.to_ascii_lowercase();
     if let Some(start) = lower.find("<title")
         && let Some(tag_end) = lower[start..].find('>')
@@ -138,13 +139,18 @@ fn derive_title_from_html(html: &str, fallback_name: &str) -> String {
     }
 }
 
-fn artifact_kind(mime: &str, name: &str, is_page: bool) -> &'static str {
-    if is_page {
-        return "docs";
-    }
-    let lower_mime = mime.to_ascii_lowercase();
+pub(super) fn artifact_type(mime: &str, name: &str) -> Option<&'static str> {
+    let lower_mime = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     let lower_name = name.to_ascii_lowercase();
-    if lower_mime.starts_with("image/") {
+    if lower_mime == "text/vcard" || lower_name.ends_with(".vcf") || lower_name == "location.json" {
+        return None;
+    }
+    Some(if lower_mime.starts_with("image/") {
         "images"
     } else if lower_mime.contains("presentation") || lower_name.ends_with(".pptx") {
         "slides"
@@ -166,10 +172,25 @@ fn artifact_kind(mime: &str, name: &str, is_page: bool) -> &'static str {
         "docs"
     } else {
         "files"
+    })
+}
+
+pub(super) fn publication_mime(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "text/html".to_string()
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml".to_string()
+    } else if lower.ends_with(".vcf") {
+        "text/vcard".to_string()
+    } else {
+        super::local_files::mime_for_name(name)
+            .unwrap_or("application/octet-stream")
+            .to_string()
     }
 }
 
-fn convertible_download_formats(mime: &str, name: &str) -> Vec<&'static str> {
+pub(super) fn convertible_download_formats(mime: &str, name: &str) -> Vec<&'static str> {
     let lower_mime = mime.to_ascii_lowercase();
     let lower_name = name.to_ascii_lowercase();
     if lower_mime.contains("html") || lower_name.ends_with(".html") || lower_name.ends_with(".htm")
@@ -208,246 +229,10 @@ fn strip_html_to_text(html: &str) -> String {
         .join(" ")
 }
 
-fn owner_ok(doc: &Value, owner: &str) -> bool {
+pub(super) fn owner_ok(doc: &Value, owner: &str) -> bool {
     doc.get("owner")
         .and_then(Value::as_str)
         .is_none_or(|stored| stored == owner)
-}
-
-fn list_artifacts(ctx: &Ctx) -> Reply {
-    let kind_filter = ctx.query.get("type").map(|s| s.trim().to_ascii_lowercase());
-    let query_filter = ctx
-        .query
-        .get("q")
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty());
-    let before = ctx
-        .query
-        .get("before")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let sort = ctx
-        .query
-        .get("sort")
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_else(|| "newest".to_string());
-    let limit = ctx
-        .query
-        .get("limit")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(50)
-        .clamp(1, 100);
-    let offset = ctx
-        .query
-        .get("offset")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
-
-    let pages = ctx.store.all("pages");
-    let mut page_by_artifact: std::collections::HashMap<String, Value> =
-        std::collections::HashMap::new();
-    for page in &pages {
-        if !owner_ok(page, ctx.owner) {
-            continue;
-        }
-        let art_id = text(page, "artifactId");
-        if !art_id.is_empty() {
-            page_by_artifact.insert(art_id, page.clone());
-        }
-    }
-
-    let mut entries: Vec<Value> = Vec::new();
-    for artifact in ctx.store.all("artifacts") {
-        if !owner_ok(&artifact, ctx.owner) {
-            continue;
-        }
-        let id = text(&artifact, "id");
-        if id.is_empty() {
-            continue;
-        }
-        let linked_page = page_by_artifact.get(&id);
-        let name = text(&artifact, "name");
-        let mime = artifact
-            .get("mimeType")
-            .or_else(|| artifact.get("contentType"))
-            .and_then(Value::as_str)
-            .unwrap_or("application/octet-stream");
-        let kind = artifact_kind(mime, &name, linked_page.is_some());
-        if let Some(ref wanted) = kind_filter
-            && !wanted.is_empty()
-            && wanted != "all"
-            && wanted != kind
-        {
-            continue;
-        }
-        let title = linked_page
-            .map(|p| text(p, "title"))
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| normalize_title(&name));
-        if let Some(ref q) = query_filter
-            && !title.to_ascii_lowercase().contains(q)
-            && !name.to_ascii_lowercase().contains(q)
-        {
-            continue;
-        }
-        let version = linked_page
-            .and_then(|p| p.get("revision").and_then(Value::as_u64))
-            .unwrap_or(1);
-        let created_at = linked_page
-            .and_then(|p| p.get("updatedAt").and_then(Value::as_str))
-            .or_else(|| artifact.get("createdAt").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string();
-        let size = artifact.get("size").and_then(Value::as_u64).unwrap_or(0);
-        let url = artifact
-            .get("url")
-            .and_then(Value::as_str)
-            .filter(|u| !u.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("/api/artifacts/{id}"));
-        let formats = convertible_download_formats(mime, &name);
-        entries.push(json!({
-            "id": id,
-            "title": title,
-            "type": kind,
-            "version": version,
-            "createdAt": created_at,
-            "downloadFormats": formats,
-            "artifact": {
-                "id": id,
-                "name": name,
-                "mimeType": mime,
-                "size": size,
-                "url": url
-            }
-        }));
-    }
-
-    match sort.as_str() {
-        "oldest" => entries.sort_by(|a, b| {
-            text(a, "createdAt")
-                .cmp(&text(b, "createdAt"))
-                .then_with(|| text(a, "id").cmp(&text(b, "id")))
-        }),
-        "title" => entries.sort_by(|a, b| {
-            text(a, "title")
-                .to_ascii_lowercase()
-                .cmp(&text(b, "title").to_ascii_lowercase())
-                .then_with(|| text(a, "id").cmp(&text(b, "id")))
-        }),
-        _ => entries.sort_by(|a, b| {
-            text(b, "createdAt")
-                .cmp(&text(a, "createdAt"))
-                .then_with(|| text(b, "id").cmp(&text(a, "id")))
-        }),
-    }
-
-    if let Some(ref cursor) = before {
-        if let Some(pos) = entries.iter().position(|item| text(item, "id") == *cursor) {
-            entries.drain(..=pos);
-        } else if sort == "oldest" {
-            entries.retain(|item| text(item, "createdAt") > *cursor);
-        } else if sort != "title" {
-            entries.retain(|item| text(item, "createdAt") < *cursor);
-        }
-    }
-
-    let total = entries.len();
-    let sliced: Vec<Value> = entries.into_iter().skip(offset).take(limit).collect();
-    let next = if offset + sliced.len() < total {
-        sliced.last().map(|item| text(item, "id"))
-    } else {
-        None
-    };
-    let mut body = json!({
-        "artifacts": sliced,
-        "items": sliced,
-        "total": total,
-        "limit": limit,
-        "offset": offset
-    });
-    if let Some(cursor) = next
-        && !cursor.is_empty()
-    {
-        body["next"] = json!(cursor);
-    }
-    Reply::ok(body)
-}
-
-fn list_artifact_versions(ctx: &Ctx, id: &str) -> Reply {
-    let Some(artifact) = ctx.store.get("artifacts", id) else {
-        return Reply::error(404, "Artifact not found.");
-    };
-    if !owner_ok(&artifact, ctx.owner) {
-        return Reply::error(404, "Artifact not found.");
-    }
-    let linked_page = ctx
-        .store
-        .all("pages")
-        .into_iter()
-        .find(|p| owner_ok(p, ctx.owner) && text(p, "artifactId") == id);
-    if let Some(page) = linked_page {
-        let versions = page_versions_for(ctx.store.as_ref(), &text(&page, "id"));
-        if !versions.is_empty() {
-            let mut out = Vec::new();
-            for (idx, ver) in versions.iter().enumerate() {
-                let art_id = text(ver, "artifactId");
-                let v_num = ver
-                    .get("revision")
-                    .and_then(Value::as_u64)
-                    .unwrap_or((idx + 1) as u64);
-                let created_at = ver
-                    .get("createdAt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let file = file_view(ctx.store, if art_id.is_empty() { id } else { &art_id });
-                out.push(json!({
-                    "version": v_num,
-                    "createdAt": created_at,
-                    "artifact": file
-                }));
-            }
-            out.sort_by_key(|v| {
-                std::cmp::Reverse(v.get("version").and_then(Value::as_u64).unwrap_or(0))
-            });
-            return Reply::ok(json!({ "versions": out }));
-        }
-    }
-    let created_at = artifact
-        .get("createdAt")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    Reply::ok(json!({
-        "versions": [{
-            "version": 1,
-            "createdAt": created_at,
-            "artifact": file_view(ctx.store, id)
-        }]
-    }))
-}
-
-fn delete_artifact(ctx: &Ctx, id: &str) -> Reply {
-    let Some(artifact) = ctx.store.get("artifacts", id) else {
-        return Reply::error(404, "Artifact not found.");
-    };
-    if !owner_ok(&artifact, ctx.owner) {
-        return Reply::error(404, "Artifact not found.");
-    }
-    ctx.store.delete("artifacts", id);
-    for page in ctx.store.all("pages") {
-        if owner_ok(&page, ctx.owner) && text(&page, "artifactId") == id {
-            let page_id = text(&page, "id");
-            for ver in page_versions_for(ctx.store.as_ref(), &page_id) {
-                let key = text(&ver, "id");
-                if !key.is_empty() {
-                    let _ = ctx.store.delete("page_versions", &key);
-                }
-            }
-            ctx.store.delete("pages", &page_id);
-        }
-    }
-    ctx.refresh();
-    Reply::ok(json!({ "ok": true, "id": id }))
 }
 
 fn download_artifact(ctx: &Ctx, id: &str) -> Reply {
@@ -476,33 +261,35 @@ fn download_artifact(ctx: &Ctx, id: &str) -> Reply {
             format!("Download format '{requested}' is not supported for this artifact."),
         );
     }
-    let raw_bytes = ctx.store.get_blob(id);
-    if requested == "original"
-        && let Some(ref bytes) = raw_bytes
-        && std::str::from_utf8(bytes).is_err()
-    {
-        return Reply::bytes(200, bytes.clone(), mime.to_string());
-    }
-    let content = raw_bytes
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+    let bytes = ctx
+        .store
+        .get_blob(id)
         .or_else(|| {
             artifact
                 .get("content")
                 .and_then(Value::as_str)
-                .map(str::to_string)
+                .map(|content| content.as_bytes().to_vec())
         })
         .unwrap_or_default();
-    let payload = if requested == "txt" && (mime.contains("html") || name.ends_with(".html")) {
-        strip_html_to_text(&content)
-    } else {
-        content
-    };
-    Reply::ok(json!({
-        "id": id,
-        "format": requested,
-        "mimeType": if requested == "txt" { "text/plain; charset=utf-8" } else { mime },
-        "content": payload
-    }))
+    if requested == "txt" {
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let payload = if mime.contains("html") || name.ends_with(".html") || name.ends_with(".htm")
+        {
+            strip_html_to_text(&content)
+        } else {
+            content
+        };
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        return super::browser::file_reply(
+            payload.into_bytes(),
+            "text/plain; charset=utf-8".to_string(),
+            &format!("{stem}.txt"),
+            false,
+        );
+    }
+    super::browser::file_reply(bytes, mime.to_string(), &name, false)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -673,6 +460,11 @@ pub fn save_generated_page_for_owner(
                 ));
             }
         }
+        let next_rev = existing
+            .get("revision")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            + 1;
         let artifact_id = store.put_blob(bytes)?;
         let artifact_url = format!("/api/artifacts/{artifact_id}");
         let artifact = json!({
@@ -682,14 +474,12 @@ pub fn save_generated_page_for_owner(
             "mimeType": "text/html",
             "size": bytes.len(),
             "url": artifact_url,
+            "groupId": page_id,
+            "version": next_rev,
+            "title": title,
             "createdAt": now
         });
         store.put("artifacts", &artifact_id, &artifact)?;
-        let next_rev = existing
-            .get("revision")
-            .and_then(Value::as_i64)
-            .unwrap_or(1)
-            + 1;
         if let Some(obj) = existing.as_object_mut() {
             obj.insert("owner".to_string(), json!(owner));
             obj.insert("artifactId".to_string(), json!(artifact_id));
@@ -724,6 +514,7 @@ pub fn save_generated_page_for_owner(
         return Ok((artifact_summary(&artifact), page_view(store, &existing)));
     }
 
+    let id = uuid();
     let artifact_id = store.put_blob(bytes)?;
     let artifact_url = format!("/api/artifacts/{artifact_id}");
     let artifact = json!({
@@ -733,11 +524,13 @@ pub fn save_generated_page_for_owner(
         "mimeType": "text/html",
         "size": bytes.len(),
         "url": artifact_url,
+        "groupId": id,
+        "version": 1,
+        "title": title,
         "createdAt": now
     });
     store.put("artifacts", &artifact_id, &artifact)?;
 
-    let id = uuid();
     let doc = json!({
         "id": id,
         "owner": owner,
@@ -767,7 +560,6 @@ pub fn save_generated_page_for_owner(
     Ok((artifact_summary(&artifact), page_view(store, &doc)))
 }
 
-/// Parses an attribute value inside a tag header string.
 pub fn parse_tag_attr(attrs: &str, name: &str) -> String {
     for quote in ['"', '\''] {
         let needle = format!("{name}={quote}");
@@ -795,8 +587,6 @@ fn unwrap_html_fence(body: &str) -> &str {
     trimmed
 }
 
-/// Extracts `<nod-page ...>...</nod-page>` blocks (and saves/updates each page), returning
-/// `(stripped_text, saved_artifacts, saved_pages)`.
 pub fn extract_and_save_pages(
     store: &Store,
     live: &crate::server::Live,
@@ -1224,7 +1014,6 @@ mod tests {
         assert_eq!(created.body["title"], "Revenue Report");
         let page_id = created.body["id"].as_str().unwrap().to_string();
 
-        // Duplicate digest rejected with 409
         let dup = call(
             &store,
             &live,
@@ -1235,7 +1024,6 @@ mod tests {
         );
         assert_eq!(dup.status, 409);
 
-        // Rename works, and stale `current` returns 409
         let renamed = call(
             &store,
             &live,
@@ -1257,7 +1045,6 @@ mod tests {
         );
         assert_eq!(conflict.status, 409);
 
-        // Archive and restore version 1
         let archived = call(
             &store,
             &live,
@@ -1360,10 +1147,10 @@ mod tests {
             Value::Null,
         );
         assert_eq!(listed.status, 200);
-        assert_eq!(listed.body["total"], json!(1));
-        assert_eq!(listed.body["items"][0]["title"], json!("Ops & Status"));
+        assert_eq!(listed.body["artifacts"].as_array().unwrap().len(), 1);
+        assert_eq!(listed.body["artifacts"][0]["title"], json!("Ops & Status"));
         assert_eq!(
-            listed.body["items"][0]["downloadFormats"],
+            listed.body["artifacts"][0]["downloadFormats"],
             json!(["html", "txt"])
         );
 
@@ -1400,7 +1187,34 @@ mod tests {
         })
         .unwrap();
         assert_eq!(txt.status, 200);
-        assert!(txt.body["content"].as_str().unwrap().contains("All Green"));
+        let (text_bytes, _) = txt.raw.as_ref().unwrap();
+        assert!(String::from_utf8_lossy(text_bytes).contains("All Green"));
+        let mut original_query = HashMap::new();
+        original_query.insert("format".to_string(), "html".to_string());
+        let original = handle(&Ctx {
+            method: "GET",
+            path: &format!("/api/artifacts/{art_id}/download"),
+            query: &original_query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        })
+        .unwrap();
+        let headers: HashMap<String, String> = original
+            .extra_headers
+            .iter()
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+            .collect();
+        assert!(headers["content-disposition"].starts_with("attachment;"));
+        assert_eq!(
+            headers["content-security-policy"],
+            "default-src 'none'; sandbox"
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff");
     }
 
     #[test]

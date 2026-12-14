@@ -1,6 +1,6 @@
 ---
 title: Approvals and browser steps
-description: Which Nod actions run directly, which wait for your approval, and howudio the server binds a card to one step.
+description: Which Nod actions run directly, which wait for your approval, and how the server binds a card to one step.
 sidebar:
   order: 5
 ---
@@ -17,7 +17,7 @@ These run without an approval card:
 - Reading a public web page: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
 - Reading a workspace file: `workspace_ls`, `workspace_read`, `workspace_find` and `workspace_grep`.
 - Listing or reading a file in Desktop, Documents or Downloads when [local files](/connect/local-files/) are on and the owner names it with its extension.
-- Searching your connected app accounts for a tool, or running a tool that declares itself read-only.
+- Searching your connected app accounts for a tool, or running a tool that only reads.
 - Listing [schedules](/use/schedules/), finding a [memory](/use/memory/) note and fetching a public URL.
 
 The workspace has no provider keys and no host files. A read there can't act in your accounts.
@@ -30,6 +30,9 @@ The workspace has no provider keys and no host files. A read there can't act in 
 | Save, write or edit a file on this PC     | The destination and the complete new text or every exact replacement                        | You, in the desktop app    |
 | Move, trash or create a folder on this PC | The source and destination, or the new folder name                                          | You, in the desktop app    |
 | Delete a schedule                         | Its title and the next run                                                                  | You                        |
+| Change data in a connected app            | The app, the action and every argument it will send                                         | You, in chat or in the app |
+| Enter details on a careers site           | The company and the site (its own address and path) for one apply chat                      | You, in chat or in the app |
+| Change the job search limits              | Each limit with its old and new number                                                      | You, in chat or in the app |
 
 A card carries one action and its arguments. **Allow once** runs that action; **Deny** changes nothing. Editing the action needs a new card.
 
@@ -40,15 +43,23 @@ The card expires after 10 minutes. Nod keeps at most 20 pending cards in one cha
 Some tools need the owner's latest message to cover the work, rather than a card:
 
 - `workspace_bash` runs only the exact command your message asks for, and never in a schedule.
-- `schedule_create` creates a schedule only when your message asks for that schedule.
+- `schedule_create`, `schedule_update`, `schedule_pause` and `schedule_resume` save a change only when your message asks for it, and a plain yes to the first morning-brief question counts as asking for that daily brief. Otherwise a card appears. Approving it saves the schedule only and grants no outside action: a run can read and draft, and anything else needs your own words in chat. The card shows the name, the timing in plain words, the time zone when it differs from yours and whether the schedule starts paused, never the instruction text. A name with a line break or an instruction with hidden characters is refused.
 - A local file read, import, or a save that the card path handles, needs the file named with its extension.
-- A connected app tool must declare itself read-only. There is no connected-app write tool in this build.
 
 A card for a schedule delete appears when your message doesn't already cover the delete.
 
+## Job search
+
+A card to **apply at a company on a site** is bound to that company's own apply chat and that one site. Approving it lets Nod ask for individual steps there; each step still gets its own card. A **change the job search limits** card shows exactly the numbers it will save and runs only if the current numbers are still the ones it showed, and Nod skips the card when your message gave those exact new numbers. Nod starts an apply chat by itself only when your rules or an enabled schedule say to; otherwise it refuses and records why. See [Job search](/use/job-search/#nod-starts-one-by-itself).
+
+## Bots
+
+Making, changing or archiving a bot changes Nod's own settings. The `bots` tool runs it only when your latest message asks for that change, naming the bot for a change or archive; otherwise a card shows exactly those settings and nothing changes until you approve it. It never runs in a schedule or other background work, and what a bot, an app or a page says never counts as your words.
+
+A draft that one bot shows for another is a card, not an action. Selecting **Send to** is your own message to that bot, bound to that exact text and sent once. A bot's reply to Main's brief never counts as your words, and a bot's allowed apps and skills only narrow what the check already allows.
+
 ## What this build doesn't do
 
-- It doesn't send email, post, message, delete or buy through a connected app.
 - It doesn't fill a saved password, card or code into the browser.
 - It doesn't save a sign-in session, or hand a page to you to control.
 - It doesn't drive native apps. See [Computer use](/connect/computer-use/).
@@ -62,6 +73,7 @@ A scheduled or background run may read public pages, scroll, wait, take a screen
 - click, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
 - run `workspace_bash`;
 - read or change a file on your computer;
+- change data in a connected app;
 - delete a schedule.
 
 A needed change waits for you in chat. It says what it wanted to do and which page or schedule it needs.
@@ -70,7 +82,7 @@ A needed change waits for you in chat. It says what it wanted to do and which pa
 
 Nod shows a short title, the target and the arguments it saved. Tool names and JSON stay out of the visible card. Known secret values are redacted before display.
 
-The card in chat, Telegram or WhatsApp answers the pending action shown on that message. A later status message blocks a bare yes. Reply directly to the card to select it.
+You can also answer a card by typing in chat, Telegram or WhatsApp. A short reply goes to the model that reads it: it counts as yes only for an unconditional approval and as no only for a definite refusal, in any language. A conditional answer, a question or an undecided one does nothing, and the model must answer within 10 seconds or the reply is treated as a normal message. A typed reply answers only one card. With exactly one card waiting, it is that card, as long as no message from you came after it. With several waiting, reply directly to the message that carries the card you mean, in chat or in Telegram or WhatsApp, or use its buttons; Nod never guesses. Payment, sign-in and Vault cards can only be answered on the card itself. Text from apps, websites, email and other bots never answers a card.
 
 - **Allow once** runs the saved action once.
 - **Deny** runs nothing and keeps no pending action.
@@ -81,6 +93,8 @@ For a browser step, a page that changed after the card is shown stops the action
 
 ## Usage
 
+Connected app tools count as reads only by their name. A server's `readOnlyHint` annotation is never trusted to skip a card, because a connected server is not part of the product. A tool the server marks as changing things always needs a card. The card shows the account name Nod saved for the connection, never one the model supplies, and control characters in the arguments are shown as spaces so they cannot add lines.
+
 **Usage** lists each approved or refused action, its thread, its time and its outcome. Known secret values are removed. Browser screenshots stay chat attachments.
 
 ## Where this is enforced
@@ -90,6 +104,7 @@ For a browser step, a page that changed after the card is shown stops the action
 | Approval cards and one-use claims      | [`nod-rs/src/api/approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs)     |
 | Browser bindings and mutation approval | [`nod-rs/src/api/browser.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/browser.rs)         |
 | Local file checks and cards            | [`nod-rs/src/api/local_files.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/local_files.rs) |
+| Connected app call approval            | [`nod-rs/src/api/chat.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/chat.rs)               |
 | Schedule delete approval               | [`nod-rs/src/api/schedules.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/schedules.rs)     |
 
 ## Related resources

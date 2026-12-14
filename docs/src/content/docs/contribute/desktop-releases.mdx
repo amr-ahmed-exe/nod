@@ -29,7 +29,7 @@ This page is for maintainers who publish Nod's desktop and server releases, and 
 
 The Linux graphical binary is a client that connects to a server; it does not start a private computer on that machine. The headless binary is the server the [self-hosted Compose stack](/deploy/self-host/) runs. There is no Flatpak and no macOS build.
 
-Windows signing uses `NOD_SIGNING_MODE`. `self-signed` is the default; without a certificate the installer is marked `unsigned`. `artifact-signing` and `developer-id` require `WINDOWS_PFX_BASE64` and `WINDOWS_PFX_PASSWORD`; a missing certificate fails the build. Apple signing is not used.
+Windows signing uses `NOD_SIGNING_MODE`; see [Configure the repository once](#configure-the-repository-once). Apple signing is not used.
 
 Public releases include `nod-release.sigstore.json`, the original Sigstore bundle. Recovery copies it; recovery never creates replacement provenance. Run **Recover desktop release** with a failed run ID within three days. It requires every platform job and CI on the exact source to pass, reuses the original signed files, and publishes without rebuilding.
 
@@ -61,23 +61,19 @@ The build workflow saves the original signature bundle before upload. Recovery u
 
 ## Configure the repository once
 
-Windows builds are signed with Azure Artifact Signing, so Windows shows **n8n GmbH** as the publisher. Microsoft keeps the key, and GitHub needs no secret for it. The Windows release job signs in to Azure with GitHub's sign-in token for the `release` environment, which pull request jobs can't get.
+Windows signing is set by the repository variable `NOD_SIGNING_MODE`, which defaults to `self-signed`. The release job runs in the `release` environment and passes the `WINDOWS_PFX_BASE64` and `WINDOWS_PFX_PASSWORD` secrets to `desktop/scripts/build-release.mjs`.
 
-| Azure resource      | Name                                                       |
-| ------------------- | ---------------------------------------------------------- |
-| Subscription        | n8n Labs                                                   |
-| Resource group      | `nod-signing`, West Europe                                 |
-| Signing account     | `n8n-nod`, Basic plan                                      |
-| Certificate profile | `nod-windows`, Public Trust                                |
-| App registration    | `nod-release-signing`, with the profile's signer role only |
+| Mode               | With a certificate secret                                                                                           | Without one                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `self-signed`      | Signs the installer and app with `signtool`, timestamps them, and publishes the public certificate as `signing.cer` | Skips signing; the installer is unsigned |
+| `developer-id`     | The same signing step                                                                                               | The build fails                          |
+| `artifact-signing` | The same signing step                                                                                               | The build fails                          |
 
-The account, profile, tenant and app IDs are in `desktop/scripts/windows-signing.mjs`. None of them is secret.
+The script signs with a `.pfx` file you supply, so the publisher name Windows shows is whatever that certificate names. This fork does not use a managed signing service, and it holds no certificate in the repository. A self-signed or unsigned installer makes SmartScreen warn on first run. Apple signing is not used.
 
-:::danger[Never delete the certificate profile]
-Installed apps accept an update only when its installer carries the `nod-windows` profile's own identifier, which stays the same when Microsoft renews the certificate each day. A new profile gets a new identifier, so every installed Windows app would refuse updates until it's reinstalled by hand.
+:::caution[Back up the signing certificate]
+A certificate you lose or replace gives later builds a different publisher. Keep the `.pfx` and its password outside the repository, in a password manager, and store them as the two secrets in the `release` environment only.
 :::
-
-Microsoft verifies n8n GmbH once for the profile. It emails the primary contact from 60 days before that verification expires, and signing stops if it lapses. Renew it in the signing account under **Identity validations**.
 
 ## Release a version
 
@@ -179,40 +175,34 @@ If only the final publisher fails, fix the publisher, then run **Recover desktop
 
 ## How installed apps update
 
-Drafts are never offered to the installer or the updater.
+Drafts are never offered to the updater. It reads `releases/latest` of `amr-ahmed-exe/nod`, or the repository named by `NOD_UPDATE_REPO`.
 
-- Windows apps check at startup, even when their runtime fails to start, every six hours while open, and after waking if a check is due. **Check for Updates...** checks right away. The Linux graphical client is a preview; it checks the same way when a server is configured. The Linux headless server is updated by its operator.
-- After a failed automatic check, Nod retries after one minute, doubling up to 15 minutes, and the menu shows **Update Failed. Try Again...**.
-- Public GitHub builds use the latest regular release and fail closed if its platform files are incomplete. The publisher checks the Windows, Linux and runtime assets before publication and returns a release to draft if public asset delivery fails.
-- Updates download in the background. While a runtime pack or Windows installer downloads, the update menu item shows its percentage. Windows applies a changed WSL runtime after restart.
-- Newer builds show a ready update in the app with its version and **Restart to update** and **Later** actions. Older builds may show only the menu action. Later dismisses the notice for that version during the current app session; the menu still offers **Restart to update**. An automatic check also announces it with a system notification when Nod is in the background, notifications are on and quiet hours allow it. Background checks never open a dialog.
-- If a reply, schedule or background check is running, or Nod can't tell, it asks before restarting. While Nod shuts down to install, its window shows **Updating Nod...**, and an unsent feedback draft or unsaved setting can't hold the install back.
-- If the runtime hasn't changed, Nod reuses it and downloads only the app or installer.
-- A Windows runtime is rebuilt when one of its inputs changes, or by the first release built in a new week. Inputs are the browser worker and its imports, the root lockfile entries for the packages the browser image bundles or builds with, the pnpm version, `pnpm-workspace.yaml`, desktop lockfiles, copied scripts and Dockerfiles.
-- The first release built in a new week (from Monday, UTC) rebuilds the Windows runtime and refetches the images' system packages, such as Chromium, instead of reusing Docker's cached layers. Later releases that week reuse them. A week without a release build ships no refresh.
-- A Windows app refuses a downloaded installer unless n8n GmbH signed it with the `nod-windows` profile.
-- On Windows, the restart runs the verified installer silently over the current install, then opens Nod again. The installer moves the previous version's `resources` folder aside before it copies the new one and deletes it afterward, so files a release retired don't stay behind; it keeps the runtime archive stored there. If that folder can't be moved because a file in it is open, the installer stops before it replaces the current `resources` folder. The profile is kept. Nod starts the install script through `Start-Process` and waits for that to succeed before it quits, because a PowerShell process spawned detached from Nod exits before it runs anything.
+- The app checks 15 seconds after it starts and then every six hours while it runs. A failed check shows its reason. `NOD_DISABLE_AUTO_UPDATE` turns the background checks off.
+- It downloads the platform's binary, `nod-windows-x86_64.exe` on Windows or `nod-linux-x86_64` on Linux, and accepts it only when its SHA-256 matches the digest GitHub publishes for the asset or the one in `SHA256SUMS.txt`. It checks the digest again before applying. It does not check a code signature, so keep the release assets and their checksums intact.
+- A ready update appears in the app with its version and **Restart to update** and **Later** actions.
+- Restarting replaces the running binary with the staged one and starts it again. On Windows, a small PowerShell step waits for Nod to exit, copies the file over `nod.exe` and starts it. The installer, the profile and the private computer are not touched. A changed runtime archive is not downloaded by the updater; reinstall with the new `nod-Setup-x64.exe` for that.
+- The Linux headless server is updated by its operator.
 
 ## Help with desktop installation
 
-Windows users can run the [PowerShell installer](/get-started/install-desktop/) or download and run `nod-Setup-x64.exe` from the latest release. The first start downloads the runtime, unless `nod-Runtime-win32-x64.tar.gz` sits next to the installer. After that, Nod updates itself.
+Windows users can run the [PowerShell installer](/get-started/install-desktop/) or download and run `nod-Setup-x64.exe` from the latest release. The first start downloads the runtime, unless `nod-Runtime-win32-x64.tar.gz` sits next to the installer. After that, Nod updates its own binary.
 
 Linux x64 users can install the `.deb` or unpack the `.tar.gz` and connect to a Nod server. The graphical client does not start a local private computer. The self-hosted server runs the headless binary in Docker; follow [Host your own server](/deploy/self-host/).
 
-| Situation             | What to know                                                                                                                                                                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Not enough storage    | On Windows, Nod needs room for two copies of the expanded computer, its images, the rest of the download and 2 GiB. Free space and retry. Existing data is kept.                                                                           |
-| Setup was interrupted | Retry it. A stopped download continues where it stopped.                                                                                                                                                                                   |
-| It still fails        | Open **Report bug** in Chat, review the selected diagnostic report, and send. If Chat can't open, select **Report bug** on the setup error screen; if Nod can't restart, select **Show startup log** and describe the visible setup error. |
-| Starting over         | Select **Remove all data...** in the **Nod** menu. It deletes the profile and private computer, keeps the runtime, then restarts and opens setup.                                                                                          |
+| Situation             | What to know                                                                                                                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Not enough storage    | On Windows, Nod needs room for two copies of the expanded computer, its images, the rest of the download and 2 GiB. Free space and retry. Existing data is kept.                                                     |
+| Setup was interrupted | Retry it. A stopped download continues where it stopped.                                                                                                                                                             |
+| It still fails        | If feedback is configured, open **Report bug** in Chat, review the diagnostic report and send. Otherwise open a GitHub issue and describe the visible setup error; select **Show startup log** if Nod can't restart. |
+| Starting over         | Select **Remove all data...** in the **Nod** menu. It deletes the profile and private computer, keeps the runtime, then restarts and opens setup.                                                                    |
 
-The report includes recent messages, tool inputs and results, errors, and app activity after best-effort redaction. Review it for personal details before sending, or untick **Include diagnostic report**. It excludes screenshots, binary data, system prompts and model thinking. Database and journal sections mark unavailable sources and omitted entries. See [Report contents and limits](/deploy/troubleshooting/#report-contents-and-limits). If preparation fails, select **Continue without report**, then **Send feedback**. Your text and selected attachments stay in the draft; check these for personal information.
+When feedback is configured, the report includes recent messages, tool inputs and results, errors, and app activity after best-effort redaction. Review it for personal details before sending, or untick **Include diagnostic report**. It excludes screenshots, binary data, system prompts and model thinking. Database and journal sections mark unavailable sources and omitted entries. See [Report contents and limits](/deploy/troubleshooting/#report-contents-and-limits). If preparation fails, select **Continue without report**, then **Send feedback**. Your text and selected attachments stay in the draft; check these for personal information.
 
 :::danger[Don't delete the profile to recover]
 Never delete the profile, WSL distribution, database or runtime cache as a routine recovery step. A downgrade or full backup-and-restore isn't supported. Testers should never send API keys, passwords or the settings file.
 :::
 
-In development, **Copy report** copies the same report without sending it. `NOD_FEEDBACK_URL` changes where feedback goes, and an empty value turns sending off.
+Feedback is off until an operator sets `NOD_FEEDBACK_URL` and `NOD_FEEDBACK_RECEIPT_URL_PREFIX`. Without them the dialog says feedback isn't configured and sends nothing; for a bug, open an issue on GitHub. See [Configuration](/deploy/configuration/#analytics-and-feedback).
 
 :::caution[Hardware needs aren't measured yet]
 The storage check covers installing the runtime only. The Windows private computer reserves disk and memory that grow as it is used.

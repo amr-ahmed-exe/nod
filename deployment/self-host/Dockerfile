@@ -2,7 +2,6 @@ FROM node:22-alpine AS ui-build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches ./patches
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src ./src
@@ -32,7 +31,7 @@ ENV NOD_DATA_DIR=/var/lib/nod
 ENV NOD_HEADLESS=1
 ENV NOD_SERVER=1
 ENV NOD_HOST=0.0.0.0
-ENV NOD_PORT=4310
+ENV PORT=4310
 EXPOSE 4310
-HEALTHCHECK --interval=15s --timeout=5s --retries=10 CMD curl -fsS -H "Authorization: Bearer $NOD_AUTH_TOKEN" "http://127.0.0.1:${NOD_PORT:-4310}/api/health" | grep -Fq '"runtimeReady":true' || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --retries=10 CMD curl -fsS -H "Authorization: Bearer $NOD_AUTH_TOKEN" "http://127.0.0.1:${PORT:-4310}/api/health" | grep -Fq '"runtimeReady":true' || exit 1
 CMD ["/usr/local/bin/nod", "--headless"]

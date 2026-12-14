@@ -13,11 +13,13 @@ const transferData = z
   .max(Math.ceil(transferBytes / 3) * 4)
   .regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
+const thread = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+export const browserBotId = thread;
 const identity = {
   id: z.uuid(),
   namespace: z.string().regex(/^sk-[a-f0-9]{24}$/),
+  botId: browserBotId.optional(),
 };
-const thread = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const selector = z.string().min(1);
 const point = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict();
 const browserDownloadInput = z
@@ -71,13 +73,13 @@ const browserAction = z
     x: z.number().min(0).max(1).optional(),
     y: z.number().min(0).max(1).optional(),
     points: z.array(point).min(2).optional(),
-    durationMs: z.number().int().min(0).optional(),
+    durationMs: z.number().int().min(0).max(120_000).optional(),
     text: z.string().optional(),
     key: z.string().optional(),
     load: z.enum(['load', 'domcontentloaded', 'networkidle']).optional(),
     direction: z.enum(['up', 'down']).optional(),
     amount: z.number().int().min(1).optional(),
-    waitMs: z.number().int().min(0).optional(),
+    waitMs: z.number().int().min(0).max(120_000).optional(),
     offset: z.number().int().min(0).optional(),
     timeZone: z.string().max(100).optional(),
     locale: z.string().max(35).optional(),
@@ -155,15 +157,6 @@ export const browserRequest = z.discriminatedUnion('method', [
   z
     .object({
       ...identity,
-      method: z.literal('bindProfile'),
-      threadId: thread,
-      profileId: z.uuid(),
-    })
-    .strict(),
-  z.object({ ...identity, method: z.literal('deleteProfile'), profileId: z.uuid() }).strict(),
-  z
-    .object({
-      ...identity,
       method: z.literal('download'),
       threadId: thread,
       input: browserDownloadInput,
@@ -192,7 +185,17 @@ export const browserRequest = z.discriminatedUnion('method', [
         .strict(),
     })
     .strict(),
-  z.object({ ...identity, method: z.literal('screenshot'), threadId: thread }).strict(),
+  z
+    .object({
+      ...identity,
+      method: z.literal('screenshot'),
+      threadId: thread,
+      input: z
+        .object({ format: z.enum(['png', 'jpeg']) })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   z.object({ ...identity, method: z.literal('view'), threadId: thread }).strict(),
   z
     .object({
@@ -274,6 +277,7 @@ export const browserRequest = z.discriminatedUnion('method', [
   z.object({ ...identity, method: z.literal('close'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('clear'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('discard'), threadId: thread }).strict(),
+  z.object({ ...identity, method: z.literal('retire'), botId: browserBotId }).strict(),
   z.object({ ...identity, method: z.literal('dispose') }).strict(),
   z.object({ ...identity, method: z.literal('quiesce') }).strict(),
 ]);

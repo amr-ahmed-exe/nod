@@ -10,7 +10,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 Trust decides what Nod can change. Vault keeps the passwords, authenticator setup keys and cards you save. The model never receives a saved password or card number.
 
-Nod's Rust server has no separate safety classifier. A browser mutation waits for your approval of one exact step. A workspace shell command runs only when your latest message asks for that exact command. A connected app tool runs only when it declares itself read-only. Changing a saved schedule or a local file needs a card or your words. See [Approvals](/trust/approvals/) for the rules.
+Nod's Rust server has no separate safety classifier. A browser mutation waits for your approval of one exact step. A workspace shell command runs only when your latest message asks for that exact command. A connected app change waits for your approval of its exact arguments. Changing a saved schedule or a local file needs a card or your words. See [Approvals](/trust/approvals/) for the rules.
 
 <CardGrid>
   <LinkCard

@@ -10,8 +10,8 @@ import {
   Hand as LucideHand,
   Heart as LucideHeart,
   Highlighter as LucideHighlighter,
-  Keyboard as LucideKeyboard,
   KeyRound as LucideKeyRound,
+  Keyboard as LucideKeyboard,
   LayoutDashboard as LucideLayoutDashboard,
   Leaf as LucideLeaf,
   Merge as LucideMerge,
@@ -25,6 +25,7 @@ import {
   Repeat as LucideRepeat,
   Route as LucideRoute,
   Scan as LucideScan,
+  Shuffle as LucideShuffle,
   Users as LucideUsers,
   Utensils as LucideUtensils,
   Webhook as LucideWebhook,
@@ -189,8 +190,8 @@ export const Gamepad2 = lucide(LucideGamepad2);
 export const Hand = lucide(LucideHand);
 export const Heart = lucide(LucideHeart);
 export const Highlighter = lucide(LucideHighlighter);
-export const Keyboard = lucide(LucideKeyboard);
 export const KeyRound = lucide(LucideKeyRound);
+export const Keyboard = lucide(LucideKeyboard);
 export const LayoutDashboard = lucide(LucideLayoutDashboard);
 export const Leaf = lucide(LucideLeaf);
 export const ListOrdered = lucide(LucideListOrdered);
@@ -204,6 +205,7 @@ export const Presentation = lucide(LucidePresentation);
 export const Repeat = lucide(LucideRepeat);
 export const Route = lucide(LucideRoute);
 export const Scan = lucide(LucideScan);
+export const Shuffle = lucide(LucideShuffle);
 export const Users = lucide(LucideUsers);
 export const Utensils = lucide(LucideUtensils);
 export const Webhook = lucide(LucideWebhook);

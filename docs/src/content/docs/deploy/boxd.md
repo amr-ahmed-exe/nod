@@ -9,7 +9,7 @@ sidebar:
 Use this community guide to run Nod on a persistent [boxd](https://boxd.sh/) VM with its own HTTPS address.
 
 :::note[Contributor-tested setup]
-A contributor who works on boxd reported installation and access checks on 2026-11-11.
+A contributor who works on boxd reported installation and access checks on 2026-11-11, against upstream Nod. The Rust build in this fork has not been run on boxd.
 The report does not establish long-term reliability or complete the operating checks below.
 :::
 
@@ -58,7 +58,7 @@ The address is public. Nod's server token controls access. Keep the browser, the
 
 ## What the contributor checked
 
-The [contributor's report](https://github.com/n8n-io/nod/pull/733) names Nod commit `d82e06ef` and two machines with different names. It reports:
+The [contributor's report](https://github.com/n8n-io/nod/pull/733) on upstream Nod names commit `d82e06ef` and two machines with different names. It reports:
 
 - The source build completed and the containers were healthy.
 - Each HTTPS address opened Nod. API access without a token returned HTTP 401.

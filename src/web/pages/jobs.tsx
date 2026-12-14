@@ -12,7 +12,6 @@ import {
   type JobTemplatesView,
 } from '../../shared/jobs';
 import { CircleCheck, Circle } from '../components/icons';
-import { PageTitle } from '../components/page-title';
 import { Tabs } from '../components/tabs';
 import { Button, Field, Input, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
@@ -23,11 +22,13 @@ import { pageDataCache } from '../lib/page-data-cache';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { Companies, refreshCompanies } from './jobs-companies';
 import { languageOptions, languageSelect, textDirection } from './jobs-language';
+import { Automation, automationPath } from './jobs-automation';
 import { Helper, helperPath } from './jobs-helper';
 import { Postings, refreshPostings, Sources } from './jobs-postings';
 import './jobs.css';
 
-type View = 'postings' | 'companies' | 'cvs' | 'profile' | 'templates' | 'sources' | 'helper';
+type View =
+  'postings' | 'companies' | 'cvs' | 'profile' | 'automation' | 'templates' | 'sources' | 'helper';
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
 
 const checklist: Record<JobSetup['items'][number]['key'], string> = {
@@ -43,6 +44,7 @@ const jobPaths = [
   '/api/jobs/setup',
   '/api/jobs/cvs',
   '/api/jobs/profile',
+  automationPath,
   '/api/jobs/templates',
   helperPath,
 ];
@@ -445,9 +447,7 @@ type ProfileForm = Record<
   | 'noReplyDays'
   | 'followUpDays'
   | 'waveSize'
-  | 'waveMax'
-  | 'applyDaily'
-  | 'applyPerCompany',
+  | 'waveMax',
   string
 >;
 
@@ -477,12 +477,10 @@ function toForm(profile: JobProfile): ProfileForm {
     followUpDays: String(profile.followUpDays),
     waveSize: String(profile.waves.size),
     waveMax: String(profile.waves.max),
-    applyDaily: String(profile.applyLimits.daily),
-    applyPerCompany: String(profile.applyLimits.perCompany),
   };
 }
 
-function fromForm(form: ProfileForm): JobProfile {
+function fromForm(form: ProfileForm, applyLimits: JobProfile['applyLimits']): JobProfile {
   const split = (line: string, separator: RegExp) => {
     const match = separator.exec(line);
     return match
@@ -526,7 +524,7 @@ function fromForm(form: ProfileForm): JobProfile {
     noLuck: { noAcceptDays: Number(form.noAcceptDays), noReplyDays: Number(form.noReplyDays) },
     followUpDays: Number(form.followUpDays),
     waves: { size: Number(form.waveSize), max: Number(form.waveMax) },
-    applyLimits: { daily: Number(form.applyDaily), perCompany: Number(form.applyPerCompany) },
+    applyLimits,
   };
 }
 
@@ -593,7 +591,7 @@ function Profile() {
         setMessage(null);
         try {
           const saved = await send<JobProfileView>('/api/jobs/profile', 'PUT', {
-            profile: fromForm(form),
+            profile: fromForm(form, data.data!.profile.applyLimits),
             revision: state.base,
           });
           setMessage({ kind: 'success', text: 'Profile saved.' });
@@ -658,15 +656,6 @@ function Profile() {
         Nod suggests inviting a company's people in waves. The next wave opens once everyone in the
         earlier ones had their chance; it stops at the first referral, and a company counts as no
         luck only once the most people were invited and none of them helped.
-      </p>
-      <div className="jobs-numbers">
-        {field('applyDaily', 'Apply chats Nod starts by itself a day', { type: 'number' })}
-        {field('applyPerCompany', 'Applications a company, at most', { type: 'number' })}
-      </div>
-      <p className="field-hint">
-        When a company counts as no luck, Nod opens one chat to apply on its own careers site, at
-        most this many a day in your time zone, and 0 turns this off. It asks you before each final
-        Submit while your rule says so, as the rule in the job search help does.
       </p>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className="jobs-actions">
@@ -910,20 +899,19 @@ export function Jobs() {
   );
   return (
     <div className="content-page secondary-page jobs-page" data-analytics-private>
-      <header className="page-heading secondary-heading">
-        <PageTitle path="/jobs" />
-      </header>
       {setup.data && <Checklist setup={setup.data} />}
       <Tabs
         id={tabsId}
         panelId={`${tabsId}-panel`}
         label="Job search views"
+        className="jobs-views"
         value={view}
         items={[
           { value: 'postings', label: 'Postings' },
           { value: 'companies', label: 'Companies' },
           { value: 'cvs', label: 'CVs', count: cvs.data?.length },
           { value: 'profile', label: 'Profile' },
+          { value: 'automation', label: 'Automation' },
           { value: 'templates', label: 'Templates' },
           { value: 'sources', label: 'Sources' },
           { value: 'helper', label: 'Helper' },
@@ -933,6 +921,7 @@ export function Jobs() {
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${view}`}>
         {view === 'cvs' && <Cvs />}
         {view === 'profile' && <Profile />}
+        {view === 'automation' && <Automation onSaved={refreshAll} />}
         {view === 'templates' && <Templates />}
         {view === 'postings' && <Postings />}
         {view === 'companies' && <Companies />}

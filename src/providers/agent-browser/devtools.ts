@@ -278,10 +278,37 @@ export async function openDevtools(
     return result?.value;
   };
 
+  const documents = async () =>
+    JSON.stringify(
+      await Promise.all(
+        [...sessions].map(async (session) =>
+          (await tree(session).catch(() => [])).map((frame) => frame.loaderId),
+        ),
+      ),
+    );
+
   async function everyFrame(
     expression: string,
     shadows?: 'document' | 'focus',
     strict = Boolean(shadows),
+  ) {
+    const before = await documents();
+    const first = await inspectFrames(expression, shadows, strict).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    if ((await documents()) === before) {
+      if ('error' in first) throw first.error;
+      return first.value;
+    }
+    worlds.clear();
+    return inspectFrames(expression, shadows, strict);
+  }
+
+  async function inspectFrames(
+    expression: string,
+    shadows: 'document' | 'focus' | undefined,
+    strict: boolean,
   ) {
     const results: Array<FocusedField & { value: unknown }> = [];
     for (const session of [...sessions]) {
@@ -1184,6 +1211,35 @@ export async function openDevtools(
       if (target) return formOf(target, enter);
       if (query.focused) return null;
       throw new Error('The control could not be found.');
+    },
+    async fillTemporal(value: string) {
+      const fn = `function(value) { const node = ${active}; if (!node || node.tagName !== 'INPUT' || node.disabled || node.readOnly || !['date', 'time', 'datetime-local', 'month', 'week'].includes(node.type) || node.value === value) return false; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (setter) setter.call(node, value); else node.value = value; if (node.value !== value) return false; node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })); return true; }`;
+      const field = await this.focused();
+      if (!field) return false;
+      const { result, exceptionDetails } = (await send(
+        'Runtime.callFunctionOn',
+        {
+          executionContextId: field.context,
+          functionDeclaration: fn,
+          arguments: [{ value }],
+          returnByValue: true,
+        },
+        field.session,
+      )) as { result?: { value?: unknown }; exceptionDetails?: unknown };
+      return !exceptionDetails && result?.value === true;
+    },
+    async frameOrigins() {
+      while (following.size) {
+        const batch = [...following];
+        following.clear();
+        await Promise.all(batch);
+      }
+      const frames = new Map<string, string>();
+      for (const session of [...sessions]) {
+        for (const frame of await tree(session).catch(() => []))
+          if (frame.id) frames.set(frame.id, frame.securityOrigin || 'null');
+      }
+      return frames;
     },
     async document() {
       const [main] = await tree(page);

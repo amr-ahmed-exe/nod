@@ -1,5 +1,3 @@
-//! Private computer lifecycle manager orchestrating WSL2, assets, guest Docker, and health.
-
 pub mod assets;
 pub mod browser_bridge;
 pub mod confined;
@@ -39,7 +37,6 @@ use std::time::{Duration, Instant};
 const LABEL_MANAGED_BY: &str = "io.nod.managed=true";
 const STOP_TIMEOUT_SECS: &str = "20";
 
-/// Network isolation script applied inside the WSL guest before starting workloads.
 const PROTECT_NETWORKS_SCRIPT: &str = r#"set -eu
 ensure_chain() {
   local table="$1"
@@ -73,7 +70,6 @@ fi
 
 type BridgeCallback = Box<dyn Fn(&str, Value) + Send + Sync>;
 
-/// Thread-safe owner of Nod's Windows Private Computer runtime lifecycle.
 pub struct RuntimeManager {
     paths: RwLock<RuntimePaths>,
     status: Mutex<Status>,
@@ -88,7 +84,6 @@ pub struct RuntimeManager {
 }
 
 impl RuntimeManager {
-    /// Creates a new `RuntimeManager` starting cleanly in `Idle` without guessing readiness.
     pub fn new(live: Arc<Live>) -> Arc<Self> {
         let mut paths = RuntimePaths::discover();
         let saved_settings = storage::read_json(&paths.settings_path);
@@ -122,7 +117,6 @@ impl RuntimeManager {
         manager
     }
 
-    /// Registers the Wry WebView push notifier used for `onStatus` and `onPreferences`.
     pub fn set_bridge_notifier(&self, cb: BridgeCallback) {
         if let Ok(mut guard) = self.bridge.lock() {
             *guard = Some(cb);
@@ -143,7 +137,6 @@ impl RuntimeManager {
         self.transition_status(Phase::Ready, "Private computer is ready.", None);
     }
 
-    /// Returns a cloned snapshot of the current runtime status.
     pub fn status(&self) -> Status {
         self.status
             .lock()
@@ -151,17 +144,14 @@ impl RuntimeManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
     }
 
-    /// Returns the JSON status payload consumed by both `setup.html` and the main React app.
     pub fn status_json(&self) -> Value {
         self.status().to_json()
     }
 
-    /// Returns true strictly when all startup stages and service health probes have succeeded.
     pub fn is_ready(&self) -> bool {
         self.status().state == Phase::Ready
     }
 
-    /// Returns true only when the runtime is ready and live browser health is passing.
     pub fn browser_ready(&self) -> bool {
         if !self.is_ready() {
             return false;
@@ -179,7 +169,6 @@ impl RuntimeManager {
         false
     }
 
-    /// Returns a live health probe when the runtime has state and transport present.
     pub fn probe_live_health(&self) -> Option<ServiceHealth> {
         let paths = self.paths.read().ok()?.clone();
         let docker = self.docker_transport(&paths)?;
@@ -193,6 +182,7 @@ impl RuntimeManager {
 
     pub fn browser_request(
         &self,
+        bot: &str,
         thread: &str,
         method: &str,
         input: Option<Value>,
@@ -212,14 +202,13 @@ impl RuntimeManager {
             &docker,
             &container,
             &paths.data_dir,
-            thread,
+            browser_bridge::Session { bot, thread },
             method,
             input.as_ref(),
             timeout,
         )
     }
 
-    /// Starts background warmup when runtime is still `Idle`.
     pub fn warmup(self: &Arc<Self>) {
         if self.status().state != Phase::Idle {
             return;
@@ -230,7 +219,6 @@ impl RuntimeManager {
         });
     }
 
-    /// Runs single-flight setup & startup, joining any in-progress setup run safely.
     pub fn prepare(&self, retry: bool) -> Status {
         let (lock, cvar) = &self.setup_gate;
         let mut active = match lock.lock() {
@@ -269,7 +257,6 @@ impl RuntimeManager {
         self.status()
     }
 
-    /// Requests elevated Windows WSL2 installation and reports restart requirement cleanly.
     pub fn install_wsl(&self) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -320,7 +307,6 @@ impl RuntimeManager {
         self.status()
     }
 
-    /// Opens native Windows file picker (when `archive` is None), validates/installs archive, and prepares runtime.
     pub fn import_runtime(&self, archive: Option<PathBuf>) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -362,7 +348,6 @@ impl RuntimeManager {
         }
     }
 
-    /// Lets the user select an alternate storage folder for the WSL virtual disk without erasing data.
     pub fn choose_computer_directory(&self, dir: Option<PathBuf>) -> Status {
         if self.server.is_some() {
             return self.fail_server_action(
@@ -404,7 +389,6 @@ impl RuntimeManager {
         self.prepare(true)
     }
 
-    /// Gracefully stops guest containers, terminates the WSL distro, and kills the holder process.
     pub fn stop(&self) -> Result<Status, RuntimeError> {
         self.cancelled.store(true, Ordering::SeqCst);
         let redactor = self.redactor();
@@ -460,10 +444,9 @@ impl RuntimeManager {
             };
             if let Some(docker) = docker {
                 for container in [browser_container(&identity), workspace_container(&identity)] {
-                    let _ = docker.run(
+                    let _ = docker.run_recovering(
                         &["stop", "--time", STOP_TIMEOUT_SECS, &container],
                         Duration::from_secs(30),
-                        false,
                     );
                 }
             }
@@ -515,6 +498,16 @@ impl RuntimeManager {
         Ok(self.status())
     }
 
+    pub fn reset_computer(&self) -> Status {
+        match self.remove_private_computer() {
+            Ok(()) => self.prepare(true),
+            Err(failure) => {
+                self.fail_status(&failure);
+                self.status()
+            }
+        }
+    }
+
     pub(crate) fn remove_private_computer(&self) -> Result<(), RuntimeError> {
         if self.server.is_some() {
             return Err(RuntimeError::new(
@@ -550,7 +543,6 @@ impl RuntimeManager {
         Ok(())
     }
 
-    /// Returns the startup log file path.
     pub fn startup_log_path(&self) -> PathBuf {
         self.paths
             .read()
@@ -558,7 +550,6 @@ impl RuntimeManager {
             .unwrap_or_else(|_| RuntimePaths::discover().startup_log_path)
     }
 
-    /// Reads desktop `settings.json` with v2 defaults matching legacy `settings.mjs`.
     pub fn get_settings(&self) -> Value {
         let paths = self.paths_snapshot();
         let existing = storage::read_json(&paths.settings_path).unwrap_or_else(|| json!({}));
@@ -612,7 +603,6 @@ impl RuntimeManager {
         Ok(self.get_settings())
     }
 
-    /// Reads desktop `preferences.json` with theme/desktop defaults.
     pub fn get_preferences(&self) -> Value {
         let paths = self.paths_snapshot();
         let existing = storage::read_json(&paths.preferences_path).unwrap_or_else(|| json!({}));
@@ -641,7 +631,6 @@ impl RuntimeManager {
         })
     }
 
-    /// Merges, persists, and pushes updated `preferences.json` to listeners.
     pub fn save_preferences(&self, patch: Value) -> Result<Value, String> {
         let paths = self.paths_snapshot();
         let mut current = storage::read_json(&paths.preferences_path)
@@ -672,7 +661,6 @@ impl RuntimeManager {
         Ok(prefs)
     }
 
-    /// Reads chat read cursor for `(owner_id, thread_id)`.
     pub fn get_chat_read_cursor(&self, owner_id: &str, thread_id: &str) -> Value {
         let paths = self.paths_snapshot();
         let all = storage::read_json(&paths.chat_read_cursors_path).unwrap_or_else(|| json!({}));
@@ -682,7 +670,6 @@ impl RuntimeManager {
             .unwrap_or(Value::Null)
     }
 
-    /// Persists chat read cursor for `(owner_id, thread_id)`.
     pub fn set_chat_read_cursor(
         &self,
         owner_id: &str,
@@ -884,7 +871,6 @@ impl RuntimeManager {
             let required = assets::required_bytes(&manifest);
             storage::check_space(&paths.computer_root, required)?;
         } else {
-            // Ensure free check isn't skipped unexpectedly when starting existing distro
             let _ = manifest.installed_bytes();
         }
 
@@ -1095,6 +1081,9 @@ impl RuntimeManager {
         }
         if !out.success() {
             let combined = out.combined();
+            if guest_engine_failed(&combined) {
+                return Err(RuntimeError::engine_unavailable(combined, redactor));
+            }
             if is_unrepairable_wsl_code(&combined) {
                 return Err(RuntimeError::command_failed(
                     "guest",
@@ -1110,7 +1099,8 @@ impl RuntimeManager {
                 redactor,
             ));
         }
-        health::check_docker(docker).map_err(|err| RuntimeError::not_ready(err, redactor))?;
+        health::check_docker(docker)
+            .map_err(|err| RuntimeError::engine_unavailable(err, redactor))?;
         Ok(())
     }
 
@@ -1458,6 +1448,10 @@ impl Drop for RuntimeManager {
     }
 }
 
+fn guest_engine_failed(output: &str) -> bool {
+    output.contains("Docker did not start")
+}
+
 fn remove_managed_computer_path(paths: &RuntimePaths, path: &Path) -> Result<(), RuntimeError> {
     let redactor = Redactor::default()
         .with_path(paths.runtime_root.to_string_lossy(), "<runtime>")
@@ -1594,6 +1588,20 @@ fn default_container_memory(total_memory_bytes: Option<u64>, is_browser: bool) -
         if is_browser { "768m" } else { "512m" }
     } else {
         "1g"
+    }
+}
+
+fn browser_scratch_sizes(browser_memory: &str) -> (String, String) {
+    if browser_memory == "768m" {
+        (
+            "/tmp:size=256m".to_string(),
+            "/home/node:uid=1000,gid=1000,mode=700,size=64m".to_string(),
+        )
+    } else {
+        (
+            "/tmp:size=512m".to_string(),
+            "/home/node:uid=1000,gid=1000,mode=700,size=128m".to_string(),
+        )
     }
 }
 
@@ -1736,6 +1744,7 @@ fn ensure_browser_container(
         return Ok(());
     }
     let browser_mem = container_memory_budget("NOD_BROWSER_MEMORY", true);
+    let (browser_tmp, browser_home) = browser_scratch_sizes(&browser_mem);
     let out = docker
         .run(
             &[
@@ -1764,9 +1773,9 @@ fn ensure_browser_container(
                 "--shm-size",
                 "256m",
                 "--tmpfs",
-                "/tmp:size=512m",
+                &browser_tmp,
                 "--tmpfs",
-                "/home/node:uid=1000,gid=1000,mode=700,size=128m",
+                &browser_home,
                 "--volume",
                 &data_vol,
                 &image.reference,
@@ -1930,6 +1939,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_container_engine_offers_a_reset_and_keeps_the_guest_reason() {
+        let output =
+            "Docker did not start after 5 restarts: failed to start daemon: pid file found";
+        assert!(guest_engine_failed(output));
+        assert!(!guest_engine_failed("The Nod computer identity changed."));
+        let failure = RuntimeError::engine_unavailable(output, &Redactor::default());
+        let shown = failure.to_json();
+        assert_eq!(
+            shown["code"],
+            json!(errors::NOD_COMPUTER_DOCKER_UNAVAILABLE)
+        );
+        assert_eq!(shown["needsComputerReset"], json!(true));
+        assert_eq!(shown["needsWsl"], json!(false));
+        assert!(
+            shown["details"]
+                .as_str()
+                .unwrap()
+                .contains("pid file found")
+        );
+        let mut status = Status::idle("x", None);
+        status.fail(&failure);
+        assert_eq!(
+            status.to_json()["runtime"]["needsComputerReset"],
+            json!(true)
+        );
+    }
+
+    #[test]
     fn error_mapping_and_busy_lock_reflect_real_contract() {
         let dir = std::env::temp_dir().join(format!("nod-rt-err-{}", storage::random_suffix(8)));
         let _ = fs::remove_dir_all(&dir);
@@ -2012,6 +2049,8 @@ mod tests {
         assert_eq!(default_container_memory(Some(sixteen_gb), false), "1g");
         assert_eq!(default_container_memory(Some(sixteen_gb), true), "1g");
         assert_eq!(default_container_memory(None, false), "1g");
+        assert_eq!(browser_scratch_sizes("768m").0, "/tmp:size=256m");
+        assert_eq!(browser_scratch_sizes("1g").0, "/tmp:size=512m");
     }
 
     #[test]

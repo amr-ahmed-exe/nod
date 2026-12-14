@@ -115,6 +115,92 @@ pub fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let bytes = input.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
+    let chunks = bytes.len() / 4;
+    for (index, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let padding = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
+        if padding > 2 || (padding > 0 && index + 1 != chunks) {
+            return None;
+        }
+        let first = base64_value(chunk[0])?;
+        let second = base64_value(chunk[1])?;
+        output.push((first << 2) | (second >> 4));
+        if padding < 2 {
+            let third = base64_value(chunk[2])?;
+            output.push((second << 4) | (third >> 2));
+            if padding < 1 {
+                let fourth = base64_value(chunk[3])?;
+                output.push((third << 6) | fourth);
+            }
+        }
+    }
+    Some(output)
+}
+
+fn base64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let first = chunk[0] as u32;
+        let second = chunk.get(1).copied().unwrap_or(0) as u32;
+        let third = chunk.get(2).copied().unwrap_or(0) as u32;
+        let combined = (first << 16) | (second << 8) | third;
+        output.push(TABLE[((combined >> 18) & 0x3f) as usize] as char);
+        output.push(TABLE[((combined >> 12) & 0x3f) as usize] as char);
+        output.push(if chunk.len() > 1 {
+            TABLE[((combined >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            TABLE[(combined & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    output
+}
+
+pub fn base64url_decode(value: &str) -> Option<Vec<u8>> {
+    let mut output = Vec::with_capacity(value.len() * 3 / 4);
+    let mut accumulator: u32 = 0;
+    let mut bits = 0;
+    for character in value.chars() {
+        let digit = match character {
+            'A'..='Z' => character as u32 - 'A' as u32,
+            'a'..='z' => character as u32 - 'a' as u32 + 26,
+            '0'..='9' => character as u32 - '0' as u32 + 52,
+            '-' => 62,
+            '_' => 63,
+            '=' => continue,
+            _ => return None,
+        };
+        accumulator = (accumulator << 6) | digit;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push(((accumulator >> bits) & 0xff) as u8);
+        }
+    }
+    Some(output)
+}
+
 pub fn url_encode_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 3);
     for &byte in input.as_bytes() {
@@ -167,6 +253,26 @@ pub fn try_uuid() -> Result<String, RandomError> {
 
 pub fn uuid() -> String {
     try_uuid().unwrap_or_else(|err| panic!("CSPRNG unavailable: {err}"))
+}
+
+pub fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.char_indices().all(|(index, character)| match index {
+            8 | 13 | 18 | 23 => character == '-',
+            _ => character.is_ascii_hexdigit(),
+        })
+}
+
+pub fn derived_uuid(namespace: &str, source: &str) -> String {
+    let hex = sha256_hex(format!("{namespace}:{source}").as_bytes());
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 pub fn now() -> DateTime<Utc> {

@@ -58,13 +58,17 @@ Both containers drop all capabilities, set `no-new-privileges` and have a proces
 
 The self-hosted stack sets memory in `compose.yaml` through `NOD_SERVER_MEMORY` (256 MB), `NOD_WORKSPACE_MEMORY` (1 GB) and `NOD_BROWSER_MEMORY` (1 GB). It does not set a CPU limit. Lower a memory limit in `.env` when the Docker VM is small. The Windows runtime reads `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`; the CPU values are fixed.
 
+On a Windows host with 8 GB of memory or less, the workspace gets 512 MB and the browser 768 MB. A browser container under 2 GB keeps at most two live browser sessions, closes a session's browser after 15 idle seconds, and gives the browser a 256 MB scratch disk instead of 512 MB. A closed session reopens its last page on its next step. When every live session is in use, a new page does not open and the error says the browser sessions are busy.
+
+When the Docker daemon briefly stops answering during shutdown, Nod retries stopping the containers for up to 15 seconds instead of leaving them running. Workspace file tools refuse a Windows path such as `C:\Users\...` and say to use the files tool, and a failed file write names its reason, such as `no_space` or `read_only`. Public hosts resolve to an IPv4 address first when both families answer, and every answer must still be public.
+
 ## Command permission
 
 Every model-issued workspace command passes the same turn checks as the other tools. The runtime supplies the exact command, its folder and its time limit. It waits behind an earlier approval and checks Stop and application shutdown again before dispatch. A command that is not covered by the owner's latest message is refused, and a scheduled run cannot start one. No pending shell approval is saved.
 
-The checker cannot read a script from its filename. A refusal names that reason rather than retrying a variant. Generated file helpers and command wrappers use an absolute shell and a fixed path of system programs. Python helpers run `/usr/bin/python3 -I`, so workspace modules and user startup files cannot replace them.
+The check cannot read a script from its filename. A refusal names that reason rather than retrying a variant. Generated file helpers and command wrappers use an absolute shell and a fixed path of system programs. Python helpers run `/usr/bin/python3 -I`, so workspace modules and user startup files cannot replace them.
 
-The checker is a model and can make mistakes. Mutable scripts, imports and program settings can have indirect effects. This check does not inspect each network connection or prevent all data transfer. Public internet access remains available.
+The check is a fixed rule and can be wrong. Mutable scripts, imports and program settings can have indirect effects. This check does not inspect each network connection or prevent all data transfer. Public internet access remains available.
 
 ## Command output
 
@@ -86,13 +90,30 @@ sequenceDiagram
   Note over Server: a chunk or frame line is skipped<br/>a missing or different id is uncertain
 ```
 
-The bridge accepts one of three methods: `act`, `currentPage` and `screenshot`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. The server never repeats an uncertain action.
+The bridge accepts one of three methods: `act`, `currentPage` and `screenshot`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. Each call has a deadline: 30 seconds for an action, 10 for reading the page and 12 for a screenshot. A call that does not answer in time is cancelled with an error naming the method and the seconds, and the server never repeats an uncertain action.
 
 When the browser misses a deadline, is interrupted or doesn't close within five seconds, Nod stops waiting and treats the result as uncertain. A later attempt is a new action that needs a new snapshot and, for a mutation, a new approval.
 
 Chromium runs headed on a private virtual display. A snapshot returns the page as accessible text with `@eN` references, up to 40,000 characters, and an offset reads the rest. The model treats all page text as untrusted data.
 
-The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault.
+The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault. Its only cookies are the ones pages set in the bot's own profile.
+
+When a page opens a popup, such as a sign-in window, the session follows the new tab for its actions and for the handoff view, and returns to the page that opened it when the popup closes. A `tab_switch` by the model stays in force until that tab closes. The handoff view streams JPEG frames of the active tab in place of PNG; a screenshot attached to the chat stays PNG.
+
+## One browser per bot, a window per session
+
+The browser container runs one Chromium for each bot, and the main Nod counts as its own bot. Each Chromium has its own profile folder under the container's data folder, named by a short key derived from the bot's ID. Every conversation, task, scheduled or background run and subagent of a bot gets its own window in that bot's Chromium, so its page stays painted for screenshots and the handoff view. The server sends the bot's ID with every browser request, and the first request of a session fixes its bot; a request with no bot uses the main Nod's browser. Each session has its own agent-browser driver, attached to that Chromium over the DevTools protocol and pinned to the session's window. A driver is started with an attach-only browser path, so it cannot launch a Chromium of its own, and sessions act in parallel without touching each other's pages. All windows follow the same public-address guard, but each bot's Chromium has its own proxy instance, DevTools connection, driver and restart state. Nod keeps one DevTools connection per Chromium to place each window, track the tabs each session opened and route downloads.
+
+A Chromium per bot replaces one per session, which is where most of the container's memory went: a session of a bot that is already running costs a window and a small driver.
+
+- **A bot's browser starts on demand.** It starts on the first browser call of one of the bot's sessions and stops with its driver and proxy when the bot's last session is closed or evicted, so an idle bot uses no memory. Its profile folder stays, so its cookies survive. All Chromium processes are stopped when the service stops. The first start after the service starts also removes the per-session and shared profile folders of earlier versions and keeps every bot's profile.
+- **Bots do not share cookies; a bot's sessions do.** Each bot's profile keeps its own cookies, local storage and carts, so a site one bot signed in to during a handoff is not signed in for another bot. Sessions of the same bot on one website share them until the bot is removed. The sessions' state is otherwise separate: each has its own window, driver, saved last page, screen and download folder. Nod still enters no saved password, code or card, and the trust check in `nod-rs/src/api/trust.rs` decides every non-read step for the bot that takes it. A sign-in in a bot's profile is not an approval for a step.
+- **Few live sessions on small hosts.** When the container has less than 2 GB of memory, Nod keeps up to 2 live sessions across all bots and closes an unheld, idle session after 15 seconds when a new one opens; its last page reopens on its next step. Held and busy sessions and credential entry are never closed this way. A session that cannot get a slot in time fails with `browser_sessions_busy`.
+- **Tabs a page opens belong to its session.** A popup or new tab is followed and the session returns to its opener when it closes. `tab_list` and `tab_switch` list and accept only the session's own tabs, and a tab keeps the same ID while it is open.
+- **Closing a session closes its windows and driver**, not its bot's browser while another session of the bot is open, and never the profile. Removing a bot closes its sessions and its Chromium and deletes its downloads, saved screen and browser profile, so its cookies are gone.
+- **Downloads stay with their session.** The browser saves each download to one private folder and Nod moves the finished file to the session whose tab started it. A file no session started is deleted.
+- **A lost session recovers on its next step.** Before each step Nod asks the browser which of the session's tabs are still open and checks the driver with one small read. If either is gone, it starts a new driver, or the browser first when it crashed, and reopens the session's last page without its query string, read-only: if the reopen fails, the session is closed and nothing is retried. A session that stopped during an action does not reopen on its own, because the action may have happened; the model opens the website again, checks the result and never repeats the action.
+- **A browser that stops answering is restarted.** When the browser cannot give a session a blank window, Nod waits up to 60 seconds for the bot's other sessions' steps to finish, then stops that bot's Chromium and its owner driver. Other bots' browsers are not touched. It never does this while a session is held or entering a value, and at most once in 10 minutes. The model gets `browser_restarted` (no page opened) and opens the website again. The bot's other sessions reopen their last page on their next step, and text typed but not submitted is lost.
 
 ## Browser mutations
 

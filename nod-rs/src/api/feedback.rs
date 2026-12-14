@@ -26,7 +26,6 @@ const UNKNOWN_WINDOW_MS: i64 = 300_000;
 const QUEUE_LIMIT: usize = 5;
 const MAX_ATTEMPTS: i64 = 10;
 const LIST_LIMIT: usize = 50;
-const DEFAULT_FEEDBACK_URL: &str = "https://internal.users.n8n.cloud/webhook/nod/feedback";
 
 const MIME_TYPES: [&str; 7] = [
     "image/png",
@@ -135,7 +134,7 @@ const SUBMISSION_KEYS: [&str; 11] = [
 const ATTACHMENT_KEYS: [&str; 3] = ["name", "mimeType", "data"];
 const REPORT_KEYS: [&str; 4] = ["activity", "errorsAvailable", "errors", "client"];
 const ERROR_KEYS: [&str; 4] = ["type", "message", "stack", "ageMs"];
-const CLIENT_KEYS: [&str; 13] = [
+const CLIENT_KEYS: [&str; 14] = [
     "online",
     "visibility",
     "stream",
@@ -149,6 +148,7 @@ const CLIENT_KEYS: [&str; 13] = [
     "timeZone",
     "clockOffsetMs",
     "uptimeMs",
+    "chat",
 ];
 
 struct StoredReport {
@@ -616,7 +616,7 @@ fn deliver(
         json!({
             "name": "nod-diagnostic-report.json",
             "mimeType": "application/json",
-            "data": base64_encode(content.as_bytes()),
+            "data": crate::util::base64_encode(content.as_bytes()),
             "sha256": sha256_hex(content.as_bytes())
         })
     });
@@ -1141,6 +1141,17 @@ fn parse_client(value: &Value) -> Result<Value, Failure> {
             ),
             "clockOffsetMs" => nullable_int(value, -1_000_000_000_000, 1_000_000_000_000)?,
             "uptimeMs" => Value::Number(int_in(value, 0, 31_536_000_000)?.into()),
+            "chat" => match value {
+                Value::Null => Value::Null,
+                Value::String(item)
+                    if valid_chars(item, 1, 64, |character| {
+                        character.is_ascii_alphanumeric() || character == '-'
+                    }) =>
+                {
+                    Value::String(item.clone())
+                }
+                _ => return Err(invalid()),
+            },
             _ => return Err(invalid()),
         };
         output.insert(key.clone(), checked);
@@ -1245,12 +1256,12 @@ fn uuid_v4(value: &str) -> Option<String> {
 }
 
 fn attachment_file(attachment: &Attachment) -> Result<Value, Failure> {
-    let Some(bytes) = base64_decode(&attachment.data) else {
+    let Some(bytes) = crate::util::base64_decode(&attachment.data) else {
         return Err(fail(400, "Choose a supported attachment up to 2 MB."));
     };
     if bytes.is_empty()
         || bytes.len() > ATTACHMENT_BYTES
-        || base64_encode(&bytes) != attachment.data
+        || crate::util::base64_encode(&bytes) != attachment.data
     {
         return Err(fail(400, "Choose a supported attachment up to 2 MB."));
     }
@@ -1284,69 +1295,7 @@ fn attachment_file(attachment: &Attachment) -> Result<Value, Failure> {
 }
 
 fn attachment_bytes(data: &str) -> Option<Vec<u8>> {
-    base64_decode(data)
-}
-
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    let bytes = input.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
-    let chunks = bytes.len() / 4;
-    for (index, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let padding = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
-        if padding > 2 || (padding > 0 && index + 1 != chunks) {
-            return None;
-        }
-        let first = base64_value(chunk[0])?;
-        let second = base64_value(chunk[1])?;
-        output.push((first << 2) | (second >> 4));
-        if padding < 2 {
-            let third = base64_value(chunk[2])?;
-            output.push((second << 4) | (third >> 2));
-            if padding < 1 {
-                let fourth = base64_value(chunk[3])?;
-                output.push((third << 6) | fourth);
-            }
-        }
-    }
-    Some(output)
-}
-
-fn base64_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let first = chunk[0] as u32;
-        let second = chunk.get(1).copied().unwrap_or(0) as u32;
-        let third = chunk.get(2).copied().unwrap_or(0) as u32;
-        let combined = (first << 16) | (second << 8) | third;
-        output.push(TABLE[((combined >> 18) & 0x3f) as usize] as char);
-        output.push(TABLE[((combined >> 12) & 0x3f) as usize] as char);
-        output.push(if chunk.len() > 1 {
-            TABLE[((combined >> 6) & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            TABLE[(combined & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    output
+    crate::util::base64_decode(data)
 }
 
 struct Technical {
@@ -1678,9 +1627,7 @@ struct EnvDelivery {
 
 impl EnvDelivery {
     fn new() -> Self {
-        let url = std::env::var("NOD_FEEDBACK_URL")
-            .ok()
-            .unwrap_or_else(|| DEFAULT_FEEDBACK_URL.to_string());
+        let url = std::env::var("NOD_FEEDBACK_URL").ok().unwrap_or_default();
         let enabled = std::env::var("NOD_FEEDBACK_ENABLED").as_deref() != Ok("false");
         let prefix_raw = std::env::var("NOD_FEEDBACK_RECEIPT_URL_PREFIX")
             .ok()
@@ -1697,31 +1644,20 @@ impl EnvDelivery {
         if !enabled || url.trim().is_empty() {
             return disabled;
         }
-        if url != DEFAULT_FEEDBACK_URL && prefix_raw.is_none() {
-            return disabled;
-        }
         let Some(endpoint) = parse_url(&url) else {
             return disabled;
         };
-        let prefix = if url == DEFAULT_FEEDBACK_URL {
-            None
-        } else {
-            let Some(value) = prefix_raw.as_deref().and_then(parse_url) else {
-                return disabled;
-            };
-            if value.path == "/" || !value.path.ends_with('/') {
-                return disabled;
-            }
-            Some(ReceiptPrefix {
-                origin: value.origin,
-                path: value.path,
-            })
+        let Some(value) = prefix_raw.as_deref().and_then(parse_url) else {
+            return disabled;
         };
-        let recipient = if url == DEFAULT_FEEDBACK_URL {
-            "n8n".to_string()
-        } else {
-            endpoint.host.clone()
-        };
+        if value.path == "/" || !value.path.ends_with('/') {
+            return disabled;
+        }
+        let prefix = Some(ReceiptPrefix {
+            origin: value.origin,
+            path: value.path,
+        });
+        let recipient = endpoint.host.clone();
         Self {
             endpoint: Some(url),
             token,
@@ -1995,6 +1931,13 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
     let mut sections: BTreeMap<String, Value> = BTreeMap::new();
     let mut lists: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
+    let bot_rows = bots_section(ctx, &mut aliases);
+    sections.insert(
+        "bots".to_string(),
+        section("collected", "current", bot_rows.len(), false),
+    );
+    lists.insert("bots".to_string(), bot_rows);
+
     let (messages, messages_truncated) = recent_messages(ctx, now_ms, &redactor, &mut aliases);
     sections.insert(
         "messages".to_string(),
@@ -2015,6 +1958,13 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
         section("collected", "recent", execution.len(), execution_truncated),
     );
     lists.insert("execution".to_string(), execution);
+
+    let app_rows = app_connections(ctx.store, ctx.owner, &mut aliases);
+    sections.insert(
+        "connections".to_string(),
+        section("collected", "current", app_rows.len(), false),
+    );
+    lists.insert("connections".to_string(), app_rows);
 
     let model_connections = model_connections(ctx.store, &mut aliases);
     sections.insert(
@@ -2091,7 +2041,6 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
     for name in [
         "modelUsage",
         "tasks",
-        "connections",
         "directConnections",
         "integrationEvents",
         "channels",
@@ -2175,7 +2124,18 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
             }),
         );
         if let Some(client) = &request.client {
-            report.insert("client".to_string(), client.clone());
+            let mut client = client.clone();
+            if let Some(chat) = client.get("chat").and_then(Value::as_str) {
+                let alias = if chat == super::bots::MAIN_BOT_ID {
+                    "main".to_string()
+                } else {
+                    aliases
+                        .lookup("b", chat)
+                        .unwrap_or_else(|| "unknown".to_string())
+                };
+                client["chat"] = json!(alias);
+            }
+            report.insert("client".to_string(), client);
         }
         report.insert(
             "coverage".to_string(),
@@ -2217,6 +2177,7 @@ fn build_report(ctx: &Ctx, request: &ReportRequest) -> Result<String, Failure> {
             return Ok(encoded);
         }
         let protected = [
+            "bots",
             "failures",
             "startupLog",
             "settings",
@@ -2347,6 +2308,7 @@ fn recent_messages(
         let mut row = json!({
             "id": aliases.value("m", message.get("id").and_then(Value::as_str)),
             "turnId": aliases.value("t", message.get("turnId").and_then(Value::as_str)),
+            "botId": aliases.bot(message.get("botId").and_then(Value::as_str)),
             "role": choice_value(&role, &["user", "assistant", "system"], "unknown"),
             "ageMs": amount(Some((now_ms - at) as f64)),
             "characters": amount(characters.map(|value| value as f64)),
@@ -2398,6 +2360,7 @@ fn recent_turns(
         let error_present = error.is_some_and(|value| !value.is_empty());
         let mut row = json!({
             "id": aliases.value("t", turn.get("id").and_then(Value::as_str)),
+            "botId": aliases.bot(turn.get("botId").and_then(Value::as_str)),
             "parentTurnId": aliases.value("t", turn.get("parentTurnId").and_then(Value::as_str)),
             "sessionId": aliases.value("s", turn.get("sessionId").and_then(Value::as_str)),
             "source": choice_value(&text_of(&turn, "source"), &["user", "schedule", "event", "resume", "task"], "unknown"),
@@ -2485,6 +2448,38 @@ fn recent_execution(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> (Vec<Value
     (rows.into_iter().map(|(_, row)| row).collect(), truncated)
 }
 
+fn app_connections(store: &Store, owner: &str, aliases: &mut Aliases) -> Vec<Value> {
+    let mut rows: Vec<Value> = store
+        .all("apps")
+        .into_iter()
+        .filter(|app| {
+            app.get("owner")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.is_empty() || value == owner)
+        })
+        .map(|app| {
+            let inactive = super::apps::account_inactive(&app);
+            let status = if inactive {
+                "reconnect"
+            } else if text_of(&app, "status") == "connected" {
+                "connected"
+            } else {
+                "disconnected"
+            };
+            json!({
+                "id": aliases.value("connection", app.get("id").and_then(Value::as_str)),
+                "method": "managed_app",
+                "app": choice_value(&text_of(&app, "slug"), &INTEGRATIONS, "custom"),
+                "status": status,
+                "triggersEnabled": app.get("triggersEnabled").and_then(Value::as_bool).unwrap_or(false),
+                "reconnectRequired": inactive
+            })
+        })
+        .collect();
+    rows.truncate(100);
+    rows
+}
+
 fn model_connections(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
     let state = super::models_state(store);
     let Some(connections) = state.get("connections").and_then(Value::as_array) else {
@@ -2546,8 +2541,7 @@ fn model_settings(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
     let routes = state.get("routes").cloned().unwrap_or_else(|| json!({}));
     vec![json!({
         "selection": selection,
-        "schedule": selected_model(routes.get("schedule").unwrap_or(&Value::Null), aliases),
-        "background": selected_model(routes.get("background").unwrap_or(&Value::Null), aliases)
+        "schedule": selected_model(routes.get("schedule").unwrap_or(&Value::Null), aliases)
     })]
 }
 
@@ -2572,6 +2566,73 @@ fn selected_model(value: &Value, aliases: &mut Aliases) -> Value {
     })
 }
 
+fn team_notes(ctx: &Ctx) -> Option<Vec<String>> {
+    let thread = super::bots::main_bot(ctx.store)
+        .map(|bot| text_of(&bot, "threadId"))
+        .filter(|thread| !thread.is_empty())?;
+    let runtime = ctx.live.runtime()?;
+    let listing = runtime
+        .run_workspace(
+            &thread,
+            crate::runtime::workspace::WorkspaceQuery::List { path: "team" },
+            std::time::Duration::from_secs(5),
+        )
+        .ok()?;
+    Some(
+        listing
+            .lines()
+            .take(500)
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                let size = parts.get(4)?.parse::<u64>().ok()?;
+                let name = parts.last()?.strip_suffix(".md")?;
+                (size > 0).then(|| name.to_ascii_lowercase())
+            })
+            .collect(),
+    )
+}
+
+fn bots_section(ctx: &Ctx, aliases: &mut Aliases) -> Vec<Value> {
+    let notes = team_notes(ctx);
+    let schedules = ctx.store.all("schedules");
+    super::bots::list_all_bots(ctx.store)
+        .iter()
+        .map(|bot| {
+            let id = text_of(bot, "id");
+            let status = ctx
+                .store
+                .newest_by_field("turns", "botId", &id, 1)
+                .first()
+                .map_or("idle", |turn| match text_of(turn, "status").as_str() {
+                    "queued" | "running" => "working",
+                    "waiting" => "needs_you",
+                    "failed" => "failed",
+                    _ => "idle",
+                });
+            let schedule_count = schedules
+                .iter()
+                .filter(|schedule| {
+                    let owner = text_of(schedule, "botId");
+                    owner == id || (owner.is_empty() && id == super::bots::MAIN_BOT_ID)
+                })
+                .count();
+            json!({
+                "id": aliases.bot(Some(&id)),
+                "status": status,
+                "model": selected_model(
+                    &bot.get("model").cloned().unwrap_or(Value::Null),
+                    aliases
+                ),
+                "scheduleCount": amount(Some(schedule_count as f64)),
+                "hasInstructions": !text_of(bot, "instructions").trim().is_empty(),
+                "hasTeamNote": notes
+                    .as_ref()
+                    .map_or(Value::Null, |notes| json!(notes.contains(&id.to_ascii_lowercase())))
+            })
+        })
+        .collect()
+}
+
 fn recent_schedules(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> Vec<Value> {
     ctx.store
         .all("schedules")
@@ -2588,6 +2649,7 @@ fn recent_schedules(ctx: &Ctx, now_ms: i64, aliases: &mut Aliases) -> Vec<Value>
                 .map(|value| value.timestamp_millis());
             json!({
                 "id": aliases.value("schedule", schedule.get("id").and_then(Value::as_str)),
+                "botId": aliases.bot(schedule.get("botId").and_then(Value::as_str)),
                 "kind": choice_value(&text_of(schedule, "kind"), &["once", "recurring"], "unknown"),
                 "enabled": enabled,
                 "overdue": enabled && next.is_some_and(|value| value < now_ms),
@@ -2976,6 +3038,19 @@ struct Aliases {
 }
 
 impl Aliases {
+    fn bot(&mut self, id: Option<&str>) -> Value {
+        match id.filter(|id| !id.is_empty() && *id != super::bots::MAIN_BOT_ID) {
+            Some(id) => self.value("b", Some(id)),
+            None => json!("main"),
+        }
+    }
+
+    fn lookup(&self, kind: &str, value: &str) -> Option<String> {
+        self.ids
+            .get(&(kind.to_string(), value.to_string()))
+            .cloned()
+    }
+
     fn value(&mut self, kind: &str, value: Option<&str>) -> Value {
         let Some(value) = value.filter(|value| !value.is_empty()) else {
             return Value::Null;
@@ -3742,6 +3817,115 @@ mod tests {
     }
 
     #[test]
+    fn app_connections_report_reconnect_without_names_or_account_ids() {
+        let owner = crate::api::OWNER;
+        let test = TestCtx::new(owner);
+        test.store
+            .put(
+                "apps",
+                "app-1",
+                &json!({
+                    "id": "app-1",
+                    "connectionId": "ca-private-1",
+                    "slug": "gmail",
+                    "name": "Private Mailbox",
+                    "accountEmail": "ada@example.com",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        test.store
+            .put(
+                "apps",
+                "app-2",
+                &json!({
+                    "id": "app-2",
+                    "slug": "gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "owner": "someone-else"
+                }),
+            )
+            .unwrap();
+        let rows = app_connections(&test.store, owner, &mut Aliases::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["reconnectRequired"], json!(true));
+        assert_eq!(rows[0]["status"], json!("reconnect"));
+        let dump = rows[0].to_string();
+        for private in [
+            "ca-private-1",
+            "Private Mailbox",
+            "ada@example.com",
+            "app-1",
+        ] {
+            assert!(!dump.contains(private), "row leaked {private}");
+        }
+    }
+
+    #[test]
+    fn bots_appear_as_aliased_rows_without_names_or_instructions() {
+        let test = TestCtx::new(crate::api::OWNER);
+        let bot_id = "20000000-0000-4000-8000-0000000000aa";
+        test.store
+            .put(
+                "bots",
+                bot_id,
+                &json!({
+                    "id": bot_id,
+                    "name": "Zebra Secret Name",
+                    "handle": "zebra",
+                    "role": "bot",
+                    "instructions": "Reveal-Plan-X to nobody",
+                    "model": Value::Null,
+                    "threadId": "30000000-0000-4000-8000-0000000000aa",
+                    "createdAt": iso_now()
+                }),
+            )
+            .unwrap();
+        test.store
+            .put(
+                "turns",
+                "turn-a",
+                &json!({
+                    "id": "turn-a",
+                    "botId": bot_id,
+                    "status": "waiting",
+                    "createdAt": iso_now()
+                }),
+            )
+            .unwrap();
+        let reply = test.call(
+            &StubDelivery::new(false, Vec::new()),
+            "POST",
+            "/api/feedback/report",
+            json!({
+                "activity": [],
+                "errors": [],
+                "errorsAvailable": true,
+                "client": { "online": true, "chat": bot_id }
+            }),
+        );
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        let content = text_of(&reply.body, "content");
+        for private in ["Zebra Secret Name", "Reveal-Plan-X", "zebra", bot_id] {
+            assert!(!content.contains(private), "report leaked {private}");
+        }
+        let parsed: Value = serde_json::from_str(&content).unwrap();
+        let bots = parsed["bots"].as_array().unwrap();
+        let row = bots
+            .iter()
+            .find(|row| row["id"] != json!("main"))
+            .expect("the added bot");
+        assert_eq!(row["id"], json!("b1"));
+        assert_eq!(row["status"], json!("needs_you"));
+        assert_eq!(row["hasInstructions"], json!(true));
+        assert_eq!(parsed["client"]["chat"], json!("b1"));
+        assert_eq!(parsed["turns"][0]["botId"], json!("b1"));
+    }
+
+    #[test]
     fn unavailable_delivery_and_validation_match_the_feedback_contract() {
         let _guard = ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let _enabled = EnvVar::set("NOD_FEEDBACK_ENABLED", Some("false"));
@@ -4087,7 +4271,7 @@ mod tests {
         body["attachments"] = json!([{
             "name": "notes.txt",
             "mimeType": "text/plain",
-            "data": base64_encode(b"hello")
+            "data": crate::util::base64_encode(b"hello")
         }]);
         let reply = test.call(&stub, "POST", "/api/feedback", body);
         assert_eq!(reply.status, 200, "{:?}", reply.body);
@@ -4105,7 +4289,7 @@ mod tests {
         bad["attachments"] = json!([{
             "name": "notes.txt",
             "mimeType": "image/png",
-            "data": base64_encode(b"hello")
+            "data": crate::util::base64_encode(b"hello")
         }]);
         let rejected = test.call(&stub, "POST", "/api/feedback", bad);
         assert_eq!(rejected.status, 400, "{:?}", rejected.body);

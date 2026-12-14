@@ -10,7 +10,8 @@ target=$(readlink -f "$2") || exit 5
 case "$target" in "$root"|"$root"/*) ;; *) exit 6 ;; esac"#;
 
 const WRITE: &str = r#"python3 -I -c '
-import os, secrets, stat, sys
+import errno, os, secrets, stat, sys
+REASONS = {errno.ENOSPC: "no_space", errno.EDQUOT: "no_space", errno.EACCES: "permission", errno.EPERM: "permission", errno.EROFS: "read_only", errno.ENAMETOOLONG: "name_too_long", errno.EISDIR: "is_directory", errno.ENOTDIR: "not_directory", errno.ELOOP: "symlink", errno.ENOENT: "missing_base"}
 root = os.path.realpath(sys.argv[1])
 parts = [p for p in sys.argv[2].split("/") if p]
 if not parts or any(p in (".", "..") for p in parts):
@@ -52,7 +53,7 @@ try:
             os.unlink(tmp, dir_fd=fd)
         except OSError:
             pass
-        sys.stderr.write(str(error) + "\n")
+        sys.stderr.write("The workspace file operation failed (%s): %s\n" % (REASONS.get(error.errno, "unknown"), error.strerror or error))
         sys.exit(5)
 finally:
     os.close(fd)
@@ -60,7 +61,8 @@ print("Wrote %d bytes to %s" % (len(data), sys.argv[2]))
 ' "$1" "$2""#;
 
 const EDIT: &str = r#"python3 -I -c '
-import json, os, secrets, stat, sys
+import errno, json, os, secrets, stat, sys
+REASONS = {errno.ENOSPC: "no_space", errno.EDQUOT: "no_space", errno.EACCES: "permission", errno.EPERM: "permission", errno.EROFS: "read_only", errno.ENAMETOOLONG: "name_too_long", errno.EISDIR: "is_directory", errno.ENOTDIR: "not_directory", errno.ELOOP: "symlink", errno.ENOENT: "missing_base"}
 root = os.path.realpath(sys.argv[1])
 parts = [p for p in sys.argv[2].split("/") if p]
 if not parts or any(p in (".", "..") for p in parts):
@@ -114,7 +116,7 @@ try:
             os.unlink(tmp, dir_fd=fd)
         except OSError:
             pass
-        sys.stderr.write(str(error) + "\n")
+        sys.stderr.write("The workspace file operation failed (%s): %s\n" % (REASONS.get(error.errno, "unknown"), error.strerror or error))
         sys.exit(5)
 finally:
     os.close(fd)
@@ -185,6 +187,13 @@ pub enum WorkspaceQuery<'a> {
     Bash {
         command: &'a str,
     },
+    Export {
+        path: &'a str,
+        max_bytes: u64,
+    },
+    Remove {
+        path: &'a str,
+    },
 }
 
 struct WorkspaceInvocation {
@@ -205,6 +214,12 @@ impl RuntimeManager {
         }
         if !valid_thread(thread) {
             return Err("The workspace thread ID is invalid.".to_string());
+        }
+        if let Some(path) = query_path(&query).filter(|path| windows_host_path(path)) {
+            return Err(format!(
+                "That path ({}) is on the Windows host, not in the private Linux workspace. Use the files tool to access files on the owner's computer.",
+                path.trim()
+            ));
         }
         let paths = self
             .paths
@@ -268,9 +283,9 @@ impl RuntimeManager {
             &refs,
             input.as_deref(),
             match &query {
-                WorkspaceQuery::Bash { .. } | WorkspaceQuery::Copy { .. } => {
-                    timeout.min(Duration::from_secs(60))
-                }
+                WorkspaceQuery::Bash { .. }
+                | WorkspaceQuery::Copy { .. }
+                | WorkspaceQuery::Export { .. } => timeout.min(Duration::from_secs(60)),
                 _ => timeout.min(Duration::from_secs(20)),
             },
             false,
@@ -280,6 +295,9 @@ impl RuntimeManager {
         }
         if !output.success() {
             return Err(clip(&output.combined(), 4_000));
+        }
+        if matches!(query, WorkspaceQuery::Export { .. }) {
+            return Ok(output.stdout);
         }
         Ok(clip(&output.stdout, OUTPUT_CHARS))
     }
@@ -396,6 +414,34 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Option<WorkspaceInvocation>
                 input: Some(content.to_vec()),
             })
         }
+        WorkspaceQuery::Export { path, max_bytes } => {
+            let path = relative_path(path)?;
+            if path == "." {
+                return None;
+            }
+            Some(WorkspaceInvocation {
+                script: format!(
+                    "{GUARD}\n[ -f \"$target\" ] || {{ echo 'The file does not exist.' >&2; exit 7; }}\nsize=$(wc -c < \"$target\")\n[ \"$size\" -le \"$3\" ] || {{ echo 'The file is larger than the publication limit.' >&2; exit 10; }}\nbase64 -w0 \"$target\""
+                ),
+                args: vec![
+                    root.to_string(),
+                    target(root, &path)?,
+                    max_bytes.to_string(),
+                ],
+                input: None,
+            })
+        }
+        WorkspaceQuery::Remove { path } => {
+            let path = relative_path(path)?;
+            if path == "." {
+                return None;
+            }
+            Some(WorkspaceInvocation {
+                script: format!("{GUARD}\n[ -f \"$target\" ] && rm -f -- \"$target\"; exit 0"),
+                args: vec![root.to_string(), target(root, &path)?],
+                input: None,
+            })
+        }
         WorkspaceQuery::Bash { command } => {
             let command = command.trim();
             if command.is_empty() || command.len() > 4_000 || command.contains('\0') {
@@ -439,6 +485,31 @@ fn attachment_path(id: &str, name: &str) -> Option<String> {
     }
     let safe: String = safe.chars().take(80).collect();
     Some(format!("attachments/{id}-{safe}"))
+}
+
+fn query_path<'a>(query: &WorkspaceQuery<'a>) -> Option<&'a str> {
+    match query {
+        WorkspaceQuery::List { path }
+        | WorkspaceQuery::Read { path, .. }
+        | WorkspaceQuery::Find { path, .. }
+        | WorkspaceQuery::Grep { path, .. }
+        | WorkspaceQuery::Write { path, .. }
+        | WorkspaceQuery::Edit { path, .. }
+        | WorkspaceQuery::Copy { path, .. }
+        | WorkspaceQuery::Export { path, .. }
+        | WorkspaceQuery::Remove { path } => Some(path),
+        WorkspaceQuery::Bash { .. } => None,
+    }
+}
+
+fn windows_host_path(path: &str) -> bool {
+    let path = path.trim().trim_start_matches('@');
+    let bytes = path.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || path.starts_with("\\\\")
 }
 
 fn target(root: &str, path: &str) -> Option<String> {
@@ -513,6 +584,15 @@ fn clip(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_host_paths_are_recognised_and_linux_paths_are_not() {
+        assert!(windows_host_path("C:\\Users\\me\\notes.txt"));
+        assert!(windows_host_path("@d:/work/file"));
+        assert!(windows_host_path("\\\\server\\share"));
+        assert!(!windows_host_path("notes/c:/file"));
+        assert!(!windows_host_path("src/main.rs"));
+    }
 
     #[test]
     fn thread_names_are_single_safe_segments() {

@@ -14,7 +14,7 @@ Ask in chat:
 - "Every weekday at 8:00, summarize my calendar and anything urgent in my inbox."
 - "Tomorrow at 15:00, remind me to call the landlord."
 
-A schedule is **One time** or **Recurring**. Nod tells you when it is saved and when it runs next. If the same name, prompt, time and chat already exist, Nod keeps that schedule instead of adding a copy.
+A schedule is **One time** or **Recurring**. When your message doesn't ask for the schedule itself, Nod shows a card first and approving it saves the schedule only: a run can read and draft, and anything else needs your own words. Nod then confirms in a short message with the name, timing, next run and the expected cost, such as "About $1 a run, $20 a month". The cost is the median of the schedule's last 10 priced runs times its runs per month, or a note that there is no projection yet. A schedule with a name that already exists is reused, not overwritten; ask Nod to change, pause or resume it instead.
 
 The create route takes:
 
@@ -37,13 +37,19 @@ A schedule fires only while Nod runs:
 - **Windows app:** Nod must be open and the computer awake. Closing the window to the notification area is enough. **Quit Nod** stops it. Sleep stops it too.
 - **Server:** the headless process keeps running after you close a client. The machine must stay up.
 
-A one-time run that comes due while Nod was stopped runs once when Nod starts again. A recurring run that is more than 15 minutes late is saved as **skipped** and waits for its next time. A run Nod had started but didn't finish before a restart is marked failed and is not retried.
+A schedule that comes due while Nod was stopped runs once when Nod starts again, then waits for its next time. A run that starts more than 10 minutes late says how late it was and how many earlier times were skipped. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.
+
+A read that the connection service refuses with a known code is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work.
+
+The first time you connect an app, Nod plans one **Your first morning brief** for the next 08:00 in your time zone. It runs once, is hidden from the Scheduled page, and ends by offering the brief every morning. Saying yes saves a daily schedule. On the desktop app Nod shows a one-time notice that schedules need the computer awake, offering to open Nod at login and keep the computer awake when plugged in.
+
+A run that has nothing to send replies with `NO_REPLY`. A schedule that watches connected apps also counts one short line that only says so, such as "Nothing new to report.", as quiet. Either is recorded as succeeded and shows **Checked — nothing to send**. A run holds a short lease that Nod renews while it works; if the worker that was running it disappears, the run fails with a message saying so. A run with a result posts it in your chat.
 
 A scheduled run can:
 
 - read public pages in the browser, scroll, wait and take a screenshot;
 - read workspace files and run workspace read tools;
-- read a connected app tool that declares itself read-only;
+- read a connected app tool with a read-style name (a server's own read-only annotation does not count);
 - write a note in chat or create a page.
 
 It can't:
@@ -71,7 +77,7 @@ The schedule's model is the one chosen for **Schedules** in **Settings → Model
 
 ## Limits
 
-- A schedule can't create another schedule or start task sessions.
+- A schedule can't create another schedule or start a task.
 - A scheduled run can't approve a browser mutation. A change it needs waits for you in chat.
 - A scheduled run can't read Desktop, Documents or Downloads, even with local files on.
 - Nod doesn't watch app activity between runs. A schedule runs only at its saved time.

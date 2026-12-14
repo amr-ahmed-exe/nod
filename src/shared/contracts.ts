@@ -4,6 +4,7 @@ import type { TaskSuggestions } from './onboarding';
 import type { TrustBecause } from './trust';
 import type { AnswerChoices } from './answer-choices';
 import type { ModelIssue, ModelSelection, WorkKind } from './models';
+import type { Bot } from './bots';
 export type TurnStatus = 'queued' | 'running' | 'succeeded' | 'waiting' | 'failed' | 'cancelled';
 export interface Artifact {
   id: string;
@@ -64,6 +65,9 @@ export interface Message {
   taskId?: string | null;
   agent?: string;
   agentId?: string;
+  scheduleId?: string;
+  passed?: true;
+  botId?: string | null;
 }
 export type ApprovalState = 'pending' | 'working' | 'done' | 'declined' | 'expired' | 'uncertain';
 export interface MessageApproval {
@@ -92,6 +96,7 @@ export interface VerificationRequest {
   id: string;
   turnId: string;
   kind: 'payment';
+  botId?: string | null;
 }
 export interface Turn {
   id: string;
@@ -105,10 +110,12 @@ export interface Turn {
   createdAt: string;
   finishedAt?: string | null;
   error?: string | null;
+  botId?: string | null;
 }
 export interface Activity {
   turnId: string;
   taskId: string | null;
+  botId?: string | null;
   title: string | null;
   step: string | null;
   site: string | null;
@@ -270,8 +277,8 @@ export interface AppState {
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
   tasks?: Task[];
-  agents?: import('./agents').Agent[];
   rooms?: import('./rooms').Room[];
+  bots?: Bot[];
   threadId: string;
   roomId?: string | null;
   botId?: string | null;
@@ -286,6 +293,7 @@ export interface AppState {
   turns: Turn[];
   activity?: Activity[];
   phoneOffer?: PhoneOffer;
+  sleepNotice?: true;
   configuration: Configuration;
 }
 export interface PhoneOffer {
@@ -318,6 +326,7 @@ export interface Task {
   status: TaskStatus;
   question: string | null;
   questionMessageId?: string | null;
+  finishMessageId?: string | null;
   browserHandoff?: boolean;
   waitingFor: TaskWait[];
   nextCheck: string | null;
@@ -327,12 +336,12 @@ export interface Task {
   archivedAt?: string;
   unread?: number;
   messageId?: string | null;
-  finishMessageId?: string | null;
   steps?: string[];
   stepIndex?: number;
   revision?: number;
   appliedRevision?: number;
   model?: ModelSelection | null;
+  botId?: string | null;
   work?: WorkKind;
   scheduleModel?: ModelSelection;
 }
@@ -380,6 +389,9 @@ export interface Schedule {
   watch: string[] | null;
   model: ModelSelection | null;
   monthlyUsd: number | null;
+  runUsd: number | null;
+  botId?: string | null;
+  useBotModel?: boolean;
 }
 export type ScheduleObservation = {
   sourceUrl: string;
@@ -401,6 +413,7 @@ export interface ScheduleRun {
   messagePreview: string | null;
   messageText: string | null;
   attachmentMessageId: string | null;
+  quiet?: boolean;
   costUsd?: number | null;
 }
 export interface ScheduleHistory {
@@ -436,6 +449,8 @@ export interface ChannelLinkStatus {
     | 'failed';
   qr?: string;
   expiresAt?: string;
+  rescan?: boolean;
+  linkedAt?: string;
   accountHandle?: string;
   accountName?: string;
   error?: string;

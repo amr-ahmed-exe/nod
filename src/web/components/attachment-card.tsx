@@ -14,14 +14,12 @@ import {
   type AttachmentTrigger,
   type ImagePreview,
 } from './attachment-images';
-import {
-  loadPreviewPdf,
-  PdfPage,
-  type PreviewPdfDocument,
-  type PreviewPdfLoading,
-} from './attachment-pdf';
+import type { loadPreviewPdf, PreviewPdfDocument, PreviewPdfLoading } from './attachment-pdf';
 
 type LoadPdf = typeof loadPreviewPdf;
+const defaultLoadPdf: LoadPdf = async (...args) =>
+  (await import('./attachment-pdf')).loadPreviewPdf(...args);
+const LazyPdfPage = lazy(async () => ({ default: (await import('./attachment-pdf')).PdfPage }));
 const AttachmentData = lazy(() => import('./attachment-data'));
 type DataKind = ComponentProps<typeof AttachmentData>['kind'];
 const ignoreDetail = () => {};
@@ -170,13 +168,15 @@ function PdfThumbnail({
   return (
     <span className="attachment-card-preview" ref={element} aria-hidden="true">
       {document && (
-        <PdfPage
-          document={document}
-          number={1}
-          width={width + 24}
-          onError={hide}
-          onRendered={release}
-        />
+        <Suspense fallback={null}>
+          <LazyPdfPage
+            document={document}
+            number={1}
+            width={width + 24}
+            onError={hide}
+            onRendered={release}
+          />
+        </Suspense>
       )}
     </span>
   );
@@ -198,8 +198,10 @@ function DocumentCard({
   const [pages, setPages] = useState<number | null>(null);
   const [thumbnail, setThumbnail] = useState(kind === 'pdf');
   const dataThumbnail = thumbnailKinds.has(kind ?? '');
+  const wide = Boolean(item.version) && kind === 'html';
   const meta = [
-    fileType(item.name),
+    wide ? 'Page' : fileType(item.name),
+    item.version && (wide || item.version.version > 1) ? `Version ${item.version.version}` : '',
     pages ? `${pages} ${pages === 1 ? 'page' : 'pages'}` : '',
     fileSize(item.size),
   ]
@@ -210,7 +212,7 @@ function DocumentCard({
       draggable
       onDragStart={(event) => fileDrag(event, item)}
       onPointerEnter={() => prepareFile(item)}
-      className={`attachment-card is-${kind ?? 'file'}${thumbnail || dataThumbnail ? ' has-preview' : ''}${selected ? ' is-selected' : ''}`}
+      className={`attachment-card is-${kind ?? 'file'}${wide ? ' is-page' : ''}${thumbnail || dataThumbnail ? ' has-preview' : ''}${selected ? ' is-selected' : ''}`}
     >
       {thumbnail && (
         <PdfThumbnail
@@ -220,14 +222,18 @@ function DocumentCard({
           onThumbnail={setThumbnail}
         />
       )}
-      {dataThumbnail && <DataThumbnail item={item} kind={kind as DataKind} />}
+      {dataThumbnail && <DataThumbnail item={item} kind={kind as DataKind} wide={wide} />}
       <button
         type="button"
         className="attachment-card-open"
         aria-current={selected || undefined}
         onClick={(event) => onOpen({ element: event.currentTarget, keyboard: event.detail === 0 })}
       >
-        <CardDetails name={item.name} mimeType={mimeType} meta={meta} />
+        <CardDetails
+          name={wide ? (item.version?.title ?? item.name) : item.name}
+          mimeType={mimeType}
+          meta={meta}
+        />
       </button>
       <FileActions item={item} />
     </div>
@@ -269,7 +275,7 @@ export function conversationFiles(
     const presentation: ImagePreview[] =
       message.id &&
       parsed.success &&
-      !['image', 'apps', 'bug-report', 'schedule-run'].includes(parsed.data.type)
+      !['image', 'apps', 'pass', 'bug-report', 'schedule-run'].includes(parsed.data.type)
         ? [
             {
               id: `presentation:${message.id}`,
@@ -287,7 +293,7 @@ export function conversationFiles(
 
 export function MessageAttachments({
   attachments,
-  loadDocument = loadPreviewPdf,
+  loadDocument = defaultLoadPdf,
 }: {
   attachments: Artifact[];
   loadDocument?: LoadPdf;

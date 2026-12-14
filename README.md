@@ -106,10 +106,34 @@ This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8
 - **The private computer is an imported guest.** Setup installs WSL if it is missing, verifies the runtime archive, and imports it with `wsl --import` as a distro named `nod-<12 hex>`. It is not a Store distribution, so `wsl --install -d Alpine` is not the route.
 - **Small memory budgets.** The workspace and browser containers default to `1g` each, through `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`.
 - **Tray and background mode.** On Windows, closing the window hides it to the notification area while schedules keep running. **Open Nod** restores it; **Turn Off Nod** stops the app and its containers.
-- **Built-in updater.** Nod checks GitHub Releases, accepts a download only when it matches the digest GitHub publishes for the asset or its `SHA256SUMS.txt`, stages it, and applies the update on restart.
-- **Themes.** Light, dark, AMOLED, semi-AMOLED and Catppuccin Mocha, or follow the system.
-- **Bots and rooms.** Run more than one bot. Each direct room keeps its own thread, and a group room shares one thread across the bots addressed in it. The main bot gets a read-only list of the others and their summaries.
-- **Pages.** HTML pages Nod builds, such as trackers and dashboards, opened from the sidebar and refreshed by a schedule. Pages come from the mohamed0s fork.
+- **Built-in updater.** Nod checks this repository's GitHub releases, accepts a download only when it matches the digest GitHub publishes for the asset or its `SHA256SUMS.txt`, stages it, and applies it on restart.
+- **Bots and rooms.** Run more than one bot, each with its own name, instructions, memory mode and allowed apps and skills. A direct room keeps one thread per bot, and a group room shares one thread across the bots addressed in it. Nod can hand work to a bot, and removing a bot deletes its data. See [Bots](docs/src/content/docs/use/bots.md).
+- **One browser profile for each bot.** The browser container runs one Chromium per bot with its own cookies, and a window per session. Bots do not share sign-ins, and a bot that isn't browsing has no Chromium. See [Sandbox and browser isolation](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
+- **Skills, memory and first ideas.** Nod learns skills from multi-step tasks and accepts ones you add. A background learner proposes memory notes from your own messages, and a short recall brief goes with each chat turn. After setup, it suggests first tasks from your connected mail and calendar. See [Skills](docs/src/content/docs/use/skills.md) and [Memory](docs/src/content/docs/use/memory.md).
+- **Schedules and tasks.** One schedule model for one-time and recurring runs, with task hand-off from chat. See [Schedules](docs/src/content/docs/use/schedules.md).
+- **Claude plan through Claude Code.** An Anthropic connection can run through your own signed-in Claude Code program on the same computer. Nod never reads the login. See [Connect a model](docs/src/content/docs/connect/models.mdx).
+- **Presentation cards and typed approvals.** Replies can carry compare, draft, chart, map, booking and flights cards. You can answer an approval by typing in chat, Telegram or WhatsApp. Telegram and WhatsApp replies go through an outbox with retry states.
+- **Job search.** A Jobs page for postings, companies, CVs and your profile, with a LinkedIn browser helper, automatic apply with approval for each careers site, job-mail screening, an Automation tab and a weekly report. See [Job search](docs/src/content/docs/use/job-search.md).
+- **Themes.** System, Light, Dark, AMOLED, Semi-AMOLED and Catppuccin Mocha.
+- **Artifacts and pages.** Files and HTML pages Nod publishes, with versions, listed under Artifacts. Pages come from the mohamed0s fork. See [Pages](docs/src/content/docs/use/pages.md).
+- **No analytics.** The server sends no usage data. Feedback has no default recipient and stays off until an operator configures one, and conversation traces stay in the local database. Managed app sign-in still goes through a connection service that n8n hosts by default; see [Configuration](docs/src/content/docs/deploy/configuration.md#apps-and-composio).
+
+Full list and links: [This fork](docs/src/content/docs/get-started/this-fork.md).
+
+### Memory use
+
+These figures come from one Windows machine running this branch. Each is a single reading, not an average.
+
+| What was measured                       | Result                  |
+| --------------------------------------- | ----------------------- |
+| Release server binary                   | About 24 MB             |
+| Server process, idle                    | About 17 MB working set |
+| Browser container, idle                 | About 26 MiB            |
+| Browser container, one bot browsing     | About 360 MiB           |
+| Browser container, each additional bot  | About 307 MiB more      |
+| Browser container, after sessions close | About 43 MiB            |
+
+This is not a full benchmark. It does not measure task quality or speed, and it was not compared with upstream. See [Measurements and evaluations](docs/src/content/docs/how-it-works/benchmarks.mdx).
 
 <br />
 
@@ -267,16 +291,12 @@ These checks ran on the Windows machine that built this tree. Nothing here is a 
 
 | Check                                                       | Result                                              |
 | ----------------------------------------------------------- | --------------------------------------------------- |
-| `pnpm run check` (types, lint, emoji, clippy `-D warnings`) | passes                                              |
-| `pnpm run test:ui`                                          | 7 pass                                              |
-| `cargo test` (disposable PostgreSQL)                        | 291 pass                                            |
-| `cargo fmt --manifest-path nod-rs/Cargo.toml --check`       | passes                                              |
-| Clippy with `--no-default-features` (headless)              | passes                                              |
-| Release metadata tests (`.github/scripts`)                  | 5 pass                                              |
-| `pnpm --dir docs build`                                     | 86 pages, internal links valid                      |
-| Windows end to end                                          | ready on Windows 11 with an Alpine 3.21 WSL 2 guest |
-| Browser smoke test                                          | open, approved click, refused secret fill           |
-| Linux self-host Compose                                     | not run; this Windows host has no Docker daemon     |
+| `pnpm run check` (types, lint, emoji, clippy `-D warnings`) | Run before each change                              |
+| `cargo test` against a disposable PostgreSQL schema         | Run before each change                              |
+| `pnpm --dir docs build`                                     | Passes with every internal link valid               |
+| Windows end to end                                          | Ready on Windows 11 with an Alpine 3.21 WSL 2 guest |
+| Browser smoke test                                          | Open, approved click, refused secret fill           |
+| Linux self-host Compose                                     | Not run; this Windows host has no Docker daemon     |
 
 The GitHub Actions workflows in `.github/workflows` build and stage the same artifacts from the same commands. This tree has not been run through them, and its results should not be read as a CI run.
 
@@ -299,6 +319,14 @@ The GitHub Actions workflows in `.github/workflows` build and stage the same art
 <br />
 
 No. It is a community fork of Nod published by `amr-ahmed-exe`. Upstream Nod is `n8n-io/nod`; [NOTICE](NOTICE) lists the upstream copyright, the fork's changes and the third-party components. The code stays under the [Apache License 2.0](LICENSE).
+
+</details>
+
+<details>
+<summary><strong>Does it send data to n8n?</strong></summary>
+<br />
+
+Not by default, except one thing. Managed app sign-in (Gmail, Outlook and other Composio apps) goes through a connection service that n8n hosts, and through Composio. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use your own. Nod sends no usage analytics, feedback and traces have no default destination, and update checks go to this repository's GitHub releases. See [Your data and privacy](docs/src/content/docs/trust/privacy.md).
 
 </details>
 
@@ -338,7 +366,7 @@ A step that only reads runs directly. A step that can commit, sign in, reuse a s
 <summary><strong>Can it make mistakes?</strong></summary>
 <br />
 
-Yes. The trust check is a model's judgement, and this is an early preview. That is why it asks before anything you didn't ask for, why a failed or interrupted action is never re-run on its own, and why every action is on record. Read the approvals and keep a backup of the data folder.
+Yes. The trust check is a set of fixed rules, and a rule can be wrong, and this is an early preview. That is why it asks before anything you didn't ask for, why a failed or interrupted action is never re-run on its own, and why every action is on record. Read the approvals and keep a backup of the data folder.
 
 </details>
 

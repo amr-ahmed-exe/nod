@@ -149,8 +149,6 @@ export interface TypedLogin {
   password: string;
 }
 export interface Computer {
-  bindProfile(threadId: string, profileId: string): Promise<void>;
-  deleteProfile(profileId: string): Promise<void>;
   act(threadId: string, input: BrowserAction, signal?: AbortSignal): Promise<BrowserObservation>;
   download(
     threadId: string,
@@ -162,7 +160,11 @@ export interface Computer {
     input: BrowserUploadInput,
     signal?: AbortSignal,
   ): Promise<BrowserObservation>;
-  screenshot(threadId: string, signal?: AbortSignal): Promise<Buffer | null>;
+  screenshot(
+    threadId: string,
+    signal?: AbortSignal,
+    format?: 'png' | 'jpeg',
+  ): Promise<Buffer | null>;
   control(
     threadId: string,
     input: BrowserHandoffInput,
@@ -199,6 +201,8 @@ export interface Computer {
   hold(threadId: string, held: boolean): Promise<void>;
   close(threadId: string): Promise<void>;
   clear(threadId: string): Promise<void>;
+  bind?(threadId: string, botId: string): void;
+  retire?(botId: string): Promise<void>;
   discard(threadId: string): Promise<void>;
   dispose(): Promise<void>;
 }

@@ -107,11 +107,21 @@ wsl --list --verbose
 
 A `nod-<id>` entry should exist. Don't start or stop it with another distribution's commands, and don't change your default WSL distribution: Nod addresses its distribution by name. If the entry is missing, reopen Nod and let setup import the runtime again.
 
+### Nod's private computer started, but its container engine would not start
+
+A computer that stopped uncleanly can leave its container engine failed, for example after a power loss or when Windows ended WSL while it was running. While the computer starts, Nod removes the engine's stale process and socket files and starts the engine again up to five times. If the engine still does not answer, setup stops with `NOD_COMPUTER_DOCKER_UNAVAILABLE` and shows the engine's last log line. Select **Try again** first.
+
+If the same error returns, the computer's disk may be damaged. Select **Show startup log**, then [report a bug](#report-a-bug-with-a-diagnostic-report) and paste the lines around the error into your description. To set up a new private computer, select **Reset private computer…** and confirm. This permanently deletes your workspace files, the tools Nod installed there and the browser profiles in Nod's browser, including the sites you signed in to. Your conversations, memory, settings and connected apps stay, because Nod keeps them outside the private computer.
+
 ### Windows keeps offering the same update
 
 Quit Nod from the tray, then download and run the newest installer over the existing app. Don't uninstall or delete your data first. If Windows blocks the installer, check the publisher and the file's signature before allowing it.
 
 ## Server
+
+### A request is rejected as too large or too slow
+
+Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that keeps arriving but takes longer than five minutes gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it, so a proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and replies that carry a file download are never compressed or buffered.
 
 ### The server container is unhealthy
 
@@ -188,7 +198,7 @@ ChatGPT model sign-in uses a separate flow. Follow its [remote callback instruct
 
 ### WhatsApp Cloud API needs a public HTTPS callback
 
-Meta's WhatsApp Cloud API delivers messages to a public HTTPS address. A local desktop assistant has no public callback, and the desktop app doesn't relay webhooks. Expose only the `/api/webhooks/whatsapp` route if you need that mode. The WhatsApp QR connection uses an outbound connection and does not need a public URL.
+Meta's WhatsApp Cloud API delivers messages to a public HTTPS address. A local desktop assistant has no public callback, and the desktop app doesn't relay webhooks. Expose only the `/api/webhooks/whatsapp` route if you need that mode.
 
 Telegram doesn't need one. Leave **Public HTTPS callback** blank and Nod receives Telegram messages locally.
 
@@ -223,7 +233,7 @@ Ask Nod to check the result in the app or website before you try again. See [One
 
 ### Report a bug with a diagnostic report
 
-Select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**, or by replying "send" in Telegram or WhatsApp. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the tray menu. The dialog names the recipient before you send: the Nod team at n8n by default, or your operator's configured collector.
+Feedback has no default recipient in this build. **Report bug** sends a report only when the operator has set `NOD_FEEDBACK_URL` and `NOD_FEEDBACK_RECEIPT_URL_PREFIX`; otherwise the dialog says feedback isn't configured and nothing leaves your computer. To report a problem to the maintainers, open a GitHub issue. When a collector is configured, select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**, or by replying "send" in Telegram or WhatsApp. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the tray menu. The dialog names the recipient before you send.
 
 If the workspace crashes, use **Report bug** on the error screen before **Reload Nod** to include the captured error.
 
@@ -243,7 +253,7 @@ Select **Review** to inspect the exact attachment, or untick the checkbox to omi
 
 A new desktop draft includes a screenshot when capture is available. Private screens, embedded browsers, open dialogs, and unsent text or files prevent capture. Review, annotate, or remove the screenshot before sending. Check your feedback text and attachments for personal information. Never add API keys, passwords, or your settings file.
 
-To report a bug, use the [bug report form](https://github.com/n8n-io/nod/issues/new/choose). Report a vulnerability privately, as the [security policy](https://github.com/n8n-io/nod/blob/main/SECURITY.md) describes.
+To report a bug, use the [bug report form](https://github.com/amr-ahmed-exe/nod/issues/new/choose). Report a vulnerability privately, as the [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md) describes.
 
 ### Report contents and limits
 

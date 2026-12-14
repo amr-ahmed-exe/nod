@@ -7,6 +7,7 @@ const COLLECTION: &str = "approvals";
 #[cfg(test)]
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
+const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
 const TTL_MINUTES: i64 = 10;
 const TITLE_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 500;
@@ -21,9 +22,10 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if ctx.path == "/api/approvals" && ctx.method == "GET" {
         let thread = ctx.param("threadId");
-        return Some(Reply::ok(json!({
-            "approvals": list(ctx.store, thread.as_deref())
-        })));
+        return Some(match list(ctx.store, thread.as_deref()) {
+            Ok(rows) => Reply::ok(json!({ "approvals": rows })),
+            Err(error) => Reply::error(500, error),
+        });
     }
     let rest = ctx.path.strip_prefix("/api/approvals/")?;
     let id = rest.strip_suffix("/decision")?;
@@ -116,28 +118,27 @@ pub fn request_with_preview(
     let at = iso_now();
     let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &at);
     let ttl_start = crate::util::iso(crate::util::now() - chrono::Duration::minutes(TTL_MINUTES));
-    for approval in store.all(COLLECTION) {
-        if text(&approval, "owner") != crate::api::OWNER
-            || text(&approval, "threadId") != thread
-            || text(&approval, "hash") != hash
+    let in_thread = store.try_matching_any(COLLECTION, &[("threadId", &[thread.to_string()])])?;
+    for approval in in_thread.iter() {
+        if text(approval, "owner") != crate::api::OWNER
+            || text(approval, "threadId") != thread
+            || text(approval, "hash") != hash
         {
             continue;
         }
-        let status = text(&approval, "status");
+        let status = text(approval, "status");
         if status == "denied" || status == "expired" || status == "failed" {
-            if text(&approval, "createdAt") > ttl_start {
-                return Ok(public_view(&approval));
+            if text(approval, "createdAt") > ttl_start {
+                return Ok(public_view(approval));
             }
             continue;
         }
-        return Ok(public_view(&approval));
+        return Ok(public_view(approval));
     }
-    let pending = store
-        .all(COLLECTION)
-        .into_iter()
+    let pending = in_thread
+        .iter()
         .filter(|approval| {
             text(approval, "owner") == crate::api::OWNER
-                && text(approval, "threadId") == thread
                 && text(approval, "status") == "pending"
                 && !is_expired(approval)
         })
@@ -175,10 +176,23 @@ pub fn request_with_preview(
 
 fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
     let decision = text(&ctx.body, "decision");
+    let reason = text(&ctx.body, "reason");
+    decide_as(ctx, id, &decision, &reason)
+}
+
+pub(super) fn decide_text(ctx: &Ctx, id: &str, allow: bool) -> Result<Value, (u16, String)> {
+    decide_as(ctx, id, if allow { "allow" } else { "deny" }, "")
+}
+
+pub(super) fn card_only(kind: &str) -> bool {
+    CARD_ONLY.iter().any(|word| kind.contains(word))
+}
+
+fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {
     if decision != "allow" && decision != "deny" {
         return Err((400, "Choose allow or deny.".to_string()));
     }
-    let reason = clip(&text(&ctx.body, "reason"), REASON_CHARS);
+    let reason = clip(reason, REASON_CHARS);
     let reason_opt = (!reason.is_empty()).then_some(reason.as_str());
     if decision == "deny" {
         return match ctx
@@ -252,6 +266,13 @@ fn execute(
                 .ok_or_else(|| "The approval is missing the schedule.".to_string())?;
             Ok(super::schedules::delete_by_id(store, id))
         }
+        "bot_create" | "bot_update" | "bot_archive" => {
+            Ok(super::bot_tool::execute_approved(store, live, kind, action))
+        }
+        "schedule_create" => Ok(super::schedules::create_approved(store, live, action)),
+        "schedule_update" => Ok(super::schedules::update_approved(store, live, action)),
+        "schedule_pause" => Ok(super::schedules::pause_approved(store, live, action)),
+        "schedule_resume" => Ok(super::schedules::resume_approved(store, live, action)),
         "local_file_move" | "local_file_export" | "local_file_trash" | "local_file_write"
         | "local_file_edit" | "local_file_folder" => {
             if !super::local_files::tool_available(store) {
@@ -269,25 +290,34 @@ fn execute(
                 _ => super::local_files::trash_approved(store, action),
             })
         }
+        "job_apply_site" => super::job_apply::approve_site(store, action),
+        "job_limits" => super::jobs::ops::limits_approved(store, action),
+        super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
+        super::memory::added::APPROVED_KIND => {
+            super::memory::added::execute_approved(store, action)
+        }
         kind if kind.starts_with("browser_") => {
-            super::browser::execute_approved(runtime, live, kind, action)
+            super::browser::execute_approved(store, runtime, live, kind, action)
         }
         other => Err(format!("An approval for {other} cannot be run yet.")),
     }
 }
 
-pub fn list(store: &Store, thread: Option<&str>) -> Vec<Value> {
+pub fn list(store: &Store, thread: Option<&str>) -> Result<Vec<Value>, String> {
     let now = iso_now();
-    let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &now);
-    let mut rows: Vec<Value> = store
-        .all(COLLECTION)
+    store.expire_pending_approvals_tx(crate::api::OWNER, &now)?;
+    let limit = LIST_LIMIT as i64 * 4;
+    let newest = match thread {
+        Some(thread) => store.try_newest_in_thread(COLLECTION, thread, limit)?,
+        None => store.try_newest_by_field(COLLECTION, "owner", crate::api::OWNER, limit)?,
+    };
+    let mut rows: Vec<Value> = newest
         .into_iter()
         .filter(|approval| text(approval, "owner") == crate::api::OWNER)
-        .filter(|approval| thread.is_none_or(|value| text(approval, "threadId") == value))
         .collect();
     rows.sort_by_key(|approval| std::cmp::Reverse(text(approval, "createdAt")));
     rows.truncate(LIST_LIMIT);
-    rows.iter().map(public_view).collect()
+    Ok(rows.iter().map(public_view).collect())
 }
 
 fn public_view(approval: &Value) -> Value {
@@ -417,6 +447,63 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_app_approval_is_uncertain_and_never_runs_again() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-app-approval";
+        let mut query = HashMap::new();
+        query.insert("threadId".to_string(), thread.to_string());
+        store
+            .put(
+                "apps",
+                "app-closed",
+                &json!({
+                    "id": "app-closed",
+                    "name": "Mail",
+                    "status": "connected",
+                    "accessPaths": [{ "endpoint": "http://127.0.0.1:9/mcp", "local": true }]
+                }),
+            )
+            .unwrap();
+
+        let view = request(
+            &store,
+            thread,
+            super::super::apps::APPROVED_TOOL_KIND,
+            "Run MAIL_SEND_EMAIL in Mail",
+            "Allow one call.",
+            json!({ "connectionId": "app-closed", "tool": "MAIL_SEND_EMAIL", "input": { "to": "someone@example.com" } }),
+        )
+        .unwrap();
+        let path = format!("/api/approvals/{}/decision", text(&view, "id"));
+
+        let first = dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        assert_eq!(first.body["status"], json!("uncertain"), "{:?}", first.body);
+
+        let second = dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(second.status, 409, "{:?}", second.body);
+    }
+
+    #[test]
     fn action_hash_ignores_key_order_and_keeps_the_kind() {
         let left = json!({ "scheduleId": "abc", "title": "9am reminder" });
         let right = json!({ "title": "9am reminder", "scheduleId": "abc" });
@@ -435,6 +522,186 @@ mod tests {
                 &json!({ "scheduleId": "abd", "title": "9am reminder" })
             )
         );
+    }
+
+    #[test]
+    fn schedule_create_without_the_owner_words_asks_and_saves_only_on_approval() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let args = json!({
+            "title": "Price check",
+            "prompt": "Check the price of the flight",
+            "cron": "0 9,17 * * 1-5"
+        });
+        let asked = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["status"], "approval_required");
+        assert!(store.all("schedules").is_empty());
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let stored = store.get(COLLECTION, &approval_id).unwrap();
+        assert!(
+            !stored["preview"]
+                .as_str()
+                .unwrap()
+                .contains("Check the price")
+        );
+        assert!(
+            stored["preview"]
+                .as_str()
+                .unwrap()
+                .contains("Every weekday at 9:00 AM and 5:00 PM")
+        );
+
+        let again = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        let again: Value = serde_json::from_str(&again.content).unwrap();
+        assert_eq!(again["approvalId"], payload["approvalId"]);
+
+        let path = format!("/api/approvals/{approval_id}/decision");
+        let allow = || {
+            dispatch(&request_ctx(
+                "POST",
+                &path,
+                &HashMap::new(),
+                json!({ "decision": "allow" }),
+                &store,
+                &live,
+                &runtime,
+            ))
+        };
+        let decided = allow();
+        assert_eq!(decided.status, 200, "{:?}", decided.body);
+        assert_eq!(decided.body["status"], "done");
+        assert_eq!(store.all("schedules").len(), 1);
+        assert_eq!(allow().status, 409);
+        assert_eq!(store.all("schedules").len(), 1);
+
+        let declined_args = json!({ "title": "Declined", "prompt": "Never", "cron": "0 7 * * *" });
+        let declined =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, &declined_args);
+        let declined: Value = serde_json::from_str(&declined.content).unwrap();
+        let decline_path = format!(
+            "/api/approvals/{}/decision",
+            declined["approvalId"].as_str().unwrap()
+        );
+        let denied = dispatch(&request_ctx(
+            "POST",
+            &decline_path,
+            &HashMap::new(),
+            json!({ "decision": "deny" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(denied.status, 200);
+        assert_eq!(store.all("schedules").len(), 1);
+
+        let multiline = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            true,
+            false,
+            &json!({ "title": "Two\nlines", "prompt": "x", "cron": "0 7 * * *" }),
+        );
+        assert!(multiline.is_error);
+        let hidden = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            true,
+            false,
+            &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
+        );
+        assert!(hidden.is_error);
+    }
+
+    fn answer_text(ctx: &Ctx, thread: &str, message: &str) -> Option<Result<Value, (u16, String)>> {
+        let result = std::cell::RefCell::new(None);
+        super::super::approval_reply::answer_with(
+            ctx.store,
+            thread,
+            message,
+            &super::super::approval_reply::Target::Latest,
+            &|_| None,
+            &|id, allow| {
+                let decided = decide_text(ctx, id, allow);
+                let outcome = decided
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|(_, text)| text.clone());
+                *result.borrow_mut() = Some(decided);
+                outcome
+            },
+        )?;
+        result.into_inner()
+    }
+
+    #[test]
+    fn a_plain_yes_or_no_answers_only_the_one_pending_approval_of_the_thread() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-text-answer";
+        let query = HashMap::new();
+        let ctx = request_ctx(
+            "POST",
+            "/api/messages",
+            &query,
+            Value::Null,
+            &store,
+            &live,
+            &runtime,
+        );
+        assert!(answer_text(&ctx, thread, "yes").is_none());
+
+        let schedule =
+            schedules::create_from_chat(&store, &live, "Evening note", "0 18 * * *", "Note")
+                .unwrap();
+        let schedule_id = text(&schedule, "id");
+        let pending = schedules::delete_tool(
+            &store,
+            &live,
+            thread,
+            true,
+            "tidy my tasks",
+            &json!({ "schedule": "Evening note" }),
+        );
+        assert!(!pending.is_error, "{}", pending.content);
+        assert!(answer_text(&ctx, "another-thread", "yes").is_none());
+        assert!(answer_text(&ctx, thread, "maybe").is_none());
+        assert!(answer_text(&ctx, thread, "yes").is_none());
+        store
+            .put(
+                "messages",
+                "m-assistant",
+                &json!({ "id": "m-assistant", "threadId": thread, "role": "assistant", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "m-user",
+                &json!({ "id": "m-user", "threadId": thread, "role": "user", "createdAt": crate::util::iso(crate::util::now() + chrono::Duration::seconds(5)) }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "m-assistant-2",
+                &json!({ "id": "m-assistant-2", "threadId": thread, "role": "assistant", "createdAt": crate::util::iso(crate::util::now() + chrono::Duration::seconds(6)) }),
+            )
+            .unwrap();
+        assert!(answer_text(&ctx, thread, "yes").is_none());
+        store.delete("messages", "m-user");
+        store.delete("messages", "m-assistant-2");
+        let answered = answer_text(&ctx, thread, "yes").unwrap().unwrap();
+        assert_eq!(answered["status"], "done");
+        assert!(!store.exists("schedules", &schedule_id));
+        assert!(answer_text(&ctx, thread, "yes").is_none());
     }
 
     #[test]
@@ -529,7 +796,7 @@ mod tests {
         );
         assert!(!covered_result.is_error, "{}", covered_result.content);
         assert!(!store.exists("schedules", &covered_id));
-        assert_eq!(list(&store, Some(thread)).len(), 1);
+        assert_eq!(list(&store, Some(thread)).expect("list").len(), 1);
 
         let denied_schedule =
             schedules::create_from_chat(&store, &live, "Old reminders", "0 7 * * *", "Old prompt")
@@ -587,7 +854,7 @@ mod tests {
         let mut stored = store.get(COLLECTION, &expiring_approval).unwrap();
         stored["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
         store.put(COLLECTION, &expiring_approval, &stored).unwrap();
-        let swept = list(&store, Some(thread));
+        let swept = list(&store, Some(thread)).expect("list");
         let expired = swept
             .iter()
             .find(|row| text(row, "id") == expiring_approval)
@@ -620,11 +887,15 @@ mod tests {
         );
         let crash_body: Value = serde_json::from_str(&crash_pending.content).unwrap();
         let crash_approval = crash_body["approvalId"].as_str().unwrap().to_string();
-        assert!(store.put_once(
-            CLAIMS,
-            &crash_approval,
-            &json!({ "approvalId": &crash_approval, "at": iso_now() })
-        ));
+        assert!(
+            store
+                .put_once(
+                    CLAIMS,
+                    &crash_approval,
+                    &json!({ "approvalId": &crash_approval, "at": iso_now() })
+                )
+                .unwrap()
+        );
         let crash_path = format!("/api/approvals/{crash_approval}/decision");
         let crashed = dispatch(&request_ctx(
             "POST",
@@ -835,5 +1106,172 @@ mod tests {
             json!("executing")
         );
         drop(receipt);
+    }
+
+    fn apply_chat(store: &Store, id: &str, name: &str, thread: &str) {
+        store
+            .put(
+                "job_companies",
+                id,
+                &json!({ "id": id, "owner": crate::api::OWNER, "name": name, "key": name.to_lowercase(), "status": "no_luck", "applySessionId": thread }),
+            )
+            .unwrap();
+    }
+
+    fn decide_with(store: &Arc<Store>, live: &Arc<Live>, id: &str, decision: &str) -> Reply {
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let query = HashMap::new();
+        let path = format!("/api/approvals/{id}/decision");
+        dispatch(&request_ctx(
+            "POST",
+            &path,
+            &query,
+            json!({ "decision": decision }),
+            store,
+            live,
+            &runtime,
+        ))
+    }
+
+    #[test]
+    fn an_apply_site_approval_covers_one_company_and_one_site_and_runs_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        apply_chat(&store, "company-a", "Acme", "chat-a");
+        apply_chat(&store, "company-b", "Beta", "chat-b");
+        let step = "https://boards.example.com/acme/senior-engineer";
+        assert!(super::super::job_apply::site_gate(&store, &live, "plain-chat", step).is_none());
+        let asked = super::super::job_apply::site_gate(&store, &live, "chat-a", step).unwrap();
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["status"], "approval_required");
+        let id = payload["approvalId"].as_str().unwrap().to_string();
+        let card = store.get(COLLECTION, &id).unwrap();
+        assert_eq!(card["kind"], "job_apply_site");
+        assert_eq!(card["action"]["site"], "https://boards.example.com/acme");
+        assert_eq!(card["action"]["companyId"], "company-a");
+        assert!(store.get("job_companies", "company-a").unwrap()["applyOrigins"].is_null());
+
+        let allowed = decide_with(&store, &live, &id, "allow");
+        assert_eq!(allowed.status, 200, "{:?}", allowed.body);
+        assert_eq!(allowed.body["status"], "done");
+        assert_eq!(decide_with(&store, &live, &id, "allow").status, 409);
+        let origins = store.get("job_companies", "company-a").unwrap()["applyOrigins"].clone();
+        assert_eq!(origins, json!(["https://boards.example.com/acme"]));
+
+        assert!(super::super::job_apply::site_gate(&store, &live, "chat-a", step).is_none());
+        let other_site = "https://boards.example.com/other/1";
+        assert!(super::super::job_apply::site_gate(&store, &live, "chat-a", other_site).is_some());
+        let other_company =
+            super::super::job_apply::site_gate(&store, &live, "chat-b", step).unwrap();
+        assert!(other_company.content.contains("approval_required"));
+        let unknown = super::super::job_apply::site_gate(
+            &store,
+            &live,
+            "chat-a",
+            "https://boards.greenhouse.io/embed/job_app",
+        )
+        .unwrap();
+        assert!(unknown.is_error, "{}", unknown.content);
+        assert!(unknown.content.contains("which company"));
+
+        let denied_id =
+            serde_json::from_str::<Value>(&other_company.content).unwrap()["approvalId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        assert_eq!(decide_with(&store, &live, &denied_id, "deny").status, 200);
+        let refused = super::super::job_apply::site_gate(&store, &live, "chat-b", step).unwrap();
+        assert!(refused.is_error, "{}", refused.content);
+        assert!(store.get("job_companies", "company-b").unwrap()["applyOrigins"].is_null());
+    }
+
+    #[test]
+    fn a_job_limit_change_asks_unless_the_owner_gave_the_exact_numbers() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let run = |prompt: &str, args: Value| {
+            super::super::job_tool::run(
+                &super::super::job_tool::ToolCtx {
+                    store: &store,
+                    live: &live,
+                    thread: "chat-limits",
+                    turn_id: "turn-limits",
+                    owner_started: true,
+                    schedule_id: None,
+                    owner_prompt: prompt,
+                },
+                &args,
+            )
+        };
+        let daily =
+            || super::super::jobs::profile_state(&store)["profile"]["applyLimits"]["daily"].clone();
+        assert_eq!(daily(), json!(3));
+        let ask = json!({ "action": "profile_update", "profile": { "name": "Ada", "applyLimits": { "daily": 8 } } });
+        let asked = run("Update my profile", ask.clone());
+        assert!(!asked.is_error, "{}", asked.content);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        assert_eq!(payload["data"]["limits"]["status"], "approval_required");
+        assert_eq!(payload["data"]["profile"]["name"], "Ada");
+        assert_eq!(daily(), json!(3));
+        let id = payload["data"]["limits"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let stored = store.get(COLLECTION, &id).unwrap();
+        assert_eq!(stored["kind"], "job_limits");
+        assert_eq!(
+            stored["action"]["change"],
+            json!({ "applyLimits": { "daily": 8 } })
+        );
+        let again = run("Update my profile", ask.clone());
+        assert_eq!(
+            serde_json::from_str::<Value>(&again.content).unwrap()["data"]["limits"]["approvalId"],
+            json!(id)
+        );
+        let approved = decide_with(&store, &live, &id, "allow");
+        assert_eq!(approved.body["status"], "done", "{:?}", approved.body);
+        assert_eq!(daily(), json!(8));
+        assert_eq!(decide_with(&store, &live, &id, "allow").status, 409);
+
+        let wrong = run(
+            "Apply to 5 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 6 } } }),
+        );
+        assert!(
+            wrong.content.contains("approval_required"),
+            "{}",
+            wrong.content
+        );
+        assert_eq!(daily(), json!(8));
+        let exact = run(
+            "Please apply to 6 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 6 } } }),
+        );
+        assert!(
+            !exact.is_error && !exact.content.contains("approval_required"),
+            "{}",
+            exact.content
+        );
+        assert_eq!(daily(), json!(6));
+
+        let stale = run(
+            "Update my profile",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 2 } } }),
+        );
+        let stale_id =
+            serde_json::from_str::<Value>(&stale.content).unwrap()["data"]["limits"]["approvalId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        run(
+            "Apply to 7 companies a day",
+            json!({ "action": "profile_update", "profile": { "applyLimits": { "daily": 7 } } }),
+        );
+        let late = decide_with(&store, &live, &stale_id, "allow");
+        assert_eq!(late.body["status"], "failed", "{:?}", late.body);
+        assert_eq!(daily(), json!(7));
     }
 }

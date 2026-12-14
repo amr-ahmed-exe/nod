@@ -1,5 +1,5 @@
-use super::computer_use::{TrustCheckInput, TrustGuard};
-use super::{Ctx, Reply, text};
+use super::trust::{Gate, TrustCheckInput, TrustGuard, browser_step_gate};
+use super::{Ctx, Reply, bots, text};
 use crate::db::Store;
 use crate::llm::ToolExecResult;
 use crate::runtime::browser_bridge::BridgeError;
@@ -40,21 +40,6 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "accept_dialog",
     "dismiss_dialog",
     "screenshot",
-];
-
-const MUTATING_ACTIONS: &[&str] = &[
-    "click",
-    "fill",
-    "type",
-    "press",
-    "select",
-    "check",
-    "uncheck",
-    "hover",
-    "drag",
-    "evaluate",
-    "accept_dialog",
-    "dismiss_dialog",
 ];
 
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
@@ -128,6 +113,13 @@ fn browser_error_message(code: Option<&str>) -> Option<&'static str> {
         "browser_dialog_open" => Some(
             "A JavaScript dialog blocks the page, so the action did not run. Take a snapshot to read it, then use accept_dialog or dismiss_dialog.",
         ),
+        "browser_start_failed" => Some("The workspace browser could not start, so no page opened."),
+        "browser_restarted" => Some(
+            "The workspace browser stopped answering, so Nod restarted it and no page opened. Open the website again.",
+        ),
+        "browser_sessions_busy" => Some(
+            "The browser sessions are busy, so no page opened. Finish an open browser task and retry.",
+        ),
         "locked" => Some("The private browser is locked."),
         "cancelled" => Some("The browser action was cancelled."),
         _ => None,
@@ -162,7 +154,6 @@ fn handoff_failure(error: BridgeError, fallback: &str) -> Reply {
     Reply::json(409, body)
 }
 
-/// Handles `/api/browser` and `/api/browser-handoff` routes strictly against live runtime health.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;
@@ -344,9 +335,19 @@ fn active_handoff_browser(ctx: &Ctx, turn_id: &str) -> Option<String> {
     if recorded { Some(browser) } else { None }
 }
 
-fn origin_for(runtime: &crate::runtime::RuntimeManager, browser: &str) -> Option<String> {
+fn origin_for(
+    store: &Store,
+    runtime: &crate::runtime::RuntimeManager,
+    browser: &str,
+) -> Option<String> {
     runtime
-        .browser_request(browser, "currentPage", None, READING_TIMEOUT)
+        .browser_request(
+            &bots::browser_bot(store, browser),
+            browser,
+            "currentPage",
+            None,
+            READING_TIMEOUT,
+        )
         .ok()
         .and_then(|page| {
             page.get("origin")
@@ -357,11 +358,13 @@ fn origin_for(runtime: &crate::runtime::RuntimeManager, browser: &str) -> Option
 }
 
 fn browser_snapshot(
+    store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     browser: &str,
     runtime_status: Option<&Value>,
 ) -> Reply {
-    match runtime.browser_request(browser, "screenshot", None, SCREENSHOT_TIMEOUT) {
+    let bot = bots::browser_bot(store, browser);
+    match runtime.browser_request(&bot, browser, "screenshot", None, SCREENSHOT_TIMEOUT) {
         Ok(Value::Null) => Reply::error(404, "No browser view is available yet."),
         Ok(Value::String(encoded)) => match decode_base64(&encoded) {
             Some(bytes) if valid_png(&bytes) => Reply::bytes(200, bytes, "image/png".to_string()),
@@ -391,6 +394,18 @@ fn valid_png(bytes: &[u8]) -> bool {
     !bytes.is_empty()
         && bytes.len() <= SCREEN_BYTES
         && bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+fn valid_jpeg(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= SCREEN_BYTES && bytes.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+fn valid_frame(bytes: &[u8]) -> bool {
+    bytes.len() >= FRAME_MIN_BYTES && (valid_png(bytes) || valid_jpeg(bytes))
+}
+
+fn frame_input() -> Option<Value> {
+    Some(json!({ "format": "jpeg" }))
 }
 
 fn unready_from(runtime_status: Option<&Value>, fallback: String) -> Reply {
@@ -557,7 +572,12 @@ fn screenshot(ctx: &Ctx) -> Reply {
         );
     }
     let runtime_status = ctx.runtime.status_json();
-    let mut reply = browser_snapshot(ctx.runtime.as_ref(), &browser, Some(&runtime_status));
+    let mut reply = browser_snapshot(
+        ctx.store,
+        ctx.runtime.as_ref(),
+        &browser,
+        Some(&runtime_status),
+    );
     if reply.status == 200 {
         if let Some(live) = ctx.live.browser_thread()
             && live != browser
@@ -627,22 +647,25 @@ fn action(ctx: &Ctx) -> Reply {
             }),
         );
     }
-    if MUTATING_ACTIONS.contains(&kind) {
-        let bridge_input = match bind_mutation_to_page(ctx.runtime.as_ref(), &thread, bridge_input)
-        {
-            Ok(input) => input,
-            Err(error) => return bridge_reply(error),
-        };
+    if browser_step_gate(false, kind) == Gate::Ask {
+        let bridge_input =
+            match bind_mutation_to_page(ctx.store, ctx.runtime.as_ref(), &thread, bridge_input) {
+                Ok(input) => input,
+                Err(error) => return bridge_reply(error),
+            };
         let card = request_browser_approval(ctx.store, &thread, kind, bridge_input);
         let body = serde_json::from_str(&card.content)
             .unwrap_or_else(|_| json!({ "error": card.content, "status": "approval_required" }));
         return Reply::json(403, body);
     }
 
-    match ctx
-        .runtime
-        .browser_request(&thread, "act", Some(bridge_input), ACTION_TIMEOUT)
-    {
+    match ctx.runtime.browser_request(
+        &bots::browser_bot(ctx.store, &thread),
+        &thread,
+        "act",
+        Some(bridge_input),
+        ACTION_TIMEOUT,
+    ) {
         Ok(result) => {
             ctx.live.set_browser_thread(&thread);
             ctx.refresh();
@@ -997,16 +1020,6 @@ fn sensitive_selector(selector: &str) -> bool {
     .any(|word| lower.contains(word))
 }
 
-fn scheduled_gate(scheduled: bool, action: &str) -> Result<(), String> {
-    if scheduled && MUTATING_ACTIONS.contains(&action) {
-        return Err(
-            "A scheduled run cannot click, type or change a page. Ask the owner in chat."
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 fn approval_title(action: &str) -> &'static str {
     match action {
         "click" => "Click a page control",
@@ -1068,11 +1081,13 @@ fn approval_preview(action: &str, input: &Value) -> String {
 }
 
 fn bind_mutation_to_page(
+    store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     thread: &str,
     mut input: Value,
 ) -> Result<Value, BridgeError> {
-    let page = runtime.browser_request(thread, "currentPage", None, READING_TIMEOUT)?;
+    let bot = bots::browser_bot(store, thread);
+    let page = runtime.browser_request(&bot, thread, "currentPage", None, READING_TIMEOUT)?;
     let Some(page) = page.as_object() else {
         return Err(BridgeError::unavailable(
             "Open a page before asking the owner to change it.",
@@ -1149,6 +1164,7 @@ fn value_text(value: &Value, key: &str) -> String {
 }
 
 pub fn execute_approved(
+    store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     live: &Live,
     kind: &str,
@@ -1173,7 +1189,13 @@ pub fn execute_approved(
         return Err("The approval does not match this browser action.".to_string());
     }
     live.set_browser_state(thread, None);
-    match runtime.browser_request(thread, "act", Some(input), ACTION_TIMEOUT) {
+    match runtime.browser_request(
+        &bots::browser_bot(store, thread),
+        thread,
+        "act",
+        Some(input),
+        ACTION_TIMEOUT,
+    ) {
         Ok(result) => {
             let url = value_text(&result, "url");
             Ok(json!({ "ok": true, "url": url }))
@@ -1217,8 +1239,9 @@ pub fn tool(
             TOOL_ACTIONS.join(", ")
         ));
     }
-    if let Err(error) = scheduled_gate(scheduled, action) {
-        return tool_failure(error);
+    let gate = browser_step_gate(scheduled, action);
+    if let Gate::Refuse(error) = &gate {
+        return tool_failure(error.clone());
     }
     let Some(runtime) = live.runtime() else {
         return tool_failure("The private computer is not ready yet.");
@@ -1229,7 +1252,13 @@ pub fn tool(
     let title = prompt_title(owner_prompt);
 
     if action == "screenshot" {
-        let result = match runtime.browser_request(thread, "screenshot", None, SCREENSHOT_TIMEOUT) {
+        let result = match runtime.browser_request(
+            &bots::browser_bot(store, thread),
+            thread,
+            "screenshot",
+            None,
+            SCREENSHOT_TIMEOUT,
+        ) {
             Ok(value) => value,
             Err(error) => return bridge_tool_failure(error),
         };
@@ -1302,16 +1331,29 @@ pub fn tool(
         return tool_failure(reason);
     }
 
-    if MUTATING_ACTIONS.contains(&action) {
-        let input = match bind_mutation_to_page(runtime.as_ref(), thread, input) {
+    if gate == Gate::Ask {
+        let input = match bind_mutation_to_page(store, runtime.as_ref(), thread, input) {
             Ok(input) => input,
             Err(error) => return bridge_tool_failure(error),
         };
+        let page = input
+            .get("expectUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if let Some(blocked) = super::job_apply::site_gate(store, live, thread, page) {
+            return blocked;
+        }
         live.set_browser_state(thread, Some(&title));
         return request_browser_approval(store, thread, action, input);
     }
 
-    match runtime.browser_request(thread, "act", Some(input), ACTION_TIMEOUT) {
+    match runtime.browser_request(
+        &bots::browser_bot(store, thread),
+        thread,
+        "act",
+        Some(input),
+        ACTION_TIMEOUT,
+    ) {
         Ok(result) => {
             live.set_browser_state(thread, Some(&title));
             page_tool_result(result)
@@ -1446,10 +1488,13 @@ fn handoff_control(ctx: &Ctx) -> Reply {
         if active_handoff_browser(ctx, &turn_id).as_deref() != Some(browser.as_str()) {
             return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
         }
-        match ctx
-            .runtime
-            .browser_request(&browser, "control", Some(input.clone()), ACTION_TIMEOUT)
-        {
+        match ctx.runtime.browser_request(
+            &bots::browser_bot(ctx.store, &browser),
+            &browser,
+            "control",
+            Some(input.clone()),
+            ACTION_TIMEOUT,
+        ) {
             Ok(result) => {
                 if input.get("type").and_then(Value::as_str) == Some("copy") {
                     copied = result.as_str().map(str::to_string);
@@ -1521,6 +1566,7 @@ fn typed_login(ctx: &Ctx, turn_id: &str, browser: &str) -> Option<SavableLogin> 
     let result = ctx
         .runtime
         .browser_request(
+            &bots::browser_bot(ctx.store, browser),
             browser,
             "typedLogin",
             Some(json!({ "since": since })),
@@ -1667,6 +1713,7 @@ fn handoff_navigate(ctx: &Ctx) -> Reply {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
     match ctx.runtime.browser_request(
+        &bots::browser_bot(ctx.store, &browser),
         &browser,
         "act",
         Some(json!({ "action": action })),
@@ -1678,13 +1725,16 @@ fn handoff_navigate(ctx: &Ctx) -> Reply {
 }
 
 #[allow(clippy::result_large_err)]
-fn capture_png(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
-    match ctx
-        .runtime
-        .browser_request(browser, "screenshot", None, SCREENSHOT_TIMEOUT)
-    {
+fn capture_frame(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
+    match ctx.runtime.browser_request(
+        &bots::browser_bot(ctx.store, browser),
+        browser,
+        "screenshot",
+        frame_input(),
+        SCREENSHOT_TIMEOUT,
+    ) {
         Ok(Value::String(encoded)) => match decode_base64(&encoded) {
-            Some(bytes) if bytes.len() >= FRAME_MIN_BYTES && valid_png(&bytes) => Ok(bytes),
+            Some(bytes) if valid_frame(&bytes) => Ok(bytes),
             _ => Err(Reply::json(
                 502,
                 json!({ "error": "The private browser screen could not be read." }),
@@ -1806,13 +1856,15 @@ impl std::io::Read for FrameStream {
                 return Ok(0);
             }
             let frame = match self.runtime.browser_request(
+                &bots::browser_bot(&self.store, &self.browser),
                 &self.browser,
                 "screenshot",
-                None,
+                frame_input(),
                 SCREENSHOT_TIMEOUT,
             ) {
-                Ok(Value::String(encoded)) => decode_base64(&encoded)
-                    .filter(|bytes| bytes.len() >= FRAME_MIN_BYTES && valid_png(bytes)),
+                Ok(Value::String(encoded)) => {
+                    decode_base64(&encoded).filter(|bytes| valid_frame(bytes))
+                }
                 _ => None,
             };
             let Some(frame) = frame else {
@@ -1861,14 +1913,14 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
     let Some(browser) = active_handoff_browser(ctx, &turn_id) else {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
-    let bytes = match capture_png(ctx, &browser) {
+    let bytes = match capture_frame(ctx, &browser) {
         Ok(bytes) => bytes,
         Err(reply) => return reply,
     };
     if active_handoff_browser(ctx, &turn_id).as_deref() != Some(browser.as_str()) {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     }
-    let origin = origin_for(ctx.runtime.as_ref(), &browser);
+    let origin = origin_for(ctx.store, ctx.runtime.as_ref(), &browser);
     if let Some(view) = &view
         && let Ok(mut frames) = pending_frames().lock()
     {
@@ -1981,7 +2033,10 @@ fn artifact_file(ctx: &Ctx, id: &str) -> Reply {
             | "video/ogg"
             | "application/pdf"
     );
-    let name = text(&doc, "name");
+    file_reply(bytes, mime, &text(&doc, "name"), inline)
+}
+
+pub(super) fn file_reply(bytes: Vec<u8>, mime: String, name: &str, inline: bool) -> Reply {
     let name: String = name
         .chars()
         .take(ARTIFACT_NAME_CHARS)
@@ -2035,7 +2090,7 @@ fn sanitize_browser_result(mut value: Value) -> Value {
     value
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     fn val(byte: u8) -> Option<u8> {
         match byte {
             b'A'..=b'Z' => Some(byte - b'A'),
@@ -2183,9 +2238,6 @@ mod tests {
         assert!(
             browser_input(&json!({ "action": "evaluate", "script": " " }), "evaluate").is_err()
         );
-        assert!(scheduled_gate(true, "click").is_err());
-        assert!(scheduled_gate(true, "snapshot").is_ok());
-        assert!(scheduled_gate(false, "click").is_ok());
     }
 
     #[test]
@@ -2224,7 +2276,9 @@ mod tests {
     fn approved_browser_steps_refuse_a_kind_that_does_not_match() {
         let live = std::sync::Arc::new(Live::new());
         let runtime = crate::runtime::RuntimeManager::new(std::sync::Arc::clone(&live));
+        let store = crate::db::Store::open_in_memory().unwrap();
         let error = execute_approved(
+            &store,
             &runtime,
             &live,
             "browser_fill",
@@ -2235,7 +2289,8 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("does not match"));
-        let error = execute_approved(&runtime, &live, "browser_click", &json!({})).unwrap_err();
+        let error =
+            execute_approved(&store, &runtime, &live, "browser_click", &json!({})).unwrap_err();
         assert!(error.contains("browser thread"));
     }
 
@@ -2413,6 +2468,21 @@ mod tests {
             .status,
             400
         );
+    }
+
+    #[test]
+    fn handoff_frames_accept_jpeg_and_png_within_the_web_cap() {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.resize(64, 0);
+        let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        png.resize(64, 0);
+        assert!(valid_frame(&jpeg));
+        assert!(valid_frame(&png));
+        assert!(!valid_frame(b"GIF89a-not-an-accepted-frame"));
+        assert!(!valid_frame(&jpeg[..4]));
+        jpeg.resize(SCREEN_BYTES + 1, 0);
+        assert!(!valid_frame(&jpeg));
+        assert_eq!(frame_input(), Some(json!({ "format": "jpeg" })));
     }
 
     #[test]

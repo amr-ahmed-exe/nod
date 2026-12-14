@@ -372,10 +372,10 @@ export function BrowserHandoff({
     for (const piece of text.match(/[\s\S]{1,2000}/gu) ?? []) queue({ type: 'text', text: piece });
   }
 
-  function paste(event: React.ClipboardEvent<HTMLDivElement>) {
+  function paste(event: ClipboardEvent | React.ClipboardEvent<HTMLDivElement>) {
     clearPasteFallback();
     event.preventDefault();
-    const text = event.clipboardData.getData('text/plain');
+    const text = event.clipboardData?.getData('text/plain');
     if (text) pasteText(text);
   }
 
@@ -609,6 +609,18 @@ export function BrowserHandoff({
       element.removeEventListener('beforeinput', erase);
     };
   }, [closed, live, expanded, loading, returning, naturalSize]);
+
+  useEffect(() => {
+    if (closed) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const element = screen.current;
+      if (!element || document.activeElement !== element) return;
+      if (event.defaultPrevented) return;
+      paste(event);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [closed, live, loading, returning]);
 
   useEffect(() => {
     if (!expanded || closed) return;

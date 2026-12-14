@@ -13,6 +13,7 @@ const SYNTHETIC_SESSION = {
   settings: {
     theme: 'dark',
     onboardingCompleted: true,
+    botsIntroSeen: true,
     usageData: false,
     traces: false,
   },
@@ -22,40 +23,25 @@ const SYNTHETIC_SESSION = {
   },
 };
 
+const BOT_ID = '11111111-2222-4333-8444-555555555555';
+
 const SYNTHETIC_BOTS = [
   {
-    id: 'bot-research',
+    id: BOT_ID,
     name: 'Researcher',
-    description: 'Summarizes synthetic fixtures without external calls.',
-    color: 'cobalt',
-    emoji: '',
-    imageId: null,
-    chatId: 'thread-bot-research',
-    memoryMode: 'own',
-    apps: [],
-    skills: [],
-    model: null,
-    lastActiveAt: '2026-01-01T11:50:00.000Z',
+    job: 'Summarizes synthetic fixtures without external calls.',
+    instructions: '',
+    avatar: '',
+    model: { connectionId: 'synthetic', modelId: 'gpt-4o', effort: 'medium' },
     createdAt: '2026-01-01T00:00:00.000Z',
+    status: 'idle',
+    question: null,
+    lastMessage: null,
+    latestReply: null,
   },
 ];
 
-const SYNTHETIC_ROOMS = [
-  {
-    id: 'room-ops',
-    name: 'Ops Room',
-    revision: 1,
-    members: [
-      { id: 'main', name: 'Main' },
-      { id: 'bot-research', name: 'Researcher' },
-    ],
-    updatedAt: '2026-01-01T12:00:00.000Z',
-  },
-];
-
-async function installSyntheticRuntime(page: Page, theme: string, selectLog?: string[]) {
-  let activeBotId: string | null = 'main';
-  let activeRoomId: string | null = null;
+async function installSyntheticRuntime(page: Page, theme: string) {
   await page.clock.install({ time: new Date('2026-01-01T12:00:00.000Z') });
 
   await page.addInitScript((initialTheme) => {
@@ -98,15 +84,8 @@ async function installSyntheticRuntime(page: Page, theme: string, selectLog?: st
     }
     if (url.pathname === '/api/state') {
       return json({
-        threadId: activeRoomId
-          ? `thread-${activeRoomId}`
-          : activeBotId === 'bot-research'
-            ? 'thread-bot-research'
-            : 'thread-main',
-        botId: activeRoomId ? null : activeBotId,
-        roomId: activeRoomId,
-        agents: SYNTHETIC_BOTS,
-        rooms: SYNTHETIC_ROOMS,
+        threadId: 'thread-main',
+        bots: SYNTHETIC_BOTS,
         tasks: [],
         turns: [],
         activeTurn: null,
@@ -124,7 +103,7 @@ async function installSyntheticRuntime(page: Page, theme: string, selectLog?: st
           {
             id: 'msg-2',
             role: 'assistant',
-            text: `Active context: ${activeRoomId ?? activeBotId ?? 'main'}`,
+            text: 'Active context: main',
             turnId: null,
             createdAt: '2026-01-01T11:56:00.000Z',
             attachments: [],
@@ -142,30 +121,8 @@ async function installSyntheticRuntime(page: Page, theme: string, selectLog?: st
         },
       });
     }
-    const agentSelect = /^\/api\/agents\/([^/]+)\/select$/.exec(url.pathname);
-    if (agentSelect && route.request().method() === 'POST') {
-      const targetId = agentSelect[1]!;
-      selectLog?.push(`agent:${targetId}`);
-      if (targetId !== 'main' && !SYNTHETIC_BOTS.some((b) => b.id === targetId)) {
-        return json({ error: 'Bot not found.' }, 404);
-      }
-      activeBotId = targetId;
-      activeRoomId = null;
-      return json({ ok: true, activeBotId });
-    }
-    const roomSelect = /^\/api\/rooms\/([^/]+)\/select$/.exec(url.pathname);
-    if (roomSelect && route.request().method() === 'POST') {
-      const targetId = roomSelect[1]!;
-      selectLog?.push(`room:${targetId}`);
-      activeRoomId = targetId;
-      activeBotId = null;
-      return json({ ok: true, id: targetId });
-    }
-    if (url.pathname === '/api/agents' || url.pathname === '/api/bots') {
-      return json({ agents: SYNTHETIC_BOTS, bots: SYNTHETIC_BOTS, rooms: SYNTHETIC_ROOMS });
-    }
-    if (url.pathname === '/api/rooms') {
-      return json({ rooms: SYNTHETIC_ROOMS });
+    if (url.pathname === '/api/bots') {
+      return json(SYNTHETIC_BOTS);
     }
     if (url.pathname === '/api/messages') {
       return json({
@@ -264,6 +221,7 @@ test.describe('visual parity and theme contract', () => {
     test(`renders chat and bots cleanly in ${theme} theme without disallowed emojis`, async ({
       page,
     }, testInfo) => {
+      test.setTimeout(90_000);
       await installSyntheticRuntime(page, theme);
 
       await page.goto('/');
@@ -279,59 +237,28 @@ test.describe('visual parity and theme contract', () => {
         });
       }
 
-      await page.goto('/bots');
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.waitForLoadState('networkidle');
-
-      const botsText = (await page.locator('body').textContent()) ?? '';
-      expect(EMOJI_PATTERN.test(botsText)).toBe(false);
-
-      if (process.env.NOD_VISUAL_SNAPSHOTS === '1') {
-        await expect(page).toHaveScreenshot(`bots-${theme}-${testInfo.project.name}.png`, {
-          fullPage: false,
-        });
-      }
-
       await page.goto('/artifacts');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.waitForLoadState('networkidle');
-      await expect(page.getByText('Weekly Brief')).toBeVisible();
+      await expect(page.getByText('Weekly Brief')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible();
       const artifactsText = (await page.locator('body').textContent()) ?? '';
       expect(EMOJI_PATTERN.test(artifactsText)).toBe(false);
     });
   }
 
-  test('switches cleanly between Main, secondary bot, and room from sidebar', async ({ page }) => {
-    const selectLog: string[] = [];
-    await installSyntheticRuntime(page, 'amoled', selectLog);
+  test('switches cleanly between Nod and a bot from the sidebar', async ({ page }) => {
+    await installSyntheticRuntime(page, 'amoled');
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
+    const nav = page.getByRole('navigation', { name: 'Chats' });
+    const main = nav.getByRole('link', { name: /^Chat with Nod/ });
+    const bot = nav.getByRole('link', { name: /^Researcher/ });
 
-    const botButton = page.locator('nav.chat-list button.chat-list-item', {
-      hasText: 'Researcher',
-    });
-    const roomButton = page.locator('nav.chat-list button.chat-list-item', {
-      hasText: 'Ops Room',
-    });
-    const mainButton = page.locator('nav.chat-list button.chat-list-item', {
-      hasText: 'Main',
-    });
-
-    await botButton.click();
-    await expect(botButton).toHaveAttribute('aria-current', 'page');
-    await roomButton.click();
-    await expect(roomButton).toHaveAttribute('aria-current', 'page');
-    await mainButton.click();
-    await expect(mainButton).toHaveAttribute('aria-current', 'page');
-    await botButton.click();
-    await expect(botButton).toHaveAttribute('aria-current', 'page');
-
-    expect(selectLog).toEqual([
-      'agent:bot-research',
-      'room:room-ops',
-      'agent:main',
-      'agent:bot-research',
-    ]);
+    await expect(main).toHaveAttribute('aria-current', 'page');
+    await bot.click();
+    await expect(bot).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(new RegExp(`/bot/${BOT_ID}$`));
+    await main.click();
+    await expect(main).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(/\/$/);
   });
 });

@@ -7,6 +7,7 @@ pub const NOD_COMPUTER_STORAGE_FULL: &str = "NOD_COMPUTER_STORAGE_FULL";
 pub const NOD_COMPUTER_CONFIGURATION_INVALID: &str = "NOD_COMPUTER_CONFIGURATION_INVALID";
 pub const NOD_COMPUTER_CONFIGURATION_MISSING: &str = "NOD_COMPUTER_CONFIGURATION_MISSING";
 pub const NOD_COMPUTER_NOT_READY: &str = "NOD_COMPUTER_NOT_READY";
+pub const NOD_COMPUTER_DOCKER_UNAVAILABLE: &str = "NOD_COMPUTER_DOCKER_UNAVAILABLE";
 pub const NOD_COMPUTER_REGISTRATION_MISSING: &str = "NOD_COMPUTER_REGISTRATION_MISSING";
 pub const NOD_WSL_COMMAND_FAILED: &str = "NOD_WSL_COMMAND_FAILED";
 pub const NOD_WSL_IMPORT_FAILED: &str = "NOD_WSL_IMPORT_FAILED";
@@ -67,6 +68,7 @@ pub struct RuntimeError {
     pub needs_wsl: bool,
     pub needs_runtime_archive: bool,
     pub needs_storage: bool,
+    pub needs_computer_reset: bool,
     pub retryable: bool,
     pub exit_code: Option<i64>,
     pub wsl_code: Option<String>,
@@ -106,6 +108,7 @@ impl RuntimeError {
             needs_wsl: false,
             needs_runtime_archive: false,
             needs_storage: false,
+            needs_computer_reset: false,
             retryable: true,
             exit_code: None,
             wsl_code: None,
@@ -161,6 +164,7 @@ impl RuntimeError {
             "needsWsl": self.needs_wsl,
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
+            "needsComputerReset": self.needs_computer_reset,
             "restartRequired": self.restart_required,
             "unsupported": self.unsupported,
             "needsServerConnection": self.needs_server_connection,
@@ -375,6 +379,20 @@ impl RuntimeError {
     pub fn needs_storage(mut self) -> Self {
         self.needs_storage = true;
         self
+    }
+
+    pub fn engine_unavailable(detail: impl AsRef<str>, redactor: &Redactor) -> Self {
+        let mut error = Self::new(
+            NOD_COMPUTER_DOCKER_UNAVAILABLE,
+            "Nod’s private computer started, but its container engine would not start. A computer that stopped uncleanly can leave the engine failed. Select Try again. If it keeps failing, reset the private computer.",
+        )
+        .step("health")
+        .retryable(true)
+        .action("retry", "Try again")
+        .action("reset-computer", "Reset private computer");
+        error.needs_computer_reset = true;
+        error.details = redactor.redact(detail.as_ref(), DETAILS_LIMIT);
+        error
     }
 
     pub fn unsupported(mut self) -> Self {
@@ -667,9 +685,44 @@ pub fn is_absolute_path(value: &str) -> bool {
         || value.starts_with("\\\\")
 }
 
+pub fn redact_url_queries(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | '<' | ']'))
+            .unwrap_or(tail.len());
+        let token = &tail[..end];
+        let url = token.trim_end_matches([':', ',', '.', ';']);
+        let cut = url.find(['?', '#']).unwrap_or(url.len());
+        out.push_str(&url[..cut]);
+        out.push_str(&token[url.len()..]);
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_queries_and_fragments_are_removed_from_error_text() {
+        let text = "Could not reach https://api.example.test/v1/models?key=abc123&x=1#frag: refused (see http://h.test/a?t=1)";
+        let clean = redact_url_queries(text);
+        assert_eq!(
+            clean,
+            "Could not reach https://api.example.test/v1/models: refused (see http://h.test/a)"
+        );
+        assert_eq!(redact_url_queries("no urls here"), "no urls here");
+    }
 
     #[test]
     fn secret_patterns_are_redacted() {

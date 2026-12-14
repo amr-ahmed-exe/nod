@@ -23,7 +23,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
 | OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, high effort             |
-| Anthropic                          | API key                                                   | Claude Opus 5.5, high effort         |
+| Anthropic                          | API key or Claude Code sign-in                            | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, high effort             |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
 | Azure OpenAI                       | Endpoint, deployment, model, and API key                  | The deployment's model               |
@@ -45,7 +45,8 @@ New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for y
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
-Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option. Anthropic's [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) also require an API connection for Claude in Nod.
+Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
+Claude plan sign-in is experimental. It runs through your own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
 ## Connect a service
 
@@ -121,6 +122,23 @@ ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another fr
 Nod uses keys limited to one workspace directly. For other keys, Nod connects automatically when it finds exactly one workspace that accepts the key. If it finds several, choose a named **Workspace** and save again.
 
 If the connection fails because workspace discovery isn't available, **Enter workspace ID manually** appears. Enter the **Workspace ID (optional)** from [Anthropic's workspace settings](https://platform.claude.com/settings/workspaces), then save again. Your API key stays in the form while you choose. No environment variable is needed when connecting in Nod.
+
+</TabItem>
+<TabItem label="Claude plan">
+
+<Steps>
+
+1. On the computer where you use the Nod desktop app, install Claude Code 2.1.280 or newer with Anthropic's installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows.
+2. Sign in to your Claude plan in a terminal: `claude auth login`.
+3. In Nod, choose **Anthropic**, then **Sign in with Claude**. If Claude Code is already signed in, the connection completes without a browser window. Otherwise Claude Code opens Anthropic's sign-in page; finish there and return to Nod.
+
+</Steps>
+
+Nod sends each model step to your local `claude` program with its built-in tools disabled and Nod's own tools offered instead. Claude Code makes the request to Anthropic with your plan login, so the plan's included usage pays for it. Nod runs every tool itself after its normal safety check, and never sees, copies or refreshes the Claude credential. Each step starts a fresh `claude` process with an argument list, never a shell command. Nod runs at most three at once, caps what each prints and how long it runs, and ends it and its child processes when you stop the turn. The process gets none of your provider keys, database address or Nod's own settings. Sign-in with an Anthropic Console API key or a cloud backend is refused here because it bills API usage instead of the plan; use the API key connection for those.
+
+If the connection says Claude Code is too old, run `claude update` and connect again. If it says Claude Code is signed in to a different account, sign in to the original account in a terminal or reconnect the plan in Nod. **Reconnect** always opens Anthropic's sign-in page, even when Claude Code says it is signed in, so an expired Claude Code login is replaced. Nod checks the login again at most every 10 minutes, and **Refresh** in the connection's menu checks it on demand and reloads the model list that Claude Code offers. A request the plan turns away shows Anthropic's status and reason unchanged, such as a usage limit.
+
+This connection is available only in the Nod desktop app, on the computer where Claude Code is installed and signed in. Server and hosted deployments, and a desktop app connected to a server, offer the Anthropic API key connection instead. Plan limits, extra-usage settings and model access stay with your Claude account. In **Usage**, plan requests show as the Claude plan with their cost at API prices rather than as spend. Nod looks for `claude` on its own `PATH` and in the usual install folders: Anthropic's installer, Homebrew, npm (including `%APPDATA%\npm` on Windows), pnpm, bun, Volta, nvm, fnm, mise and asdf. An npm install that needs Node runs with the `node` found next to it or on `PATH`. Set `NOD_CLAUDE_PATH` to point Nod at a specific `claude` executable.
 
 </TabItem>
 <TabItem label="OpenRouter">
@@ -228,6 +246,8 @@ All the models from your connections appear in one searchable list, grouped by c
 
 OpenRouter and Hostinger AI Router models show input and output token prices beside each model name, in USD per million tokens. Prices can wrap to the next line on small screens. The list identifies free tokens and prices that vary by model. These are the rates from the last model list update. Actual charges can vary with routing, caching, context length, and extra services. See [OpenRouter's model pricing](https://openrouter.ai/docs/guides/overview/models#pricing-object) or Hostinger's rates in [hPanel's AI Router page](https://hpanel.hostinger.com/ai-router/).
 
+Nod prices each request from what the service reports. When OpenRouter or another router returns the cost it billed, Nod records that figure. Otherwise it uses the model's listed prices, including a higher price band for very large requests and separate prices for cached input. A Bifrost connection reads Bifrost's public price list, up to 20 MB and without following redirects, each time the model list refreshes. If the price list cannot be loaded, the refresh fails and says why. OpenAI, Anthropic and Google requests that report no cost have no listed price, so they show as unpriced. A model with no known price is recorded as unpriced rather than as free: it adds no amount to the totals and [automatic preparation](/use/spending/#automatic-preparation-allowance) skips it.
+
 You can connect several accounts of one service, such as two ChatGPT accounts or a personal and a work API key. A ChatGPT connection shows the account's email. A key connection, including one an OpenRouter sign-in created, shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
 
 If your selected connection is removed or needs reconnecting, the next connection you add or reconnect in **Models** becomes your model. If only your model disappears from a working connection, Nod keeps your choice and asks you to choose another. Nod doesn't switch by itself after a failed request.
@@ -259,6 +279,14 @@ Without [backup models](#backup-models), a failed model request doesn't move to 
 
 Background work, such as memory upkeep, uses a smaller model from the same connection when it has one, such as `gpt-6-luna` or `claude-haiku-5-5`. Otherwise it uses your model or, for an audio model, its text companion. The short line about your request in the app's chat status line uses only that smaller model. Without one, or without a known price for it, Nod skips the line. Background work and checks use the lightest reasoning their model offers: off, minimal, low or medium in that order, or the model's first effort level if it offers none of these.
 
+## Check a selection and stop a silent stream
+
+After you select a model, or add a connection, Nod sends one short test request in the background and shows the result under the selection. When the service refuses it, **Settings > Models** shows the service's own reason and, when the connection has a cheaper text model that answers, offers it. A rate limit is not reported as a failure. Only one test runs at a time; a newer selection replaces the one waiting.
+
+A model stream that sends nothing for 10 minutes stops with a failure that names the seconds of silence. A model on this computer or a private network address gets 30 minutes, because a local model can take that long to start. Set `NOD_MODEL_SILENCE_SECONDS` (1 to 3600) to change it.
+
+The `present` tool lets Nod show a facts, items, compare, draft, diagram, chart, map, booking or flights card under its reply. A card with a problem is dropped and the problems are named. When a reply also asks a question, the card appears on the question.
+
 ## Backup models
 
 Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries ΓÇª** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
@@ -273,9 +301,9 @@ A backup that is the model a kind of work already uses is skipped for that work.
 
 For a context window below 65,536 tokens, Nod uses short instructions and loads one detailed tool at a time. The `apps` tool for connected apps and the `send_message` tool for delivering results stay available; MCP server tools load when needed. It reads guides, saved memory and older messages when needed. Large tool results stay in workspace files, with a short preview in the conversation.
 
-Nod limits reply size and asks Pi to start history compaction earlier. Pi handles context limits from the provider and can summarize older work before continuing. Large images, tool schemas or a request that cannot be summarized can still need a larger window. A failure keeps the provider's or compaction's specific reason.
+Nod limits reply size and starts history compaction earlier. Nod handles context limits from the provider and can summarize older work before continuing. Large images, tool schemas or a request that cannot be summarized can still need a larger window. A failure keeps the provider's or compaction's specific reason.
 
-Pi also manages saved context when you switch models. The full chat stays saved, and Nod can search earlier details. If the request or its summary cannot fit the new model, choose a model with more context or shorten the request.
+Nod also manages saved context when you switch models. The full chat stays saved, and Nod can search earlier details. If the request or its summary cannot fit the new model, choose a model with more context or shorten the request.
 
 The same server rules still decide app reads and browser steps. A smaller context window does not change those rules. Model ability still affects whether Nod can complete a task.
 
@@ -283,95 +311,15 @@ To compare what each model declares with how it scores, see your own review case
 
 ## Decision checks
 
-This Rust build does not run a separate decision model. The server applies fixed tool rules:
+This Rust build does not use a separate decision model for the [trust check](/trust/approvals/). The server applies fixed tool rules. One model call remains: it screens mail read through a connected app for [access secrets](/trust/untrusted-content/#email-that-gives-access). The rules are:
 
 - A browser mutation waits for your approval of its exact arguments, and a scheduled or background run cannot approve one.
 - The browser refuses a selector that looks like a password, one-time code, card number or security code.
-- A connected app tool runs only when it declares itself read-only.
+- A connected app tool that changes data runs only after you allow its card.
 - `workspace_bash` runs only a command your latest message names, and never in a schedule.
 - A local file write, edit, move, trash or save needs your words or a card in the desktop app.
 
 A fixed rule can be wrong about a page, but it does not mistake one approval for another. See [Approvals and browser steps](/trust/approvals/).
-
-### Select the action checker
-
-There is no action checker to select. `NOD_TRUST_MODEL` and `TYPESAFE_API_KEY` are not read by this build, and the server makes no decision-model request.
-
-### Account-access email checks
-
-There is no automatic email scan and no account-access classifier. When you ask Nod to read email through a connected app, the app tool returns the content it is allowed to return, and Nod passes that result to the model as untrusted data. This build has no app write tool, so a page or email cannot make Nod send, delete or alter mail through a connected app.
-
-## Set connections in server settings
-
-In a source install or self-hosted server, you can add connections in `.env`. They show **Server settings** in **Models**. Update their values in `.env`, then [apply the configuration change](/deploy/configuration/#how-settings-work).
-
-Removing an API key removes its server-managed connection. For an OpenAI-compatible server, remove `OPENAI_COMPATIBLE_BASE_URL` instead. Connections saved through the app stay intact. If you removed the selected connection, choose another model in **Models**.
-
-Every service below supports environment setup. You can add several provider keys at once. Set `LLM_PROVIDER` to the provider ID for your initial model choice. Leave `LLM_MODEL` empty for the [provider's default](#supported-connections), or set an exact model ID from its list. A model you choose in the app takes priority. ChatGPT subscriptions still need browser sign-in in **Models**.
-
-| Provider ID                  | Service                                | Key variable                         |
-| ---------------------------- | -------------------------------------- | ------------------------------------ |
-| `openai`                     | OpenAI                                 | `OPENAI_API_KEY`                     |
-| `anthropic`                  | Anthropic                              | `ANTHROPIC_API_KEY`                  |
-| `google`                     | Google Gemini                          | `GEMINI_API_KEY`                     |
-| `openrouter`                 | OpenRouter                             | `OPENROUTER_API_KEY`                 |
-| `hostinger`                  | Hostinger AI Router                    | `HOSTINGER_AI_ROUTER_API_KEY`        |
-| `amazon-bedrock`             | Amazon Bedrock (not connectable yet)   | `AWS_BEARER_TOKEN_BEDROCK`           |
-| `google-vertex`              | Google Vertex AI (not connectable yet) | `GOOGLE_CLOUD_API_KEY`               |
-| `azure`                      | Azure OpenAI                           | `AZURE_OPENAI_API_KEY`               |
-| `ant-ling`                   | Ant Ling                               | `ANT_LING_API_KEY`                   |
-| `baseten`                    | Baseten                                | `BASETEN_API_KEY`                    |
-| `cerebras`                   | Cerebras                               | `CEREBRAS_API_KEY`                   |
-| `cloudflare-workers-ai`      | Cloudflare Workers AI                  | `CLOUDFLARE_WORKERS_AI_API_KEY`      |
-| `cloudflare-ai-gateway`      | Cloudflare AI Gateway                  | `CLOUDFLARE_AI_GATEWAY_API_KEY`      |
-| `deepseek`                   | DeepSeek                               | `DEEPSEEK_API_KEY`                   |
-| `fireworks`                  | Fireworks AI                           | `FIREWORKS_API_KEY`                  |
-| `groq`                       | Groq                                   | `GROQ_API_KEY`                       |
-| `huggingface`                | Hugging Face                           | `HF_TOKEN`                           |
-| `kimi-coding`                | Kimi Coding China                      | `KIMI_API_KEY`                       |
-| `meta`                       | Meta                                   | `META_API_KEY`                       |
-| `minimax`                    | MiniMax                                | `MINIMAX_API_KEY`                    |
-| `minimax-cn`                 | MiniMax China                          | `MINIMAX_CN_API_KEY`                 |
-| `mistral`                    | Mistral                                | `MISTRAL_API_KEY`                    |
-| `moonshotai`                 | Moonshot AI                            | `MOONSHOT_API_KEY`                   |
-| `moonshotai-cn`              | Moonshot AI China                      | `MOONSHOT_CN_API_KEY`                |
-| `nvidia`                     | NVIDIA                                 | `NVIDIA_API_KEY`                     |
-| `opencode`                   | OpenCode Zen                           | `OPENCODE_API_KEY`                   |
-| `opencode-go`                | OpenCode Go                            | `OPENCODE_GO_API_KEY`                |
-| `qwen-token-plan`            | Qwen Token Plan                        | `QWEN_TOKEN_PLAN_API_KEY`            |
-| `qwen-token-plan-cn`         | Qwen Token Plan China                  | `QWEN_TOKEN_PLAN_CN_API_KEY`         |
-| `qwen-token-plan-individual` | Qwen Token Plan Individual             | `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY` |
-| `radius`                     | Radius                                 | `RADIUS_API_KEY`                     |
-| `together`                   | Together AI                            | `TOGETHER_API_KEY`                   |
-| `vercel-ai-gateway`          | Vercel AI Gateway                      | `AI_GATEWAY_API_KEY`                 |
-| `xai`                        | xAI                                    | `XAI_API_KEY`                        |
-| `xiaomi`                     | Xiaomi MiMo                            | `XIAOMI_API_KEY`                     |
-| `xiaomi-token-plan-ams`      | Xiaomi Token Plan Amsterdam            | `XIAOMI_TOKEN_PLAN_AMS_API_KEY`      |
-| `xiaomi-token-plan-cn`       | Xiaomi Token Plan China                | `XIAOMI_TOKEN_PLAN_CN_API_KEY`       |
-| `xiaomi-token-plan-sgp`      | Xiaomi Token Plan Singapore            | `XIAOMI_TOKEN_PLAN_SGP_API_KEY`      |
-| `zai`                        | Z.AI                                   | `ZAI_API_KEY`                        |
-| `zai-coding-cn`              | Z.AI Coding China                      | `ZAI_CODING_CN_API_KEY`              |
-
-Additional settings:
-
-| Service           | Settings                                                                                                                                                        |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenAI            | `OPENAI_API_REGION`: `global` by default. Use `eu` for Europe or `us` for the United States. Other regions: `au`, `ca`, `in`, `jp`, `sg`, `kr`, `ae`, and `gb`. |
-| Anthropic         | `ANTHROPIC_WORKSPACE_ID`, required for organization keys that aren't limited to one workspace. Leave empty for keys limited to one workspace.                   |
-| Azure OpenAI      | `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_MODEL`, the model ID your deployment runs. Set `AZURE_OPENAI_DEPLOYMENT` if the deployment has a different name.      |
-| Cloudflare        | `CLOUDFLARE_ACCOUNT_ID`, the 32-character hexadecimal account ID. AI Gateway also requires `CLOUDFLARE_GATEWAY_ID`.                                             |
-| OpenAI-compatible | `OPENAI_COMPATIBLE_BASE_URL` and optional `OPENAI_COMPATIBLE_API_KEY`. Use `LLM_PROVIDER=compatible` for the initial choice.                                    |
-
-Set the cloud provider's required fields before starting Nod. A Cloudflare gateway ID has one to 64 lowercase letters, digits, or hyphens, starting with a letter or digit. Both Cloudflare connections use the same account ID from `.env`; connections saved in **Models** can use separate accounts and gateways.
-
-For Azure, leave `LLM_MODEL` empty to use the deployment's model, or set it to the same model ID as `AZURE_OPENAI_MODEL`. The deployment name defaults to that ID. The [Azure setup rules](#connect-a-service) for endpoints also apply to `.env`.
-
-```sh title=".env"
-LLM_PROVIDER=google
-GEMINI_API_KEY=<your-key>
-```
-
-Regional providers use separate key variables so one region's key isn't automatically sent to another region. These connections don't inherit host-wide AWS profiles or Google service account files.
 
 ## Where your keys go
 
@@ -391,10 +339,13 @@ flowchart LR
 Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
 
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
-- Keys from `.env` stay in server memory and aren't copied into the database.
 - Each key goes only to its own service: the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.
 - Your browser doesn't store the key, and Nod removes it from provider errors.
-- Requests to model, speech and decision services identify the app as `nod`. OpenRouter and Vercel AI Gateway show Nod's usage under that name.
+- Requests to model and speech services identify the app as `nod`. OpenRouter and Vercel AI Gateway show Nod's usage under that name.
+
+## Images with a text model
+
+If your selected model cannot read images, Nod looks for an image model in your connected services. It checks your selected connection first, then your other connected services. When one is available, it receives your current request and the images. Your selected chat model receives its description and stays selected. This image request uses that service's credentials and counts toward your spending limits. If no image model is available, the files stay in the workspace. See [Files and voice messages](/use/channels/#files-and-voice-messages).
 
 ## Related resources
 
@@ -404,7 +355,3 @@ Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app 
 - [Configuration](/deploy/configuration/)
 - [Spending](/use/spending/)
 - [Your data and privacy](/trust/privacy/)
-
-## Images with a text model
-
-If your selected model cannot read images, Nod looks for an image model in your connected services. It checks your selected connection first, then your other connected services. When one is available, it receives your current request and the images. Your selected chat model receives its description and stays selected. This image request uses that service's credentials and counts toward your spending limits. If no image model is available, the files stay in the workspace. See [Files and voice messages](/use/channels/#files-and-voice-messages).

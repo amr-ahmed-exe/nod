@@ -187,9 +187,82 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS docs_messages_thread
                     ON docs((body->>'threadId'))
                     WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_messages_created
+                    ON docs((body->>'createdAt'),id)
+                    WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_turns_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_status
+                    ON docs((body->>'status'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_tasks_state
+                    ON docs((body->>'state'))
+                    WHERE collection='tasks';
+                 CREATE INDEX IF NOT EXISTS docs_tasks_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='tasks';
+                 DROP INDEX IF EXISTS docs_schedules_agent;
+                 CREATE INDEX IF NOT EXISTS docs_schedules_bot
+                    ON docs((body->>'botId'))
+                    WHERE collection='schedules';
+                 CREATE INDEX IF NOT EXISTS docs_schedule_runs_schedule
+                    ON docs((body->>'scheduleId'))
+                    WHERE collection='schedule-runs';
+                 CREATE INDEX IF NOT EXISTS docs_schedule_runs_status
+                    ON docs((body->>'status'))
+                    WHERE collection='schedule-runs';
+                 CREATE INDEX IF NOT EXISTS docs_owner_newest
+                    ON docs(collection,(body->>'owner'),(body->>'createdAt') DESC,id DESC);
+                 CREATE INDEX IF NOT EXISTS docs_approvals_thread
+                    ON docs((body->>'threadId'))
+                    WHERE collection='approvals';
+                 CREATE INDEX IF NOT EXISTS docs_messages_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_messages_turn
+                    ON docs((body->>'turnId'))
+                    WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_turns_task
+                    ON docs((body->>'taskId'))
+                    WHERE collection='turns';
+                 CREATE INDEX IF NOT EXISTS docs_turns_session
+                    ON docs((body->>'sessionId'))
+                    WHERE collection='turns';
                  CREATE INDEX IF NOT EXISTS docs_messages_text_search
                     ON docs USING gin (to_tsvector('english',coalesce(body->>'text','')))
                     WHERE collection='messages';
+                 CREATE INDEX IF NOT EXISTS docs_outbox_state
+                    ON docs((body->>'state'))
+                    WHERE collection='channel_outbox';
+                 CREATE INDEX IF NOT EXISTS docs_outbox_provider_message
+                    ON docs((body->>'providerMessageId'))
+                    WHERE collection='channel_outbox';
+                 CREATE INDEX IF NOT EXISTS docs_inbox_provider_received
+                    ON docs((body->>'provider'),(body->>'receivedAt') DESC NULLS LAST,id DESC)
+                    WHERE collection='channel_inbox';
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_group
+                    ON docs((body->>'groupId'))
+                    WHERE collection='artifacts';
+                 DROP INDEX IF EXISTS docs_artifacts_created;
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_created_group
+                    ON docs((body->>'createdAt'),(COALESCE(NULLIF(body->>'groupId',''), id)))
+                    WHERE collection='artifacts';
+                 CREATE INDEX IF NOT EXISTS docs_artifacts_source
+                    ON docs((body->>'threadId'),(body->>'sourcePath'))
+                    WHERE collection='artifacts';
+                 CREATE INDEX IF NOT EXISTS docs_pages_artifact
+                    ON docs((body->>'artifactId'))
+                    WHERE collection='pages';
+                 CREATE INDEX IF NOT EXISTS docs_page_versions_page
+                    ON docs((body->>'pageId'))
+                    WHERE collection='page_versions';
+                 CREATE INDEX IF NOT EXISTS docs_job_events_kind
+                    ON docs((body->>'owner'),(body->>'kind'),(body->>'createdAt'))
+                    WHERE collection='job_events';
                  CREATE TABLE IF NOT EXISTS settings(
                     key TEXT PRIMARY KEY,
                     body JSONB NOT NULL
@@ -203,6 +276,30 @@ impl Store {
                     body BYTEA NOT NULL,
                     created_at TEXT NOT NULL
                  );",
+            )
+            .map_err(|error| format!("Could not prepare the database: {}", describe(&error)))?;
+        client
+            .batch_execute(
+                "UPDATE docs a SET body = a.body || jsonb_strip_nulls(jsonb_build_object(
+                        'groupId', p.id,
+                        'version', COALESCE(p.body->'revision', '1'::jsonb),
+                        'title', NULLIF(p.body->>'title', '')))
+                 FROM docs p
+                 WHERE a.collection='artifacts' AND p.collection='pages'
+                   AND p.body->>'artifactId' = a.id
+                   AND COALESCE(a.body->>'groupId', '') = ''
+                   AND (p.body->>'owner' IS NULL OR a.body->>'owner' IS NULL
+                        OR p.body->>'owner' = a.body->>'owner');
+                 UPDATE docs a SET body = a.body || jsonb_build_object(
+                        'groupId', v.body->>'pageId',
+                        'version', COALESCE(v.body->'revision', '1'::jsonb))
+                 FROM docs v
+                 WHERE a.collection='artifacts' AND v.collection='page_versions'
+                   AND v.body->>'artifactId' = a.id
+                   AND COALESCE(v.body->>'pageId', '') <> ''
+                   AND COALESCE(a.body->>'groupId', '') = ''
+                   AND (v.body->>'owner' IS NULL OR a.body->>'owner' IS NULL
+                        OR v.body->>'owner' = a.body->>'owner');",
             )
             .map_err(|error| format!("Could not prepare the database: {}", describe(&error)))
     }
@@ -228,7 +325,7 @@ impl Store {
         .map(|_| ())
     }
 
-    pub fn put_once(&self, collection: &str, id: &str, body: &Value) -> bool {
+    pub fn put_once(&self, collection: &str, id: &str, body: &Value) -> Result<bool, String> {
         let updated = iso_now();
         self.execute(
             "INSERT INTO docs(collection,id,body,updated_at) VALUES($1,$2,$3,$4)
@@ -236,39 +333,65 @@ impl Store {
             &[&collection, &id, body, &updated],
         )
         .map(|changed| changed > 0)
-        .unwrap_or(false)
     }
 
-    pub fn get(&self, collection: &str, id: &str) -> Option<Value> {
-        let mut client = self.connect().ok()?;
+    pub fn try_get(&self, collection: &str, id: &str) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt(
                 "SELECT body FROM docs WHERE collection=$1 AND id=$2",
                 &[&collection, &id],
             )
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
+    }
+
+    pub fn get(&self, collection: &str, id: &str) -> Option<Value> {
+        report("read", self.try_get(collection, id)).flatten()
     }
 
     pub fn exists(&self, collection: &str, id: &str) -> bool {
         self.get(collection, id).is_some()
     }
 
+    pub fn try_pairs(&self, collection: &str) -> Result<Vec<(String, Value)>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT id, body FROM docs WHERE collection=$1 ORDER BY seq",
+                &[&collection],
+            )
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| (row.get(0), row.get(1)))
+                    .collect()
+            })
+            .map_err(read_failure)
+    }
+
     pub fn pairs(&self, collection: &str) -> Vec<(String, Value)> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
-        match client.query(
-            "SELECT id, body FROM docs WHERE collection=$1 ORDER BY seq",
-            &[&collection],
-        ) {
-            Ok(rows) => rows
-                .into_iter()
-                .map(|row| (row.get(0), row.get(1)))
-                .collect(),
-            Err(_) => Vec::new(),
-        }
+        report("read", self.try_pairs(collection)).unwrap_or_default()
+    }
+
+    pub fn on_or_after_day(
+        &self,
+        collection: &str,
+        fields: &[&str],
+        day: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        let columns: Vec<String> = fields
+            .iter()
+            .map(|field| format!("body->>'{field}'"))
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND COALESCE({}) >= $2 ORDER BY seq",
+            columns.join(", ")
+        );
+        client
+            .query(&sql, &[&collection, &day])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
     }
 
     pub fn all(&self, collection: &str) -> Vec<Value> {
@@ -278,29 +401,141 @@ impl Store {
             .collect()
     }
 
-    pub fn delete(&self, collection: &str, id: &str) -> bool {
+    pub fn try_delete(&self, collection: &str, id: &str) -> Result<bool, String> {
         self.execute(
             "DELETE FROM docs WHERE collection=$1 AND id=$2",
             &[&collection, &id],
         )
         .map(|count| count > 0)
-        .unwrap_or(false)
+    }
+
+    pub fn delete(&self, collection: &str, id: &str) -> bool {
+        report("delete", self.try_delete(collection, id)).unwrap_or(false)
+    }
+
+    pub fn job_events_since(
+        &self,
+        owner: &str,
+        kind: &str,
+        since: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+                 AND body->>'kind'=$2 AND body->>'createdAt'>=$3 \
+                 ORDER BY body->>'createdAt' DESC LIMIT $4",
+                &[&owner, &kind, &since, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn job_events_oldest(
+        &self,
+        owner: &str,
+        kind: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+                 AND body->>'kind'=$2 ORDER BY body->>'createdAt', id LIMIT $3",
+                &[&owner, &kind, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn prune_job_events(&self, owner: &str, source: &str, before: &str) -> Result<u64, String> {
+        self.execute(
+            "DELETE FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
+             AND body->>'source'=$2 AND body->>'createdAt'<$3",
+            &[&owner, &source, &before],
+        )
+    }
+
+    pub fn try_clear(&self, collection: &str) -> Result<(), String> {
+        self.execute("DELETE FROM docs WHERE collection=$1", &[&collection])
+            .map(|_| ())
     }
 
     pub fn clear(&self, collection: &str) {
-        let _ = self.execute("DELETE FROM docs WHERE collection=$1", &[&collection]);
+        report("delete", self.try_clear(collection));
     }
 
-    pub fn patch(&self, collection: &str, id: &str, patch: &Value) -> Option<Value> {
-        let mut client = self.connect().ok()?;
-        let mut transaction = client.transaction().ok()?;
-        let row = transaction
+    pub fn try_matching_any(
+        &self,
+        collection: &str,
+        fields: &[(&str, &[String])],
+    ) -> Result<Vec<Value>, String> {
+        let wanted: Vec<(&str, &[String])> = fields
+            .iter()
+            .copied()
+            .filter(|(_, values)| !values.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from("SELECT body FROM docs WHERE collection=$1 AND (");
+        let mut params: Vec<&(dyn postgres::types::ToSql + Sync)> = vec![&collection];
+        for (index, (field, values)) in wanted.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(" OR ");
+            }
+            let column = if *field == "id" {
+                "id".to_string()
+            } else {
+                format!("body->>'{}'", field.replace('\'', ""))
+            };
+            sql.push_str(&format!("{column} = ANY(${})", index + 2));
+            params.push(values);
+        }
+        sql.push_str(") ORDER BY seq");
+        let mut client = self.connect()?;
+        client
+            .query(&sql, &params)
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn try_thread_messages(
+        &self,
+        thread_id: &str,
+        cleared_at: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'threadId'=$1
+                   AND (body->'hiddenAt' IS NULL OR body->'hiddenAt'='null'::jsonb)
+                   AND ($2::text='' OR coalesce(body->>'taskId','')<>'' OR body->>'createdAt' >= $2)
+                 ORDER BY seq",
+                &[&thread_id, &cleared_at],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn patch(
+        &self,
+        collection: &str,
+        id: &str,
+        patch: &Value,
+    ) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(read_failure)?;
+        let Some(row) = transaction
             .query_opt(
                 "SELECT body FROM docs WHERE collection=$1 AND id=$2 FOR UPDATE",
                 &[&collection, &id],
             )
-            .ok()
-            .flatten()?;
+            .map_err(read_failure)?
+        else {
+            return Ok(None);
+        };
         let mut current: Value = row.get(0);
         merge(&mut current, patch);
         let updated = iso_now();
@@ -309,23 +544,382 @@ impl Store {
                 "UPDATE docs SET body=$3, updated_at=$4 WHERE collection=$1 AND id=$2",
                 &[&collection, &id, &current, &updated],
             )
-            .ok()?;
-        transaction.commit().ok()?;
-        Some(current)
+            .map_err(read_failure)?;
+        transaction.commit().map_err(read_failure)?;
+        Ok(Some(current))
     }
 
-    pub fn count(&self, collection: &str) -> usize {
+    pub fn try_newest_in_thread(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
+                &[&collection, &thread_id, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn try_thread_has_status(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        statuses: &[String],
+    ) -> Result<bool, String> {
+        let mut client = self.connect()?;
+        client
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 AND body->>'status' = ANY($3))",
+                &[&collection, &thread_id, &statuses],
+            )
+            .map(|row| row.get(0))
+            .map_err(read_failure)
+    }
+
+    pub fn newest_in_thread(&self, collection: &str, thread_id: &str, limit: i64) -> Vec<Value> {
+        report(
+            "read",
+            self.try_newest_in_thread(collection, thread_id, limit),
+        )
+        .unwrap_or_default()
+    }
+
+    pub fn try_newest_by_field(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let column: String = field
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{column}'=$2
+             ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3"
+        );
+        let mut client = self.connect()?;
+        client
+            .query(&sql, &[&collection, &value, &limit])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn newest_by_field(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        limit: i64,
+    ) -> Vec<Value> {
+        report(
+            "read",
+            self.try_newest_by_field(collection, field, value, limit),
+        )
+        .unwrap_or_default()
+    }
+
+    pub fn newest_by_field_ordered(
+        &self,
+        collection: &str,
+        field: &str,
+        value: &str,
+        order: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let clean =
+            |name: &str| -> String { name.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{}'=$2
+             ORDER BY body->>'{}' DESC NULLS LAST, id DESC LIMIT $3",
+            clean(field),
+            clean(order)
+        );
+        let mut client = self.connect()?;
+        client
+            .query(&sql, &[&collection, &value, &limit])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn matching_pair(
+        &self,
+        collection: &str,
+        first: (&str, &str),
+        second: (&str, &str),
+    ) -> Vec<Value> {
         let Ok(mut client) = self.connect() else {
-            return 0;
+            return Vec::new();
         };
+        let clean =
+            |name: &str| -> String { name.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{}'=$2 AND body->>'{}'=$3 ORDER BY seq",
+            clean(first.0),
+            clean(second.0)
+        );
+        client
+            .query(&sql, &[&collection, &first.1, &second.1])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn schedule_runs_page(
+        &self,
+        owner: &str,
+        schedule_id: Option<&str>,
+        before: Option<(&str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let (before_at, before_id) = before.unwrap_or(("", ""));
+        let has_before = before.is_some();
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs
+                 WHERE collection='schedule-runs'
+                   AND (body->>'owner' IS NULL OR body->>'owner'=$1)
+                   AND ($2::text IS NULL OR body->>'scheduleId'=$2)
+                   AND (NOT $3::boolean OR (body->>'createdAt', id) < ($4::text, $5::text))
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $6",
+                &[
+                    &owner,
+                    &schedule_id,
+                    &has_before,
+                    &before_at,
+                    &before_id,
+                    &limit,
+                ],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn latest_verified_observation(
+        &self,
+        owner: &str,
+        schedule_id: &str,
+    ) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query_opt(
+                "SELECT body->'observation' FROM docs
+                 WHERE collection='schedule-runs'
+                   AND body->>'scheduleId'=$1
+                   AND (body->>'owner' IS NULL OR body->>'owner'=$2)
+                   AND body->'observation'->>'status'='verified'
+                 ORDER BY body->'observation'->>'checkedAt' DESC NULLS LAST LIMIT 1",
+                &[&schedule_id, &owner],
+            )
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
+    }
+
+    pub fn latest_artifacts_page(
+        &self,
+        owner: &str,
+        newest_first: bool,
+        after: Option<(&str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let (after_key, after_group) = after.unwrap_or(("", ""));
+        let has_after = after.is_some();
+        let (compare, order) = if newest_first {
+            ("<", "DESC")
+        } else {
+            (">", "ASC")
+        };
+        let sql = format!(
+            "SELECT a.body FROM docs a
+             WHERE a.collection='artifacts' AND (a.body->>'owner' IS NULL OR a.body->>'owner'=$1)
+               AND (NOT $2::boolean OR (a.body->>'createdAt', COALESCE(NULLIF(a.body->>'groupId',''), a.id)) {compare} ($3::text, $4::text))
+               AND NOT EXISTS (
+                 SELECT 1 FROM docs b
+                 WHERE b.collection='artifacts' AND (b.body->>'owner' IS NULL OR b.body->>'owner'=$1)
+                   AND (b.body->>'groupId' = COALESCE(NULLIF(a.body->>'groupId',''), a.id)
+                        OR (COALESCE(b.body->>'groupId','')='' AND b.id = COALESCE(NULLIF(a.body->>'groupId',''), a.id)))
+                   AND b.id <> a.id
+                   AND (CASE WHEN jsonb_typeof(b.body->'version')='number' THEN (b.body->>'version')::numeric ELSE 1 END,
+                        b.body->>'createdAt', b.id)
+                     > (CASE WHEN jsonb_typeof(a.body->'version')='number' THEN (a.body->>'version')::numeric ELSE 1 END,
+                        a.body->>'createdAt', a.id))
+             ORDER BY a.body->>'createdAt' {order}, COALESCE(NULLIF(a.body->>'groupId',''), a.id) {order}
+             LIMIT $5"
+        );
+        let mut client = self.connect()?;
+        client
+            .query(
+                &sql,
+                &[&owner, &has_after, &after_key, &after_group, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn latest_per_group(&self, collection: &str, owner: &str) -> Vec<Value> {
+        let Ok(mut client) = self.connect() else {
+            return Vec::new();
+        };
+        client
+            .query(
+                "SELECT DISTINCT ON (g) body FROM (
+                    SELECT body, COALESCE(NULLIF(body->>'groupId',''), id) AS g,
+                           CASE WHEN jsonb_typeof(body->'version')='number'
+                                THEN (body->>'version')::numeric ELSE 1 END AS v
+                    FROM docs
+                    WHERE collection=$1 AND (body->>'owner' IS NULL OR body->>'owner'=$2)
+                 ) latest
+                 ORDER BY g, v DESC, body->>'createdAt' DESC",
+                &[&collection, &owner],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn newest_in_collection(&self, collection: &str, limit: i64) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection=$1
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $2",
+                &[&collection, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn thread_window(
+        &self,
+        thread_id: &str,
+        range: (Option<&str>, Option<&str>),
+        newest_first: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        let order = if newest_first {
+            "ORDER BY body->>'createdAt' DESC, id DESC"
+        } else {
+            "ORDER BY body->>'createdAt', id"
+        };
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection='messages' AND body->>'threadId'=$1
+               AND coalesce(body->>'hiddenAt','')=''
+               AND ($2::text IS NULL OR body->>'createdAt' >= $2)
+               AND ($3::text IS NULL OR body->>'createdAt' < $3)
+             {order} LIMIT $4 OFFSET $5"
+        );
+        client
+            .query(&sql, &[&thread_id, &range.0, &range.1, &limit, &offset])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn newest_messages(&self, role: &str, limit: i64) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $2",
+                &[&role, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn messages_after(
+        &self,
+        role: &str,
+        after: (&str, &str),
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages' AND body->>'role'=$1
+                   AND (body->>'createdAt', id) > ($2::text, $3::text)
+                 ORDER BY body->>'createdAt', id LIMIT $4",
+                &[&role, &after.0, &after.1, &limit],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn try_matching_field(
+        &self,
+        collection: &str,
+        field: &str,
+        values: &[String],
+    ) -> Result<Vec<Value>, String> {
+        if values.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut client = self.connect()?;
+        let column: String = field
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        let sql = format!(
+            "SELECT body FROM docs WHERE collection=$1 AND body->>'{column}' = ANY($2) ORDER BY seq"
+        );
+        client
+            .query(&sql, &[&collection, &values])
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn matching_field(&self, collection: &str, field: &str, values: &[String]) -> Vec<Value> {
+        report("read", self.try_matching_field(collection, field, values)).unwrap_or_default()
+    }
+
+    pub fn thread_page(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        before: Option<(&str, Option<&str>)>,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let mut client = self.connect()?;
+        let rows = match before {
+            None => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $3",
+                &[&collection, &thread_id, &limit],
+            ),
+            Some((at, None)) => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                   AND body->>'createdAt' < $3
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $4",
+                &[&collection, &thread_id, &at, &limit],
+            ),
+            Some((at, Some(id))) => client.query(
+                "SELECT body FROM docs WHERE collection=$1 AND body->>'threadId'=$2
+                   AND (body->>'createdAt', id) < ($3::text, $4::text)
+                 ORDER BY body->>'createdAt' DESC, id DESC LIMIT $5",
+                &[&collection, &thread_id, &at, &id, &limit],
+            ),
+        };
+        rows.map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
+    pub fn count(&self, collection: &str) -> Result<usize, String> {
+        let mut client = self.connect()?;
         client
             .query_one(
                 "SELECT COUNT(*) FROM docs WHERE collection=$1",
                 &[&collection],
             )
-            .ok()
             .map(|row| row.get::<_, i64>(0).max(0) as usize)
-            .unwrap_or(0)
+            .map_err(read_failure)
     }
 
     pub fn search(
@@ -334,12 +928,11 @@ impl Store {
         thread: &str,
         query: &str,
         limit: usize,
-    ) -> Vec<(Value, String)> {
-        let Ok(mut client) = self.connect() else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<(Value, String)>, String> {
+        let mut client = self.connect()?;
         let limit = i64::try_from(limit).unwrap_or(50);
-        match client.query(
+        client
+            .query(
             "SELECT body,
                     ts_headline('english',coalesce(body->>'text',''),websearch_to_tsquery('english',$3),
                         'StartSel=\"\", StopSel=\"\", MaxWords=35, MinWords=15, ShortWord=0')
@@ -352,13 +945,13 @@ impl Store {
              ORDER BY (body->>'createdAt') DESC, id DESC
              LIMIT $4",
             &[&collection, &thread, &query, &limit],
-        ) {
-            Ok(rows) => rows
-                .into_iter()
+        )
+        .map(|rows| {
+            rows.into_iter()
                 .map(|row| (row.get(0), row.get(1)))
-                .collect(),
-            Err(_) => Vec::new(),
-        }
+                .collect()
+        })
+        .map_err(read_failure)
     }
 
     #[allow(dead_code)]
@@ -374,21 +967,29 @@ impl Store {
         row.get(0)
     }
 
-    pub fn setting(&self, key: &str) -> Option<Value> {
-        let mut client = self.connect().ok()?;
+    pub fn try_setting(&self, key: &str) -> Result<Option<Value>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt("SELECT body FROM settings WHERE key=$1", &[&key])
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
     }
 
-    pub fn set_setting(&self, key: &str, value: &Value) {
-        let _ = self.execute(
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        report("read", self.try_setting(key)).flatten()
+    }
+
+    pub fn try_set_setting(&self, key: &str, value: &Value) -> Result<(), String> {
+        self.execute(
             "INSERT INTO settings(key,body) VALUES($1,$2)
              ON CONFLICT(key) DO UPDATE SET body=EXCLUDED.body",
             &[&key, value],
-        );
+        )
+        .map(|_| ())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &Value) {
+        report("write", self.try_set_setting(key, value));
     }
 
     pub fn compact(&self) {
@@ -414,16 +1015,35 @@ impl Store {
         Ok(id)
     }
 
-    pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
-        let mut client = self.connect().ok()?;
+    pub fn try_blob(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut client = self.connect()?;
         client
             .query_opt("SELECT body FROM blobs WHERE id=$1", &[&id])
-            .ok()
-            .flatten()
-            .map(|row| row.get(0))
+            .map(|row| row.map(|row| row.get(0)))
+            .map_err(read_failure)
     }
 
-    #[allow(dead_code)]
+    pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
+        report("read", self.try_blob(id)).flatten()
+    }
+
+    pub fn messages_mentioning(&self, needles: &[String]) -> Result<Vec<Value>, String> {
+        if needles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let patterns: Vec<String> = needles.iter().map(|needle| format!("%{needle}%")).collect();
+        let mut client = self.connect()?;
+        client
+            .query(
+                "SELECT body FROM docs WHERE collection='messages'
+                 AND ((body->'attachments')::text LIKE ANY($1)
+                   OR coalesce(body->>'text','') LIKE ANY($1))",
+                &[&patterns],
+            )
+            .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
+            .map_err(read_failure)
+    }
+
     pub fn delete_blob(&self, id: &str) {
         let _ = self.execute("DELETE FROM blobs WHERE id=$1", &[&id]);
     }
@@ -1082,6 +1702,20 @@ fn describe(error: &postgres::Error) -> String {
     }
 }
 
+fn read_failure(error: postgres::Error) -> String {
+    format!("The database failed: {}", describe(&error))
+}
+
+fn report<T>(operation: &str, result: Result<T, String>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            eprintln!("Database {operation} failed: {error}");
+            None
+        }
+    }
+}
+
 pub fn merge(target: &mut Value, patch: &Value) {
     match (target, patch) {
         (Value::Object(target), Value::Object(patch)) => {
@@ -1140,15 +1774,148 @@ mod tests {
     }
 
     #[test]
+    fn legacy_artifacts_are_stamped_with_their_page_group_once_and_latest_pages_by_group() {
+        let store = Store::open_in_memory().unwrap();
+        let artifact = |id: &str, at: &str| json!({ "id": id, "owner": "owner", "name": format!("{id}.html"), "createdAt": at });
+        store
+            .put(
+                "artifacts",
+                "a1",
+                &artifact("a1", "2026-01-01T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put(
+                "artifacts",
+                "a2",
+                &artifact("a2", "2026-01-02T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put(
+                "artifacts",
+                "solo",
+                &artifact("solo", "2026-01-03T00:00:00.000Z"),
+            )
+            .unwrap();
+        store
+            .put("pages", "page-1", &json!({ "id": "page-1", "owner": "owner", "artifactId": "a1", "revision": 1, "title": "Report" }))
+            .unwrap();
+        store
+            .put("page_versions", "pv-2", &json!({ "id": "pv-2", "owner": "owner", "pageId": "page-1", "artifactId": "a2", "revision": 2 }))
+            .unwrap();
+        store
+            .put("artifacts", "other", &json!({ "id": "other", "owner": "someone-else", "name": "x.html", "createdAt": "2026-01-04T00:00:00.000Z" }))
+            .unwrap();
+        store
+            .put("pages", "page-other", &json!({ "id": "page-other", "owner": "someone-else", "artifactId": "a1", "revision": 9 }))
+            .unwrap();
+        store.init_schema().unwrap();
+        let first = store.get("artifacts", "a1").unwrap();
+        assert_eq!(first["groupId"], json!("page-1"));
+        assert_eq!(first["version"], json!(1));
+        assert_eq!(first["title"], json!("Report"));
+        let second = store.get("artifacts", "a2").unwrap();
+        assert_eq!(second["groupId"], json!("page-1"));
+        assert_eq!(second["version"], json!(2));
+        assert!(
+            store
+                .get("artifacts", "solo")
+                .unwrap()
+                .get("groupId")
+                .is_none()
+        );
+        assert!(
+            store
+                .get("artifacts", "other")
+                .unwrap()
+                .get("groupId")
+                .is_none()
+        );
+        store.init_schema().unwrap();
+        assert_eq!(store.get("artifacts", "a1").unwrap(), first);
+
+        let newest = store
+            .latest_artifacts_page("owner", true, None, 10)
+            .unwrap();
+        let ids: Vec<&str> = newest
+            .iter()
+            .map(|doc| doc["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["solo", "a2"]);
+        let oldest = store
+            .latest_artifacts_page("owner", false, None, 1)
+            .unwrap();
+        assert_eq!(oldest[0]["id"], json!("a2"));
+        let rest = store
+            .latest_artifacts_page(
+                "owner",
+                false,
+                Some(("2026-01-02T00:00:00.000Z", "page-1")),
+                10,
+            )
+            .unwrap();
+        assert_eq!(rest[0]["id"], json!("solo"));
+    }
+
+    #[test]
     fn put_once_claims_an_id_only_for_the_first_writer() {
         let store = Store::open_in_memory().unwrap();
-        assert!(store.put_once("whatsapp-inbound", "m1", &json!({ "from": "a" })));
-        assert!(!store.put_once("whatsapp-inbound", "m1", &json!({ "from": "b" })));
+        assert!(
+            store
+                .put_once("whatsapp-inbound", "m1", &json!({ "from": "a" }))
+                .unwrap()
+        );
+        assert!(
+            !store
+                .put_once("whatsapp-inbound", "m1", &json!({ "from": "b" }))
+                .unwrap()
+        );
         assert_eq!(
             store.get("whatsapp-inbound", "m1").unwrap()["from"],
             json!("a")
         );
-        assert_eq!(store.count("whatsapp-inbound"), 1);
+        assert_eq!(store.count("whatsapp-inbound").unwrap(), 1);
+    }
+
+    #[test]
+    fn readers_and_writers_report_a_database_failure_instead_of_an_empty_value() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put("messages", "m1", &json!({ "threadId": "t" }))
+            .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .batch_execute("ALTER TABLE docs RENAME TO docs_gone")
+            .unwrap();
+        let failed = |result: Result<(), String>| {
+            let error = result.unwrap_err();
+            assert!(error.contains("The database failed"), "{error}");
+            assert!(error.contains("docs"), "{error}");
+        };
+        failed(
+            store
+                .thread_window("t", (None, None), true, 5, 0)
+                .map(|_| ()),
+        );
+        failed(store.thread_page("messages", "t", None, 5).map(|_| ()));
+        failed(store.newest_messages("user", 5).map(|_| ()));
+        failed(store.messages_after("user", ("", ""), 5).map(|_| ()));
+        failed(store.count("messages").map(|_| ()));
+        failed(store.search("messages", "t", "x", 5).map(|_| ()));
+        failed(store.patch("messages", "m1", &json!({})).map(|_| ()));
+        failed(store.put_once("messages", "m2", &json!({})).map(|_| ()));
+        failed(
+            store
+                .try_matching_field("messages", "threadId", &["t".to_string()])
+                .map(|_| ()),
+        );
+        store
+            .connect()
+            .unwrap()
+            .batch_execute("ALTER TABLE docs_gone RENAME TO docs")
+            .unwrap();
     }
 
     #[test]
@@ -1159,6 +1926,7 @@ mod tests {
             .unwrap();
         let patched = store
             .patch("bots", "b1", &json!({ "color": null, "effort": "high" }))
+            .unwrap()
             .unwrap();
         assert_eq!(patched, json!({ "name": "Nod", "effort": "high" }));
         assert_eq!(store.get("bots", "b1").unwrap(), patched);
@@ -1201,7 +1969,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let hits = store.search("messages", "t1", "deploy", 50);
+        let hits = store.search("messages", "t1", "deploy", 50).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0["id"], json!("m1"));
         assert!(hits[0].1.contains("deployment"));

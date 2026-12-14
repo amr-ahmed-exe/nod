@@ -7,6 +7,7 @@ import {
 import {
   desktopPreferences,
   desktopSettingsAvailable,
+  desktopWindowControlsAvailable,
   setDesktopTheme,
   subscribeDesktopPreferences,
   type DesktopPreferences,
@@ -119,6 +120,7 @@ export function initializeTheme() {
   desktopTheme = undefined;
   desktopPreference = undefined;
   if (desktopSettingsAvailable()) document.documentElement.dataset.desktop = 'true';
+  if (desktopWindowControlsAvailable()) document.documentElement.dataset.windowControls = 'true';
   const update = () => applyTheme(resolvedTheme());
   chosenTheme = savedTheme();
   update();

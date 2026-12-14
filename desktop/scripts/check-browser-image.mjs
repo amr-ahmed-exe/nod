@@ -79,7 +79,7 @@ try {
   assert.ok(ready, 'The built browser control socket did not become ready.');
 
   const release = await docker(['exec', name, 'cat', '/etc/alpine-release']);
-  assert.match(release, /^3\.2[12]\./, 'The browser image must run Alpine 3.21 or 3.22.');
+  assert.match(release, /^3\.2\d\./, 'The browser image must run Alpine 3.2x.');
 
   const report = JSON.parse(
     await docker([

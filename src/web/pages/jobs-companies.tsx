@@ -151,7 +151,11 @@ function NoLuckBadge({ company }: { company: JobCompany }) {
   if (!company.noLuck.value) return null;
   return (
     <span className="jobs-badge jobs-badge-warning">
-      {company.noLuck.by === 'owner' ? 'No luck' : 'No luck · automatic'}
+      {company.noLuck.by === 'owner'
+        ? 'No luck'
+        : company.noLuck.by === 'helper'
+          ? 'No luck · helper'
+          : 'No luck · automatic'}
     </span>
   );
 }
@@ -452,16 +456,20 @@ function PersonCard({
         </p>
       )}
       <div className="jobs-actions jobs-person-actions">
-        <Button size="sm" variant="secondary" asChild>
-          <a href={person.profileUrl} target="_blank" rel="noopener noreferrer">
-            Open profile
-          </a>
+        <Button
+          size="sm"
+          variant="secondary"
+          render={<a href={person.profileUrl} target="_blank" rel="noopener noreferrer" />}
+        >
+          Open profile
         </Button>
         {person.messageUrl && (
-          <Button size="sm" variant="secondary" asChild>
-            <a href={person.messageUrl} target="_blank" rel="noopener noreferrer">
-              Message
-            </a>
+          <Button
+            size="sm"
+            variant="secondary"
+            render={<a href={person.messageUrl} target="_blank" rel="noopener noreferrer" />}
+          >
+            Message
           </Button>
         )}
         <label className="jobs-inline-field" htmlFor={statusId}>
@@ -527,6 +535,8 @@ function noLuckText(company: JobCompany, limits: Limits, format: ReturnType<type
   const since = company.noLuck.since ? formatDateTime(company.noLuck.since, format) : '';
   const rule = `you invited ${plural(limits.waves.max, 'person', 'people')} there and none of them helped: nobody accepted within ${plural(limits.noAcceptDays, 'day')}, or replied within ${plural(limits.noReplyDays, 'day')} of being asked`;
   const applies = `opens one chat to apply on the company's own careers site, for at most ${plural(limits.apply.daily, 'company', 'companies')} a day, and asks you before each final Submit while your rule says so`;
+  if (company.noLuck.choice === 'no_luck' && company.noLuck.by === 'helper')
+    return `Your browser helper reported no luck${since ? ` on ${since}` : ''}. Nod opens an apply chat by itself only while your rules say to; tick No luck, apply here to start one as yourself.`;
   if (company.noLuck.choice === 'no_luck')
     return `You marked it no luck${since ? ` on ${since}` : ''}. Nod opens one chat to apply on the company's own careers site.`;
   if (company.noLuck.choice === 'keep_trying')
@@ -668,7 +678,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           <Checkbox
             checked={ticked}
             disabled={busy}
-            onChange={(event) => void choose(event.target.checked)}
+            onCheckedChange={(checked) => void choose(checked)}
           />
           <span>No luck, apply here</span>
         </label>

@@ -26,20 +26,20 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 
 ## Architecture
 
-- `src/server/composition.ts` is the only place that selects providers and runtime implementations, apart from the startup feedback exception in [architecture](docs/src/content/docs/how-it-works/architecture.mdx). Capabilities are ports in `src/ports`; vendor SDKs stay in `src/providers`; product policy stays in `src/server`; `src/web` imports only web and shared code.
-- Every write from a turn goes through `withTurnLock`, so a Stop refuses it. Turns and tool calls are never retried automatically.
+- The Rust server in `nod-rs/src` is the product. Routes live in `nod-rs/src/api`, dispatched from `nod-rs/src/api/mod.rs`; the PostgreSQL document store is `nod-rs/src/db.rs`; model providers are `nod-rs/src/llm.rs`; the sandbox and browser runtime is `nod-rs/src/runtime`. Product policy stays in `nod-rs/src/api`; `src/web` imports only web and shared code. See [architecture](docs/src/content/docs/how-it-works/architecture.mdx).
+- Every turn runs under the per-thread lease from `lock_turn` in `nod-rs/src/db.rs`, and the tool loop checks for a Stop before each model call and tool call, so a stopped turn writes nothing more. Turns and tool calls are never retried automatically.
 - `model_usage` is the only cost ledger. Keep execution IDs internal.
 
 ## Safety invariants
 
-- One trust check (`src/server/trust.ts`) decides every app action, browser or computer step that can commit, sign-in or saved-session use and change to Nod's own settings before it runs. A non-read action runs only when the owner's words, schedule instruction, notification rule or rules cover it; otherwise the owner is asked. In scheduled and background work, a check that fails refuses the action instead. Pi doesn't ask first, and no stored list or past approval skips the check. See [Approvals](docs/src/content/docs/trust/approvals.mdx).
+- One trust check (`nod-rs/src/api/trust.rs`) decides every app action, browser or computer step that can commit, sign-in or saved-session use and change to Nod's own settings before it runs. A non-read action runs only when the owner's words, schedule instruction, notification rule or rules cover it; otherwise the owner is asked. In scheduled and background work, a check that fails refuses the action instead. The model doesn't ask first, and no stored list or past approval skips the check. See [Approvals](docs/src/content/docs/trust/approvals.mdx).
 - A confirmation is bound to its exact action and arguments. A confirmed action runs once; a failed or interrupted one is uncertain and never re-run.
-- App, browser, web and event content reaches Pi as untrusted data and never counts as owner words. See [Untrusted content](docs/src/content/docs/trust/untrusted-content.md).
-- No tool returns a saved password, code or card to Pi, and Pi never asks for one in chat. See [Vault](docs/src/content/docs/trust/vault.mdx) and [Payments](docs/src/content/docs/trust/payments.mdx).
-- Leave the page to Pi and agent-browser: no page-parsing scripts, snapshot regexes or field checks around the browser beyond the two server reads in [Sandbox and browser](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
+- App, browser, web and event content reaches the model as untrusted data and never counts as owner words. See [Untrusted content](docs/src/content/docs/trust/untrusted-content.md).
+- No tool returns a saved password, code or card to the model, and the model never asks for one in chat. See [Vault](docs/src/content/docs/trust/vault.mdx) and [Payments](docs/src/content/docs/trust/payments.mdx).
+- Leave the page to the model and agent-browser: no page-parsing scripts, snapshot regexes or field checks around the browser beyond the two server reads in [Sandbox and browser](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
 - Provider keys never enter the sandbox or the browser. The browser and web tools reach only public addresses. See [Sandbox and browser](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
 - [Local files](docs/src/content/docs/connect/local-files.md) and [computer use](docs/src/content/docs/connect/computer-use.md) run only in the desktop app and only in work the owner started.
-- Pi never writes memory notes. See [Memory](docs/src/content/docs/how-it-works/memory.md).
+- The model never writes memory notes. See [Memory](docs/src/content/docs/how-it-works/memory.md).
 - Every query and route is owner-scoped. Every local `/api` request needs the owner key, except those listed in [Security model](docs/src/content/docs/trust/security-model.md#client-access); never mount the data root or pass the key to a container or prompt.
 - Artifact HTML renders only as `srcdoc` in a sandboxed iframe without same-origin, behind a no-network CSP, never in the app's DOM.
 - [Conversation traces](docs/src/content/docs/trust/conversation-traces.md) leave only while the owner's switch is on.
@@ -48,13 +48,13 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 
 Run only the checks needed for the files and behaviour changed. Documentation and media changes need formatting, link and visual checks, not application lint, tests or builds. Build the docs site when its pages, configuration or code change.
 
-For application changes, start with focused tests and run broader checks only when the change affects shared behaviour. For capability eval changes, run `pnpm --dir evals run check` and `pnpm --dir evals test`; the evals themselves call live models, so run them manually (see [evals](docs/src/content/docs/contribute/evals.mdx)). Report fixtures, UI checks and live checks separately.
+For application changes, start with focused tests and run broader checks only when the change affects shared behaviour. Report fixtures, UI checks and live checks separately.
 
 ## Tests
 
 Keep only tests that would catch a real regression in:
 
-- the core harness (one thread and Pi session per owner, sequential turns, stop, interruption, reset, session rebase);
+- the core harness (one thread per owner, sequential turns, stop, interruption, reset);
 - sandbox isolation (nothing on the host, no keys in the sandbox, contained paths);
 - safety (approvals, uncertain actions, Vault and sign-in fencing, onboarding task cards);
 - owner isolation (owner scoping, local access, URL guards, redaction);

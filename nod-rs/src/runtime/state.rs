@@ -140,6 +140,7 @@ pub struct Status {
     pub needs_wsl: bool,
     pub needs_runtime_archive: bool,
     pub needs_storage: bool,
+    pub needs_computer_reset: bool,
     pub restart_required: bool,
     pub unsupported: bool,
     pub needs_server_connection: bool,
@@ -164,6 +165,7 @@ impl Status {
             needs_wsl: false,
             needs_runtime_archive: false,
             needs_storage: false,
+            needs_computer_reset: false,
             restart_required: false,
             unsupported: false,
             needs_server_connection: false,
@@ -187,6 +189,7 @@ impl Status {
         self.needs_wsl = false;
         self.needs_runtime_archive = false;
         self.needs_storage = false;
+        self.needs_computer_reset = false;
         self.restart_required = false;
         self.unsupported = false;
         self.needs_server_connection = false;
@@ -215,6 +218,7 @@ impl Status {
         self.needs_wsl = failure.needs_wsl;
         self.needs_runtime_archive = failure.needs_runtime_archive;
         self.needs_storage = failure.needs_storage;
+        self.needs_computer_reset = failure.needs_computer_reset;
         self.restart_required = failure.restart_required;
         self.unsupported = failure.unsupported;
         self.needs_server_connection = failure.needs_server_connection;
@@ -238,6 +242,7 @@ impl Status {
             "needsWsl": self.needs_wsl,
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
+            "needsComputerReset": self.needs_computer_reset,
             "restartRequired": self.restart_required,
             "unsupported": self.unsupported,
             "needsServerConnection": self.needs_server_connection,
@@ -265,6 +270,7 @@ impl Status {
             "needsWsl": self.needs_wsl,
             "needsRuntimeArchive": self.needs_runtime_archive,
             "needsStorage": self.needs_storage,
+            "needsComputerReset": self.needs_computer_reset,
             "restartRequired": self.restart_required,
             "unsupported": self.unsupported,
             "needsServerConnection": self.needs_server_connection,

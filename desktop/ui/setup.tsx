@@ -32,6 +32,7 @@ type RuntimeStatus = {
   secondsLeft?: number;
   needsWsl?: boolean;
   needsStorage?: boolean;
+  needsComputerReset?: boolean;
   needsRuntimeArchive?: boolean;
   needsServerConnection?: boolean;
   restartRequired?: boolean;
@@ -69,6 +70,7 @@ type Desktop = StartupFeedbackDesktop & {
   warmup?(): Promise<void>;
   installWsl(): Promise<Status>;
   chooseComputerDirectory(): Promise<Status>;
+  resetComputer(): Promise<Status>;
   showStartupLog(): Promise<void>;
   importRuntime(): Promise<Status | undefined>;
   onStatus(listener: (status: Status) => void): (() => void) | undefined;
@@ -646,6 +648,15 @@ function Startup() {
                 onClick={() => void run(() => desktop.chooseComputerDirectory())}
               >
                 Choose folder
+              </button>
+            )}
+            {runtime?.needsComputerReset && (
+              <button
+                type="button"
+                disabled={working}
+                onClick={() => void run(() => desktop.resetComputer())}
+              >
+                Reset private computer…
               </button>
             )}
             {(failure.needsRuntimeArchive || runtime?.needsRuntimeArchive) && (

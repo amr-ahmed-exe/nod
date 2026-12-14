@@ -1,5 +1,3 @@
-//! Embedded local HTTP + SSE server with owner-scoped desktop token authentication.
-
 use crate::api::{self, Ctx, Reply};
 use crate::db::Store;
 use crate::runtime::RuntimeManager;
@@ -8,7 +6,7 @@ use crate::runtime::storage;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TrySendError};
@@ -29,7 +27,6 @@ const SSE_SUBSCRIBERS: usize = 16;
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
 
-/// Running local HTTP/SSE desktop backend bound strictly to loopback `127.0.0.1`.
 pub struct LocalServer {
     pub origin: String,
     #[allow(dead_code)]
@@ -42,7 +39,6 @@ pub struct LocalServer {
     pub runtime: Arc<RuntimeManager>,
 }
 
-/// Shared SSE broadcaster used by both API mutations and `RuntimeManager` transitions.
 pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
     active_sse: AtomicUsize,
@@ -59,7 +55,6 @@ impl Default for Live {
 }
 
 impl Live {
-    /// Creates an empty SSE subscriber registry.
     pub fn new() -> Self {
         Self {
             subscribers: Mutex::new(Vec::new()),
@@ -145,7 +140,6 @@ impl Live {
             .unwrap_or("http://127.0.0.1:3000")
     }
 
-    /// Broadcasts a JSON event frame to all active `/api/events` listeners.
     pub fn broadcast(&self, value: &Value) {
         let payload = format!("data: {value}\n\n");
         if let Ok(mut subscribers) = self.subscribers.lock() {
@@ -153,7 +147,6 @@ impl Live {
         }
     }
 
-    /// Emits a topic refresh event on `/api/events`.
     pub fn notify(&self, topic: &str) {
         self.broadcast(&json!({ "type": "refresh", "topic": topic }));
     }
@@ -300,7 +293,6 @@ impl LocalServer {
         crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
     }
 
-    /// Builds the single-use bootstrap URL that seeds the WebView `HttpOnly; SameSite=Strict` cookie.
     pub fn bootstrap_url(&self, next_path: &str) -> String {
         let safe_next = if next_path == "/setup.html" {
             "/setup.html"
@@ -343,6 +335,11 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     query.remove("__req_origin");
     if let Some(bridge_hdr) = request_header(&request, "X-Nod-Bridge") {
         query.insert("__x_nod_bridge".to_string(), bridge_hdr.to_string());
+    }
+
+    if api::job_helper::is_route(&path) {
+        handle_helper(request, ctx, &url, &path);
+        return;
     }
 
     let host_ok = host_allowed_with_public(
@@ -445,16 +442,37 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         return;
     }
 
-    let mut body_bytes = Vec::new();
-    let mut limited = request.as_reader().take((body_limit + 1) as u64);
-    if limited.read_to_end(&mut body_bytes).is_err() {
-        send_json_error(request, 400, "Could not read request body.", cors_origin);
-        return;
-    }
-    if body_bytes.len() > body_limit {
-        send_json_error(request, 413, "Request payload exceeds limit.", cors_origin);
-        return;
-    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(BODY_READ_SECONDS);
+    let body_bytes = match read_bounded_body(request.as_reader(), body_limit, deadline) {
+        Ok(bytes) => bytes,
+        Err(BodyFailure::TooLarge) => {
+            send_json_error(
+                request,
+                413,
+                &format!("Request payload exceeds the {body_limit} byte limit for this route."),
+                cors_origin,
+            );
+            return;
+        }
+        Err(BodyFailure::TooSlow(seconds)) => {
+            send_json_error(
+                request,
+                408,
+                &format!("The request body did not arrive within {seconds} seconds."),
+                cors_origin,
+            );
+            return;
+        }
+        Err(BodyFailure::Unreadable(error)) => {
+            send_json_error(
+                request,
+                400,
+                &format!("Could not read the request body: {error}"),
+                cors_origin,
+            );
+            return;
+        }
+    };
 
     if path == "/api/webhooks/whatsapp" && request.method() == &Method::Post {
         let signature = request_header(&request, "X-Hub-Signature-256").map(str::to_string);
@@ -516,6 +534,67 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         owner: &ctx.owner_id,
     };
     send_reply(request, api::dispatch(&api_ctx), cors_origin);
+}
+
+fn handle_helper(mut request: tiny_http::Request, ctx: &ServerContext, url: &str, path: &str) {
+    let limit = api::job_helper::body_limit(path);
+    if request.body_length().is_some_and(|length| length > limit) {
+        send_json_error(request, 413, "Request payload exceeds limit.", None);
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(BODY_READ_SECONDS);
+    let body = match read_bounded_body(request.as_reader(), limit, deadline) {
+        Ok(body) => body,
+        Err(BodyFailure::TooLarge) => {
+            send_json_error(request, 413, "Request payload exceeds limit.", None);
+            return;
+        }
+        Err(BodyFailure::TooSlow(seconds)) => {
+            send_json_error(
+                request,
+                408,
+                &format!("The request body did not arrive within {seconds} seconds."),
+                None,
+            );
+            return;
+        }
+        Err(BodyFailure::Unreadable(error)) => {
+            send_json_error(
+                request,
+                400,
+                &format!("Could not read the request body: {error}"),
+                None,
+            );
+            return;
+        }
+    };
+    let peer = request.remote_addr().map(|address| address.ip());
+    let peer_text = peer.map(|ip| ip.to_string()).unwrap_or_default();
+    let method = request.method().as_str().to_string();
+    let reply = {
+        let incoming = api::job_helper::Incoming {
+            method: &method,
+            url,
+            host: request_header(&request, "Host"),
+            origin: request_header(&request, "Origin"),
+            fetch_site: request_header(&request, "Sec-Fetch-Site"),
+            helper: request_header(&request, "X-Nod-Helper"),
+            time: request_header(&request, "X-Nod-Time"),
+            signature: request_header(&request, "X-Nod-Signature"),
+            peer: &peer_text,
+            peer_is_loopback: peer.is_some_and(|ip| ip.is_loopback()),
+            port: ctx.port,
+            body: &body,
+        };
+        api::job_helper::handle_helper(
+            &ctx.store,
+            &ctx.live,
+            &ctx.runtime,
+            &ctx.owner_id,
+            &incoming,
+        )
+    };
+    send_reply(request, reply, None);
 }
 
 fn handle_bootstrap(
@@ -745,7 +824,7 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
         "Content-Type",
         "text/event-stream; charset=utf-8",
     );
-    push_header(&mut headers, "Cache-Control", "no-cache, no-store");
+    push_header(&mut headers, "Cache-Control", "no-store, no-transform");
     push_header(&mut headers, "Connection", "keep-alive");
     push_header(&mut headers, "X-Accel-Buffering", "no");
 
@@ -783,7 +862,7 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
     }
     if let Some((reader, content_type)) = stream {
         push_header(&mut headers, "Content-Type", &content_type);
-        push_header(&mut headers, "Cache-Control", "no-store");
+        push_header(&mut headers, "Cache-Control", "no-store, no-transform");
         for (name, val) in &extra_headers {
             push_header(&mut headers, name, val);
         }
@@ -798,9 +877,22 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
             "application/json; charset=utf-8".to_string(),
         )
     });
+    let accepts_gzip = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
+    let is_download = extra_headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Content-Disposition"));
+    let (bytes, compressed) = if accepts_gzip && !is_download && is_compressible(&content_type) {
+        compress_body(bytes)
+    } else {
+        (bytes, false)
+    };
     let length = bytes.len();
     push_header(&mut headers, "Content-Type", &content_type);
     push_header(&mut headers, "Cache-Control", "no-store");
+    if compressed {
+        push_header(&mut headers, "Content-Encoding", "gzip");
+    }
+    push_header(&mut headers, "Vary", "Accept-Encoding");
     for (name, val) in &extra_headers {
         push_header(&mut headers, name, val);
     }
@@ -813,6 +905,85 @@ fn send_reply(request: tiny_http::Request, reply: Reply, cors_origin: Option<&st
     );
     add_security_headers(&mut response, cors_origin);
     let _ = request.respond(response);
+}
+
+const COMPRESS_MIN_BYTES: usize = 1024;
+const COMPRESS_MAX_BYTES: usize = 16 * 1024 * 1024;
+const BODY_READ_SECONDS: u64 = 300;
+const BODY_CHUNK_BYTES: usize = 64 * 1024;
+
+fn is_compressible(content_type: &str) -> bool {
+    let kind = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    kind == "application/json"
+        || kind == "application/javascript"
+        || kind == "image/svg+xml"
+        || (kind.starts_with("text/") && kind != "text/event-stream")
+}
+
+enum BodyFailure {
+    TooLarge,
+    TooSlow(u64),
+    Unreadable(String),
+}
+
+fn read_bounded_body(
+    reader: &mut dyn Read,
+    limit: usize,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, BodyFailure> {
+    let mut body = Vec::new();
+    let mut chunk = vec![0u8; BODY_CHUNK_BYTES.min(limit + 1)];
+    loop {
+        if std::time::Instant::now() >= deadline {
+            return Err(BodyFailure::TooSlow(BODY_READ_SECONDS));
+        }
+        let wanted = chunk.len().min(limit + 1 - body.len());
+        let count = reader
+            .read(&mut chunk[..wanted])
+            .map_err(|error| BodyFailure::Unreadable(error.to_string()))?;
+        if count == 0 {
+            return Ok(body);
+        }
+        body.extend_from_slice(&chunk[..count]);
+        if body.len() > limit {
+            return Err(BodyFailure::TooLarge);
+        }
+    }
+}
+
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|part| {
+        let mut pieces = part.split(';');
+        let coding = pieces.next().unwrap_or_default().trim();
+        if !coding.eq_ignore_ascii_case("gzip") {
+            return false;
+        }
+        pieces
+            .filter_map(|parameter| parameter.trim().strip_prefix("q="))
+            .all(|quality| quality.trim().parse::<f32>().is_ok_and(|q| q > 0.0))
+    })
+}
+
+fn compress_body(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    if bytes.len() < COMPRESS_MIN_BYTES || bytes.len() > COMPRESS_MAX_BYTES {
+        return (bytes, false);
+    }
+    let mut encoder = flate2::write::GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 4),
+        flate2::Compression::fast(),
+    );
+    if encoder.write_all(&bytes).is_err() {
+        return (bytes, false);
+    }
+    match encoder.finish() {
+        Ok(packed) if packed.len() < bytes.len() => (packed, true),
+        _ => (bytes, false),
+    }
 }
 
 fn send_json_error(
@@ -998,7 +1169,7 @@ fn contains_nul(value: &Value) -> bool {
     false
 }
 
-fn constant_time_eq(left: &str, right: &str) -> bool {
+pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {
     let lb = left.as_bytes();
     let rb = right.as_bytes();
     if lb.len() != rb.len() {
@@ -1066,10 +1237,6 @@ fn find_web_root() -> Option<PathBuf> {
         PathBuf::from("web"),
         PathBuf::from("../web"),
         PathBuf::from("../../web"),
-        PathBuf::from("../src-ts/dist/web"),
-        PathBuf::from("src-ts/dist/web"),
-        PathBuf::from("../../src-ts/dist/web"),
-        PathBuf::from("../../../src-ts/dist/web"),
     ];
 
     if let Ok(exe) = std::env::current_exe()
@@ -1126,11 +1293,11 @@ fn serve_static(
     }
 
     if let Some(bytes) = embedded(candidate) {
-        serve_bytes(request, candidate, bytes, cors_origin);
+        serve_bytes(request, candidate, bytes, true, cors_origin);
         return;
     }
     if let Some(bytes) = embedded("index.html") {
-        serve_bytes(request, "index.html", bytes, cors_origin);
+        serve_bytes(request, "index.html", bytes, true, cors_origin);
         return;
     }
 
@@ -1141,7 +1308,7 @@ fn serve_static(
 
 fn serve_file(request: tiny_http::Request, path: &Path, name: &str, cors_origin: Option<&str>) {
     match fs::read(path) {
-        Ok(data) => serve_bytes(request, name, &data, cors_origin),
+        Ok(data) => serve_bytes(request, name, &data, false, cors_origin),
         Err(_) => {
             let mut response =
                 Response::from_string("Error reading file").with_status_code(StatusCode(500));
@@ -1151,10 +1318,49 @@ fn serve_file(request: tiny_http::Request, path: &Path, name: &str, cors_origin:
     }
 }
 
-fn serve_bytes(request: tiny_http::Request, name: &str, data: &[u8], cors_origin: Option<&str>) {
+type GzipCache = Mutex<HashMap<String, Option<Arc<Vec<u8>>>>>;
+
+fn embedded_gzip(name: &str, data: &[u8]) -> Option<Arc<Vec<u8>>> {
+    static CACHE: OnceLock<GzipCache> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.get(name) {
+        return entry.clone();
+    }
+    let (packed, compressed) = compress_body(data.to_vec());
+    let entry = compressed.then(|| Arc::new(packed));
+    cache.insert(name.to_string(), entry.clone());
+    entry
+}
+
+fn serve_bytes(
+    request: tiny_http::Request,
+    name: &str,
+    data: &[u8],
+    embedded: bool,
+    cors_origin: Option<&str>,
+) {
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
     push_header(&mut headers, "Content-Type", mime.as_ref());
+    let accepts = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
+    let packed = if !accepts || !is_compressible(mime.as_ref()) {
+        None
+    } else if embedded {
+        embedded_gzip(name, data)
+    } else {
+        match compress_body(data.to_vec()) {
+            (packed, true) => Some(Arc::new(packed)),
+            _ => None,
+        }
+    };
+    let data: &[u8] = packed.as_deref().map_or(data, |packed| packed.as_slice());
+    if packed.is_some() {
+        push_header(&mut headers, "Content-Encoding", "gzip");
+    }
+    push_header(&mut headers, "Vary", "Accept-Encoding");
     if name.starts_with("assets/") {
         push_header(
             &mut headers,
@@ -1202,9 +1408,6 @@ impl Read for EventStream {
 }
 
 fn sse_frame(payload: &str) -> Vec<u8> {
-    // tiny_http streams an unknown-length body through chunked_transfer::Encoder,
-    // which only pushes a chunk downstream when a single write overflows its
-    // 8 KiB buffer. Keeping every frame at least 8 KiB + 1 forces immediate flush.
     const FRAME: usize = 8 * 1024 + 1;
     let mut frame = Vec::with_capacity(FRAME.max(payload.len()));
     frame.extend_from_slice(payload.as_bytes());
@@ -1317,6 +1520,51 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_json_is_gzipped_only_when_the_client_accepts_it() {
+        assert!(is_compressible("application/json; charset=utf-8"));
+        assert!(is_compressible("text/javascript"));
+        assert!(is_compressible("image/svg+xml"));
+        assert!(!is_compressible("text/event-stream"));
+        assert!(!is_compressible("image/png"));
+        assert!(accepts_gzip("br, gzip;q=0.5"));
+        assert!(!accepts_gzip("gzip;q=0, identity"));
+        assert!(!accepts_gzip("identity"));
+        let body = vec![b'a'; 20_000];
+        let (packed, compressed) = compress_body(body.clone());
+        assert!(compressed && packed.len() < body.len());
+        let mut restored = Vec::new();
+        flate2::read::GzDecoder::new(packed.as_slice())
+            .read_to_end(&mut restored)
+            .expect("gunzip");
+        assert_eq!(restored, body);
+        let (small, small_compressed) = compress_body(b"{}".to_vec());
+        assert!(!small_compressed && small == b"{}");
+    }
+
+    struct Trickle(usize);
+
+    impl Read for Trickle {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(5));
+            let count = output.len().min(self.0).min(3);
+            output[..count].fill(b'x');
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_request_body_is_bounded_in_size_and_in_time() {
+        let far = std::time::Instant::now() + Duration::from_secs(30);
+        let body = read_bounded_body(&mut std::io::Cursor::new(b"hello".to_vec()), 10, far);
+        assert!(matches!(body, Ok(bytes) if bytes == b"hello"));
+        let big = read_bounded_body(&mut std::io::Cursor::new(vec![b'a'; 11]), 10, far);
+        assert!(matches!(big, Err(BodyFailure::TooLarge)));
+        let soon = std::time::Instant::now() + Duration::from_millis(40);
+        let slow = read_bounded_body(&mut Trickle(usize::MAX), usize::MAX / 2, soon);
+        assert!(matches!(slow, Err(BodyFailure::TooSlow(_))));
+    }
 
     #[test]
     fn query_values_decode_percent_escapes_and_plus() {

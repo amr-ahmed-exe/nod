@@ -78,6 +78,7 @@ pub fn record_llm_usage(
     input_tokens: u64,
     output_tokens: u64,
     cost_usd: f64,
+    note: &crate::llm::UsageNote,
     error: Option<&str>,
 ) {
     let id = uuid();
@@ -106,7 +107,11 @@ pub fn record_llm_usage(
     doc.insert("model".to_string(), json!(model_id));
     doc.insert(
         "billing".to_string(),
-        json!(if cost_usd > 0.0 { "api" } else { "plan" }),
+        json!(if cost_usd > 0.0 || note.pricing == "unpriced" {
+            "api"
+        } else {
+            "plan"
+        }),
     );
     doc.insert(
         "status".to_string(),
@@ -121,6 +126,22 @@ pub fn record_llm_usage(
     doc.insert("inputTokens".to_string(), json!(input_tokens));
     doc.insert("outputTokens".to_string(), json!(output_tokens));
     doc.insert("costUsd".to_string(), cost);
+    if note.cache_read > 0 {
+        doc.insert("cacheReadTokens".to_string(), json!(note.cache_read));
+    }
+    if note.cache_write > 0 {
+        doc.insert("cacheWriteTokens".to_string(), json!(note.cache_write));
+    }
+    if !note.pricing.is_empty() {
+        doc.insert("pricing".to_string(), json!(note.pricing));
+    }
+    if cost_usd.is_nan() && note.pricing != "unpriced" {
+        let estimate =
+            crate::llm::estimate_cost_usd(provider, model_id, input_tokens, output_tokens);
+        if estimate > 0.0 {
+            doc.insert("estimateUsd".to_string(), json!(estimate));
+        }
+    }
     doc.insert(
         "error".to_string(),
         error.map(|value| json!(value)).unwrap_or(Value::Null),
@@ -147,11 +168,8 @@ struct Activity {
 
 fn current_activity(store: &Store) -> Activity {
     let mut best: Option<(DateTime<Utc>, Activity)> = None;
-    for turn in store.all(TURNS) {
-        let status = text(&turn, "status");
-        if status != "running" && status != "queued" {
-            continue;
-        }
+    let live_states = ["running".to_string(), "queued".to_string()];
+    for turn in store.matching_field(TURNS, "status", &live_states) {
         let Some(at) = parse_iso(&text(&turn, "createdAt")) else {
             continue;
         };
@@ -168,10 +186,7 @@ fn current_activity(store: &Store) -> Activity {
             best = Some((at, activity));
         }
     }
-    for run in store.all(RUNS) {
-        if text(&run, "status") != "running" {
-            continue;
-        }
+    for run in store.matching_field(RUNS, "status", &["running".to_string()]) {
         let Some(at) = parse_iso(&text(&run, "createdAt")) else {
             continue;
         };
@@ -193,6 +208,27 @@ fn current_activity(store: &Store) -> Activity {
         thread_id: None,
         schedule_id: None,
     })
+}
+
+pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
+    let Some(monthly) = store
+        .try_setting(LIMIT_SETTING)?
+        .filter(Value::is_object)
+        .and_then(|value| number_of(&value, "monthlyUsd"))
+    else {
+        return Ok(false);
+    };
+    let start = month_start(store);
+    let day = (start - chrono::Duration::days(2))
+        .format("%Y-%m-%d")
+        .to_string();
+    let spent: f64 = store
+        .on_or_after_day(USAGE, &["at", "createdAt", "startedAt"], &day)?
+        .iter()
+        .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
+        .map(billed_cost)
+        .sum();
+    Ok(spent >= monthly)
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -1426,7 +1462,14 @@ fn model_step(doc: &Value) -> Value {
         ));
     }
     if plan {
-        detail.push("ChatGPT plan".to_string());
+        detail.push(
+            if doc_text(doc, "provider") == "anthropic" {
+                "Claude plan"
+            } else {
+                "ChatGPT plan"
+            }
+            .to_string(),
+        );
     }
     let cost = doc_number(doc, "costUsd").unwrap_or(0.0);
     let helper = has_parent(doc);
@@ -2119,7 +2162,7 @@ fn is_unpriced(doc: &Value) -> bool {
     status == "succeeded"
         && spent_cost(doc) <= 0.0
         && estimate(doc) <= 0.0
-        && doc_text(doc, "pricing") != "reported"
+        && !matches!(doc_text(doc, "pricing").as_str(), "reported" | "catalog")
 }
 
 fn time_of(value: &Value) -> Option<DateTime<Utc>> {
@@ -2827,6 +2870,7 @@ mod tests {
             120,
             45,
             0.0025,
+            &crate::llm::UsageNote::default(),
             None,
         );
 

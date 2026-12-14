@@ -1,5 +1,3 @@
-//! Owner-scoped local files routes adhering strictly to user preferences and path boundaries.
-
 use super::{Ctx, Reply, preferences_state, text};
 use crate::runtime::confined::{self, WorkspaceError, WorkspaceRoot};
 use crate::util::{iso_now, sha256_hex, uuid};
@@ -210,7 +208,6 @@ pub struct TurnFiles<'a> {
     pub changes: &'a mut usize,
 }
 
-/// Handles `/api/local-files*` routes safely under user preference opt-in and secret filtering.
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if !ctx.path.starts_with("/api/local-files") {
         return None;
@@ -333,7 +330,7 @@ fn secret_under_root(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-fn home_directory() -> Option<PathBuf> {
+pub(crate) fn home_directory() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from)
         && !home.as_os_str().is_empty()
     {
@@ -849,10 +846,8 @@ pub fn tool(
     ) {
         return refused(format!("Unknown local file tool '{name}'."));
     }
-    if !owner_started {
-        return refused(
-            "Only work the owner started in chat can open files on this computer. Ask the owner to send the request.",
-        );
+    if let Err(error) = super::trust::local_files_gate(owner_started) {
+        return refused(error);
     }
     if !tool_available(store) {
         return refused(
@@ -1365,7 +1360,7 @@ pub fn tool(
     }
 }
 
-fn import_mime(name: &str) -> Option<&'static str> {
+pub(super) fn mime_for_name(name: &str) -> Option<&'static str> {
     let extension = Path::new(name)
         .extension()
         .and_then(|extension| extension.to_str())?
@@ -1386,7 +1381,7 @@ fn copy_file(
         .and_then(|name| name.to_str())
         .ok_or_else(|| "That file has no usable name.".to_string())?
         .to_string();
-    let mime = import_mime(&name).ok_or_else(|| {
+    let mime = mime_for_name(&name).ok_or_else(|| {
         "Nod copies documents, images, audio and video, not this file type.".to_string()
     })?;
     let parent = path

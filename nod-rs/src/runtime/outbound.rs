@@ -145,6 +145,14 @@ impl OutboundTarget {
     }
 }
 
+#[cfg(test)]
+pub fn loopback_test_agent(connect_timeout: Duration, read_timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
+        .build()
+}
+
 pub fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     ip.is_private()
@@ -157,6 +165,7 @@ pub fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
         || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
         || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
         || (o[0] == 0)
+        || o[0] >= 240
 }
 
 pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
@@ -173,6 +182,13 @@ pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
         || (seg[0] & 0xfe00) == 0xfc00
         || (seg[0] & 0xffc0) == 0xfe80
         || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+        || seg[0] == 0x2002
+        || (seg[0] == 0x0064
+            && seg[1] == 0xff9b
+            && seg[2] == 0
+            && seg[3] == 0
+            && seg[4] == 0
+            && seg[5] == 0)
 }
 
 pub fn is_disallowed_ip(ip: IpAddr) -> bool {
@@ -481,6 +497,8 @@ pub fn resolve_and_validate_with(
             ));
         }
     }
+    let mut ips = ips;
+    ips.sort_by_key(|ip| ip.is_ipv6());
     let resolved_ips = ips
         .into_iter()
         .map(|ip| SocketAddr::new(ip, port))
@@ -692,6 +710,67 @@ mod tests {
     impl DnsResolver for FailingResolver {
         fn resolve(&self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, String> {
             Err("nxdomain internal.secret.corp".to_string())
+        }
+    }
+
+    #[test]
+    fn public_answers_pin_ipv4_first_and_a_private_answer_still_blocks() {
+        let resolver = FlippingResolver {
+            calls: AtomicUsize::new(0),
+            first: vec![
+                "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap(),
+                "93.184.216.34".parse().unwrap(),
+            ],
+            second: vec![],
+        };
+        let target = resolve_and_validate_with(
+            "https://api.example.io/v1",
+            RequestClass::AppCatalog,
+            false,
+            false,
+            &resolver,
+        )
+        .unwrap();
+        assert!(target.resolved_ips[0].is_ipv4());
+        assert!(target.resolved_ips[1].is_ipv6());
+        let mixed = FlippingResolver {
+            calls: AtomicUsize::new(0),
+            first: vec![
+                "2606:2800:220:1::1".parse().unwrap(),
+                "10.0.0.5".parse().unwrap(),
+            ],
+            second: vec![],
+        };
+        let blocked = resolve_and_validate_with(
+            "https://api.example.io/v1",
+            RequestClass::AppCatalog,
+            false,
+            false,
+            &mixed,
+        )
+        .unwrap_err();
+        assert_eq!(blocked.class, OutboundErrorClass::PrivateIpRejected);
+    }
+
+    #[test]
+    fn nat64_6to4_and_reserved_ipv4_are_disallowed() {
+        for blocked in [
+            "64:ff9b::808:808",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2002:0808:0808::1",
+            "240.0.0.1",
+            "255.255.254.1",
+        ] {
+            assert!(is_disallowed_ip(blocked.parse().unwrap()), "{blocked}");
+        }
+        for allowed in [
+            "8.8.8.8",
+            "223.255.255.1",
+            "2606:4700:4700::1111",
+            "64:ff9c::1",
+        ] {
+            assert!(!is_disallowed_ip(allowed.parse().unwrap()), "{allowed}");
         }
     }
 

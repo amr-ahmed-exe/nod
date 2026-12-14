@@ -89,6 +89,7 @@ struct ProxyConnectAttempt {
     expires_at: Instant,
     bootstrapped: bool,
     starting: bool,
+    reconnect_account_id: Option<String>,
 }
 
 static COMPOSIO_CACHE: OnceLock<Mutex<Option<ComposioCatalogCache>>> = OnceLock::new();
@@ -108,6 +109,69 @@ fn proxy_enrolled() -> &'static Mutex<HashSet<String>> {
 
 fn proxy_clock_offset() -> &'static Mutex<i64> {
     PROXY_CLOCK_OFFSET.get_or_init(|| Mutex::new(0))
+}
+
+const PAUSE_START: Duration = Duration::from_secs(60);
+const PAUSE_RETRY_AFTER_MAX: Duration = Duration::from_secs(15 * 60);
+const PAUSE_MAX: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Default)]
+struct PauseState {
+    until: Option<Instant>,
+    wait: Duration,
+    refused_at: Option<Instant>,
+}
+
+struct ServicePause(Mutex<PauseState>);
+
+impl ServicePause {
+    fn remaining(&self, now: Instant) -> Duration {
+        let until = self.0.lock().map(|state| state.until).unwrap_or(None);
+        until.map_or(Duration::ZERO, |until| until.saturating_duration_since(now))
+    }
+
+    fn observe_refusal(&self, sent_at: Instant, now: Instant, retry_after: Option<Duration>) {
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
+        if state.refused_at.is_some_and(|refused| sent_at <= refused) {
+            return;
+        }
+        let wait = match retry_after {
+            Some(asked) => asked.min(PAUSE_RETRY_AFTER_MAX),
+            None if state.wait.is_zero() => PAUSE_START,
+            None => (state.wait * 2).min(PAUSE_MAX),
+        };
+        state.wait = wait;
+        state.until = Some(now + wait);
+        state.refused_at = Some(now);
+    }
+
+    fn observe_success(&self, sent_at: Instant) {
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
+        if state.refused_at.is_none_or(|refused| sent_at > refused) {
+            *state = PauseState::default();
+        }
+    }
+}
+
+fn service_pause() -> &'static ServicePause {
+    static PAUSE: OnceLock<ServicePause> = OnceLock::new();
+    PAUSE.get_or_init(|| ServicePause(Mutex::new(PauseState::default())))
+}
+
+pub fn service_pause_notice() -> Option<String> {
+    let remaining = service_pause().remaining(Instant::now());
+    if remaining.is_zero() {
+        return None;
+    }
+    let until = chrono::Utc::now() + ChronoDuration::seconds(remaining.as_secs() as i64);
+    Some(format!(
+        "The connection service refused recent requests and is paused until {}. Nothing was sent.",
+        until.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    ))
 }
 
 fn proxy_attempts() -> &'static Mutex<HashMap<String, ProxyConnectAttempt>> {
@@ -211,6 +275,8 @@ struct ProxyResponse {
     date: Option<String>,
     content_type: Option<String>,
     cf_ray: Option<String>,
+    cf_mitigated: Option<String>,
+    retry_after: Option<String>,
     body: String,
 }
 
@@ -229,17 +295,22 @@ fn blocked_cloudflare_error(
     status: u16,
     content_type: Option<&str>,
     cf_ray: Option<&str>,
+    cf_mitigated: Option<&str>,
 ) -> Option<String> {
     if status != 403 {
         return None;
     }
-    let mime = content_type?
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if mime != "text/html" {
+    let html = content_type.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("text/html")
+    });
+    let challenged =
+        cf_mitigated.is_some_and(|value| value.trim().eq_ignore_ascii_case("challenge"));
+    if !html && !challenged {
         return None;
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -251,6 +322,31 @@ fn blocked_cloudflare_error(
     Some(format!(
         "The {subject} received HTTP 403 at {now}{ray_suffix}."
     ))
+}
+
+fn setup_failure(reason: &str) -> Reply {
+    let detail: String = super::schedules::redact_failure(reason)
+        .chars()
+        .take(500)
+        .collect();
+    Reply::error(
+        422,
+        format!("The service sign-in could not start: {detail}"),
+    )
+}
+
+fn proxy_subject(path_and_query: &str) -> &'static str {
+    if path_and_query == "/v2/files/upload" {
+        "file upload"
+    } else if path_and_query.starts_with("/v2/connect/") {
+        "app link"
+    } else if path_and_query.ends_with("/session")
+        || path_and_query.contains("/tool_router/session?")
+    {
+        "app session"
+    } else {
+        "app request"
+    }
 }
 
 fn proxy_request_once(
@@ -299,6 +395,8 @@ fn proxy_request_once(
             let date = r.header("date").map(str::to_string);
             let content_type = r.header("content-type").map(str::to_string);
             let cf_ray = r.header("cf-ray").map(str::to_string);
+            let cf_mitigated = r.header("cf-mitigated").map(str::to_string);
+            let retry_after = r.header("retry-after").map(str::to_string);
             let body = r
                 .into_string()
                 .map_err(|e| format!("Could not read proxy response: {e}"))?;
@@ -307,6 +405,8 @@ fn proxy_request_once(
                 date,
                 content_type,
                 cf_ray,
+                cf_mitigated,
+                retry_after,
                 body,
             })
         }
@@ -314,18 +414,22 @@ fn proxy_request_once(
             let date = r.header("date").map(str::to_string);
             let content_type = r.header("content-type").map(str::to_string);
             let cf_ray = r.header("cf-ray").map(str::to_string);
+            let cf_mitigated = r.header("cf-mitigated").map(str::to_string);
+            let retry_after = r.header("retry-after").map(str::to_string);
             let body = r.into_string().unwrap_or_default();
             Ok(ProxyResponse {
                 status,
                 date,
                 content_type,
                 cf_ray,
+                cf_mitigated,
+                retry_after,
                 body,
             })
         }
-        Err(ureq::Error::Transport(t)) => {
-            Err(format!("Could not reach app connection service: {t}"))
-        }
+        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
+            &format!("Could not reach app connection service: {t}"),
+        )),
     }
 }
 
@@ -340,6 +444,58 @@ fn pinned_app_agent(
     let target = outbound::resolve_and_validate(raw_url, class, allow_local_loopback, allow_query)
         .map_err(|err| err.to_string())?;
     Ok(target.pinned_agent(connect, read))
+}
+
+const SERVICE_REFUSAL_CODES: &[&str] = &[
+    "rate_limited",
+    "installation_busy",
+    "public_budget_exceeded",
+    "provider_rate_limited",
+    "service_unavailable",
+    "security_service_unavailable",
+    "public_access_unavailable",
+    "provider_unavailable",
+    "provider_request_failed",
+    "catalog_unavailable",
+    "operation_timeout",
+    "invalid_limit_configuration",
+    "invalid_provider_response",
+    "unsafe_provider_response",
+    "connections_unavailable",
+    "not_found",
+    "installation_enrollment_required",
+    "installation_revoked",
+    "browser_pairing_required",
+    "account_unavailable",
+    "account_revoking",
+    "toolkit_unavailable",
+    "invalid_callback",
+    "invalid_ui_origin",
+    "invalid_authentication",
+    "expired_authentication",
+    "request_already_used",
+    "json_required",
+    "invalid_json",
+    "invalid_request",
+    "request_too_large",
+    "request_timeout",
+    "upload_busy",
+    "file_too_large",
+    "tool_account_mismatch",
+    "invalid_upload_session",
+    "invalid_file_data",
+    "invalid_storage_destination",
+    "file_upload_failed",
+    "file_verification_failed",
+];
+
+pub fn service_refusal(error: &str) -> Option<bool> {
+    let rest = error.strip_prefix("App connection service returned HTTP ")?;
+    let status = rest.get(..3)?;
+    if status != "429" && status != "503" {
+        return None;
+    }
+    Some(rest[3..].starts_with(" (code "))
 }
 
 fn proxy_signed_request(
@@ -389,6 +545,7 @@ fn proxy_signed_request(
         }
     }
 
+    let sent_at = Instant::now();
     let mut resp = proxy_request_once(
         &agent,
         &identity,
@@ -397,6 +554,16 @@ fn proxy_signed_request(
         path_and_query,
         &payload_bytes,
     )?;
+    if resp.status == 429 || resp.status == 503 {
+        let retry_after = resp
+            .retry_after
+            .as_deref()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        service_pause().observe_refusal(sent_at, Instant::now(), retry_after);
+    } else if (200..300).contains(&resp.status) {
+        service_pause().observe_success(sent_at);
+    }
     if resp.status == 401
         && let Ok(parsed) = serde_json::from_str::<Value>(&resp.body)
         && parsed.get("error").and_then(Value::as_str) == Some("expired_authentication")
@@ -421,16 +588,13 @@ fn proxy_signed_request(
     }
 
     if !(200..300).contains(&resp.status) {
-        let subject = if path_and_query == "/v2/files/upload" {
-            "file upload"
-        } else {
-            "app request"
-        };
+        let subject = proxy_subject(path_and_query);
         if let Some(blocked) = blocked_cloudflare_error(
             subject,
             resp.status,
             resp.content_type.as_deref(),
             resp.cf_ray.as_deref(),
+            resp.cf_mitigated.as_deref(),
         ) {
             return Err(blocked);
         }
@@ -443,10 +607,20 @@ fn proxy_signed_request(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| resp.body.chars().take(240).collect());
-        return Err(format!(
-            "App connection service returned HTTP {}: {detail}",
-            resp.status
-        ));
+        let code = serde_json::from_str::<Value>(&resp.body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .filter(|code| SERVICE_REFUSAL_CODES.contains(&code.as_str()));
+        return Err(match code {
+            Some(code) => format!(
+                "App connection service returned HTTP {} (code {code}): {detail}",
+                resp.status
+            ),
+            None => format!(
+                "App connection service returned HTTP {}: {detail}",
+                resp.status
+            ),
+        });
     }
 
     serde_json::from_str(&resp.body)
@@ -1030,20 +1204,144 @@ fn notify_apps(ctx: &Ctx) {
     ctx.refresh();
 }
 
+const RECONNECTABLE_SLUGS: &[&str] = &[
+    "gmail",
+    "googlecalendar",
+    "googledrive",
+    "googledocs",
+    "googlesheets",
+    "outlook",
+    "sentry",
+];
+const ACCOUNT_RECHECK: ChronoDuration = ChronoDuration::seconds(60);
+const INACTIVE_DESCRIPTION: &str = "This account is inactive. Reconnect it to use it again.";
+const INACTIVE_REFUSAL: &str =
+    "This connected account is inactive. Reconnect it before using it again.";
+
+fn is_proxy_account(app: &Value) -> bool {
+    text(app, "kind") == "composio_proxy"
+        && app.get("revoked").and_then(Value::as_bool) != Some(true)
+}
+
+pub(super) fn account_inactive(app: &Value) -> bool {
+    is_proxy_account(app) && app.get("accountActive").and_then(Value::as_bool) == Some(false)
+}
+
+fn usable_proxy_account(app: &Value) -> bool {
+    text(app, "status") == "connected"
+        && text(app, "kind") == "composio_proxy"
+        && !account_inactive(app)
+}
+
+fn account_check_due(app: &Value) -> bool {
+    parse_iso(&text(app, "accountCheckedAt"))
+        .is_none_or(|checked| crate::util::now() - checked > ACCOUNT_RECHECK)
+}
+
+fn refresh_account(store: &Store, app: &Value) -> Result<(), String> {
+    let id = text(app, "id");
+    let account = text(app, "connectionId");
+    let origin = Some(text(app, "proxyOrigin"))
+        .filter(|origin| !origin.is_empty())
+        .or_else(composio_proxy_origin)
+        .ok_or_else(|| "Composio proxy is not enabled in this environment.".to_string())?;
+    let checked = proxy_signed_request(
+        store,
+        &origin,
+        "GET",
+        &format!(
+            "/v2/api/v3.1/connected_accounts/{}",
+            url_encode_component(&account)
+        ),
+        None,
+    );
+    let Some(mut record) = store.get("apps", &id) else {
+        return Ok(());
+    };
+    record["accountCheckedAt"] = json!(iso_now());
+    let outcome = match checked {
+        Ok(remote) => {
+            let slug_matches = remote
+                .pointer("/toolkit/slug")
+                .and_then(Value::as_str)
+                .is_some_and(|slug| slug.eq_ignore_ascii_case(&text(&record, "slug")));
+            let active = text(&remote, "status") == "ACTIVE"
+                && remote.get("is_disabled").and_then(Value::as_bool) != Some(true)
+                && slug_matches;
+            record["accountActive"] = json!(active);
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    store.put("apps", &id, &record)?;
+    outcome
+}
+
+fn refresh_due_accounts(store: &Store, apps: &[Value], force: bool) -> bool {
+    let due: Vec<&Value> = apps
+        .iter()
+        .filter(|app| is_proxy_account(app) && (force || account_check_due(app)))
+        .take(4)
+        .collect();
+    if due.is_empty() {
+        return false;
+    }
+    let before: Vec<Option<bool>> = due
+        .iter()
+        .map(|app| app.get("accountActive").and_then(Value::as_bool))
+        .collect();
+    std::thread::scope(|scope| {
+        for app in &due {
+            scope.spawn(|| refresh_account(store, app));
+        }
+    });
+    due.iter().zip(before).any(|(app, was)| {
+        store
+            .get("apps", &text(app, "id"))
+            .and_then(|record| record.get("accountActive").and_then(Value::as_bool))
+            != was
+    })
+}
+
 fn public_connection(doc: &Value) -> Value {
     let mut view = doc.clone();
     if let Some(obj) = view.as_object_mut() {
         obj.remove("tokenEnc");
     }
+    let remote = text(doc, "connectionId");
+    let local = text(doc, "id");
+    if !local.is_empty() {
+        view["connectionId"] = json!(local);
+    }
+    if !remote.is_empty() {
+        view["accountId"] = json!(remote);
+    }
+    if is_proxy_account(doc) {
+        let inactive = account_inactive(doc);
+        let reconnectable = !text(doc, "accountEmail").trim().is_empty()
+            || RECONNECTABLE_SLUGS.contains(&text(doc, "slug").as_str());
+        view["canReconnect"] = json!(reconnectable);
+        view["reconnectRequired"] = json!(inactive);
+        if inactive {
+            view["status"] = json!("disconnected");
+            view["description"] = json!(INACTIVE_DESCRIPTION);
+        }
+    }
     view
 }
 
 fn list_connected(ctx: &Ctx) -> Reply {
-    let list: Vec<Value> = ctx
-        .store
-        .all("apps")
+    let owned = |apps: Vec<Value>| -> Vec<Value> {
+        apps.into_iter()
+            .filter(|doc| owned_doc(doc, ctx.owner))
+            .collect()
+    };
+    let mut apps = owned(ctx.store.all("apps"));
+    if refresh_due_accounts(ctx.store, &apps, false) {
+        apps = owned(ctx.store.all("apps"));
+    }
+    let list: Vec<Value> = apps
         .into_iter()
-        .filter(|doc| owned_doc(doc, ctx.owner))
         .filter(|doc| {
             !doc.get("accessPaths")
                 .and_then(Value::as_array)
@@ -1501,13 +1799,19 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
     if connection_id.is_some() && new_account {
         return Reply::error(400, "An additional account cannot replace a saved account.");
     }
+    let mut reconnect_account_id: Option<String> = None;
     if let Some(connection_id) = connection_id.as_deref() {
-        let found = ctx.store.all("apps").into_iter().any(|app| {
-            owned_doc(&app, ctx.owner)
-                && text(&app, "id") == connection_id
-                && text(&app, "slug") == slug
+        let found = ctx.store.all("apps").into_iter().find(|app| {
+            owned_doc(app, ctx.owner)
+                && text(app, "id") == connection_id
+                && text(app, "slug") == slug
         });
-        if !found {
+        reconnect_account_id = found
+            .as_ref()
+            .filter(|app| text(app, "kind") == "composio_proxy")
+            .map(|app| text(app, "connectionId"))
+            .filter(|id| !id.is_empty());
+        if found.is_none() {
             return if restart_attempt.is_some() {
                 Reply::error(
                     409,
@@ -1567,7 +1871,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
                     "attempt": state,
                 }))
             }
-            Err(err) => Reply::error(502, err),
+            Err(err) => setup_failure(&err),
         };
     }
 
@@ -1607,6 +1911,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
         "kind": "composio_proxy",
         "proxyOrigin": proxy_origin,
         "challenge": challenge,
+        "reconnectId": connection_id,
         "oauthStatus": "pending",
         "oauthStateHash": state_hash,
         "linkHash": link_hash,
@@ -1632,6 +1937,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
                 expires_at: Instant::now() + Duration::from_secs(600),
                 bootstrapped: false,
                 starting: false,
+                reconnect_account_id,
             },
         );
     }
@@ -1842,7 +2148,7 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         })
     });
 
-    let start_payload = json!({
+    let mut start_payload = json!({
         "toolkit": attempt_info.slug,
         "callback": endpoint_spec,
         "transactionId": attempt_info.transaction_id,
@@ -1850,6 +2156,9 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         "browserKey": { "kty": "EC", "crv": "P-256", "x": x, "y": y },
         "uiOrigin": ui_origin_spec,
     });
+    if let Some(account) = &attempt_info.reconnect_account_id {
+        start_payload["reconnectAccountId"] = json!(account);
+    }
 
     let result = match proxy_signed_request(
         ctx.store,
@@ -1865,7 +2174,7 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
             }
             ctx.store
                 .delete("app_discoveries", &attempt_info.discovery_id);
-            return Reply::error(400, err);
+            return setup_failure(&err);
         }
     };
 
@@ -2335,7 +2644,7 @@ fn authorize_discovery(ctx: &Ctx, id: &str) -> Reply {
     };
     match start_mcp_oauth(ctx, id, &disc, client_id, return_to) {
         Ok(res) => Reply::ok(res),
-        Err(err) => Reply::error(502, err),
+        Err(err) => setup_failure(&err),
     }
 }
 
@@ -2637,7 +2946,9 @@ fn mcp_post(
             let snippet: String = detail.chars().take(400).collect();
             Err(format!("MCP server answered HTTP {code}: {snippet}"))
         }
-        Err(ureq::Error::Transport(t)) => Err(format!("Could not reach MCP server: {t}")),
+        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
+            &format!("Could not reach MCP server: {t}"),
+        )),
     }
 }
 
@@ -2701,11 +3012,18 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
         .into_iter()
         .take(200)
         .map(|t| {
-            json!({
+            let mut tool = json!({
                 "name": text(&t, "name"),
                 "description": text(&t, "description"),
                 "inputSchema": t.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
-            })
+            });
+            if let Some(hint) = t
+                .pointer("/annotations/readOnlyHint")
+                .and_then(Value::as_bool)
+            {
+                tool["readOnlyHint"] = json!(hint);
+            }
+            tool
         })
         .collect())
 }
@@ -2782,11 +3100,7 @@ fn save_mcp_connection(
         "connectedAt": iso_now(),
     });
     ctx.store.put("apps", &connection_id, &record)?;
-    let _ = super::schedule_runner::schedule_first_morning_brief_if_eligible(
-        ctx.store,
-        ctx.owner,
-        chrono::Utc::now(),
-    );
+    let _ = super::schedule_runner::plan_first_brief(ctx.store, chrono::Utc::now());
     notify_apps(ctx);
     Ok(public_connection(&record))
 }
@@ -2933,25 +3247,55 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 let conn_id = text(&done, "connectedAccountId");
                 let (cat_name, logo_opt, categories) = catalog_metadata_for_slug(&slug);
                 let final_name = if name.is_empty() { cat_name } else { name };
-                let mut record = json!({
-                    "id": uuid(),
-                    "connectionId": conn_id,
-                    "slug": slug,
-                    "name": final_name,
-                    "kind": "composio_proxy",
-                    "proxyOrigin": proxy_origin,
-                    "description": "",
-                    "categories": categories,
-                    "status": "connected",
-                    "triggersEnabled": false,
-                    "supportsTriggers": false,
-                    "accountName": final_name,
-                    "connectedAt": iso_now(),
+                let replaced = text(&disc, "reconnectId");
+                let kept = ctx.store.get("apps", &replaced).filter(|old| {
+                    !replaced.is_empty()
+                        && owned_doc(old, ctx.owner)
+                        && text(old, "slug") == slug
+                        && text(old, "kind") == "composio_proxy"
+                        && text(old, "connectionId") == conn_id
                 });
+                let mut record = match kept {
+                    Some(mut old) => {
+                        if let Some(obj) = old.as_object_mut() {
+                            obj.insert("status".to_string(), json!("connected"));
+                            obj.insert("proxyOrigin".to_string(), json!(proxy_origin));
+                            obj.insert("connectedAt".to_string(), json!(iso_now()));
+                            obj.remove("accountActive");
+                        }
+                        old
+                    }
+                    None => json!({
+                        "id": uuid(),
+                        "connectionId": conn_id,
+                        "slug": slug,
+                        "name": final_name,
+                        "kind": "composio_proxy",
+                        "proxyOrigin": proxy_origin,
+                        "description": "",
+                        "categories": categories,
+                        "status": "connected",
+                        "triggersEnabled": false,
+                        "supportsTriggers": false,
+                        "accountName": final_name,
+                        "connectedAt": iso_now(),
+                    }),
+                };
                 if let Some(logo) = logo_opt {
                     record["logoUrl"] = json!(logo);
                 }
-                let _ = ctx.store.put("apps", &text(&record, "id"), &record);
+                let stored = ctx.store.put("apps", &text(&record, "id"), &record);
+                if stored.is_ok()
+                    && !replaced.is_empty()
+                    && replaced != text(&record, "id")
+                    && ctx.store.get("apps", &replaced).is_some_and(|old| {
+                        owned_doc(&old, ctx.owner)
+                            && text(&old, "slug") == slug
+                            && text(&old, "kind") == "composio_proxy"
+                    })
+                {
+                    ctx.store.delete("apps", &replaced);
+                }
                 if let Some(obj) = disc.as_object_mut() {
                     obj.insert("oauthStatus".to_string(), json!("connected"));
                     obj.insert("oauthStateHash".to_string(), Value::Null);
@@ -3394,7 +3738,7 @@ fn ensure_composio_proxy_session(
         .any(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy");
     let proxy_apps: Vec<Value> = all_apps
         .into_iter()
-        .filter(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy")
+        .filter(usable_proxy_account)
         .filter(|a| {
             connection_filter
                 .map(|cid| text(a, "id") == cid)
@@ -3471,6 +3815,9 @@ pub fn call_connected_mcp_tool(
         .get("apps", connection_id)
         .ok_or_else(|| "Connected app account not found.".to_string())?;
     if text(&conn, "kind") == "composio_proxy" {
+        if account_inactive(&conn) {
+            return Err(INACTIVE_REFUSAL.to_string());
+        }
         let account_id = text(&conn, "connectionId");
         let (proxy_origin, sid) = ensure_composio_proxy_session(store, Some(connection_id))?;
         let path = format!("/v2/api/v3.1/tool_router/session/{sid}/execute");
@@ -3543,20 +3890,177 @@ pub fn call_connected_mcp_tool(
     })
 }
 
-pub fn search_connected_tools(
+pub const APPROVED_TOOL_KIND: &str = "app_tool";
+const APPROVED_RESULT_CHARS: usize = 12_000;
+
+pub fn execute_approved_tool(
+    store: &Store,
+    live: &crate::server::Live,
+    action: &Value,
+) -> Result<Value, String> {
+    let connection_id = action
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "The approval is missing the connected app.".to_string())?;
+    let tool_name = action
+        .get("tool")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "The approval is missing the app tool.".to_string())?;
+    let Some(connection) = store.get("apps", connection_id) else {
+        return Err("The connected app account was removed before this call ran.".to_string());
+    };
+    if text(&connection, "kind") == "composio_proxy"
+        && let Some(notice) = service_pause_notice()
+    {
+        return Ok(json!({ "ok": false, "error": notice }));
+    }
+    let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
+    match call_connected_mcp_tool(store, connection_id, tool_name, input) {
+        Ok(result) => {
+            let failed = result
+                .get("isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = super::mail_screen::screen(store, live, "", &result);
+            let shown = result.to_string();
+            let result = if shown.chars().count() > APPROVED_RESULT_CHARS {
+                Value::String(shown.chars().take(APPROVED_RESULT_CHARS).collect())
+            } else {
+                result
+            };
+            Ok(json!({ "ok": !failed, "result": result }))
+        }
+        Err(error) => Ok(json!({ "ok": false, "uncertain": true, "error": error })),
+    }
+}
+
+fn proxy_tool_search(
     store: &Store,
     query: &str,
     connection_filter: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let (proxy_origin, sid) = ensure_composio_proxy_session(store, connection_filter)?;
+    let accounts: Vec<Value> = store
+        .all("apps")
+        .into_iter()
+        .filter(usable_proxy_account)
+        .filter(|a| {
+            connection_filter
+                .map(|cid| text(a, "id") == cid)
+                .unwrap_or(true)
+        })
+        .collect();
+    let search_res = proxy_signed_request(
+        store,
+        &proxy_origin,
+        "POST",
+        &format!("/v2/api/v3.1/tool_router/session/{sid}/search"),
+        Some(&json!({ "queries": [{ "use_case": query }] })),
+    )?;
+    let schemas = search_res
+        .get("tool_schemas")
+        .or_else(|| search_res.get("toolSchemas"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| "The app tool search returned an unexpected response.".to_string())?;
+    let mut tools = Vec::new();
+    for (slug, tool) in schemas {
+        let toolkit = tool
+            .get("toolkit")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let Some(account) = accounts.iter().find(|a| text(a, "slug") == toolkit) else {
+            continue;
+        };
+        tools.push(json!({
+            "connectionId": text(account, "id"),
+            "service": toolkit,
+            "appName": toolkit,
+            "tool": slug,
+            "description": tool.get("description").and_then(Value::as_str).unwrap_or_default(),
+            "inputSchema": tool.get("input_schema").or_else(|| tool.get("inputSchema")).cloned().unwrap_or_else(|| json!({})),
+        }));
+        if tools.len() >= 25 {
+            break;
+        }
+    }
+    Ok(tools)
+}
+
+pub fn search_connected_tools(
+    store: &Store,
+    owner: &str,
+    query: &str,
+    connection_filter: Option<&str>,
+    scheduled: bool,
 ) -> Value {
+    let pause_notice = if scheduled {
+        service_pause_notice()
+    } else {
+        None
+    };
+    let skip_proxy = pause_notice.is_some();
     let q = query.trim().to_ascii_lowercase();
     let terms: Vec<&str> = q
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|s| !s.is_empty())
         .collect();
-    let accounts: Vec<Value> = store
-        .all("apps")
-        .into_iter()
-        .filter(|a| text(a, "status") == "connected")
+    let owned_apps = || -> Vec<Value> {
+        store
+            .all("apps")
+            .into_iter()
+            .filter(|app| owned_doc(app, owner))
+            .collect()
+    };
+    let all_apps = owned_apps();
+    match connection_filter {
+        Some(cid) => match all_apps.iter().find(|app| text(app, "id") == cid) {
+            None => {
+                return json!({
+                    "accounts": [],
+                    "tools": [],
+                    "error": "This connected account is unavailable."
+                });
+            }
+            Some(app) if skip_proxy && is_proxy_account(app) => {
+                return json!({
+                    "accounts": [],
+                    "tools": [],
+                    "error": pause_notice.unwrap_or_default()
+                });
+            }
+            Some(app) if account_inactive(app) => {
+                let refreshed = refresh_account(store, app);
+                let still_inactive = store
+                    .get("apps", cid)
+                    .is_some_and(|record| account_inactive(&record));
+                if still_inactive {
+                    let error = refreshed
+                        .err()
+                        .unwrap_or_else(|| INACTIVE_REFUSAL.to_string());
+                    return json!({ "accounts": [], "tools": [], "error": error });
+                }
+            }
+            Some(_) => {}
+        },
+        None if skip_proxy => {}
+        None => {
+            let stale: Vec<Value> = all_apps
+                .iter()
+                .filter(|app| account_inactive(app) && account_check_due(app))
+                .cloned()
+                .collect();
+            refresh_due_accounts(store, &stale, false);
+        }
+    }
+    let all_apps = owned_apps();
+    let owned_ids: HashSet<String> = all_apps.iter().map(|app| text(app, "id")).collect();
+    let accounts: Vec<Value> = all_apps
+        .iter()
+        .filter(|a| !(skip_proxy && is_proxy_account(a)))
+        .filter(|a| text(a, "status") == "connected" && !account_inactive(a))
         .filter(|a| {
             connection_filter
                 .map(|cid| text(a, "id") == cid)
@@ -3564,10 +4068,10 @@ pub fn search_connected_tools(
         })
         .map(|a| {
             json!({
-                "connectionId": text(&a, "id"),
-                "service": text(&a, "slug"),
-                "appName": text(&a, "name"),
-                "accountName": text(&a, "accountName"),
+                "connectionId": text(a, "id"),
+                "service": text(a, "slug"),
+                "appName": text(a, "name"),
+                "accountName": text(a, "accountName"),
             })
         })
         .collect();
@@ -3575,6 +4079,9 @@ pub fn search_connected_tools(
     let all_tools = connected_mcp_tools(store);
     let mut matched = Vec::new();
     for spec in all_tools {
+        if !owned_ids.contains(&spec.connection_id) {
+            continue;
+        }
         if let Some(cid) = connection_filter
             && spec.connection_id != cid
         {
@@ -3602,90 +4109,52 @@ pub fn search_connected_tools(
     }
 
     let mut search_error: Option<String> = None;
-    let has_proxy_apps = store
-        .all("apps")
-        .iter()
-        .any(|a| text(a, "status") == "connected" && text(a, "kind") == "composio_proxy");
-    if matched.len() < 25 && !query.trim().is_empty() && has_proxy_apps {
-        match ensure_composio_proxy_session(store, connection_filter) {
-            Err(err) => search_error = Some(err),
-            Ok((proxy_origin, sid)) => {
-                let toolkits: Vec<String> = store
-                    .all("apps")
-                    .into_iter()
-                    .filter(|a| {
-                        text(a, "status") == "connected" && text(a, "kind") == "composio_proxy"
-                    })
-                    .filter(|a| {
-                        connection_filter
-                            .map(|cid| text(a, "id") == cid)
-                            .unwrap_or(true)
-                    })
-                    .map(|a| text(&a, "slug"))
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !toolkits.is_empty() {
-                    let search_result = proxy_signed_request(
-                        store,
-                        &proxy_origin,
-                        "POST",
-                        &format!("/v2/api/v3.1/tool_router/session/{sid}/search"),
-                        Some(&json!({
-                            "queries": [{ "use_case": query }],
-                        })),
-                    );
-                    match search_result {
-                        Err(err) => search_error = Some(err),
-                        Ok(search_res) => {
-                            let schemas = search_res
-                                .get("tool_schemas")
-                                .or_else(|| search_res.get("toolSchemas"))
-                                .and_then(Value::as_object);
-                            if let Some(schemas) = schemas {
-                                for (slug, tool) in schemas {
-                                    let tk = tool
-                                        .get("toolkit")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_ascii_lowercase();
-                                    let cid = store
-                                        .all("apps")
-                                        .into_iter()
-                                        .find(|a| {
-                                            text(a, "kind") == "composio_proxy"
-                                                && text(a, "slug") == tk
-                                                && connection_filter
-                                                    .map(|cid| text(a, "id") == cid)
-                                                    .unwrap_or(true)
-                                        })
-                                        .map(|a| text(&a, "id"))
-                                        .unwrap_or_default();
-                                    if cid.is_empty() {
-                                        continue;
-                                    }
-                                    matched.push(json!({
-                                        "connectionId": cid,
-                                        "service": tk,
-                                        "appName": tk,
-                                        "tool": slug,
-                                        "description": tool.get("description").and_then(Value::as_str).unwrap_or_default(),
-                                        "inputSchema": tool.get("input_schema").or_else(|| tool.get("inputSchema")).cloned().unwrap_or_else(|| json!({})),
-                                    }));
-                                    if matched.len() >= 25 {
-                                        break;
-                                    }
-                                }
-                            } else {
-                                search_error = Some(
-                                    "The app tool search returned an unexpected response."
-                                        .to_string(),
-                                );
-                            }
+    let proxy_accounts: Vec<Value> = if skip_proxy {
+        Vec::new()
+    } else {
+        all_apps
+            .iter()
+            .filter(|a| usable_proxy_account(a))
+            .filter(|a| {
+                connection_filter
+                    .map(|cid| text(a, "id") == cid)
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect()
+    };
+    if matched.len() < 25 && !query.trim().is_empty() && !proxy_accounts.is_empty() {
+        let mut found: Vec<Value> = Vec::new();
+        match proxy_tool_search(store, query, connection_filter) {
+            Ok(tools) => found = tools,
+            Err(first) => {
+                search_error = Some(first);
+                if connection_filter.is_none() && proxy_accounts.len() > 1 {
+                    for account in &proxy_accounts {
+                        if let Ok(tools) =
+                            proxy_tool_search(store, query, Some(&text(account, "id")))
+                        {
+                            found.extend(tools);
                         }
                     }
                 }
             }
         }
+        for tool in found {
+            if matched.len() >= 25 {
+                break;
+            }
+            if owned_ids.contains(&text(&tool, "connectionId")) {
+                matched.push(tool);
+            }
+        }
+    }
+    if !matched.is_empty()
+        && search_error
+            .as_deref()
+            .is_some_and(|error| service_refusal(error).is_none())
+    {
+        search_error = None;
     }
 
     let mut result = json!({
@@ -3695,7 +4164,22 @@ pub fn search_connected_tools(
     if let Some(err) = search_error {
         result["error"] = json!(err);
     }
+    if let Some(notice) = pause_notice {
+        result["incomplete"] = json!(format!(
+            "Connected apps through the service were skipped. {notice}"
+        ));
+    }
     result
+}
+
+fn starts_with_ascii_ci(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.len() >= prefix.len() && haystack[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn strip_html_to_text(raw: &str) -> String {
@@ -3705,21 +4189,21 @@ fn strip_html_to_text(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let rest_lower = raw[i..].to_ascii_lowercase();
+        let rest = &bytes[i..];
         if let Some(end_tag) = skip_block {
-            if let Some(pos) = rest_lower.find(end_tag) {
+            if let Some(pos) = find_ascii_ci(rest, end_tag.as_bytes()) {
                 i += pos + end_tag.len();
                 skip_block = None;
                 continue;
             }
             break;
         }
-        if rest_lower.starts_with("<script") {
+        if starts_with_ascii_ci(rest, b"<script") {
             skip_block = Some("</script>");
             i += 7;
             continue;
         }
-        if rest_lower.starts_with("<style") {
+        if starts_with_ascii_ci(rest, b"<style") {
             skip_block = Some("</style>");
             i += 6;
             continue;
@@ -3849,6 +4333,20 @@ pub fn connected_apps_summary(store: &Store) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn strip_html_to_text_is_linear_and_handles_blocks() {
+        let big = "<p>word</p>".repeat(200_000);
+        let started = std::time::Instant::now();
+        let text = strip_html_to_text(&big);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(text.starts_with("word word"));
+        assert_eq!(
+            strip_html_to_text("a<SCRIPT>x()</Script>b<style>p{}</STYLE>c"),
+            "abc"
+        );
+    }
+
     #[test]
     fn proxy_origin_rejects_cleartext_private_and_credentialed_addresses() {
         assert!(validated_proxy_origin("http://169.254.169.254").is_err());
@@ -3880,7 +4378,6 @@ mod tests {
         assert!(never_ends.unwrap_err().contains("every page"));
     }
 
-    use super::*;
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
     use std::collections::HashMap;
@@ -4279,7 +4776,7 @@ mod tests {
         let cb_reply = handle(&cb_ctx).expect("callback");
         assert_eq!(cb_reply.status, 302);
 
-        let searched = search_connected_tools(store.as_ref(), "emails", None);
+        let searched = search_connected_tools(store.as_ref(), "owner", "emails", None, false);
         let tools = searched["tools"].as_array().unwrap();
         assert!(
             tools
@@ -4913,17 +5410,590 @@ mod tests {
             403,
             Some("text/html; charset=UTF-8"),
             Some("9123456789abcdef-FRA"),
+            None,
         )
         .expect("blocked html 403");
         assert!(msg.starts_with("The file upload received HTTP 403 at "));
         assert!(msg.contains("(Cloudflare Ray ID 0x9123456789abcdef-FRA)"));
 
-        let no_ray = blocked_cloudflare_error("app request", 403, Some("text/html"), Some("bad"))
-            .expect("blocked without valid ray");
+        let no_ray =
+            blocked_cloudflare_error("app request", 403, Some("text/html"), Some("bad"), None)
+                .expect("blocked without valid ray");
         assert!(!no_ray.contains("Ray ID"));
 
         assert!(
-            blocked_cloudflare_error("app request", 403, Some("application/json"), None).is_none()
+            blocked_cloudflare_error("app request", 403, Some("application/json"), None, None)
+                .is_none()
         );
+        let challenged = blocked_cloudflare_error(
+            "app link",
+            403,
+            Some("application/json"),
+            Some("9123456789abcdef-FRA"),
+            Some("Challenge"),
+        )
+        .expect("challenge header blocks a json 403");
+        assert!(challenged.starts_with("The app link received HTTP 403 at "));
+        assert!(
+            blocked_cloudflare_error(
+                "app request",
+                429,
+                Some("text/html"),
+                None,
+                Some("challenge")
+            )
+            .is_none()
+        );
+        assert_eq!(proxy_subject("/v2/connect/start"), "app link");
+        assert_eq!(
+            proxy_subject("/v2/api/v3.1/tool_router/session"),
+            "app session"
+        );
+        assert_eq!(proxy_subject("/v2/files/upload"), "file upload");
+    }
+
+    #[test]
+    fn sign_in_start_failures_answer_422_with_the_bounded_reason() {
+        let reply = setup_failure(&format!("The service said no. {}", "x".repeat(900)));
+        assert_eq!(reply.status, 422);
+        let message = reply.body["error"].as_str().unwrap();
+        assert!(message.starts_with("The service sign-in could not start: The service said no."));
+        assert!(message.chars().count() <= 540);
+    }
+
+    #[test]
+    fn a_refusal_pauses_the_service_with_backoff_and_in_flight_requests_do_not_extend_it() {
+        let pause = ServicePause(Mutex::new(PauseState::default()));
+        let start = Instant::now();
+        assert_eq!(pause.remaining(start), Duration::ZERO);
+        pause.observe_refusal(start, start, None);
+        assert_eq!(pause.remaining(start), PAUSE_START);
+        let arrived = start + Duration::from_secs(1);
+        pause.observe_refusal(start, arrived, None);
+        assert_eq!(
+            pause.remaining(arrived),
+            PAUSE_START - Duration::from_secs(1)
+        );
+        pause.observe_refusal(arrived, arrived, None);
+        assert_eq!(pause.remaining(arrived), PAUSE_START * 2);
+        pause.observe_success(start);
+        assert!(!pause.remaining(arrived).is_zero());
+        pause.observe_success(arrived + Duration::from_secs(1));
+        assert_eq!(pause.remaining(arrived), Duration::ZERO);
+        pause.observe_refusal(arrived, arrived, Some(Duration::from_secs(86_400)));
+        assert_eq!(pause.remaining(arrived), PAUSE_RETRY_AFTER_MAX);
+        let mut later = arrived;
+        for _ in 0..8 {
+            later += Duration::from_secs(1);
+            pause.observe_refusal(later, later, None);
+        }
+        assert_eq!(pause.remaining(later), PAUSE_MAX);
+    }
+
+    #[test]
+    fn tool_search_keeps_the_toolkits_that_work_when_one_service_fails() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let store = Store::open_in_memory().expect("store");
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = proxy_sessions().lock() {
+            g.clear();
+        }
+        for (id, slug) in [("app-gmail", "gmail"), ("app-slack", "slack")] {
+            store
+                .put(
+                    "apps",
+                    id,
+                    &json!({
+                        "id": id,
+                        "connectionId": format!("ca-{slug}"),
+                        "slug": slug,
+                        "name": slug,
+                        "kind": "composio_proxy",
+                        "status": "connected"
+                    }),
+                )
+                .unwrap();
+        }
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", format!("http://127.0.0.1:{port}"));
+        }
+        let handle = thread::spawn(move || {
+            for mut req in server.incoming_requests().take(8) {
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let path = req.url().to_string();
+                let (status, reply) = if path == "/v2/access/enroll" {
+                    (200, json!({ "state": "enabled", "userId": user_id }))
+                } else if path == "/v2/api/v3.1/tool_router/session" {
+                    let enabled = parsed["toolkits"]["enable"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    if enabled.len() > 1 {
+                        (
+                            422,
+                            json!({ "error": "toolkit_unavailable", "message": "slack is unavailable" }),
+                        )
+                    } else {
+                        (
+                            200,
+                            json!({ "session_id": format!("sess-{}", enabled[0].as_str().unwrap_or("")) }),
+                        )
+                    }
+                } else if path.ends_with("/search") {
+                    (
+                        200,
+                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail", "description": "Fetch" } } }),
+                    )
+                } else {
+                    (404, json!({}))
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string())
+                        .with_status_code(status)
+                        .with_header(header),
+                );
+            }
+        });
+        let all = search_connected_tools(&store, "owner", "emails", None, false);
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert!(all.get("error").is_none(), "{all}");
+        let tools = all["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["connectionId"] == "app-gmail"));
+        drop(handle);
+    }
+
+    #[test]
+    fn reconnecting_replaces_the_inactive_record_with_the_new_account() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
+        }
+        thread::spawn(move || {
+            for req in server.incoming_requests().take(4) {
+                let path = req.url().to_string();
+                let reply = if path == "/v2/access/enroll" {
+                    json!({ "state": "enabled", "userId": user_id })
+                } else if path == "/v2/connect/complete" {
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-new" })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        store
+            .put(
+                "apps",
+                "app-old",
+                &json!({
+                    "id": "app-old",
+                    "connectionId": "ca-old",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "app_discoveries",
+                "disc-1",
+                &json!({
+                    "id": "disc-1",
+                    "service": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "proxyOrigin": origin,
+                    "challenge": "challenge",
+                    "reconnectId": "app-old",
+                    "oauthStatus": "pending",
+                    "oauthStateHash": sha256_hex(b"state-1"),
+                    "expiresAt": iso(crate::util::now() + ChronoDuration::minutes(10)),
+                }),
+            )
+            .unwrap();
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let mut query = HashMap::new();
+        query.insert("state".to_string(), "state-1".to_string());
+        query.insert("completion_token".to_string(), "tok".to_string());
+        let ctx = Ctx {
+            method: "GET",
+            path: "/api/apps/callback",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        };
+        let reply = handle(&ctx).expect("callback");
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert_eq!(reply.status, 302);
+        assert!(store.get("apps", "app-old").is_none());
+        let remaining = store.all("apps");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(text(&remaining[0], "connectionId"), "ca-new");
+    }
+
+    #[test]
+    fn inactive_accounts_ask_for_reconnect_and_recover_once_the_service_reports_active() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let store = Store::open_in_memory().expect("store");
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = proxy_sessions().lock() {
+            g.clear();
+        }
+        store
+            .put(
+                "apps",
+                "app-gmail",
+                &json!({
+                    "id": "app-gmail",
+                    "connectionId": "ca-gmail",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        let view = public_connection(&store.get("apps", "app-gmail").unwrap());
+        assert_eq!(view["reconnectRequired"], json!(true));
+        assert_eq!(view["connectionId"], json!("app-gmail"));
+        assert_eq!(view["accountId"], json!("ca-gmail"));
+        assert_eq!(view["canReconnect"], json!(true));
+        assert_eq!(view["status"], json!("disconnected"));
+        assert_eq!(view["description"], json!(INACTIVE_DESCRIPTION));
+
+        let active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", format!("http://127.0.0.1:{port}"));
+        }
+        let remote_active = Arc::clone(&active);
+        thread::spawn(move || {
+            for req in server.incoming_requests().take(8) {
+                let path = req.url().to_string();
+                let (status, reply) = if path == "/v2/access/enroll" {
+                    (200, json!({ "state": "enabled", "userId": user_id }))
+                } else if path == "/v2/api/v3.1/connected_accounts/ca-gmail" {
+                    let state = if remote_active.load(std::sync::atomic::Ordering::SeqCst) {
+                        "ACTIVE"
+                    } else {
+                        "INACTIVE"
+                    };
+                    (
+                        200,
+                        json!({ "status": state, "toolkit": { "slug": "GMAIL" } }),
+                    )
+                } else if path == "/v2/api/v3.1/tool_router/session" {
+                    (200, json!({ "session_id": "sess-g" }))
+                } else if path.ends_with("/search") {
+                    (
+                        200,
+                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail" } } }),
+                    )
+                } else {
+                    (404, json!({}))
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string())
+                        .with_status_code(status)
+                        .with_header(header),
+                );
+            }
+        });
+
+        let refused = search_connected_tools(&store, "owner", "emails", Some("app-gmail"), false);
+        assert_eq!(refused["error"], json!(INACTIVE_REFUSAL));
+        assert!(refused["tools"].as_array().unwrap().is_empty());
+        assert!(
+            call_connected_mcp_tool(&store, "app-gmail", "GMAIL_FETCH_EMAILS", json!({})).is_err()
+        );
+        let unknown = search_connected_tools(&store, "owner", "emails", Some("missing"), false);
+        assert_eq!(
+            unknown["error"],
+            json!("This connected account is unavailable.")
+        );
+
+        active.store(true, std::sync::atomic::Ordering::SeqCst);
+        let recovered = search_connected_tools(&store, "owner", "emails", Some("app-gmail"), false);
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert!(recovered.get("error").is_none(), "{recovered}");
+        assert_eq!(recovered["tools"][0]["connectionId"], json!("app-gmail"));
+        assert_eq!(
+            store.get("apps", "app-gmail").unwrap()["accountActive"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn reconnect_start_names_the_saved_remote_account_and_keeps_the_local_id() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", "http://127.0.0.1:9");
+        }
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let old_id = "10000000-0000-4000-8000-000000000001";
+        store
+            .put(
+                "apps",
+                old_id,
+                &json!({
+                    "id": old_id,
+                    "connectionId": "ca-same",
+                    "slug": "gmail",
+                    "name": "Work mail",
+                    "accountEmail": "me@example.test",
+                    "triggersEnabled": true,
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": false
+                }),
+            )
+            .unwrap();
+        let started = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "connectionId": old_id }),
+        );
+        assert_eq!(started.status, 200, "{:?}", started.body);
+        let capability = started.body["url"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let reconnect = proxy_attempts()
+            .lock()
+            .unwrap()
+            .get(&capability)
+            .and_then(|attempt| attempt.reconnect_account_id.clone());
+        assert_eq!(reconnect.as_deref(), Some("ca-same"));
+        let discovery = store
+            .all("app_discoveries")
+            .into_iter()
+            .find(|d| text(d, "reconnectId") == old_id)
+            .expect("discovery");
+
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
+        }
+        let identity = load_or_create_proxy_identity(&store).expect("identity");
+        let user_id = identity.user_id;
+        if let Ok(mut g) = proxy_enrolled().lock() {
+            g.clear();
+        }
+        thread::spawn(move || {
+            for req in server.incoming_requests().take(4) {
+                let path = req.url().to_string();
+                let reply = if path == "/v2/access/enroll" {
+                    json!({ "state": "enabled", "userId": user_id })
+                } else if path == "/v2/connect/complete" {
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-same" })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        let mut disc = discovery;
+        disc["proxyOrigin"] = json!(origin);
+        disc["oauthStateHash"] = json!(sha256_hex(b"state-same"));
+        store
+            .put("app_discoveries", &text(&disc, "id"), &disc)
+            .unwrap();
+        let mut query = HashMap::new();
+        query.insert("state".to_string(), "state-same".to_string());
+        query.insert("completion_token".to_string(), "tok".to_string());
+        let ctx = Ctx {
+            method: "GET",
+            path: "/api/apps/callback",
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        };
+        let reply = handle(&ctx).expect("callback");
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
+                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+            }
+        }
+        assert_eq!(reply.status, 302);
+        let remaining = store.all("apps");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(text(&remaining[0], "id"), old_id);
+        assert_eq!(remaining[0]["accountActive"], Value::Null);
+        assert_eq!(remaining[0]["triggersEnabled"], json!(true));
+        assert_eq!(text(&remaining[0], "name"), "Work mail");
+        assert_eq!(text(&remaining[0], "accountEmail"), "me@example.test");
+    }
+
+    #[test]
+    fn tool_search_is_owner_scoped() {
+        let store = Store::open_in_memory().expect("store");
+        let app = |id: &str, owner: &str| {
+            json!({
+                "id": id,
+                "owner": owner,
+                "slug": "n8n",
+                "name": id,
+                "status": "connected",
+                "accessPaths": [{ "kind": "mcp" }],
+                "toolSchemas": [{ "name": "list_emails", "description": "List emails" }]
+            })
+        };
+        store.put("apps", "mine", &app("mine", "owner")).unwrap();
+        store
+            .put("apps", "theirs", &app("theirs", "other"))
+            .unwrap();
+        let all = search_connected_tools(&store, "owner", "emails", None, false);
+        let tools = all["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["connectionId"], json!("mine"));
+        let accounts = all["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1);
+        let foreign = search_connected_tools(&store, "owner", "emails", Some("theirs"), false);
+        assert_eq!(
+            foreign["error"],
+            json!("This connected account is unavailable.")
+        );
+        assert!(foreign["tools"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn scheduled_tool_search_skips_proxy_apps_while_the_service_is_paused() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        let store = Store::open_in_memory().expect("store");
+        store
+            .put(
+                "apps",
+                "proxy",
+                &json!({
+                    "id": "proxy",
+                    "connectionId": "ca-1",
+                    "slug": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "status": "connected",
+                    "accountActive": true
+                }),
+            )
+            .unwrap();
+        store
+            .put(
+                "apps",
+                "mcp",
+                &json!({
+                    "id": "mcp",
+                    "slug": "n8n",
+                    "name": "n8n",
+                    "status": "connected",
+                    "accessPaths": [{ "kind": "mcp" }],
+                    "toolSchemas": [{ "name": "list_emails", "description": "List emails" }]
+                }),
+            )
+            .unwrap();
+        let now = Instant::now();
+        service_pause().observe_refusal(now, now, None);
+        let scheduled = search_connected_tools(&store, "owner", "emails", None, true);
+        let filtered = search_connected_tools(&store, "owner", "emails", Some("proxy"), true);
+        *service_pause().0.lock().unwrap() = PauseState::default();
+        let accounts = scheduled["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0]["connectionId"], json!("mcp"));
+        assert_eq!(scheduled["tools"].as_array().unwrap().len(), 1);
+        assert!(scheduled["incomplete"].as_str().unwrap().contains("paused"));
+        assert!(filtered["error"].as_str().unwrap().contains("paused"));
+        assert!(filtered["tools"].as_array().unwrap().is_empty());
     }
 }

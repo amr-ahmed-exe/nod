@@ -400,7 +400,6 @@ pub fn parse_manifest(value: &Value, root: &Path) -> Result<RuntimeManifest, Run
     })
 }
 
-/// Parses a manifest recovered from inside WSL `/opt/nod-assets/manifest.json` or standalone Windows release metadata.
 pub fn parse_guest_manifest(
     value: &Value,
     root: &Path,
@@ -546,7 +545,6 @@ pub fn parse_guest_manifest(
     })
 }
 
-/// Recovers `manifest.json` from inside an existing WSL distribution when the Electron host files were removed.
 pub fn recover_manifest_from_wsl(
     wsl: &Wsl,
     paths: &RuntimePaths,
@@ -1711,7 +1709,6 @@ mod tests {
         assert!(loaded.uses_wsl_transport());
         assert_eq!(loaded.images.len(), 2);
 
-        // Regression test: previously cached manifests with zero-byte WSL guest metadata must reload cleanly.
         let mut legacy_zero = guest_only.clone();
         legacy_zero["transportMode"] = json!("wsl");
         legacy_zero["guest"] = json!({

@@ -96,20 +96,30 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if method == "GET" && path == "/api/models/azure" {
         return Some(Reply::ok(json!({ "models": azure_models() })));
     }
-    if method == "POST" && (path == "/api/models/oauth" || path == "/api/models/oauth/complete") {
+    if method == "POST" && path == "/api/models/oauth" {
+        if ctx.body.get("provider").and_then(Value::as_str) == Some("anthropic") {
+            return Some(super::claude_plan::start(ctx));
+        }
         return Some(Reply::error(
             501,
             "Subscription sign-in is not available in the native build. Add an API key instead.",
         ));
     }
-    if method == "GET" && path.starts_with("/api/models/oauth/status/") {
-        return Some(Reply::ok(json!({
-            "state": "failed",
-            "error": "Subscription sign-in is not available in the native build."
-        })));
+    if method == "POST" && path == "/api/models/oauth/complete" {
+        return Some(Reply::error(
+            501,
+            "This sign-in finishes in the Claude Code window, not with a pasted link.",
+        ));
     }
-    if method == "DELETE" && path.starts_with("/api/models/oauth/") {
-        return Some(Reply::ok(models_view(ctx.store)));
+    if method == "GET"
+        && let Some(attempt) = path.strip_prefix("/api/models/oauth/status/")
+    {
+        return Some(super::claude_plan::status(attempt));
+    }
+    if method == "DELETE"
+        && let Some(attempt) = path.strip_prefix("/api/models/oauth/")
+    {
+        return Some(super::claude_plan::cancel(ctx, attempt));
     }
     if let Some(rest) = path.strip_prefix("/api/models/connections/") {
         return Some(connection_action(ctx, rest));
@@ -133,6 +143,15 @@ fn account_update(ctx: &Ctx) -> Reply {
     ] {
         if let Some(value) = ctx.body.get(key) {
             patch.insert(key.to_string(), value.clone());
+        }
+    }
+    for key in ["teamBotsNotified", "teamBotsDismissed", "botsIntroSeen"] {
+        match ctx.body.get(key) {
+            None => {}
+            Some(Value::Bool(true)) => {
+                patch.insert(key.to_string(), json!(true));
+            }
+            Some(_) => return Reply::error(400, format!("{key} can only be set to true.")),
         }
     }
     if let Some(theme_val) = ctx.body.get("theme") {
@@ -228,6 +247,7 @@ fn model_key(ctx: &Ctx) -> Reply {
         "effort": "high"
     });
     ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &state["selection"]);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -251,21 +271,16 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     if url.is_empty() {
         return Reply::error(400, "Enter the server address.");
     }
-    let models = match crate::llm::list_compatible(&url, &key) {
+    let provider = match ctx.body.get("provider").and_then(Value::as_str) {
+        Some("bifrost") => "bifrost",
+        _ => "compatible",
+    };
+    let models = match crate::llm::list_model_choices(provider, &key, &json!({ "url": url })) {
         Ok(models) if !models.is_empty() => models,
         Ok(_) => return Reply::error(502, "The server returned no models."),
         Err(error) => return Reply::error(502, error),
     };
-    let mut choices = Vec::new();
-    for (id, name) in &models {
-        choices.push(json!({
-            "id": id,
-            "name": name,
-            "efforts": ["off", "low", "medium", "high"],
-            "images": false,
-            "contextWindow": 200000
-        }));
-    }
+    let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
     let encrypted = match super::vault::encrypt_secret(&key) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
@@ -281,7 +296,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         .to_string();
     let connection = json!({
         "id": connection_id,
-        "provider": "compatible",
+        "provider": provider,
         "method": "api_key",
         "label": label,
         "status": "connected",
@@ -299,10 +314,11 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     }
     state["selection"] = json!({
         "connectionId": connection_id,
-        "modelId": models.first().map(|(id, _)| id.clone()).unwrap_or_default(),
+        "modelId": models.first().map(|model| model.id.clone()).unwrap_or_default(),
         "effort": "high"
     });
     ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &state["selection"]);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -319,6 +335,8 @@ fn valid_clock_time(value: &str) -> bool {
         _ => false,
     }
 }
+
+const MOST_RULE_CHARACTERS: usize = 8000;
 
 fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
     let Some(patch) = patch.as_object() else {
@@ -337,6 +355,17 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
             && !value.as_str().is_some_and(valid_clock_time)
         {
             return Err("Quiet hours use a 24-hour time such as 22:00.".to_string());
+        }
+    }
+    for key in ["rules", "notificationRule"] {
+        if let Some(value) = patch.get(key)
+            && !value
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= MOST_RULE_CHARACTERS)
+        {
+            return Err(format!(
+                "{key} must be text of at most {MOST_RULE_CHARACTERS} characters."
+            ));
         }
     }
     for key in ["quietHoursEnabled", "localFilesEnabled", "proactivePaused"] {
@@ -386,8 +415,11 @@ fn model_selection(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Choose a model.");
     }
     let mut state = super::models_state(ctx.store);
-    state["selection"] = selection;
-    save_models(ctx, &state)
+    state["selection"] = selection.clone();
+    ctx.store.set_setting("models", &state);
+    super::model_check::start(ctx.store, &selection);
+    ctx.refresh();
+    Reply::ok(models_view(ctx.store))
 }
 
 fn model_routes(ctx: &Ctx) -> Reply {
@@ -397,8 +429,8 @@ fn model_routes(ctx: &Ctx) -> Reply {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if lane != "schedule" && lane != "background" {
-        return Reply::error(400, "Choose the schedule or background lane.");
+    if lane != "schedule" {
+        return Reply::error(400, "Choose the schedule lane.");
     }
     let mut state = super::models_state(ctx.store);
     if !state.get("routes").map(Value::is_object).unwrap_or(false) {
@@ -504,6 +536,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
             }
             save_models(ctx, &state)
         }
+        ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
+            super::claude_plan::refresh(ctx, &id, &connection)
+        }
         ("POST", Some("refresh")) => {
             let provider = crate::api::text(&connection, "provider");
             let key = match super::model_connection_key(&connection) {
@@ -523,6 +558,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
                                 let mut item = item;
                                 item["models"] = Value::Array(choices.clone());
                                 item["status"] = Value::String("connected".to_string());
+                                if let Some(object) = item.as_object_mut() {
+                                    object.remove("issue");
+                                }
                                 item
                             } else {
                                 item
@@ -532,12 +570,26 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
                     state["connections"] = Value::Array(rebuilt);
                     save_models(ctx, &state)
                 }
-                Ok(_) => Reply::error(502, "This provider returned no models."),
-                Err(error) => Reply::error(502, error),
+                Ok(_) => refresh_failed(ctx, state, &id, "This provider returned no models."),
+                Err(error) => refresh_failed(ctx, state, &id, &error),
             }
         }
         _ => Reply::error(404, "Model connection not found."),
     }
+}
+
+fn refresh_failed(ctx: &Ctx, mut state: Value, id: &str, error: &str) -> Reply {
+    let reason = crate::runtime::errors::Redactor::default().redact(error, 300);
+    if let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut)
+        && let Some(connection) = connections
+            .iter_mut()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+    {
+        connection["issue"] = json!({ "reason": reason });
+        ctx.store.set_setting("models", &state);
+        ctx.refresh();
+    }
+    Reply::error(502, error)
 }
 
 fn azure_models() -> Vec<Value> {
@@ -586,6 +638,7 @@ pub fn provider_name(provider: &str) -> String {
         "opencode-go" => "OpenCode Go",
         "kimi-coding" => "Kimi Coding",
         "compatible" => "OpenAI-compatible",
+        "bifrost" => "Bifrost",
         other => other,
     }
     .to_string()
@@ -612,5 +665,11 @@ mod tests {
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": false })).is_ok());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": 0 })).is_err());
         assert!(validate_preferences_patch(&json!([])).is_err());
+        assert!(validate_preferences_patch(&json!({ "rules": "Apply when no luck." })).is_ok());
+        assert!(validate_preferences_patch(&json!({ "rules": 5 })).is_err());
+        assert!(
+            validate_preferences_patch(&json!({ "rules": "a".repeat(MOST_RULE_CHARACTERS + 1) }))
+                .is_err()
+        );
     }
 }

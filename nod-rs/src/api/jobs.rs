@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::thread;
 
+pub(super) mod ops;
+
 const CV_FOLDER: &str = "shared/career-ops";
 const CV_MIME_PDF: &str = "application/pdf";
 const CV_MIME_DOCX: &str =
@@ -25,11 +27,11 @@ const JOB_PLACEHOLDERS: &[&str] = &[
     "my_name",
     "my_intro",
 ];
-const SWITCH_KEYS: [&str; 3] = ["scan", "scan:full", "email"];
+pub(super) const SWITCH_KEYS: [&str; 3] = ["scan", "scan:full", "email"];
 const PERSON_STATUSES: [&str; 6] = [
     "invited", "accepted", "asked", "replied", "referred", "declined",
 ];
-const COMPANY_FILTERS: [&str; 7] = [
+pub(super) const COMPANY_FILTERS: [&str; 7] = [
     "all",
     "waiting",
     "to_ask",
@@ -46,6 +48,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/jobs/cvs") => Some(cvs(ctx)),
         ("POST", "/api/jobs/cvs") => Some(upload_cv(ctx)),
         ("GET", "/api/jobs/profile") => Some(profile(ctx)),
+        ("GET", "/api/jobs/automation") => Some(Reply::ok(super::job_apply::automation_view(
+            ctx.store, ctx.owner,
+        ))),
         ("PUT", "/api/jobs/profile") | ("POST", "/api/jobs/profile") => Some(update_profile(ctx)),
         ("GET", "/api/jobs/profile/revisions") => Some(profile_revisions(ctx)),
         ("GET", "/api/jobs/templates") => Some(templates(ctx)),
@@ -56,9 +61,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("GET", "/api/jobs/postings") => Some(list_postings(ctx)),
         ("GET", "/api/jobs/sources") => Some(list_sources(ctx)),
         ("POST", "/api/jobs/sources/telegram") => Some(add_telegram_channel(ctx)),
-        ("GET", "/api/jobs/helper") => Some(get_helper(ctx)),
-        ("POST", "/api/jobs/helper/pairing") => Some(create_helper_pairing(ctx)),
-        ("DELETE", "/api/jobs/helper/pairing") => Some(cancel_helper_pairing(ctx)),
         _ => dispatch_dynamic(ctx),
     }
 }
@@ -122,15 +124,6 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
             ctx,
             &url_decode_simple(key.trim_matches('/')),
         ));
-    }
-
-    if let Some(id) = ctx
-        .path
-        .strip_prefix("/api/jobs/helper/")
-        .and_then(|value| value.strip_suffix("/revoke"))
-        && ctx.method == "POST"
-    {
-        return Some(revoke_helper(ctx, id.trim_matches('/')));
     }
 
     None
@@ -210,6 +203,7 @@ fn start_cv_conversion(
                     outcome.input_tokens,
                     outcome.output_tokens,
                     outcome.cost_usd,
+                    &outcome.usage,
                     None,
                 );
                 let clean = markdown_from_reply(&outcome.text);
@@ -288,7 +282,7 @@ fn artifact_visible(doc: &Value, owner: &str) -> bool {
         && doc.get("deletingAt").is_none_or(Value::is_null)
 }
 
-fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
+pub(super) fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
     store
         .all(collection)
         .into_iter()
@@ -296,7 +290,7 @@ fn owned_docs(store: &Store, collection: &str, owner: &str) -> Vec<Value> {
         .collect()
 }
 
-fn owned_get(store: &Store, collection: &str, owner: &str, id: &str) -> Option<Value> {
+pub(super) fn owned_get(store: &Store, collection: &str, owner: &str, id: &str) -> Option<Value> {
     store
         .get(collection, id)
         .filter(|doc| owner_matches(doc, owner))
@@ -322,7 +316,7 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-fn iso_ms(value: i64) -> String {
+pub(super) fn iso_ms(value: i64) -> String {
     iso_now_from_millis(value)
 }
 
@@ -332,13 +326,13 @@ fn iso_now_from_millis(value: i64) -> String {
         .unwrap_or_else(iso_now)
 }
 
-fn millis(value: Option<&str>) -> Option<i64> {
+pub(super) fn millis(value: Option<&str>) -> Option<i64> {
     value
         .and_then(parse_iso)
         .map(|date| date.timestamp_millis())
 }
 
-fn time_zone(store: &Store) -> chrono_tz::Tz {
+pub(super) fn time_zone(store: &Store) -> chrono_tz::Tz {
     let preferences = preferences_state(store);
     crate::util::zone(
         preferences
@@ -531,11 +525,16 @@ fn archived(cv: &Value) -> bool {
         .is_some_and(|value| !value.is_empty())
 }
 
-fn is_main(cv: &Value) -> bool {
+pub(super) fn is_main(cv: &Value) -> bool {
     bool_field(cv, "isMain")
 }
 
-fn cv_rows(store: &Store, owner: &str, include_archived: bool, id: Option<&str>) -> Vec<Value> {
+pub(super) fn cv_rows(
+    store: &Store,
+    owner: &str,
+    include_archived: bool,
+    id: Option<&str>,
+) -> Vec<Value> {
     let mut rows: Vec<Value> = owned_docs(store, "cvs", owner)
         .into_iter()
         .filter(|cv| include_archived || !archived(cv))
@@ -576,7 +575,7 @@ fn cv_uploaded_pdf(artifact: Option<&Value>) -> bool {
     !name.is_empty() && cv_kind(&name, &text(artifact, "mimeType")) == Some(CV_MIME_PDF)
 }
 
-fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
+pub(super) fn cv_view(store: &Store, owner: &str, cv: &Value) -> Value {
     let artifact_id = text(cv, "artifactId");
     let artifact = cv_artifact(store, owner, &artifact_id);
     let original = match artifact.as_ref() {
@@ -826,55 +825,12 @@ fn upload_cv(ctx: &Ctx) -> Reply {
             Some(label)
         }
     };
-    let Some(artifact) = ctx.store.get("artifacts", &upload_id) else {
-        return Reply::error(400, "The upload is unavailable. Choose the file again.");
-    };
-    if !artifact_visible(&artifact, ctx.owner) {
-        return Reply::error(400, "The upload is unavailable. Choose the file again.");
-    }
-    let file_name = text(&artifact, "name");
-    if cv_kind(&file_name, &text(&artifact, "mimeType")).is_none() {
-        return Reply::error(400, "A CV must be a PDF or a Word (.docx) file.");
-    }
-    let active = cv_rows(ctx.store, ctx.owner, false, None);
-    if active.iter().any(|cv| text(cv, "artifactId") == upload_id) {
-        return Reply::error(409, "This file is already in your CVs.");
-    }
-    let id = uuid();
-    let now = iso_now();
-    let label = label.unwrap_or_else(|| {
-        let without_extension = file_name
-            .rsplit_once('.')
-            .map_or(file_name.as_str(), |(base, _)| base);
-        let cleaned = cv_label(without_extension);
-        if cleaned.is_empty() {
-            "CV".to_string()
-        } else {
-            cleaned
-        }
-    });
     let conversion_started = !source_text.trim().is_empty();
-    let cv = json!({
-        "id": id,
-        "owner": ctx.owner,
-        "label": label,
-        "artifactId": upload_id,
-        "pdfArtifactId": Value::Null,
-        "pdfRevision": Value::Null,
-        "markdown": "",
-        "sourceText": source_text.clone(),
-        "revision": 0,
-        "isMain": active.is_empty(),
-        "conversionSession": Value::Null,
-        "conversionStartedAt": if conversion_started { json!(now) } else { Value::Null },
-        "conversionError": Value::Null,
-        "createdAt": now,
-        "updatedAt": now,
-        "archivedAt": Value::Null
-    });
-    if let Err(error) = ctx.store.put("cvs", &id, &cv) {
-        return Reply::error(500, error);
-    }
+    let cv = match new_cv(ctx.store, ctx.owner, &upload_id, label, &source_text) {
+        Ok(cv) => cv,
+        Err(reply) => return reply,
+    };
+    let id = text(&cv, "id");
     notify_jobs(ctx);
     if conversion_started {
         start_cv_conversion(
@@ -893,6 +849,75 @@ fn upload_cv(ctx: &Ctx) -> Reply {
             "This CV has no readable text to convert."
         }
     }))
+}
+
+#[allow(clippy::result_large_err)]
+fn new_cv(
+    store: &Store,
+    owner: &str,
+    upload_id: &str,
+    label: Option<String>,
+    source_text: &str,
+) -> Result<Value, Reply> {
+    let Some(artifact) = store.get("artifacts", upload_id) else {
+        return Err(Reply::error(
+            400,
+            "The upload is unavailable. Choose the file again.",
+        ));
+    };
+    if !artifact_visible(&artifact, owner) {
+        return Err(Reply::error(
+            400,
+            "The upload is unavailable. Choose the file again.",
+        ));
+    }
+    let file_name = text(&artifact, "name");
+    if cv_kind(&file_name, &text(&artifact, "mimeType")).is_none() {
+        return Err(Reply::error(
+            400,
+            "A CV must be a PDF or a Word (.docx) file.",
+        ));
+    }
+    let active = cv_rows(store, owner, false, None);
+    if active.iter().any(|cv| text(cv, "artifactId") == upload_id) {
+        return Err(Reply::error(409, "This file is already in your CVs."));
+    }
+    let id = uuid();
+    let now = iso_now();
+    let label = label.unwrap_or_else(|| {
+        let without_extension = file_name
+            .rsplit_once('.')
+            .map_or(file_name.as_str(), |(base, _)| base);
+        let cleaned = cv_label(without_extension);
+        if cleaned.is_empty() {
+            "CV".to_string()
+        } else {
+            cleaned
+        }
+    });
+    let conversion_started = !source_text.trim().is_empty();
+    let cv = json!({
+        "id": id,
+        "owner": owner,
+        "label": label,
+        "artifactId": upload_id,
+        "pdfArtifactId": Value::Null,
+        "pdfRevision": Value::Null,
+        "markdown": "",
+        "sourceText": source_text,
+        "revision": 0,
+        "isMain": active.is_empty(),
+        "conversionSession": Value::Null,
+        "conversionStartedAt": if conversion_started { json!(now) } else { Value::Null },
+        "conversionError": Value::Null,
+        "createdAt": now,
+        "updatedAt": now,
+        "archivedAt": Value::Null
+    });
+    store
+        .put("cvs", &id, &cv)
+        .map_err(|error| Reply::error(500, error))?;
+    Ok(cv)
 }
 
 fn convert_cv(ctx: &Ctx, id: &str) -> Reply {
@@ -939,6 +964,22 @@ fn convert_cv(ctx: &Ctx, id: &str) -> Reply {
     Reply::ok(json!({ "ok": true, "conversion": "started" }))
 }
 
+pub(super) fn make_main(store: &Store, owner: &str, cv: &Value) -> Result<(), String> {
+    let wanted = text(cv, "id");
+    for existing in owned_docs(store, "cvs", owner) {
+        let existing_id = text(&existing, "id");
+        if existing_id == wanted || is_main(&existing) {
+            let mut updated = existing.clone();
+            updated["isMain"] = json!(existing_id == wanted);
+            if existing_id == wanted {
+                updated["updatedAt"] = json!(iso_now());
+            }
+            store.put("cvs", &existing_id, &updated)?;
+        }
+    }
+    Ok(())
+}
+
 fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
     let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
     match (ctx.method, parts.as_slice()) {
@@ -953,16 +994,8 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
                 Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
             }
             Ok(cv) => {
-                for existing in owned_docs(ctx.store, "cvs", ctx.owner) {
-                    let existing_id = text(&existing, "id");
-                    if existing_id == text(&cv, "id") || is_main(&existing) {
-                        let mut updated = existing.clone();
-                        updated["isMain"] = json!(existing_id == text(&cv, "id"));
-                        if existing_id == text(&cv, "id") {
-                            updated["updatedAt"] = json!(iso_now());
-                        }
-                        let _ = ctx.store.put("cvs", &existing_id, &updated);
-                    }
+                if let Err(error) = make_main(ctx.store, ctx.owner, &cv) {
+                    return Reply::error(500, error);
                 }
                 match one_cv(ctx.store, ctx.owner, id, false) {
                     Ok(cv) => {
@@ -1020,7 +1053,15 @@ fn cv_by_id(ctx: &Ctx, rest: &str) -> Reply {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    match edit_cv(ctx.store, ctx.owner, &cv, None, Some(markdown), None) {
+                    match edit_cv(
+                        ctx.store,
+                        ctx.owner,
+                        &cv,
+                        None,
+                        Some(markdown),
+                        None,
+                        "owner",
+                    ) {
                         Ok(cv) => {
                             notify_jobs(ctx);
                             Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
@@ -1113,7 +1154,9 @@ fn patch_cv(ctx: &Ctx, id: &str) -> Reply {
         Ok(cv) => cv,
         Err(reply) => return reply,
     };
-    match edit_cv(ctx.store, ctx.owner, &cv, label, markdown, revision) {
+    match edit_cv(
+        ctx.store, ctx.owner, &cv, label, markdown, revision, "owner",
+    ) {
         Ok(cv) => {
             notify_jobs(ctx);
             Reply::ok(cv_view(ctx.store, ctx.owner, &cv))
@@ -1130,6 +1173,7 @@ fn edit_cv(
     label: Option<String>,
     markdown: Option<String>,
     revision: Option<i64>,
+    actor: &str,
 ) -> Result<Value, Reply> {
     let current_revision = int_field(cv, "revision").unwrap_or(0);
     if revision.is_some_and(|value| value != current_revision) {
@@ -1170,7 +1214,7 @@ fn edit_cv(
             &text(cv, "id"),
             next_revision,
             &markdown,
-            "owner",
+            actor,
         );
     }
     if let Err(error) = store.put("cvs", &text(cv, "id"), &updated) {
@@ -1215,7 +1259,7 @@ fn merge_missing(target: &mut Value, defaults: &Value) {
     }
 }
 
-fn profile_state(store: &Store) -> Value {
+pub(super) fn profile_state(store: &Store) -> Value {
     let stored = store.setting("job_profile").unwrap_or_else(|| json!({}));
     let mut profile = stored
         .get("profile")
@@ -1873,7 +1917,69 @@ impl JobLimits {
     }
 }
 
-fn company_key(name: &str) -> String {
+pub(super) struct AutoApply {
+    pub due: Vec<(String, String)>,
+    pub started_today: i64,
+    pub daily: i64,
+    pub per_company: i64,
+}
+
+pub(super) fn auto_started_today(store: &Store, owner: &str) -> i64 {
+    let day = iso_ms(local_day_start(store, 0));
+    store
+        .on_or_after_day("job_events", &["createdAt"], &day)
+        .unwrap_or_default()
+        .iter()
+        .filter(|event| {
+            text(event, "owner") == owner
+                && text(event, "kind") == "apply_started"
+                && text(event, "source") == "apply-auto"
+        })
+        .count() as i64
+}
+
+pub(super) fn auto_daily_limit(store: &Store) -> i64 {
+    JobLimits::from_state(&profile_state(store)).apply_daily
+}
+
+pub(super) fn auto_apply(store: &Store, owner: &str) -> AutoApply {
+    let limits = JobLimits::from_state(&profile_state(store));
+    let mut due: Vec<(String, String, i64)> = summaries(store, owner, None, None)
+        .into_iter()
+        .map(|summary| summary.company)
+        .filter(|company| {
+            company.pointer("/noLuck/choice").and_then(Value::as_str) == Some("auto")
+                && company.pointer("/noLuck/by").and_then(Value::as_str) == Some("rule")
+                && company
+                    .get("openPostings")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    > 0
+                && company
+                    .pointer("/applyChat/state")
+                    .and_then(Value::as_str)
+                    .is_none_or(|state| state == "lost")
+        })
+        .map(|company| {
+            let since = millis(company.pointer("/noLuck/since").and_then(Value::as_str));
+            (
+                text(&company, "id"),
+                text(&company, "name"),
+                since.unwrap_or(0),
+            )
+        })
+        .collect();
+    due.sort_by(|left, right| (left.2, &left.0).cmp(&(right.2, &right.0)));
+    let started_today = auto_started_today(store, owner);
+    AutoApply {
+        due: due.into_iter().map(|(id, name, _)| (id, name)).collect(),
+        started_today,
+        daily: limits.apply_daily,
+        per_company: limits.apply_per_company,
+    }
+}
+
+pub(super) fn company_key(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     let mut words: Vec<String> = lower
         .split(|character: char| !character.is_alphanumeric())
@@ -1930,7 +2036,7 @@ fn person_times(person: &Value) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn person_time(person: &Value, status: &str) -> Option<i64> {
+pub(super) fn person_time(person: &Value, status: &str) -> Option<i64> {
     let times = person_times(person);
     millis(
         times
@@ -1944,7 +2050,7 @@ fn person_status(person: &Value) -> String {
     text(person, "status")
 }
 
-fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
+pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
     let today = local_day_start(store, 0);
     let week = local_day_start(store, 6);
     let mut today_count = 0;
@@ -2410,10 +2516,26 @@ fn list_companies(ctx: &Ctx) -> Reply {
         Ok(query) => query,
         Err(error) => return Reply::error(400, error),
     };
-    let state = profile_state(ctx.store);
+    Reply::ok(company_list_view(
+        ctx.store,
+        ctx.owner,
+        &filter,
+        search.as_deref(),
+        limit,
+    ))
+}
+
+pub(super) fn company_list_view(
+    store: &Store,
+    owner: &str,
+    filter: &str,
+    search: Option<&str>,
+    limit: usize,
+) -> Value {
+    let state = profile_state(store);
     let limits = JobLimits::from_state(&state);
-    let invites = invite_counts(ctx.store, ctx.owner);
-    let list = summaries(ctx.store, ctx.owner, None, search.as_deref());
+    let invites = invite_counts(store, owner);
+    let list = summaries(store, owner, None, search);
     let mut counts = Map::new();
     for name in COMPANY_FILTERS {
         counts.insert(name.to_string(), json!(0));
@@ -2428,7 +2550,7 @@ fn list_companies(ctx: &Ctx) -> Reply {
     }
     let mut chosen: Vec<&CompanySummary> = list
         .iter()
-        .filter(|entry| entry.filters.contains(&filter))
+        .filter(|entry| entry.filters.contains(filter))
         .collect();
     chosen.sort_by(|left, right| {
         right
@@ -2460,7 +2582,7 @@ fn list_companies(ctx: &Ctx) -> Reply {
                     .cmp(&text(&right.company, "name").to_lowercase())
             })
     });
-    Reply::ok(json!({
+    json!({
         "companies": chosen.iter().take(limit).map(|entry| entry.company.clone()).collect::<Vec<Value>>(),
         "total": chosen.len(),
         "counts": counts,
@@ -2471,10 +2593,10 @@ fn list_companies(ctx: &Ctx) -> Reply {
             "daily": limits.daily_invites,
             "weekly": limits.weekly_invites
         }
-    }))
+    })
 }
 
-fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
+pub(super) fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
     let found = summaries(store, owner, Some(id), None).into_iter().next()?;
     let state = profile_state(store);
     let limits = JobLimits::from_state(&state);
@@ -2516,11 +2638,12 @@ fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Value> {
             .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
             .then_with(|| text(left, "id").cmp(&text(right, "id")))
     });
+    let first = super::job_events::first_drafts(store, owner);
     let mut detail = found.company;
     detail["people"] = Value::Array(
         people
             .iter()
-            .map(|person| person_view(store, person))
+            .map(|person| person_view_in(store, person, first.as_ref()))
             .collect(),
     );
     detail["postings"] = Value::Array(
@@ -2544,61 +2667,65 @@ fn get_company(ctx: &Ctx, id: &str) -> Reply {
     }
 }
 
-fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
-    let object = match required_object(&ctx.body, "The no-luck choice") {
-        Ok(object) => object,
-        Err(error) => return Reply::error(400, error),
-    };
-    if let Err(error) = strict_keys(object, &["noLuck", "revision"], "The no-luck choice") {
-        return Reply::error(400, error);
-    }
+pub(super) struct NoLuckChoice {
+    pub marked: Option<bool>,
+    revision: Option<i64>,
+}
+
+pub(super) fn parse_no_luck(body: &Value) -> Result<NoLuckChoice, String> {
+    let object = required_object(body, "The no-luck choice")?;
+    strict_keys(object, &["noLuck", "revision"], "The no-luck choice")?;
     let Some(choice) = object.get("noLuck") else {
-        return Reply::error(400, "The no-luck choice needs noLuck.");
+        return Err("The no-luck choice needs noLuck.".to_string());
     };
     if !choice.is_boolean() && !choice.is_null() {
-        return Reply::error(400, "The no-luck choice must be true, false or null.");
+        return Err("The no-luck choice must be true, false or null.".to_string());
     }
     let revision = match object.get("revision") {
         None => None,
         Some(value) => match value.as_i64() {
             Some(number) if number >= 0 => Some(number),
             _ => {
-                return Reply::error(
-                    400,
-                    "The company revision must be a whole number of 0 or more.",
-                );
+                return Err("The company revision must be a whole number of 0 or more.".to_string());
             }
         },
     };
     if choice.as_bool() != Some(true) && revision.is_none() {
-        return Reply::error(
-            400,
-            "Unticking or handing the choice back to Nod needs the company's revision.",
+        return Err(
+            "Unticking or handing the choice back to Nod needs the company's revision.".to_string(),
         );
     }
-    if choice.as_bool() == Some(true) {
-        return Reply::error(503, "New chats are unavailable on this server.");
-    }
-    let id = match parse_uuid(id, "The company id") {
-        Ok(id) => id,
-        Err(reply) => return reply,
-    };
-    let Some(mut company) = owned_get(ctx.store, "job_companies", ctx.owner, &id) else {
-        return Reply::error(404, "Company not found.");
+    Ok(NoLuckChoice {
+        marked: choice.as_bool(),
+        revision,
+    })
+}
+
+pub(super) fn mark_no_luck(
+    store: &Store,
+    owner: &str,
+    id: &str,
+    choice: &NoLuckChoice,
+    by: &str,
+) -> Result<(), (u16, String)> {
+    let Some(mut company) = owned_get(store, "job_companies", owner, id) else {
+        return Err((404, "Company not found.".to_string()));
     };
     let current_revision = int_field(&company, "revision").unwrap_or(0);
-    if choice.as_bool() != Some(true) && revision != Some(current_revision) {
-        return Reply::error(
+    if choice.marked != Some(true) && choice.revision != Some(current_revision) {
+        return Err((
             409,
-            "This company changed since you loaded it. Reload it, then make your choice again.",
-        );
+            "This company changed since you loaded it. Reload it, then make your choice again."
+                .to_string(),
+        ));
     }
-    let status = if choice.as_bool() == Some(false) {
-        "keep_trying"
-    } else {
-        "auto"
+    let status = match choice.marked {
+        Some(true) => "no_luck",
+        Some(false) => "keep_trying",
+        None => "auto",
     };
-    if text(&company, "status") != status {
+    let taken_over = status == "no_luck" && by == "owner" && text(&company, "noLuckBy") != "owner";
+    if text(&company, "status") != status || taken_over {
         company["status"] = json!(status);
         company["noLuckAt"] = if status == "no_luck" {
             json!(iso_now())
@@ -2606,20 +2733,40 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
             Value::Null
         };
         company["noLuckBy"] = if status == "no_luck" {
-            json!("owner")
+            json!(by)
         } else {
             Value::Null
         };
         company["revision"] = json!(current_revision + 1);
         company["updatedAt"] = json!(iso_now());
-        if let Err(error) = ctx.store.put("job_companies", &id, &company) {
-            return Reply::error(500, error);
-        }
+        store
+            .put("job_companies", id, &company)
+            .map_err(|error| (500, error))?;
     }
+    Ok(())
+}
+
+fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
+    let choice = match parse_no_luck(&ctx.body) {
+        Ok(choice) => choice,
+        Err(error) => return Reply::error(400, error),
+    };
+    let id = match parse_uuid(id, "The company id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    if let Err((status, error)) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
+        return Reply::error(status, error);
+    }
+    let apply = if choice.marked == Some(true) {
+        super::job_apply::continue_or_start(ctx, &id)
+    } else {
+        Value::Null
+    };
     notify_jobs(ctx);
     Reply::ok(json!({
         "company": get_company_view(ctx.store, ctx.owner, &id),
-        "apply": Value::Null
+        "apply": apply
     }))
 }
 
@@ -2627,7 +2774,25 @@ fn get_company_view(store: &Store, owner: &str, id: &str) -> Value {
     company_detail(store, owner, id).unwrap_or(Value::Null)
 }
 
-fn person_view(store: &Store, person: &Value) -> Value {
+fn person_owner(person: &Value) -> String {
+    let owner = text(person, "owner");
+    if owner.is_empty() {
+        super::OWNER.to_string()
+    } else {
+        owner
+    }
+}
+
+pub(super) fn person_view(store: &Store, person: &Value) -> Value {
+    let first = super::job_events::first_drafts(store, &person_owner(person));
+    person_view_in(store, person, first.as_ref())
+}
+
+fn person_view_in(
+    store: &Store,
+    person: &Value,
+    first: Option<&std::collections::HashSet<String>>,
+) -> Value {
     let times = person_times(person);
     let mut clean_times = Map::new();
     for status in PERSON_STATUSES {
@@ -2662,7 +2827,7 @@ fn person_view(store: &Store, person: &Value) -> Value {
             "state": if draft_state.is_empty() { "edited" } else { draft_state.as_str() },
             "reason": text(person, "draftReason"),
             "note": text(person, "draftNote"),
-            "early": bool_field(person, "draftEarly"),
+            "early": super::job_events::is_early_in(first, &text(person, "id")),
             "language": language,
             "languageBy": person.get("draftLanguageBy").cloned().unwrap_or(Value::Null),
             "templateRevision": person.get("draftTemplateRevision").cloned().unwrap_or(Value::Null),
@@ -2727,7 +2892,7 @@ fn language_or(value: &str, fallback: &str) -> String {
     }
 }
 
-fn update_person(ctx: &Ctx, id: &str) -> Reply {
+pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
     let object = match required_object(&ctx.body, "The person change") {
         Ok(object) => object,
         Err(error) => return Reply::error(400, error),
@@ -3148,7 +3313,7 @@ fn draft_values(
 }
 
 #[allow(clippy::result_large_err)]
-fn make_draft(
+pub(super) fn make_draft(
     store: &Store,
     owner: &str,
     person: &Value,
@@ -3249,6 +3414,7 @@ fn make_draft(
     if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
         return Err(Reply::error(500, error));
     }
+    super::job_events::record_draft(store, &person_owner(person), &text(person, "id"));
     Ok((true, Vec::new(), Some("filled".to_string())))
 }
 
@@ -3256,7 +3422,7 @@ fn text_is_empty(person: &Value) -> bool {
     text(person, "draft").is_empty()
 }
 
-fn maybe_make_draft(
+pub(super) fn maybe_make_draft(
     store: &Store,
     owner: &str,
     person: &Value,
@@ -3335,26 +3501,52 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
     let Some(person) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
         return Reply::error(404, "Person not found.");
     };
-    if int_field(&person, "draftRevision").unwrap_or(0) != draft_revision {
-        return Reply::error(
+    if let Err(reply) = store_draft(ctx.store, &person, &body, draft_revision, "owner", "") {
+        return reply;
+    }
+    notify_jobs(ctx);
+    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
+        Some(person) => Reply::ok(person_view(ctx.store, &person)),
+        None => Reply::error(404, "Person not found."),
+    }
+}
+
+#[allow(clippy::result_large_err)]
+pub(super) fn store_draft(
+    store: &Store,
+    person: &Value,
+    body: &str,
+    draft_revision: i64,
+    actor: &str,
+    note: &str,
+) -> Result<Value, Reply> {
+    if int_field(person, "draftRevision").unwrap_or(0) != draft_revision {
+        return Err(Reply::error(
             409,
-            "This message changed since you opened it. Reload the company, then make your edit again.",
-        );
+            if actor == "owner" {
+                "This message changed since you opened it. Reload the company, then make your edit again."
+            } else {
+                "This message changed after you read it. Read the company again with jobs company, then save against its draftRevision."
+            },
+        ));
     }
     let body_text = body.replace("\r\n", "\n").replace('\r', "\n");
     let body_text = body_text.trim().to_string();
     if body_text.is_empty() {
-        return Reply::error(400, "The message is empty.");
+        return Err(Reply::error(400, "The message is empty."));
     }
     if body_text.chars().count() > 4000 {
-        return Reply::error(400, "The message is longer than 4,000 characters.");
+        return Err(Reply::error(
+            400,
+            "The message is longer than 4,000 characters.",
+        ));
     }
     let leftover = used_placeholders(&body_text)
         .into_iter()
         .filter(|name| name != "greeting")
         .collect::<Vec<String>>();
     if !leftover.is_empty() {
-        return Reply::error(
+        return Err(Reply::error(
             400,
             format!(
                 "The message uses {}, which Nod doesn't fill in a saved message. Write the words themselves; only {{greeting}} stays a field.",
@@ -3364,47 +3556,44 @@ fn save_person_draft(ctx: &Ctx, id: &str) -> Reply {
                     .collect::<Vec<String>>()
                     .join(", ")
             ),
-        );
+        ));
     }
-    let profile = profile_state(ctx.store);
+    let profile = profile_state(store);
     let fallback = profile
         .pointer("/profile/languageRule/default")
         .and_then(Value::as_str)
         .unwrap_or("en");
     let mut updated = person.clone();
     updated["draft"] = json!(body_text);
-    updated["draftNote"] = json!("");
+    updated["draftNote"] = json!(note);
     updated["draftState"] = json!("edited");
     updated["draftReason"] = json!("");
     updated["draftMissing"] = json!([]);
-    if text(&person, "draftLanguage").is_empty() {
-        updated["draftLanguage"] = json!(if text(&person, "language").is_empty() {
+    if text(person, "draftLanguage").is_empty() {
+        updated["draftLanguage"] = json!(if text(person, "language").is_empty() {
             fallback.to_string()
         } else {
-            text(&person, "language")
+            text(person, "language")
         });
     }
     if person.get("draftLanguageBy").is_none_or(Value::is_null) {
-        updated["draftLanguageBy"] = json!(if text(&person, "language").is_empty() {
+        updated["draftLanguageBy"] = json!(if text(person, "language").is_empty() {
             "default"
         } else {
             "owner"
         });
     }
-    updated["draftEditedBy"] = json!("owner");
+    updated["draftEditedBy"] = json!(actor);
     updated["draftAt"] = json!(iso_now());
     updated["draftRevision"] = json!(draft_revision + 1);
-    if let Err(error) = ctx.store.put("job_people", &id, &updated) {
-        return Reply::error(500, error);
+    if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
+        return Err(Reply::error(500, error));
     }
-    notify_jobs(ctx);
-    match owned_get(ctx.store, "job_people", ctx.owner, &id) {
-        Some(person) => Reply::ok(person_view(ctx.store, &person)),
-        None => Reply::error(404, "Person not found."),
-    }
+    super::job_events::record_draft(store, &person_owner(person), &text(person, "id"));
+    Ok(updated)
 }
 
-fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
+pub(super) fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
     let id = text(posting, "id");
     let status = text(posting, "status");
     let tailored_id = text(posting, "tailoredCvId");
@@ -3446,7 +3635,7 @@ fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value {
     })
 }
 
-fn posting_rows(
+pub(super) fn posting_rows(
     store: &Store,
     owner: &str,
     status: &str,
@@ -3699,7 +3888,7 @@ fn scan_summary(store: &Store) -> (Vec<String>, i64) {
     (boards, companies)
 }
 
-fn sources_view(store: &Store) -> Value {
+pub(super) fn sources_view(store: &Store) -> Value {
     let state = sources_state(store);
     let mut channels: Vec<Value> = state
         .get("channels")
@@ -3773,7 +3962,7 @@ fn list_sources(ctx: &Ctx) -> Reply {
     Reply::ok(sources_view(ctx.store))
 }
 
-fn telegram_channel(raw: &str) -> Result<String, String> {
+pub(super) fn telegram_channel(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.chars().count() > 200 {
         return Err("Use a public channel name such as example_jobs, @example_jobs or https://t.me/example_jobs.".to_string());
@@ -4007,68 +4196,51 @@ fn update_source_switch(ctx: &Ctx, key: &str) -> Reply {
     Reply::ok(sources_view(ctx.store))
 }
 
-fn helper_state(store: &Store) -> Value {
-    store
-        .setting("job_helper")
-        .unwrap_or_else(|| json!({ "helpers": [], "pairing": Value::Null }))
+pub(super) fn invite_limits(store: &Store) -> (i64, i64) {
+    let limits = JobLimits::from_state(&profile_state(store));
+    (limits.daily_invites, limits.weekly_invites)
 }
 
-fn get_helper(ctx: &Ctx) -> Reply {
-    let state = helper_state(ctx.store);
-    Reply::ok(json!({
-        "helpers": state.get("helpers").cloned().unwrap_or_else(|| json!([])),
-        "pairing": state
-            .get("pairing")
-            .and_then(|pairing| pairing.get("expiresAt").cloned())
-            .map(|expires| json!({ "expiresAt": expires }))
-            .unwrap_or(Value::Null)
-    }))
+pub(super) fn company_waves_by_id(
+    store: &Store,
+    owner: &str,
+) -> std::collections::HashMap<String, Value> {
+    summaries(store, owner, None, None)
+        .into_iter()
+        .map(|entry| {
+            (
+                text(&entry.company, "id"),
+                entry.company.get("waves").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect()
 }
 
-fn create_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store);
-    let raw = uuid().replace('-', "");
-    let code = format!(
-        "{}-{}",
-        raw[..4].to_ascii_uppercase(),
-        raw[4..8].to_ascii_uppercase()
-    );
-    let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(10))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    if let Some(object) = state.as_object_mut() {
-        object.insert(
-            "pairing".to_string(),
-            json!({ "code": code, "expiresAt": expires_at }),
-        );
+pub(super) fn template_languages(store: &Store) -> Vec<String> {
+    let mut tags: Vec<String> = saved_templates(store)
+        .iter()
+        .map(|template| text(template, "language"))
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+pub(super) fn main_cv_pdf(store: &Store, owner: &str) -> Result<(String, Vec<u8>), String> {
+    let cv = cv_rows(store, owner, false, None)
+        .into_iter()
+        .find(is_main)
+        .ok_or_else(|| "There is no main CV yet. Add one on the Jobs page.".to_string())?;
+    let view = cv_view(store, owner, &cv);
+    let id = text(&view["pdf"], "id");
+    if id.is_empty() {
+        return Err("The main CV has no PDF yet. Make one on the Jobs page.".to_string());
     }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "code": code, "expiresAt": expires_at }))
-}
-
-fn cancel_helper_pairing(ctx: &Ctx) -> Reply {
-    let mut state = helper_state(ctx.store);
-    if let Some(object) = state.as_object_mut() {
-        object.insert("pairing".to_string(), Value::Null);
-    }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
-}
-
-fn revoke_helper(ctx: &Ctx, id: &str) -> Reply {
-    let mut state = helper_state(ctx.store);
-    let Some(helpers) = state.get_mut("helpers").and_then(Value::as_array_mut) else {
-        return Reply::error(404, "Helper not found.");
-    };
-    let before = helpers.len();
-    helpers.retain(|helper| text(helper, "id") != id);
-    if helpers.len() == before {
-        return Reply::error(404, "Helper not found.");
-    }
-    ctx.store.set_setting("job_helper", &state);
-    notify_jobs(ctx);
-    Reply::ok(json!({ "ok": true }))
+    let bytes = store.try_blob(&id)?.ok_or_else(|| {
+        "The main CV's PDF file is missing. Make it again on the Jobs page.".to_string()
+    })?;
+    Ok((text(&view["pdf"], "name"), bytes))
 }
 
 #[cfg(test)]
@@ -4591,6 +4763,115 @@ mod tests {
             json!({ "templates": [], "revision": 0 }),
         );
         assert_eq!(stale.status, 409);
+    }
+
+    #[test]
+    fn no_luck_opens_one_apply_chat_and_a_later_tick_reuses_or_resumes_it() {
+        let (store, live, runtime) = test_env();
+        let company = "30000000-0000-4000-8000-000000000077";
+        store
+            .put(
+                "job_companies",
+                company,
+                &json!({
+                    "id": company,
+                    "owner": "owner",
+                    "name": "Acme Ltd",
+                    "key": "acme",
+                    "status": "auto",
+                    "revision": 1,
+                    "updatedAt": "2026-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let path = format!("/api/jobs/companies/{company}/no-luck");
+        let first = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        assert_eq!(first.body["apply"]["state"], json!("started"));
+        let session = first.body["company"]["applyChat"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(first.body["company"]["noLuck"]["choice"], json!("no_luck"));
+        let task = store.get("tasks", &session).expect("task");
+        assert_eq!(task["state"], json!("open"));
+        assert_eq!(task["title"], json!("Apply at Acme Ltd"));
+        let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["taskId"], json!(session));
+        let messages = store.matching_field("messages", "threadId", std::slice::from_ref(&session));
+        assert!(messages.iter().any(|message| message["role"] == "user"
+            && message["text"].as_str().unwrap().contains(company)));
+        let second = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(second.body["apply"]["state"], json!("reused"));
+        assert_eq!(second.body["company"]["applyChat"]["id"], json!(session));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+            let done = turns.iter().all(|turn| {
+                matches!(
+                    turn["status"].as_str(),
+                    Some("succeeded" | "failed" | "cancelled")
+                )
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first apply turn never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut closed = store.get("tasks", &session).unwrap();
+        closed["state"] = json!("done");
+        store.put("tasks", &session, &closed).unwrap();
+        let third = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "noLuck": true }),
+        );
+        assert_eq!(
+            third.body["apply"]["state"],
+            json!("resumed"),
+            "{:?}",
+            third.body
+        );
+        assert_eq!(
+            store.get("tasks", &session).unwrap()["state"],
+            json!("open")
+        );
+        let turns = store.matching_field("turns", "sessionId", std::slice::from_ref(&session));
+        assert_eq!(turns.len(), 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while store
+            .matching_field("turns", "sessionId", std::slice::from_ref(&session))
+            .iter()
+            .any(|turn| matches!(turn["status"].as_str(), Some("queued" | "running")))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed apply turn never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     #[test]
@@ -5162,5 +5443,48 @@ mod tests {
         assert_eq!(initial.body["items"][1]["done"], json!(false));
         assert_eq!(initial.body["items"][2]["done"], json!(false));
         assert_eq!(initial.body["mainCv"], Value::Null);
+    }
+
+    #[test]
+    fn the_automation_view_reports_the_rule_pause_limits_and_why_apply_refused() {
+        let (store, live, runtime) = test_env();
+        let read = || {
+            call(
+                &store,
+                &live,
+                &runtime,
+                "GET",
+                "/api/jobs/automation",
+                Value::Null,
+            )
+        };
+        let none = read();
+        assert_eq!(none.status, 200);
+        assert_eq!(none.body["coveredBy"], Value::Null);
+        assert_eq!(none.body["paused"], json!(false));
+        assert!(
+            text(&none.body, "refusal").contains("rules or schedule instructions"),
+            "{}",
+            none.body
+        );
+        assert_eq!(none.body["limits"]["daily"], json!(3));
+        assert_eq!(none.body["limits"]["startedToday"], json!(0));
+
+        store.update_setting(
+            "preferences",
+            &json!({ "rules": "When a company is marked no luck, apply to its matching jobs." }),
+        );
+        let covered = read();
+        assert_eq!(covered.body["coveredBy"], json!("rules"));
+        assert_eq!(covered.body["refusal"], Value::Null);
+
+        store.update_setting("preferences", &json!({ "proactivePaused": true }));
+        let paused = read();
+        assert_eq!(paused.body["paused"], json!(true));
+        assert!(text(&paused.body, "refusal").contains("paused"));
+        assert_eq!(
+            text(&paused.body, "rules"),
+            "When a company is marked no luck, apply to its matching jobs."
+        );
     }
 }

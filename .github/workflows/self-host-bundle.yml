@@ -13,7 +13,6 @@ on:
       - docs/src/content/docs/**
       - nod-rs/**
       - package.json
-      - patches/**
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - public/**

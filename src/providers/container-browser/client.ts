@@ -13,6 +13,7 @@ import { threadIdentity } from '../../ports/thread-identity.ts';
 import type { CommandProcess } from '../command-process.ts';
 import { browserUrl } from '../agent-browser/network.ts';
 import {
+  browserBotId,
   browserFrame,
   browserCredentialInput,
   browserCardInput,
@@ -72,10 +73,11 @@ export function createBridgeComputer(options: {
     string,
     Set<(input: unknown, signal?: AbortSignal) => Promise<string | void>>
   >();
+  const bots = new Map<string, string>();
   let disposing: Promise<void> | undefined;
   const recovering = new Map<string, Promise<void>>();
   const reopenNotice =
-    'Explicitly reopen the website or saved browser session to start a new page. The previous action may have completed; do not repeat it.';
+    'Explicitly reopen the website to start a new page. The previous action may have completed; do not repeat it.';
 
   function recover(browserId?: string) {
     const scope = uncertain ? undefined : browserId;
@@ -128,18 +130,20 @@ export function createBridgeComputer(options: {
     recovery = false,
   ): Promise<unknown> {
     signal?.throwIfAborted();
-    const request = browserRequest.parse({
-      ...input,
-      id: randomUUID(),
-      namespace: options.namespace,
-    });
-    const encoded = JSON.stringify({ type: 'request', request }) + '\n';
     const browserId =
       'threadId' in input
         ? input.threadId
         : input.method === 'injectCredentials' || input.method === 'fillCard'
           ? input.input.threadId
           : undefined;
+    const botId = browserId === undefined ? undefined : bots.get(browserId);
+    const request = browserRequest.parse({
+      ...input,
+      ...(botId && !('botId' in input) && { botId }),
+      id: randomUUID(),
+      namespace: options.namespace,
+    });
+    const encoded = JSON.stringify({ type: 'request', request }) + '\n';
     const fenced = uncertain || (browserId !== undefined && uncertainBrowsers.has(browserId));
     const available = options.available?.(input) !== false;
     if (input.method !== 'dispose' && (disposed || (!recovery && fenced) || !available)) {
@@ -147,10 +151,10 @@ export function createBridgeComputer(options: {
         !disposed &&
         fenced &&
         available &&
-        (input.method === 'bindProfile' ||
-          (input.method === 'act' && input.input.action === 'open'))
+        input.method === 'act' &&
+        input.input.action === 'open'
       ) {
-        if (input.method === 'act') browserUrl(input.input.url ?? '');
+        browserUrl(input.input.url ?? '');
         return recover(browserId).then(() => call(input, signal, transfer));
       }
       return Promise.reject(
@@ -208,8 +212,24 @@ export function createBridgeComputer(options: {
       let settled = false;
       let cancelling = false;
       let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      const effectiveTimeoutMs =
+        options.timeoutMs ??
+        (signal === undefined &&
+        [
+          'currentPage',
+          'cardDestinations',
+          'checkoutImage',
+          'hold',
+          'close',
+          'clear',
+          'discard',
+        ].includes(input.method)
+          ? 60_000
+          : undefined);
       const timer =
-        options.timeoutMs === undefined ? undefined : setTimeout(() => cancel(), options.timeoutMs);
+        effectiveTimeoutMs === undefined
+          ? undefined
+          : setTimeout(() => cancel(), effectiveTimeoutMs);
       const cleanup = () => {
         clearTimeout(timer);
         clearTimeout(drainTimer);
@@ -348,6 +368,7 @@ export function createBridgeComputer(options: {
     const request = browserRequest.parse({
       method: 'view',
       threadId,
+      ...(bots.has(threadId) && { botId: bots.get(threadId) }),
       id: randomUUID(),
       namespace: options.namespace,
     });
@@ -459,8 +480,15 @@ export function createBridgeComputer(options: {
     }
   }
 
-  async function image(id: string, signal?: AbortSignal) {
-    const value = await call({ method: 'screenshot', threadId: threadIdentity(id) }, signal);
+  async function image(id: string, signal?: AbortSignal, format?: 'png' | 'jpeg') {
+    const value = await call(
+      {
+        method: 'screenshot',
+        threadId: threadIdentity(id),
+        ...(format && { input: { format } }),
+      },
+      signal,
+    );
     if (value === null) return null;
     if (
       typeof value !== 'string' ||
@@ -479,14 +507,11 @@ export function createBridgeComputer(options: {
       if (result) screens.clear();
       return result;
     },
-    bindProfile: async (id, profileId) => {
-      await call({ method: 'bindProfile', threadId: threadIdentity(id), profileId });
-      screens.delete(threadIdentity(id));
-    },
-    deleteProfile: async (profileId) => {
-      await call({ method: 'deleteProfile', profileId });
-    },
     screenStatus: (id) => screens.get(threadIdentity(id))?.value ?? { state: 'unavailable' },
+    bind: (id, botId) => {
+      const threadId = threadIdentity(id);
+      if (!bots.has(threadId)) bots.set(threadId, browserBotId.parse(botId));
+    },
     act: async (id, input, signal) =>
       observationSchema.parse(
         await call({ method: 'act', threadId: threadIdentity(id), input }, signal),
@@ -642,10 +667,15 @@ export function createBridgeComputer(options: {
     clear: async (id) => {
       await call({ method: 'clear', threadId: threadIdentity(id) });
       screens.delete(threadIdentity(id));
+      bots.delete(threadIdentity(id));
+    },
+    retire: async (botId) => {
+      await call({ method: 'retire', botId: browserBotId.parse(botId) });
     },
     discard: async (id) => {
       await call({ method: 'discard', threadId: threadIdentity(id) });
       screens.delete(threadIdentity(id));
+      bots.delete(threadIdentity(id));
     },
     dispose: () => {
       disposing ??= (async () => {

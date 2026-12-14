@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-This Rust build has no separate agent task sessions. The **Scheduled** page holds the schedules you made and their recent runs.
+The **Scheduled** page holds the schedules you made and their recent runs. Open tasks that Nod started from chat appear in their own list, and a finished task has a **Jump to finish** control that scrolls to its result. See [Task sessions](/how-it-works/task-sessions/).
 
 ## What the page shows
 
@@ -19,7 +19,7 @@ This Rust build has no separate agent task sessions. The **Scheduled** page hold
 
 ## What has no card
 
-There is no task card, task plan, task check-in, task **Stop** or task reply target in this build. A long chat reply stays in the main chat. A schedule is the only work that can start later.
+A task is for long read-only work only; it can't change an app, send or book. A schedule is the work that starts later.
 
 If a message asks Nod to keep watch on something, it can create a schedule. The schedule's run appears in chat where you set it up.
 

@@ -13,23 +13,23 @@ The short version: most assistants run on their vendor's servers and ask you to 
 
 <div class="nod-compare">
 
-|                                  | Nod                                                                                                                   | Instinct                                                                          | Meta Muse                                                 | OpenAI dots                                     |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------- |
-| Where it runs                    | ✅ Your computer, or your own hosting                                                                                 | ❌ Vendor service, connected to your apps and devices [^1]                        | ❌ A dedicated VM on Meta's service [^3]                  | ⚠️ Not documented                               |
-| Who can access your data         | You and the hosting operator. n8n processes default managed app traffic, plus optional feedback, analytics and traces | ❌ Terms grant a "perpetual and irrevocable" licence, including for training [^1] | ⚠️ Meta, "to support, secure or operate the service" [^2] | ⚠️ Not documented                               |
-| Model                            | ✅ Your choice of provider                                                                                            | ⚠️ Not documented                                                                 | ❌ Meta's own model [^3]                                  | ❌ OpenAI's own models                          |
-| Rules enforced outside the model | ✅ Server trust check                                                                                                 | ❌ Reported sending an email without asking [^1]                                  | ✅ A separate permission process [^2]                     | ⚠️ Rules exist; enforcement not documented [^4] |
-| Secrets kept out of the model    | ✅ Private entry and masking                                                                                          | ⚠️ Not documented                                                                 | ✅ Placeholder tokens swapped at the network edge [^2]    | ⚠️ Not documented                               |
-| A record of what it did          | ✅ Usage page: every app change, send, sign-in and card use                                                           | ⚠️ Not documented                                                                 | ✅ "Complete audit trail" [^3]                            | ✅ Activity view [^4]                           |
-| Hard spending limit              | ✅ Monthly limit                                                                                                      | ⚠️ Not documented                                                                 | ⚠️ Not documented                                         | ⚠️ Not documented                               |
-| Open source                      | ✅ Apache 2.0                                                                                                         | ❌                                                                                | ❌                                                        | ❌                                              |
+|                                  | Nod                                                                                                                               | Instinct                                                                          | Meta Muse                                                 | OpenAI dots                                     |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------- |
+| Where it runs                    | ✅ Your computer, or your own hosting                                                                                             | ❌ Vendor service, connected to your apps and devices [^1]                        | ❌ A dedicated VM on Meta's service [^3]                  | ⚠️ Not documented                               |
+| Who can access your data         | You and the hosting operator. The default managed-app connection service (hosted by n8n) and Composio process managed app traffic | ❌ Terms grant a "perpetual and irrevocable" licence, including for training [^1] | ⚠️ Meta, "to support, secure or operate the service" [^2] | ⚠️ Not documented                               |
+| Model                            | ✅ Your choice of provider                                                                                                        | ⚠️ Not documented                                                                 | ❌ Meta's own model [^3]                                  | ❌ OpenAI's own models                          |
+| Rules enforced outside the model | ✅ Server trust check                                                                                                             | ❌ Reported sending an email without asking [^1]                                  | ✅ A separate permission process [^2]                     | ⚠️ Rules exist; enforcement not documented [^4] |
+| Secrets kept out of the model    | ✅ Private entry and masking                                                                                                      | ⚠️ Not documented                                                                 | ✅ Placeholder tokens swapped at the network edge [^2]    | ⚠️ Not documented                               |
+| A record of what it did          | ✅ Usage page: every app change, send, sign-in and card use                                                                       | ⚠️ Not documented                                                                 | ✅ "Complete audit trail" [^3]                            | ✅ Activity view [^4]                           |
+| Hard spending limit              | ✅ Monthly limit                                                                                                                  | ⚠️ Not documented                                                                 | ⚠️ Not documented                                         | ⚠️ Not documented                               |
+| Open source                      | ✅ Apache 2.0                                                                                                                     | ❌                                                                                | ❌                                                        | ❌                                              |
 
 </div>
 
 ✅ yes · ⚠️ partly, or not documented · ❌ no
 
 :::note[How we checked]
-Based on each vendor's public documentation and press reporting, checked on 11 October 2026. "Not documented" means we couldn't find it, not that it's missing. These products change quickly. If something here is out of date, [open an issue](https://github.com/n8n-io/nod/issues/new/choose).
+Based on each vendor's public documentation and press reporting, checked on 11 October 2026. "Not documented" means we couldn't find it, not that it's missing. These products change quickly. If something here is out of date, [open an issue](https://github.com/amr-ahmed-exe/nod/issues/new/choose).
 :::
 
 ## Why these questions matter
@@ -40,7 +40,7 @@ An assistant that reads your email, calendar and documents holds a copy of your 
 
 ### A check the agent can't skip
 
-Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's Rust server does not ask a model to judge permission. A browser mutation becomes a card for the exact page and arguments, and runs only when you allow that card. A scheduled run can't allow one. A connected app tool must declare itself read-only, and workspace_bash runs only a command your latest message names. That keeps injected text out of the permission decision; it does not make the model immune to being fooled about what to propose. [See how approvals work](/trust/approvals/).
+Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's Rust server does not ask a model to judge permission. A browser mutation becomes a card for the exact page and arguments, and runs only when you allow that card. A scheduled run can't allow one. A connected app change becomes a card with its exact arguments, and workspace_bash runs only a command your latest message names. That keeps injected text out of the permission decision; it does not make the model immune to being fooled about what to propose. [See how approvals work](/trust/approvals/).
 
 ### Checkable, not just promised
 
@@ -51,7 +51,7 @@ Every Nod user gets the same record: each held action and its reason, each brows
 Being honest about gaps is part of the deal.
 
 - **Single-use cards.** Muse pays with single-use card numbers tied to one merchant and amount [^2]. Nod stores a card in its Vault and can't enforce the amount at the card issuer. [See payment limits](/trust/payments/).
-- **Bug bounty.** Meta offers rewards of up to $300,000 for Muse reports [^2]. Nod takes private reports through its [security policy](https://github.com/n8n-io/nod/blob/main/SECURITY.md), without a published bounty.
+- **Bug bounty.** Meta offers rewards of up to $300,000 for Muse reports [^2]. Nod takes private reports through its [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md), without a published bounty.
 - **Key isolation.** Muse swaps placeholder tokens at the network edge [^2]. Nod's server can read a saved value while it uses it. [See the limits](/trust/security-model/).
 
 ## Related resources

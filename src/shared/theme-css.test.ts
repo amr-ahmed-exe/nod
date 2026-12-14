@@ -28,4 +28,14 @@ describe('theme tokens', () => {
       }
     });
   }
+
+  it('applies the dark tone overrides in every dark theme', () => {
+    const dark = themesConfig.themes.map(({ id }) => id).filter((id) => id !== 'light');
+    const selectors =
+      css.match(/:root:is\(([^)]*)\)\s*:is\(\.app-shell, \.bot-tone\)\[data-tone[^{]*\{/g) ?? [];
+    expect(selectors.length).toBeGreaterThanOrEqual(2);
+    for (const selector of selectors)
+      for (const id of dark)
+        expect(selector, `${id} is missing from a tone override`).toContain(`[data-theme='${id}']`);
+  });
 });

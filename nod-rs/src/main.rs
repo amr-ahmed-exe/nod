@@ -5,10 +5,12 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+mod claude_cli;
 mod database;
 mod db;
 mod llm;
 mod multipart;
+mod prices;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;
@@ -683,6 +685,15 @@ mod desktop_app {
             }
             "desktop:install-wsl" => Ok(runtime.install_wsl().to_json()),
             "desktop:import-runtime" => Ok(runtime.import_runtime(None).to_json()),
+            "desktop:reset-computer" => {
+                if !windows::confirm(
+                    "Reset private computer",
+                    "This permanently deletes the private computer's workspace files, installed tools and signed-in browser profiles. Nod then sets up a fresh one.\n\nReset it?",
+                ) {
+                    return Ok(runtime.status_json());
+                }
+                Ok(runtime.reset_computer().to_json())
+            }
             "desktop:choose-computer-directory" => {
                 Ok(runtime.choose_computer_directory(None).to_json())
             }
@@ -878,7 +889,7 @@ mod desktop_app {
             }
             "desktop:update-download" => {
                 windows::open_url(&updater::release_page_url())?;
-                Ok(json!({ "ok": true }))
+                Ok(json!(true))
             }
             "desktop:update-restart" => {
                 updater.restart_and_apply()?;
@@ -1062,6 +1073,7 @@ mod desktop_app {
     installWsl: function() {{ return invoke('desktop:install-wsl', []); }},
     importRuntime: function() {{ return invoke('desktop:import-runtime', []); }},
     chooseComputerDirectory: function() {{ return invoke('desktop:choose-computer-directory', []); }},
+    resetComputer: function() {{ return invoke('desktop:reset-computer', []); }},
     showStartupLog: function() {{ return invoke('desktop:show-startup-log', []); }},
     getSettings: function() {{ return invoke('desktop:get-settings', []); }},
     saveSettings: function(input) {{ return invoke('desktop:save-settings', [input || {{}}]); }},

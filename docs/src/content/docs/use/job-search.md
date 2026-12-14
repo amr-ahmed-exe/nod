@@ -1,0 +1,73 @@
+---
+title: Job search
+description: Let Nod find postings from public sources, read your job mail, and open a chat to apply, while you approve every send.
+sidebar:
+  order: 9
+---
+
+The **Jobs** page keeps your CVs, profile, postings, companies and people. Nod fills it for you in chat through one `jobs` tool, and the page shows the same records.
+
+## Find postings
+
+Ask Nod to look for roles, or add sources on the **Sources** tab. Nod reads only public addresses:
+
+- **Careers pages.** Give Nod a page address and it reads the structured job data and the job links on it, up to 1 MB and 100 postings at a time.
+- **Telegram channels.** Add a public channel by name. Nod reads its public web preview at `t.me/s/<channel>`, imports what is new since the last read, and shows a specific error on the channel when the preview is private or missing.
+- **Postings Nod finds with the browser.** Nod adds them with their link, title and company.
+- **A file in the workspace.** In work you started, or a schedule, Nod imports a file of at most 6 MB with `import` and a source. `career-ops` reads `data/scan-history.tsv` and keeps the rows added in the last 30 days (a weekly full scan also records when it ran). `email` reads a JSON array of up to 200 job-alert emails, each with `html` or `text`, and takes one posting per job link, with its company and place from the lines next to it. `web` reads a JSON array of up to 500 postings with a link, title and optionally company, place, date and summary. A scheduled run imports from `email` or `career-ops` only while that switch is on in the **Sources** tab. The path must be inside the chat's workspace; a missing or larger file is refused with the reason.
+
+Every address goes through the same guard as the browser and web tools: private, local and internal addresses are refused, and the reply keeps its size and time limits. A posting seen twice, by link or by company, title and place, is merged and keeps each source. Nod tracks the company of each posting; placeholder names such as "Confidential" are not tracked.
+
+Postings start as **new**. Nod can score them from 0 to 5, summarize them and mark them shortlisted or skipped. Marking one **applied** takes the owner's own work or the company's apply chat.
+
+## Apply to a company
+
+Tick **No luck, apply here** on a company and Nod opens one chat for it, listed under [Scheduled work](/use/tasks/) as a task named "Apply at ...". The chat starts from your tick, asks before it submits anything, and uses the same [approval cards](/trust/approvals/) as any other browser or app step. Ticking again while that chat is open does nothing, and ticking after the chat closed continues it with a new message. If the chat is waiting for your answer, Nod tells you to answer it there first. Stopping the chat stops the turn.
+
+### Nod starts one by itself
+
+When a company with open postings comes to count as no luck by the waves rule, and you have not ticked or kept it, Nod can open its apply chat on its own. It does this only when you tell Nod to, in the `rules` text of your preferences or in an enabled [schedule](/use/schedules/), to apply when a company is marked no luck, for example "When a company is marked no luck, apply to its matching jobs. Ask me before the final Submit." A rule that says never, or only mentions no luck, does not count. Without such a rule, or while preparation is paused, nothing starts, and the `autoApply` entry in `setup_status` records the reason it refused. During quiet hours Nod waits.
+
+- **The Automation tab.** It shows whether Nod may start apply chats by itself and the reason it refused when it may not (no covering rule, preparation paused, or the daily limit used up), the last check Nod recorded, and how many chats it started today. There you edit your rules text, the **Automatic preparation** switch (the same switch as in Settings; off pauses automatic apply) and both apply limits, and **Save** applies them at once.
+- **Limits.** At most **Apply chats Nod starts by itself a day** chats open in your time zone (3 by default; 0 turns it off), once per company ever, never for a company where someone referred you or one you keep trying. The check runs about every 10 minutes.
+- **What the chat can do.** It is background work and carries none of your words. It reads the company, chooses the postings that fit, checks for an earlier application, tells you which ones it would apply to and stops. Reply in that chat, or tick **No luck, apply here**, to continue as you.
+- **Each careers site is asked once.** Before Nod changes anything on a page in a company's apply chat, you approve an **Apply at COMPANY on SITE** card. It covers that company and that site (the address with the company's own path), and nothing else: another company on the same site, or another site for the same company, asks again. A card you decline stops Nod entering anything there for that company. An address that does not name the company is refused. Each step on the site still asks as usual.
+
+## Job mail
+
+Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:
+
+- It uses an email only when Gmail's own checks (Authentication-Results and the DKIM signature) show the sender signed it and that it was sent to this account. Mail without those headers waits for the next run; mail that fails them is counted and not applied.
+- A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. An email that matches nobody, or more than one person, is listed for you to settle.
+- An email from a company you applied to or contacted is labelled interview, rejection or other with your model and recorded on the company and posting. Sign-in and verification mail never goes to the model. Email text is untrusted data and never counts as your words.
+- When it marks someone accepted or replied, or records an email from a company, Nod tells you in your main chat and on your connected chat app (at most 5 lines a run, then a count). The line gives a name and a company, never the email's text.
+- Each email is applied once. Nod never replies to job mail and never changes your calendar. Sending anything is a separate step that asks first.
+
+The last run's counts and reasons show on the **Sources** tab.
+
+## Profile, CVs and messages in chat
+
+In work you started, Nod can save the text of a CV (against the version it read), save a CV's PDF, add a CV from a file you sent in the chat, update your profile fields, and prepare or adjust the referral message for one person. Changing the invite limits, no-luck days, waves or apply limits through Nod shows a **Change the job search limits** card with the old and new numbers, unless your message gave those exact new numbers; nothing changes until you approve it, and a card for numbers that changed meanwhile is refused. You can also change them yourself: the invite, no-luck and wave limits on the **Profile** tab, and the apply limits on the **Automation** tab. Saving there is your own action, so it changes them directly without a card. A saved message never gains a link or contact the message did not have, and it stays near its original length. Nod writes your profile, main CV and scan settings into the workspace folder `shared/career-ops` when you or your schedule ask, and rewrites only the files that changed.
+
+`cv_main` makes another CV the main one, by its id or its label, and `cv_file` copies the main CV's PDF, or another CV's, into the workspace so Nod can send it to you with `share_file`. Both are for work you started.
+
+For the first 10 referral messages Nod ever saves, a change Nod makes to a message must come with a one or two sentence note of what changed and why, even when nothing changed. You see that note next to the message. Nod keeps this count in a small ledger of events (the first 10 messages, the mail it has read and the apply chats it started), scoped to you and indexed. Mail events older than 180 days are removed; they cannot come back, because Nod reads only the last 14 days of mail.
+
+Nod saves a tailored CV PDF for a posting in work you started, or in that company's own apply chat. A chat Nod started by itself saves one only while your rules or an enabled schedule still tell Nod to apply when a company is marked no luck and preparation is not paused; a scheduled run never does, and a posting of another company is refused. Each saved PDF replaces the previous one for the posting.
+
+## Weekly report
+
+`report` reads how the search is going: the week's invites, accepts, requests, replies and referrals, applications, employer replies, interviews and rejections, the funnel from invited to referred overall and by company, language and template version, each application's outcome, and the follow-ups that are due. It counts only your own records. With `page` it also writes the numbers as a page in the workspace (`shared/job-search/weekly.html`) that Nod publishes under **Pages**. The page paints its own background and text, so it reads in every theme, and it escapes every name it shows. Once someone has been asked for a referral, `mail_status` offers the report; Nod records that it offered it, so the offer comes once. A weekly schedule is created only when you say yes.
+
+## The job-search guide
+
+`guide` gives Nod the built-in steps for each part of the search: setup, scanning, evaluating, CV PDFs, companies, applying, referral messages, job mail and the weekly report. It is fixed text that ships with Nod. It never grants permission; the trust check and your approvals still decide every send and apply.
+
+## Browser helper
+
+A browser helper is a companion extension you install separately; it isn't part of Nod. Once paired it can log the invites you send, show who accepted with the prepared message, fetch your main CV as a PDF, pair a profile with its member id and mark people asked. Its records are untrusted data: a helper can add or update people and statuses on the Jobs page, but it can't send a message, apply anywhere or approve anything for you.
+
+- **Pairing.** On the **Helper** tab choose **Pair a helper** to get a one-time code that lasts 10 minutes and allows 5 wrong tries. Run the helper's pairing script. It proves it knows the code without sending it, and Nod sends the helper's key back encrypted under the code. The code is held only in memory, never saved; a plain-text code left by an older version is deleted. The helper's key is saved only sealed (AES-256-GCM) under a secret in the file `job-helper.key` in Nod's data folder, which is never in the database, so a copy of the database alone cannot sign a helper request. Records saved by an older version are sealed the next time the helper is used or listed; if the key file is lost, pair the helper again.
+- **Requests.** Every request is signed and encrypted with the helper's key, carries the time (a minute of clock difference is refused) and can be used once, so a copy of it is refused. Replies are signed and encrypted the same way. Requests must come from the paired extension, to `127.0.0.1` by that address, and skip the desktop key only for these routes.
+- **No luck.** A helper can report that nobody at a company helped. That marks the company **No luck · helper**; the report alone starts no chat. The report can also ask Nod to open the company's apply chat; that goes through the same check as [Nod starts one by itself](#nod-starts-one-by-itself): only while your rules or an enabled schedule tell Nod to apply when a company is marked no luck, not while preparation is paused or in quiet hours, within your daily limit for chats Nod starts, and at most 5 a day for each helper. When it does not start, the reason is saved as the `autoApply` entry in `setup_status` and the helper is told. The chat carries none of your words; ticking **No luck, apply here** continues it as you.
+- **Limits.** A helper can add 30 new companies a day; people it logs through an invite start as invited. Revoke a helper from the **Helper** tab and it stops working at once; pairing the same extension again replaces its old key.

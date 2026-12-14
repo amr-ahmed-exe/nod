@@ -12,13 +12,13 @@ This page explains the words you'll meet in these docs. Select a term to read th
 | Term                                     | What it means                                                                                                                                    |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [Conversation](/use/chat/)               | Your one ongoing chat with Nod. The app, Telegram and WhatsApp all show the same conversation, which engineering pages call the thread.          |
-| [Scheduled work](/use/tasks/)            | A schedule and its runs. This build has no separate agent task sessions. The **Scheduled** page shows the schedules and their results.           |
+| [Scheduled work](/use/tasks/)            | A schedule and its runs, plus tasks that chat handed long read-only work to. The **Scheduled** page shows them.                                  |
 | [Turn](/how-it-works/threads-and-turns/) | One run of Nod's work, started by your message or by a due schedule. Your chat runs one turn at a time; a schedule run uses the same bot thread. |
 | [Schedule](/use/schedules/)              | Work that runs at a set time or on repeat, such as every Friday at 5 pm. You set one up by asking Nod in plain words.                            |
 | [Background check](/use/schedules/)      | Not available in this build. Nod doesn't watch app activity; only a schedule you set starts a timed run.                                         |
 | [Nudge](/use/nudges/)                    | Not available in this build. Nod doesn't read apps on a timer or prepare work in the background.                                                 |
 | [Memory](/use/memory/)                   | What Nod remembers about you from what you tell it. You can see and edit it in **Settings → Memory**.                                            |
-| [Skill](/how-it-works/skills/)           | Not available in this build. Nod reads the bot's instructions and memory notes instead.                                                          |
+| [Skill](/how-it-works/skills/)           | The steps for one kind of task, learned by Nod, written by you or added from another agent. A skill never grants permission.                     |
 
 ## Nod's computer
 

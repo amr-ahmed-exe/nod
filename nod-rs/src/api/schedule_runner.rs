@@ -16,6 +16,18 @@ const DEFAULT_LATE_SECONDS: u64 = 10 * 60;
 const MIN_LATE_SECONDS: u64 = 60;
 const MAX_LATE_SECONDS: u64 = 6 * 60 * 60;
 const SKIPPED_LIMIT: usize = 100;
+const RUN_CAP_MINUTES: i64 = 30;
+const PAUSE_GAP_SECONDS: i64 = 60;
+pub const RESTART_CAUSE: &str =
+    "It stopped partway because Nod was closed or restarted while it was running";
+const LEASE_CAUSE: &str = "It stopped partway because Nod lost the worker that was running it";
+const CAP_CAUSE: &str = "It reached the 30-minute limit for one run and was stopped";
+const SLEEP_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute, usually because this computer went to sleep";
+const PAUSE_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute";
+pub const FIRST_BRIEF_KEY: &str = "first-brief";
+const MORNING_CRON: &str = "0 8 * * *";
+const FIRST_BRIEF_TITLE: &str = "Your first morning brief";
+const FIRST_BRIEF_PROMPT: &str = "Give me a short morning brief from my connected apps, the way a sharp chief of staff would: tell me only what I would regret missing. Look at what came in since yesterday morning, and at older threads only when someone is still waiting on me or a deadline is near. A point earns its place only if a person is waiting on my answer, or missing it soon would cost me money, access or a deadline. Automated notices, such as bot updates, CI results, security alerts, receipts and newsletters, count only when they need me to act and would cost me if missed. Before you include anything, look for a newer message about it, such as my reply or a paid, merged, closed or cancelled notice, and leave it out if it's done. Put the one that matters most first: a person waiting on me comes before an automated notice, and the nearer deadline comes first. Then at most two more, and one is fine. Write each point as one or two short sentences: what it is and what I should do, with the deadline in bold. Say why it matters only when that isn't obvious, and when it's a decision, suggest the answer. Make the few key words a link to the place where I can act on it; never add a separate \"open\" link or link a whole sentence. Re-check the source before you state a date or status. Don't open with a summary of my day, a list of the apps you checked or a count of what you left out, and don't add caveats about what you couldn't verify; name an app only if you couldn't read it. If nothing needs me, say so in one line. Never act for me. This is a one-time brief. End with one short question offering to send me this brief every morning at 8:00.";
 
 static SCHEDULER_STARTED: OnceLock<()> = OnceLock::new();
 static RUNNING_SCHEDULES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -57,12 +69,34 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
         return;
     }
     eprintln!("Nod scheduler started.");
+    let booted_at = iso_now();
     thread::spawn(move || {
-        recover_interrupted(store.as_ref());
+        chat::sweep_stranded_turns(store.as_ref(), &live, &booted_at);
+        recover_interrupted(store.as_ref(), &live);
         let interval = tick_seconds();
+        let mut last_tick = Utc::now();
         loop {
-            run_due(&store, &live, Utc::now());
-            thread::sleep(Duration::from_secs(interval));
+            let now = Utc::now();
+            if now - last_tick > ChronoDuration::seconds(PAUSE_GAP_SECONDS) {
+                fail_paused_runs(store.as_ref(), &live, last_tick, desktop_mode());
+            }
+            enforce_run_cap(
+                store.as_ref(),
+                &live,
+                now,
+                ChronoDuration::minutes(RUN_CAP_MINUTES),
+            );
+            renew_leases(store.as_ref(), &live, now);
+            plan_first_brief(store.as_ref(), now);
+            run_due(&store, &live, now);
+            last_tick = Utc::now();
+            bots::retire_archived(store.as_ref(), &live);
+            super::procedure::sweep(&store, &live);
+            super::memory::learning::sweep(&store, &live);
+            super::onboarding_offer::sweep(&store, &live);
+            super::task_handoff::sweep(&store, &live);
+            super::job_apply::sweep(&store, &live);
+            super::task_handoff::wait_for_work(Duration::from_secs(interval));
         }
     });
 }
@@ -222,9 +256,8 @@ fn advance(schedule: &mut Value, now: DateTime<Utc>) -> Option<DueAction> {
 
 fn last_run_status(store: &Store, schedule_id: &str) -> Option<String> {
     store
-        .all("schedule-runs")
+        .matching_field("schedule-runs", "scheduleId", &[schedule_id.to_string()])
         .into_iter()
-        .filter(|run| text(run, "scheduleId") == schedule_id)
         .max_by(|a, b| {
             text(a, "scheduledFor")
                 .cmp(&text(b, "scheduledFor"))
@@ -436,6 +469,7 @@ fn begin_run(
         "scheduledFor": scheduled_for,
         "timeZone": time_zone,
         "createdAt": created_at,
+        "leaseExpiresAt": lease_expiry(now.unwrap_or_else(Utc::now)),
         "status": "running",
         "error": null,
         "observation": null,
@@ -458,63 +492,75 @@ fn begin_run(
     let worker_turn = turn_id.clone();
     let worker_title = title.clone();
     let worker_task = format!(
-        "Scheduled task: {title}\n{prompt}\nDo this run now; the schedule already decided its timing. Deliver what this schedule asks for in this run, even when an earlier message covered the same ground. When it asks for nothing to be sent, message the owner only about a useful result, a problem or a necessary question.{note}"
+        "Scheduled task: {title}\n{prompt}\nDo this run now; the schedule already decided its timing. Deliver what this schedule asks for in this run, even when an earlier message covered the same ground. When it asks for nothing to be sent, message the owner only about a useful result, a problem or a necessary question, and otherwise reply with NO_REPLY.{note}"
     );
     let sched_model = resolve_schedule_model(worker_store.as_ref(), &schedule);
-    let agent_id = text(&schedule, "agentId");
+    let agent_id = text(&schedule, "botId");
     let worker_agent = if agent_id.is_empty() || !worker_store.exists("bots", &agent_id) {
         bots::MAIN_BOT_ID.to_string()
     } else {
         agent_id
     };
     let worker_run = initial_run.clone();
+    let worker_default_key = text(&schedule, "defaultKey");
+    let worker_may_decline = schedule
+        .get("watch")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
 
     thread::spawn(move || {
         let _claim = claim;
+        let mut cost = 0.0;
         let model_res = if worker_store.exists("stopped-turns", &worker_turn) {
             Err("Stopped.".to_string())
         } else {
-            let mut system = bots::build_system_prompt(worker_store.as_ref(), &worker_agent, false);
+            let mut system =
+                bots::build_background_system_prompt(worker_store.as_ref(), &worker_agent, None);
             system.push_str(&format!(
                 "\n\n[RUNNING THE SCHEDULED TASK \"{worker_title}\"]\nExecute or answer concisely and clearly. \
                 If the task creates or updates a Page, call `create_page` with complete self-contained HTML or output <nod-page> HTML. \
-                A scheduled run cannot create schedules."
+                A scheduled run cannot create or change schedules. \
+                Deliver every requested briefing, digest, reminder or report, and any real alert or blocker, as your final message. \
+                Stay quiet when nothing needs sending: reply exactly NO_REPLY with no tool calls. \
+                The user not having answered your last update never suppresses a requested scheduled delivery."
             ));
             let history = vec![("user".to_string(), worker_task.clone())];
-            let is_read_only = text(&schedule, "kind") == "watch";
-            let mut attempt = 0u8;
-            loop {
-                match chat::run_agent_with_tools(
-                    worker_store.as_ref(),
-                    &worker_live,
-                    &worker_turn,
-                    &sid,
-                    &worker_agent,
-                    true,
-                    Some(&sid),
-                    false,
-                    false,
-                    &worker_task,
-                    sched_model.as_ref(),
-                    None,
-                    Some(&system),
-                    &history,
-                    |_| {},
-                ) {
-                    Ok(agent_run) => {
-                        let outcome = agent_run.outcome;
-                        usage::record_llm_usage(
-                            worker_store.as_ref(),
-                            &worker_live,
-                            &outcome.provider,
-                            &outcome.model_id,
-                            "schedule",
-                            &worker_title,
-                            outcome.input_tokens,
-                            outcome.output_tokens,
-                            outcome.cost_usd,
-                            None,
-                        );
+            match chat::run_agent_with_tools(
+                worker_store.as_ref(),
+                &worker_live,
+                &worker_turn,
+                &sid,
+                &worker_agent,
+                true,
+                Some(&sid),
+                false,
+                false,
+                &worker_task,
+                sched_model.as_ref(),
+                None,
+                Some(&system),
+                &history,
+                |_| {},
+            ) {
+                Ok(agent_run) => {
+                    let outcome = agent_run.outcome;
+                    cost = outcome.cost_usd;
+                    usage::record_llm_usage(
+                        worker_store.as_ref(),
+                        &worker_live,
+                        &outcome.provider,
+                        &outcome.model_id,
+                        "schedule",
+                        &worker_title,
+                        outcome.input_tokens,
+                        outcome.output_tokens,
+                        outcome.cost_usd,
+                        &outcome.usage,
+                        None,
+                    );
+                    if let Some(failure) = agent_run.read_failure {
+                        Err(failure)
+                    } else {
                         let (clean, _artifacts, saved_pages) = pages::extract_and_save_pages(
                             worker_store.as_ref(),
                             &worker_live,
@@ -523,7 +569,7 @@ fn begin_run(
                             Some(&sid),
                         );
                         let trimmed = clean.trim();
-                        break if trimmed.is_empty() && !saved_pages.is_empty() {
+                        if trimmed.is_empty() && !saved_pages.is_empty() {
                             let titles: Vec<String> =
                                 saved_pages.iter().map(|page| text(page, "title")).collect();
                             Ok(format!("Updated page(s): {}", titles.join(", ")))
@@ -531,53 +577,86 @@ fn begin_run(
                             Ok(agent_run.notes.join("; "))
                         } else {
                             Ok(trimmed.to_string())
-                        };
-                    }
-                    Err(error) if error == crate::llm::DEMO => {
-                        break Err(
-                            "No language model is connected, so this scheduled run did not run."
-                                .to_string(),
-                        );
-                    }
-                    Err(error) => {
-                        let status_code = extract_transient_status(&error);
-                        if should_retry_scheduled_read(is_read_only, status_code, attempt) {
-                            attempt += 1;
-                            thread::sleep(Duration::from_secs(2));
-                            continue;
                         }
-                        break Err(error);
                     }
                 }
+                Err(error) if error == crate::llm::DEMO => Err(
+                    "No language model is connected, so this scheduled run did not run."
+                        .to_string(),
+                ),
+                Err(error) => Err(error),
             }
         };
-        finish_run(worker_store.as_ref(), &worker_live, &worker_run, model_res);
+        finish_run(
+            worker_store.as_ref(),
+            &worker_live,
+            &worker_run,
+            model_res,
+            FinishDetails {
+                cost_usd: cost,
+                agent: &worker_agent,
+                default_key: &worker_default_key,
+                may_decline: worker_may_decline,
+            },
+        );
     });
 
     Some((turn_id, active))
 }
 
-fn finish_run(store: &Store, live: &Live, initial: &Value, result: Result<String, String>) {
+pub struct FinishDetails<'a> {
+    pub cost_usd: f64,
+    pub agent: &'a str,
+    pub default_key: &'a str,
+    pub may_decline: bool,
+}
+
+fn finish_run(
+    store: &Store,
+    live: &Live,
+    initial: &Value,
+    result: Result<String, String>,
+    details: FinishDetails<'_>,
+) {
     let run_id = text(initial, "id");
     let turn_id = text(initial, "turnId");
     let schedule_id = text(initial, "scheduleId");
     let mut run = store
         .get("schedule-runs", &run_id)
         .unwrap_or_else(|| initial.clone());
+    if text(&run, "status") == "failed" {
+        release_active_run(store, &schedule_id, &turn_id);
+        live.broadcast(&json!({ "type": "refresh" }));
+        return;
+    }
     let stopped = store.exists("stopped-turns", &turn_id)
         || run.get("status").and_then(Value::as_str) == Some("cancelled");
     let (status, message_text, error_text) = if stopped {
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
-            Ok(text) if is_no_reply_sentinel(&text) => ("succeeded", None, None),
+            Ok(text)
+                if is_no_reply_sentinel(&text)
+                    || (details.may_decline && is_quiet_decline(&text)) =>
+            {
+                ("succeeded", None, None)
+            }
             Ok(text) => ("succeeded", Some(text), None),
-            Err(error) => ("failed", None, Some(error)),
+            Err(error) => (
+                "failed",
+                None,
+                Some(super::schedules::redact_failure(&error)),
+            ),
         }
     };
     run["status"] = json!(status);
-    run["error"] = error_text.map(|value| json!(value)).unwrap_or(Value::Null);
-    run["messageId"] = Value::Null;
+    run["error"] = error_text
+        .as_deref()
+        .map(|value| json!(value))
+        .unwrap_or(Value::Null);
+    if details.cost_usd.is_finite() && details.cost_usd > 0.0 {
+        run["costUsd"] = json!(details.cost_usd);
+    }
     run["messageText"] = message_text
         .as_deref()
         .map(|value| json!(value))
@@ -586,19 +665,118 @@ fn finish_run(store: &Store, live: &Live, initial: &Value, result: Result<String
         .as_deref()
         .map(|value| json!(preview(value)))
         .unwrap_or(Value::Null);
+    run["messageId"] = message_text
+        .as_deref()
+        .and_then(|body| post_result(store, details.agent, &run, body, details.default_key))
+        .map(|id| json!(id))
+        .unwrap_or(Value::Null);
     run["attachmentMessageId"] = Value::Null;
     let _ = store.put("schedule-runs", &run_id, &run);
-    if let Some(mut schedule) = store.get("schedules", &schedule_id)
+    release_active_run(store, &schedule_id, &turn_id);
+    if status == "failed"
+        && let Some(reason) = error_text.as_deref()
+    {
+        post_failure_notice(store, details.agent, &run, reason, None);
+    }
+    live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn release_active_run(store: &Store, schedule_id: &str, turn_id: &str) {
+    if let Some(mut schedule) = store.get("schedules", schedule_id)
         && schedule
             .get("activeRun")
             .and_then(|active| active.get("turnId"))
             .and_then(Value::as_str)
-            == Some(turn_id.as_str())
+            == Some(turn_id)
     {
         schedule["activeRun"] = Value::Null;
-        let _ = store.put("schedules", &schedule_id, &schedule);
+        let _ = store.put("schedules", schedule_id, &schedule);
     }
-    live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn agent_thread(store: &Store, agent: &str) -> Option<(String, Value)> {
+    let bot = bots::get_bot(store, agent).or_else(|| bots::main_bot(store))?;
+    let thread = text(&bot, "threadId");
+    (!thread.is_empty()).then_some((thread, bot))
+}
+
+fn chat_message(bot: &Value, thread: &str, body: &str, run: &Value) -> Value {
+    json!({
+        "id": uuid(),
+        "owner": schedule_owner(run),
+        "threadId": thread,
+        "botId": text(bot, "id"),
+        "botName": text(bot, "name"),
+        "botRole": text(bot, "role"),
+        "role": "assistant",
+        "text": body,
+        "processSteps": [],
+        "scheduleRunId": text(run, "id"),
+        "createdAt": iso_now(),
+        "attachments": [],
+        "reaction": Value::Null
+    })
+}
+
+fn post_result(
+    store: &Store,
+    agent: &str,
+    run: &Value,
+    body: &str,
+    default_key: &str,
+) -> Option<String> {
+    let (thread, bot) = agent_thread(store, agent)?;
+    let mut message = chat_message(&bot, &thread, body, run);
+    if !default_key.is_empty() {
+        message["scheduleDefaultKey"] = json!(default_key);
+    }
+    let id = text(&message, "id");
+    store.put("messages", &id, &message).ok()?;
+    super::channels::queue_proactive(store, &id, body);
+    Some(id)
+}
+
+fn post_failure_notice(store: &Store, agent: &str, run: &Value, reason: &str, link: Option<&str>) {
+    let Some((thread, bot)) = agent_thread(store, agent) else {
+        return;
+    };
+    let reason = super::schedules::redact_failure(reason);
+    let reason = reason.trim().trim_end_matches('.');
+    let title: String = text(run, "title").chars().take(120).collect();
+    let schedule_id = text(run, "scheduleId");
+    if title.is_empty() || !super::schedules::valid_uuid(&schedule_id) {
+        return;
+    }
+    let due = text(run, "scheduledFor");
+    let started = text(run, "createdAt");
+    let mut presentation = json!({
+        "version": 1,
+        "type": "schedule-run",
+        "title": title,
+        "sources": [],
+        "scheduleId": schedule_id,
+        "revision": run.get("scheduleRevision").and_then(Value::as_i64).unwrap_or(0).max(0),
+        "outcome": "failed",
+        "dueAt": due,
+        "startedAt": started,
+        "skipped": [],
+        "reason": reason.chars().take(2400).collect::<String>(),
+        "timeZone": text(run, "timeZone")
+    });
+    if let Some(link) = link {
+        presentation["link"] = json!(link);
+    }
+    let mut message = chat_message(
+        &bot,
+        &thread,
+        &format!("“{title}” didn't run to the end. {reason}."),
+        run,
+    );
+    message["presentation"] = presentation;
+    let id = text(&message, "id");
+    if store.put("messages", &id, &message).is_ok() {
+        super::channels::queue_proactive(store, &id, &text(&message, "text"));
+    }
 }
 
 fn preview(value: &str) -> String {
@@ -633,14 +811,17 @@ pub fn stop(
     }) else {
         return Err("Schedule run not found.".to_string());
     };
-    let Some(mut run) = store.all("schedule-runs").into_iter().find(|run| {
-        text(run, "scheduleId") == id
-            && text(run, "turnId") == turn_id
-            && run
-                .get("owner")
-                .and_then(Value::as_str)
-                .is_none_or(|value| value == owner)
-    }) else {
+    let Some(mut run) = store
+        .matching_field("schedule-runs", "turnId", &[turn_id.to_string()])
+        .into_iter()
+        .find(|run| {
+            text(run, "scheduleId") == id
+                && run
+                    .get("owner")
+                    .and_then(Value::as_str)
+                    .is_none_or(|value| value == owner)
+        })
+    else {
         return Err("Schedule run not found.".to_string());
     };
     let status = text(&run, "status");
@@ -672,22 +853,116 @@ pub fn stop(
     Ok(())
 }
 
-fn recover_interrupted(store: &Store) {
-    for mut run in store.all("schedule-runs") {
-        if run.get("status").and_then(Value::as_str) != Some("running") {
+fn desktop_mode() -> bool {
+    std::env::var("NOD_DESKTOP").as_deref() == Ok("true")
+}
+
+fn fail_running_run(store: &Store, live: &Live, mut run: Value, cause: &str, link: Option<&str>) {
+    let run_id = text(&run, "id");
+    let turn_id = text(&run, "turnId");
+    let schedule_id = text(&run, "scheduleId");
+    if !turn_id.is_empty() {
+        let _ = store.put(
+            "stopped-turns",
+            &turn_id,
+            &json!({ "at": iso_now(), "owner": schedule_owner(&run) }),
+        );
+    }
+    run["status"] = json!("failed");
+    run["error"] = json!(cause);
+    if let Some(link) = link {
+        run["link"] = json!(link);
+    }
+    if store.put("schedule-runs", &run_id, &run).is_err() {
+        return;
+    }
+    if !turn_id.is_empty() {
+        release_active_run(store, &schedule_id, &turn_id);
+    }
+    let agent = store
+        .get("schedules", &schedule_id)
+        .map(|schedule| text(&schedule, "botId"))
+        .unwrap_or_default();
+    let agent = if agent.is_empty() {
+        bots::MAIN_BOT_ID.to_string()
+    } else {
+        agent
+    };
+    post_failure_notice(store, &agent, &run, cause, link);
+    live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn running_runs(store: &Store) -> Vec<Value> {
+    store.matching_field("schedule-runs", "status", &["running".to_string()])
+}
+
+fn lease_expiry(now: DateTime<Utc>) -> String {
+    iso(now + ChronoDuration::seconds(tick_seconds() as i64 * 3 + 60))
+}
+
+fn claimed(schedule_id: &str) -> bool {
+    RUNNING_SCHEDULES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(schedule_id)
+}
+
+fn renew_leases(store: &Store, live: &Live, now: DateTime<Utc>) {
+    for run in running_runs(store) {
+        let run_id = text(&run, "id");
+        if claimed(&text(&run, "scheduleId")) {
+            let lease = lease_expiry(now);
+            let _ = store.transition_doc_tx("schedule-runs", &run_id, |current| {
+                if text(current, "status") != "running" {
+                    return Ok(None);
+                }
+                let mut next = current.clone();
+                next["leaseExpiresAt"] = json!(lease);
+                Ok(Some(next))
+            });
             continue;
         }
-        let Some(id) = run.get("id").and_then(Value::as_str).map(str::to_string) else {
+        let lapsed = parse_iso(&text(&run, "leaseExpiresAt")).is_none_or(|expiry| expiry <= now);
+        if !lapsed {
             continue;
-        };
-        if let Some(object) = run.as_object_mut() {
-            object.insert("status".to_string(), json!("failed"));
-            object.insert(
-                "error".to_string(),
-                json!("Nod restarted before this run finished."),
-            );
         }
-        let _ = store.put("schedule-runs", &id, &run);
+        if let Some(current) = store
+            .get("schedule-runs", &run_id)
+            .filter(|current| text(current, "status") == "running")
+        {
+            fail_running_run(store, live, current, LEASE_CAUSE, None);
+        }
+    }
+}
+
+fn enforce_run_cap(store: &Store, live: &Live, now: DateTime<Utc>, cap: ChronoDuration) {
+    for run in running_runs(store) {
+        let expired = parse_iso(&text(&run, "createdAt")).is_some_and(|start| now - start > cap);
+        if expired {
+            fail_running_run(store, live, run, CAP_CAUSE, None);
+        }
+    }
+}
+
+fn fail_paused_runs(store: &Store, live: &Live, last_tick: DateTime<Utc>, desktop: bool) {
+    for run in running_runs(store) {
+        let began_before =
+            parse_iso(&text(&run, "createdAt")).is_some_and(|start| start <= last_tick);
+        if !began_before {
+            continue;
+        }
+        if desktop {
+            fail_running_run(store, live, run, SLEEP_CAUSE, Some("server"));
+        } else {
+            fail_running_run(store, live, run, PAUSE_CAUSE, None);
+        }
+    }
+}
+
+fn recover_interrupted(store: &Store, live: &Live) {
+    for run in running_runs(store) {
+        fail_running_run(store, live, run, RESTART_CAUSE, None);
     }
     for mut schedule in store.all("schedules") {
         if schedule
@@ -711,11 +986,11 @@ fn recover_interrupted(store: &Store) {
 
 fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
     if schedule
-        .get("useAgentModel")
+        .get("useBotModel")
         .and_then(Value::as_bool)
         .unwrap_or(false)
         && let Some(agent) = schedule
-            .get("agentId")
+            .get("botId")
             .and_then(Value::as_str)
             .and_then(|id| bots::get_bot(store, id))
         && let Some(model) = agent.get("model").filter(|value| !value.is_null())
@@ -725,20 +1000,18 @@ fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
     if let Some(model) = schedule.get("model").filter(|value| !value.is_null()) {
         return Some(model.clone());
     }
+    work_route_model(store)
+}
+
+pub fn work_route_model(store: &Store) -> Option<Value> {
     let state = models_internal(store);
-    if let Some(route) = state
+    let route = state
         .pointer("/routes/schedule")
-        .filter(|value| !value.is_null())
-    {
-        if route.as_str() == Some("light") {
-            if let Some(light) = state.get("light").filter(|value| !value.is_null()) {
-                return Some(light.clone());
-            }
-        } else {
-            return Some(route.clone());
-        }
+        .filter(|value| !value.is_null())?;
+    if route.as_str() == Some("light") {
+        return state.get("light").filter(|value| !value.is_null()).cloned();
     }
-    None
+    Some(route.clone())
 }
 
 pub fn next_run_at(cron_expr: &str, time_zone: &str, after: DateTime<Utc>) -> Option<String> {
@@ -775,30 +1048,139 @@ fn env_seconds(key: &str, fallback: u64, min: u64, max: u64) -> u64 {
         .unwrap_or(fallback)
 }
 
-fn extract_transient_status(error: &str) -> Option<u16> {
-    [429u16, 502, 503, 504]
-        .into_iter()
-        .find(|&code| error.contains(&code.to_string()))
+pub fn is_quiet_decline(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 160 || trimmed.contains(['\r', '\n']) {
+        return false;
+    }
+    let lowered = trimmed.trim_end_matches(['.', '!']).to_ascii_lowercase();
+    let mut words: Vec<&str> = lowered.split_whitespace().collect();
+    if words.is_empty()
+        || !words
+            .iter()
+            .all(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        return false;
+    }
+    for suffix in [
+        &["right", "now"][..],
+        &["at", "this", "time"],
+        &["this", "time"],
+        &["today"],
+        &["for", "now"],
+        &["yet"],
+    ] {
+        if words.len() > suffix.len() && words.ends_with(suffix) {
+            let keep = words.len() - suffix.len();
+            words.truncate(keep);
+            break;
+        }
+    }
+    if matches!(words.as_slice(), ["there", "is" | "are", ..]) {
+        words.drain(..2);
+    }
+    let delivery = [
+        "send", "report", "share", "deliver", "flag", "alert", "message", "notify",
+    ];
+    match words.as_slice() {
+        ["nothing", "to", verb] => delivery.contains(verb),
+        [
+            "nothing",
+            "new" | "urgent" | "notable" | "important",
+            "to",
+            verb,
+        ] => delivery.contains(verb),
+        ["no", noun] | ["no", "new", noun] => QUIET_NOUNS.contains(noun),
+        ["no", noun, "to", verb] | ["no", "new", noun, "to", verb] => {
+            QUIET_NOUNS.contains(noun) && ["send", "report", "share", "deliver"].contains(verb)
+        }
+        ["stay" | "staying", "quiet" | "silent"] => true,
+        [
+            "no",
+            "message" | "reply" | "alert" | "action",
+            "needed" | "required" | "necessary",
+        ]
+        | [
+            "no",
+            "message" | "reply" | "alert" | "action",
+            "is",
+            "needed" | "required" | "necessary",
+        ] => true,
+        ["nothing", "changed"] | ["nothing", "has", "changed"] => true,
+        _ => false,
+    }
 }
+
+const QUIET_NOUNS: [&str; 12] = [
+    "update", "updates", "alert", "alerts", "change", "changes", "message", "messages", "item",
+    "items", "result", "results",
+];
 
 pub fn is_no_reply_sentinel(text: &str) -> bool {
-    let trimmed = text.trim();
-    trimmed.eq_ignore_ascii_case("NO_REPLY") || trimmed.eq_ignore_ascii_case("[NO_REPLY]")
+    let trimmed = text.trim().trim_matches('`').trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if upper == "NO_REPLY" || upper == "[NO_REPLY]" {
+        return true;
+    }
+    if upper.starts_with("NO_REPLY") && !upper["NO_REPLY".len()..].starts_with('@') {
+        let rest = &upper["NO_REPLY".len()..];
+        if rest
+            .chars()
+            .next()
+            .is_none_or(|next| !next.is_alphanumeric() && next != '_')
+        {
+            return true;
+        }
+    }
+    if trimmed.chars().count() > 200 {
+        return false;
+    }
+    let bytes = upper.as_bytes();
+    let mut from = 0;
+    while let Some(found) = upper[from..].find("NO_REPLY") {
+        let start = from + found;
+        let end = start + "NO_REPLY".len();
+        let before_ok =
+            start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+        let after_ok = end >= bytes.len()
+            || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'@');
+        if before_ok && after_ok {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
-pub fn should_retry_scheduled_read(
-    is_read_only: bool,
-    status_code: Option<u16>,
-    attempt: u8,
-) -> bool {
-    is_read_only && attempt == 0 && matches!(status_code, Some(429 | 502 | 503 | 504))
+fn first_brief_run_at(time_zone: &str, now: DateTime<Utc>) -> Option<String> {
+    let tz = zone(time_zone);
+    let today = now.with_timezone(&tz).date_naive();
+    Cron::parse(MORNING_CRON)?
+        .next_runs(now, tz, 3)
+        .into_iter()
+        .find(|at| at.with_timezone(&tz).date_naive() != today)
+        .map(iso)
 }
 
-pub fn schedule_first_morning_brief_if_eligible(
-    store: &Store,
-    owner: &str,
-    now: DateTime<Utc>,
-) -> Option<String> {
+pub fn plan_first_brief(store: &Store, now: DateTime<Utc>) -> Option<String> {
+    let owner = super::OWNER;
+    if store.exists("first-briefs", owner) {
+        return None;
+    }
+    if !store.exists("first-briefs", "migrated") {
+        let _ = store.put("first-briefs", "migrated", &json!({ "at": iso(now) }));
+        match store.newest_messages("user", 1) {
+            Ok(rows) if !rows.is_empty() => {
+                let _ = store.put("first-briefs", owner, &json!({ "at": iso(now) }));
+                return None;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("The first brief could not read the owner's messages: {error}");
+                return None;
+            }
+        }
+    }
     let has_model = models_internal(store)
         .get("selection")
         .and_then(|s| s.get("connectionId"))
@@ -807,29 +1189,44 @@ pub fn schedule_first_morning_brief_if_eligible(
     if !has_model {
         return None;
     }
-    let already_created = store.all("schedules").into_iter().any(|s| {
-        s.get("owner")
-            .and_then(Value::as_str)
-            .is_none_or(|o| o == owner)
-            && s.get("firstMorningBrief").and_then(Value::as_bool) == Some(true)
-    });
-    if already_created {
+    let has_app = store
+        .all("apps")
+        .iter()
+        .any(|app| text(app, "status") == "connected");
+    if !has_app {
         return None;
     }
+    match store.put_once("first-briefs", owner, &json!({ "at": iso(now) })) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(error) => {
+            eprintln!("The first brief could not be claimed: {error}");
+            return None;
+        }
+    }
+    if !store.all("schedules").is_empty() {
+        return None;
+    }
+    let time_zone = super::schedules::owner_time_zone(store);
+    let run_at = first_brief_run_at(&time_zone, now)?;
     let id = uuid();
-    let run_at = iso(now + ChronoDuration::hours(24));
     let record = json!({
         "id": id,
         "owner": owner,
         "kind": "once",
-        "title": "Morning brief",
-        "prompt": "Prepare a concise morning brief from connected apps.",
+        "title": FIRST_BRIEF_TITLE,
+        "prompt": FIRST_BRIEF_PROMPT,
         "runAt": run_at,
         "nextRun": run_at,
-        "timeZone": "UTC",
+        "timeZone": time_zone,
         "enabled": true,
-        "firstMorningBrief": true,
-        "revision": 1,
+        "defaultKey": FIRST_BRIEF_KEY,
+        "revision": 0,
+        "activeRun": Value::Null,
+        "watch": Value::Null,
+        "model": Value::Null,
+        "baselineObservation": Value::Null,
+        "skipped": [],
         "createdAt": iso(now),
         "updatedAt": iso(now)
     });
@@ -1139,7 +1536,18 @@ mod tests {
         assert_eq!(run["status"], json!("cancelled"));
         assert_eq!(run["error"], json!("Stopped."));
 
-        finish_run(&store, &live, &run, Ok("late output".to_string()));
+        finish_run(
+            &store,
+            &live,
+            &run,
+            Ok("late output".to_string()),
+            FinishDetails {
+                cost_usd: 0.0,
+                agent: "main",
+                default_key: "",
+                may_decline: false,
+            },
+        );
         let run = store.get("schedule-runs", "run-1").expect("run");
         assert_eq!(run["status"], json!("cancelled"));
         assert!(run["messageText"].is_null());
@@ -1179,51 +1587,268 @@ mod tests {
             )
             .expect("run");
 
-        recover_interrupted(&store);
+        recover_interrupted(&store, &Live::default());
 
         let schedule = store.get("schedules", "orphan").expect("schedule");
         assert!(schedule["activeRun"].is_null());
         assert_eq!(schedule["revision"], json!(3));
         let run = store.get("schedule-runs", "run-1").expect("run");
         assert_eq!(run["status"], json!("failed"));
-        assert_eq!(
-            run["error"],
-            json!("Nod restarted before this run finished.")
-        );
+        assert_eq!(run["error"], json!(RESTART_CAUSE));
     }
 
     #[test]
-    fn no_reply_sentinel_delivers_messages_mentioning_no_reply_email() {
+    fn a_run_whose_worker_is_gone_fails_once_its_lease_lapses_and_a_live_one_is_renewed() {
+        let store = Store::open_in_memory().expect("store");
+        let live = Live::default();
+        let now = Utc::now();
+        let lapsed = iso(now - ChronoDuration::minutes(5));
+        for (id, schedule) in [("gone-run", "gone"), ("held-run", "held")] {
+            store
+                .put(
+                    "schedules",
+                    schedule,
+                    &json!({ "id": schedule, "title": "Daily", "activeRun": { "turnId": id } }),
+                )
+                .unwrap();
+            store
+                .put(
+                    "schedule-runs",
+                    id,
+                    &json!({ "id": id, "scheduleId": schedule, "turnId": id, "status": "running", "leaseExpiresAt": lapsed }),
+                )
+                .unwrap();
+        }
+        let _claim = ScheduleClaim::acquire("held").expect("claim");
+        renew_leases(&store, &live, now);
+        let gone = store.get("schedule-runs", "gone-run").unwrap();
+        assert_eq!(gone["status"], json!("failed"));
+        assert_eq!(gone["error"], json!(LEASE_CAUSE));
+        assert!(store.get("schedules", "gone").unwrap()["activeRun"].is_null());
+        let held = store.get("schedule-runs", "held-run").unwrap();
+        assert_eq!(held["status"], json!("running"));
+        assert!(text(&held, "leaseExpiresAt") > lapsed);
+        assert!(!store.get("schedules", "held").unwrap()["activeRun"].is_null());
+    }
+
+    #[test]
+    fn only_a_short_single_line_decline_counts_as_a_quiet_reply() {
+        for quiet in [
+            "Nothing new to report.",
+            "There is nothing to send right now",
+            "No updates.",
+            "No new alerts to report today!",
+            "Staying quiet",
+            "No action needed.",
+            "Nothing has changed for now.",
+        ] {
+            assert!(is_quiet_decline(quiet), "{quiet}");
+        }
+        for loud in [
+            "Nothing new to report, but your invoice is overdue.",
+            "No updates.\nThe invoice is overdue.",
+            "Your 9:00 meeting moved to 10:00.",
+            "",
+        ] {
+            assert!(!is_quiet_decline(loud), "{loud}");
+        }
+    }
+
+    #[test]
+    fn quiet_replies_are_recognised_but_mentions_of_a_no_reply_address_are_delivered() {
         assert!(is_no_reply_sentinel("NO_REPLY"));
         assert!(is_no_reply_sentinel("  [no_reply] "));
+        assert!(is_no_reply_sentinel("Nothing new. NO_REPLY"));
+        assert!(is_no_reply_sentinel("NO_REPLY - nothing to report"));
         assert!(!is_no_reply_sentinel(
             "An email arrived from no_reply@example.com about your flight."
         ));
+        assert!(!is_no_reply_sentinel(&format!(
+            "{} NO_REPLY",
+            "word ".repeat(60)
+        )));
     }
 
     #[test]
-    fn scheduled_read_retry_never_retries_writes_or_second_attempt() {
-        assert!(should_retry_scheduled_read(true, Some(503), 0));
-        assert!(should_retry_scheduled_read(true, Some(429), 0));
-        assert!(!should_retry_scheduled_read(true, Some(503), 1));
-        assert!(!should_retry_scheduled_read(false, Some(503), 0));
-        assert!(!should_retry_scheduled_read(true, Some(400), 0));
-    }
-
-    #[test]
-    fn first_morning_brief_requires_model_and_schedules_once() {
+    fn a_run_over_the_cap_fails_with_the_limit_text_and_no_secret() {
         let store = Store::open_in_memory().unwrap();
-        let now = Utc::now();
-        assert!(
-            schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now).is_none()
+        let live = Live::default();
+        store
+            .put("schedules", "s1", &json!({ "id": "s1", "title": "Slow", "activeRun": { "turnId": "t1", "status": "running" } }))
+            .unwrap();
+        store
+            .put(
+                "schedule-runs",
+                "r1",
+                &json!({ "id": "r1", "scheduleId": "s1", "turnId": "t1", "status": "running", "title": "Slow", "createdAt": "2026-01-01T08:00:00.000Z" }),
+            )
+            .unwrap();
+        enforce_run_cap(
+            &store,
+            &live,
+            at("2026-01-01T08:10:00Z"),
+            ChronoDuration::minutes(30),
         );
+        assert_eq!(
+            store.get("schedule-runs", "r1").unwrap()["status"],
+            json!("running")
+        );
+        enforce_run_cap(
+            &store,
+            &live,
+            at("2026-01-01T08:31:00Z"),
+            ChronoDuration::minutes(30),
+        );
+        let run = store.get("schedule-runs", "r1").unwrap();
+        assert_eq!(run["status"], json!("failed"));
+        assert_eq!(run["error"], json!(CAP_CAUSE));
+        assert!(store.exists("stopped-turns", "t1"));
+        assert!(store.get("schedules", "s1").unwrap()["activeRun"].is_null());
+        finish_run(
+            &store,
+            &live,
+            &run,
+            Ok("late".to_string()),
+            FinishDetails {
+                cost_usd: 0.0,
+                agent: "main",
+                default_key: "",
+                may_decline: false,
+            },
+        );
+        assert_eq!(
+            store.get("schedule-runs", "r1").unwrap()["error"],
+            json!(CAP_CAUSE)
+        );
+    }
+
+    #[test]
+    fn a_wake_from_sleep_fails_in_flight_runs_with_the_pause_cause() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        store
+            .put(
+                "schedule-runs",
+                "r1",
+                &json!({ "id": "r1", "scheduleId": "s1", "turnId": "t1", "status": "running", "title": "Slow", "createdAt": "2026-01-01T08:00:00.000Z" }),
+            )
+            .unwrap();
+        fail_paused_runs(&store, &live, at("2026-01-01T08:05:00Z"), true);
+        let run = store.get("schedule-runs", "r1").unwrap();
+        assert_eq!(run["error"], json!(SLEEP_CAUSE));
+        assert_eq!(run["link"], json!("server"));
+    }
+
+    #[test]
+    fn finishing_a_run_delivers_plain_text_to_chat_and_keeps_quiet_runs_quiet() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        crate::api::seed(&store);
+        let run = |id: &str| {
+            let doc = json!({ "id": id, "scheduleId": "s1", "turnId": id, "status": "running", "title": "Digest", "createdAt": "2026-01-01T08:00:00.000Z" });
+            store.put("schedule-runs", id, &doc).unwrap();
+            doc
+        };
+        let details = || FinishDetails {
+            cost_usd: 0.25,
+            agent: "main",
+            default_key: "first-brief",
+            may_decline: false,
+        };
+        let loud = run("loud");
+        finish_run(
+            &store,
+            &live,
+            &loud,
+            Ok("Three things today".to_string()),
+            details(),
+        );
+        let stored = store.get("schedule-runs", "loud").unwrap();
+        assert_eq!(stored["messageText"], json!("Three things today"));
+        assert_eq!(stored["costUsd"], json!(0.25));
+        let message = store
+            .get("messages", stored["messageId"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(message["scheduleDefaultKey"], json!("first-brief"));
+        let quiet = run("quiet");
+        finish_run(&store, &live, &quiet, Ok("NO_REPLY".to_string()), details());
+        let stored = store.get("schedule-runs", "quiet").unwrap();
+        assert_eq!(stored["status"], json!("succeeded"));
+        assert!(stored["messageId"].is_null());
+        assert!(stored["messageText"].is_null());
+        let report = run("report");
+        finish_run(
+            &store,
+            &live,
+            &report,
+            Ok("No results.".to_string()),
+            details(),
+        );
+        let stored = store.get("schedule-runs", "report").unwrap();
+        assert_eq!(stored["messageText"], json!("No results."));
+        let watch = run("watch");
+        let watching = FinishDetails {
+            may_decline: true,
+            ..details()
+        };
+        finish_run(
+            &store,
+            &live,
+            &watch,
+            Ok("No updates.".to_string()),
+            watching,
+        );
+        let stored = store.get("schedule-runs", "watch").unwrap();
+        assert!(stored["messageText"].is_null());
+    }
+
+    #[test]
+    fn the_first_brief_is_planned_once_in_the_owners_zone_and_hidden() {
+        let store = Store::open_in_memory().unwrap();
+        let now = at("2026-03-10T22:30:00Z");
+        store.set_setting("preferences", &json!({ "timeZone": "Asia/Tokyo" }));
+        assert!(plan_first_brief(&store, now).is_none());
         store.update_setting(
             "models",
             &json!({ "selection": { "connectionId": "conn-1", "modelId": "gpt-4o" } }),
         );
-        let first = schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now);
-        assert!(first.is_some());
-        let second = schedule_first_morning_brief_if_eligible(&store, super::super::OWNER, now);
-        assert!(second.is_none());
+        assert!(plan_first_brief(&store, now).is_none());
+        ready_app(&store, "app-1", "x");
+        let id = plan_first_brief(&store, now).expect("planned");
+        let saved = store.get("schedules", &id).unwrap();
+        assert_eq!(saved["defaultKey"], json!(FIRST_BRIEF_KEY));
+        assert_eq!(saved["title"], json!(FIRST_BRIEF_TITLE));
+        assert_eq!(saved["runAt"], json!("2026-03-11T23:00:00.000Z"));
+        assert!(plan_first_brief(&store, now).is_none());
+        store.delete("schedules", &id);
+        assert!(plan_first_brief(&store, now).is_none());
+        assert!(store.all("schedules").is_empty());
+    }
+
+    #[test]
+    fn the_first_brief_is_skipped_when_the_owner_already_has_a_schedule_or_history() {
+        let store = Store::open_in_memory().unwrap();
+        store.update_setting(
+            "models",
+            &json!({ "selection": { "connectionId": "conn-1", "modelId": "gpt-4o" } }),
+        );
+        ready_app(&store, "app-1", "x");
+        store
+            .put("schedules", "own", &schedule("own", "2030-01-01T08:00:00Z"))
+            .unwrap();
+        assert!(plan_first_brief(&store, Utc::now()).is_none());
+        assert_eq!(store.all("schedules").len(), 1);
+
+        let upgraded = Store::open_in_memory().unwrap();
+        upgraded
+            .put("messages", "m1", &json!({ "id": "m1", "role": "user", "text": "hi", "threadId": "t", "createdAt": "2026-01-01T00:00:00.000Z" }))
+            .unwrap();
+        upgraded.update_setting(
+            "models",
+            &json!({ "selection": { "connectionId": "conn-1", "modelId": "gpt-4o" } }),
+        );
+        ready_app(&upgraded, "app-1", "x");
+        assert!(plan_first_brief(&upgraded, Utc::now()).is_none());
+        assert!(upgraded.all("schedules").is_empty());
     }
 }

@@ -13,7 +13,7 @@ The short version: one Rust process serves the web client, keeps Nod's state in 
 
 ## One conversation per bot
 
-The main chat is one thread for the selected bot. Each message runs one turn there: the server saves your text, builds the bot's system prompt, asks the model, runs any tools and saves the reply. There is no coordinator model and no independent task session.
+The main chat is one thread for the selected bot. Each message runs one turn there: the server saves your text, builds the bot's system prompt, asks the model, runs any tools and saves the reply. There is no coordinator model. Chat can hand long read-only work to a task, which runs in its own session.
 
 A schedule has its own prompt, thread and workspace folder. It uses the bot's instructions and memory, but not the bot's chat messages, and its result goes to the schedule's run record. See [Task sessions](/how-it-works/task-sessions/).
 
@@ -96,4 +96,4 @@ The Rust crate has two build modes. The default `desktop` feature adds the `tao`
 - [The agent runtime](/how-it-works/agent-runtime/): model sessions, tools, the turn loop and the system prompt.
 - [Sandbox and browser isolation](/how-it-works/sandbox-and-browser/): what the workspace and browser containers can and can't reach.
 - [Memory](/how-it-works/memory/): the notes Nod keeps and how you edit them.
-- [Skills](/how-it-works/skills/): not available in this build.
+- [Skills](/how-it-works/skills/): learned and added skills, the `skills` tool and the review that prepares them.

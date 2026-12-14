@@ -303,7 +303,7 @@ pub fn read(store: &Store, turn: &str) -> Option<Value> {
     store.get(COLLECTION, turn)
 }
 
-fn redactor(store: &Store) -> Redactor {
+pub(crate) fn redactor(store: &Store) -> Redactor {
     let mut redactor = Redactor::default();
     if let Some(connections) = super::models_internal(store)
         .get("connections")

@@ -1,5 +1,3 @@
-//! Guest Docker transport and container readiness probes.
-
 use crate::runtime::errors::{Redactor, RuntimeError};
 use crate::runtime::{storage, windows, wsl};
 use serde::Serialize;
@@ -54,7 +52,6 @@ fn server_environment_from(
         .collect()
 }
 
-/// Configuration for invoking Docker inside the WSL distribution or on a Linux server host.
 #[derive(Debug, Clone)]
 pub struct DockerTransport {
     pub exe: PathBuf,
@@ -70,7 +67,6 @@ pub struct ServerContainers {
 }
 
 impl DockerTransport {
-    /// Selects bundled `bin/docker.exe` when present, falling back to trusted direct `wsl.exe` execution.
     pub fn for_manifest(
         manifest: &crate::runtime::assets::RuntimeManifest,
         distribution: String,
@@ -124,7 +120,6 @@ impl DockerTransport {
         self.server.is_none() && (self.exe == windows::wsl_exe() || !self.exe.is_file())
     }
 
-    /// Builds the clean environment vector expected by `wsl-docker_windows.go` and `wsl.exe`.
     pub fn environment(&self, _include_secrets: bool) -> Vec<(String, String)> {
         if self.is_server() {
             return server_environment();
@@ -164,7 +159,6 @@ impl DockerTransport {
         env
     }
 
-    /// Runs `docker <args>` inside a cleared environment with bounded output and timeout.
     pub fn run(
         &self,
         args: &[&str],
@@ -174,7 +168,18 @@ impl DockerTransport {
         self.run_with_input(args, None, timeout, false)
     }
 
-    /// Runs `docker <args>` with optional stdin input.
+    pub fn run_recovering(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<wsl::CommandOutput, String> {
+        recover_daemon(
+            || self.run(args, timeout, false),
+            DAEMON_RECOVERY,
+            thread::sleep,
+        )
+    }
+
     pub fn run_with_input(
         &self,
         args: &[&str],
@@ -205,7 +210,50 @@ impl DockerTransport {
     }
 }
 
-/// Aggregated health report across all required guest services.
+pub const DAEMON_RECOVERY: Duration = Duration::from_secs(15);
+
+pub fn daemon_unavailable(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "cannot connect to the docker daemon",
+        "is the docker daemon running",
+        "error during connect",
+        "write eof",
+        "connection refused",
+        "is restarting",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn recover_daemon<F, S>(
+    mut attempt: F,
+    window: Duration,
+    mut sleep: S,
+) -> Result<wsl::CommandOutput, String>
+where
+    F: FnMut() -> Result<wsl::CommandOutput, String>,
+    S: FnMut(Duration),
+{
+    let started = std::time::Instant::now();
+    let mut waited = Duration::ZERO;
+    let mut delay = Duration::from_millis(250);
+    loop {
+        let result = attempt();
+        let reason = match &result {
+            Ok(output) if output.success() => return result,
+            Ok(output) => output.combined(),
+            Err(error) => error.clone(),
+        };
+        if !daemon_unavailable(&reason) || waited >= window || started.elapsed() >= window {
+            return result;
+        }
+        sleep(delay);
+        waited += delay;
+        delay = (delay * 2).min(Duration::from_secs(1));
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceHealth {
@@ -217,12 +265,10 @@ pub struct ServiceHealth {
 }
 
 impl ServiceHealth {
-    /// Returns true only when Docker and both required containers pass live health probes.
     pub fn all_ready(&self) -> bool {
         self.docker_ready && self.workspace_ready && self.browser_ready
     }
 
-    /// Converts the health snapshot to JSON for API and bridge status payloads.
     pub fn to_json(&self) -> Value {
         json!({
             "docker": self.docker_ready,
@@ -255,7 +301,6 @@ pub fn browser_network(identity: &str) -> String {
     format!("nod-browser-{identity}")
 }
 
-/// Verifies that the Docker daemon responds. The server proxy allows `/version` but not `/info`.
 pub fn check_docker(docker: &DockerTransport) -> Result<String, String> {
     let out = if docker.is_server() {
         docker.run(
@@ -277,7 +322,6 @@ pub fn check_docker(docker: &DockerTransport) -> Result<String, String> {
     }
 }
 
-/// Checks whether a container is currently running via `docker inspect`.
 pub fn container_running(docker: &DockerTransport, name: &str) -> Result<bool, String> {
     let out = docker.run(
         &["inspect", "-f", "{{.State.Running}}", name],
@@ -290,7 +334,6 @@ pub fn container_running(docker: &DockerTransport, name: &str) -> Result<bool, S
     Ok(out.stdout.trim() == "true")
 }
 
-/// Verifies the workspace container is running and can run a command.
 pub fn check_workspace(docker: &DockerTransport, identity: &str) -> Result<(), String> {
     let container = docker.workspace_name(identity);
     if !container_running(docker, &container)? {
@@ -311,7 +354,6 @@ pub fn check_workspace(docker: &DockerTransport, identity: &str) -> Result<(), S
     Ok(())
 }
 
-/// Verifies the hardened private browser container is running. The container's own healthcheck owns the socket probe.
 pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), String> {
     let container = docker.browser_name(identity);
     if !container_running(docker, &container)? {
@@ -334,7 +376,6 @@ pub fn check_browser(docker: &DockerTransport, identity: &str) -> Result<(), Str
     Ok(())
 }
 
-/// Probes Docker, the workspace, and the browser once without mutating state.
 pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     let mut details = Vec::new();
     let docker_ready = match check_docker(docker) {
@@ -379,7 +420,6 @@ pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
     }
 }
 
-/// Polls guest service probes until all services pass health checks or the deadline expires.
 pub fn wait_until_ready(
     docker: &DockerTransport,
     identity: &str,
@@ -459,6 +499,66 @@ mod tests {
         assert!(!transport.uses_direct_wsl());
         assert_eq!(transport.workspace_name("ignored"), "nod-workspace-demo");
         assert_eq!(transport.browser_name("ignored"), "nod-browser-demo");
+    }
+
+    fn output(code: i32, stderr: &str) -> wsl::CommandOutput {
+        wsl::CommandOutput {
+            code: Some(code),
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            timed_out: false,
+        }
+    }
+
+    #[test]
+    fn daemon_blips_are_retried_with_backoff_and_other_failures_are_not() {
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let result = recover_daemon(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Ok(output(
+                        1,
+                        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+                    ))
+                } else {
+                    Ok(output(0, ""))
+                }
+            },
+            DAEMON_RECOVERY,
+            |pause| pauses.push(pause),
+        )
+        .unwrap();
+        assert!(result.success());
+        assert_eq!(
+            pauses,
+            vec![Duration::from_millis(250), Duration::from_millis(500)]
+        );
+
+        let mut denied = 0;
+        let failed = recover_daemon(
+            || {
+                denied += 1;
+                Ok(output(1, "permission denied"))
+            },
+            DAEMON_RECOVERY,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(denied, 1);
+        assert!(!failed.success());
+
+        let mut stuck = 0;
+        let _ = recover_daemon(
+            || {
+                stuck += 1;
+                Err("write EOF".to_string())
+            },
+            DAEMON_RECOVERY,
+            |_| {},
+        );
+        assert!(stuck > 3 && stuck < 40);
     }
 
     #[test]

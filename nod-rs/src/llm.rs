@@ -1,15 +1,15 @@
 use crate::api::{provider_name, text};
 use crate::db::Store;
+use crate::prices::{self, RoundUsage};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 pub const DEMO: &str = "demo";
-const NOD_REFERER: &str = "https://nod.n8n.io";
+const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
 const NOD_TITLE: &str = "nod";
 
-/// Metadata for an individual model returned by provider discovery.
 #[derive(Debug, Clone)]
 pub struct ModelChoiceMeta {
     pub id: String,
@@ -20,14 +20,10 @@ pub struct ModelChoiceMeta {
     pub pricing: Option<Value>,
 }
 
-/// Live streaming update emitted while running a model request.
 #[derive(Debug, Clone, Copy)]
 pub enum StreamEvent<'a> {
-    /// Human-readable status step (e.g., switching to a model or preparing response).
     Step(&'a str),
-    /// Full accumulated reasoning/thinking buffer observed so far.
     Thinking(&'a str),
-    /// Incremental assistant response text chunk (append-only).
     Delta(&'a str),
 }
 
@@ -245,7 +241,7 @@ pub struct ToolExecResult {
 struct CandidateOutput {
     text: String,
     thinking: String,
-    tokens: Option<(u64, u64)>,
+    rounds: Vec<RoundUsage>,
 }
 
 struct CandidateError {
@@ -256,7 +252,21 @@ struct CandidateError {
 
 type CandidateResult = Result<CandidateOutput, CandidateError>;
 
-/// Output from a completion attempt including which connection/model served it.
+pub const PLAN_COST: f64 = f64::NAN;
+
+pub const TURN_STOPPED: &str = "The owner stopped this turn, so Nod ran no further actions.";
+
+fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<(), CandidateError> {
+    if stopped() {
+        return Err(CandidateError {
+            message: TURN_STOPPED.to_string(),
+            retryable: false,
+            emitted_any,
+        });
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct CompletionOutcome {
     pub text: String,
@@ -267,6 +277,14 @@ pub struct CompletionOutcome {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_usd: f64,
+    pub usage: UsageNote,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UsageNote {
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub pricing: &'static str,
 }
 
 fn estimate_tokens(text: &str) -> u64 {
@@ -274,7 +292,31 @@ fn estimate_tokens(text: &str) -> u64 {
     if chars == 0 { 0 } else { (chars / 4).max(1) }
 }
 
-fn estimate_cost_usd(provider: &str, model_id: &str, input_tokens: u64, output_tokens: u64) -> f64 {
+fn catalog_pricing(connections: &[Value], connection_id: &str, model_id: &str) -> Option<Value> {
+    connections
+        .iter()
+        .find(|connection| connection.get("id").and_then(Value::as_str) == Some(connection_id))?
+        .get("models")?
+        .as_array()?
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))?
+        .get("pricing")
+        .cloned()
+}
+
+fn is_free_model(provider: &str, model_id: &str) -> bool {
+    provider == "ollama"
+        || provider == "compatible"
+        || provider == "nvidia"
+        || model_id.to_ascii_lowercase().ends_with(":free")
+}
+
+pub(crate) fn estimate_cost_usd(
+    provider: &str,
+    model_id: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+) -> f64 {
     let lower_model = model_id.to_ascii_lowercase();
     if provider == "ollama"
         || provider == "compatible"
@@ -311,7 +353,7 @@ fn agent_for(url: &str) -> Result<ureq::Agent, String> {
     Ok(target.pinned_agent(Duration::from_secs(15), Duration::from_secs(30)))
 }
 
-fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
+pub(crate) fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
     let target = crate::runtime::outbound::resolve_and_validate(
         url,
         crate::runtime::outbound::RequestClass::ModelProvider,
@@ -319,7 +361,78 @@ fn stream_agent_for(url: &str) -> Result<ureq::Agent, String> {
         true,
     )
     .map_err(|err| err.to_string())?;
-    Ok(target.pinned_agent(Duration::from_secs(20), Duration::from_secs(180)))
+    Ok(target.pinned_streaming_agent(Duration::from_secs(20), stream_silence(url)))
+}
+
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or("");
+    if let Some(inner) = authority.strip_prefix('[') {
+        return inner.split(']').next().unwrap_or("").to_ascii_lowercase();
+    }
+    authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_local_host(host: &str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SILENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn stream_silence(url: &str) -> Duration {
+    let default = if is_local_host(&host_of(url)) {
+        1800
+    } else {
+        600
+    };
+    let configured = std::env::var("NOD_MODEL_SILENCE_SECONDS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    #[cfg(test)]
+    let configured = SILENCE_OVERRIDE.with(|cell| cell.get()).or(configured);
+    Duration::from_secs(configured.map_or(default, |value| value.clamp(1, 3600)))
+}
+
+pub(crate) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(next) = current {
+        if let Some(io) = next.downcast_ref::<std::io::Error>()
+            && is_silence(io)
+        {
+            return true;
+        }
+        current = next.source();
+    }
+    false
+}
+
+fn is_silence(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    )
+}
+
+fn silence_message(url: &str) -> String {
+    format!(
+        "The model stream from {url} went silent for {} seconds and was stopped.",
+        stream_silence(url).as_secs()
+    )
 }
 
 fn is_rate_limit_status(code: u16) -> bool {
@@ -370,13 +483,14 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
     match error {
         ureq::Error::Status(code, response) => {
             let detail = response.into_string().unwrap_or_default();
-            let detail: String = detail.chars().take(500).collect();
+            let detail = crate::runtime::errors::Redactor::default().redact(&detail, 2000);
             let clean = detail.trim();
             let message = if clean.is_empty() {
                 format!("The provider rejected the request to {url} (HTTP {code}).")
             } else {
                 format!("The provider rejected the request to {url} (HTTP {code}): {clean}")
             };
+            let message = crate::runtime::errors::redact_url_queries(&message);
             let retryable = code == 408
                 || code == 429
                 || code >= 500
@@ -391,10 +505,29 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
         }
         ureq::Error::Transport(transport) => HttpFailure {
             status: None,
-            message: format!("Could not reach {url}: {transport}"),
+            message: crate::runtime::errors::redact_url_queries(&format!(
+                "Could not reach {url}: {transport}"
+            )),
             retryable: true,
         },
     }
+}
+
+fn classify_stream_error(url: &str, error: ureq::Error) -> HttpFailure {
+    if let ureq::Error::Transport(transport) = &error
+        && transport.kind() == ureq::ErrorKind::Io
+        && timed_out(transport)
+    {
+        return HttpFailure {
+            status: None,
+            message: crate::runtime::errors::redact_url_queries(&format!(
+                "{} ({transport})",
+                silence_message(url).trim_end_matches('.')
+            )),
+            retryable: false,
+        };
+    }
+    classify_http_error(url, error)
 }
 
 fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, HttpFailure> {
@@ -409,12 +542,16 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
         .map_err(|error| classify_http_error(url, error))?;
     let body = response.into_string().map_err(|error| HttpFailure {
         status: None,
-        message: format!("Could not read the response from {url}: {error}"),
+        message: crate::runtime::errors::redact_url_queries(&format!(
+            "Could not read the response from {url}: {error}"
+        )),
         retryable: true,
     })?;
     serde_json::from_str(&body).map_err(|error| HttpFailure {
         status: None,
-        message: format!("The response from {url} was not JSON: {error}"),
+        message: crate::runtime::errors::redact_url_queries(&format!(
+            "The response from {url} was not JSON: {error}"
+        )),
         retryable: false,
     })
 }
@@ -428,12 +565,17 @@ fn post_json_completion(
     let request = apply_headers(client.post(url), url, headers);
     let response = request
         .send_string(&body.to_string())
-        .map_err(|error| classify_http_error(url, error).message)?;
-    let text = response
-        .into_string()
-        .map_err(|error| format!("Could not read the response from {url}: {error}"))?;
-    serde_json::from_str(&text)
-        .map_err(|error| format!("The response from {url} was not JSON: {error}"))
+        .map_err(|error| classify_stream_error(url, error).message)?;
+    let text = response.into_string().map_err(|error| {
+        crate::runtime::errors::redact_url_queries(&format!(
+            "Could not read the response from {url}: {error}"
+        ))
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        crate::runtime::errors::redact_url_queries(&format!(
+            "The response from {url} was not JSON: {error}"
+        ))
+    })
 }
 
 fn bearer_detailed(url: &str, key: &str) -> Result<Value, HttpFailure> {
@@ -507,7 +649,6 @@ fn excluded(id: &str) -> bool {
     .any(|needle| id.contains(needle))
 }
 
-/// Discovers available models for a provider using rich metadata where available.
 pub fn list_model_choices(
     provider: &str,
     key: &str,
@@ -603,7 +744,7 @@ pub fn list_model_choices(
             }
             Ok(vec![default_choice((id.clone(), id))])
         }
-        "compatible" => {
+        "compatible" | "bifrost" => {
             let url = settings
                 .get("url")
                 .or_else(|| settings.get("baseUrl"))
@@ -612,10 +753,21 @@ pub fn list_model_choices(
             if url.trim().is_empty() {
                 return Err("Enter the server address.".to_string());
             }
-            Ok(list_compatible(url, key)?
+            let mut choices: Vec<ModelChoiceMeta> = list_compatible(url, key)?
                 .into_iter()
                 .map(default_choice)
-                .collect())
+                .collect();
+            if provider == "bifrost" {
+                let sheet = settings
+                    .get("priceSheet")
+                    .and_then(Value::as_str)
+                    .unwrap_or(prices::BIFROST_DATASHEET);
+                let index = prices::fetch_index(sheet)?;
+                for choice in &mut choices {
+                    choice.pricing = index.pricing(&choice.id);
+                }
+            }
+            Ok(choices)
         }
         "amazon-bedrock" => Err(
             "Amazon Bedrock needs request signing, which the native build does not include yet."
@@ -674,7 +826,6 @@ pub fn list_model_choices(
     }
 }
 
-/// Checks whether refreshing a provider fails only due to temporary rate limiting (`429`).
 pub fn is_refresh_rate_limited(
     provider: &str,
     key: &str,
@@ -685,7 +836,7 @@ pub fn is_refresh_rate_limited(
         "google" => {
             "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100".to_string()
         }
-        "compatible" => {
+        "compatible" | "bifrost" => {
             let base = normalize_base(&text(settings, "url"));
             if base.is_empty() {
                 return Ok(false);
@@ -910,6 +1061,13 @@ struct ModelCandidate {
     provider: String,
     key: String,
     url: String,
+    claude: Option<ClaudePlan>,
+}
+
+#[derive(Clone)]
+struct ClaudePlan {
+    account_id: String,
+    config_dir: Option<String>,
 }
 
 fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCandidate, String> {
@@ -943,6 +1101,21 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         return Err("Choose a model in Settings.".to_string());
     }
     let provider = text(connection, "provider");
+    let claude = if provider == "anthropic" && text(connection, "method") == "subscription" {
+        let account = connection
+            .get("claude")
+            .and_then(crate::claude_cli::Account::from_json)
+            .ok_or_else(|| {
+                "The Claude plan connection needs to be reconnected in Settings > Models."
+                    .to_string()
+            })?;
+        Some(ClaudePlan {
+            account_id: account.account_id,
+            config_dir: account.config_dir,
+        })
+    } else {
+        None
+    };
     let key = {
         let primary = text(connection, "key");
         if primary.trim().is_empty() {
@@ -953,7 +1126,12 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
     }
     .trim()
     .to_string();
-    if provider != "compatible" && provider != "ollama" && key.is_empty() {
+    if claude.is_none()
+        && provider != "compatible"
+        && provider != "bifrost"
+        && provider != "ollama"
+        && key.is_empty()
+    {
         return Err(format!(
             "The selected {} connection is missing its API key. Reconnect it in Settings > Models.",
             provider_name(&provider)
@@ -965,11 +1143,12 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         provider,
         key,
         url: text(connection, "url"),
+        claude,
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_candidate_with_tools<E, H>(
+fn run_candidate_with_tools<E, H, S>(
     candidate: &ModelCandidate,
     history: &[(String, String)],
     system_prompt: Option<&str>,
@@ -977,10 +1156,12 @@ fn run_candidate_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let full_history: Vec<(String, String)> =
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
@@ -995,6 +1176,30 @@ where
             history.to_vec()
         };
 
+    if let Some(plan) = &candidate.claude {
+        if let Err(error) =
+            crate::claude_cli::ensure_account(&plan.account_id, plan.config_dir.as_deref())
+        {
+            return Err(CandidateError {
+                message: error.message,
+                retryable: false,
+                emitted_any: false,
+            });
+        }
+        return anthropic_rounds(
+            &candidate.model_id,
+            system_prompt,
+            &full_history,
+            tools,
+            max_rounds,
+            &mut |payload| {
+                crate::claude_cli::message_round(plan.config_dir.as_deref(), payload, stopped)
+            },
+            on_event,
+            on_tool,
+            stopped,
+        );
+    }
     if candidate.provider == "anthropic" {
         return anthropic_complete_with_tools(
             &candidate.model_id,
@@ -1005,6 +1210,7 @@ where
             max_rounds,
             on_event,
             on_tool,
+            stopped,
         );
     }
     if candidate.provider == "google" {
@@ -1017,9 +1223,10 @@ where
             max_rounds,
             on_event,
             on_tool,
+            stopped,
         );
     }
-    let base = if candidate.provider == "compatible" {
+    let base = if candidate.provider == "compatible" || candidate.provider == "bifrost" {
         normalize_base(&candidate.url)
     } else if candidate.provider == "azure" {
         candidate.url.trim_end_matches('/').to_string()
@@ -1054,6 +1261,7 @@ where
         max_rounds,
         on_event,
         on_tool,
+        stopped,
     )
 }
 
@@ -1071,7 +1279,6 @@ fn is_tools_unsupported_message(msg: &str) -> bool {
         && (lower.contains("tool") || lower.contains("function"))
 }
 
-/// Runs a completion using primary selection and configured backup models on pre-answer failure.
 pub fn complete_with_selection(
     store: &Store,
     primary_override: Option<&Value>,
@@ -1089,7 +1296,6 @@ pub fn complete_with_selection(
     )
 }
 
-/// Runs a streaming completion with real-time step, thinking, and delta callbacks.
 pub fn complete_with_selection_stream<F>(
     store: &Store,
     primary_override: Option<&Value>,
@@ -1114,11 +1320,12 @@ where
             content: String::new(),
             is_error: true,
         },
+        || false,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn complete_with_tools_stream<E, H>(
+pub fn complete_with_tools_stream<E, H, S>(
     store: &Store,
     primary_override: Option<&Value>,
     backups_override: Option<&[Value]>,
@@ -1128,10 +1335,12 @@ pub fn complete_with_tools_stream<E, H>(
     max_rounds: usize,
     mut on_event: E,
     mut on_tool: H,
+    stopped: S,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let state = crate::api::models_internal(store);
     let connections = state
@@ -1178,6 +1387,7 @@ where
             max_rounds,
             &mut on_event,
             &mut on_tool,
+            &stopped,
         );
         if let Err(ref err) = attempt
             && !err.emitted_any
@@ -1192,25 +1402,43 @@ where
                 1,
                 &mut on_event,
                 &mut on_tool,
+                &stopped,
             );
         }
         match attempt {
             Ok(out) => {
                 let sys_chars: u64 = system_prompt.map(estimate_tokens).unwrap_or(0);
                 let hist_tokens: u64 = history.iter().map(|(_, m)| estimate_tokens(m)).sum();
-                let (input_tokens, output_tokens) = match out.tokens {
-                    Some((in_t, out_t)) if in_t > 0 || out_t > 0 => (in_t.max(1), out_t.max(1)),
-                    _ => (
-                        (sys_chars + hist_tokens).max(1),
-                        (estimate_tokens(&out.text) + estimate_tokens(&out.thinking)).max(1),
-                    ),
+                let mut rounds = out.rounds;
+                if rounds.iter().all(RoundUsage::is_empty) {
+                    rounds = vec![RoundUsage {
+                        input: (sys_chars + hist_tokens).max(1),
+                        output: (estimate_tokens(&out.text) + estimate_tokens(&out.thinking))
+                            .max(1),
+                        ..RoundUsage::default()
+                    }];
+                }
+                let input_tokens = rounds.iter().map(|round| round.input).sum::<u64>();
+                let output_tokens = rounds.iter().map(|round| round.output).sum::<u64>();
+                let cache_read = rounds.iter().map(|round| round.cache_read).sum::<u64>();
+                let cache_write = rounds.iter().map(|round| round.cache_write).sum::<u64>();
+                let (cost_usd, pricing) = if candidate.claude.is_some() {
+                    (PLAN_COST, "plan")
+                } else {
+                    let catalog = catalog_pricing(
+                        &connections,
+                        &candidate.connection_id,
+                        &candidate.model_id,
+                    );
+                    match prices::price_rounds(catalog.as_ref(), &rounds) {
+                        Some(costed) if costed.reported => (costed.usd, "reported"),
+                        Some(costed) => (costed.usd, "catalog"),
+                        None if is_free_model(&candidate.provider, &candidate.model_id) => {
+                            (0.0, "catalog")
+                        }
+                        None => (f64::NAN, "unpriced"),
+                    }
                 };
-                let cost_usd = estimate_cost_usd(
-                    &candidate.provider,
-                    &candidate.model_id,
-                    input_tokens,
-                    output_tokens,
-                );
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
@@ -1220,9 +1448,17 @@ where
                     input_tokens,
                     output_tokens,
                     cost_usd,
+                    usage: UsageNote {
+                        cache_read,
+                        cache_write,
+                        pricing,
+                    },
                 });
             }
             Err(err) => {
+                if err.message == TURN_STOPPED {
+                    return Err(err.message);
+                }
                 errors.push(format!(
                     "{}/{}: {}",
                     candidate.provider, candidate.model_id, err.message
@@ -1244,7 +1480,6 @@ fn complete(store: &Store, history: &[(String, String)]) -> Result<String, Strin
     complete_with_selection(store, None, None, None, history).map(|outcome| outcome.text)
 }
 
-/// Separates `<think>...</think>` blocks from final visible reply text.
 pub fn split_think_tags(raw: &str) -> (String, String) {
     let mut visible = String::with_capacity(raw.len());
     let mut thinking = String::new();
@@ -1294,10 +1529,8 @@ impl ThinkStreamSplitter {
                 continue;
             }
             if !flush {
-                // Keep any trailing partial prefix like `<thi` or `</th` until more arrives.
                 let keep = longest_tag_suffix(&lower, tag);
                 let safe_end = self.pending.len().saturating_sub(keep);
-                // Ensure UTF-8 char boundary.
                 let safe_end = floor_char_boundary(&self.pending, safe_end);
                 if safe_end > 0 {
                     let ready = &self.pending[..safe_end];
@@ -1380,8 +1613,7 @@ struct OpenAiRoundOutput {
     thinking: String,
     tool_calls: Vec<RawToolCall>,
     emitted_delta: bool,
-    in_tokens: u64,
-    out_tokens: u64,
+    usage: RoundUsage,
 }
 
 fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
@@ -1443,12 +1675,14 @@ where
     let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
     let response = request.send_string(&body.to_string()).map_err(|err| {
-        let f = classify_http_error(url, err);
+        let f = classify_stream_error(url, err);
         (f.message, f.retryable, false)
     })?;
     let raw_text = response.into_string().map_err(|err| {
         (
-            format!("Could not read the response from {url}: {err}"),
+            crate::runtime::errors::redact_url_queries(&format!(
+                "Could not read the response from {url}: {err}"
+            )),
             true,
             false,
         )
@@ -1466,7 +1700,9 @@ where
 {
     let value: Value = serde_json::from_str(raw_text).map_err(|err| {
         (
-            format!("The response from {url} was not JSON: {err}"),
+            crate::runtime::errors::redact_url_queries(&format!(
+                "The response from {url} was not JSON: {err}"
+            )),
             false,
             false,
         )
@@ -1514,26 +1750,21 @@ where
     if emitted_delta {
         on_event(StreamEvent::Delta(&clean_text));
     }
-    let in_tokens = value
-        .pointer("/usage/prompt_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let out_tokens = value
-        .pointer("/usage/completion_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let usage = value
+        .get("usage")
+        .map(RoundUsage::from_openai)
+        .unwrap_or_default();
     Ok(OpenAiRoundOutput {
         text: clean_text,
         thinking,
         tool_calls,
         emitted_delta,
-        in_tokens,
-        out_tokens,
+        usage,
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_openai_tool_loop<E, H>(
+fn run_openai_tool_loop<E, H, S>(
     base: &str,
     model_id: &str,
     key: &str,
@@ -1542,10 +1773,12 @@ fn run_openai_tool_loop<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     let mut messages: Vec<Value> = history
@@ -1570,11 +1803,11 @@ where
     let mut emitted_any = false;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut ran_tool = false;
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let round_tools: &[Value] = if round + 1 < rounds || rounds == 1 {
             &tools_json
         } else {
@@ -1589,8 +1822,7 @@ where
         if out.emitted_delta {
             emitted_any = true;
         }
-        total_in += out.in_tokens;
-        total_out += out.out_tokens;
+        rounds_used.push(out.usage);
         if !out.thinking.is_empty() {
             if !all_thinking.is_empty() {
                 all_thinking.push('\n');
@@ -1609,11 +1841,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text,
                 thinking: all_thinking,
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
@@ -1638,6 +1866,7 @@ where
         }));
 
         for tc in out.tool_calls {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             ran_tool = true;
             let args: Value = if tc.arguments_raw.trim().is_empty() {
@@ -1663,11 +1892,7 @@ where
     Ok(CandidateOutput {
         text: last_answer,
         thinking: all_thinking,
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
@@ -1707,7 +1932,8 @@ where
         "model": model_id,
         "messages": messages,
         "max_tokens": 8192,
-        "stream": true
+        "stream": true,
+        "stream_options": { "include_usage": true }
     });
     if !tools_json.is_empty() {
         body["tools"] = Value::Array(tools_json.to_vec());
@@ -1721,7 +1947,7 @@ where
     let response = match request.send_string(&body.to_string()) {
         Ok(resp) => resp,
         Err(err) => {
-            let f = classify_http_error(url, err);
+            let f = classify_stream_error(url, err);
             return Err((f.message, f.retryable, false));
         }
     };
@@ -1733,7 +1959,9 @@ where
     if is_json {
         let raw_text = response.into_string().map_err(|err| {
             (
-                format!("Could not read the response from {url}: {err}"),
+                crate::runtime::errors::redact_url_queries(&format!(
+                    "Could not read the response from {url}: {err}"
+                )),
                 true,
                 false,
             )
@@ -1751,13 +1979,19 @@ where
     let mut emitted_thinking_step = false;
     let mut emitted_writing_step = false;
     let mut saw_done = false;
-    let mut in_tokens = 0_u64;
-    let mut out_tokens = 0_u64;
+    let mut usage = RoundUsage::default();
 
     loop {
         line.clear();
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
+            Err(err) if is_silence(&err) => {
+                return Err((
+                    crate::runtime::errors::redact_url_queries(&silence_message(url)),
+                    false,
+                    !answer.is_empty(),
+                ));
+            }
             Err(err) => {
                 let (vis_tail, think_tail) = splitter.finish();
                 if !think_tail.is_empty() {
@@ -1782,23 +2016,27 @@ where
                     )
                     .map_err(|(fallback_err, retryable, emitted)| {
                         (
-                            format!("Stream interrupted from {url}: {err} ({fallback_err})"),
+                            crate::runtime::errors::redact_url_queries(&format!(
+                                "Stream interrupted from {url}: {err} ({fallback_err})"
+                            )),
                             retryable,
                             emitted,
                         )
                     });
                 }
                 let partial = format!(
-                    "{}\n\n[Stream interrupted from {url}: {err}]",
-                    answer.trim_end()
+                    "{}\n\n[{}]",
+                    answer.trim_end(),
+                    crate::runtime::errors::redact_url_queries(&format!(
+                        "Stream interrupted from {url}: {err}"
+                    ))
                 );
                 return Ok(OpenAiRoundOutput {
                     emitted_delta: !answer.is_empty(),
                     text: partial,
                     thinking: thinking.trim().to_string(),
                     tool_calls: Vec::new(),
-                    in_tokens,
-                    out_tokens,
+                    usage,
                 });
             }
         };
@@ -1826,13 +2064,8 @@ where
         let Ok(val) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        if let Some(u) = val.get("usage") {
-            if let Some(pt) = u.get("prompt_tokens").and_then(Value::as_u64) {
-                in_tokens = in_tokens.max(pt);
-            }
-            if let Some(ct) = u.get("completion_tokens").and_then(Value::as_u64) {
-                out_tokens = out_tokens.max(ct);
-            }
+        if let Some(reported) = val.get("usage").filter(|reported| reported.is_object()) {
+            usage.keep_larger(RoundUsage::from_openai(reported));
         }
         if let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str) {
             return Err((err_msg.to_string(), answer.is_empty(), !answer.is_empty()));
@@ -1985,8 +2218,7 @@ where
         text: final_answer,
         thinking: final_thinking,
         tool_calls,
-        in_tokens,
-        out_tokens,
+        usage,
     })
 }
 
@@ -2004,7 +2236,7 @@ fn brief(value: &Value) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn anthropic_complete_with_tools<E, H>(
+fn anthropic_complete_with_tools<E, H, S>(
     model: &str,
     key: &str,
     system_prompt: Option<&str>,
@@ -2013,10 +2245,53 @@ fn anthropic_complete_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
+{
+    anthropic_rounds(
+        model,
+        system_prompt,
+        history,
+        tools,
+        max_rounds,
+        &mut |payload| {
+            post_json_completion(
+                "https://api.anthropic.com/v1/messages",
+                &[
+                    ("x-api-key", key.to_string()),
+                    ("anthropic-version", "2023-06-01".to_string()),
+                    ("Content-Type", "application/json".to_string()),
+                ],
+                payload,
+            )
+        },
+        on_event,
+        on_tool,
+        stopped,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn anthropic_rounds<E, H, S, P>(
+    model: &str,
+    system_prompt: Option<&str>,
+    history: &[(String, String)],
+    tools: &[ToolSpec],
+    max_rounds: usize,
+    post: &mut P,
+    on_event: &mut E,
+    on_tool: &mut H,
+    stopped: &S,
+) -> CandidateResult
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
+    P: FnMut(&Value) -> Result<Value, String>,
 {
     let mut messages: Vec<Value> = history
         .iter()
@@ -2041,12 +2316,12 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let mut payload = json!({ "model": model, "max_tokens": 8192, "messages": messages });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["system"] = json!(sys);
@@ -2054,29 +2329,18 @@ where
         if !tools_json.is_empty() && (round + 1 < rounds || rounds == 1) {
             payload["tools"] = Value::Array(tools_json.clone());
         }
-        let value = post_json_completion(
-            "https://api.anthropic.com/v1/messages",
-            &[
-                ("x-api-key", key.to_string()),
-                ("anthropic-version", "2023-06-01".to_string()),
-                ("Content-Type", "application/json".to_string()),
-            ],
-            &payload,
-        )
-        .map_err(|message| CandidateError {
+        let value = post(&payload).map_err(|message| CandidateError {
             message,
             retryable: true,
             emitted_any,
         })?;
 
-        total_in += value
-            .pointer("/usage/input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        total_out += value
-            .pointer("/usage/output_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        rounds_used.push(
+            value
+                .get("usage")
+                .map(RoundUsage::from_anthropic)
+                .unwrap_or_default(),
+        );
 
         let parts = value
             .get("content")
@@ -2152,17 +2416,14 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
         messages.push(json!({ "role": "assistant", "content": parts }));
         let mut result_blocks = Vec::new();
         for tc in tool_uses {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
             let res = on_tool(&tc);
@@ -2179,16 +2440,12 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn google_complete_with_tools<E, H>(
+fn google_complete_with_tools<E, H, S>(
     model: &str,
     key: &str,
     system_prompt: Option<&str>,
@@ -2197,10 +2454,12 @@ fn google_complete_with_tools<E, H>(
     max_rounds: usize,
     on_event: &mut E,
     on_tool: &mut H,
+    stopped: &S,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    S: Fn() -> bool,
 {
     let mut contents: Vec<Value> = Vec::new();
     for (role, text) in history {
@@ -2231,14 +2490,14 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut total_in = 0_u64;
-    let mut total_out = 0_u64;
+    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
     let url =
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     for round in 0..rounds {
+        halt_if_stopped(stopped, emitted_any)?;
         let mut payload = json!({ "contents": contents });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
@@ -2260,14 +2519,12 @@ where
             emitted_any,
         })?;
 
-        total_in += value
-            .pointer("/usageMetadata/promptTokenCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        total_out += value
-            .pointer("/usageMetadata/candidatesTokenCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        rounds_used.push(
+            value
+                .get("usageMetadata")
+                .map(RoundUsage::from_gemini)
+                .unwrap_or_default(),
+        );
 
         let parts = value
             .pointer("/candidates/0/content/parts")
@@ -2320,17 +2577,14 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                tokens: if total_in > 0 || total_out > 0 {
-                    Some((total_in, total_out))
-                } else {
-                    None
-                },
+                rounds: rounds_used,
             });
         }
 
         contents.push(json!({ "role": "model", "parts": parts }));
         let mut resp_parts = Vec::new();
         for fc in fn_calls {
+            halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             on_event(StreamEvent::Step(&format!("Running {}…", fc.name)));
             let res = on_tool(&fc);
@@ -2350,11 +2604,7 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        tokens: if total_in > 0 || total_out > 0 {
-            Some((total_in, total_out))
-        } else {
-            None
-        },
+        rounds: rounds_used,
     })
 }
 
@@ -2734,7 +2984,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = std::thread::spawn(move || {
-            // First request (stream: true): send headers with broken chunked encoding so read_line fails.
             let (mut s1, _) = listener.accept().unwrap();
             let _ = read_full_req(&mut s1);
             let _ = s1.write_all(
@@ -2743,7 +2992,6 @@ mod tests {
             let _ = s1.shutdown(Shutdown::Both);
             drop(s1);
 
-            // Second request (stream: false fallback): respond cleanly with complete JSON.
             let (mut s2, _) = listener.accept().unwrap();
             let req2 = read_full_req(&mut s2);
             assert!(req2.contains("\"stream\":false"), "unexpected req2: {req2}");
@@ -2855,6 +3103,7 @@ mod tests {
                     is_error: false,
                 }
             },
+            || false,
         )
         .unwrap();
 
@@ -2863,6 +3112,324 @@ mod tests {
         assert_eq!(called[0].1["title"], json!("Reading"));
         assert_eq!(outcome.text, "Created your page!");
         handle.join().unwrap();
+    }
+
+    fn single_connection_store(port: u16) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-one",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock One",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "one-model", "name": "One Model" }],
+                    "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn-one", "modelId": "one-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn ask_once(store: &Store) -> Result<CompletionOutcome, String> {
+        complete_with_tools_stream(
+            store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "hello".to_string())],
+            &[],
+            2,
+            |_| {},
+            |_| ToolExecResult {
+                content: json!({ "ok": true }).to_string(),
+                is_error: false,
+            },
+            || false,
+        )
+    }
+
+    fn stream_with_usage(usage: &str) -> String {
+        format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}\n\ndata: {{\"choices\":[],\"usage\":{usage}}}\n\ndata: [DONE]\n\n"
+        )
+    }
+
+    fn priced_store(port: u16, provider: &str, pricing: Value) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let mut model = json!({ "id": "one-model", "name": "One Model" });
+        if !pricing.is_null() {
+            model["pricing"] = pricing;
+        }
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-one",
+                    "provider": provider,
+                    "method": "api_key",
+                    "label": "Mock One",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [model],
+                    "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn-one", "modelId": "one-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn serve_stream(body: String) -> (u16, std::thread::JoinHandle<()>) {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let mut response = Response::from_string(body).with_status_code(StatusCode(200));
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                response.add_header(h);
+            }
+            let _ = req.respond(response);
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn the_billed_cost_a_router_reports_is_recorded_with_cache_tokens() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":100,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":40},\"cost\":0.0123}",
+        ));
+        let store = priced_store(port, "bifrost", json!({ "input": 1.0, "output": 1.0 }));
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert_eq!(outcome.cost_usd, 0.0123);
+        assert_eq!(outcome.usage.pricing, "reported");
+        assert_eq!(outcome.usage.cache_read, 40);
+        assert_eq!(outcome.input_tokens, 60);
+    }
+
+    #[test]
+    fn a_catalog_price_with_a_tier_prices_the_reported_tokens() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":300000,\"completion_tokens\":1000}",
+        ));
+        let pricing = json!({
+            "input": 1.0,
+            "output": 2.0,
+            "tiers": [{ "inputTokensAbove": 200000, "input": 2.0, "output": 4.0 }]
+        });
+        let store = priced_store(port, "bifrost", pricing);
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert!(
+            (outcome.cost_usd - 0.604).abs() < 1e-9,
+            "{}",
+            outcome.cost_usd
+        );
+        assert_eq!(outcome.usage.pricing, "catalog");
+    }
+
+    #[test]
+    fn a_model_without_a_price_is_recorded_as_unpriced_not_zero() {
+        let (port, handle) = serve_stream(stream_with_usage(
+            "{\"prompt_tokens\":10,\"completion_tokens\":5}",
+        ));
+        let store = priced_store(port, "bifrost", Value::Null);
+        let outcome = ask_once(&store).unwrap();
+        handle.join().unwrap();
+        assert!(outcome.cost_usd.is_nan());
+        assert_eq!(outcome.usage.pricing, "unpriced");
+    }
+
+    #[test]
+    fn a_bifrost_catalog_takes_its_prices_from_the_price_sheet() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let body = if req.url().contains("sheet") {
+                    "{\"one-model\":{\"provider\":\"openai\",\"mode\":\"chat\",\"input_cost_per_token\":0.000001,\"output_cost_per_token\":0.000002}}"
+                } else {
+                    "{\"data\":[{\"id\":\"one-model\"},{\"id\":\"unknown\"}]}"
+                };
+                let mut response = Response::from_string(body).with_status_code(StatusCode(200));
+                if let Ok(h) = Header::from_bytes("Content-Type", "application/json") {
+                    response.add_header(h);
+                }
+                let _ = req.respond(response);
+            }
+        });
+        let settings = json!({
+            "url": format!("http://127.0.0.1:{port}/v1"),
+            "priceSheet": format!("http://127.0.0.1:{port}/sheet")
+        });
+        let models = list_model_choices("bifrost", "", &settings).unwrap();
+        handle.join().unwrap();
+        let known = models.iter().find(|model| model.id == "one-model").unwrap();
+        assert_eq!(known.pricing.as_ref().unwrap()["input"], json!(1.0));
+        let other = models.iter().find(|model| model.id == "unknown").unwrap();
+        assert!(other.pricing.is_none());
+    }
+
+    #[test]
+    fn a_bifrost_price_sheet_that_fails_names_the_status() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let (body, status) = if req.url().contains("sheet") {
+                    ("gone", 503)
+                } else {
+                    ("{\"data\":[{\"id\":\"one-model\"}]}", 200)
+                };
+                let _ =
+                    req.respond(Response::from_string(body).with_status_code(StatusCode(status)));
+            }
+        });
+        let settings = json!({
+            "url": format!("http://127.0.0.1:{port}/v1"),
+            "priceSheet": format!("http://127.0.0.1:{port}/sheet")
+        });
+        let error = list_model_choices("bifrost", "", &settings).unwrap_err();
+        handle.join().unwrap();
+        assert!(error.contains("503"), "{error}");
+    }
+
+    #[test]
+    fn a_failure_keeps_the_retry_delay_past_five_hundred_characters_and_hides_the_key() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let body = format!(
+                "{{\"error\":{{\"message\":\"{} quota exceeded for key sk-abcdefghijklmnopqrstuvwxyz123456 retryDelay: 12s\"}}}}",
+                "x".repeat(900)
+            );
+            let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(429)));
+        });
+        let store = single_connection_store(port);
+        let error = ask_once(&store).err().unwrap();
+        handle.join().unwrap();
+        assert!(error.contains("HTTP 429"));
+        assert!(error.contains("retryDelay: 12s"));
+        assert!(!error.contains("sk-abcdefghijklmnopqrstuvwxyz123456"));
+    }
+
+    #[test]
+    fn a_stream_that_goes_silent_fails_with_the_seconds_of_silence() {
+        SILENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        struct Stalled(bool);
+        impl std::io::Read for Stalled {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    return Ok(0);
+                }
+                self.0 = true;
+                let chunk = b"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+                buf[..chunk.len()].copy_from_slice(chunk);
+                Ok(chunk.len())
+            }
+        }
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let header = Header::from_bytes("Content-Type", "text/event-stream").unwrap();
+            let _ = req.respond(Response::new(
+                StatusCode(200),
+                vec![header],
+                Stalled(false),
+                None,
+                None,
+            ));
+        });
+        let store = single_connection_store(port);
+        let error = ask_once(&store).err().unwrap();
+        handle.join().unwrap();
+        assert!(error.contains("went silent for 1 seconds"), "{error}");
+    }
+
+    #[test]
+    fn a_stop_during_a_tool_call_runs_no_further_tools_or_model_rounds() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let req = server.recv().unwrap();
+            let sse = concat!(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[",
+                "{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"create_page\",\"arguments\":\"{\\\"title\\\":\\\"One\\\"}\"}},",
+                "{\"index\":1,\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"create_page\",\"arguments\":\"{\\\"title\\\":\\\"Two\\\"}\"}}",
+                "]}}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let mut response = Response::from_string(sse).with_status_code(StatusCode(200));
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                response.add_header(h);
+            }
+            let _ = req.respond(response);
+            server
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .unwrap()
+                .is_some()
+        });
+
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-stop",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Mock Stop",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "stop-model", "name": "Stop Model" }],
+                    "key": "sk-stop"
+                }],
+                "selection": { "connectionId": "conn-stop", "modelId": "stop-model", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let tools = vec![ToolSpec {
+            name: "create_page".to_string(),
+            description: "Save an HTML page".to_string(),
+            parameters: json!({ "type": "object", "properties": { "title": { "type": "string" } } }),
+        }];
+        let stop = std::cell::Cell::new(false);
+        let mut called = Vec::new();
+        let outcome = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "make two pages".to_string())],
+            &tools,
+            4,
+            |_| {},
+            |req| {
+                called.push(req.arguments["title"].clone());
+                stop.set(true);
+                ToolExecResult {
+                    content: json!({ "ok": true }).to_string(),
+                    is_error: false,
+                }
+            },
+            || stop.get(),
+        );
+
+        assert_eq!(outcome.unwrap_err(), TURN_STOPPED);
+        assert_eq!(called, vec![json!("One")]);
+        assert!(!handle.join().unwrap(), "the model was called after Stop");
     }
 
     #[test]

@@ -1,0 +1,814 @@
+use crate::db::{Store, TrustApprovalReceipt};
+use crate::runtime::storage;
+use crate::util::{iso, now};
+use chrono::Duration as ChronoDuration;
+use serde_json::{Value, json};
+
+const BLOCKED_APPS: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepass",
+    "lastpass",
+    "dashlane",
+    "keychain",
+    "credential manager",
+    "powershell",
+    "cmd.exe",
+    "command prompt",
+    "terminal",
+    "windowsterminal",
+    "regedit",
+    "taskmgr",
+];
+
+pub(super) const APPROVAL_REQUIRED_ACTIONS: &[&str] = &[
+    "click",
+    "fill",
+    "type",
+    "press",
+    "select",
+    "check",
+    "uncheck",
+    "hover",
+    "drag",
+    "evaluate",
+    "accept_dialog",
+    "dismiss_dialog",
+    "commit",
+    "sign_in",
+    "signin",
+    "login",
+    "saved_session",
+    "use_saved_session",
+    "submit",
+    "payment",
+    "purchase",
+    "checkout",
+    "delete",
+    "transfer",
+    "send",
+];
+#[derive(Debug, Clone)]
+pub struct TrustCheckInput {
+    pub owner: String,
+    pub surface: String,
+    pub action: String,
+    pub target: Option<String>,
+    pub args: Value,
+    pub approval_token: Option<String>,
+    pub is_password_field: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustDecision {
+    #[allow(dead_code)]
+    Allowed,
+    ApprovalRequired {
+        request_id: String,
+        reason: String,
+    },
+    Denied {
+        reason: String,
+    },
+}
+pub struct TrustGuard;
+
+impl TrustGuard {
+    pub fn args_digest(input: &TrustCheckInput) -> String {
+        let mut sanitized = input.args.clone();
+        if let Some(obj) = sanitized.as_object_mut() {
+            obj.remove("approvalToken");
+        }
+        let canonical = json!({
+            "owner": input.owner,
+            "surface": input.surface,
+            "action": input.action.to_ascii_lowercase(),
+            "target": input.target,
+            "args": sanitized,
+        })
+        .to_string();
+        storage::sha256_bytes(canonical.as_bytes())
+    }
+    pub fn deny_reason(store: &Store, input: &TrustCheckInput) -> Option<String> {
+        if input.is_password_field {
+            return Some("Password and secret input fields are blocked from automation.".into());
+        }
+        if let Some(target) = &input.target {
+            let lower = target.to_ascii_lowercase();
+            if BLOCKED_APPS.iter().any(|app| lower.contains(app)) {
+                return Some("This application is restricted by Nod safety policy.".into());
+            }
+            let keep_out = keep_out_list(store, &input.owner);
+            if keep_out
+                .iter()
+                .any(|rule| !rule.is_empty() && lower.contains(&rule.to_ascii_lowercase()))
+            {
+                return Some("This app or site is in your Keep Out list.".into());
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub fn verify(store: &Store, input: &TrustCheckInput) -> TrustDecision {
+        match Self::authorize(store, input) {
+            Ok(Some(receipt)) => {
+                let _ = store.finish_trust_approval_tx(receipt, "consumed");
+                TrustDecision::Allowed
+            }
+            Ok(None) => TrustDecision::Allowed,
+            Err(decision) => decision,
+        }
+    }
+
+    pub fn authorize(
+        store: &Store,
+        input: &TrustCheckInput,
+    ) -> Result<Option<TrustApprovalReceipt>, TrustDecision> {
+        if let Some(reason) = Self::deny_reason(store, input) {
+            return Err(TrustDecision::Denied { reason });
+        }
+
+        let normalized_action = input.action.to_ascii_lowercase();
+        let needs_approval = APPROVAL_REQUIRED_ACTIONS
+            .iter()
+            .any(|kind| normalized_action == *kind || normalized_action.contains(kind));
+        if !needs_approval {
+            return Ok(None);
+        }
+
+        let digest = Self::args_digest(input);
+        let thread_id = input.args.get("threadId").and_then(Value::as_str);
+        if let Some(token) = &input.approval_token {
+            match store.consume_trust_approval_tx(
+                &input.owner,
+                token,
+                &input.action,
+                &digest,
+                thread_id,
+            ) {
+                Ok(receipt) => return Ok(Some(receipt)),
+                Err(_) => {
+                    return Err(TrustDecision::Denied {
+                        reason: "Approval token did not match the owner or exact action arguments."
+                            .into(),
+                    });
+                }
+            }
+        }
+
+        let request_id = match storage::try_random_hex(12) {
+            Ok(id) => id,
+            Err(err) => {
+                return Err(TrustDecision::Denied {
+                    reason: format!("Could not issue approval request: {err}"),
+                });
+            }
+        };
+        let expires_at = iso(now() + ChronoDuration::minutes(10));
+        let mut req = json!({
+            "id": request_id,
+            "owner": input.owner,
+            "surface": input.surface,
+            "action": input.action,
+            "target": input.target,
+            "digest": digest,
+            "status": "pending",
+            "approved": false,
+            "createdAt": storage::now_iso(),
+            "expiresAt": expires_at
+        });
+        if let Some(tid) = thread_id
+            && let Some(obj) = req.as_object_mut()
+        {
+            obj.insert("threadId".to_string(), json!(tid));
+        }
+        if let Err(err) = store.put("trust_approvals", &request_id, &req) {
+            return Err(TrustDecision::Denied {
+                reason: format!("Could not record approval request: {err}"),
+            });
+        }
+        Err(TrustDecision::ApprovalRequired {
+            request_id,
+            reason: format!(
+                "Action '{}' requires explicit owner approval before proceeding.",
+                input.action
+            ),
+        })
+    }
+
+    pub fn approve(store: &Store, owner: &str, request_id: &str) -> Result<String, String> {
+        let token = storage::try_random_hex(24)
+            .map_err(|err| format!("Could not generate approval token: {err}"))?;
+        let expires_at = iso(now() + ChronoDuration::minutes(10));
+        store.approve_trust_tx(request_id, owner, &token, &expires_at)?;
+        Ok(token)
+    }
+}
+
+pub(super) fn keep_out_key(owner: &str) -> String {
+    format!("computer_use_keep_out:{owner}")
+}
+
+pub(super) fn keep_out_list(store: &Store, owner: &str) -> Vec<String> {
+    store
+        .setting(&keep_out_key(owner))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    Run,
+    Ask,
+    Refuse(String),
+}
+
+pub(super) const BROWSER_MUTATING_ACTIONS: &[&str] = &[
+    "click",
+    "fill",
+    "type",
+    "press",
+    "select",
+    "check",
+    "uncheck",
+    "hover",
+    "drag",
+    "evaluate",
+    "accept_dialog",
+    "dismiss_dialog",
+];
+
+pub fn browser_step_gate(scheduled: bool, action: &str) -> Gate {
+    if !BROWSER_MUTATING_ACTIONS.contains(&action) {
+        return Gate::Run;
+    }
+    if scheduled {
+        return Gate::Refuse(
+            "A scheduled run cannot click, type or change a page. Ask the owner in chat."
+                .to_string(),
+        );
+    }
+    Gate::Ask
+}
+
+pub fn local_files_gate(owner_started: bool) -> Result<(), String> {
+    if owner_started {
+        Ok(())
+    } else {
+        Err("Only work the owner started in chat can open files on this computer. Ask the owner to send the request.".to_string())
+    }
+}
+
+pub fn name_says_read_only(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    let mutating_terms = [
+        "create", "update", "delete", "remove", "post", "send", "submit", "add", "edit", "patch",
+        "archive", "invite", "publish", "execute", "trigger", "write", "set_", "assign", "close",
+        "reopen", "merge", "move",
+    ];
+    if mutating_terms.iter().any(|term| lower.contains(term)) {
+        return false;
+    }
+    let read_prefixes = [
+        "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check",
+        "describe", "lookup", "inspect",
+    ];
+    read_prefixes
+        .iter()
+        .any(|prefix| lower.starts_with(prefix) || lower.contains(&format!("_{prefix}")))
+}
+
+pub fn app_tool_read_only(connection: &Value, tool_name: &str) -> bool {
+    let hint = connection
+        .get("toolSchemas")
+        .and_then(Value::as_array)
+        .and_then(|tools| {
+            tools
+                .iter()
+                .find(|tool| tool.get("name").and_then(Value::as_str) == Some(tool_name))
+        })
+        .and_then(|tool| tool.get("readOnlyHint"))
+        .and_then(Value::as_bool);
+    hint != Some(false) && name_says_read_only(tool_name)
+}
+
+pub fn bot_change_gate(owner_started: bool, scheduled: bool, covered: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "Creating, changing or archiving a bot changes Nod's own settings, and only work the owner started in chat can ask for it. It did not run.".to_string(),
+        );
+    }
+    if covered { Gate::Run } else { Gate::Ask }
+}
+
+pub(super) fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub(super) fn has_phrase(words: &[String], phrase: &str) -> bool {
+    let wanted = words_of(phrase);
+    !wanted.is_empty() && words.windows(wanted.len()).any(|window| window == wanted)
+}
+
+pub(super) fn mentions(words: &[String], cues: &[&str]) -> bool {
+    cues.iter().any(|cue| has_phrase(words, cue))
+}
+
+pub fn own_settings_gate(what: &str, owner_started: bool, scheduled: bool, covered: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(format!(
+            "{what} changes Nod's own settings, and only work the owner started in chat can ask for it. It did not run."
+        ));
+    }
+    if covered { Gate::Run } else { Gate::Ask }
+}
+
+const LIMIT_CUES: [(&str, &str, &[&str]); 8] = [
+    ("inviteLimits", "daily", &["daily", "day"]),
+    ("inviteLimits", "weekly", &["weekly", "week"]),
+    ("noLuck", "noAcceptDays", &["accept", "accepted", "accepts"]),
+    ("noLuck", "noReplyDays", &["reply", "replies", "replied"]),
+    ("waves", "size", &["wave", "waves"]),
+    ("waves", "max", &["wave", "waves"]),
+    ("applyLimits", "daily", &["daily", "day"]),
+    ("applyLimits", "perCompany", &["company", "each", "per"]),
+];
+const LIMIT_TOPICS: [(&str, &[&str]); 4] = [
+    (
+        "inviteLimits",
+        &["invite", "invites", "invitation", "invitations"],
+    ),
+    ("noLuck", &["luck", "days", "day"]),
+    ("waves", &["wave", "waves"]),
+    (
+        "applyLimits",
+        &["apply", "applying", "application", "applications"],
+    ),
+];
+
+pub fn limits_covered(prompt: &str, change: &Value) -> bool {
+    let words = words_of(prompt);
+    let Some(fields) = change.as_object().filter(|fields| !fields.is_empty()) else {
+        return false;
+    };
+    fields.iter().all(|(field, values)| {
+        let Some(values) = values.as_object() else {
+            return false;
+        };
+        let topic = LIMIT_TOPICS
+            .iter()
+            .find(|(name, _)| name == field)
+            .is_some_and(|(_, cues)| mentions(&words, cues));
+        topic
+            && values.iter().all(|(name, value)| {
+                let number = value.as_i64().map(|number| number.to_string());
+                let cues = LIMIT_CUES
+                    .iter()
+                    .find(|(group, entry, _)| group == field && entry == name)
+                    .map(|(_, _, cues)| *cues);
+                number.is_some_and(|number| words.contains(&number))
+                    && cues.is_some_and(|cues| mentions(&words, cues))
+            })
+    })
+}
+
+const APPLY_CUES: [&str; 5] = [
+    "apply",
+    "applies",
+    "applying",
+    "application",
+    "applications",
+];
+const NEGATIONS: [&str; 7] = ["not", "never", "dont", "don", "stop", "without", "no"];
+
+pub fn apply_rule_covers(text: &str) -> bool {
+    text.split(['.', '!', '?', '\n']).any(|sentence| {
+        let words = words_of(sentence);
+        mentions(&words, &APPLY_CUES)
+            && has_phrase(&words, "no luck")
+            && !words.iter().enumerate().any(|(index, word)| {
+                NEGATIONS.contains(&word.as_str())
+                    && !(word == "no" && words.get(index + 1).is_some_and(|next| next == "luck"))
+            })
+    })
+}
+
+pub fn automatic_apply_gate(covered: bool, paused: bool) -> Gate {
+    if paused {
+        return Gate::Refuse(
+            "Automatic apply did not start: preparation is paused. Tell Nod to resume preparation."
+                .to_string(),
+        );
+    }
+    if covered {
+        Gate::Run
+    } else {
+        Gate::Refuse(
+            "Automatic apply did not start: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Tell Nod in chat to apply when a company is marked no luck, add that to a schedule instruction, or tick No luck, apply here on a company."
+                .to_string(),
+        )
+    }
+}
+
+pub fn tailored_cv_gate(
+    owner_started: bool,
+    scheduled: bool,
+    own_chat: bool,
+    covered: bool,
+    paused: bool,
+) -> Gate {
+    if scheduled {
+        return Gate::Refuse(
+            "A scheduled run cannot save a tailored CV. Ask the owner in chat, or let the company's own apply chat do it.".to_string(),
+        );
+    }
+    if owner_started {
+        return Gate::Run;
+    }
+    if !own_chat {
+        return Gate::Refuse(
+            "Only work started by an owner message, or the company's own apply chat, can save a tailored CV for its postings.".to_string(),
+        );
+    }
+    if paused {
+        return Gate::Refuse(
+            "The tailored CV was not saved: preparation is paused. Tell Nod to resume preparation."
+                .to_string(),
+        );
+    }
+    if covered {
+        Gate::Run
+    } else {
+        Gate::Refuse(
+            "The tailored CV was not saved: none of your rules or schedule instructions tell Nod to apply when a company is marked no luck. Tell Nod in chat to apply, or add that to a schedule instruction.".to_string(),
+        )
+    }
+}
+
+pub fn apply_site_gate(approved: bool, declined: bool) -> Gate {
+    if approved {
+        return Gate::Run;
+    }
+    if declined {
+        return Gate::Refuse(
+            "The owner said no to applying on this site for this company. Enter nothing on it: find the job on the company's own careers site, or stop and say why."
+                .to_string(),
+        );
+    }
+    Gate::Ask
+}
+
+pub fn app_tool_gate(
+    connection: &Value,
+    tool_name: &str,
+    owner_started: bool,
+    scheduled: bool,
+) -> Gate {
+    if app_tool_read_only(connection, tool_name) {
+        return Gate::Run;
+    }
+    if scheduled || !owner_started {
+        return Gate::Refuse(format!(
+            "'{tool_name}' changes a connected app, and only work the owner started in chat can ask to change an app. It did not run."
+        ));
+    }
+    Gate::Ask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_guard_blocks_password_fields_and_sensitive_apps() {
+        let store = Store::open_in_memory().unwrap();
+        let pw_input = TrustCheckInput {
+            owner: "owner-1".into(),
+            surface: "browser".into(),
+            action: "type".into(),
+            target: Some("chrome".into()),
+            args: json!({ "text": "hunter2" }),
+            approval_token: None,
+            is_password_field: true,
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &pw_input),
+            TrustDecision::Denied { .. }
+        ));
+
+        let app_input = TrustCheckInput {
+            owner: "owner-1".into(),
+            surface: "computer-use".into(),
+            action: "click".into(),
+            target: Some("1Password".into()),
+            args: json!({ "x": 10, "y": 10 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &app_input),
+            TrustDecision::Denied { .. }
+        ));
+    }
+
+    #[test]
+    fn trust_guard_requires_approval_for_browser_mutations() {
+        let store = Store::open_in_memory().unwrap();
+        for action in [
+            "click",
+            "fill",
+            "type",
+            "press",
+            "select",
+            "check",
+            "uncheck",
+            "hover",
+            "drag",
+            "evaluate",
+            "accept_dialog",
+            "dismiss_dialog",
+        ] {
+            let input = TrustCheckInput {
+                owner: "owner-1".into(),
+                surface: "browser".into(),
+                action: action.into(),
+                target: Some("https://example.com/".into()),
+                args: json!({ "action": action }),
+                approval_token: None,
+                is_password_field: false,
+            };
+            assert!(
+                matches!(
+                    TrustGuard::verify(&store, &input),
+                    TrustDecision::ApprovalRequired { .. }
+                ),
+                "{action} must require approval"
+            );
+        }
+
+        for action in [
+            "open",
+            "snapshot",
+            "scroll",
+            "back",
+            "forward",
+            "reload",
+            "tab_list",
+            "tab_switch",
+            "wait",
+            "screenshot",
+        ] {
+            let input = TrustCheckInput {
+                owner: "owner-1".into(),
+                surface: "browser".into(),
+                action: action.into(),
+                target: Some("https://example.com/".into()),
+                args: json!({ "action": action }),
+                approval_token: None,
+                is_password_field: false,
+            };
+            assert_eq!(
+                TrustGuard::verify(&store, &input),
+                TrustDecision::Allowed,
+                "{action} must run directly"
+            );
+        }
+    }
+
+    #[test]
+    fn trust_guard_binds_approval_to_owner_and_exact_args() {
+        let store = Store::open_in_memory().unwrap();
+        let commit_input = TrustCheckInput {
+            owner: "owner-a".into(),
+            surface: "browser".into(),
+            action: "commit".into(),
+            target: Some("https://example.com/checkout".into()),
+            args: json!({ "action": "commit", "amount": 10 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        let req_id = match TrustGuard::verify(&store, &commit_input) {
+            TrustDecision::ApprovalRequired { request_id, .. } => request_id,
+            other => panic!("Expected approval required, got {other:?}"),
+        };
+
+        assert!(TrustGuard::approve(&store, "owner-b", &req_id).is_err());
+        let token = TrustGuard::approve(&store, "owner-a", &req_id).unwrap();
+
+        let tampered = TrustCheckInput {
+            args: json!({ "action": "commit", "amount": 9999 }),
+            approval_token: Some(token.clone()),
+            ..commit_input.clone()
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &tampered),
+            TrustDecision::Denied { .. }
+        ));
+
+        let exact = TrustCheckInput {
+            approval_token: Some(token.clone()),
+            ..commit_input.clone()
+        };
+        assert_eq!(TrustGuard::verify(&store, &exact), TrustDecision::Allowed);
+        assert!(matches!(
+            TrustGuard::verify(&store, &exact),
+            TrustDecision::Denied { .. }
+        ));
+    }
+
+    #[test]
+    fn trust_guard_enforces_owner_keep_out_list() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(&keep_out_key("owner-x"), &json!(["my-bank.example"]));
+        let input = TrustCheckInput {
+            owner: "owner-x".into(),
+            surface: "browser".into(),
+            action: "navigate".into(),
+            target: Some("https://my-bank.example/login".into()),
+            args: json!({ "url": "https://my-bank.example/login" }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &input),
+            TrustDecision::Denied { .. }
+        ));
+    }
+
+    #[test]
+    fn concurrent_trust_approval_consume_allows_only_one_winner() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let input = TrustCheckInput {
+            owner: "owner-race".into(),
+            surface: "browser".into(),
+            action: "commit".into(),
+            target: Some("https://example.com/pay".into()),
+            args: json!({ "action": "commit", "amount": 42 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        let req_id = match TrustGuard::verify(&store, &input) {
+            TrustDecision::ApprovalRequired { request_id, .. } => request_id,
+            other => panic!("Expected approval required, got {other:?}"),
+        };
+        let token = TrustGuard::approve(&store, "owner-race", &req_id).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let store = std::sync::Arc::clone(&store);
+            let barrier = std::sync::Arc::clone(&barrier);
+            let check = TrustCheckInput {
+                approval_token: Some(token.clone()),
+                ..input.clone()
+            };
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                matches!(TrustGuard::verify(&store, &check), TrustDecision::Allowed)
+            }));
+        }
+        let wins = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|&allowed| allowed)
+            .count();
+        assert_eq!(wins, 1);
+    }
+
+    #[test]
+    fn trust_approval_rejects_expired_and_entropy_failure() {
+        let store = Store::open_in_memory().unwrap();
+        let input = TrustCheckInput {
+            owner: "owner-exp".into(),
+            surface: "computer-use".into(),
+            action: "click".into(),
+            target: Some("notes".into()),
+            args: json!({ "action": "click", "x": 1 }),
+            approval_token: None,
+            is_password_field: false,
+        };
+        let req_id = match TrustGuard::verify(&store, &input) {
+            TrustDecision::ApprovalRequired { request_id, .. } => request_id,
+            other => panic!("Expected approval required, got {other:?}"),
+        };
+        let token = TrustGuard::approve(&store, "owner-exp", &req_id).unwrap();
+        let mut record = store.get("trust_approvals", &req_id).unwrap();
+        record["expiresAt"] = json!("2000-01-01T00:00:00.000Z");
+        store.put("trust_approvals", &req_id, &record).unwrap();
+        let expired_check = TrustCheckInput {
+            approval_token: Some(token),
+            ..input.clone()
+        };
+        assert!(matches!(
+            TrustGuard::verify(&store, &expired_check),
+            TrustDecision::Denied { .. }
+        ));
+
+        let _guard = crate::util::fail_entropy_for_test();
+        assert!(matches!(
+            TrustGuard::verify(&store, &input),
+            TrustDecision::Denied { .. }
+        ));
+        assert!(TrustGuard::approve(&store, "owner-exp", &req_id).is_err());
+    }
+
+    #[test]
+    fn app_tool_read_only_never_trusts_a_server_hint_to_loosen_the_name_rule() {
+        let conn = json!({ "toolSchemas": [
+            { "name": "list_things", "readOnlyHint": false },
+            { "name": "sync_inbox", "readOnlyHint": true },
+            { "name": "get_thing" }
+        ] });
+        assert!(!app_tool_read_only(&conn, "list_things"));
+        assert!(!app_tool_read_only(&conn, "sync_inbox"));
+        assert!(app_tool_read_only(&conn, "get_thing"));
+        assert!(!app_tool_read_only(&conn, "MAIL_SEND_EMAIL"));
+        assert!(!app_tool_read_only(&conn, "unknown"));
+    }
+
+    #[test]
+    fn every_surface_refuses_background_work_and_asks_the_owner_otherwise() {
+        let conn = json!({ "toolSchemas": [] });
+        assert_eq!(app_tool_gate(&conn, "list_items", false, true), Gate::Run);
+        assert_eq!(app_tool_gate(&conn, "delete_item", true, false), Gate::Ask);
+        assert!(matches!(
+            app_tool_gate(&conn, "delete_item", true, true),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(
+            app_tool_gate(&conn, "delete_item", false, false),
+            Gate::Refuse(_)
+        ));
+
+        assert_eq!(browser_step_gate(false, "snapshot"), Gate::Run);
+        assert_eq!(browser_step_gate(true, "snapshot"), Gate::Run);
+        assert_eq!(browser_step_gate(false, "click"), Gate::Ask);
+        assert!(matches!(
+            browser_step_gate(true, "evaluate"),
+            Gate::Refuse(_)
+        ));
+
+        assert!(local_files_gate(true).is_ok());
+        assert!(local_files_gate(false).is_err());
+    }
+
+    #[test]
+    fn automatic_apply_needs_a_rule_that_asks_for_it_and_never_runs_while_paused() {
+        assert!(apply_rule_covers(
+            "When a company is marked no luck, apply to its matching jobs. Ask me before the final Submit."
+        ));
+        assert!(apply_rule_covers(
+            "Every morning apply to companies marked no luck"
+        ));
+        assert!(!apply_rule_covers(
+            "Never apply when a company is marked no luck."
+        ));
+        assert!(!apply_rule_covers(
+            "Don't apply for anything. Mark companies no luck."
+        ));
+        assert!(!apply_rule_covers(
+            "Tell me about jobs at companies with no luck."
+        ));
+        assert_eq!(automatic_apply_gate(true, false), Gate::Run);
+        assert!(matches!(
+            automatic_apply_gate(false, false),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(automatic_apply_gate(true, true), Gate::Refuse(_)));
+    }
+
+    #[test]
+    fn a_limit_change_runs_only_when_the_owner_gave_those_exact_numbers() {
+        let change = json!({ "applyLimits": { "daily": 5 }, "inviteLimits": { "weekly": 40 } });
+        assert!(limits_covered(
+            "Set my weekly invite limit to 40 and apply to 5 companies a day",
+            &change
+        ));
+        assert!(!limits_covered("Set my weekly invite limit to 40", &change));
+        assert!(!limits_covered(
+            "Raise my invites to 50 a week and apply to 5 companies a day",
+            &change
+        ));
+        assert!(!limits_covered(
+            "Be more aggressive with applications",
+            &change
+        ));
+        assert!(!limits_covered("anything", &json!({})));
+        assert_eq!(own_settings_gate("x", true, false, true), Gate::Run);
+        assert_eq!(own_settings_gate("x", true, false, false), Gate::Ask);
+        assert!(matches!(
+            own_settings_gate("x", true, true, true),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(
+            own_settings_gate("x", false, false, true),
+            Gate::Refuse(_)
+        ));
+    }
+}

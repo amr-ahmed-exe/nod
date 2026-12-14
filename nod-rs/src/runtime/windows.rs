@@ -127,6 +127,33 @@ pub fn set_keep_awake(keep: bool) -> bool {
     }
 }
 
+pub fn confirm(title: &str, message: &str) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (title, message);
+        false
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_TOPMOST, MB_YESNO, MessageBoxW,
+        };
+        let wide =
+            |value: &str| -> Vec<u16> { value.encode_utf16().chain(std::iter::once(0)).collect() };
+        let title = wide(title);
+        let message = wide(message);
+        let answer = unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                message.as_ptr(),
+                title.as_ptr(),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST,
+            )
+        };
+        answer == IDYES
+    }
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("Only web addresses can be opened outside Nod.".into());
@@ -291,7 +318,6 @@ pub fn pick_runtime_archive(initial: Option<&Path>) -> Result<Option<PathBuf>, S
     }
 }
 
-/// Restricts a runtime directory ACL to the current Windows user and SYSTEM cleanly.
 pub fn protect_profile_directory(paths: &[&Path]) -> Result<(), String> {
     #[cfg(not(windows))]
     {

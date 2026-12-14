@@ -9,6 +9,8 @@ Chat is where you give Nod work, answer its questions and get the results.
 
 Nod keeps one ongoing conversation with you. The desktop app, the web app, Telegram and WhatsApp all add to that same conversation, so Nod remembers what you said in any of them.
 
+Ask what Nod can do and it answers with four to six short lines, each with an example in your terms, says which need a connection or the desktop app, and offers one small task it can finish now. A bare greeting, a chat test or a first message that only sets a language or tone gets the same short offer in the same reply. The list covers only what this build does: research, files and pages in its workspace, connected apps, the browser, schedules and tasks, memory, Telegram and WhatsApp, voice, bots, and local files on the desktop. It says where a missing tool works instead of saying Nod can't.
+
 To change topics, type your new request in this conversation. There is no separate **New chat** page. You do not need to delete data to change topics. To start a clean thread from the chat toolbar, select **Start a new chat**. The previous conversation stays in your history, and tasks, files, connected accounts, schedules and settings stay.
 
 Nod follows your latest clear message's language, spoken or typed, including questions, confirmations and connection instructions. This covers tasks too: a task you started in one language reports in the language of your latest message. Answers to approval cards don't count. When your latest message is too short to tell, Nod keeps the language it last used. An explicit language request takes precedence. Your email, websites and other data never set it, and before you've written anything, such as at the start of setup, Nod writes in English. Asking for an email or document in a different language applies to that output; a neutral acknowledgement such as "OK" keeps the preceding language. What Nod reads on websites, in email and in documents comes back translated. It keeps the original wording only in quotes, such as a menu or button name you need to find, with a short translation when the meaning isn't clear. Voice, region, date format and time zone are separate preferences.
@@ -58,7 +60,7 @@ In **Settings → Voice & audio**, open **Voice** to search available voices and
 
 The **Microphone** control uses the same device preference as the chat composer. Select **Allow access** before choosing a device. Nod only requests permission when you select that action. Recording audio messages doesn't require setting up a spoken-reply voice.
 
-**Automatic** uses the first connected speech service in this order: OpenRouter, OpenAI, ElevenLabs, then downloaded free voices. Multilingual voices follow the reply's language. For voices with a specific language, **Automatic** chooses a matching voice from that service. If the language is unclear or unsupported, it keeps the service's default. Select **Automatic** in the voice picker to restore this behavior. This default can change when your connections or provider's voice list change. To keep a particular voice, select it in the picker. Your chat model stays unchanged. Cloud speech uses the provider's credits; a chat subscription alone does not include it.
+**Automatic** uses the first connected speech service in this order: OpenRouter, OpenAI, ElevenLabs, then downloaded free voices. Multilingual voices follow the reply's language. For voices with a specific language, **Automatic** chooses a matching voice from that service. If the language is unclear or unsupported, it keeps the service's default. When the language is clear and none of the available voices speaks it, Nod sends no audio rather than mispronouncing the reply, and the written reply stays. A voice you pick yourself is always used. Select **Automatic** in the voice picker to restore this behavior. This default can change when your connections or provider's voice list change. To keep a particular voice, select it in the picker. Your chat model stays unchanged. Cloud speech uses the provider's credits; a chat subscription alone does not include it.
 
 Native audio keeps the two most recent recording messages available across follow-ups and session compaction. Older recordings remain saved and their transcripts provide conversation context. Each recording is limited to five minutes and 25 MB. Browser recordings are converted to WAV for compatible models; externally uploaded native audio supports WAV, WebM, Ogg and MP3. Audio input uses the selected model's API credits, separately from your chosen spoken-reply voice.
 
@@ -93,6 +95,8 @@ Venue cards can include photos, review summaries with their source rating and re
 Diagrams show each step with its details and label the connections between steps. Select a step to read its details and connections in full.
 
 Charts use bars for comparisons, lines for trends, and pie or donut charts for parts of a whole. Hover, select, or focus a category or point to inspect its values. With a point focused, use the arrow keys to move through the data. A chart request stays focused on its data and any gaps. Ask for a forecast or an explanation of the numbers when you need further analysis.
+
+Nod checks every card before it shows one. A card must fit in 24 KB, use only public HTTPS links, keep its text short, and match its type: a comparison needs one value per column, a diagram's steps need unique ids and connections between existing steps, a chart's lines share their labels, a booking's rating cannot exceed its scale, and a connecting flight describes each change. A card with any problem is dropped, and the model is told every problem so it can send a corrected card. Nod uses plain text for advice, explanations and one or two simple items.
 
 Telegram and WhatsApp receive the answer and visual details as text, with source links, even when the card has no accompanying message. Locations keep their marked map links. Flights keep their separate journey details and booking references. Telegram and the WhatsApp QR connection also receive image attachments up to 50 MB each. The WhatsApp Cloud API receives PNG and JPEG images up to 5 MB each. If a file cannot be delivered in the channel, the answer points you back to nod to open it. Interactive visuals stay in nod's chat.
 
@@ -256,9 +260,11 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 | Telegram and WhatsApp           | **Channels** in the sidebar               |
 | Spending and activity           | **Usage** in the sidebar                  |
 | Saved logins and cards          | **Vault** in the sidebar                  |
-| General preferences             | **Settings** at the bottom of the sidebar |
+| General preferences and theme   | **Settings** at the bottom of the sidebar |
 | Model connections and selection | **Settings > Models**                     |
 | Saved memory notes              | **Settings > Memory**                     |
+
+Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **AMOLED**, **Semi-AMOLED** or **Catppuccin Mocha**. **System** follows your computer's light or dark setting. The choice is saved with your preferences.
 
 In Telegram and WhatsApp, a screen link opens a public page. Select **Open in Nod** on the computer where Nod is installed. On a phone, use the location on that page to continue in Nod on your computer. The link contains only the screen name. It cannot change settings or approve an action.
 
@@ -272,7 +278,7 @@ Nod answers each request in the app you sent it from. A message from Telegram ge
 
 ## Report a bug
 
-Select **Report bug** at the top of the chat and describe what happened. The dialog opens on **Bug**; choose **Idea** or **Other** for other feedback. The dialog names the recipient: the Nod team at n8n by default, or your server operator's configured collector.
+Select **Report bug** at the top of the chat and describe what happened. The dialog opens on **Bug**; choose **Idea** or **Other** for other feedback. The dialog names the recipient, which is the collector your server operator configured. With none configured, the dialog says feedback isn't available and sends nothing; open a GitHub issue instead.
 
 After first-time setup, a short invitation points to **Report bug**. Dismiss it with its close button or press Escape while the invitation or **Report bug** is focused; it stays dismissed on that device.
 

@@ -593,6 +593,19 @@ pub fn fulfill(store: &Store, owner: &str, id: &str) -> Result<(), (u16, Value)>
     }
 }
 
+pub fn open_for_message(store: &Store, owner: &str, message_id: &str) -> Option<String> {
+    store
+        .all(COLLECTION)
+        .into_iter()
+        .rev()
+        .find(|record| {
+            text_of(record, "owner") == owner
+                && text_of(record, "messageId") == message_id
+                && text_of(record, "status") == "open"
+        })
+        .map(|record| text_of(&record, "id"))
+}
+
 pub fn dismiss(store: &Store, owner: &str, id: &str) -> Result<Dismissed, (u16, Value)> {
     let mut err_payload: Option<(u16, Value)> = None;
     let mut already_cancelled = false;
@@ -812,6 +825,54 @@ fn selected_options(record: &Value, chosen: &[String]) -> Value {
     )
 }
 
+fn submit_choice(ctx: &Ctx, id: &str, mut selected: Value) -> Result<Value, (u16, Value)> {
+    let record = load(ctx.store, ctx.owner, id)?;
+    let thread = text_of(&record, "threadId");
+    let mut body = json!({
+        "text": "",
+        "optionIds": requested(&ctx.body)?,
+        "interactionId": id,
+        "replyToMessageId": text_of(&record, "messageId"),
+        "threadId": thread,
+        "clientMessageId": crate::util::derived_uuid("choice", id),
+    });
+    if let Some(bot) = super::bot_view::thread_bot_map(ctx.store).get(&thread) {
+        body["botId"] = json!(bot);
+    }
+    let sent = super::chat::send_for_room(&Ctx { body, ..*ctx }, false);
+    if sent.status != 200 {
+        return Err((sent.status, sent.body));
+    }
+    selected["submitted"] = json!({
+        "threadId": text_of(&sent.body, "threadId"),
+        "turnId": text_of(&sent.body, "turnId"),
+        "messageId": text_of(&sent.body, "messageId"),
+    });
+    Ok(selected)
+}
+
+fn model_ready_for(ctx: &Ctx, id: &str) -> Result<(), (u16, Value)> {
+    let record = load(ctx.store, ctx.owner, id)?;
+    let thread = text_of(&record, "threadId");
+    let bots = super::bot_view::thread_bot_map(ctx.store);
+    let ready = super::configuration_for_bot(
+        ctx.store,
+        ctx.runtime.is_ready(),
+        bots.get(&thread).map(String::as_str),
+    );
+    if ready.get("llmReady").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err((
+            503,
+            json!({
+                "error": "Choose a model in Models before sending a message.",
+                "code": "model_required"
+            }),
+        ))
+    }
+}
+
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if ctx.method != "POST" {
         return None;
@@ -822,7 +883,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return None;
     }
     let result = match action {
-        "select" => select(ctx.store, ctx.owner, id, &ctx.body),
+        "select" => model_ready_for(ctx, id)
+            .and_then(|()| select(ctx.store, ctx.owner, id, &ctx.body))
+            .and_then(|selected| submit_choice(ctx, id, selected)),
         "dismiss" => dismiss(ctx.store, ctx.owner, id).map(|dismissed| {
             json!({
                 "ok": true,

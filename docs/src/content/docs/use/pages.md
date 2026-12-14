@@ -9,6 +9,8 @@ sidebar:
 Pages are part of [mohamed0s/nod](https://github.com/mohamed0s/nod), a fork of Nod. Nod from n8n doesn't have them.
 :::
 
+In the app, pages open from **Artifacts** in the sidebar. That view lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. This page describes how pages behave; some labels below say **Pages**, and they refer to the same view.
+
 The **Pages** tab keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to. Nod updates the same page instead of sending a new file in chat each time, and each page keeps its last 10 versions.
 
 ## Ask for a page

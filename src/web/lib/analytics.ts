@@ -75,7 +75,7 @@ type AnalyticsEvents = {
   presentation_viewed: { kind: Presentation['type'] };
   presentation_action: {
     kind: Presentation['type'];
-    action: 'open' | 'copy';
+    action: 'open' | 'copy' | 'pass';
     location: 'message' | 'drawer';
   };
   schedule_notice_viewed: { kind: ScheduleNoticeKind };
@@ -87,25 +87,47 @@ type AnalyticsEvents = {
   answer_choices_selected: { multiple: boolean; option_count: number; selected_count: number };
   phone_offer_viewed: { path: 'chat' | 'form' };
   phone_offer_answered: { choice: 'telegram' | 'whatsapp' | 'not_now'; path: 'chat' | 'form' };
+  sleep_notice_viewed: { settings: SleepNoticeSettings };
+  sleep_notice_answered: { settings: SleepNoticeSettings; choice: 'turn_on' | 'not_now' | 'ok' };
+  team_bots_card_viewed: { location: 'sidebar' | 'sidebar_popover' | 'mobile_menu' };
+  team_bots_notify_clicked: { location: 'sidebar' | 'sidebar_popover' | 'mobile_menu' };
+  team_bots_card_dismissed: { location: 'sidebar' | 'sidebar_popover' | 'mobile_menu' };
+  bots_intro_answered: { choice: 'create' | 'later' | 'close' };
   artifact_viewed: { kind: AttachmentKind | 'file'; location: 'message' | 'drawer' };
   artifact_action: {
     kind: AttachmentKind | 'file';
     location: 'message' | 'drawer' | 'commands' | 'composer';
-    action: 'copy' | 'download' | 'download_requested' | 'open' | 'reveal' | 'reuse_requested';
+    action:
+      'copy' | 'download' | 'download_requested' | 'open' | 'print' | 'reveal' | 'reuse_requested';
   };
   settings_viewed: {
-    tab: 'general' | 'notifications' | 'models' | 'voice' | 'memory' | 'computer' | 'privacy';
+    tab:
+      | 'general'
+      | 'notifications'
+      | 'models'
+      | 'voice'
+      | 'memory'
+      | 'skills'
+      | 'computer'
+      | 'privacy';
   };
   chat_message_sent: {
     has_attachments: boolean;
     is_reply: boolean;
-    source: 'composer' | 'task_card' | 'ask_nod' | 'task_reply' | 'answer_choice' | 'approval_card';
+    source:
+      | 'composer'
+      | 'task_card'
+      | 'ask_nod'
+      | 'pass'
+      | 'task_reply'
+      | 'answer_choice'
+      | 'approval_card';
     input: 'text' | 'voice';
   };
   chat_stop_requested: undefined;
   task_card_started: {
     kind?: 'immediate' | 'ongoing';
-    origin: 'learned' | 'common' | 'fixed';
+    origin: 'learned' | 'common' | 'fixed' | 'helper';
     position: number;
   };
   setup_link_clicked: { setup: 'app' | 'vault' | 'browser' };
@@ -129,6 +151,7 @@ type AnalyticsEvents = {
     provider: ModelProvider | 'other';
     entry: 'settings' | 'onboarding';
     recommended: boolean;
+    source?: 'picker' | 'alternative';
   };
   attachment_added: {
     method: 'picker' | 'drop' | 'paste';
@@ -139,10 +162,7 @@ type AnalyticsEvents = {
     action:
       | 'expand'
       | 'stop'
-      | 'open_chat'
-      | 'new_chat'
-      | 'rename_chat'
-      | 'close_chat'
+      | 'show_in_chat'
       | 'open_browser'
       | 'show_activity'
       | 'show_commands'
@@ -175,6 +195,7 @@ const presentationKinds = [
   'facts',
   'compare',
   'draft',
+  'pass',
 ];
 const scheduleNoticeKinds = [
   'failed_model',
@@ -185,6 +206,8 @@ const scheduleNoticeKinds = [
   'ran_after_skips',
 ] as const;
 export type ScheduleNoticeKind = (typeof scheduleNoticeKinds)[number];
+const sleepNoticeSettings = ['off', 'on', 'unknown'] as const;
+export type SleepNoticeSettings = (typeof sleepNoticeSettings)[number];
 const artifactKinds = [
   'image',
   'sticker',
@@ -266,7 +289,7 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
   presentation_viewed: { kind: presentationKinds },
   presentation_action: {
     kind: presentationKinds,
-    action: ['open', 'copy'],
+    action: ['open', 'copy', 'pass'],
     location: ['message', 'drawer'],
   },
   schedule_notice_viewed: { kind: scheduleNoticeKinds },
@@ -282,25 +305,47 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
   },
   phone_offer_viewed: { path: ['chat', 'form'] },
   phone_offer_answered: { choice: ['telegram', 'whatsapp', 'not_now'], path: ['chat', 'form'] },
+  sleep_notice_viewed: { settings: sleepNoticeSettings },
+  sleep_notice_answered: { settings: sleepNoticeSettings, choice: ['turn_on', 'not_now', 'ok'] },
+  team_bots_card_viewed: { location: ['sidebar', 'sidebar_popover', 'mobile_menu'] },
+  team_bots_notify_clicked: { location: ['sidebar', 'sidebar_popover', 'mobile_menu'] },
+  team_bots_card_dismissed: { location: ['sidebar', 'sidebar_popover', 'mobile_menu'] },
+  bots_intro_answered: { choice: ['create', 'later', 'close'] },
   artifact_viewed: { kind: artifactKinds, location: ['message', 'drawer'] },
   artifact_action: {
     kind: artifactKinds,
     location: ['message', 'drawer', 'commands', 'composer'],
-    action: ['copy', 'download', 'download_requested', 'open', 'reveal', 'reuse_requested'],
+    action: [
+      'copy',
+      'download',
+      'download_requested',
+      'open',
+      'print',
+      'reveal',
+      'reuse_requested',
+    ],
   },
   settings_viewed: {
-    tab: ['general', 'notifications', 'models', 'voice', 'memory', 'computer', 'privacy'],
+    tab: ['general', 'notifications', 'models', 'voice', 'memory', 'skills', 'computer', 'privacy'],
   },
   chat_message_sent: {
     has_attachments: [true, false],
     is_reply: [true, false],
-    source: ['composer', 'task_card', 'ask_nod', 'task_reply', 'answer_choice', 'approval_card'],
+    source: [
+      'composer',
+      'task_card',
+      'ask_nod',
+      'pass',
+      'task_reply',
+      'answer_choice',
+      'approval_card',
+    ],
     input: ['text', 'voice'],
   },
   chat_stop_requested: {},
   task_card_started: {
     kind: ['immediate', 'ongoing'],
-    origin: ['learned', 'common', 'fixed'],
+    origin: ['learned', 'common', 'fixed', 'helper'],
     position: [0, 1, 2, 3, 4, 5],
   },
   setup_link_clicked: { setup: ['app', 'vault', 'browser'] },
@@ -324,6 +369,7 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
     provider: [...modelProviders, 'other'],
     entry: ['settings', 'onboarding'],
     recommended: [true, false],
+    source: ['picker', 'alternative'],
   },
   attachment_added: {
     method: ['picker', 'drop', 'paste'],
@@ -334,10 +380,7 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
     action: [
       'expand',
       'stop',
-      'open_chat',
-      'new_chat',
-      'rename_chat',
-      'close_chat',
+      'show_in_chat',
       'open_browser',
       'show_activity',
       'show_commands',
@@ -363,6 +406,7 @@ const appOpenRoutes = new Set([
   '/prepared',
   '/usage',
   '/vault',
+  '/artifacts',
   '/settings',
 ]);
 
@@ -382,6 +426,13 @@ const openingPending = new Set<string>();
 const viewed = new Set<string>();
 const viewListeners = new Set<() => void>();
 const discoveryConnections = new Map<string, () => void>();
+const pendingCaptures: {
+  generation: number;
+  account: number | undefined;
+  event: string;
+  timestamp: number;
+  properties?: Record<string, unknown>;
+}[] = [];
 let nativeOpeningQueue: Promise<unknown> = Promise.resolve();
 
 function requestNativeOpening(consented: boolean, distinctId: string | null) {
@@ -457,14 +508,26 @@ function guardRetryQueue(client: PostHog) {
 
 export function setAnalyticsClient(client: PostHog) {
   posthog = client;
-  if (guardedClients.has(client) || !client._send_request) return;
-  guardedClients.add(client);
-  const send = client._send_request.bind(client);
-  client._send_request = (request) => dispatchRequest(request, send);
+  if (!guardedClients.has(client) && client._send_request) {
+    guardedClients.add(client);
+    const send = client._send_request.bind(client);
+    client._send_request = (request) => dispatchRequest(request, send);
+  }
+  if (configuration?.enabled) {
+    try {
+      applyConfiguration(configuration, surface);
+    } catch {
+      try {
+        suspendAnalytics();
+      } catch {}
+    }
+    for (const listener of viewListeners) listener();
+  }
 }
 
 function suspendAnalytics() {
   generation++;
+  pendingCaptures.length = 0;
   viewed.clear();
   discoveryConnections.clear();
   configuration = undefined;
@@ -552,11 +615,17 @@ function sanitizeEvent(event: CaptureResult | null): CaptureResult | null {
       event.event === 'answer_choices_selected' ||
       event.event === 'phone_offer_viewed' ||
       event.event === 'phone_offer_answered' ||
+      event.event === 'sleep_notice_viewed' ||
+      event.event === 'sleep_notice_answered' ||
       event.event === 'chat_message_sent' ||
       event.event === 'login_item_observed' ||
       event.event === 'presentation_action' ||
       event.event === 'schedule_notice_viewed' ||
-      event.event === 'schedule_notice_action') &&
+      event.event === 'schedule_notice_action' ||
+      event.event === 'team_bots_card_viewed' ||
+      event.event === 'team_bots_notify_clicked' ||
+      event.event === 'team_bots_card_dismissed' ||
+      event.event === 'bots_intro_answered') &&
     Object.entries(allowed).some(([key, values]) => !values.includes(event.properties[key]))
   )
     return null;
@@ -587,6 +656,7 @@ function sanitizeEvent(event: CaptureResult | null): CaptureResult | null {
       $host: analyticsHost,
       $process_person_profile: false,
       $geoip_disable: true,
+      delivery: 'sdk',
     },
   };
   eventGenerations.set(sanitized, generation);
@@ -613,8 +683,7 @@ function applyConfiguration(
   next: AnalyticsConfiguration | undefined,
   nextSurface: 'web' | 'desktop',
 ) {
-  if (!posthog) return;
-  if (!next?.enabled) {
+  if (!next?.enabled || !posthogConfig.key) {
     if ((next || configuration) && desktopAppOpeningAvailable())
       void requestNativeOpening(false, null).catch(() => {});
     suspendAnalytics();
@@ -624,6 +693,17 @@ function applyConfiguration(
   const surveysChanged = Boolean(configuration?.surveys) !== Boolean(next.surveys);
   const changed = identity !== next.distinctId;
   if (changed) suspendAnalytics();
+  if (!posthog) {
+    configuration = next;
+    configurationAccount = requestAccountVersion();
+    if (changed) {
+      identity = next.distinctId;
+      surveyIdentity = next.distinctId;
+      lastPage = undefined;
+    }
+    return;
+  }
+  const firstInit = !initialized;
   if (initialized && changed) {
     const seen: [string, string][] = [];
     if (surveyIdentity === next.distinctId) {
@@ -693,8 +773,123 @@ function applyConfiguration(
     surveyIdentity = next.distinctId;
     lastPage = undefined;
   }
-  if (next.surveys && (changed || surveysChanged)) posthog.reloadFeatureFlags();
+  if (next.surveys && (firstInit || changed || surveysChanged)) posthog.reloadFeatureFlags();
   captureAppOpened(window.location.pathname);
+  flushPending(false);
+}
+
+function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
+  if (!configuration?.enabled) return;
+  if (posthog && initialized) {
+    posthog.capture(event, properties);
+    return;
+  }
+  if (pendingCaptures.length >= 64) flushPending(false);
+  pendingCaptures.push({
+    generation,
+    account: requestAccountVersion(),
+    event,
+    timestamp: Date.now(),
+    properties,
+  });
+}
+
+function deviceContext() {
+  const ua = navigator.userAgent || '';
+  const browser = /EdgA\//.test(ua)
+    ? 'Edge'
+    : /Edg\//.test(ua)
+      ? 'Edge'
+      : /CriOS\//.test(ua)
+        ? 'Chrome'
+        : /FxiOS\//.test(ua)
+          ? 'Firefox'
+          : /Chrome\//.test(ua)
+            ? 'Chrome'
+            : /Firefox\//.test(ua)
+              ? 'Firefox'
+              : /Safari\//.test(ua)
+                ? 'Safari'
+                : 'Other';
+  const os = /iPhone|iPad|iPod/.test(ua)
+    ? 'iOS'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS X/.test(ua)
+          ? 'Mac OS X'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : 'Other';
+  const device = /iPad|Tablet/.test(ua)
+    ? 'Tablet'
+    : /iPhone|iPod|Mobile/.test(ua) || /Android.*Mobile/.test(ua)
+      ? 'Mobile'
+      : 'Desktop';
+  return {
+    $lib: 'web',
+    $browser: browser,
+    $os: os,
+    $device_type: device,
+    $screen_height: window.screen?.height,
+    $screen_width: window.screen?.width,
+    $viewport_height: window.innerHeight,
+    $viewport_width: window.innerWidth,
+  };
+}
+
+function flushPending(instant: boolean) {
+  if (!pendingCaptures.length) return;
+  const queued = pendingCaptures.splice(0);
+  const currentAccount = requestAccountVersion();
+  const items = queued.filter(
+    (item) => item.generation === generation && item.account === currentAccount,
+  );
+  if (!items.length) return;
+  if (posthog && initialized) {
+    for (const item of items) {
+      try {
+        posthog.capture(item.event, item.properties, {
+          timestamp: new Date(item.timestamp),
+          ...(instant ? { send_instantly: true } : {}),
+        });
+      } catch {}
+    }
+    return;
+  }
+  if (typeof navigator === 'undefined' || !navigator.sendBeacon) return;
+  const batch = [];
+  for (const item of items) {
+    const sanitized = sanitizeEvent({
+      uuid: crypto.randomUUID(),
+      event: item.event,
+      timestamp: new Date(item.timestamp),
+      properties: { ...deviceContext(), ...(item.properties ?? {}) },
+    });
+    if (sanitized) {
+      sanitized.properties.delivery = 'beacon';
+      batch.push({
+        event: sanitized.event,
+        distinct_id: configuration?.distinctId ?? undefined,
+        properties: sanitized.properties,
+        timestamp: new Date(item.timestamp).toISOString(),
+      });
+    }
+  }
+  if (batch.length)
+    navigator.sendBeacon(
+      `${posthogConfig.host}/batch/`,
+      JSON.stringify({ api_key: posthogConfig.key, batch }),
+    );
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const flushHidden = () => {
+    if (document.visibilityState === 'hidden') flushPending(true);
+  };
+  document.addEventListener('visibilitychange', flushHidden);
+  window.addEventListener('pagehide', () => flushPending(true));
 }
 
 export function captureAnalytics<Event extends keyof AnalyticsEvents>(
@@ -710,7 +905,7 @@ function captureEvent(
 ) {
   try {
     feedbackActivity.record(event, properties);
-    if (configuration?.enabled) posthog?.capture(event, properties);
+    sendOrBuffer(event, properties as Record<string, unknown> | undefined);
   } catch {}
 }
 
@@ -938,7 +1133,9 @@ export function observeAnalyticsView<
     | 'artifact_viewed'
     | 'answer_choices_viewed'
     | 'phone_offer_viewed'
-    | 'schedule_notice_viewed',
+    | 'schedule_notice_viewed'
+    | 'sleep_notice_viewed'
+    | 'team_bots_card_viewed',
 >(element: HTMLElement, key: string, event: Event, properties: AnalyticsEvents[Event]) {
   const account = requestAccountVersion();
   let intersecting = false;
@@ -982,12 +1179,14 @@ export function capturePageview(path: string) {
   feedbackActivity.record('screen', { screen: analyticsRoute(path) });
   if (!configuration?.enabled) return;
   const route = analyticsRoute(path);
-  try {
-    captureAppOpened(route);
-  } catch {}
+  if (posthog && initialized) {
+    try {
+      captureAppOpened(route);
+    } catch {}
+  }
   if (route === lastPage) return;
   lastPage = route;
   try {
-    posthog?.capture('$pageview', { route });
+    sendOrBuffer('$pageview', { route });
   } catch {}
 }

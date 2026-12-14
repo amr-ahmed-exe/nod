@@ -10,8 +10,9 @@ import { Aside } from '@astrojs/starlight/components';
 The capability evaluation harness is not part of this Rust distribution. This repository contains the Windows desktop host, the Linux headless server, the web client and the app definitions. It does not contain `evals/`, the model and desktop simulators, the nightly workflow or the commands this page used to list.
 
 <Aside type="caution" title="Upstream results">
-  The results in [Benchmarks and methods](/how-it-works/benchmarks/) describe upstream Nod. They are
-  not a measurement of this Rust build, and you can't reproduce them from this checkout.
+  [Measurements and evaluations](/how-it-works/benchmarks/) separates what was measured on this fork
+  from upstream's published results. Upstream's results do not describe this build, and you can't
+  reproduce them from this checkout.
 </Aside>
 
 ## Measure model capabilities
@@ -20,7 +21,7 @@ Use your own review cases against the model service you connect in **Settings â†
 
 ## Compare decision checks
 
-The trust check in this build calls the selected model or a configured decision service. Compare a change by replaying the same synthetic messages, rules and proposed actions against both revisions. Keep a private key out of a fixture, and never call a live recipient.
+The trust check in this build is a set of fixed rules in `nod-rs/src/api/trust.rs`. Compare a change by replaying the same synthetic messages, rules and proposed actions against both revisions. Keep a private key out of a fixture, and never call a live recipient.
 
 ## The suite
 

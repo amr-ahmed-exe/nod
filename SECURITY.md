@@ -6,11 +6,11 @@ Nod keeps saved logins, model keys and connected accounts, and it acts on your b
 
 Do not open a public issue, discussion or pull request for a vulnerability.
 
-Report it privately through [GitHub private vulnerability reporting](https://github.com/n8n-io/nod/security/advisories/new). Only Nod's maintainers and you can see the report. You can also use [n8n's Vulnerability Disclosure Program](https://n8n.io/report-a-vulnerability/); mention Nod in the report.
+Report it privately through [GitHub private vulnerability reporting](https://github.com/amr-ahmed-exe/nod/security/advisories/new). Only Nod's maintainers and you can see the report. Upstream n8n does not handle reports for this fork.
 
 Please include:
 
-- the Nod version (desktop: **About** in the app menu; source: `git rev-parse --short HEAD`) and how you run it (desktop app, `pnpm start` or `pnpm run dev`);
+- the Nod version (desktop: **About** in the app menu; source: `git rev-parse --short HEAD`) and how you run it (desktop app, `pnpm run dev:rust` or `pnpm run dev`);
 - the affected part, such as the approvals, Vault, sandbox, browser, a channel or the desktop updater;
 - steps to reproduce, the impact you observed and what an attacker needs;
 - a proof of concept that uses synthetic data and accounts you own.
@@ -45,8 +45,8 @@ Report anything that breaks the boundaries in [How Nod protects your data](#how-
 - reading saved logins, cards, model keys or another owner's data without access;
 - making Nod take an action the server should have held for confirmation by putting content in front of it, such as a web page, email or file;
 - reaching a local Nod server without its access key or launch token;
-- making the desktop app install an update that is unsigned or not the published release;
-- secrets that appear in logs, tool output, feedback reports or analytics.
+- making the desktop app install an update that does not match the SHA-256 digest of the published release;
+- secrets that appear in logs, tool output, feedback reports or the local diagnostic log.
 
 These are out of scope:
 
@@ -62,7 +62,7 @@ If you are unsure whether something is in scope, report it privately anyway.
 
 ## Research rules
 
-Test only installations and accounts you own. Use synthetic data. Do not access or change other people's data, send messages to real recipients, or degrade services that n8n or anyone else runs. Stop and report as soon as you have shown the problem.
+Test only installations and accounts you own. Use synthetic data. Do not access or change other people's data, send messages to real recipients, or degrade services that anyone else runs. Stop and report as soon as you have shown the problem.
 
 ## How Nod protects your data
 

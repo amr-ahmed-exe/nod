@@ -14,7 +14,7 @@ These steps run directly:
 - Open one public HTTP or HTTPS address.
 - Read the page as text and inspect its controls.
 - Scroll, wait for text or a page state, and go back, forward or reload.
-- List open tabs and switch between them.
+- List open tabs and switch between them. A popup the page opens, such as a sign-in window, is followed until it closes.
 - Attach a PNG screenshot of the page to the chat.
 
 Ask for a snapshot when you want Nod to go back over the whole page. A ref such as `@e5` belongs to the snapshot that produced it; after the page changes, Nod takes a fresh snapshot before using a ref.
@@ -32,6 +32,8 @@ A step that could send, submit, save or change something always asks you first:
 - Accept or dismiss a page dialog.
 
 The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
+
+For your own account data, such as mail, pull requests or a calendar, Nod uses a connected app or MCP account first, even when you name the website. If none is connected, it sends the connect link; in scheduled work it says the service needs connecting. Nod uses a website only after a definite app failure, an empty search for the service or your own choice, with the same account and scope.
 
 Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
@@ -51,7 +53,7 @@ A screenshot shows the page as it was at that moment, not a live view. Nod can't
 
 ## Privacy
 
-The browser keeps its own cookies and local storage on Nod's computer. They are not your browser's cookies. Clearing this browser's data does not clear your browser, and signing in on your browser does not sign in Nod.
+The browser keeps its own cookies and local storage on Nod's computer, in a profile that belongs to one bot. Every chat, task and scheduled run of that bot shares it, and no other bot can see it. The main Nod has its own profile too. They are not your browser's cookies. Clearing this browser's data does not clear your browser, and signing in on your browser does not sign in Nod.
 
 A page can see the address Nod opened and anything Nod types there. Nod types only what you approve in a browser card.
 

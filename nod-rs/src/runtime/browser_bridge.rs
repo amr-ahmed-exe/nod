@@ -11,7 +11,15 @@ use std::time::{Duration, Instant};
 const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
-const METHODS: &[&str] = &["act", "currentPage", "screenshot"];
+const METHODS: &[&str] = &[
+    "act",
+    "clear",
+    "control",
+    "currentPage",
+    "retire",
+    "screenshot",
+    "typedLogin",
+];
 
 #[derive(Debug, Clone)]
 pub struct BridgeError {
@@ -72,16 +80,17 @@ fn request_id() -> Result<String, BridgeError> {
     ))
 }
 
-fn valid_thread(thread: &str) -> bool {
-    !thread.is_empty()
-        && thread.len() <= 100
-        && thread
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn request_frame(
     data_dir: &Path,
+    bot: &str,
     thread: &str,
     method: &str,
     input: Option<&Value>,
@@ -91,21 +100,40 @@ fn request_frame(
             "That private browser method is not supported.",
         ));
     }
-    if !valid_thread(thread) {
+    if !valid_identifier(bot) {
+        return Err(BridgeError::unavailable("The browser bot ID is invalid."));
+    }
+    let retiring = method == "retire";
+    if !retiring && !valid_identifier(thread) {
         return Err(BridgeError::unavailable(
             "The browser thread ID is invalid.",
         ));
     }
-    if method == "act" && !input.is_some_and(Value::is_object) {
+    if matches!(method, "act" | "control") && !input.is_some_and(Value::is_object) {
         return Err(BridgeError::unavailable("The browser action is missing."));
     }
+    let since = if method == "typedLogin" {
+        Some(
+            input
+                .and_then(|value| value.get("since"))
+                .and_then(Value::as_u64)
+                .ok_or_else(|| BridgeError::unavailable("The sign-in check needs a start time."))?,
+        )
+    } else {
+        None
+    };
     let id = request_id()?;
     let mut request = serde_json::Map::new();
     request.insert("id".to_string(), json!(id.clone()));
     request.insert("namespace".to_string(), json!(namespace(data_dir)));
     request.insert("method".to_string(), json!(method));
-    request.insert("threadId".to_string(), json!(thread));
-    if let Some(input) = input {
+    request.insert("botId".to_string(), json!(bot));
+    if !retiring {
+        request.insert("threadId".to_string(), json!(thread));
+    }
+    if let Some(since) = since {
+        request.insert("since".to_string(), json!(since));
+    } else if let Some(input) = input {
         request.insert("input".to_string(), input.clone());
     }
     let frame = json!({ "type": "request", "request": Value::Object(request) });
@@ -218,16 +246,28 @@ fn wait_response(
     }
 }
 
+fn unfinished_message(method: &str, timeout: Duration) -> String {
+    format!(
+        "The private browser did not finish {method} within {} seconds, so Nod stopped it. The page may have changed, so reopen it before continuing. Nod does not run the action again by itself.",
+        timeout.as_secs()
+    )
+}
+
+pub struct Session<'a> {
+    pub bot: &'a str,
+    pub thread: &'a str,
+}
+
 pub fn call(
     docker: &DockerTransport,
     container: &str,
     data_dir: &Path,
-    thread: &str,
+    session: Session<'_>,
     method: &str,
     input: Option<&Value>,
     timeout: Duration,
 ) -> Result<Value, BridgeError> {
-    let (id, frame) = request_frame(data_dir, thread, method, input)?;
+    let (id, frame) = request_frame(data_dir, session.bot, session.thread, method, input)?;
     let mut child: Child = command(docker, container)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -286,9 +326,7 @@ pub fn call(
 
     match outcome {
         Ok(Some(result)) => Ok(result),
-        Ok(None) => Err(BridgeError::uncertain(
-            "The private browser did not finish safely. Reopen the page before continuing.",
-        )),
+        Ok(None) => Err(BridgeError::uncertain(unfinished_message(method, timeout))),
         Err(error) => Err(error),
     }
 }
@@ -326,6 +364,7 @@ mod tests {
     fn frames_carry_the_namespace_thread_and_input_when_bridged() {
         let (id, frame) = request_frame(
             Path::new("/var/lib/nod"),
+            "bot-1",
             "thread-1",
             "act",
             Some(&json!({ "action": "open", "url": "https://example.com" })),
@@ -335,25 +374,91 @@ mod tests {
         assert_eq!(frame["request"]["id"], json!(id));
         assert_eq!(frame["request"]["method"], json!("act"));
         assert_eq!(frame["request"]["threadId"], json!("thread-1"));
+        assert_eq!(frame["request"]["botId"], json!("bot-1"));
         assert_eq!(frame["request"]["input"]["action"], json!("open"));
         assert_eq!(
             frame["request"]["namespace"],
             json!(namespace(Path::new("/var/lib/nod")))
         );
-        let (_, reading) =
-            request_frame(Path::new("/var/lib/nod"), "thread-1", "currentPage", None)
-                .expect("reading");
+        let (_, reading) = request_frame(
+            Path::new("/var/lib/nod"),
+            "main",
+            "thread-1",
+            "currentPage",
+            None,
+        )
+        .expect("reading");
         assert!(reading["request"].get("input").is_none());
     }
 
     #[test]
+    fn screenshot_frames_carry_the_requested_format() {
+        let (_, frame) = request_frame(
+            Path::new("/var/lib/nod"),
+            "main",
+            "thread-1",
+            "screenshot",
+            Some(&json!({ "format": "jpeg" })),
+        )
+        .unwrap();
+        assert_eq!(frame["request"]["method"], json!("screenshot"));
+        assert_eq!(frame["request"]["input"]["format"], json!("jpeg"));
+    }
+
+    #[test]
     fn frames_refuse_foreign_methods_and_threads() {
-        assert!(request_frame(Path::new("/data"), "thread", "deleteProfile", None).is_err());
-        assert!(request_frame(Path::new("/data"), "../thread", "currentPage", None).is_err());
-        assert!(request_frame(Path::new("/data"), "", "currentPage", None).is_err());
-        assert!(request_frame(Path::new("/data"), "thread", "act", None).is_err());
+        assert!(
+            request_frame(Path::new("/data"), "main", "thread", "deleteProfile", None).is_err()
+        );
+        assert!(
+            request_frame(Path::new("/data"), "main", "../thread", "currentPage", None).is_err()
+        );
+        assert!(request_frame(Path::new("/data"), "main", "", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "main", "thread", "act", None).is_err());
         let long = "a".repeat(101);
-        assert!(request_frame(Path::new("/data"), &long, "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), "main", &long, "currentPage", None).is_err());
+        assert!(
+            request_frame(Path::new("/data"), "../bot", "thread", "currentPage", None).is_err()
+        );
+        assert!(request_frame(Path::new("/data"), "", "thread", "currentPage", None).is_err());
+        assert!(request_frame(Path::new("/data"), &long, "thread", "currentPage", None).is_err());
+    }
+
+    #[test]
+    fn handoff_control_and_typed_login_reach_the_worker_in_its_shape() {
+        let input = json!({ "type": "click", "x": 10, "y": 20 });
+        let (_, frame) = request_frame(
+            Path::new("/data"),
+            "main",
+            "thread",
+            "control",
+            Some(&input),
+        )
+        .expect("control");
+        assert_eq!(frame["request"]["method"], json!("control"));
+        assert_eq!(frame["request"]["input"], input);
+        assert!(request_frame(Path::new("/data"), "main", "thread", "control", None).is_err());
+        let (_, frame) = request_frame(
+            Path::new("/data"),
+            "main",
+            "thread",
+            "typedLogin",
+            Some(&json!({ "since": 1700000000000u64 })),
+        )
+        .expect("typedLogin");
+        assert_eq!(frame["request"]["since"], json!(1700000000000u64));
+        assert!(frame["request"].get("input").is_none());
+        assert!(request_frame(Path::new("/data"), "main", "thread", "typedLogin", None).is_err());
+    }
+
+    #[test]
+    fn retiring_a_bot_sends_its_id_without_a_thread() {
+        let (_, frame) =
+            request_frame(Path::new("/data"), "bot-1", "", "retire", None).expect("retire");
+        assert_eq!(frame["request"]["method"], json!("retire"));
+        assert_eq!(frame["request"]["botId"], json!("bot-1"));
+        assert!(frame["request"].get("threadId").is_none());
+        assert!(request_frame(Path::new("/data"), "", "", "retire", None).is_err());
     }
 
     #[test]
@@ -381,6 +486,18 @@ mod tests {
         assert_eq!(error.code.as_deref(), Some("browser_not_open"));
         assert_eq!(error.detail.as_deref(), Some("Open a page first."));
         assert!(!error.uncertain);
+    }
+
+    #[test]
+    fn a_silent_browser_times_out_with_the_method_and_seconds() {
+        let (_tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
+        let started = Instant::now();
+        let outcome = wait_response(&rx, "req-9", Instant::now() + Duration::from_millis(50));
+        assert!(matches!(outcome, Ok(None)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let message = unfinished_message("currentPage", Duration::from_secs(60));
+        assert!(message.contains("currentPage within 60 seconds"));
+        assert!(message.contains("does not run the action again"));
     }
 
     #[test]

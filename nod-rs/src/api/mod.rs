@@ -1,28 +1,55 @@
 pub mod account;
-pub mod agents;
+mod approval_reply;
 pub mod approvals;
 pub mod apps;
+pub mod artifacts;
+mod avatar;
+mod bot_migration;
+mod bot_pass;
+mod bot_themes;
+pub mod bot_tool;
+mod bot_view;
 pub mod bots;
 pub mod browser;
 pub mod channels;
 pub mod chat;
+pub mod claude_plan;
 pub mod computer_use;
 pub mod feedback;
 pub mod interactions;
+pub mod job_apply;
+pub mod job_events;
+pub mod job_helper;
+pub mod job_import;
 pub mod job_mail;
+pub mod job_mail_scan;
+pub mod job_report;
+pub mod job_sources;
+pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
+pub mod mail_screen;
 pub mod memory;
 pub mod misc;
+mod model_check;
 pub mod onboarding;
+pub mod onboarding_ideas;
+pub mod onboarding_offer;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod presentation;
+mod presentation_schema;
+pub mod procedure;
+mod rooms;
 mod schedule_runner;
 pub mod schedules;
+pub mod sleep_notice;
 pub mod speech;
+pub mod task_handoff;
 pub mod tasks;
 pub mod traces;
+pub mod trust;
 pub mod usage;
 pub mod vault;
 
@@ -142,8 +169,9 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         return Reply::ok(ctx.runtime.status_json());
     }
     account::handle(ctx)
-        .or_else(|| agents::handle(ctx))
+        .or_else(|| rooms::handle(ctx))
         .or_else(|| bots::handle(ctx))
+        .or_else(|| bot_pass::handle(ctx))
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
@@ -157,10 +185,12 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| interactions::handle(ctx))
         .or_else(|| job_mail::handle(ctx))
         .or_else(|| onboarding::handle(ctx))
+        .or_else(|| job_helper::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| payments::handle(ctx))
         .or_else(|| phone_offer::handle(ctx))
+        .or_else(|| sleep_notice::handle(ctx))
         .or_else(|| vault::handle(ctx))
         .or_else(|| channels::handle(ctx))
         .or_else(|| speech::handle(ctx))
@@ -196,6 +226,7 @@ pub fn provider_name(provider: &str) -> String {
         "hostinger" => "Hostinger AI Router",
         "ollama" => "Ollama",
         "compatible" => "OpenAI-compatible server",
+        "bifrost" => "Bifrost",
         other => other,
     }
     .to_string()
@@ -217,6 +248,7 @@ fn default_session() -> Value {
         "avatarUrl": Value::Null,
         "theme": "dark",
         "onboardingCompleted": true,
+        "botsIntroSeen": true,
         "usageData": false,
         "traces": false
     })
@@ -258,6 +290,9 @@ pub fn session_view(store: &Store) -> Value {
             "onboardingCompleted": flag(&session, "onboardingCompleted", true),
             "usageData": flag(&session, "usageData", false),
             "traces": flag(&session, "traces", false),
+            "teamBotsNotified": flag(&session, "teamBotsNotified", false),
+            "teamBotsDismissed": flag(&session, "teamBotsDismissed", false),
+            "botsIntroSeen": flag(&session, "botsIntroSeen", false),
             "usageDataRevision": "1"
         },
         "capabilities": {
@@ -378,6 +413,7 @@ fn redact_models(state: &mut Value) {
 pub fn models_view(store: &Store) -> Value {
     let mut state = resolved_models(store);
     redact_models(&mut state);
+    model_check::overlay(&mut state);
     state
 }
 
@@ -414,7 +450,6 @@ pub fn models_internal(store: &Store) -> Value {
     state
 }
 
-/// Resolves the connection and model metadata for either an explicit selection or global selection.
 pub fn selected_model_override(
     store: &Store,
     override_sel: Option<&Value>,
@@ -443,7 +478,6 @@ pub fn configuration(store: &Store, runtime_ready: bool) -> Value {
     configuration_for_bot(store, runtime_ready, None)
 }
 
-/// Returns effective model/runtime configuration, honoring a bot's custom model & backups if set.
 pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<&str>) -> Value {
     let (model_ov, backups_ov) = bot_id
         .and_then(|id| bots::get_bot(store, id))
@@ -521,6 +555,22 @@ fn first_connected_backup(state: &Value, backups_override: Option<&[Value]>) -> 
     None
 }
 
+fn migrate_model_routes(store: &Store) {
+    let Some(mut state) = store.setting("models") else {
+        return;
+    };
+    let Some(routes) = state.get_mut("routes").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(background) = routes.remove("background") else {
+        return;
+    };
+    if routes.get("schedule").is_none_or(Value::is_null) && !background.is_null() {
+        routes.insert("schedule".to_string(), background);
+    }
+    store.set_setting("models", &state);
+}
+
 fn migrate_model_keys(store: &Store) {
     let Some(mut state) = store.setting("models") else {
         return;
@@ -554,6 +604,7 @@ fn migrate_model_keys(store: &Store) {
 
 pub fn seed(store: &Store) {
     migrate_model_keys(store);
+    migrate_model_routes(store);
     if store.setting("session").is_none() {
         store.set_setting("session", &default_session());
     }
@@ -583,6 +634,26 @@ fn fallback(_ctx: &Ctx) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_background_route_moves_into_the_schedule_route_once() {
+        let store = Store::open_in_memory().unwrap();
+        let pick = json!({ "connectionId": "c1", "modelId": "m1", "effort": "off" });
+        store.set_setting("models", &json!({ "routes": { "background": pick } }));
+        migrate_model_routes(&store);
+        let routes = models_state(&store)["routes"].clone();
+        assert_eq!(routes["schedule"], pick);
+        assert!(routes.get("background").is_none());
+        let own = json!({ "connectionId": "c2", "modelId": "m2", "effort": "off" });
+        store.set_setting(
+            "models",
+            &json!({ "routes": { "schedule": own, "background": pick } }),
+        );
+        migrate_model_routes(&store);
+        let routes = models_state(&store)["routes"].clone();
+        assert_eq!(routes["schedule"], own);
+        assert!(routes.get("background").is_none());
+    }
 
     #[test]
     fn theme_contract_matches_shared_theme_source() {
@@ -688,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn contract_agents_and_memory_reject_malformed_writes_and_persist_valid_ones() {
+    fn contract_bots_and_memory_reject_malformed_writes_and_persist_valid_ones() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let live = Arc::new(Live::default());
@@ -696,8 +767,8 @@ mod tests {
 
         let missing_name = contract_call(
             "POST",
-            "/api/agents",
-            json!({ "name": "  " }),
+            "/api/bots",
+            json!({ "name": "x".repeat(500) }),
             &store,
             &live,
             &runtime,
@@ -706,7 +777,7 @@ mod tests {
 
         let created = contract_call(
             "POST",
-            "/api/agents",
+            "/api/bots",
             json!({ "name": "Contract Bot" }),
             &store,
             &live,
@@ -716,7 +787,7 @@ mod tests {
         let id = created.body["id"].as_str().unwrap().to_string();
         let read = contract_call(
             "GET",
-            &format!("/api/agents/{id}"),
+            &format!("/api/bots/{id}"),
             Value::Null,
             &store,
             &live,
