@@ -145,6 +145,14 @@ impl OutboundTarget {
     }
 }
 
+#[cfg(test)]
+pub fn loopback_test_agent(connect_timeout: Duration, read_timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
+        .build()
+}
+
 pub fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     ip.is_private()

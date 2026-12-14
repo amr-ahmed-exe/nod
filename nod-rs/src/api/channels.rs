@@ -773,10 +773,8 @@ fn mocked_provider(url: &str, read_timeout: StdDuration) -> Option<(String, ureq
     let path = ["https://api.telegram.org", "https://graph.facebook.com"]
         .iter()
         .find_map(|host| url.strip_prefix(host))?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(StdDuration::from_secs(2))
-        .timeout_read(read_timeout)
-        .build();
+    let agent =
+        crate::runtime::outbound::loopback_test_agent(StdDuration::from_secs(2), read_timeout);
     Some((format!("{base}{path}"), agent))
 }
 
@@ -3925,9 +3923,10 @@ mod tests {
             thread::sleep(StdDuration::from_secs(3));
             drop(request);
         });
-        let agent = ureq::AgentBuilder::new()
-            .timeout_read(StdDuration::from_secs(1))
-            .build();
+        let agent = crate::runtime::outbound::loopback_test_agent(
+            StdDuration::from_secs(2),
+            StdDuration::from_secs(1),
+        );
         let error = agent
             .post(&format!(
                 "http://127.0.0.1:{port}/botsecret-token/sendMessage"
