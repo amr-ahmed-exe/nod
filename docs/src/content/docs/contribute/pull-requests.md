@@ -53,7 +53,7 @@ Require **CI** on `main`. In the merge settings, use the pull request title and 
 
 ## From merge to release
 
-Merged app changes reach desktop users in the next desktop release. A maintainer runs **Prepare desktop release**, merges its version pull request, and CI publishes one GitHub release. Windows apps then update on their own. Linux graphical clients update from the release when configured for a server. A self-hosted Linux server follows the [server update procedure](/deploy/server-operations/); merging does not update a running server. See [Desktop releases](/contribute/desktop-releases/).
+Merged app changes reach desktop users in the next desktop release. A maintainer adds `desktop/release.json` for the new version to a pull request; merging it publishes one GitHub release without running CI again. Windows apps then update on their own. Linux graphical clients update from the release when configured for a server. A self-hosted Linux server follows the [server update procedure](/deploy/server-operations/); merging does not update a running server. See [Desktop releases](/contribute/desktop-releases/).
 
 Merged docs changes deploy with the docs site and do not need a desktop release.
 

@@ -171,7 +171,7 @@ Leave out tautological tests, mocks that return what they were told, and tests o
 
 ## What CI checks
 
-CI reads the changed files on pull requests, merges to `main` and manual runs. The `frontend` job installs with the frozen lockfile, runs the TypeScript check and Oxlint, builds the web client, and stages `nod-rs/web` as an artifact. The `rust` job downloads that artifact and runs on Windows and Linux:
+CI runs on pull requests and manual runs, not again after a merge to `main`; a desktop release reuses the pull request's run (see [Desktop releases](/contribute/desktop-releases/)). The `frontend` job installs with the frozen lockfile, runs the TypeScript check and Oxlint, builds the web client, and stages `nod-rs/web` as an artifact. The `rust` job downloads that artifact and runs on Windows and Linux:
 
 - Clippy on every target, with warnings denied.
 - The Rust unit and integration tests.

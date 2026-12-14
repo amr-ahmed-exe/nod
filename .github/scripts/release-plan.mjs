@@ -229,7 +229,8 @@ export function prepareRelease(root, env = process.env) {
   if (!previousTag) fail('There is no previous release tag.');
   if (compareVersions(version, previousTag) <= 0)
     fail(version + ' must be newer than ' + previousTag + '.');
-  const source = git(root, ['rev-parse', 'HEAD']);
+  const head = git(root, ['rev-parse', 'HEAD']);
+  const source = (env.NOD_PREPARE_SOURCE || '').trim() === 'auto' ? 'auto' : head;
   mkdirSync(join(root, '.local'), { recursive: true });
   const highlightsPath = (env.NOD_PREPARE_HIGHLIGHTS_FILE || '').trim();
   const highlights = validateHighlights(highlightsPath ? readText(highlightsPath) : '');
@@ -270,7 +271,7 @@ export function prepareRelease(root, env = process.env) {
   if (String(env.NOD_PREPARE_WRITE || '').toLowerCase() === 'true') {
     writeFileSync(join(root, 'desktop', 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
   }
-  const changes = gitStatus(root, ['log', '--format=- %s', previousTag + '..' + source]);
+  const changes = gitStatus(root, ['log', '--format=- %s', previousTag + '..' + head]);
   const notes = [
     '# Nod ' + version,
     '',

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findTestedRun } from './release-gh.mjs';
 import { verifyProvenance } from './release-publish.mjs';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
@@ -311,6 +312,40 @@ test('stage rejects a changed plan and a mismatched runtime', async (t) => {
   });
   assert.notEqual(mismatch.status, 0);
   assert.match(mismatch.stderr, /does not match its descriptor hash/);
+});
+
+test('a release reuses only a passing CI run of the exact same tree', () => {
+  const trees = { pr: 'tree-a', older: 'tree-b', failed: 'tree-a' };
+  const treeOf = (sha) => trees[sha] || null;
+  const runs = [
+    { databaseId: 1, headSha: 'failed', conclusion: 'failure' },
+    { databaseId: 2, headSha: 'older', conclusion: 'success' },
+    { databaseId: 3, headSha: 'pr', conclusion: 'success' },
+  ];
+  assert.equal(findTestedRun(runs, treeOf, 'tree-a').databaseId, 3);
+  assert.equal(findTestedRun(runs, treeOf, 'tree-c'), null);
+  assert.equal(findTestedRun(runs.slice(0, 1), treeOf, 'tree-a'), null);
+});
+
+test('prepare can leave the source to the merge commit', async (t) => {
+  const directory = repository(t);
+  const highlights = join(directory, 'highlights.md');
+  writeFileSync(highlights, '## Test\n\nA release for the test fixture.\n');
+  const prepared = runNode(
+    directory,
+    join(root, '.github', 'scripts', 'prepare-desktop-release.mjs'),
+    [],
+    {
+      NOD_PREPARE_VERSION: '0.2.0',
+      NOD_PREPARE_SOURCE: 'auto',
+      NOD_PREPARE_HIGHLIGHTS_FILE: highlights,
+      NOD_PREPARE_WRITE: 'true',
+    },
+  );
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const manifest = JSON.parse(readFileSync(join(directory, 'desktop', 'release.json'), 'utf8'));
+  assert.equal(manifest.source, 'auto');
+  assert.equal(manifest.version, '0.2.0');
 });
 
 test('provenance subjects must match the staged bytes', async (t) => {

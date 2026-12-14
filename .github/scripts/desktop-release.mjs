@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fail } from './release-lib.mjs';
+import { testedCiRun } from './release-gh.mjs';
 import { draftRelease } from './release-publish.mjs';
 import { releasePlan, writeOutputs } from './release-plan.mjs';
 import { stageRelease, verifyStaged } from './release-stage.mjs';
@@ -50,10 +51,18 @@ try {
         2,
       ),
     );
+  } else if (command === 'tested-ci') {
+    const source = process.env.NOD_RELEASE_SOURCE || '';
+    const run = testedCiRun(process.env.GITHUB_REPOSITORY || '', source);
+    if (run)
+      console.log('CI run ' + run.databaseId + ' already tested the tree of ' + source + '.');
+    else console.log('No passing CI run tested the tree of ' + source + '.');
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(process.env.GITHUB_OUTPUT, 'run_id=' + (run ? run.databaseId : '') + '\n');
   } else if (command === 'draft-all') {
     await draftRelease(root);
   } else {
-    fail('Unknown command ' + command + '. Use plan, stage-all or draft-all.');
+    fail('Unknown command ' + command + '. Use plan, tested-ci, stage-all or draft-all.');
   }
 } catch (error) {
   console.error(error.message);

@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: '24.21.0'
 
-      - name: Require passing platform jobs and CI
+      - name: Require passing prerequisite and platform jobs
         id: resolve
         env:
           RUN_ID: ${{ inputs.run_id }}
@@ -66,11 +66,6 @@ jobs:
             [a-f0-9][a-f0-9][a-f0-9][a-f0-9]*) ;;
             *) echo "Run $RUN_ID has no source commit." >&2; exit 1 ;;
           esac
-          ci=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -c "$source" -L 1 --json conclusion --jq '.[0].conclusion // empty')
-          if [ "$ci" != "success" ]; then
-            echo "CI on $source is ${ci:-missing}; start a new release build." >&2
-            exit 1
-          fi
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-release-plan -D .local
           if [ ! -f .local/desktop-release-plan.json ]; then
             echo "Run $RUN_ID has no release plan artifact." >&2

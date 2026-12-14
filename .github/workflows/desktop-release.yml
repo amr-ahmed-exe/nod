@@ -50,7 +50,7 @@ jobs:
       deployment: false
     permissions:
       contents: write
-      actions: read
+      actions: write
       pull-requests: read
     outputs:
       release_needed: ${{ steps.plan.outputs.release_needed }}
@@ -75,18 +75,25 @@ jobs:
         with:
           node-version: '24.21.0'
 
-      - name: Wait for CI on the release commit
-        if: github.event_name == 'push'
+      - name: Find the CI run that tested this tree
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/desktop-release.mjs tested-ci
+
+      - name: Run CI when no passing run tested this tree
+        if: steps.tested.outputs.run_id == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref main
           run=""
           for attempt in $(seq 1 60); do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -c "$NOD_RELEASE_SOURCE" -L 1 --json databaseId --jq '.[0].databaseId // empty')
+            run=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -e workflow_dispatch -c "$NOD_RELEASE_SOURCE" -L 1 --json databaseId --jq '.[0].databaseId // empty')
             if [ -n "$run" ]; then break; fi
             sleep 10
           done
-          if [ -z "$run" ]; then echo "CI did not start for $NOD_RELEASE_SOURCE within ten minutes." >&2; exit 1; fi
+          if [ -z "$run" ]; then echo "CI did not start for $NOD_RELEASE_SOURCE within ten minutes; main may have moved past it." >&2; exit 1; fi
           gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null
 
       - name: Plan the release
@@ -152,22 +159,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: nod-rs
-
-      - name: Start PostgreSQL
-        shell: pwsh
-        run: |
-          $service = Get-Service postgresql* | Select-Object -First 1
-          Set-Service -Name $service.Name -StartupType Manual
-          Start-Service $service
-          & (Join-Path $env:PGBIN 'pg_isready.exe') -h 127.0.0.1 -p 5432
-
-      - name: Verify the release build
-        env:
-          NOD_TEST_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
-        run: |
-          cargo fmt --manifest-path nod-rs/Cargo.toml --check
-          cargo clippy --manifest-path nod-rs/Cargo.toml --all-targets --locked -- -D clippy::all -D warnings
-          cargo test --manifest-path nod-rs/Cargo.toml --locked
 
       - name: Install NSIS
         run: choco install nsis --yes --no-progress
@@ -238,20 +229,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: nod-rs
-
-      - name: Start PostgreSQL
-        run: |
-          sudo systemctl start postgresql.service
-          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres';"
-          pg_isready -h 127.0.0.1 -p 5432
-
-      - name: Verify the release build
-        env:
-          NOD_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        run: |
-          cargo fmt --manifest-path nod-rs/Cargo.toml --check
-          cargo clippy --manifest-path nod-rs/Cargo.toml --all-targets --locked -- -D clippy::all -D warnings
-          cargo test --manifest-path nod-rs/Cargo.toml --locked
 
       - name: Package the Linux app
         env:
