@@ -17,6 +17,10 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.
 - Desktop releases follow [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx), including its video and highlights steps. Preparing a release does not authorize a merge or publication.
 
+## Subagents
+
+- Delegated workers (subagents, forks of the task, review or search agents) run on Sonnet 5.5 at high effort, to keep token use down. Use another model or effort only when the owner asks for it.
+
 ## Code
 
 - Code is English only. Identifiers, comments, filenames, fixtures, test data, log and error text, and string literals outside a localization resource are English; no Chinese, Arabic or other non-English text. A stray non-English token is corruption: remove it, then rerun the checks.
