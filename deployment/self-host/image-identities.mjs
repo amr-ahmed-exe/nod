@@ -1,21 +1,17 @@
 import { createHash } from 'node:crypto';
-import { list } from 'tar';
+import { createReadStream } from 'node:fs';
+import { entries as readEntries } from 'tar';
 
 export async function imageIdentities(file, references, { architecture, revision }) {
   const entries = new Map();
-  await list({
-    file,
-    filter: (path, entry) =>
+  for await (const entry of readEntries(createReadStream(file)))
+    if (
       entry.type === 'File' &&
       entry.size <= 1024 ** 2 &&
-      (['index.json', 'manifest.json'].includes(path) ||
-        /^blobs\/sha256\/[a-f0-9]{64}$/.test(path)),
-    onReadEntry: (entry) => {
-      const chunks = [];
-      entry.on('data', (chunk) => chunks.push(chunk));
-      entry.on('end', () => entries.set(entry.path, Buffer.concat(chunks)));
-    },
-  });
+      (['index.json', 'manifest.json'].includes(entry.path) ||
+        /^blobs\/sha256\/[a-f0-9]{64}$/.test(entry.path))
+    )
+      entries.set(entry.path, Buffer.from(await entry.bytes()));
   const hash = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   const blob = (digest) => {
     if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid image digest.');
