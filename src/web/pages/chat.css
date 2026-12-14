@@ -1496,3 +1496,11 @@ button.task-chip:is(:hover, :focus-visible) {
     animation: none;
   }
 }
+
+.chat-bottom .model-setup {
+  min-height: 0;
+  padding: 24px 0;
+}
+.chat-bottom .model-setup > .brand-glyph {
+  display: none;
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowUp } from './icons';
+import { ArrowUp } from './core-icons';
 import { docsPageUrl, projectUrl } from '../../shared/app-links';
-import { Button } from './ui';
+import { Button } from './controls';
 import {
   desktopUpdateStatus,
   downloadDesktopUpdate,

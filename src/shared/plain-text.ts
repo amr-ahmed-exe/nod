@@ -2,12 +2,14 @@ import type { Nodes } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { isPlainParagraph } from './plain-paragraph.ts';
 
 const markdown = unified().use(remarkParse).use(remarkGfm);
 
 const blocks = new Set(['paragraph', 'heading', 'listItem', 'tableCell', 'blockquote', 'break']);
 
 export function plainText(source: string) {
+  if (isPlainParagraph(source)) return source.replace(/ +/g, ' ').trimEnd();
   const parts: string[] = [];
   const collect = (node: Nodes) => {
     if (node.type === 'text' || node.type === 'inlineCode') parts.push(node.value);

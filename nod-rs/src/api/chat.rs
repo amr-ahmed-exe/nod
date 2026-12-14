@@ -42,7 +42,7 @@ fn thread_activity(thread_id: &str) -> Vec<Value> {
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (ctx.method, ctx.path) {
-        ("GET", "/api/state") => Some(state_for_room(ctx, false)),
+        ("GET", "/api/state") => Some(main_state(ctx)),
         ("GET", "/api/group/state") => Some(state_for_room(ctx, true)),
         ("GET", "/api/messages") => Some(list(ctx)),
         ("GET", "/api/messages/search") => Some(search(ctx)),
@@ -243,7 +243,12 @@ pub fn turns(store: &Store, thread: &str) -> Result<Vec<Value>, String> {
     store.try_newest_in_thread("turns", thread, 50)
 }
 
+pub(super) fn main_state(ctx: &Ctx) -> Reply {
+    state_for_room(ctx, false)
+}
+
 fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
+    let event_revision = ctx.live.event_revision();
     let room = room_for_ctx(ctx, force_group);
     let pending_answer_choices =
         interactions::pending_message_ids(ctx.store, ctx.owner, &room.thread_id);
@@ -289,6 +294,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         Err(error) => return Reply::error(500, error),
     };
     let mut body = json!({
+        "eventRevision": event_revision,
         "threadId": room.thread_id,
         "botId": room.bot_id,
         "room": if room.is_group { "group" } else { "1on1" },

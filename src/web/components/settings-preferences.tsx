@@ -6,7 +6,8 @@ import type { HourCycle } from '../../shared/contracts';
 import type { AccountControls } from './account-menu';
 import type { useDesktopSettings } from './desktop-settings';
 import { Check, Minus, Monitor, Moon, Plus, Sun } from './icons';
-import { Button, Loading, Notice, Switch, Toggle, ToggleGroup } from './ui';
+import { Switch } from './check-controls';
+import { Button, Loading, Notice, Toggle, ToggleGroup } from './ui';
 import { SearchPicker } from './search-picker';
 import { TimeZonePicker } from './time-zone-picker';
 import { TimePicker } from './time-picker';
@@ -258,9 +259,6 @@ export function GeneralPreferences({
       .sort((a, b) => a.label.localeCompare(b.label, 'en')),
   ];
   const format = data ? dateFormatFrom(data) : null;
-  const zones = format
-    ? [...new Set([format.timeZone, ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].sort()
-    : [];
   return (
     <>
       <section className="account-region" aria-labelledby={`${id}-appearance`}>
@@ -356,7 +354,6 @@ export function GeneralPreferences({
               <span id={`${id}-zone`}>Time zone</span>
               <TimeZonePicker
                 value={format.timeZone}
-                zones={zones}
                 labelledBy={`${id}-zone`}
                 disabled={busy}
                 onChange={(timeZone) => {

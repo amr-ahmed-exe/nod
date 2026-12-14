@@ -8,7 +8,8 @@ import type {
   JobSwitch,
 } from '../../shared/job-postings';
 import { Tabs } from '../components/tabs';
-import { Button, Field, Input, Loading, Notice, Switch } from '../components/ui';
+import { Button, Field, Input, Loading, Notice } from '../components/ui';
+import { Switch } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';

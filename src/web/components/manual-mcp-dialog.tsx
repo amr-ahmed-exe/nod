@@ -10,8 +10,8 @@ import {
   Field,
   Input,
   Notice,
-  Select,
 } from './ui';
+import Select from './select';
 
 const authOptions = [
   { value: 'oauth', label: 'Sign in through your browser' },

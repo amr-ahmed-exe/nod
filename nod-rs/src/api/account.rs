@@ -5,12 +5,31 @@ use crate::runtime::state::Phase;
 use crate::util::{local_zone, uuid};
 use serde_json::{Map, Value, json};
 
+pub const INITIAL_STATE_QUERY: &str = "__initial_state";
+
+fn session_with_chat(ctx: &Ctx) -> Reply {
+    let mut session = session_view(ctx.store);
+    let onboarded = session
+        .pointer("/settings/onboardingCompleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if onboarded && ctx.query.get(INITIAL_STATE_QUERY).map(String::as_str) == Some("chat") {
+        let state = super::chat::main_state(ctx);
+        if state.status == 200
+            && let Some(object) = session.as_object_mut()
+        {
+            object.insert("initialState".to_string(), state.body);
+        }
+    }
+    Reply::ok(session)
+}
+
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
     let path = ctx.path;
 
     if method == "GET" && path == "/api/session" {
-        return Some(Reply::ok(session_view(ctx.store)));
+        return Some(session_with_chat(ctx));
     }
     if path == "/api/health" && method == "GET" {
         return Some(Reply::ok(json!({

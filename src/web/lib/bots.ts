@@ -6,8 +6,7 @@ import { plainText } from '../../shared/plain-text';
 export type { Bot };
 
 export const botPath = (id: string) => `/bot/${id}`;
-export const botIdOf = (path: string) =>
-  /^\/bot\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path)?.[1];
+export { botIdOf } from '../../shared/app-links';
 
 const cursorKey = (ownerId: string) => `nod.bot-cursors.${ownerId}`;
 
@@ -55,3 +54,9 @@ export function focusMessage(messageId: string, botId?: string) {
 }
 
 export const ChatBots = createContext<Bot[]>([]);
+
+export function toast(text: string) {
+  window.dispatchEvent(new CustomEvent('nod:toast', { detail: text }));
+}
+
+export const botsChanged = () => window.dispatchEvent(new Event('nod:bots-changed'));

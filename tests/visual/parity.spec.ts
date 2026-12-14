@@ -250,7 +250,7 @@ test.describe('visual parity and theme contract', () => {
     await installSyntheticRuntime(page, 'amoled');
     await page.goto('/');
     const nav = page.getByRole('navigation', { name: 'Chats' });
-    const main = nav.getByRole('link', { name: /^Chat with Nod/ });
+    const main = nav.getByRole('link', { name: /^Nod\b/ });
     const bot = nav.getByRole('link', { name: /^Researcher/ });
 
     await expect(main).toHaveAttribute('aria-current', 'page');

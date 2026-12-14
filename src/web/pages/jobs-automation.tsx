@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { JobAutomationView, JobProfileView } from '../../shared/jobs';
-import { Button, Field, Input, Loading, Notice, Switch } from '../components/ui';
+import { Button, Field, Input, Loading, Notice } from '../components/ui';
+import { Switch } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';

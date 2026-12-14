@@ -87,8 +87,8 @@ import {
   Loading,
   Notice,
   SearchField,
-  Select,
 } from './ui';
+import Select from './select';
 
 const listsPrices = (provider: ModelProvider) =>
   provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
@@ -1375,13 +1375,17 @@ export function ModelPicker({
     );
     canChoose ? setOpen(true) : setManage(true);
   };
-  const triggerLabel = target
-    ? `${target.title}: ${model ? `${model.name}, ${sourceDescription}` : 'not available'}`
-    : model
-      ? `Choose model: ${model.name}, ${sourceDescription}`
+  const modelLabel = model ? `${model.name}, ${sourceDescription}` : 'not available';
+  const triggerLabel = [
+    label && label !== model?.name ? label : undefined,
+    target || model
+      ? `${target?.title ?? 'Choose model'}: ${modelLabel}`
       : canChoose
         ? 'Choose a model'
-        : 'Connect a model';
+        : 'Connect a model',
+  ]
+    .filter(Boolean)
+    .join(', ');
   const triggerTitle = model
     ? `${model.name} · ${sourceDescription}${model.audio ? ` · ${model.textModelName ? `Text support: ${model.textModelName}` : 'Text model unavailable'}` : ''}`
     : undefined;

@@ -50,6 +50,7 @@ import {
   skillTitle,
 } from '../../shared/memory';
 import { memoryImportPrompt, parseMemoryImport, type ImportedNote } from '../lib/memory-import';
+import { Switch } from '../components/check-controls';
 import {
   Button,
   Dialog,
@@ -60,11 +61,10 @@ import {
   Loading,
   Notice,
   SearchField,
-  Select,
-  Switch,
   Toggle,
   ToggleGroup,
 } from '../components/ui';
+import Select from '../components/select';
 import { usePageData } from '../hooks/use-page-data';
 import { useMemoryDocument } from '../components/memory-documents';
 import { api, ApiError, errorMessage } from '../lib/api';
@@ -80,7 +80,7 @@ import {
   formatNumber,
   useDateFormat,
 } from '../lib/date-format';
-import { cn } from '../lib/utils';
+import { clsx as cn } from 'clsx';
 import { isPrimaryModifier } from '../lib/navigation';
 
 type Stage = MemoryStatus | 'archive' | 'skills';
@@ -159,9 +159,17 @@ function useCompact() {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     if (!panel || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width <= 640));
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width <= 640;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setCompact(next));
+    });
     observer.observe(panel);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [panel]);
   return [compact, setPanel, panel] as const;
 }

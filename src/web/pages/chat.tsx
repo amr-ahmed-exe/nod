@@ -15,7 +15,14 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { ArrowDown, Check, CornerUpLeft, LoaderCircle, Repeat, Route } from '../components/icons';
+import {
+  ArrowDown,
+  Check,
+  CornerUpLeft,
+  LoaderCircle,
+  Repeat,
+  Route,
+} from '../components/common-icons';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 
 const TraceDrawer = lazy(() =>
@@ -36,24 +43,24 @@ import type { SuggestedTask, TaskSuggestions } from '../../shared/onboarding';
 import type { TrustView } from '../../shared/trust';
 import { describeModelFailure } from '../../shared/model-quota';
 import { appPages } from '../../shared/app-links';
-import { choiceAnswerText, type QuestionAnswer } from '../../shared/answer-choices';
-import { AnswerChoices } from '../components/answer-choices';
+import { choiceAnswerText } from '../../shared/answer-text';
+import type { QuestionAnswer } from '../../shared/answer-choices';
 import { integrationMetadata, integrationServices } from '../../shared/integrations';
 import { moreIdeasLead, senderApps, senderOfferClose } from '../../shared/sender-apps';
 import { reconnectable } from '../../shared/onboarding';
 import { SignInActions, signInIssue } from '../components/connect-row';
 import { useAppSignIn } from '../hooks/use-app-sign-in';
 import { navigate } from '../lib/navigation';
-import { presentationChoices, presentationText } from '../../shared/presentation';
+import { usePresentations } from '../hooks/use-presentations';
 import { classifyVerificationReply, securityCodeIn } from '../../shared/verification-code';
 import { ChatTools } from '../components/chat-tools';
 import { ServiceLogo } from '../components/service-logo';
 import { Composer, type ComposerHandle, type ComposerSendResult } from '../components/composer';
 import type { Bot } from '../lib/bots';
 import { usePanel } from '../components/bots';
-import { MessageBubble, type MessageWork } from '../components/message';
-import { conversationFiles } from '../components/attachment-card';
-import { ArtifactWorkspace } from '../components/artifact-drawer';
+import { AnswerChoices, MessageBubble, type MessageWork } from '../components/message';
+import { conversationFiles, reuseFile } from '../components/attachment-files';
+import { ArtifactWorkspace } from '../components/artifact-workspace';
 import { PrivateEntryWorkspace } from '../components/private-entry';
 import { PhoneOfferCard } from '../components/phone-offer';
 import { BrandMark } from '../components/brand';
@@ -78,7 +85,7 @@ import { TaskChip } from '../components/task-stack';
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
 import type { ImagePreview } from '../components/attachment-images';
-import { reuseFile } from '../components/file-actions';
+
 import { ownedArtifactUrl } from '../lib/attachment-url';
 import {
   hasUnreadHistory,
@@ -1387,11 +1394,22 @@ export function Chat({
           (message) => message.role === 'assistant' && message.turnId === phoneOfferTurn,
         )?.id
       : undefined);
+  const hasPresentations = useMemo(
+    () => visiblePersistedMessages.some((message) => message.presentation),
+    [visiblePersistedMessages],
+  );
+  const presentations = usePresentations(hasPresentations);
   const cardChoices = useMemo(() => {
     const optionTexts = new Map<string, Set<string>>();
     for (const message of visiblePersistedMessages) {
-      if (message.role !== 'assistant' || !message.presentation || message.answerChoices) continue;
-      const choices = presentationChoices(message.presentation);
+      if (
+        !presentations ||
+        message.role !== 'assistant' ||
+        !message.presentation ||
+        message.answerChoices
+      )
+        continue;
+      const choices = presentations.presentationChoices(message.presentation);
       if (choices.length)
         optionTexts.set(
           message.id,
@@ -1411,14 +1429,14 @@ export function Chat({
       )
         chosen.set(message.replyTo.id, message.text);
     return chosen;
-  }, [visiblePersistedMessages]);
+  }, [visiblePersistedMessages, presentations]);
   const lastOwnerIndex = useMemo(
     () => visiblePersistedMessages.findLastIndex((message) => message.role === 'user'),
     [visiblePersistedMessages],
   );
   const files = useMemo(
-    () => conversationFiles(visiblePersistedMessages),
-    [visiblePersistedMessages],
+    () => conversationFiles(visiblePersistedMessages, presentations?.presentationSchema),
+    [visiblePersistedMessages, presentations],
   );
   const planning =
     state.planningTasks === true && !allMessages.some((message) => message.suggestions);
@@ -2813,7 +2831,9 @@ export function Chat({
         message.audioCaption ??
         message.text;
       const text =
-        preview.trim() || !message.presentation ? preview : presentationText(message.presentation);
+        preview.trim() || !message.presentation || !presentations
+          ? preview
+          : presentations.presentationText(message.presentation);
       setReplyTo({
         ...message,
         ...(message.answerChoicesPending ? { answerQuestion: true as const } : {}),

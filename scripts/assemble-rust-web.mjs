@@ -14,7 +14,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const requiredWebFiles = ['index.html', 'theme-init.js'];
+const requiredWebFiles = [
+  'index.html',
+  'theme-init.js',
+  'src/web/access.html',
+  'src/web/chat.html',
+];
 const setupFileMappings = [
   ['index.html', 'setup.html'],
   ['setup.js', 'setup.js'],

@@ -6,7 +6,7 @@ import {
   type ClayCharacter,
   type ClayColor,
 } from '../../shared/clay-avatar';
-import { botNameLimit } from '../../shared/bots';
+import { botNameLimit } from '../../shared/bot-profile';
 import {
   clayCharacterOptions,
   clayColors,

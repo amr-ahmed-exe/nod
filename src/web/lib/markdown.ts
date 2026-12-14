@@ -2,6 +2,7 @@ import type { Root, Text, Element } from 'hast';
 import type { Root as MarkdownRoot } from 'mdast';
 import remarkInlineLinks from 'remark-inline-links';
 import { SKIP, visit } from 'unist-util-visit';
+export { isPlainParagraph } from '../../shared/plain-paragraph';
 
 export function remarkLinkDestinations() {
   return (tree: MarkdownRoot) => {
@@ -46,21 +47,27 @@ const directed = new Set([
   'th',
 ]);
 
-function letters(node: Root | Element, count = { rtl: 0, ltr: 0 }) {
-  for (const child of node.children) {
-    if (child.type === 'text') {
-      for (const letter of child.value.match(/\p{L}/gu) ?? [])
-        if (
+export function textDirection(value: string | Root | Element) {
+  let score = 0;
+  function count(text: string | Root | Element) {
+    if (typeof text === 'string') {
+      for (const letter of text.match(/\p{L}/gu) ?? [])
+        score +=
           /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(
             letter,
           )
-        )
-          count.rtl++;
-        else count.ltr++;
-    } else if (child.type === 'element' && child.tagName !== 'code' && child.tagName !== 'pre')
-      letters(child, count);
+            ? 1
+            : -1;
+      return;
+    }
+    for (const child of text.children) {
+      if (child.type === 'text') count(child.value);
+      else if (child.type === 'element' && child.tagName !== 'code' && child.tagName !== 'pre')
+        count(child);
+    }
   }
-  return count;
+  count(value);
+  return score > 0 ? 'rtl' : undefined;
 }
 
 export function rehypeTextDirection() {
@@ -68,8 +75,8 @@ export function rehypeTextDirection() {
     visit(tree, 'element', (node) => {
       if (node.tagName === 'pre' || node.tagName === 'code') return SKIP;
       if (!directed.has(node.tagName)) return;
-      const { rtl, ltr } = letters(node);
-      if (rtl > ltr) node.properties = { ...node.properties, dir: 'rtl' };
+      const dir = textDirection(node);
+      if (dir) node.properties = { ...node.properties, dir };
     });
   };
 }

@@ -68,6 +68,7 @@ pub struct Live {
     origin: OnceLock<String>,
     runtime: OnceLock<Weak<RuntimeManager>>,
     browser: Mutex<Option<Value>>,
+    revision: Mutex<Option<String>>,
 }
 
 impl Default for Live {
@@ -85,6 +86,7 @@ impl Live {
             origin: OnceLock::new(),
             runtime: OnceLock::new(),
             browser: Mutex::new(None),
+            revision: Mutex::new(None),
         }
     }
 
@@ -162,7 +164,21 @@ impl Live {
             .unwrap_or("http://127.0.0.1:3000")
     }
 
+    pub fn event_revision(&self) -> String {
+        self.revision
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(crate::util::uuid)
+            .clone()
+    }
+
     pub fn broadcast(&self, value: &Value) {
+        if value.get("type").and_then(Value::as_str) != Some("trace") {
+            *self
+                .revision
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        }
         let payload = format!("data: {value}\n\n");
         if let Ok(mut subscribers) = self.subscribers.lock() {
             subscribers.retain(|(_, sender)| sender.send(payload.clone()).is_ok());
@@ -186,6 +202,7 @@ struct ServerContext {
     web_root: Option<PathBuf>,
     public_origin: Option<String>,
     queue_depth: AtomicUsize,
+    is_server: bool,
 }
 
 impl LocalServer {
@@ -260,6 +277,7 @@ impl LocalServer {
             web_root,
             public_origin,
             queue_depth: AtomicUsize::new(0),
+            is_server,
         });
 
         let (req_tx, req_rx) = mpsc::sync_channel::<tiny_http::Request>(REQUEST_QUEUE);
@@ -355,8 +373,15 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         .unwrap_or_default();
     query.remove("__x_nod_bridge");
     query.remove("__req_origin");
+    query.remove(api::account::INITIAL_STATE_QUERY);
     if let Some(bridge_hdr) = request_header(&request, "X-Nod-Bridge") {
         query.insert("__x_nod_bridge".to_string(), bridge_hdr.to_string());
+    }
+    if request_header(&request, "X-Nod-Initial-State") == Some("chat") {
+        query.insert(
+            api::account::INITIAL_STATE_QUERY.to_string(),
+            "chat".to_string(),
+        );
     }
 
     if api::job_helper::is_route(&path) {
@@ -406,7 +431,15 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     }
 
     if !path.starts_with("/api/") {
-        serve_static(request, &path, ctx.web_root.as_deref(), cors_origin);
+        let page = PageRequest {
+            is_server: ctx.is_server,
+            authorized: is_request_authorized(&request, &ctx.auth_token),
+            get: request.method() == &Method::Get,
+            navigation: request_header(&request, "Sec-Fetch-Mode") == Some("navigate")
+                && request_header(&request, "Sec-Fetch-Dest") == Some("document"),
+        };
+        let path = entry_page(&page, &url).unwrap_or(path.as_str());
+        serve_static(request, path, ctx.web_root.as_deref(), cors_origin);
         return;
     }
 
@@ -840,6 +873,7 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
     if let Ok(mut subscribers) = ctx.live.subscribers.lock() {
         subscribers.push((id, sender));
     }
+    let joined = json!({ "type": "refresh", "eventRevision": ctx.live.event_revision() });
     let mut headers = Vec::new();
     push_header(
         &mut headers,
@@ -855,9 +889,8 @@ fn handle_live_events(request: tiny_http::Request, ctx: &ServerContext) {
         headers,
         EventStream {
             receiver,
-            buffer: Vec::new(),
+            buffer: sse_frame(&format!("data: {joined}\n\n")),
             offset: 0,
-            started: false,
         },
         None,
         None,
@@ -986,10 +1019,14 @@ fn read_bounded_body(
 }
 
 fn accepts_gzip(value: &str) -> bool {
+    accepts_encoding(value, "gzip")
+}
+
+fn accepts_encoding(value: &str, encoding: &str) -> bool {
     value.split(',').any(|part| {
         let mut pieces = part.split(';');
         let coding = pieces.next().unwrap_or_default().trim();
-        if !coding.eq_ignore_ascii_case("gzip") {
+        if !coding.eq_ignore_ascii_case(encoding) {
             return false;
         }
         pieces
@@ -1250,6 +1287,28 @@ fn decode_query_component(value: &str) -> String {
     String::from_utf8_lossy(&decoded).to_string()
 }
 
+struct PageRequest {
+    is_server: bool,
+    authorized: bool,
+    get: bool,
+    navigation: bool,
+}
+
+fn entry_page(page: &PageRequest, url: &str) -> Option<&'static str> {
+    let path = url.split('?').next().unwrap_or(url);
+    if !page.is_server
+        || !page.get
+        || !page.navigation
+        || matches!(path, "/privacy" | "/privacy/" | "/connected.html")
+    {
+        return None;
+    }
+    if !page.authorized {
+        return Some("/src/web/access.html");
+    }
+    (url == "/").then_some("/src/web/chat.html")
+}
+
 fn is_valid_web_root(path: &Path) -> bool {
     path.join("index.html").is_file() && path.join("setup.html").is_file()
 }
@@ -1308,9 +1367,19 @@ fn serve_static(
         relative
     };
 
+    let brotli = request_header(&request, "Accept-Encoding")
+        .is_some_and(|value| accepts_encoding(value, "br"));
     if let Some(root) = web_root {
         let file = root.join(candidate);
         if file.is_file() {
+            let packed = root.join(format!("{candidate}.br"));
+            if brotli && packed.is_file() {
+                match fs::read(&packed) {
+                    Ok(data) => serve_brotli(request, candidate, &data, cors_origin),
+                    Err(_) => serve_file(request, &file, candidate, cors_origin),
+                }
+                return;
+            }
             serve_file(request, &file, candidate, cors_origin);
             return;
         }
@@ -1322,7 +1391,10 @@ fn serve_static(
     }
 
     if let Some(bytes) = embedded(candidate) {
-        serve_bytes(request, candidate, bytes, true, cors_origin);
+        match embedded(&format!("{candidate}.br")).filter(|_| brotli) {
+            Some(packed) => serve_brotli(request, candidate, packed, cors_origin),
+            None => serve_bytes(request, candidate, bytes, true, cors_origin),
+        }
         return;
     }
     if let Some(bytes) = embedded("index.html") {
@@ -1364,6 +1436,26 @@ fn embedded_gzip(name: &str, data: &[u8]) -> Option<Arc<Vec<u8>>> {
     entry
 }
 
+fn serve_brotli(request: tiny_http::Request, name: &str, data: &[u8], cors_origin: Option<&str>) {
+    let mime = mime_guess::from_path(name).first_or_octet_stream();
+    let mut headers = Vec::new();
+    push_header(&mut headers, "Content-Type", mime.as_ref());
+    push_header(&mut headers, "Content-Encoding", "br");
+    push_header(&mut headers, "Vary", "Accept-Encoding");
+    push_header(&mut headers, "Cache-Control", cache_control(name));
+    let mut response = Response::new(StatusCode(200), headers, data, Some(data.len()), None);
+    add_security_headers(&mut response, cors_origin);
+    let _ = request.respond(response);
+}
+
+fn cache_control(name: &str) -> &'static str {
+    if name.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
 fn serve_bytes(
     request: tiny_http::Request,
     name: &str,
@@ -1390,15 +1482,7 @@ fn serve_bytes(
         push_header(&mut headers, "Content-Encoding", "gzip");
     }
     push_header(&mut headers, "Vary", "Accept-Encoding");
-    if name.starts_with("assets/") {
-        push_header(
-            &mut headers,
-            "Cache-Control",
-            "public, max-age=31536000, immutable",
-        );
-    } else {
-        push_header(&mut headers, "Cache-Control", "no-cache");
-    }
+    push_header(&mut headers, "Cache-Control", cache_control(name));
     let mut response = Response::new(StatusCode(200), headers, data, Some(data.len()), None);
     add_security_headers(&mut response, cors_origin);
     let _ = request.respond(response);
@@ -1408,26 +1492,17 @@ struct EventStream {
     receiver: Receiver<String>,
     buffer: Vec<u8>,
     offset: usize,
-    started: bool,
 }
 
 impl Read for EventStream {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
         if self.offset >= self.buffer.len() {
-            self.buffer.clear();
             self.offset = 0;
-            if !self.started {
-                self.started = true;
-                self.buffer = sse_frame(": connected\n\n");
-            } else {
-                match self.receiver.recv_timeout(Duration::from_secs(15)) {
-                    Ok(message) => self.buffer = sse_frame(&message),
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.buffer = sse_frame(": keepalive\n\n");
-                    }
-                    Err(RecvTimeoutError::Disconnected) => return Ok(0),
-                }
-            }
+            self.buffer = match self.receiver.recv_timeout(Duration::from_secs(15)) {
+                Ok(message) => sse_frame(&message),
+                Err(RecvTimeoutError::Timeout) => sse_frame(": keepalive\n\n"),
+                Err(RecvTimeoutError::Disconnected) => return Ok(0),
+            };
         }
         let count = (self.buffer.len() - self.offset).min(output.len());
         output[..count].copy_from_slice(&self.buffer[self.offset..self.offset + count]);
@@ -1570,6 +1645,50 @@ mod tests {
         assert_eq!(restored, body);
         let (small, small_compressed) = compress_body(b"{}".to_vec());
         assert!(!small_compressed && small == b"{}");
+        assert!(accepts_encoding("gzip, br", "br"));
+        assert!(!accepts_encoding("br;q=0, gzip", "br"));
+    }
+
+    #[test]
+    fn signed_out_server_navigations_get_only_the_access_page() {
+        let page = |is_server, authorized, get, navigation| PageRequest {
+            is_server,
+            authorized,
+            get,
+            navigation,
+        };
+        for url in ["/", "/settings", "/vault?add=1", "/src/web/chat.html"] {
+            assert_eq!(
+                entry_page(&page(true, false, true, true), url),
+                Some("/src/web/access.html")
+            );
+        }
+        for url in ["/privacy", "/privacy/", "/connected.html"] {
+            assert_eq!(entry_page(&page(true, false, true, true), url), None);
+        }
+        assert_eq!(
+            entry_page(&page(true, true, true, true), "/"),
+            Some("/src/web/chat.html")
+        );
+        assert_eq!(entry_page(&page(true, true, true, true), "/?next=1"), None);
+        assert_eq!(entry_page(&page(true, true, true, true), "/settings"), None);
+        assert_eq!(entry_page(&page(false, false, true, true), "/"), None);
+        assert_eq!(entry_page(&page(true, false, false, true), "/"), None);
+        assert_eq!(entry_page(&page(true, false, true, false), "/"), None);
+    }
+
+    #[test]
+    fn event_revision_changes_with_every_client_visible_event() {
+        let live = Live::new();
+        let joined = live.event_revision();
+        assert_eq!(live.event_revision(), joined);
+        live.broadcast(&json!({ "type": "trace", "turnId": "t" }));
+        assert_eq!(live.event_revision(), joined);
+        live.notify("chat");
+        let after_refresh = live.event_revision();
+        assert_ne!(after_refresh, joined);
+        live.broadcast(&json!({ "type": "delta", "text": "x" }));
+        assert_ne!(live.event_revision(), after_refresh);
     }
 
     struct Trickle(usize);
