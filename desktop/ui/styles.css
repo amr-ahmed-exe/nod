@@ -159,6 +159,30 @@ button:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.ob[data-step='welcome'] {
+  overflow-y: auto;
+}
+.ob[data-step='welcome'] .ob-main {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.ob-welcome {
+  grid-template-rows: 1fr auto 1fr auto;
+}
+.ob-welcome-wordmark {
+  margin: 0;
+}
+@media (max-height: 760px) {
+  .ob-welcome {
+    padding-block: 16px;
+  }
+  .ob-welcome-content {
+    gap: 20px;
+  }
+  .ob-welcome-points {
+    gap: 16px;
+  }
+}
 .ob-frame-footer .ob-welcome-note {
   margin: 8px auto 0;
 }

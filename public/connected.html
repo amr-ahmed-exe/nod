@@ -179,7 +179,8 @@
                 : 'Try again in Nod.';
         const desktop = query.get('desktop') === '1';
         const returnLink = document.getElementById('return');
-        returnLink.href = desktop ? 'nod://open/apps' : '/apps';
+        returnLink.href = '/apps';
+        returnLink.hidden = desktop;
         returnLink.addEventListener('click', (event) => {
           if (
             desktop ||

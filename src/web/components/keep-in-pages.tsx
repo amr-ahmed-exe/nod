@@ -4,7 +4,7 @@ import { errorMessage, post } from '../lib/api';
 import { ownedArtifactUrl } from '../lib/attachment-url';
 import { navigate } from '../lib/navigation';
 import type { ImagePreview } from './attachment-images';
-import { artifactFromPreview } from './file-actions';
+import { artifactFromPreview } from './attachment-files';
 import { LayoutDashboard } from './icons';
 import { Button } from './ui';
 

@@ -274,6 +274,7 @@ export interface Configuration {
   conversationResetEnabled: boolean;
 }
 export interface AppState {
+  eventRevision?: string;
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
   tasks?: Task[];

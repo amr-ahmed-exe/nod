@@ -1,11 +1,11 @@
 ---
 title: Host your own server
-description: Run one Nod server with Docker, protect it with a token, and connect through the web, desktop app, Telegram, or WhatsApp.
+description: Run one Nod server with Docker, protect it with a token, and connect through the web, Telegram, or WhatsApp.
 sidebar:
   order: 1
 ---
 
-import { Aside, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
 Run Nod on a Linux server, then use the same assistant from your other devices.
 
@@ -111,28 +111,9 @@ Nod allows five minutes to receive a request body. This does not limit the durat
 
 ## Connect the desktop app
 
-On first launch, the setup screen is already open. If you've already set up Nod, reopen it from your desktop app's menu.
+This build's desktop app can't connect to a server. It always runs its own local assistant, and connecting to a remote address fails. Open the server's address in a browser instead, on any device that can reach it.
 
-<Tabs syncKey="platform">
-  <TabItem label="Windows" icon="seti:windows">
-    Right-click the Nod icon in the system tray and choose **Replay onboarding…**
-  </TabItem>
-  <TabItem label="Linux" icon="linux">
-    In the Nod window, choose **Nod → Replay onboarding…**
-  </TabItem>
-</Tabs>
-
-At the bottom of the setup screen, choose **Connect to a server**. If the app already uses a server, the button says **Change server**. Enter the server address and the value of `NOD_AUTH_TOKEN`, then select **Connect and restart app**.
-
-Use the server's HTTPS address. Nod accepts HTTP only for loopback addresses such as `localhost`. For an HTTP-only server on another device, [open an SSH tunnel](#open-a-remote-server-without-a-domain) and enter `http://localhost:<port>` using the tunnel's local port (`4310` by default).
-
-The app uses the server's conversation, files, models, and connected accounts. Closing the app does not stop the server.
-
-The app verifies the server before saving the token in your operating system's secure storage. It restarts into the remote assistant without starting a local runtime. The server owns the Composio identity and connected accounts, so another device reaches the same assistant without reconnecting those accounts.
-
-The app's local assistant is separate. Connecting does not migrate its data. To return to it, choose **Replay onboarding… → Change server → Use this computer**. Connection changes are also available on the startup recovery screen if the server is unavailable.
-
-Model and app connections run on the server too. Use addresses the server can reach; `localhost` inside a Docker installation refers to its server container, not the device running the client. For ChatGPT subscription sign-in, follow the [remote callback instructions](/connect/models/#connect-a-service).
+Model and app connections run on the server. Use addresses the server can reach; `localhost` inside a Docker installation refers to its server container, not the device running the browser.
 
 ## Connect apps on the server
 
@@ -140,7 +121,9 @@ Open **Apps** and select **Connect**. For apps connected through Composio, Nod o
 
 The sign-in page and callback use Nod's normal address and port. The [SSH tunnel](#open-a-remote-server-without-a-domain) or [HTTPS proxy](#add-public-https) you use to open Nod also carries app sign-in. You don't need to forward another port. With HTTPS, set `NOD_PUBLIC_URL` to the exact address you open, such as `https://nod.example.com`.
 
-After changing that address or restarting the server, start a fresh connection from **Apps**. Old sign-in pages cannot resume it. These steps also apply when your desktop app connects to the server. A desktop app running its own local assistant keeps its local sign-in flow.
+Managed app sign-in needs an HTTPS domain name with at least one dot, or HTTP on `localhost`, `127.0.0.1` or `[::1]`. An HTTPS IP address or a name such as `https://nod` can serve Nod, but the connection service cannot return to that address. Nod refuses to start managed sign-in there and names `NOD_PUBLIC_URL` in the error. If you have no domain, use the [SSH tunnel](#open-a-remote-server-without-a-domain) with the default `NOD_PUBLIC_URL`. [Apply the changes](/deploy/configuration/#apply-configuration-changes) and open Nod at the new address.
+
+After changing that address or restarting the server, start a fresh connection from **Apps**. Old sign-in pages cannot resume it.
 
 ## Connect Telegram or WhatsApp
 
@@ -148,7 +131,7 @@ Open **Channels** in Nod and follow [Telegram and WhatsApp](/use/channels/). Lea
 
 - Telegram polling needs outbound internet access and works without a public domain. WhatsApp Cloud API needs a public HTTPS callback.
 - Telegram webhooks and Meta's WhatsApp Cloud API need a public HTTPS address.
-- Private sign-in and payment steps stay in Nod's web or desktop app.
+- Private sign-in and payment steps stay in Nod's web app.
 
 Connect Telegram and WhatsApp in **Channels**; see [Telegram and WhatsApp](/use/channels/).
 
@@ -156,7 +139,7 @@ Connect Telegram and WhatsApp in **Channels**; see [Telegram and WhatsApp](/use/
 
 ```mermaid
 flowchart LR
-  client[Web or desktop app]:::accent --> proxy[HTTPS proxy]
+  client[Web app]:::accent --> proxy[HTTPS proxy]
   proxy --> server[Nod server]:::accent
   channels[Telegram or WhatsApp] --> server
   server --> db[(PostgreSQL)]

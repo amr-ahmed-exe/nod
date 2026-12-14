@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { scheduleRunLate, type ScheduleRunPresentation } from '../../shared/presentation';
-import { appPages } from '../../shared/app-links';
+import { appPages, docsPageUrl } from '../../shared/app-links';
 import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
 import { useAnalyticsView } from '../hooks/use-analytics-view';
 import {
@@ -195,7 +195,7 @@ export function ScheduleRunTrack({ run }: { run: ScheduleRunPresentation }) {
           {run.link === 'server' && (
             <a
               className="chat-notice-link"
-              href="https://nod.n8n.io/docs/deploy/self-host/"
+              href={docsPageUrl('deploy/self-host.mdx')}
               target="_blank"
               rel="noreferrer"
               onClick={followed('server')}

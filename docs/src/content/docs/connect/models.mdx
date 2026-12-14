@@ -22,9 +22,9 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | Connection                         | Setup                                                     | Initial choice                       |
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
-| OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, high effort             |
-| Anthropic                          | API key or Claude Code sign-in                            | Claude Opus 5.5, high effort         |
-| OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, high effort             |
+| OpenAI                             | API key                                                   | GPT-6.2 Sol, high effort             |
+| Anthropic                          | API key, or Claude Code sign-in in the desktop app        | Claude Opus 5.5, high effort         |
+| OpenRouter                         | API key                                                   | GPT-6.1 Sol, high effort             |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
 | Azure OpenAI                       | Endpoint, deployment, model, and API key                  | The deployment's model               |
 | Cloudflare Workers AI / AI Gateway | Token, account ID, and gateway ID for AI Gateway          | Kimi K2.7 Code / GPT-6.1 Sol         |
@@ -39,13 +39,16 @@ When an account model list is available, Nod loads it. For services with only a 
 
 You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Argon is unavailable.
 
-New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for your account. Otherwise, OpenAI API connections prefer GPT-6.1 Sol, and ChatGPT connections prefer GPT-6 Sol. Other supported models remain available in the picker.
+New OpenAI connections prefer GPT-6.2 Sol when OpenAI lists it for your account, and GPT-6.1 Sol otherwise. Other supported models remain available in the picker.
 
 :::note[Google API access]
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
+
+This build has no ChatGPT or OpenRouter sign-in. Connect OpenAI and OpenRouter with an API key. The only subscription sign-in is the Claude plan, in the desktop app.
+
 Claude plan sign-in is experimental. It runs through your own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
 ## Connect a service
@@ -56,13 +59,13 @@ If a key has a recognizable format for a different provider, Nod shows the misma
 
 In **Settings > Models**, select the model in **When you talk to Nod, it uses ΓÇª** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image, audio and thinking icons identify each modelΓÇÖs capabilities; hover over an icon for its label. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
 
-Select **Manage** beside a provider to see its accounts, add another connection or remove one. If a connection stops working, **Reconnect** restores a sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
+Select **Manage** beside a provider to see its accounts, add another connection or remove one. If a connection stops working, **Reconnect** restores a Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
 
 The selected connection shows its current model name, or its model ID if the name is unavailable. Select **Change model** to open the model picker.
 
 Select **Reload models** beside a connected account to load its current model list and controls. If the saved effort is no longer supported, Nod uses a supported effort for the same model. This also applies when you save the connection again. Reload an existing Ollama connection after an update to use its current thinking controls.
 
-After updating Nod, reload an existing OpenAI or ChatGPT connection to load newly supported models, including GPT-6.2 Sol and GPT-6.2 Astra. They appear only when OpenAI lists them for your account. Reloading keeps your saved model choice.
+After updating Nod, reload an existing OpenAI connection to load newly supported models, including GPT-6.2 Sol and GPT-6.2 Astra. They appear only when OpenAI lists them for your account. Reloading keeps your saved model choice.
 
 NVIDIA reloads its hosted model list. A listed model can still require account access or an available route. A failed reload keeps the saved list and selection. If a successful reload removes your selected model, choose another model yourself.
 
@@ -81,7 +84,7 @@ To change to an available model, you can also tell Nod which model and service t
 
 <Steps>
 
-1. Choose **OpenAI**, then **Use an API key**.
+1. Choose **OpenAI**.
 2. Set **API region** to the region of your OpenAI API project. Leave **Global** for a project without a regional restriction.
 3. Paste your key into **API key**, then select **Connect**.
 
@@ -92,21 +95,6 @@ For a project with EU data residency, choose **Europe (EEA + Switzerland)**. Nod
 Each connection keeps its own region. Nod does not switch regions after a failed request. Regional model and feature availability depends on your OpenAI project. See [OpenAI data residency](https://developers.openai.com/api/docs/guides/your-data#data-residency-controls).
 
 For GPT-6.2 Sol and Astra, Nod's estimates include OpenAI's [10% surcharge for regional API processing](https://developers.openai.com/api/docs/pricing).
-
-</TabItem>
-<TabItem label="ChatGPT">
-
-<Steps>
-
-1. Choose **OpenAI**, then **Sign in with ChatGPT**.
-2. Sign in to ChatGPT in the browser tab that opens, and allow Nod to use your ChatGPT plan.
-3. Return to Nod. If the browser ends on a page that doesn't load, copy its full address into **Callback URL** and select **Complete sign-in**.
-
-</Steps>
-
-Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source and locally hosted apps. Requests go to the OpenAI API and use your plan's included usage. ChatGPT lists Nod under [Settings ΓåÆ Usage](https://chatgpt.com/settings/usage), where you can see and limit its usage or disconnect it. It needs ChatGPT Plus or Pro. On other plans, OpenAI's consent page says a required permission isn't available, and the sign-in fails. In a workspace your organization manages, an admin has to allow third-party apps first, or OpenAI says your organization hasn't enabled access for this app. Otherwise, connect an OpenAI API key instead.
-
-ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another free port when `1455` is in use or reserved. When connecting to a remote server, the final browser address may not load on your device. Copy that full address into **Callback URL** in Nod and select **Complete sign-in**. The server checks the sign-in and stores the connection; you do not need to expose that port publicly.
 
 </TabItem>
 <TabItem label="Anthropic">
@@ -145,8 +133,8 @@ This connection is available only in the Nod desktop app, on the computer where 
 
 <Steps>
 
-1. Choose **OpenRouter**, then **Sign in with OpenRouter** to create a key for Nod in your browser, or **Use an API key** to paste a key.
-2. Finish the sign-in, or select **Connect** for a key.
+1. Choose **OpenRouter**.
+2. Paste your key into **API key**, then select **Connect**.
 
 </Steps>
 
@@ -248,7 +236,7 @@ OpenRouter and Hostinger AI Router models show input and output token prices bes
 
 Nod prices each request from what the service reports. When OpenRouter or another router returns the cost it billed, Nod records that figure. Otherwise it uses the model's listed prices, including a higher price band for very large requests and separate prices for cached input. A Bifrost connection reads Bifrost's public price list, up to 20 MB and without following redirects, each time the model list refreshes. If the price list cannot be loaded, the refresh fails and says why. OpenAI, Anthropic and Google requests that report no cost have no listed price, so they show as unpriced. A model with no known price is recorded as unpriced rather than as free: it adds no amount to the totals and [automatic preparation](/use/spending/#automatic-preparation-allowance) skips it.
 
-You can connect several accounts of one service, such as two ChatGPT accounts or a personal and a work API key. A ChatGPT connection shows the account's email. A key connection, including one an OpenRouter sign-in created, shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
+You can connect several accounts of one service, such as a personal and a work API key. A key connection shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
 
 If your selected connection is removed or needs reconnecting, the next connection you add or reconnect in **Models** becomes your model. If only your model disappears from a working connection, Nod keeps your choice and asks you to choose another. Nod doesn't switch by itself after a failed request.
 
@@ -256,7 +244,7 @@ If your selected connection is removed or needs reconnecting, the next connectio
 | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Switch model              | Open **Settings ΓåÆ Models**, then pick a model for chat, schedules or work Nod starts on its own.           |
 | Load a missing model list | Select **Manage** beside the provider, then **Load models** or **Try again**.                                |
-| Fix a broken connection   | Open **Manage** and **Reconnect** a sign-in, or add the key or server details again.                         |
+| Fix a broken connection   | Open **Manage** and **Reconnect** a Claude plan, or add the key or server details again.                     |
 | Remove a connection       | Open **Manage** and select **Remove connection** beside the account. If it was selected, choose a new model. |
 
 ## Models for each kind of work

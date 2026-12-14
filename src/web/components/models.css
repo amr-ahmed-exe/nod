@@ -489,13 +489,6 @@
 .model-settings-dialog > h2 {
   margin-bottom: 20px;
 }
-.chat-bottom .model-setup {
-  min-height: 0;
-  padding: 24px 0;
-}
-.chat-bottom .model-setup > .brand-glyph {
-  display: none;
-}
 @container model-picker (max-width: 460px) {
   .model-picker-toolbar {
     align-items: stretch;

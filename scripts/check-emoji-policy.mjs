@@ -11,7 +11,7 @@ const scanTargets = [
 const allowedPaths = new Set([
   'src/web/components/emoji-picker.tsx',
   'src/web/lib/reactions.ts',
-  'src/shared/bots.ts',
+  'src/shared/bot-profile.ts',
   'src/web/components/message.tsx',
   'nod-rs/src/api/channels.rs',
 ]);

@@ -57,8 +57,7 @@ type AnalyticsEvents = {
     job_routines: boolean;
     job_other: boolean;
   };
-  onboarding_community_opened: { channel: 'discord' | 'forum' };
-  onboarding_updates_email_submitted: undefined;
+  onboarding_community_opened: { channel: 'github' };
   local_setting_changed:
     | {
         setting: 'theme';
@@ -260,8 +259,7 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
     job_routines: booleans,
     job_other: booleans,
   },
-  onboarding_community_opened: { channel: ['discord', 'forum'] },
-  onboarding_updates_email_submitted: {},
+  onboarding_community_opened: { channel: ['github'] },
   local_setting_changed: {
     setting: [
       'theme',

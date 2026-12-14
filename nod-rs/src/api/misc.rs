@@ -1,7 +1,6 @@
 use super::{Ctx, Reply, chat, text};
 use crate::util::{iso_now, sha256_hex};
 use serde_json::{Value, json};
-use std::io::Write;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let method = ctx.method;
@@ -21,11 +20,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("POST", "/api/uploads") => Some(uploads(ctx)),
         ("POST", "/api/uploads/renew") => Some(renew_upload(ctx)),
         _ => {
-            if let Some(id) = path.strip_prefix("/api/artifacts/")
-                && method == "GET"
-            {
-                return Some(artifact_blob(ctx, id));
-            }
             if let Some(id) = path.strip_prefix("/api/prepared/")
                 && method == "GET"
             {
@@ -259,17 +253,23 @@ fn prepared_item(ctx: &Ctx, id: &str) -> Reply {
 }
 
 fn log_error(ctx: &Ctx) -> Reply {
-    let content = ctx.body.to_string();
+    let content = frontend_error_line(&ctx.body);
     eprintln!("[FRONTEND ERROR] {content}");
-    let log_path = ctx.store.document_path("frontend-error.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = writeln!(file, "{content}");
-    }
+    crate::runtime::storage::append_log_line(
+        &ctx.store.document_path("frontend-error.log"),
+        &content,
+    );
     Reply::ok(json!({ "ok": true }))
+}
+
+fn frontend_error_line(body: &Value) -> String {
+    let mut redactor = crate::runtime::errors::Redactor::default();
+    for variable in ["USERPROFILE", "HOME"] {
+        if let Ok(home) = std::env::var(variable) {
+            redactor = redactor.with_path(home, "<user>");
+        }
+    }
+    redactor.message(&body.to_string())
 }
 
 fn onboarding(_ctx: &Ctx) -> Reply {
@@ -581,35 +581,6 @@ fn renew_upload(ctx: &Ctx) -> Reply {
     }
 }
 
-fn artifact_blob(ctx: &Ctx, raw_id: &str) -> Reply {
-    let id = raw_id.split('/').next().unwrap_or("");
-    if let Some(doc) = ctx.store.get("artifacts", id)
-        && !owned(&doc, ctx.owner)
-    {
-        return Reply::error(404, "Artifact not found.");
-    }
-    let Some(bytes) = ctx.store.get_blob(id) else {
-        return Reply::error(404, "Artifact not found.");
-    };
-    let mime = ctx
-        .store
-        .get("artifacts", id)
-        .and_then(|v| {
-            v.get("mimeType")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        })
-        .map(|m| {
-            if m == "text/html" {
-                "text/html; charset=utf-8".to_string()
-            } else {
-                m
-            }
-        })
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Reply::bytes(200, bytes, mime)
-}
-
 fn parse_multipart_file(content_type: &str, body: &[u8]) -> Option<(String, String, Vec<u8>)> {
     let boundary = content_type
         .split(';')
@@ -673,6 +644,16 @@ mod tests {
     use serde_json::{Value, json};
     use std::collections::HashMap;
     use std::sync::Arc;
+
+    #[test]
+    fn frontend_errors_are_redacted_and_capped_before_they_are_logged() {
+        let line = super::frontend_error_line(&json!({
+            "message": "failed with Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+            "stack": "x".repeat(10_000),
+        }));
+        assert!(!line.contains("abcdefghijklmnopqrstuvwxyz0123456789"));
+        assert!(line.chars().count() <= 2_100);
+    }
 
     fn send(body: Value) -> crate::api::Reply {
         let store = Arc::new(Store::open_in_memory().unwrap());

@@ -43,7 +43,7 @@ flowchart TD
 3. **The private computer gets ready at the same time.** Nod checks WSL 2, then imports the runtime pack on first setup or after a runtime update. Later starts reuse it. Docker starts the workspace and browser containers.
 4. **Without WSL, chat still works.** Models, memory and schedules run in the Rust process. Commands, files and the browser wait until the private computer is ready. The setup screen offers **Install WSL**.
 
-Nod doesn't change your default WSL distribution or global WSL settings. Closing the window keeps Nod in the notification area. **Quit Nod** stops only its own distribution.
+Nod doesn't change your default WSL distribution or global WSL settings. Closing the window keeps Nod in the notification area. **Turn Off Nod** in the tray menu stops only its own distribution.
 
 ## Where things live
 
@@ -61,7 +61,7 @@ The `<12 hex>` in `nod-<12 hex>` comes from the profile path, so each profile ge
 
 ## Updates
 
-Nod checks for updates when it starts, every six hours while open, and after Windows wakes if a check is due. An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database.
+Nod checks for updates 15 seconds after it starts and every six hours while open. An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database.
 
 Restarting stops a running reply, a scheduled task or a background check. Queued messages, schedules and app checks resume. See [Updates](/deploy/desktop-app/#updates) for the prompts and failure steps.
 

@@ -18,6 +18,7 @@ mod speech;
 mod speech_local;
 #[cfg(feature = "desktop")]
 mod tray;
+#[cfg(feature = "desktop")]
 mod updater;
 mod util;
 
@@ -129,8 +130,6 @@ fn run_headless(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
     let server = server::LocalServer::start_bound(&opts.host, opts.port)?;
     server.runtime.warmup();
     server.start_scheduler();
-    let updater = updater::UpdateManager::new();
-    updater.start_background_checks();
     println!("Nod listening on {}", server.origin);
     loop {
         std::thread::sleep(Duration::from_secs(3600));
@@ -141,7 +140,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = parse_cli_options().map_err(std::io::Error::other)?;
     #[cfg(feature = "desktop")]
     if !opts.headless {
-        return desktop_app::run_desktop(&opts);
+        return desktop_app::run_desktop(&opts).inspect_err(|error| {
+            desktop_app::show_startup_error(&error.to_string());
+        });
     }
     let _ = Arc::strong_count(&Arc::new(opts.port));
     run_headless(&opts)
@@ -248,7 +249,143 @@ mod desktop_app {
         }
     }
 
+    fn desktop_port(host: &str, requested: u16, port_file: &std::path::Path) -> u16 {
+        if requested != 0 {
+            return requested;
+        }
+        std::fs::read_to_string(port_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u16>().ok())
+            .filter(|port| *port != 0 && std::net::TcpListener::bind((host, *port)).is_ok())
+            .unwrap_or(0)
+    }
+
+    fn remember_desktop_port(port_file: &std::path::Path, port: u16) {
+        if let Some(parent) = port_file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(port_file, port.to_string());
+    }
+
+    pub fn show_startup_error(message: &str) {
+        eprintln!("Nod could not start: {message}");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+            };
+            let wide = |text: &str| -> Vec<u16> {
+                std::ffi::OsStr::new(text)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect()
+            };
+            let body = wide(&format!(
+                "Nod could not start.\n\n{message}\n\nIf this keeps happening, reinstall Nod or report a bug with this message."
+            ));
+            let title = wide("Nod");
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    body.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+                );
+            }
+        }
+    }
+
+    const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(180);
+
+    fn shut_down_and_exit(
+        runtime: &Arc<runtime::RuntimeManager>,
+        tray: &Arc<Option<tray::TrayController>>,
+    ) {
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        thread::spawn(|| {
+            thread::sleep(SHUTDOWN_DEADLINE);
+            crate::database::stop();
+            std::process::exit(0);
+        });
+        let runtime = Arc::clone(runtime);
+        let tray = Arc::clone(tray);
+        thread::spawn(move || {
+            if let Err(error) = runtime.stop() {
+                eprintln!(
+                    "Nod quit without stopping its private computer: {}",
+                    error.message
+                );
+            }
+            crate::database::stop();
+            if let Some(t) = tray.as_ref() {
+                t.shutdown();
+            }
+            std::process::exit(0);
+        });
+    }
+
+    fn origin_of(url: &str) -> Option<(String, String)> {
+        let (scheme, rest) = url.split_once("://")?;
+        let authority = rest.split(['/', '?', '#', '\\']).next()?;
+        if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+        Some((scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
+    }
+
+    fn same_origin(url: &str, origin: &str) -> bool {
+        matches!((origin_of(url), origin_of(origin)), (Some(a), Some(b)) if a == b)
+    }
+
+    fn removable_data_directory(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        let refuse = || {
+            format!(
+                "Nod will not delete {} because it does not look like a Nod data folder.",
+                path.display()
+            )
+        };
+        if !path.is_absolute() || path.parent().and_then(|p| p.parent()).is_none() {
+            return Err(refuse());
+        }
+        if !path.join("database").join("state.json").is_file() {
+            return Err(refuse());
+        }
+        Ok(path.to_path_buf())
+    }
+
+    fn claim_desktop_instance(
+        lock_file: &std::path::Path,
+    ) -> Result<Option<std::fs::File>, String> {
+        if let Some(parent) = lock_file.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create the Nod data folder: {error}"))?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_file)
+            .map_err(|error| format!("Could not open the Nod instance lock: {error}"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => {
+                Err(format!("Could not take the Nod instance lock: {error}"))
+            }
+        }
+    }
+
     pub fn run_desktop(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(_instance) = claim_desktop_instance(&db::data_directory().join("desktop.lock"))
+            .map_err(std::io::Error::other)?
+        else {
+            tray::request_show();
+            return Ok(());
+        };
         if std::env::var("DATABASE_URL")
             .ok()
             .filter(|value| !value.trim().is_empty())
@@ -257,7 +394,14 @@ mod desktop_app {
             let url = crate::database::start().map_err(std::io::Error::other)?;
             unsafe { std::env::set_var("DATABASE_URL", url) };
         }
-        let server = server::LocalServer::start_bound(&opts.host, opts.port)?;
+        let port_file = db::data_directory().join("desktop-port");
+        let server = server::LocalServer::start_bound(
+            &opts.host,
+            desktop_port(&opts.host, opts.port, &port_file),
+        )?;
+        if opts.port == 0 {
+            remember_desktop_port(&port_file, server.port);
+        }
 
         let event_loop = EventLoopBuilder::<BridgeEvent>::with_user_event().build();
         let proxy = event_loop.create_proxy();
@@ -430,14 +574,30 @@ mod desktop_app {
         let ipc_origin = server.origin.clone();
 
         let nav_origin = server.origin.clone();
+        let popup_origin = server.origin.clone();
+        let ipc_page_origin = server.origin.clone();
         let devtools = cfg!(debug_assertions) || std::env::var_os("NOD_DEVTOOLS").is_some();
 
-        let webview = WebViewBuilder::new()
+        #[cfg(target_os = "linux")]
+        let mut web_context = wry::WebContext::new(Some(db::data_directory().join("webview")));
+        #[cfg(target_os = "linux")]
+        let builder = WebViewBuilder::new_with_web_context(&mut web_context);
+        #[cfg(not(target_os = "linux"))]
+        let builder = WebViewBuilder::new();
+        let webview = builder
             .with_url(&initial_url)
             .with_background_color(initial_bg)
             .with_devtools(devtools)
             .with_initialization_script(&init_script)
-            .with_navigation_handler(move |uri| uri.starts_with(&nav_origin))
+            .with_navigation_handler(move |uri| same_origin(&uri, &nav_origin))
+            .with_new_window_req_handler(move |uri, _| {
+                if !same_origin(&uri, &popup_origin)
+                    && (uri.starts_with("https://") || uri.starts_with("http://"))
+                {
+                    let _ = windows::open_url(&uri);
+                }
+                wry::NewWindowResponse::Deny
+            })
             .with_permission_handler(|kind| match kind {
                 PermissionKind::Microphone
                 | PermissionKind::Notifications
@@ -445,6 +605,9 @@ mod desktop_app {
                 _ => PermissionResponse::Default,
             })
             .with_ipc_handler(move |req| {
+                if !same_origin(&req.uri().to_string(), &ipc_page_origin) {
+                    return;
+                }
                 let Ok(msg) = serde_json::from_str::<IpcMessage>(req.body()) else {
                     return;
                 };
@@ -506,9 +669,8 @@ mod desktop_app {
                 if loop_tray.is_some() {
                     window.set_visible(false);
                 } else {
-                    let _ = shutdown_runtime.stop();
-                    crate::database::stop();
-                    *control_flow = ControlFlow::Exit;
+                    window.set_visible(false);
+                    shut_down_and_exit(&shutdown_runtime, &loop_tray);
                 }
             }
             Event::WindowEvent {
@@ -539,9 +701,8 @@ mod desktop_app {
                     if loop_tray.is_some() {
                         window.set_visible(false);
                     } else {
-                        let _ = shutdown_runtime.stop();
-                        crate::database::stop();
-                        *control_flow = ControlFlow::Exit;
+                        window.set_visible(false);
+                        shut_down_and_exit(&shutdown_runtime, &loop_tray);
                     }
                 }
                 WindowCommand::Drag => {
@@ -561,12 +722,8 @@ mod desktop_app {
             }
             Event::UserEvent(BridgeEvent::TrayRestartToUpdate) => {
                 if loop_updater.restart_and_apply().is_ok() {
-                    if let Some(t) = loop_tray.as_ref() {
-                        t.shutdown();
-                    }
-                    let _ = shutdown_runtime.stop();
-                    crate::database::stop();
-                    *control_flow = ControlFlow::Exit;
+                    window.set_visible(false);
+                    shut_down_and_exit(&shutdown_runtime, &loop_tray);
                 } else {
                     window.set_minimized(false);
                     window.set_visible(true);
@@ -574,17 +731,8 @@ mod desktop_app {
                 }
             }
             Event::UserEvent(BridgeEvent::QuitApp) => {
-                if shutdown_runtime.stop().is_ok() {
-                    if let Some(t) = loop_tray.as_ref() {
-                        t.shutdown();
-                    }
-                    crate::database::stop();
-                    *control_flow = ControlFlow::Exit;
-                } else {
-                    window.set_minimized(false);
-                    window.set_visible(true);
-                    window.set_focus();
-                }
+                window.set_visible(false);
+                shut_down_and_exit(&shutdown_runtime, &loop_tray);
             }
             Event::UserEvent(BridgeEvent::SetDarkChrome(is_dark)) => {
                 #[cfg(target_os = "windows")]
@@ -744,18 +892,25 @@ mod desktop_app {
                 Ok(json!({ "ok": true }))
             }
             "desktop:remove-all-data" => {
-                runtime.stop().map_err(|err| err.message)?;
-                store.clear("messages");
-                store.clear("tasks");
-                store.clear("jobs");
-                store.clear("memories");
-                store.clear("memory_settings");
-                let mut session = api::session_state(store);
-                if let Some(obj) = session.as_object_mut() {
-                    obj.insert("onboardingCompleted".to_string(), json!(false));
-                }
-                store.set_setting("session", &session);
-                live.notify("session");
+                let data = removable_data_directory(&db::data_directory())?;
+                let exe = std::env::current_exe()
+                    .map_err(|error| format!("Could not find Nod's program file: {error}"))?;
+                let webview = exe.with_extension("exe.WebView2");
+                runtime
+                    .remove_private_computer()
+                    .map_err(|err| err.message)?;
+                updater::run_after_exit(
+                    "Remove-Item -LiteralPath $env:NOD_RESET_DATA -Recurse -Force -ErrorAction SilentlyContinue; \
+                    Remove-Item -LiteralPath $env:NOD_RESET_WEBVIEW -Recurse -Force -ErrorAction SilentlyContinue; \
+                    Start-Process -FilePath $env:NOD_RESET_EXE",
+                    "rm -rf -- \"$NOD_RESET_DATA\"; exec \"$NOD_RESET_EXE\"",
+                    &[
+                        ("NOD_RESET_DATA", &data),
+                        ("NOD_RESET_WEBVIEW", &webview),
+                        ("NOD_RESET_EXE", &exe),
+                    ],
+                )?;
+                let _ = proxy.send_event(BridgeEvent::QuitApp);
                 Ok(json!({ "ok": true }))
             }
             "desktop:get-chat-cursor" => {
@@ -1141,6 +1296,72 @@ mod desktop_app {
             assert!(script.contains("updateStatus"));
             assert!(script.contains("onUpdateStatus"));
             assert!(script.contains("restartUpdate"));
+        }
+
+        #[test]
+        fn desktop_port_reuses_the_saved_port_and_falls_back_when_taken() {
+            let dir = std::env::temp_dir().join(format!("nod-port-{}", std::process::id()));
+            let file = dir.join("desktop-port");
+            assert_eq!(desktop_port("127.0.0.1", 0, &file), 0);
+            let free = std::net::TcpListener::bind(("127.0.0.1", 0))
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            remember_desktop_port(&file, free);
+            assert_eq!(desktop_port("127.0.0.1", 0, &file), free);
+            let held = std::net::TcpListener::bind(("127.0.0.1", free)).unwrap();
+            assert_eq!(desktop_port("127.0.0.1", 0, &file), 0);
+            drop(held);
+            assert_eq!(desktop_port("127.0.0.1", 4999, &file), 4999);
+            std::fs::write(&file, "not a port").unwrap();
+            assert_eq!(desktop_port("127.0.0.1", 0, &file), 0);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn only_the_exact_app_origin_may_navigate_or_call_ipc() {
+            let app = "http://127.0.0.1:4321";
+            assert!(same_origin("http://127.0.0.1:4321/", app));
+            assert!(same_origin(
+                "http://127.0.0.1:4321/__nod_boot?t=x&next=/",
+                app
+            ));
+            assert!(same_origin("http://127.0.0.1:4321", app));
+            assert!(!same_origin("http://127.0.0.1:4321@evil.example/", app));
+            assert!(!same_origin("http://127.0.0.1:43210/", app));
+            assert!(!same_origin("https://127.0.0.1:4321/", app));
+            assert!(!same_origin("http://127.0.0.1:4321.evil.example/", app));
+            assert!(same_origin("http://127.0.0.1:4321\\@evil.example/", app));
+            assert!(!same_origin("http://evil.example\\@127.0.0.1:4321/", app));
+            assert!(!same_origin("about:blank", app));
+            assert!(!same_origin("data:text/html,x", app));
+        }
+
+        #[test]
+        fn remove_all_data_only_deletes_a_nod_data_folder() {
+            let root = std::env::temp_dir().join(format!("nod-reset-{}", std::process::id()));
+            let data = root.join("Nod");
+            std::fs::create_dir_all(data.join("database")).unwrap();
+            assert!(removable_data_directory(&data).is_err());
+            std::fs::write(data.join("database").join("state.json"), "{}").unwrap();
+            assert_eq!(removable_data_directory(&data).unwrap(), data);
+            assert!(removable_data_directory(std::path::Path::new("nod-data")).is_err());
+            let drive_root = std::path::Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+            assert!(removable_data_directory(drive_root).is_err());
+            let _ = std::fs::remove_dir_all(root);
+        }
+
+        #[test]
+        fn second_desktop_instance_is_refused_until_the_first_exits() {
+            let dir = std::env::temp_dir().join(format!("nod-lock-{}", std::process::id()));
+            let file = dir.join("desktop.lock");
+            let first = claim_desktop_instance(&file).unwrap();
+            assert!(first.is_some());
+            assert!(claim_desktop_instance(&file).unwrap().is_none());
+            drop(first);
+            assert!(claim_desktop_instance(&file).unwrap().is_some());
+            let _ = std::fs::remove_dir_all(dir);
         }
 
         #[test]

@@ -15,6 +15,7 @@ FROM rust:1-alpine AS rs-build
 RUN apk add --no-cache musl-dev
 WORKDIR /app
 COPY src/apps ./src/apps
+COPY desktop/release.json ./desktop/release.json
 COPY nod-rs ./nod-rs
 COPY --from=ui-build /app/nod-rs/web ./nod-rs/web
 RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features --locked

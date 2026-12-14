@@ -2,6 +2,9 @@ import appPages from './app-pages.json' with { type: 'json' };
 
 export { appPages };
 
+export const botIdOf = (path: string) =>
+  /^\/bot\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path)?.[1];
+
 export function preparedWorkId(path: string) {
   return (
     /^\/prepared\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.exec(
@@ -21,6 +24,12 @@ export const appPageLinks = Object.entries(appPages)
   .map(([path, label]) => `[${label}](${path})`)
   .join(', ');
 
-export function appPageUrl(path: NonNullable<ReturnType<typeof appPagePath>>) {
-  return `https://nod.n8n.io/docs/open/#${path}`;
+export function appPageLocation(path: NonNullable<ReturnType<typeof appPagePath>>) {
+  return `Nod > ${Object.hasOwn(appPages, path) ? appPages[path as keyof typeof appPages] : 'Prepared work'}`;
+}
+
+export const projectUrl = 'https://github.com/amr-ahmed-exe/nod';
+
+export function docsPageUrl(file: string) {
+  return `${projectUrl}/blob/main/docs/src/content/docs/${file}`;
 }

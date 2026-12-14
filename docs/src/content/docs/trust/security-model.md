@@ -79,6 +79,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - API text in JSON bodies, voice message details, query values and route values cannot contain a null character (U+0000). Nod refuses the text with HTTP 400 before storage and leaves the submitted text unchanged.
 - The Windows window runs in WebView2 with a private bootstrap token created at each launch. The token is exchanged for a `HttpOnly; SameSite=Strict` cookie, and the bootstrap URL is single use. A website in your normal browser can't use the token.
 - The server listens on loopback in desktop mode. A self-hosted server needs `NOD_AUTH_TOKEN` and `NOD_PUBLIC_URL`. It checks `Host` and `Origin`; a host that doesn't match is refused even when the token is right.
+- On a self-hosted server, a browser page visit without the owner key gets only the sign-in page. The privacy page and the connection result page stay open. The web app's scripts and styles contain no owner data; every `/api` request still needs the key.
 - The browser helper's routes under `/api/helper` and `/api/helper-pairing` skip the owner key because the helper can't hold it. They accept only POST requests to `127.0.0.1` by that address from a loopback peer, refuse a browser page's origin, and need a paired helper's signed, encrypted, single-use request. The helper's key is saved only sealed under the `job-helper.key` file in the data folder, so a copy of the database cannot sign one (see [Job search](/use/job-search/#browser-helper)).
 - A self-hosted server keeps its data in named volumes and reaches the workspace and browser only through the restricted Docker proxy. Neither container gets a Docker socket or provider key.
 - Network access requires an explicit server token and HTTPS. The server checks the request's host and browser origin against its configured public address.
@@ -103,9 +104,9 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 ## Report a vulnerability
 
-Report it privately through [GitHub private vulnerability reporting](https://github.com/amr-ahmed-exe/nod/security/advisories/new), or through n8n's [Vulnerability Disclosure Program](https://n8n.io/report-a-vulnerability/). Don't open a public issue, and never include real passwords, keys or other people's data.
+Report it privately through [GitHub private vulnerability reporting](https://github.com/amr-ahmed-exe/nod/security/advisories/new), as this repository's [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md) describes. Upstream n8n doesn't handle reports for this fork. Don't open a public issue, and never include real passwords, keys or other people's data.
 
-The team aims to acknowledge your report within 3 business days and to share a first assessment within 10 business days. Confirmed issues get a GitHub security advisory. Read the full [security policy](https://github.com/amr-ahmed-exe/nod/blob/main/SECURITY.md) for scope and research rules.
+The team aims to acknowledge your report within 3 business days and to share a first assessment within 10 business days. Confirmed issues get a GitHub security advisory. The security policy also covers scope and research rules.
 
 ## Where this is enforced
 

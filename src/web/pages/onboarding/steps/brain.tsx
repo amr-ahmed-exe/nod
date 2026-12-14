@@ -13,7 +13,12 @@ import {
   ChevronRight,
   LoaderCircle,
 } from '../../../components/icons';
-import type { ModelConnection, ModelProvider, ModelsResponse } from '../../../../shared/models';
+import type {
+  ModelConnection,
+  ModelProvider,
+  ModelsResponse,
+  SignInModelProvider,
+} from '../../../../shared/models';
 import { describeModelFailure } from '../../../../shared/model-quota';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
@@ -37,6 +42,7 @@ import {
   modelReady,
   modelSelection,
   noKeySettings,
+  offersModelSignIn,
   recommendedModel,
   useModelSignIn,
   useModels,
@@ -48,11 +54,8 @@ import { pageDataCache } from '../../../lib/page-data-cache';
 import type { StepProps } from '..';
 import { Rise } from '../../../components/motion';
 import { Bubble, Footer, Messages, useReveal, type RevealStep } from '../motion';
-import { desktopRuntimeAvailable } from '../../../lib/desktop';
 
 const sequence: RevealStep[] = [{ typing: 450 }, { wait: 200 }, { wait: 300 }];
-
-type SignInProvider = 'openai' | 'anthropic' | 'openrouter';
 
 const providers = modelProviders.map((provider) => ({
   provider,
@@ -63,10 +66,9 @@ const providers = modelProviders.map((provider) => ({
 const common = providers.filter((item) => item.common);
 
 function providerHint(provider: ModelProvider) {
-  if (provider === 'openai') return 'Sign in with your ChatGPT Plus or Pro plan, no extra cost';
-  if (provider === 'anthropic' && signsIn('anthropic'))
-    return 'Use your Claude Pro or Max plan through Claude Code';
-  return undefined;
+  return offersModelSignIn(provider)
+    ? 'Use your Claude Pro or Max plan through Claude Code'
+    : undefined;
 }
 
 const placeholders: Partial<Record<ModelProvider, string>> = {
@@ -80,14 +82,6 @@ const depth = { list: 0, setup: 1, done: 2 } as const;
 const checkWaitMs = 20_000;
 
 type View = keyof typeof depth;
-
-function signsIn(provider: ModelProvider): provider is SignInProvider {
-  return (
-    provider === 'openai' ||
-    (provider === 'anthropic' && desktopRuntimeAvailable()) ||
-    provider === 'openrouter'
-  );
-}
 
 function ownerChooses(source: ModelConnection) {
   return (
@@ -195,7 +189,7 @@ function useConnect() {
     }
   }
 
-  function signIn(provider: SignInProvider) {
+  function signIn(provider: SignInModelProvider) {
     setKeyError('');
     void flow.connect(provider);
   }
@@ -272,58 +266,16 @@ function ConnectButton({
 }
 
 function Waiting({ c }: { c: Connect }) {
-  const [callback, setCallback] = useState('');
   return (
     <div className="ob-brain-status">
       <Spinner />
       <p className="ob-brain-wait">
-        {c.flow.signIn && !c.flow.signIn.url
-          ? 'Connecting through Claude Code. If it opens a sign-in page in your browser, finish there, then come back here.'
-          : 'Finish signing in, then come back here.'}
+        Connecting through Claude Code. If it opens a sign-in page in your browser, finish there,
+        then come back here.
       </p>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={c.locked}
-        onClick={() => void c.flow.cancel().then((done) => done && setCallback(''))}
-      >
+      <Button variant="ghost" size="sm" disabled={c.locked} onClick={() => void c.flow.cancel()}>
         Cancel
       </Button>
-      {c.flow.signIn?.url && c.flow.signIn.provider !== 'anthropic' && (
-        <details className="ob-brain-fallback">
-          <summary>Sign-in page didn’t open?</summary>
-          <p>
-            <button type="button" className="ob-link" onClick={c.flow.reopen}>
-              Open it again
-            </button>{' '}
-            or paste the address your browser ended up on.
-          </p>
-          <form
-            className="ob-brain-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const url = callback;
-              setCallback('');
-              void c.flow.complete(url);
-            }}
-          >
-            <Input
-              type="url"
-              required
-              autoComplete="off"
-              placeholder="Paste the address here"
-              aria-label="Sign-in address"
-              value={callback}
-              disabled={c.locked}
-              data-analytics-private
-              onChange={(event) => setCallback(event.target.value)}
-            />
-            <Button type="submit" variant="outline" disabled={c.locked}>
-              Finish
-            </Button>
-          </form>
-        </details>
-      )}
       <Problem>{c.models.error}</Problem>
     </div>
   );
@@ -486,25 +438,17 @@ function ServerForm({ c, provider }: { c: Connect; provider: 'compatible' | 'bif
   );
 }
 
-function SignInFirst({ c, provider }: { c: Connect; provider: SignInProvider }) {
+function SignInFirst({ c, provider }: { c: Connect; provider: SignInModelProvider }) {
   const [key, setKey] = useState(false);
   return (
     <div className="ob-brain-signin">
       <div className="ob-brain-oauth">
         <Button disabled={c.locked} autoFocus onClick={() => c.signIn(provider)}>
           <Logo provider={provider} size={18} />
-          {provider === 'openai'
-            ? 'Sign in with ChatGPT'
-            : provider === 'anthropic'
-              ? 'Sign in with Claude'
-              : 'Sign in to OpenRouter'}
+          Sign in with Claude
         </Button>
         <p className="ob-brain-note">
-          {provider === 'openai'
-            ? 'Uses your ChatGPT Plus or Pro plan.'
-            : provider === 'anthropic'
-              ? 'Uses your Claude Pro or Max plan through Claude Code on this computer.'
-              : 'Creates a key for me and uses your OpenRouter credits.'}
+          Uses your Claude Pro or Max plan through Claude Code on this computer.
         </p>
       </div>
       <Problem>{c.models.error}</Problem>
@@ -532,7 +476,7 @@ function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
   if (c.signingIn) return <Waiting c={c} />;
   if (provider === 'compatible' || provider === 'bifrost')
     return <ServerForm c={c} provider={provider} />;
-  if (signsIn(provider)) return <SignInFirst c={c} provider={provider} />;
+  if (offersModelSignIn(provider)) return <SignInFirst c={c} provider={provider} />;
   return <KeyForm c={c} provider={provider} autoFocus />;
 }
 

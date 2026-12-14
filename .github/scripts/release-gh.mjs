@@ -120,3 +120,44 @@ export function checkRemote(root, repo, plan, published) {
   }
   return release;
 }
+
+export function findTestedRun(runs, treeOf, tree) {
+  return (
+    runs.find(
+      (run) => run.conclusion === 'success' && run.headSha && treeOf(run.headSha) === tree,
+    ) || null
+  );
+}
+
+export function testedCiRun(repo, source) {
+  const trees = new Map();
+  const treeOf = (sha) => {
+    if (!trees.has(sha)) {
+      const result = ghStatus([
+        'api',
+        'repos/' + repo + '/commits/' + sha,
+        '--jq',
+        '.commit.tree.sha',
+      ]);
+      trees.set(sha, result.status === 0 ? result.stdout.trim() : null);
+    }
+    return trees.get(sha);
+  };
+  const tree = treeOf(source);
+  if (!tree) fail('Could not read the tree of ' + source + '.');
+  const runs = ghJson([
+    'run',
+    'list',
+    '-R',
+    repo,
+    '-w',
+    'ci.yml',
+    '-s',
+    'success',
+    '-L',
+    '40',
+    '--json',
+    'databaseId,headSha,conclusion,event',
+  ]);
+  return findTestedRun(runs, treeOf, tree);
+}

@@ -9,15 +9,17 @@ A bot is a [chat](/use/chat/) with a profile: a name, a picture, a line about wh
 
 ## Make a bot
 
-Select **New nod** at the top of the sidebar. A dialog opens with a name and a picture picked for you. Change either, then create it. Its chat opens, and your first message there starts it. A bot's name is up to 60 characters and no two bots share one.
+Select **New nod** at the top of the sidebar. A dialog opens with a name and a picture picked for you. Change either, then create it. Its chat opens, and your first message there starts it. A bot's name is up to 24 characters, needs at least one letter, number or symbol, and no two bots share one.
 
-Open a bot's chat and use its panel to set what it's for and its instructions (up to 4,000 characters). Nod follows them for focus, tone and method in that chat. They never give permission: actions still need your words or your yes. Right-click a bot in the sidebar to **Edit** or **Remove** it.
+A picture is an emoji, an image you upload, or a 3D character folded from paper in the color you pick. Under **Style** in the avatar editor, **Paper** draws folded card with light and shadow and **Flat** draws plain shapes; the choice applies to every avatar on this computer. If your computer has no graphics card the app can draw with, or the characters take more than 10 seconds to prepare, Nod shows each bot's first letter instead and tries again a week later.
+
+Open a bot's chat and use its panel to set what it's for and its instructions (up to 2,000 characters). Nod follows them for focus, tone and method in that chat. They never give permission: actions still need your words or your yes. Right-click a bot in the sidebar to **Edit** or **Remove** it.
 
 You can also ask Nod in chat to list, make, change or archive a bot. Changing your bots changes Nod's own settings, so it goes through the [action check](/trust/approvals/): when your latest message asks for exactly that change, it runs; otherwise a card shows the settings and nothing changes until you approve it. It never runs in a schedule or other background work.
 
 ## Remove a bot
 
-**Remove** archives the bot. It stops the bot's running turns, removes the schedules that run as it, closes its browser and removes its downloads and its own browser profile with its cookies, and takes it out of its rooms. Its chat stays out of sight. If the private browser isn't ready, Nod finishes the clean-up the next time it is, including after a restart.
+**Remove** archives the bot. It stops the bot's running turns, expires the approvals waiting in its chat, removes the schedules that run as it, closes its browser and removes its downloads and its own browser profile with its cookies, and takes it out of its rooms. Its chat stays out of sight, and if it was open, the app goes back to Nod. Its workspace files and the memory notes it saved stay. If the private browser isn't ready, Nod finishes the clean-up the next time it is, including after a restart.
 
 ## Memory
 
@@ -49,7 +51,7 @@ Each bot writes inside its own folder in the workspace, `bots/<bot id>/`, and ke
 
 ## Limits
 
-- A name is up to 60 characters and instructions up to 4,000.
+- A name is up to 24 characters and instructions up to 2,000.
 - A room holds up to 8 bots and a message chains through at most 4 bots.
 - A room runs at most 30 bot turns an hour.
 

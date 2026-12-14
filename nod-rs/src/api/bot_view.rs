@@ -6,6 +6,7 @@ use std::collections::HashMap;
 const QUESTION_CHARS: usize = 400;
 const LINE_CHARS: usize = 200;
 const RECENT_MESSAGES: i64 = 12;
+const RECENT_TURNS: i64 = 20;
 
 fn one_line(value: &str, limit: usize) -> String {
     let flat = value.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -48,25 +49,39 @@ fn visible_after(message: &Value, cleared: &str) -> bool {
     !hidden && (cleared.is_empty() || text(message, "createdAt").as_str() >= cleared)
 }
 
+fn same_session(newer: &Value, turn: &Value) -> bool {
+    let (newer, turn) = (text(newer, "sessionId"), text(turn, "sessionId"));
+    newer.is_empty() || turn.is_empty() || newer == turn
+}
+
+fn current_turn(turns: &[Value]) -> Option<&Value> {
+    let open_question = turns.iter().enumerate().find(|(index, turn)| {
+        text(turn, "status") == "waiting"
+            && !turns[..*index]
+                .iter()
+                .any(|newer| same_session(newer, turn))
+    });
+    open_question
+        .map(|(_, turn)| turn)
+        .or_else(|| turns.iter().find(|turn| text(turn, "status") == "running"))
+        .or_else(|| turns.first())
+}
+
 fn status_and_question(store: &Store, thread: &str) -> (&'static str, Value) {
-    let Some(turn) = store
-        .newest_in_thread("turns", thread, 1)
-        .into_iter()
-        .next()
-    else {
+    let turns = store.newest_in_thread("turns", thread, RECENT_TURNS);
+    let Some(turn) = current_turn(&turns) else {
         return ("idle", Value::Null);
     };
-    match text(&turn, "status").as_str() {
+    match text(turn, "status").as_str() {
         "queued" | "running" => ("working", Value::Null),
         "failed" => ("failed", Value::Null),
         "waiting" => {
-            let turn_id = text(&turn, "id");
             let question = store
-                .newest_in_thread("messages", thread, RECENT_MESSAGES)
+                .newest_by_field("messages", "turnId", &text(turn, "id"), RECENT_MESSAGES)
                 .into_iter()
                 .find(|message| {
-                    text(message, "turnId") == turn_id
-                        && text(message, "role") == "assistant"
+                    text(message, "role") == "assistant"
+                        && visible_after(message, "")
                         && !text(message, "text").trim().is_empty()
                 })
                 .map(|message| json!(one_line(&text(&message, "text"), QUESTION_CHARS)))
@@ -218,4 +233,54 @@ pub fn summaries(store: &Store) -> Vec<Value> {
             .then_with(|| text(a, "id").cmp(&text(b, "id")))
     });
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(store: &Store, id: &str, session: &str, status: &str, at: &str) {
+        store
+            .put(
+                "turns",
+                id,
+                &json!({ "id": id, "threadId": "bot-thread", "sessionId": session, "status": status, "createdAt": at }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn an_open_question_outranks_newer_work_until_its_own_session_moves_on() {
+        let store = Store::open_in_memory().unwrap();
+        turn(&store, "asked", "chat", "waiting", "2026-01-01T00:00:01Z");
+        store
+            .put(
+                "messages",
+                "question",
+                &json!({ "id": "question", "threadId": "bot-thread", "turnId": "asked", "role": "assistant", "text": "Which  day?", "createdAt": "2026-01-01T00:00:02Z" }),
+            )
+            .unwrap();
+        turn(&store, "task", "task", "running", "2026-01-01T00:00:03Z");
+        turn(&store, "done", "other", "succeeded", "2026-01-01T00:00:04Z");
+        assert_eq!(
+            status_and_question(&store, "bot-thread"),
+            ("needs_you", json!("Which day?"))
+        );
+        turn(
+            &store,
+            "answered",
+            "chat",
+            "succeeded",
+            "2026-01-01T00:00:05Z",
+        );
+        assert_eq!(
+            status_and_question(&store, "bot-thread"),
+            ("working", Value::Null)
+        );
+        turn(&store, "task", "task", "succeeded", "2026-01-01T00:00:03Z");
+        assert_eq!(
+            status_and_question(&store, "bot-thread"),
+            ("idle", Value::Null)
+        );
+    }
 }

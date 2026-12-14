@@ -41,7 +41,7 @@ On a Linux source or self-hosted server, check that the server user owns and can
 
 ### The port is in use
 
-Another program uses port `4310`. Set another `PORT` in `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes). Update the browser address and any SSH tunnel to match.
+Another program uses the server's port: `4310` in the self-hosting stack, or `3000` for a headless binary started without `--port`. For the stack, set another `PORT` in its `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes). For a direct run, pass `--port` or set `PORT`. Update the browser address and any SSH tunnel to match.
 
 ### This host is not permitted.
 
@@ -60,12 +60,6 @@ Use `NOD_AUTH_TOKEN` from the server's private `.env`, without surrounding quote
 The release is signed by the publisher chosen for the release, but SmartScreen can still warn about a new version. Select **More info → Run anyway** only when the file came from the official Nod releases page.
 
 A managed PC may need approval from your IT team before it runs an unrecognized app.
-
-### Nod could not unlock your saved server token
-
-Select **Reconnect to server** and enter the same server address and `NOD_AUTH_TOKEN`. The app checks the connection before saving the token again with Windows DPAPI.
-
-Sign in to the same Windows account that saved the token and retry. Windows DPAPI doesn't let another account or another computer read it. Your assistant, chats, files and connected accounts are on the server. Reconnecting keeps them and your separate local assistant. Don't delete the local profile or reset the server to fix this error.
 
 ### Not enough free space to install the runtime
 
@@ -115,13 +109,13 @@ If the same error returns, the computer's disk may be damaged. Select **Show sta
 
 ### Windows keeps offering the same update
 
-Quit Nod from the tray, then download and run the newest installer over the existing app. Don't uninstall or delete your data first. If Windows blocks the installer, check the publisher and the file's signature before allowing it.
+Choose **Turn Off Nod** in the tray menu, then download and run the newest installer over the existing app. Don't uninstall or delete your data first. If Windows blocks the installer, check the publisher and the file's signature before allowing it.
 
 ## Server
 
 ### A request is rejected as too large or too slow
 
-Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that keeps arriving but takes longer than five minutes gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it, so a proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and replies that carry a file download are never compressed or buffered.
+Nod reads a request body only up to a fixed size: 1 MiB for ordinary requests, 4 MiB for feedback and 16 MiB for uploads. A larger body gets HTTP 413 with the limit for that route. A body that keeps arriving but takes longer than five minutes gets HTTP 408, and one that breaks off gets HTTP 400 with the network error. JSON, text, script and SVG replies and the web app's files are compressed with gzip when the client accepts it. The web app's startup files are sent as Brotli copies made at build time when the client accepts Brotli. A proxy in front of Nod must not strip `Accept-Encoding`. The live event stream and replies that carry a file download are never compressed or buffered.
 
 ### The server container is unhealthy
 
@@ -147,6 +141,10 @@ The server runs as an unprivileged user and writes profiles, logs and workspace 
 The PostgreSQL database is in `postgres-data`; saved Vault values are inside it. Restore that volume with the same owner and permissions it had. On Linux the values are not re-encrypted with a separate key, so a database copy is as sensitive as the live server.
 
 There's no tested downgrade. Keep the source revision with the data and [back up both](/deploy/server-operations/#back-up) before updating.
+
+### The desktop app says its database could not start
+
+On Windows, Nod shows a message with the reason when its database can't start. If it says database files are missing from the installation, security software may have quarantined them; restore them or run the installer again. If it says Windows could not load a required library (0xC0000135), install the latest Microsoft Visual C++ Redistributable (x64) or run the installer again. The installer stops when its database files did not install completely.
 
 ### A backup or restore command fails
 
@@ -192,8 +190,6 @@ For HTTPS, use your public origin, such as `https://nod.example.com`. For an SSH
 
 Start a fresh connection from **Apps**. Keep its first page open and select **Continue to sign in**. Allow popups for Nod if no sign-in window opens. A page opened before a server restart or URL change cannot complete the connection.
 
-ChatGPT model sign-in uses a separate flow. Follow its [remote callback instructions](/connect/models/#connect-a-service); you don't need to expose its callback port publicly.
-
 ## Channels
 
 ### WhatsApp Cloud API needs a public HTTPS callback
@@ -210,7 +206,7 @@ The bot was set up with a webhook elsewhere. Remove that webhook to use local po
 
 ### A scheduled task didn't run
 
-For a local desktop assistant, scheduled tasks run only while Nod is open and your computer is awake. Closing the window keeps Nod running in the notification area, but **Quit Nod** stops it. **Open at login** is on after setup; keep it on in **Settings → General** if you rely on schedules. After a restart or power cut, Nod starts only once you sign in to your computer. For a remote assistant, check that the server is running; closing a desktop client does not stop its schedules.
+For a local desktop assistant, scheduled tasks run only while Nod is open and your computer is awake. Closing the window keeps Nod running in the notification area, but **Turn Off Nod** in the tray menu stops it. **Open at login** is on after setup; keep it on in **Settings → General** if you rely on schedules. After a restart or power cut, Nod starts only once you sign in to your computer. For a self-hosted server, check that the server is running.
 
 A run that starts while the computer has no internet connection, such as right after it wakes, fails with "Nod couldn't reach Anthropic because this computer had no internet connection", naming your model provider, with the code (such as `ENOTFOUND`) beside it. The chat shows when the run was due, which runs were skipped and when Nod tried. OpenAI-compatible and Azure OpenAI connections keep their usual error, because their address may be wrong, and so do providers that report no network code, such as Google. Nod doesn't run it again on its own; select **Run now** once you're online, or wait for the next run. To keep schedules running while your computer sleeps, [run Nod on a server](/deploy/self-host/).
 

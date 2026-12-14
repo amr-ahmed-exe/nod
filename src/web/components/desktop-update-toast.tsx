@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowUp } from './icons';
-import { Button } from './ui';
+import { ArrowUp } from './core-icons';
+import { docsPageUrl, projectUrl } from '../../shared/app-links';
+import { Button } from './controls';
 import {
   desktopUpdateStatus,
   downloadDesktopUpdate,
@@ -74,7 +75,7 @@ export function DesktopUpdateToast() {
           <p>
             Nod will update when you quit. You can also restart now.{' '}
             <a
-              href={`https://github.com/n8n-io/nod/releases/tag/nod-v${encodeURIComponent(version)}`}
+              href={`${projectUrl}/releases/tag/nod-v${encodeURIComponent(version)}`}
               target="_blank"
               rel="noreferrer"
             >
@@ -110,7 +111,7 @@ export function DesktopUpdateToast() {
               size="sm"
               render={
                 <a
-                  href="https://nod.n8n.io/docs/get-started/install-desktop/"
+                  href={docsPageUrl('get-started/install-desktop.mdx')}
                   target="_blank"
                   rel="noreferrer"
                   onClick={(event) => {

@@ -59,6 +59,56 @@ To check the browser image recipe:
 pnpm run check:browser
 ```
 
+### Check startup size
+
+The web build follows static imports and counts each generated script and style once. The chat limit includes the web entry, the workspace and the optional 3D avatar renderer.
+
+- Sign-in can use 63,000 bytes before compression and 19,000 bytes with Brotli. The sign-in page loads every color theme, including AMOLED, semi-AMOLED and Catppuccin Mocha.
+- The scripts and styles for the first messages and the editor can use 500,000 bytes before compression and 140,000 bytes with Brotli. The full chat limit also includes these files.
+- The web entry for a user who has signed in can use 550,000 bytes before compression and 150,000 bytes with Brotli.
+- The web entry and the shared workspace can use 1,000,000 bytes before compression and 275,000 bytes with Brotli.
+- Chat can use 1,790,000 bytes before compression and 485,000 bytes with Brotli.
+- With usage sharing on, chat can use 2,200,000 bytes before compression and 590,000 bytes with Brotli.
+- With surveys enabled, chat can use 2,350,000 bytes before compression and 640,000 bytes with Brotli.
+
+The build saves Brotli copies of web startup files of 1,024 bytes or more. The Brotli check counts smaller files at their full size. The Rust server sends the Brotli copy when the browser accepts Brotli and compresses other text files with gzip. It sends HTML with `Cache-Control: no-cache` because the page can change when the user signs in.
+
+If the build exceeds a limit, check which imports brought a page or a tool into startup. Load the feature and its styles when the user opens it. Keep shared controls and styles available to all the pages that use them. Import icons used at startup from `common-icons.ts` so the full icon catalog stays out of the workspace.
+
+Check the Network panel with an empty browser cache and again after a reload. Include scripts and styles that load after the session check. Check a text chat first. Then open a chat with HTML, audio, stickers and a chart to check the files that load on demand. Check that the composer accepts input while the chart loads. Open the bot settings, the avatar editor and the new room dialog. Check that Escape closes each panel and that the name field has focus when you create a bot. The browser can reuse versioned files until a build changes their names.
+
+On a self-hosted server, a browser visit without a session gets a small sign-in page. The build makes the form from the React component. Check that the form works before the browser downloads React. Try an invalid token, then a valid token. Check that only one request goes to `/api/access` for each attempt. Open an access link. Check that the browser removes the key from the address and opens the app. The privacy page must also work without a session. The desktop app and requests without browser navigation headers use the full web entry.
+
+For a signed-in browser visit to `/`, the server sends the chat page. The browser can then download the editor during the session check. The page has no user data. Check that it shows no messages or drafts until the session check confirms the owner and setup. The sign-in page must skip the editor. Open Settings, Pages, Scheduled, Jobs, Apps, Channels, Usage and Vault from a new tab. Each page must skip the chat editor until you open a chat.
+
+Check that the browser starts the session check before it needs React. If you open a link with an access key, the access request must finish first. At `/`, the first session request includes `X-Nod-Initial-State: chat`. Check that other pages omit this header. After onboarding, the server includes the main chat in `initialState`. If the chat read fails, the session omits it and the browser uses `/api/state`, which reports the specific error. Check that an account change during startup cancels the old requests and discards the old chat.
+
+Open an idle text chat with a valid session. Delay the workspace script. Up to six recent messages and the editor can appear first. Type a draft, select a word and let the workspace load. Check the selection and undo the edit. Try this with an input method that combines keystrokes into a character. The editor must wait for the character before it moves.
+
+Press Enter while the workspace loads. The message must wait for the chat controls. Select Cancel and check that the browser sends no message. Repeat without cancellation and check for one message request. Change the account or thread before the workspace opens and check that the draft and send request do not go to the new chat.
+
+Check that the full controls open directly for pending approvals, verification requests, active work and recent attachments. Try a draft with a reply or a file. Check the desktop app separately. It uses the regular web entry.
+
+Type a plain draft in chat and in the feedback form. The formatting menu script must load only when you select text. Delay the script. Select a word and use Control+K or Command+K. Type the link immediately. Check that the selected word stays in the draft. Block the script and check that you can still edit the draft.
+
+Count fonts separately from scripts and styles. Start with a basic Latin chat and a code sample. Check that each font loads once. Add accented letters, combining marks and Cyrillic text. Check the line breaks and spacing after the full fonts load. Block the small files and check that the full fonts still work.
+
+When the event stream opens, its first refresh carries the event revision that `/api/state` also returns. Any event other than a trace changes the revision. An idle chat needs one state read. If the session includes the chat, the browser skips the first request to `/api/state`. If the chat changes before the stream opens, the client must read the state again. Check reconnection and account changes separately.
+
+### Update the web fonts
+
+If you change Geist or Geist Mono, make the small files again from the full fonts. Keep `public/fonts/Geist-OFL.txt` with them. Use the character ranges in `src/web/lib/fonts.ts`. The current files use FontTools 4.69.1 and Brotli 1.2.1. You only need these tools to make the font files.
+
+```sh title="Terminal"
+for face in Geist GeistMono; do
+  pyftsubset "public/fonts/$face-Variable.woff2" \
+    --flavor=woff2 --layout-features='*' --name-IDs='*' --name-languages='*' \
+    --notdef-outline --recommended-glyphs --no-recalc-timestamp \
+    --output-file="src/web/fonts/$face-Core.woff2" \
+    --unicodes='U+0-7F,U+A0,U+B7,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+20AC,U+2190-2193,U+21E7,U+2212,U+25CF,U+F8FF,U+FB00-FB04'
+done
+```
+
 ### Self-host checks
 
 The source stack and the exported bundle have separate checks. Both need Docker. They run from the repository root, not from inside a container:
@@ -121,7 +171,7 @@ Leave out tautological tests, mocks that return what they were told, and tests o
 
 ## What CI checks
 
-CI reads the changed files on pull requests, merges to `main` and manual runs. The `frontend` job installs with the frozen lockfile, runs the TypeScript check and Oxlint, builds the web client, and stages `nod-rs/web` as an artifact. The `rust` job downloads that artifact and runs on Windows and Linux:
+CI runs on pull requests and manual runs, not again after a merge to `main`; a desktop release reuses the pull request's run (see [Desktop releases](/contribute/desktop-releases/)). The `frontend` job installs with the frozen lockfile, runs the TypeScript check and Oxlint, builds the web client, and stages `nod-rs/web` as an artifact. The `rust` job downloads that artifact and runs on Windows and Linux:
 
 - Clippy on every target, with warnings denied.
 - The Rust unit and integration tests.

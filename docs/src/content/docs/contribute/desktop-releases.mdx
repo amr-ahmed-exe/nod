@@ -13,19 +13,20 @@ This page is for maintainers who publish Nod's desktop and server releases, and 
 
 `desktop/release.json` is the only version source. The Rust binary prints it with `nod --version`, and the updater compares releases against it. Do not bump `package.json` or `nod-rs/Cargo.toml` for a desktop release.
 
-1. Run **Prepare desktop release**. Leave `version` empty for the next patch, or pass a version such as `0.3.0`. Add the public Markdown `highlights`. `video` is optional JSON with `url` and `releaseSha256`.
-2. The workflow waits for CI on `main`, writes `desktop/release.json`, opens or resets a `release/desktop-<version>` pull request, and commits only that file.
-3. Review the copy, the version and the source commit. Merging is the release approval.
-4. Merging starts **Build desktop release**. It builds the release commit and requires the only change since the prepared source to be `desktop/release.json`. A manual dispatch can use `automatic` for the next patch or `publish` to publish a checked draft.
-5. The release job stages Windows, Linux and the Windows runtime, attests the checksums, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
+A release costs one CI run: the one on its pull request.
 
-| Platform    | Assets                                                                                                                                                             |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Windows x64 | `nod-Setup-x64.exe`, `nod-windows-x86_64.exe`, `nod-windows-x86_64.zip`, `nod-Runtime-win32-x64.tar.gz`, `runtime-win32-x64-<fingerprint>.json`                    |
-| Linux x64   | `nod-linux-x86_64`, `nod-linux-x86_64.tar.gz`, `nod-linux-x86_64.deb`, `nod-linux-x86_64-headless`, `nod-linux-x86_64-headless.tar.gz`, `nod-install.sh`           |
-| Both        | `SHA256SUMS`, `SHA256SUMS.txt`, `SHA256SUMS-linux-x64`, `release.json`, `release-win32-x64.json`, `release-linux-x64.json`, `update.json`, `update-win32-x64.json` |
+1. Add `desktop/release.json` for the new version to the pull request that carries the changes, with `source` set to `auto`. See [Release a version](#release-a-version).
+2. CI runs on the pull request. Review the copy, the version and the code. Merging is the release approval.
+3. Merging changes `desktop/release.json` on `main`, which starts **Build desktop release** on the merge commit. CI does not run again on `main`. The build looks for a passing CI run of a commit with exactly the same file tree, which the pull request's run is when it was up to date with `main`. When none exists, for example because `main` moved before the merge, the build runs CI once on `main` and waits for it. The platform jobs build and package without running the tests again. A manual dispatch can use `automatic` for the next patch or `publish` to publish a checked draft.
+4. 5. The release job stages Windows, Linux and the Windows runtime, signs the checksums for the updater, attests them, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
 
-`SHA256SUMS.txt` is a copy of `SHA256SUMS` for the current Windows updater.
+| Platform    | Assets                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Windows x64 | `nod-Setup-x64.exe`, `nod-windows-x86_64.exe`, `nod-windows-x86_64.zip`, `nod-Runtime-win32-x64.tar.gz`, `runtime-win32-x64-<fingerprint>.json`                                      |
+| Linux x64   | `nod-linux-x86_64`, `nod-linux-x86_64.tar.gz`, `nod-linux-x86_64.deb`, `nod-linux-x86_64-headless`, `nod-linux-x86_64-headless.tar.gz`, `nod-install.sh`                             |
+| Both        | `SHA256SUMS`, `SHA256SUMS.txt`, `SHA256SUMS.sig`, `SHA256SUMS-linux-x64`, `release.json`, `release-win32-x64.json`, `release-linux-x64.json`, `update.json`, `update-win32-x64.json` |
+
+`SHA256SUMS.txt` is a copy of `SHA256SUMS` for the updater. `SHA256SUMS.sig` is the base64 Ed25519 signature of those bytes; see [Update signing key](#update-signing-key).
 
 The Linux graphical binary is a client that connects to a server; it does not start a private computer on that machine. The headless binary is the server the [self-hosted Compose stack](/deploy/self-host/) runs. There is no Flatpak and no macOS build.
 
@@ -61,6 +62,16 @@ The build workflow saves the original signature bundle before upload. Recovery u
 
 ## Configure the repository once
 
+### Update signing key
+
+The app trusts updates signed by one Ed25519 key. Its public half is `desktop/update-signing-key.pub`, 32 raw bytes in base64. The private half is a PKCS #8 PEM file kept outside the repository. Store its full contents as the secret `NOD_UPDATE_SIGNING_KEY` in the `release` environment. Staging signs `SHA256SUMS`, checks the signature against the public key in the release commit, and stops if the secret is missing or doesn't match. Recovery signs again with the same key.
+
+:::caution[Back up the update signing key]
+Installed apps accept only this key. If it is lost, they can't verify any later update, and users must reinstall from `nod-Setup-x64.exe`. If it leaks, anyone who can also publish a release in this repository could ship an update that apps accept. Keep the PEM in a password manager. To replace it, publish one release signed with the old key whose app contains the new public key, then switch the secret.
+:::
+
+### Windows signing
+
 Windows signing is set by the repository variable `NOD_SIGNING_MODE`, which defaults to `self-signed`. The release job runs in the `release` environment and passes the `WINDOWS_PFX_BASE64` and `WINDOWS_PFX_PASSWORD` secrets to `desktop/scripts/build-release.mjs`.
 
 | Mode               | With a certificate secret                                                                                           | Without one                              |
@@ -79,20 +90,26 @@ A certificate you lose or replace gives later builds a different publisher. Keep
 
 <Steps>
 
-1. [Write the public highlights](#write-release-highlights) in a Markdown file. Start **Prepare desktop release** on `main` with the CLI so line breaks are kept. Set **version** or leave it empty for the next patch:
+1. Finish the changes on their pull request. [Write the public highlights](#write-release-highlights) in a Markdown file outside the repository.
+
+2. Have the coding agent [try to make the release video](#make-the-release-video) and attach it to the pull request. Skip it, with the reason in the pull request, if it can't meet the skill's quality standard.
+
+3. Write the manifest from the pull request's branch. Set the version, or leave `NOD_PREPARE_VERSION` empty for the next patch, and leave out `NOD_PREPARE_VIDEO` without a video:
 
    ```sh
-   gh workflow run prepare-desktop-release.yml --repo amr-ahmed-exe/nod --ref main \
-     --raw-field version=0.8.0 --field highlights=@/tmp/nod-release-highlights.md
+   NOD_PREPARE_SOURCE=auto NOD_PREPARE_WRITE=true NOD_PREPARE_VERSION=0.8.0 \
+     NOD_PREPARE_HIGHLIGHTS_FILE=/tmp/nod-release-highlights.md \
+     NOD_PREPARE_VIDEO='{"url":"VIDEO_URL"}' \
+     node .github/scripts/prepare-desktop-release.mjs
+   git add desktop/release.json
+   git commit -m 'chore(release): Nod desktop 0.8.0'
    ```
 
-2. The workflow opens or resets the `release/desktop` pull request as a draft. It changes only the desktop version, the release manifest and the changelog. The manifest saves the public highlights and starts with `video: null`. The changelog lists source changes by Conventional Commit type. A missing video does not block release checks.
+   The script also writes release notes with the changes since the previous tag to `.local/nod-release-notes.md`. Push the manifest together with the last change, so CI runs once on the final tree.
 
-3. Have the coding agent [try to make the release video](#make-the-release-video). Attach it and commit its metadata only if it meets the skill's quality standard. Otherwise, leave `video: null`, explain why in the PR, and continue with text notes. Review the copy, facts, available video and upgrade instructions. Then mark the PR ready for review.
+4. Merge after review and a passing CI run. If you merge a pull request that is behind `main`, the build runs CI once more on the merge commit before it continues.
 
-4. Merge after review and CI. If `main` changes before you merge, run **Prepare desktop release** again with the highlights. Update them if the new source changes what users can do. The workflow clears the old video metadata. Changes to the version, source or highlights require a new video or `video: null`.
-
-5. Wait for CI on the merge commit, then **Build desktop release**. It builds and checks the Windows installer, the Windows app archive, the Linux graphical client, the Linux headless server and the Windows runtime archive. It verifies hashes, signs provenance, uploads a draft, then downloads and checks every asset. A failed final check returns the release to draft.
+5. **Build desktop release** builds the Windows installer, the Windows app archive, the Linux graphical client, the Linux headless server and the Windows runtime archive. It verifies hashes, signs the update checksums and provenance, uploads a draft, then downloads and checks every asset. A failed final check returns the release to draft.
 
 </Steps>
 
@@ -104,27 +121,17 @@ The coding agent that prepares a release must try to create a video with `.claud
 
 If the video fails quality checks, cannot be made, fails validation or cannot be uploaded, continue with text notes. Leave `video: null` in the manifest. Explain the specific reason in the PR without secrets or private content. Remove a rejected video from the PR description. Do not lower the quality standard or delay the release for a video. Normal release review and checks still apply.
 
-1. Check out the draft `release/desktop` branch in a clean checkout. Read its `desktop/release.json`. Use the saved `version` and `highlights` as the video copy source.
-2. Capture the real frontend at the saved `source` commit in a separate detached worktree. Use synthetic fixtures. Keep captures and rendered files outside the repository. A published tag is not needed.
+1. Use the version and highlights you are about to release as the video copy source.
+2. Capture the real frontend from the pull request's branch in a separate worktree. Use synthetic fixtures. Keep captures and rendered files outside the repository. A published tag is not needed.
 3. Render and inspect the MP4, poster and contact sheet as the skill directs. If it fails quality checks, use the text notes fallback above. For fixes, make the opening frame show that this is an improved Nod. Show specific corrections and invite users to update. Use an animated text summary when there is no useful screen. Do not invent features, demonstrations or measured improvements.
-4. Attach the MP4 to the draft release PR. Use a GitHub CLI version whose `gh pr edit --help` lists `--attach`, or attach it through GitHub in the browser. Keep the PR description in a temporary file and preserve its existing text when using `--body-file`. Check the resulting player and copy its `https://github.com/user-attachments/assets/...` URL. Do not add the video as a release asset.
-5. Record the URL on the draft release branch. Replace `VIDEO_URL` with the attachment URL:
+4. Attach the MP4 to the pull request description. Use a GitHub CLI version whose `gh pr edit --help` lists `--attach`, or attach it through GitHub in the browser. Keep the description in a temporary file and preserve its existing text when using `--body-file`. Check the resulting player and copy its `https://github.com/user-attachments/assets/...` URL. Do not add the video as a release asset.
+5. Pass that URL to the manifest step in [Release a version](#release-a-version). If the version or highlights change after that, make the video again or leave it out.
 
-   ```sh
-   node .github/scripts/prepare-desktop-release.mjs --video VIDEO_URL
-   git add desktop/release.json
-   git commit -m 'chore(release): add the release video'
-   node .github/scripts/prepare-desktop-release.mjs --check
-   node .github/scripts/prepare-desktop-release.mjs --notes /tmp/nod-release-notes.md
-   ```
-
-6. Push the manifest update to the authorized release PR. Check the video without signing in, read the generated notes, and mark the PR ready after review. If the version, source or highlights change, regenerate the video before recording a new URL. If a new video cannot meet the standard, clear the saved video and continue with text notes.
-
-The optional `video` object saves its attachment `url` and a `releaseSha256` digest of the version, source commit and highlights. Missing video metadata and `video: null` are accepted. Checks reject malformed video metadata and mismatched digests. Clear rejected video metadata to continue without it. The digest binds the recorded metadata; a reviewer must still check the video's claims, quality and public access.
+The optional `video` object saves its attachment `url` and a `releaseSha256` digest of the version, source and highlights. With `source: auto`, the build computes the digest again for the merge commit. Missing video metadata and `video: null` are accepted. Checks reject malformed video metadata and mismatched digests. Clear rejected video metadata to continue without it. The digest binds the recorded metadata; a reviewer must still check the video's claims, quality and public access.
 
 ### Write release highlights
 
-A person or coding agent writes the highlights before starting **Prepare desktop release**. They are the first thing people read about an update, so write them plainly.
+A person or coding agent writes the highlights before writing the release manifest. They are the first thing people read about an update, so write them plainly.
 
 **Who reads them.** Write for someone who runs their own business or a small team and has never opened a terminal. They know what Nod does for them, not how it works inside. Tell them what they can do now, what they will notice, and what they no longer need to worry about.
 
@@ -162,12 +169,12 @@ There's no daily release. Only a merged release pull request, which changes `des
 
 The **Build desktop release** workflow runs on `main` by hand for a draft or a recovery run.
 
-| Input         | Off                                                            | On                                                                         |
-| ------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **automatic** | Use the version and notes from the merged release pull request | Pick the next patch without a version pull request. Use for recovery only. |
-| **publish**   | Leave a draft to inspect                                       | Publish after every check passes                                           |
+| Input         | Off                                                              | On                                                                         |
+| ------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **automatic** | Use the version and notes from the merged `desktop/release.json` | Pick the next patch without a version pull request. Use for recovery only. |
+| **publish**   | Leave a draft to inspect                                         | Publish after every check passes                                           |
 
-When **automatic** is on, also supply **highlights**. The **video** input is optional. When available, supply the JSON `video` object for the selected version, exact `main` commit and those highlights. A candidate automatic plan can be saved outside the repository and completed with `node .github/scripts/prepare-desktop-release.mjs --video VIDEO_URL /tmp/nod-release-plan.json`. Pass only its `video` object as the workflow input. Omit the input when a video cannot be made or does not meet the quality standard. The source-bound release plan saves the copy and optional video metadata. Normal builds use the merged version PR's metadata.
+When **automatic** is on, also supply **highlights**. The **video** input is optional. When available, supply the JSON `video` object for the selected version, exact `main` commit and those highlights. Pass the video as JSON with its `url`. Omit the input when a video cannot be made or does not meet the quality standard. The source-bound release plan saves the copy and optional video metadata. Normal builds use the merged `desktop/release.json`.
 
 Release builds run one at a time, and up to 100 runs can wait in the queue. A failed build can reuse its matching draft. Published assets are never replaced.
 
@@ -178,7 +185,7 @@ If only the final publisher fails, fix the publisher, then run **Recover desktop
 Drafts are never offered to the updater. It reads `releases/latest` of `amr-ahmed-exe/nod`, or the repository named by `NOD_UPDATE_REPO`.
 
 - The app checks 15 seconds after it starts and then every six hours while it runs. A failed check shows its reason. `NOD_DISABLE_AUTO_UPDATE` turns the background checks off.
-- It downloads the platform's binary, `nod-windows-x86_64.exe` on Windows or `nod-linux-x86_64` on Linux, and accepts it only when its SHA-256 matches the digest GitHub publishes for the asset or the one in `SHA256SUMS.txt`. It checks the digest again before applying. It does not check a code signature, so keep the release assets and their checksums intact.
+- It downloads the platform's binary, `nod-windows-x86_64.exe` on Windows or `nod-linux-x86_64` on Linux, and accepts it only when its SHA-256 matches `SHA256SUMS.txt` and `SHA256SUMS.sig` is a valid signature of that file from the key in `desktop/update-signing-key.pub`, which is built into the app. A GitHub digest for the asset must also match. It checks the digest again before applying. Releases before 0.4.6 have no signature, and apps from 0.4.6 on refuse an unsigned release.
 - A ready update appears in the app with its version and **Restart to update** and **Later** actions.
 - Restarting replaces the running binary with the staged one and starts it again. On Windows, a small PowerShell step waits for Nod to exit, copies the file over `nod.exe` and starts it. The installer, the profile and the private computer are not touched. A changed runtime archive is not downloaded by the updater; reinstall with the new `nod-Setup-x64.exe` for that.
 - The Linux headless server is updated by its operator.

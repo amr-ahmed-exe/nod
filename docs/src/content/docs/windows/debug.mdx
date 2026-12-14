@@ -21,7 +21,7 @@ The profile is `%APPDATA%\Nod`. The PostgreSQL database is the one named by `DAT
 
 | Step                 | Likely cause                                                            | Where to look                                                                                              |
 | -------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Profile lock         | Another Nod process still uses the profile                              | Quit Nod from the tray, then open it again                                                                 |
+| Profile lock         | Another Nod process still uses the profile                              | Choose **Turn Off Nod** in the tray menu, then open Nod again                                              |
 | WSL check            | WSL 2 or hardware virtualization is missing, or Windows needs a restart | Windows features, `wsl --status`, [WSL help](/deploy/troubleshooting/#windows-says-wsl-is-missing)         |
 | Runtime import       | The runtime archive is missing, corrupt or from another version         | `desktop-runtime`, the update download and the release assets                                              |
 | Workspace or browser | Docker inside the private computer didn't start                         | [The private computer is stopped](/deploy/troubleshooting/#the-private-computer-is-stopped-or-unavailable) |

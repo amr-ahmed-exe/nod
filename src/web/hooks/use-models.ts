@@ -10,8 +10,7 @@ import type {
 import { usePageData } from './use-page-data';
 import { defaultEffort, defaultModel } from '../../shared/model-defaults';
 import { ApiError, api, errorMessage, post } from '../lib/api';
-import { connectionUrl } from '../lib/connection-url';
-import { desktopLinksAvailable, openConnection } from '../lib/desktop';
+import { desktopRuntimeAvailable } from '../lib/desktop';
 
 type Models = ReturnType<typeof useModels>;
 
@@ -148,13 +147,16 @@ export function recommendedModel(source: ModelConnection) {
   return defaultModel(source.provider, source.models, source.method);
 }
 
+export function offersModelSignIn(provider: ModelProvider): provider is SignInModelProvider {
+  return provider === 'anthropic' && desktopRuntimeAvailable();
+}
+
 export function useModelSignIn(
   models: Models,
   connected?: (provider: SignInModelProvider) => void,
 ) {
   const [pending, setPending] = useState(false);
   const [signIn, setSignIn] = useState<{
-    url?: string;
     attempt: string;
     provider: SignInModelProvider;
   } | null>(null);
@@ -236,13 +238,10 @@ export function useModelSignIn(
   }
   async function connect(provider: SignInModelProvider, connectionId?: string) {
     if (pending || signIn) return;
-    const desktop = desktopLinksAvailable();
-    const popup = desktop || provider === 'anthropic' ? null : window.open('about:blank', '_blank');
-    if (popup) popup.opener = null;
     setPending(true);
     models.setError('');
     try {
-      const response = await post<{ url?: string; attempt: string }>('/api/models/oauth', {
+      const response = await post<{ attempt: string }>('/api/models/oauth', {
         provider,
         connectionId,
       });
@@ -250,17 +249,10 @@ export function useModelSignIn(
       if (!mounted.current) {
         await api(`/api/models/oauth/${response.attempt}`, { method: 'DELETE' });
         activeAttempt.current = null;
-        popup?.close();
         return;
       }
-      const url = response.url ? connectionUrl(response.url, window.location.origin) : undefined;
-      setSignIn({ ...(url ? { url } : {}), attempt: response.attempt, provider });
-      if (url) {
-        if (desktop) await openConnection(url);
-        else if (popup) popup.location.replace(url);
-      }
+      setSignIn({ attempt: response.attempt, provider });
     } catch (cause) {
-      popup?.close();
       if (activeAttempt.current) {
         await api(`/api/models/oauth/${activeAttempt.current}`, { method: 'DELETE' }).catch(
           () => {},
@@ -275,20 +267,5 @@ export function useModelSignIn(
       if (mounted.current) setPending(false);
     }
   }
-  function reopen() {
-    if (!signIn?.url) return;
-    if (desktopLinksAvailable())
-      void openConnection(signIn.url).catch((cause) => models.setError(errorMessage(cause)));
-    else window.open(signIn.url, '_blank', 'noopener,noreferrer');
-  }
-  async function complete(url: string) {
-    const provider = signIn?.provider;
-    const saved = await models.change('/api/models/oauth/complete', 'POST', { url });
-    if (saved) {
-      finish();
-      if (provider) onConnected.current?.(provider);
-    }
-    return saved;
-  }
-  return { signIn, pending, connect, cancel, reopen, complete };
+  return { signIn, pending, connect, cancel };
 }

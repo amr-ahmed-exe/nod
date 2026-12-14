@@ -29,13 +29,13 @@ flowchart TD
 
 <Steps>
 
-1. **Choose your assistant.** The welcome screen shows what sets Nod apart, including that Nod checks your connected apps in the background with your model, so those checks count as model usage. Select **Get started**. In the desktop app, select **Connect to a server** instead to use an existing assistant. The desktop app starts preparing its private computer as soon as the welcome screen opens, and the web app as soon as you continue. If the desktop app isn't ready to save your choices yet, it shows a loading screen with the current setup stage. Onboarding opens as soon as it can save them, while the workspace and browser continue preparing in the background.
+1. **Choose your assistant.** The welcome screen shows what sets Nod apart, including that Nod checks your connected apps in the background with your model, so those checks count as model usage. Select **Get started**. The desktop app starts preparing its private computer as soon as the welcome screen opens, and the web app as soon as you continue. If the desktop app isn't ready to save your choices yet, it shows a loading screen with the current setup stage. Onboarding opens as soon as it can save them, while the workspace and browser continue preparing in the background.
 
 2. **Connect email (optional).** Select **Connect via Composio** next to **Gmail** or **Outlook**, then sign in and review the permissions, or select **Continue without email** to move to the next setup step. You can connect email later from **Apps**. Google or Microsoft asks you to allow [Composio](/connect/apps/), the service Nod uses to connect apps, as the note under the buttons says. Setup continues after the connection is confirmed. Once you've also answered or skipped the About you questions, Nod starts reading a small sample of recent email in the background to learn what you work on and suggest first ideas. From that sample it keeps only the names of apps that send you notifications, never the email itself. Failed sign-in does not erase your earlier progress. If you go **Back**, **Manage** opens the same account manager as Apps.
 
 3. **Tell Nod about yourself (optional).** Nod asks where you'd like its help, what you do, how big your company is, and what you'd like to take off your plate. You can choose more than one role and more than one task, or choose **Something else** to type your own. Outside **Mostly personal life**, if you run a business, freelance, or work at an agency, Nod also asks whether the help is for you, your clients, or both. **Mostly personal life** still asks what you do but skips that question and the company-size question. **Not now** skips a question, and the pen next to an answer lets you change it. If memory is on, Nod saves your answers as one note in [Memory](/use/memory/) and uses them for your first ideas in chat. Anything you type that looks like a password, key, or card number is left out.
 
-4. **Connect a model (only if none is set up).** Choose a provider, or select **More providers** to search all supported services. The **OpenAI** row notes that you can sign in with a ChatGPT Plus or Pro plan at no extra cost. See [Connect a model](/connect/models/) for required credentials and cloud settings. Nod skips this step when the selected model is available and has no known connection issue.
+4. **Connect a model (only if none is set up).** Choose a provider, or select **More providers** to search all supported services. In the desktop app, the **Anthropic** row notes that you can use a Claude Pro or Max plan through Claude Code. See [Connect a model](/connect/models/) for required credentials and cloud settings. Nod skips this step when the selected model is available and has no known connection issue.
 
    To use an [OpenAI-compatible model server](/connect/local-models/), choose **Your own server** and enter an address reachable from Nod's server. Choose a model if prompted, then select **Continue**. Nod checks the model in the background. You can finish setup while it runs. Chat shows the result if the connection needs attention.
 
@@ -45,7 +45,7 @@ flowchart TD
 
 5. **Conversation traces.** Nod asks whether to keep conversation traces. Select **Share traces** or **Not now**; either saves your choice and continues. Traces never leave your computer in this build: they are stored in your local database, and only when a developer turns on `NOD_DEVTOOLS`. Nod sends no usage data. See [Conversation traces](/trust/conversation-traces/). You can change the choice later in **Settings → Privacy & data**.
 
-6. **Last step.** Nod points to **Report bug** at the top of the chat and to community links, then you select **Continue** or **Start chatting**. This build collects no email address for updates.
+6. **Last step.** Nod links to this fork's GitHub issues for problems and ideas, then you select **Continue** or **Start chatting**. This build collects no email address for updates.
 
 </Steps>
 
@@ -53,9 +53,9 @@ Setup finishes after the last step in the web app or a desktop client connected 
 
 You can add more later from **Apps** and **Channels** in the sidebar. See [Connect apps](/connect/apps/) and [Channels](/use/channels/).
 
-To revisit setup in your browser, open `/onboarding?replay=1` on your Nod address. This returns to Welcome while keeping saved connections and settings.
+The app has no button to replay setup. In a development build started with `pnpm run dev`, open `/onboarding?replay=1`, or select **Replay onboarding** in **Settings**. This returns to Welcome while keeping saved connections and settings.
 
-In the desktop app, **Replay onboarding** opens setup again without deleting saved connections or preferences. While first setup is still running, it returns to your current step. Finishing setup opens chat rather than following links received during setup, including the Apps return link from sign-in. To start over with an empty local profile, choose **Remove all data** in Settings. That deletes it, so keep a copy of anything you need first.
+Finishing setup opens chat rather than following links received during setup, including the Apps return link from sign-in. To start over with an empty local profile in the desktop app, choose **Remove all data** in Settings. That deletes it, so keep a copy of anything you need first.
 
 ## Start your first task
 

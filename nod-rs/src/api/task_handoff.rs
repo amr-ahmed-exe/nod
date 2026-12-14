@@ -1026,6 +1026,14 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
         );
         return;
     };
+    let _lease = match chat::begin_turn(store, &text(&task, "id")) {
+        Ok(lease) => lease,
+        Err(failure) => {
+            fail_turn(store, &task, turn, &failure);
+            live.broadcast(&json!({ "type": "refresh" }));
+            return;
+        }
+    };
     let planned = turn.get("planned").and_then(Value::as_bool) == Some(true);
     if !planned
         && task

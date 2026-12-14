@@ -2,6 +2,7 @@ use crate::api::{provider_name, text};
 use crate::db::Store;
 use crate::prices::{self, RoundUsage};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -9,6 +10,78 @@ use std::time::Duration;
 pub const DEMO: &str = "demo";
 const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
 const NOD_TITLE: &str = "nod";
+pub const CURRENT_CONTEXT: &str = "[CURRENT CONTEXT]";
+
+fn split_system(system: &str) -> (&str, &str) {
+    match system.find(&format!("\n\n{CURRENT_CONTEXT}")) {
+        Some(at) => system.split_at(at),
+        None => (system, ""),
+    }
+}
+
+fn prompt_cache_key(provider: &str, system_prompt: Option<&str>) -> Option<String> {
+    if provider != "openai" {
+        return None;
+    }
+    let system = system_prompt.filter(|text| !text.trim().is_empty())?;
+    let digest = Sha256::digest(split_system(system).0.as_bytes());
+    let hex: String = digest
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(format!("nod-{hex}"))
+}
+
+fn ephemeral(mut block: Value) -> Value {
+    block["cache_control"] = json!({ "type": "ephemeral" });
+    block
+}
+
+fn anthropic_cached(payload: &Value) -> Value {
+    let mut body = payload.clone();
+    if let Some(system) = payload.get("system").and_then(Value::as_str) {
+        let blocks = match split_system(system) {
+            (stable, current) if !stable.trim().is_empty() && !current.trim().is_empty() => vec![
+                ephemeral(json!({ "type": "text", "text": stable })),
+                json!({ "type": "text", "text": current }),
+            ],
+            _ => vec![ephemeral(json!({ "type": "text", "text": system }))],
+        };
+        body["system"] = Value::Array(blocks);
+    }
+    if let Some(tool) = body
+        .get_mut("tools")
+        .and_then(Value::as_array_mut)
+        .and_then(|tools| tools.last_mut())
+    {
+        *tool = ephemeral(tool.take());
+    }
+    if let Some(message) = body
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .and_then(|messages| messages.last_mut())
+    {
+        match message.get("content").cloned() {
+            Some(Value::String(text)) if !text.trim().is_empty() => {
+                message["content"] = json!([ephemeral(json!({ "type": "text", "text": text }))]);
+            }
+            Some(Value::Array(mut blocks)) => {
+                if let Some(last) = blocks.last_mut().filter(|block| {
+                    !matches!(
+                        block.get("type").and_then(Value::as_str),
+                        Some("thinking" | "redacted_thinking")
+                    )
+                }) {
+                    *last = ephemeral(last.take());
+                }
+                message["content"] = Value::Array(blocks);
+            }
+            _ => {}
+        }
+    }
+    body
+}
 
 #[derive(Debug, Clone)]
 pub struct ModelChoiceMeta {
@@ -1252,10 +1325,12 @@ where
             emitted_any: false,
         });
     }
+    let cache_key = prompt_cache_key(&candidate.provider, system_prompt);
     run_openai_tool_loop(
         &base,
         &candidate.model_id,
         &candidate.key,
+        cache_key.as_deref(),
         &full_history,
         tools,
         max_rounds,
@@ -1650,10 +1725,37 @@ fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
         .collect()
 }
 
+struct OpenAiRequest<'a> {
+    url: &'a str,
+    model_id: &'a str,
+    key: &'a str,
+    cache_key: Option<&'a str>,
+}
+
+impl OpenAiRequest<'_> {
+    fn body(&self, messages: &[Value], tools_json: &[Value], stream: bool) -> Value {
+        let mut body = json!({
+            "model": self.model_id,
+            "messages": messages,
+            "max_tokens": 8192,
+            "stream": stream
+        });
+        if stream {
+            body["stream_options"] = json!({ "include_usage": true });
+        }
+        if !tools_json.is_empty() {
+            body["tools"] = Value::Array(tools_json.to_vec());
+            body["tool_choice"] = json!("auto");
+        }
+        if let Some(cache_key) = self.cache_key {
+            body["prompt_cache_key"] = json!(cache_key);
+        }
+        body
+    }
+}
+
 fn complete_openai_compatible_nonstream_round<F>(
-    url: &str,
-    model_id: &str,
-    key: &str,
+    request: &OpenAiRequest<'_>,
     messages: &[Value],
     tools_json: &[Value],
     on_event: &mut F,
@@ -1661,17 +1763,9 @@ fn complete_openai_compatible_nonstream_round<F>(
 where
     F: FnMut(StreamEvent<'_>),
 {
-    let mut body = json!({
-        "model": model_id,
-        "messages": messages,
-        "max_tokens": 8192,
-        "stream": false
-    });
-    if !tools_json.is_empty() {
-        body["tools"] = Value::Array(tools_json.to_vec());
-        body["tool_choice"] = json!("auto");
-    }
-    let headers = auth_headers(key);
+    let url = request.url;
+    let body = request.body(messages, tools_json, false);
+    let headers = auth_headers(request.key);
     let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
     let response = request.send_string(&body.to_string()).map_err(|err| {
@@ -1768,6 +1862,7 @@ fn run_openai_tool_loop<E, H, S>(
     base: &str,
     model_id: &str,
     key: &str,
+    cache_key: Option<&str>,
     history: &[(String, String)],
     tools: &[ToolSpec],
     max_rounds: usize,
@@ -1781,6 +1876,12 @@ where
     S: Fn() -> bool,
 {
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let request = OpenAiRequest {
+        url: &url,
+        model_id,
+        key,
+        cache_key,
+    };
     let mut messages: Vec<Value> = history
         .iter()
         .map(|(role, text)| json!({ "role": role, "content": text }))
@@ -1813,12 +1914,13 @@ where
         } else {
             &[]
         };
-        let out = complete_openai_round(&url, model_id, key, &messages, round_tools, on_event)
-            .map_err(|(message, retryable, round_emitted)| CandidateError {
+        let out = complete_openai_round(&request, &messages, round_tools, on_event).map_err(
+            |(message, retryable, round_emitted)| CandidateError {
                 message,
                 retryable,
                 emitted_any: emitted_any || round_emitted,
-            })?;
+            },
+        )?;
         if out.emitted_delta {
             emitted_any = true;
         }
@@ -1912,15 +2014,19 @@ where
         .iter()
         .map(|(role, text)| json!({ "role": role, "content": text }))
         .collect();
-    complete_openai_round(&url, model_id, key, &messages, &[], on_event)
+    let request = OpenAiRequest {
+        url: &url,
+        model_id,
+        key,
+        cache_key: None,
+    };
+    complete_openai_round(&request, &messages, &[], on_event)
         .map(|out| (out.text, out.thinking))
         .map_err(|(msg, retryable, _)| (msg, retryable))
 }
 
 fn complete_openai_round<F>(
-    url: &str,
-    model_id: &str,
-    key: &str,
+    openai: &OpenAiRequest<'_>,
     messages: &[Value],
     tools_json: &[Value],
     on_event: &mut F,
@@ -1928,18 +2034,9 @@ fn complete_openai_round<F>(
 where
     F: FnMut(StreamEvent<'_>),
 {
-    let mut body = json!({
-        "model": model_id,
-        "messages": messages,
-        "max_tokens": 8192,
-        "stream": true,
-        "stream_options": { "include_usage": true }
-    });
-    if !tools_json.is_empty() {
-        body["tools"] = Value::Array(tools_json.to_vec());
-        body["tool_choice"] = json!("auto");
-    }
-    let mut headers = auth_headers(key);
+    let url = openai.url;
+    let body = openai.body(messages, tools_json, true);
+    let mut headers = auth_headers(openai.key);
     headers.push(("Accept", "text/event-stream".to_string()));
     headers.push(("Cache-Control", "no-cache".to_string()));
     let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
@@ -2012,7 +2109,7 @@ where
                 if answer.trim().is_empty() && tool_calls_map.is_empty() {
                     on_event(StreamEvent::Step("Retrying response without streaming…"));
                     return complete_openai_compatible_nonstream_round(
-                        url, model_id, key, messages, tools_json, on_event,
+                        openai, messages, tools_json, on_event,
                     )
                     .map_err(|(fallback_err, retryable, emitted)| {
                         (
@@ -2201,9 +2298,9 @@ where
     if final_answer.is_empty() && tool_calls.is_empty() {
         if !saw_done {
             on_event(StreamEvent::Step("Retrying response without streaming…"));
-            if let Ok(fallback) = complete_openai_compatible_nonstream_round(
-                url, model_id, key, messages, tools_json, on_event,
-            ) {
+            if let Ok(fallback) =
+                complete_openai_compatible_nonstream_round(openai, messages, tools_json, on_event)
+            {
                 return Ok(fallback);
             }
         }
@@ -2266,7 +2363,7 @@ where
                     ("anthropic-version", "2023-06-01".to_string()),
                     ("Content-Type", "application/json".to_string()),
                 ],
-                payload,
+                &anthropic_cached(payload),
             )
         },
         on_event,
@@ -3461,5 +3558,149 @@ mod tests {
             normalized["properties"]["items"]["items"]["type"],
             json!("string")
         );
+    }
+
+    fn prompts_before_and_after_new_context(store: &Store) -> (String, String) {
+        use crate::api::bots::{MAIN_BOT_ID, build_system_prompt};
+        let before = build_system_prompt(store, MAIN_BOT_ID, false);
+        store
+            .put(
+                "memories",
+                "m1",
+                &json!({ "id": "m1", "botId": MAIN_BOT_ID, "path": "about/m1", "area": "about", "text": "Prefers morning flights", "status": "stated", "updated": "2026-01-01T00:00:00.000Z", "sources": [] }),
+            )
+            .unwrap();
+        store
+            .put(
+                "messages",
+                "u1",
+                &json!({ "id": "u1", "threadId": "t-other", "role": "user", "text": "Chase the unpaid invoice", "createdAt": "2026-01-01T10:00:00.000Z" }),
+            )
+            .unwrap();
+        let after = build_system_prompt(store, MAIN_BOT_ID, false);
+        assert_ne!(before, after);
+        (before, after)
+    }
+
+    #[test]
+    fn anthropic_requests_cache_the_fixed_prompt_tools_and_latest_message() {
+        let store = Store::open_in_memory().unwrap();
+        let (before, system) = prompts_before_and_after_new_context(&store);
+        let stable = split_system(&before).0;
+        assert_eq!(split_system(&system).0, stable);
+        assert!(stable.contains("[WORKSPACE CAPABILITIES]"));
+        assert!(!stable.contains("Prefers morning flights"));
+        assert!(!stable.contains("Chase the unpaid invoice"));
+
+        let tools = vec![ToolSpec {
+            name: "create_page".to_string(),
+            description: "Saves a page".to_string(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        }];
+        let mut replies = vec![
+            json!({ "content": [{ "type": "tool_use", "id": "tu1", "name": "create_page", "input": {} }], "usage": { "input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 900 } }),
+            json!({ "content": [{ "type": "text", "text": "Done." }], "usage": { "input_tokens": 12, "output_tokens": 1, "cache_read_input_tokens": 900 } }),
+        ]
+        .into_iter();
+        let mut sent = Vec::new();
+        let result = anthropic_rounds(
+            "claude-test",
+            Some(&system),
+            &[("user".to_string(), "Make a page".to_string())],
+            &tools,
+            3,
+            &mut |payload: &Value| {
+                assert!(payload["system"].is_string());
+                sent.push(anthropic_cached(payload));
+                Ok(replies.next().unwrap())
+            },
+            &mut |_| {},
+            &mut |_| ToolExecResult {
+                content: "ok".to_string(),
+                is_error: false,
+            },
+            &|| false,
+        );
+        let out = match result {
+            Ok(out) => out,
+            Err(error) => panic!("{}", error.message),
+        };
+        assert_eq!(out.text, "Done.");
+        assert_eq!(out.rounds[0].cache_write, 900);
+        assert_eq!(out.rounds[1].cache_read, 900);
+
+        let mark = json!({ "type": "ephemeral" });
+        assert_eq!(sent.len(), 2);
+        for body in &sent {
+            assert_eq!(body["system"][0]["text"], json!(stable));
+            assert_eq!(body["system"][0]["cache_control"], mark);
+            assert!(body["system"][1].get("cache_control").is_none());
+            let joined = format!(
+                "{}{}",
+                text(&body["system"][0], "text"),
+                text(&body["system"][1], "text")
+            );
+            assert_eq!(joined, system);
+            assert_eq!(body["tools"][0]["cache_control"], mark);
+            let latest = body["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(
+                latest["content"].as_array().unwrap().last().unwrap()["cache_control"],
+                mark
+            );
+            assert_eq!(body.to_string().matches("\"cache_control\"").count(), 3);
+        }
+        assert_eq!(sent[1]["messages"][2]["content"][0]["type"], "tool_result");
+        assert!(sent[1]["messages"][0]["content"].is_string());
+    }
+
+    #[test]
+    fn only_openai_requests_carry_a_hashed_prompt_cache_key_of_the_fixed_prompt() {
+        let store = Store::open_in_memory().unwrap();
+        let (before, after) = prompts_before_and_after_new_context(&store);
+        let key = prompt_cache_key("openai", Some(&before)).unwrap();
+        assert_eq!(prompt_cache_key("openai", Some(&after)), Some(key.clone()));
+        assert_ne!(
+            prompt_cache_key("openai", Some("Other instructions")),
+            Some(key.clone())
+        );
+        let digest = key.strip_prefix("nod-").unwrap();
+        assert_eq!(digest.len(), 32);
+        assert!(
+            digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        );
+        for provider in ["openrouter", "compatible", "azure", "bifrost", "deepseek"] {
+            assert!(prompt_cache_key(provider, Some(&before)).is_none());
+        }
+        assert!(prompt_cache_key("openai", None).is_none());
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut req = server.recv().unwrap();
+            let mut body = String::new();
+            req.as_reader().read_to_string(&mut body).unwrap();
+            let mut response = Response::from_string(stream_with_usage(
+                "{\"prompt_tokens\":10,\"completion_tokens\":1}",
+            ));
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/event-stream") {
+                response.add_header(h);
+            }
+            let _ = req.respond(response);
+            body
+        });
+        let compatible = single_connection_store(port);
+        complete_with_selection(
+            &compatible,
+            None,
+            None,
+            Some(&after),
+            &[("user".to_string(), "hello".to_string())],
+        )
+        .unwrap();
+        let sent: Value = serde_json::from_str(&handle.join().unwrap()).unwrap();
+        assert!(sent.get("prompt_cache_key").is_none());
+        assert_eq!(sent["messages"][0]["content"], json!(after));
     }
 }

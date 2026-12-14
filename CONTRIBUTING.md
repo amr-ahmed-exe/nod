@@ -9,9 +9,9 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 - **Create an app connector.** Follow [Creating your own connectors](docs/src/content/docs/contribute/apps/index.md) for MCP, HTTP API, and CLI formats, the AI builder skill, required tests, and approval process. Browse [custom connections](docs/src/content/docs/connect/community-apps.mdx) for examples.
 - **Improve the documentation.** Follow [Write docs](docs/src/content/docs/contribute/write-docs.mdx). You can preview and build the docs site without running Nod.
 - **Report a bug** with the [bug report form](https://github.com/amr-ahmed-exe/nod/issues/new/choose).
-- **Ask a question or share an idea** in [Discussions](https://github.com/amr-ahmed-exe/nod/discussions).
+- **Ask a question or share an idea** in [Issues](https://github.com/amr-ahmed-exe/nod/issues).
 - **Report a vulnerability** privately, as described in the [security policy](SECURITY.md). Never in a public issue.
-- **Send a pull request.** App-only contributions that use the supported profile follow the app guide. For other work larger than a small fix, open an issue or discussion first.
+- **Send a pull request.** App-only contributions that use the supported profile follow the app guide. For other work larger than a small fix, open an issue first.
 
 ## Documentation-only changes
 

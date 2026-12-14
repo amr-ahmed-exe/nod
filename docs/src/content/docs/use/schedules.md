@@ -16,6 +16,8 @@ Ask in chat:
 
 A schedule is **One time** or **Recurring**. When your message doesn't ask for the schedule itself, Nod shows a card first and approving it saves the schedule only: a run can read and draft, and anything else needs your own words. Nod then confirms in a short message with the name, timing, next run and the expected cost, such as "About $1 a run, $20 a month". The cost is the median of the schedule's last 10 priced runs times its runs per month, or a note that there is no projection yet. A schedule with a name that already exists is reused, not overwritten; ask Nod to change, pause or resume it instead.
 
+When you hand Nod a job that needs follow-up, you don't have to give it a date. For example, if you ask Nod to stay on top of an unpaid invoice and the customer expects to pay in two days, Nod saves one check for a reply on a sensible day and tells you when it runs. It reuses a schedule that already covers the job. Unless your message asked for a schedule, the check waits on an approval card first, and Nod says so instead of claiming it's booked. The check runs once. Asking for advice alone doesn't schedule anything.
+
 The create route takes:
 
 | Field      | Meaning                                                    |
@@ -34,7 +36,7 @@ A recurring run uses a cron expression and a time zone. Nod computes `nextRun` f
 
 A schedule fires only while Nod runs:
 
-- **Windows app:** Nod must be open and the computer awake. Closing the window to the notification area is enough. **Quit Nod** stops it. Sleep stops it too.
+- **Windows app:** Nod must be open and the computer awake. Closing the window to the notification area is enough. **Turn Off Nod** in the tray menu stops it. Sleep stops it too.
 - **Server:** the headless process keeps running after you close a client. The machine must stay up.
 
 A schedule that comes due while Nod was stopped runs once when Nod starts again, then waits for its next time. A run that starts more than 10 minutes late says how late it was and how many earlier times were skipped. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.

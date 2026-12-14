@@ -1,21 +1,83 @@
-import { Rig, STATES, THINKING_VARIANTS, restPose, ticker } from './rig.js';
-import { CHARACTERS, STYLES, styleOf, HEAD, FACE, BODY } from './catalog.js';
-import { createClay, clayAvailable, subscribeClayAvailability } from './clay.js';
+import { Rig, STATES, restPose, ticker } from './rig.js';
+import { CHARACTERS, NOD_CHARACTER } from './catalog.js';
 
-export { STATES, THINKING_VARIANTS, STYLES, styleOf, clayAvailable, subscribeClayAvailability };
+export { STATES, NOD_CHARACTER };
+export { FINISHES, finish, setFinish, onFinish } from './finish.js';
+
+const FAILED_KEY = 'nod.paper.failed.1';
+const FAILED_FOR = 7 * 86_400_000;
+const listeners = new Set();
+let clay;
+let started = false;
+
+export const clayAvailable = () => clay?.clayAvailable() ?? false;
+
+function notify(persist = false) {
+  if (persist) {
+    try {
+      window.localStorage.setItem(FAILED_KEY, String(Date.now()));
+    } catch {}
+  }
+  for (const listener of listeners) listener();
+}
+
+function softwareRenderer(context) {
+  const info = context.getExtension('WEBGL_debug_renderer_info');
+  const renderer = info ? String(context.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  return /swiftshader|llvmpipe|softpipe|basic render|software/i.test(renderer);
+}
+
+async function loadClay() {
+  if (!listeners.size) {
+    started = false;
+    return;
+  }
+  try {
+    if (Date.now() - Number(window.localStorage.getItem(FAILED_KEY)) < FAILED_FOR) return;
+  } catch {}
+  let context;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 720;
+    context = canvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: true,
+      depth: true,
+      failIfMajorPerformanceCaveat: true,
+    });
+  } catch {}
+  if (!context || softwareRenderer(context)) {
+    context?.getExtension('WEBGL_lose_context')?.loseContext();
+    return notify(true);
+  }
+  try {
+    clay = await import('./clay.js');
+  } catch {
+    context.getExtension('WEBGL_lose_context')?.loseContext();
+    started = false;
+    return;
+  }
+  clay.start(context, notify);
+}
+
+export function subscribeClayAvailability(listener) {
+  if (typeof WebGL2RenderingContext === 'undefined') return () => {};
+  listeners.add(listener);
+  if (!started) {
+    started = true;
+    window.setTimeout(loadClay, 50);
+  }
+  return () => listeners.delete(listener);
+}
 
 const labels = (obj) => Object.entries(obj).map(([id, label]) => ({ id, label }));
 
-export const OPTIONS = [
-  { key: 'character', label: 'Character', items: labels(CHARACTERS) },
-  { key: 'head', label: 'Head', items: labels(HEAD) },
-  { key: 'face', label: 'Face', items: labels(FACE) },
-  { key: 'body', label: 'Body', items: labels(BODY) },
-];
+export const CHARACTER_OPTIONS = labels(CHARACTERS);
 
 const SETTLE = 0.9;
 
-const BLANK = { update() {}, render() {}, destroy() {} };
+const BLANK = { update() {}, render() {}, moving: () => false, destroy() {} };
 
 const MOMENT = 1.6;
 const MOMENT_GAP = 14000;
@@ -68,7 +130,9 @@ export function createAvatar(host, config, opts = {}) {
   const rig = new Rig();
   rig.setState(cfg.state || 'idle');
 
-  const renderer = clayAvailable() ? createClay(host, cfg, { ...opts, animated }) : BLANK;
+  const renderer =
+    clay?.createClay(host, cfg, { ...opts, animated, arrive: opts.arrive && !ticker.reduced }) ??
+    BLANK;
 
   let playing = animated;
   let settling = 0;
@@ -79,7 +143,8 @@ export function createAvatar(host, config, opts = {}) {
   let lastMoment = performance.now() - Math.random() * MOMENT_GAP;
 
   const syncTicker = () => {
-    if (visible && (playing || awake > 0 || hovered || settling > 0)) ticker.add(api);
+    if (visible && (playing || awake > 0 || hovered || settling > 0 || renderer.moving()))
+      ticker.add(api);
     else ticker.remove(api);
   };
 
@@ -123,6 +188,7 @@ export function createAvatar(host, config, opts = {}) {
   const onMove = (event) => {
     if (!hovered) return;
     const box = host.getBoundingClientRect();
+    if (!box.width || !box.height) return;
     const x = (event.clientX - box.left) / box.width - 0.5;
     const y = (event.clientY - box.top) / box.height - 0.5;
     rig.look = [Math.max(-0.7, Math.min(0.7, x * 1.4)), Math.max(-0.3, Math.min(0.3, y * 0.6))];

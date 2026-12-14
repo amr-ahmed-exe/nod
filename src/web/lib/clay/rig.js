@@ -18,6 +18,7 @@ export const restPose = () => ({
   shake: 0,
   squash: 0,
   tilt: 0,
+  turn: 0,
   swing: 0,
   lift: 0,
   nod: 0,
@@ -26,7 +27,13 @@ export const restPose = () => ({
   openL: 1,
   openR: 1,
   mood: 0,
+  moodL: 0,
+  moodR: 0,
+  scrunchL: 0,
+  scrunchR: 0,
   eyeScale: 1,
+  follow: 1,
+  reach: 0,
 });
 
 function hop(t) {
@@ -72,6 +79,7 @@ export class Rig {
     this.look = null;
     this.pokeT = 9;
     this.sTilt = new Spring();
+    this.sTurn = new Spring();
     this.sSquash = new Spring();
     this.sSwing = new Spring();
     this.sLift = new Spring();
@@ -80,6 +88,7 @@ export class Rig {
     this.leanAt = 0;
     this.nextBeat = 0;
     this.spot = [0, -0.6];
+    this.squeezeL = this.squeezeR = this.lid = 1;
     this.pose = restPose();
   }
 
@@ -119,11 +128,20 @@ export class Rig {
       openR = 1,
       mood = 0,
       es = 1;
+    let moodL = null,
+      moodR = null,
+      scrunchL = 0,
+      scrunchR = 0;
+    let follow = 1,
+      reach = 0;
     let breathRate = 1,
       breathAmp = 1,
       eyeK = 10;
     let tiltF = 8.5,
       tiltZ = 0.5;
+    let turn = 0,
+      turnF = 8,
+      turnZ = 1;
 
     let blink = 1;
     if (t > this.nextBlink) {
@@ -144,7 +162,7 @@ export class Rig {
     switch (state) {
       case 'thinking': {
         ey = -0.72;
-        openL = 0.62;
+        scrunchL = 1;
         es = 1.04;
         if (reduced) {
           ex = 0.55;
@@ -182,8 +200,8 @@ export class Rig {
           tiltF = 4.2;
           tiltZ = 0.85;
         }
-        openL = this.side > 0 ? 0.74 : 0.92;
-        openR = this.side > 0 ? 0.92 : 0.74;
+        scrunchL = this.side > 0 ? 1 : 0;
+        scrunchR = this.side > 0 ? 0 : 1;
         break;
       }
       case 'think-sway': {
@@ -223,27 +241,51 @@ export class Rig {
         break;
       }
       case 'think-scan': {
-        openL = openR = 0.84;
+        follow = 0;
+        reach = 1;
         if (reduced) {
           ex = -0.4;
           ey = -0.6;
         } else {
-          if (t >= this.nextBeat) {
-            const dir =
-              this.spot[0] > 0.25 ? -1 : this.spot[0] < -0.25 ? 1 : Math.random() < 0.5 ? -1 : 1;
-            const x = Math.max(
-              -0.8,
-              Math.min(0.8, this.spot[0] + dir * (0.4 + Math.random() * 0.7)),
-            );
-            this.spot = [x, -0.4 - Math.random() * 0.4];
-            this.nextBeat =
-              t + (Math.random() < 0.22 ? 1.3 + Math.random() * 0.6 : 0.32 + Math.random() * 0.5);
+          const ROWS = 3,
+            JUMPS = 4,
+            HOLD = 0.15,
+            BACK = 0.12,
+            UP = 0.32,
+            TURN = 0.7;
+          const READ = JUMPS * HOLD;
+          const y = (r) => -0.85 + (1.7 * r) / (ROWS - 1);
+          const at = (r, i) =>
+            i === 0
+              ? 1
+              : i === JUMPS - 1
+                ? -1
+                : 1 - (2 * i) / (JUMPS - 1) + Math.sin(r * 12.9 + i * 78.2) * 0.09;
+          let c = st % (ROWS * READ + (ROWS - 1) * BACK + UP + TURN);
+          let placed = false;
+          for (let r = 0; r < ROWS && !placed; r++) {
+            if (c < READ) {
+              [ex, ey] = [at(r, Math.floor(c / HOLD)), y(r)];
+              eyeK = 48;
+              placed = true;
+            } else if ((c -= READ) < BACK && r < ROWS - 1) {
+              [ex, ey] = [1, y(r + 1)];
+              eyeK = 34;
+              placed = true;
+            } else if (r < ROWS - 1) c -= BACK;
           }
-          [ex, ey] = this.spot;
-          tilt = ex * 2.6;
-          eyeK = 30;
-          tiltF = 5;
-          tiltZ = 0.9;
+          if (!placed && c < TURN) {
+            [ex, ey] = [-1, y(ROWS - 1)];
+            const v = (c - 0.22) / 0.2;
+            if (v > 0 && v < 1) blink = 1 - Math.sin(Math.PI * v);
+            turn = -14;
+            turnF = 6;
+          } else if (!placed) {
+            [ex, ey] = [1, y(0)];
+            eyeK = 9;
+            turnF = 17;
+            turnZ = 0.6;
+          }
         }
         break;
       }
@@ -309,7 +351,7 @@ export class Rig {
       }
       case 'stuck': {
         const c = st % 3.8;
-        openL = openR = 0.34;
+        scrunchL = scrunchR = 1;
         ey = 0.4;
         squash = 0.26;
         tilt = 4;
@@ -332,10 +374,15 @@ export class Rig {
         tilt = ex * 2.5;
     }
 
-    if (this.pokeT < 0.7 && state !== 'sleeping') mood = 1;
+    if (this.pokeT < 0.7 && state !== 'sleeping') {
+      mood = 1;
+      moodL = moodR = null;
+      scrunchL = scrunchR = 0;
+    }
 
     const z = reduced ? 1 : 0;
     p.tilt = this.sTilt.step(tilt, tiltF, z || tiltZ, dt);
+    p.turn = this.sTurn.step(turn, turnF, z || turnZ, dt);
     p.squash = this.sSquash.step(squash, 15, z || 0.42, dt);
     p.bob = damp(p.bob, bob, 30, dt);
     p.shake = damp(p.shake, shake, 40, dt);
@@ -349,10 +396,19 @@ export class Rig {
     p.nod = damp(p.nod, nod, 30, dt);
     p.eyeX = damp(p.eyeX, ex, eyeK, dt);
     p.eyeY = damp(p.eyeY, ey, eyeK, dt);
-    p.openL = damp(p.openL, openL * blink, 45, dt);
-    p.openR = damp(p.openR, openR * blink, 45, dt);
+    this.squeezeL = damp(this.squeezeL, openL, openL < this.squeezeL ? 5.5 : 10, dt);
+    this.squeezeR = damp(this.squeezeR, openR, openR < this.squeezeR ? 5.5 : 10, dt);
+    this.lid = damp(this.lid, blink, 45, dt);
+    p.openL = this.squeezeL * this.lid;
+    p.openR = this.squeezeR * this.lid;
     p.mood = damp(p.mood, mood, 14, dt);
+    p.moodL = damp(p.moodL, moodL ?? mood, 14, dt);
+    p.moodR = damp(p.moodR, moodR ?? mood, 14, dt);
+    p.scrunchL = damp(p.scrunchL, scrunchL, 14, dt);
+    p.scrunchR = damp(p.scrunchR, scrunchR, 14, dt);
     p.eyeScale = damp(p.eyeScale, es, 12, dt);
+    p.follow = damp(p.follow, follow, 8, dt);
+    p.reach = damp(p.reach, reach, 8, dt);
     p.breath = reduced ? 0 : Math.sin(this.breathPhase) * breathAmp;
     return p;
   }

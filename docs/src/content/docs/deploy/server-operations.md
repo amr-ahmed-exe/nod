@@ -107,7 +107,7 @@ A restore returns data to the backup's point in time. It does not undo messages 
 
 4. Open Nod, confirm its history and files, and check channel status.
 
-The images build from the checked-out source. Pin a release or commit so you can identify what runs on the server. The setup command preserves your existing `.env`.
+The images build from the checked-out source and report its version. A server never downloads its own updates. Pin a release or commit so you can identify what runs on the server. The setup command preserves your existing `.env`.
 
 Database migrations run when Nod starts. Don't point an older application version at an already upgraded database. To roll back, restore the pre-update backup into a fresh installation using its recorded revision.
 
@@ -125,7 +125,7 @@ Replace `NOD_AUTH_TOKEN` in `.env`, then recreate the server:
 docker compose up -d --wait server
 ```
 
-Reconnect web and desktop clients with the new token. The previous token no longer grants access. Channel credentials are separate.
+Reconnect web clients with the new token. The previous token no longer grants access. Channel credentials are separate.
 
 `NOD_VAULT_KEY` is reserved and not read by this build. Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, protect the `postgres-data` volume and its backups.
 

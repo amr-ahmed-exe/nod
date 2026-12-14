@@ -16,7 +16,8 @@ import {
 import type { JobTemplatesView } from '../../shared/jobs';
 import { ArrowLeft } from '../components/icons';
 import { Tabs } from '../components/tabs';
-import { Button, Checkbox, Loading, Notice } from '../components/ui';
+import { Button, Loading, Notice } from '../components/ui';
+import { Checkbox } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { copyContent } from '../lib/clipboard';

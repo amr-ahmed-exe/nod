@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { docsPageUrl } from '../../shared/app-links';
 import {
   ArrowUpRight,
   ChartColumn,
@@ -17,7 +18,7 @@ import {
   DialogTrigger,
 } from './ui';
 
-const detailsUrl = 'https://nod.n8n.io/docs/trust/privacy/';
+const detailsUrl = docsPageUrl('trust/privacy.md');
 
 function Item({
   icon: Icon,

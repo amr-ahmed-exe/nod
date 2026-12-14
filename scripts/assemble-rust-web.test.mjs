@@ -13,6 +13,15 @@ function makeFixtureRoot() {
   mkdirSync(desktopDist, { recursive: true });
   writeFileSync(join(webDist, 'index.html'), '<!doctype html><html><body>app</body></html>');
   writeFileSync(join(webDist, 'theme-init.js'), 'window.__theme = "dark";');
+  mkdirSync(join(webDist, 'src', 'web'), { recursive: true });
+  writeFileSync(
+    join(webDist, 'src', 'web', 'access.html'),
+    '<!doctype html><html><body>access</body></html>',
+  );
+  writeFileSync(
+    join(webDist, 'src', 'web', 'chat.html'),
+    '<!doctype html><html><body>chat</body></html>',
+  );
   writeFileSync(join(desktopDist, 'index.html'), '<!doctype html><html><body>setup</body></html>');
   writeFileSync(join(desktopDist, 'setup.js'), 'console.log("setup");');
   writeFileSync(join(desktopDist, 'setup.css'), 'body {}');

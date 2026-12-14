@@ -33,7 +33,7 @@ const NOTION_ICON_SVG: &str = include_str!("../../../src/apps/notion/io.n8n.nod/
 
 const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3";
 const COMPOSIO_PROXY_ORIGIN: &str = "https://composio.n8n.cloud";
-const COMPOSIO_PRIVACY_NOTICE: &str = "<p>App data that Nod reads or sends passes through this connection service and Composio. This includes email content for Gmail and Outlook. Both services can read this content. By default, n8n runs the connection service.</p><p>Retention depends on the connection service's settings and Composio plan. When Zero Data Retention is on for the project, covered calls keep request arguments, response data and error text out of Composio execution logs. Composio still processes calls and keeps metadata. Calls through Composio Managed OAuth apps need Enterprise for this coverage. Files, triggers and tool searches have separate rules.</p><p><a href=\"https://nod.n8n.io/docs/trust/privacy/#composio-zero-data-retention\" target=\"_blank\" rel=\"noopener noreferrer\">Read about data handling and retention</a></p>";
+const COMPOSIO_PRIVACY_NOTICE: &str = "<p>App data that Nod reads or sends passes through this connection service and Composio. This includes email content for Gmail and Outlook. Both services can read this content. By default, n8n runs the connection service.</p><p>Retention depends on the connection service's settings and Composio plan. When Zero Data Retention is on for the project, covered calls keep request arguments, response data and error text out of Composio execution logs. Composio still processes calls and keeps metadata. Calls through Composio Managed OAuth apps need Enterprise for this coverage. Files, triggers and tool searches have separate rules.</p><p><a href=\"https://github.com/amr-ahmed-exe/nod/blob/main/docs/src/content/docs/trust/privacy.md\" target=\"_blank\" rel=\"noopener noreferrer\">Read about data handling and retention</a></p>";
 
 #[derive(Clone, Debug)]
 struct BundledAppDef {
@@ -324,15 +324,16 @@ fn blocked_cloudflare_error(
     ))
 }
 
-fn setup_failure(reason: &str) -> Reply {
+fn setup_failure_text(reason: &str) -> String {
     let detail: String = super::schedules::redact_failure(reason)
         .chars()
         .take(500)
         .collect();
-    Reply::error(
-        422,
-        format!("The service sign-in could not start: {detail}"),
-    )
+    format!("The service sign-in could not start: {detail}")
+}
+
+fn setup_failure(reason: &str) -> Reply {
+    Reply::error(422, setup_failure_text(reason))
 }
 
 fn proxy_subject(path_and_query: &str) -> &'static str {
@@ -1832,6 +1833,9 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
             "url": format!("/apps?connect={id}"),
         }));
     }
+    if managed_address(&format!("{}/api/apps/callback", ctx.live.origin())).is_none() {
+        return Reply::error(422, MANAGED_ADDRESS_ERROR);
+    }
 
     if let Some(api_key) = composio_api_key(ctx.store) {
         let state = match try_random_base64url(32) {
@@ -1982,22 +1986,54 @@ fn catalog_metadata_for_slug(slug: &str) -> (String, Option<String>, Vec<String>
     (slug.replace('_', " "), None, Vec::new())
 }
 
-fn loopback_endpoint_spec(origin: &str) -> Option<Value> {
-    let parsed = parse_url(origin).ok()?;
-    let host_kind = match parsed.host.as_str() {
-        "localhost" => "localhost",
-        "127.0.0.1" => "ipv4",
-        "[::1]" => "ipv6",
-        _ => return None,
-    };
-    let port = parsed
-        .port
-        .unwrap_or(if parsed.scheme == "https" { 443 } else { 80 });
-    Some(json!({
-        "type": "loopback",
-        "host": host_kind,
-        "port": port,
-    }))
+const MANAGED_ADDRESS_ERROR: &str = "Managed app sign-in cannot use this server address. Set NOD_PUBLIC_URL to an HTTPS address with a domain name, such as https://nod.example.com, or use HTTP on localhost with an SSH tunnel. Restart Nod and open that address.";
+
+fn https_domain(parsed: &ParsedUrl) -> bool {
+    let host = parsed.host.strip_suffix('.').unwrap_or(&parsed.host);
+    let labels: Vec<&str> = host.split('.').collect();
+    let numeric_tail = labels.last().is_some_and(|label| {
+        label.bytes().all(|b| b.is_ascii_digit())
+            || label
+                .strip_prefix("0x")
+                .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    });
+    parsed.scheme == "https"
+        && host.len() <= 253
+        && labels.len() > 1
+        && !numeric_tail
+        && labels.last() != Some(&"localhost")
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+fn managed_address(raw: &str) -> Option<Value> {
+    let parsed = parse_url(raw).ok()?;
+    if parsed.has_userinfo || parsed.has_fragment || raw.len() > 1500 {
+        return None;
+    }
+    if parsed.scheme == "http" {
+        let host = match parsed.host.as_str() {
+            "localhost" => "localhost",
+            "127.0.0.1" => "ipv4",
+            "[::1]" => "ipv6",
+            _ => return None,
+        };
+        let port = parsed.port.unwrap_or(80);
+        return (port >= 1).then(|| json!({ "type": "loopback", "host": host, "port": port }));
+    }
+    https_domain(&parsed).then(|| {
+        let url = if parsed.path == "/" && !parsed.has_query {
+            parsed.origin
+        } else {
+            parsed.normalized
+        };
+        json!({ "type": "https", "url": url })
+    })
 }
 
 fn render_proxy_connect_html(
@@ -2135,18 +2171,17 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         return Reply::error(400, "Invalid browser connection key.");
     }
 
-    let endpoint_spec = loopback_endpoint_spec(&attempt_info.origin).unwrap_or_else(|| {
-        json!({
-            "type": "https",
-            "url": format!("{}/api/apps/callback", attempt_info.origin),
-        })
-    });
-    let ui_origin_spec = loopback_endpoint_spec(&attempt_info.origin).unwrap_or_else(|| {
-        json!({
-            "type": "https",
-            "url": attempt_info.origin,
-        })
-    });
+    let (Some(endpoint_spec), Some(ui_origin_spec)) = (
+        managed_address(&format!("{}/api/apps/callback", attempt_info.origin)),
+        managed_address(&format!("{}/", attempt_info.origin)),
+    ) else {
+        if let Ok(mut guard) = proxy_attempts().lock() {
+            guard.remove(&attempt_info.capability);
+        }
+        ctx.store
+            .delete("app_discoveries", &attempt_info.discovery_id);
+        return Reply::error(422, MANAGED_ADDRESS_ERROR);
+    };
 
     let mut start_payload = json!({
         "toolkit": attempt_info.slug,
@@ -2398,13 +2433,14 @@ fn get_discovery(ctx: &Ctx, id: &str) -> Reply {
             .map(|a| a.is_empty())
             .unwrap_or(true);
     let paths = disc.get("paths").cloned().unwrap_or_else(|| json!([]));
-    let client_id_required = paths
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .any(|p| p.get("clientIdRequired").and_then(Value::as_bool) == Some(true))
-        })
-        .unwrap_or(false);
+    let registers_client = needs_address
+        || paths.as_array().is_some_and(|arr| {
+            arr.iter().any(|p| {
+                text(p, "auth") == "oauth"
+                    && (text(p, "kind") == "mcp"
+                        || p.get("clientIdRequired").and_then(Value::as_bool) == Some(true))
+            })
+        });
 
     let mut reply = json!({
         "service": service,
@@ -2426,16 +2462,36 @@ fn get_discovery(ctx: &Ctx, id: &str) -> Reply {
         "paths": paths,
     });
 
-    if client_id_required {
-        reply["callbackUrl"] = json!(format!("{}/api/apps/callback", ctx.live.origin()));
+    if registers_client {
+        reply["callbackUrl"] = json!(oauth_callback_url(ctx));
     }
     Reply::ok(reply)
 }
 
+fn oauth_callback_url(ctx: &Ctx) -> String {
+    format!("{}/api/apps/callback", ctx.live.origin())
+}
+
+fn client_id_field(body: &Value) -> Result<Option<String>, ()> {
+    match body.get("clientId") {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && id.chars().count() <= 500)
+            .filter(|id| !id.chars().any(char::is_control))
+            .map(|id| Some(id.to_string()))
+            .ok_or(()),
+    }
+}
+
 fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
-    if !only_keys(&ctx.body, &["instanceUrl", "token", "returnTo"]) {
+    if !only_keys(&ctx.body, &["instanceUrl", "clientId", "token", "returnTo"]) {
         return Reply::error(400, "Check the connection request.");
     }
+    let Ok(client_id) = client_id_field(&ctx.body) else {
+        return Reply::error(400, "Check the connection request.");
+    };
     let Some(mut disc) = ctx.store.get("app_discoveries", id) else {
         return Reply::error(404, "App setup session expired. Start again.");
     };
@@ -2563,7 +2619,7 @@ fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
         return Reply::error(500, err);
     }
 
-    match start_mcp_oauth(ctx, id, &disc, None, Some(return_to)) {
+    match start_mcp_oauth(ctx, id, &disc, client_id, Some(return_to)) {
         Ok(res) => Reply::ok(res),
         Err(err) => Reply::error(
             409,
@@ -2600,15 +2656,9 @@ fn authorize_discovery(ctx: &Ctx, id: &str) -> Reply {
     {
         return Reply::error(400, "This connection uses a token.");
     }
-    if let Some(client) = ctx.body.get("clientId") {
-        let valid = client.as_str().is_some_and(|value| {
-            let value = value.trim();
-            !value.is_empty() && value.chars().count() <= 500
-        });
-        if !valid {
-            return Reply::error(400, "Check the connection request.");
-        }
-    }
+    let Ok(client_id) = client_id_field(&ctx.body) else {
+        return Reply::error(400, "Check the connection request.");
+    };
     if let Some(return_to) = ctx.body.get("returnTo") {
         let valid = return_to
             .as_str()
@@ -2628,13 +2678,6 @@ fn authorize_discovery(ctx: &Ctx, id: &str) -> Reply {
     {
         return Reply::error(400, "Check the connection request.");
     }
-    let client_id = ctx
-        .body
-        .get("clientId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
     let return_to = match text(&ctx.body, "returnTo").as_str() {
         "onboarding" => Some("onboarding"),
         "window" => Some("window"),
@@ -2662,13 +2705,17 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
         }
     );
     let prm_root = format!("{}/.well-known/oauth-protected-resource", parsed.origin);
+    let candidates = resource_metadata_challenge(endpoint, allow_local)
+        .into_iter()
+        .chain([prm_path_specific, prm_root]);
 
-    for candidate in [&prm_path_specific, &prm_root] {
+    for candidate in candidates {
+        let candidate = candidate.as_str();
         let Ok(agent) = pinned_app_agent(
             candidate,
             RequestClass::OAuthCallback,
             allow_local,
-            false,
+            true,
             Duration::from_secs(6),
             Duration::from_secs(10),
         ) else {
@@ -2721,6 +2768,83 @@ fn discover_oauth_metadata(endpoint: &str, allow_local: bool) -> Result<Value, S
     ))
 }
 
+fn resource_metadata_challenge(endpoint: &str, allow_local: bool) -> Option<String> {
+    let agent = pinned_app_agent(
+        endpoint,
+        RequestClass::OAuthCallback,
+        allow_local,
+        false,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let probe = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "Nod", "version": "1" }
+        }
+    });
+    let Err(ureq::Error::Status(401, response)) = agent
+        .post(endpoint)
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json, text/event-stream")
+        .send_string(&probe.to_string())
+    else {
+        return None;
+    };
+    response
+        .all("www-authenticate")
+        .into_iter()
+        .find_map(resource_metadata_param)
+}
+
+fn resource_metadata_param(header: &str) -> Option<String> {
+    if header.len() > 8192 {
+        return None;
+    }
+    let (scheme, mut rest) = header.trim().split_once(char::is_whitespace)?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    loop {
+        rest = rest.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+        if rest.is_empty() {
+            return None;
+        }
+        let (name, after) = rest.split_once('=')?;
+        let after = after.trim_start();
+        let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
+            let mut value = String::new();
+            let mut end = None;
+            let mut chars = quoted.char_indices();
+            while let Some((index, c)) = chars.next() {
+                match c {
+                    '\\' => value.extend(chars.next().map(|(_, escaped)| escaped)),
+                    '"' => {
+                        end = Some(index + 1);
+                        break;
+                    }
+                    _ => value.push(c),
+                }
+            }
+            (value, &quoted[end?..])
+        } else {
+            let end = after
+                .find(|c: char| c == ',' || c.is_whitespace())
+                .unwrap_or(after.len());
+            (after[..end].to_string(), &after[end..])
+        };
+        if name.trim().eq_ignore_ascii_case("resource_metadata") {
+            return Some(value).filter(|value| !value.is_empty() && value.len() <= 2048);
+        }
+        rest = next;
+    }
+}
+
 fn dynamic_client_register(
     registration_endpoint: &str,
     callback_url: &str,
@@ -2741,16 +2865,40 @@ fn dynamic_client_register(
         "response_types": ["code"],
         "token_endpoint_auth_method": "none"
     });
-    let resp = agent
+    let resp = match agent
         .post(registration_endpoint)
         .set("Content-Type", "application/json")
         .set("Accept", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("OAuth client registration failed: {e}"))?;
-    let txt = resp
-        .into_string()
-        .map_err(|e| format!("Invalid client registration response: {e}"))?;
-    let parsed: Value = serde_json::from_str(&txt)
+    {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(status, resp)) => {
+            let refusal = outbound::read_bounded_bytes(resp, 64 * 1024)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .map(|reply| {
+                    [text(&reply, "error"), text(&reply, "error_description")]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(": ")
+                })
+                .filter(|reason| !reason.is_empty())
+                .map(|reason| format!(": {}", reason.chars().take(400).collect::<String>()))
+                .unwrap_or_default();
+            return Err(format!(
+                "OAuth client registration failed with HTTP {status}{refusal}"
+            ));
+        }
+        Err(ureq::Error::Transport(error)) => {
+            return Err(crate::runtime::errors::redact_url_queries(&format!(
+                "OAuth client registration failed: {error}"
+            )));
+        }
+    };
+    let bytes = outbound::read_bounded_bytes(resp, 64 * 1024)
+        .map_err(|e| format!("Invalid client registration response: {}", e.message))?;
+    let parsed: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "Invalid JSON from client registration.".to_string())?;
     parsed
         .get("client_id")
@@ -2789,20 +2937,34 @@ fn start_mcp_oauth(
     check_public_https_url(auth_endpoint, true, allow_local)?;
     check_public_https_url(token_endpoint, true, allow_local)?;
 
-    let callback_url = format!("{}/api/apps/callback", ctx.live.origin());
-    let client_id = if let Some(cid) = manual_client_id {
-        cid
-    } else if let Some(reg_ep) = meta.get("registration_endpoint").and_then(Value::as_str) {
-        dynamic_client_register(reg_ep, &callback_url, allow_local)?
-    } else {
-        let mut updated = disc.clone();
-        if let Some(arr) = updated.get_mut("paths").and_then(Value::as_array_mut)
-            && let Some(first) = arr.first_mut().and_then(Value::as_object_mut)
-        {
-            first.insert("clientIdRequired".to_string(), json!(true));
+    let callback_url = oauth_callback_url(ctx);
+    let registered = match (
+        manual_client_id,
+        meta.get("registration_endpoint").and_then(Value::as_str),
+    ) {
+        (Some(cid), _) => Ok(cid),
+        (None, Some(reg_ep)) => dynamic_client_register(reg_ep, &callback_url, allow_local),
+        (None, None) => Err("This OAuth server requires a Client ID.".to_string()),
+    };
+    let client_id = match registered {
+        Ok(cid) => cid,
+        Err(reason) => {
+            let mut updated = disc.clone();
+            if let Some(obj) = updated.as_object_mut() {
+                obj.insert("oauthError".to_string(), json!(setup_failure_text(&reason)));
+            }
+            if meta.get("registration_endpoint").is_none()
+                && let Some(first) = updated
+                    .pointer_mut("/paths/0")
+                    .and_then(Value::as_object_mut)
+            {
+                first.insert("clientIdRequired".to_string(), json!(true));
+            }
+            ctx.store
+                .put("app_discoveries", disc_id, &updated)
+                .map_err(|e| format!("{reason} Saving the setup also failed: {e}"))?;
+            return Err(reason);
         }
-        let _ = ctx.store.put("app_discoveries", disc_id, &updated);
-        return Err("This OAuth server requires a Client ID.".to_string());
     };
 
     let state = try_random_base64url(32)
@@ -5255,6 +5417,274 @@ mod tests {
                 .unwrap()
                 .starts_with("/apps?connect=")
         );
+
+        let unsupported = Arc::new(Live::default());
+        unsupported.set_origin("https://192.0.2.10".to_string());
+        let before = store.all("app_discoveries").len();
+        let refused = route(
+            &store,
+            &unsupported,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/gmail/connect",
+            Value::Null,
+        );
+        assert_eq!(refused.status, 422);
+        assert!(refused.body.to_string().contains("NOD_PUBLIC_URL"));
+        assert_eq!(store.all("app_discoveries").len(), before);
+    }
+
+    #[test]
+    fn managed_callback_addresses_accept_only_loopback_http_or_https_domains() {
+        assert_eq!(
+            managed_address("http://localhost:4310/api/apps/callback"),
+            Some(json!({ "type": "loopback", "host": "localhost", "port": 4310 }))
+        );
+        assert_eq!(
+            managed_address("http://127.0.0.1/api/apps/callback"),
+            Some(json!({ "type": "loopback", "host": "ipv4", "port": 80 }))
+        );
+        assert_eq!(
+            managed_address("http://[::1]:3000/"),
+            Some(json!({ "type": "loopback", "host": "ipv6", "port": 3000 }))
+        );
+        assert_eq!(
+            managed_address("https://nod.example.com/"),
+            Some(json!({ "type": "https", "url": "https://nod.example.com" }))
+        );
+        assert_eq!(
+            managed_address("https://nod.example.com./api/apps/callback?state=abc"),
+            Some(json!({
+                "type": "https",
+                "url": "https://nod.example.com./api/apps/callback?state=abc"
+            }))
+        );
+        let long_label = format!("https://{}.example/", "a".repeat(64));
+        let long_host = format!("https://{0}.{0}.{0}.{0}/", "a".repeat(63));
+        for refused in [
+            "https://192.0.2.1/",
+            "https://127.1/",
+            "https://0x7f.1/",
+            "https://server/",
+            "https://[2001:db8::1]/",
+            "https://nod.localhost/",
+            "https://nod..example.com/",
+            "http://nod.example.com/",
+            "https://user:pass@nod.example.com/",
+            "https://nod.example.com/#fragment",
+            "http://localhost:0/",
+            long_label.as_str(),
+            long_host.as_str(),
+        ] {
+            assert_eq!(managed_address(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn mcp_oauth_follows_the_challenge_and_keeps_setup_open_when_registration_fails() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock oauth");
+        let base = format!(
+            "http://127.0.0.1:{}",
+            server.server_addr().to_ip().unwrap().port()
+        );
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (seen_srv, done_srv, base_srv) = (Arc::clone(&seen), Arc::clone(&done), base.clone());
+        let srv_handle = thread::spawn(move || {
+            while !done_srv.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(100)) else {
+                    continue;
+                };
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let path = req.url().to_string();
+                seen_srv
+                    .lock()
+                    .unwrap()
+                    .push(format!("{} {path}", req.method()));
+                let json_header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let (status, reply, header) = if path == "/issuer/register" {
+                    (
+                        400,
+                        json!({
+                            "error": "invalid_client_metadata",
+                            "error_description": "Redirect URI refused. Bearer synthetic-private-value"
+                        }),
+                        json_header,
+                    )
+                } else if req.method() == &tiny_http::Method::Post {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&body).unwrap()["method"],
+                        json!("initialize")
+                    );
+                    (
+                        401,
+                        json!({}),
+                        tiny_http::Header::from_bytes(
+                            "WWW-Authenticate",
+                            format!(
+                                "Bearer error=\"invalid_token\", resource_metadata=\"{base_srv}/custom-metadata\""
+                            ),
+                        )
+                        .unwrap(),
+                    )
+                } else if path == "/custom-metadata" {
+                    (
+                        200,
+                        json!({ "authorization_servers": [format!("{base_srv}/issuer")] }),
+                        json_header,
+                    )
+                } else if path == "/issuer/.well-known/oauth-authorization-server" {
+                    (
+                        200,
+                        json!({
+                            "issuer": format!("{base_srv}/issuer"),
+                            "authorization_endpoint": format!("{base_srv}/issuer/authorize"),
+                            "token_endpoint": format!("{base_srv}/issuer/token"),
+                            "registration_endpoint": format!("{base_srv}/issuer/register")
+                        }),
+                        json_header,
+                    )
+                } else {
+                    (404, json!({}), json_header)
+                };
+                let _ = req.respond(
+                    tiny_http::Response::from_string(reply.to_string())
+                        .with_status_code(status)
+                        .with_header(header),
+                );
+            }
+        });
+
+        let created = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/apps/mcp",
+            json!({ "name": "Fixture MCP", "endpoint": format!("{base}/mcp"), "auth": "oauth" }),
+        );
+        assert_eq!(created.status, 200);
+        let setup = format!(
+            "/api/apps/discovery/{}",
+            created.body["id"].as_str().unwrap()
+        );
+        let callback = "http://127.0.0.1:3000/api/apps/callback";
+        let view = call(&store, &live, &runtime, "GET", &setup, Value::Null);
+        assert_eq!(view.body["callbackUrl"], json!(callback));
+
+        let authorize = format!("{setup}/authorize");
+        for body in [
+            json!({ "clientId": 7 }),
+            json!({ "clientId": "  " }),
+            json!({ "clientId": "client\nid" }),
+        ] {
+            assert_eq!(
+                call(&store, &live, &runtime, "POST", &authorize, body).status,
+                400
+            );
+        }
+
+        let refused = call(&store, &live, &runtime, "POST", &authorize, json!({}));
+        assert_eq!(refused.status, 422);
+        let reason = refused.body.to_string();
+        assert!(reason.contains("HTTP 400"), "{reason}");
+        assert!(reason.contains("Redirect URI refused"), "{reason}");
+        assert!(!reason.contains("synthetic-private-value"), "{reason}");
+        let view = call(&store, &live, &runtime, "GET", &setup, Value::Null);
+        assert_eq!(view.status, 200);
+        assert!(view.body["oauthStatus"].is_null());
+        assert_eq!(view.body["callbackUrl"], json!(callback));
+        let saved = view.body["oauthError"].as_str().unwrap();
+        assert!(saved.contains("Redirect URI refused"), "{saved}");
+        assert!(!saved.contains("synthetic-private-value"), "{saved}");
+
+        let started = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &authorize,
+            json!({ "clientId": "synthetic-registered" }),
+        );
+        assert_eq!(started.status, 200, "{:?}", started.body);
+        let url = started.body["url"].as_str().unwrap();
+        assert!(
+            url.starts_with(&format!("{base}/issuer/authorize?")),
+            "{url}"
+        );
+        assert!(url.contains("client_id=synthetic-registered"), "{url}");
+        assert!(url.contains(&format!("redirect_uri={}", url_encode_component(callback))));
+        let view = call(&store, &live, &runtime, "GET", &setup, Value::Null);
+        assert!(view.body["oauthError"].is_null());
+
+        let n8n = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/apps/n8n/connect",
+            Value::Null,
+        );
+        let instance = format!(
+            "/api/apps/discovery/{}/instance",
+            n8n.body["url"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("/apps?connect=")
+        );
+        let view = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            instance.trim_end_matches("/instance"),
+            Value::Null,
+        );
+        assert_eq!(view.body["callbackUrl"], json!(callback));
+        let started = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            &instance,
+            json!({ "instanceUrl": base, "clientId": "synthetic-instance", "returnTo": "window" }),
+        );
+        assert_eq!(started.status, 200, "{:?}", started.body);
+        assert!(
+            started.body["url"]
+                .as_str()
+                .unwrap()
+                .contains("client_id=synthetic-instance")
+        );
+
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        srv_handle.join().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen.iter()
+                .filter(|line| line.as_str() == "POST /issuer/register")
+                .count(),
+            1
+        );
+        assert!(
+            !seen
+                .iter()
+                .any(|line| line.contains("/.well-known/oauth-protected-resource")),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen.iter()
+                .filter(|line| line.as_str() == "POST /mcp")
+                .count(),
+            2
+        );
+        assert!(seen.iter().any(|line| line == "POST /mcp-server/http"));
     }
 
     #[test]

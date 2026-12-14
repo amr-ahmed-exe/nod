@@ -5,7 +5,8 @@ import { ChatBots } from '../lib/bots';
 import { pageDataCache } from '../lib/page-data-cache';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { SearchPicker } from './search-picker';
-import { Checkbox, Notice } from './ui';
+import { Notice } from './ui';
+import { Checkbox } from './check-controls';
 
 export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
   const bots = useContext(ChatBots);

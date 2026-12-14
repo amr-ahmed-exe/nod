@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   CircleAlert,
-  ExternalLink,
   FileAudio,
   FileImage,
   KeyRound,
@@ -67,6 +66,7 @@ import {
   localServerAddress,
   modelSelection,
   noKeySettings,
+  offersModelSignIn,
   recommendedModel,
   useModelSignIn,
   useModels,
@@ -76,7 +76,6 @@ import { usePageData } from '../hooks/use-page-data';
 import { SearchPicker } from './search-picker';
 import { Tooltip } from './tooltip';
 import { useSettingsDraft } from './settings-drafts';
-import { desktopRuntimeAvailable } from '../lib/desktop';
 import {
   AlertDialog,
   Button,
@@ -88,8 +87,8 @@ import {
   Loading,
   Notice,
   SearchField,
-  Select,
 } from './ui';
+import Select from './select';
 
 const listsPrices = (provider: ModelProvider) =>
   provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
@@ -150,14 +149,6 @@ function serverSetting(provider: ModelProvider) {
   if (provider === 'compatible') return 'OPENAI_COMPATIBLE_BASE_URL';
   if (provider === 'bifrost') return 'BIFROST_BASE_URL';
   return modelProviderInfo[provider].env;
-}
-
-function offersSignIn(provider: ModelProvider) {
-  return (
-    provider === 'openai' ||
-    provider === 'openrouter' ||
-    (provider === 'anthropic' && desktopRuntimeAvailable())
-  );
 }
 
 export function ModelProviderLogo({
@@ -237,9 +228,9 @@ export function ModelKeyHelp({
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
-      return 'ChatGPT Plus or Pro plan, or an API key';
+      return 'GPT with an OpenAI API key';
     case 'anthropic':
-      return offersSignIn('anthropic')
+      return offersModelSignIn('anthropic')
         ? 'Claude Pro or Max plan through Claude Code, or an API key'
         : 'Claude with an Anthropic API key';
     case 'google':
@@ -640,7 +631,6 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const [providerSearch, setProviderSearch] = useState('');
   const [keyForm, setKeyForm] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const [callback, setCallback] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
   const manageAdd = useRef<HTMLButtonElement>(null);
   const flow = useModelSignIn(models, () => {
@@ -674,7 +664,6 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
     setKey('');
     setUrl('');
     setSettings(noKeySettings);
-    setCallback('');
     models.setWorkspaces([]);
     if (clearError) models.setError('');
   }
@@ -752,7 +741,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   function startConnection(provider: ModelProvider, connectionId?: string) {
     resetForm();
     setUrl(provider === 'compatible' ? localServerAddress : '');
-    setKeyForm(!offersSignIn(provider));
+    setKeyForm(!offersModelSignIn(provider));
     setPanel({ type: 'connect', provider, connectionId });
   }
   const manageRefreshShown =
@@ -1049,7 +1038,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {panel?.type === 'connect' && !flow.signIn && (
             <>
-              {!keyForm && offersSignIn(panel.provider) ? (
+              {!keyForm && offersModelSignIn(panel.provider) ? (
                 <div className="model-connect-methods">
                   <p>{providerDescription(panel.provider)}</p>
                   <Button
@@ -1059,13 +1048,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       void flow.connect(panel.provider as SignInModelProvider, panel.connectionId)
                     }
                   >
-                    {panel.connectionId
-                      ? 'Reconnect'
-                      : panel.provider === 'openai'
-                        ? 'Sign in with ChatGPT'
-                        : panel.provider === 'anthropic'
-                          ? 'Sign in with Claude'
-                          : 'Sign in with OpenRouter'}
+                    {panel.connectionId ? 'Reconnect' : 'Sign in with Claude'}
                   </Button>
                   <Button
                     type="button"
@@ -1169,56 +1152,20 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           {flow.signIn && (
             <div className="model-sign-in">
               <p>
-                {flow.signIn.url
-                  ? 'Finish sign-in in your browser.'
-                  : 'Connecting through Claude Code. If it opens a sign-in page in your browser, finish there, then return here.'}
+                Connecting through Claude Code. If it opens a sign-in page in your browser, finish
+                there, then return here.
               </p>
               <div className="model-service-actions">
-                {flow.signIn.url && (
-                  <Button type="button" variant="secondary" size="sm" onClick={flow.reopen}>
-                    Open sign-in
-                    <ExternalLink size={16} />
-                  </Button>
-                )}
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   disabled={flow.pending || models.busy}
-                  onClick={() =>
-                    void flow.cancel().then((done) => {
-                      if (done) setCallback('');
-                    })
-                  }
+                  onClick={() => void flow.cancel()}
                 >
                   Cancel sign-in
                 </Button>
               </div>
-              {flow.signIn.url && flow.signIn.provider !== 'anthropic' && (
-                <details className="model-details">
-                  <summary>Browser didn’t return to Nod?</summary>
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void flow.complete(callback);
-                    }}
-                  >
-                    <Field label="Callback URL">
-                      <Input
-                        value={callback}
-                        autoComplete="off"
-                        disabled={models.busy}
-                        onChange={(event) => setCallback(event.target.value)}
-                        required
-                        type="url"
-                      />
-                    </Field>
-                    <Button type="submit" size="sm" disabled={models.busy || !callback.trim()}>
-                      Complete sign-in
-                    </Button>
-                  </form>
-                </details>
-              )}
             </div>
           )}
           {models.error &&
@@ -1428,13 +1375,17 @@ export function ModelPicker({
     );
     canChoose ? setOpen(true) : setManage(true);
   };
-  const triggerLabel = target
-    ? `${target.title}: ${model ? `${model.name}, ${sourceDescription}` : 'not available'}`
-    : model
-      ? `Choose model: ${model.name}, ${sourceDescription}`
+  const modelLabel = model ? `${model.name}, ${sourceDescription}` : 'not available';
+  const triggerLabel = [
+    label && label !== model?.name ? label : undefined,
+    target || model
+      ? `${target?.title ?? 'Choose model'}: ${modelLabel}`
       : canChoose
         ? 'Choose a model'
-        : 'Connect a model';
+        : 'Connect a model',
+  ]
+    .filter(Boolean)
+    .join(', ');
   const triggerTitle = model
     ? `${model.name} · ${sourceDescription}${model.audio ? ` · ${model.textModelName ? `Text support: ${model.textModelName}` : 'Text model unavailable'}` : ''}`
     : undefined;

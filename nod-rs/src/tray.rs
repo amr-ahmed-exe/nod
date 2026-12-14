@@ -244,6 +244,13 @@ mod platform {
         !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_COMMAND, IDM_QUIT, 0) != 0 }
     }
 
+    pub fn request_show() -> bool {
+        let class = wide("NodTrayMessageWindow");
+        let title = wide("Nod Tray");
+        let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+        !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_COMMAND, IDM_OPEN, 0) != 0 }
+    }
+
     pub struct TrayController {
         hwnd_raw: usize,
         shared: Arc<TrayShared>,
@@ -378,8 +385,13 @@ mod platform {
 
         pub fn shutdown(&self) {}
     }
+
+    pub fn request_show() -> bool {
+        false
+    }
 }
 
 pub use platform::TrayController;
 #[cfg(windows)]
 pub use platform::request_quit;
+pub use platform::request_show;

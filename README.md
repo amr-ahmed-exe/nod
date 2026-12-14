@@ -106,7 +106,7 @@ This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8
 - **The private computer is an imported guest.** Setup installs WSL if it is missing, verifies the runtime archive, and imports it with `wsl --import` as a distro named `nod-<12 hex>`. It is not a Store distribution, so `wsl --install -d Alpine` is not the route.
 - **Small memory budgets.** The workspace and browser containers default to `1g` each, through `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`.
 - **Tray and background mode.** On Windows, closing the window hides it to the notification area while schedules keep running. **Open Nod** restores it; **Turn Off Nod** stops the app and its containers.
-- **Built-in updater.** Nod checks this repository's GitHub releases, accepts a download only when it matches the digest GitHub publishes for the asset or its `SHA256SUMS.txt`, stages it, and applies it on restart.
+- **Signed updates.** Nod checks this repository's GitHub releases and installs a download only when its SHA-256 matches a `SHA256SUMS.txt` signed by the release key built into the app. It stages the file and applies it on restart. A second launch brings back the running window instead of starting another copy.
 - **Bots and rooms.** Run more than one bot, each with its own name, instructions, memory mode and allowed apps and skills. A direct room keeps one thread per bot, and a group room shares one thread across the bots addressed in it. Nod can hand work to a bot, and removing a bot deletes its data. See [Bots](docs/src/content/docs/use/bots.md).
 - **One browser profile for each bot.** The browser container runs one Chromium per bot with its own cookies, and a window per session. Bots do not share sign-ins, and a bot that isn't browsing has no Chromium. See [Sandbox and browser isolation](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
 - **Skills, memory and first ideas.** Nod learns skills from multi-step tasks and accepts ones you add. A background learner proposes memory notes from your own messages, and a short recall brief goes with each chat turn. After setup, it suggests first tasks from your connected mail and calendar. See [Skills](docs/src/content/docs/use/skills.md) and [Memory](docs/src/content/docs/use/memory.md).
@@ -202,7 +202,7 @@ flowchart TB
 <p align="center">Install the app, connect a model and your apps, then ask for something<br />in the app, on Telegram, or on WhatsApp.</p>
 
 1. Download `nod-Setup-x64.exe` from [Releases](https://github.com/amr-ahmed-exe/nod/releases/latest) and run it. Choose an empty folder for the install.
-2. At Welcome, choose **Get started** for a local assistant, or **Connect to a server** if you already run one.
+2. At Welcome, choose **Get started**. To use Nod on a server, open the server in a browser instead; see [Host your own server](#host-your-own-server).
 3. Keep the internet on while Nod downloads and imports its private computer. This takes a few minutes.
 4. Connect the model you want, then the apps. See [Your first conversation](docs/src/content/docs/get-started/first-conversation.mdx).
 
@@ -220,7 +220,7 @@ Requirements: Windows 11 x64, hardware virtualization, and about 20 GB of free d
 
 ## Run from source
 
-You need Rust 1.85 or newer, Node.js 24.21 or newer with pnpm 10.34.5 through Corepack, and Docker.
+You need current stable Rust, Node.js 24.21 or newer with pnpm 10.34.5 through Corepack, and Docker.
 
 ```sh
 git clone https://github.com/amr-ahmed-exe/nod.git
@@ -289,16 +289,17 @@ Read [Host your own server](docs/src/content/docs/deploy/self-host.mdx) and [Bac
 
 These checks ran on the Windows machine that built this tree. Nothing here is a promise about another machine.
 
-| Check                                                       | Result                                              |
-| ----------------------------------------------------------- | --------------------------------------------------- |
-| `pnpm run check` (types, lint, emoji, clippy `-D warnings`) | Run before each change                              |
-| `cargo test` against a disposable PostgreSQL schema         | Run before each change                              |
-| `pnpm --dir docs build`                                     | Passes with every internal link valid               |
-| Windows end to end                                          | Ready on Windows 11 with an Alpine 3.21 WSL 2 guest |
-| Browser smoke test                                          | Open, approved click, refused secret fill           |
-| Linux self-host Compose                                     | Not run; this Windows host has no Docker daemon     |
+| Check                                                       | Result                                                |
+| ----------------------------------------------------------- | ----------------------------------------------------- |
+| `pnpm run check` (types, lint, emoji, clippy `-D warnings`) | Run before each change                                |
+| `cargo test` against a disposable PostgreSQL schema         | Run before each change                                |
+| GitHub Actions CI on each pull request                      | Frontend, visual, docs, and Rust on Windows and Linux |
+| `pnpm --dir docs build`                                     | Passes with every internal link valid                 |
+| Windows end to end                                          | Ready on Windows 11 with an Alpine 3.21 WSL 2 guest   |
+| Browser smoke test                                          | Open, approved click, refused secret fill             |
+| Linux self-host Compose                                     | Not run; this Windows host has no Docker daemon       |
 
-The GitHub Actions workflows in `.github/workflows` build and stage the same artifacts from the same commands. This tree has not been run through them, and its results should not be read as a CI run.
+CI in `.github/workflows` runs once on each pull request. A desktop release reuses that run for the same code instead of testing again, then builds, signs and publishes the release. See [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx).
 
 <br />
 
