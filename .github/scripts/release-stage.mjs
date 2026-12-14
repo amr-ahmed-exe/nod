@@ -2,7 +2,12 @@ import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fail, fileInfo, readJson, readPlan, verifyPlan, writeJson } from './release-lib.mjs';
 import { stageLinux, stageWindows } from './release-platforms.mjs';
-import { writeMetadata, writeNotes } from './release-metadata.mjs';
+import {
+  UPDATE_SIGNATURE,
+  sumsSignatureValid,
+  writeMetadata,
+  writeNotes,
+} from './release-metadata.mjs';
 
 export function stageRelease(root, env = process.env) {
   const plan = readPlan(root, env);
@@ -19,7 +24,7 @@ export function stageRelease(root, env = process.env) {
   mkdirSync(stageDir, { recursive: true });
   const windows = stageWindows(windowsDir, runtimeDir, stageDir, plan);
   const linux = stageLinux(linuxDir, stageDir);
-  const metadata = writeMetadata(stageDir, plan, windows, linux, root);
+  const metadata = writeMetadata(stageDir, plan, windows, linux, root, env);
   writeNotes(root, plan, metadata.files);
   const result = { published: false, plan, stageDir, assets: metadata.assets, windows, linux };
   writeJson(join(root, '.local', 'desktop-release-stage.json'), result);
@@ -32,6 +37,16 @@ export function verifyStaged(root, plan) {
   const files = readJson(join(root, '.local', 'release-files.json'));
   const sumsPath = join(stageDir, 'SHA256SUMS');
   const sumsText = readFileSync(sumsPath, 'utf8');
+  if (readFileSync(join(stageDir, 'SHA256SUMS.txt'), 'utf8') !== sumsText)
+    fail('SHA256SUMS.txt does not match SHA256SUMS.');
+  if (
+    !sumsSignatureValid(
+      root,
+      readFileSync(sumsPath),
+      readFileSync(join(stageDir, UPDATE_SIGNATURE), 'utf8'),
+    )
+  )
+    fail('The update signature does not match SHA256SUMS.');
   const sums = [];
   for (const line of sumsText.split(/\r?\n/)) {
     if (!line.trim()) continue;

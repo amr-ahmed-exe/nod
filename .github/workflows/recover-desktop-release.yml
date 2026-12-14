@@ -144,6 +144,7 @@ jobs:
 
       - name: Stage the original files
         env:
+          NOD_UPDATE_SIGNING_KEY: ${{ secrets.NOD_UPDATE_SIGNING_KEY }}
           NOD_WINDOWS_DIR: .local/artifacts/windows
           NOD_LINUX_DIR: .local/artifacts/linux
           NOD_RUNTIME_DIR: .local/artifacts/runtime

@@ -1,6 +1,46 @@
-import { statSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fail, sha256File, writeJson } from './release-lib.mjs';
+
+export const UPDATE_SIGNATURE = 'SHA256SUMS.sig';
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+export function updatePublicKey(root) {
+  const raw = Buffer.from(
+    readFileSync(join(root, 'desktop', 'update-signing-key.pub'), 'utf8').trim(),
+    'base64',
+  );
+  if (raw.length !== 32) fail('desktop/update-signing-key.pub is not a 32-byte Ed25519 key.');
+  return createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
+    format: 'der',
+    type: 'spki',
+  });
+}
+
+export function sumsSignatureValid(root, sums, signatureText) {
+  const signature = Buffer.from(signatureText.trim(), 'base64');
+  return signature.length === 64 && verify(null, sums, updatePublicKey(root), signature);
+}
+
+function signSums(stageDir, root, env) {
+  const pem = env.NOD_UPDATE_SIGNING_KEY;
+  if (!pem || !pem.trim())
+    fail('NOD_UPDATE_SIGNING_KEY is not set, so the update checksums cannot be signed.');
+  let key;
+  try {
+    key = createPrivateKey(pem);
+  } catch (error) {
+    fail('NOD_UPDATE_SIGNING_KEY is not a valid private key (' + (error.code || 'unknown') + ').');
+  }
+  if (key.asymmetricKeyType !== 'ed25519') fail('NOD_UPDATE_SIGNING_KEY is not an Ed25519 key.');
+  const sums = readFileSync(join(stageDir, 'SHA256SUMS'));
+  const signature = sign(null, sums, key).toString('base64') + '\n';
+  if (!sumsSignatureValid(root, sums, signature))
+    fail('NOD_UPDATE_SIGNING_KEY does not match desktop/update-signing-key.pub.');
+  writeFileSync(join(stageDir, UPDATE_SIGNATURE), signature);
+}
 
 const WINDOWS = 'win32-x64';
 const LINUX = 'linux-x64';
@@ -23,7 +63,7 @@ function sumsFor(stageDir, names) {
   );
 }
 
-export function writeMetadata(stageDir, plan, windows, linux, root) {
+export function writeMetadata(stageDir, plan, windows, linux, root, env = process.env) {
   const winRelease = {
     version: plan.version,
     source: plan.source,
@@ -80,6 +120,7 @@ export function writeMetadata(stageDir, plan, windows, linux, root) {
   ];
   writeFileSync(join(stageDir, 'SHA256SUMS'), sumsFor(stageDir, names));
   writeFileSync(join(stageDir, 'SHA256SUMS.txt'), sumsFor(stageDir, names));
+  signSums(stageDir, root, env);
   writeFileSync(
     join(stageDir, 'SHA256SUMS-linux-x64'),
     sumsFor(
@@ -93,7 +134,13 @@ export function writeMetadata(stageDir, plan, windows, linux, root) {
     return { name, bytes: statSync(path).size, sha256: sha256File(path) };
   });
   writeJson(join(root, '.local', 'release-files.json'), files);
-  const assets = [...names, 'SHA256SUMS', 'SHA256SUMS.txt', 'SHA256SUMS-linux-x64'].sort();
+  const assets = [
+    ...names,
+    'SHA256SUMS',
+    'SHA256SUMS.txt',
+    'SHA256SUMS-linux-x64',
+    UPDATE_SIGNATURE,
+  ].sort();
   if (assets.length > 30)
     fail('The release has ' + assets.length + ' assets; GitHub allows at most 30.');
   return { assets, files };

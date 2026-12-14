@@ -68,6 +68,7 @@ pub struct UpdateManager {
     listener: Mutex<Option<StatusListener>>,
     busy: AtomicBool,
     updates_dir: PathBuf,
+    signing_key: [u8; 32],
 }
 
 impl UpdateManager {
@@ -80,6 +81,7 @@ impl UpdateManager {
             listener: Mutex::new(None),
             busy: AtomicBool::new(false),
             updates_dir,
+            signing_key: update_signing_key(),
         })
     }
 
@@ -333,8 +335,14 @@ impl UpdateManager {
         }
         let expected_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
 
-        let expected_sha = resolve_asset_sha256(asset, assets, target_asset_name, allow_loopback)
-            .map_err(|e| ("preparing", e))?;
+        let expected_sha = resolve_asset_sha256(
+            asset,
+            assets,
+            target_asset_name,
+            allow_loopback,
+            &self.signing_key,
+        )
+        .map_err(|e| ("preparing", e))?;
 
         let staged = self.updates_dir.join(target_asset_name);
         if staged.is_file()
@@ -495,58 +503,89 @@ fn is_safe_release_url(raw: &str) -> bool {
             .unwrap_or(false)
 }
 
+const UPDATE_SIGNING_KEY: &str = include_str!("../../desktop/update-signing-key.pub");
+const SUMS_ASSET: &str = "SHA256SUMS.txt";
+const SIGNATURE_ASSET: &str = "SHA256SUMS.sig";
+
+fn update_signing_key() -> [u8; 32] {
+    crate::util::base64_decode(UPDATE_SIGNING_KEY.trim())
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .expect("desktop/update-signing-key.pub holds a 32-byte Ed25519 key")
+}
+
+fn fetch_release_file(
+    assets: &[Value],
+    name: &str,
+    limit: usize,
+    allow_loopback: bool,
+) -> Result<Vec<u8>, String> {
+    let url = assets
+        .iter()
+        .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(Value::as_str)
+        .filter(|url| is_safe_release_url(url))
+        .ok_or_else(|| format!("The release has no {name}, so Nod will not install it."))?;
+    let (_, response) = crate::runtime::outbound::open_get_with_redirects(
+        url,
+        crate::runtime::outbound::RequestClass::UpdateDownload,
+        3,
+        (Duration::from_secs(12), Duration::from_secs(30)),
+        &[],
+        allow_loopback,
+        &crate::runtime::outbound::SystemDnsResolver,
+    )
+    .map_err(|e| format!("Could not fetch {name}: {e}"))?;
+    crate::runtime::outbound::read_bounded_bytes(response, limit)
+        .map_err(|e| format!("Could not read {name}: {e}"))
+}
+
 fn resolve_asset_sha256(
     asset: &Value,
     assets: &[Value],
     asset_name: &str,
     allow_loopback: bool,
+    signing_key: &[u8; 32],
 ) -> Result<String, String> {
+    let sums = fetch_release_file(assets, SUMS_ASSET, 256 * 1024, allow_loopback)?;
+    let signature = fetch_release_file(assets, SIGNATURE_ASSET, 1024, allow_loopback)?;
+    let signed = signed_sha256(&sums, &signature, signing_key, asset_name)?;
     if let Some(digest) = asset
         .get("digest")
         .and_then(Value::as_str)
         .and_then(|d| d.strip_prefix("sha256:"))
+        && !digest.trim().eq_ignore_ascii_case(&signed)
     {
-        let clean = digest.trim().to_ascii_lowercase();
-        if clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(clean);
-        }
+        return Err(format!(
+            "GitHub's checksum for {asset_name} does not match the signed checksum."
+        ));
     }
-    if let Some(sums_asset) = assets
-        .iter()
-        .find(|a| a.get("name").and_then(Value::as_str) == Some("SHA256SUMS.txt"))
-        && let Some(sums_url) = sums_asset
-            .get("browser_download_url")
-            .and_then(Value::as_str)
-        && is_safe_release_url(sums_url)
-    {
-        let (_, sums_resp) = crate::runtime::outbound::open_get_with_redirects(
-            sums_url,
-            crate::runtime::outbound::RequestClass::UpdateDownload,
-            3,
-            (Duration::from_secs(12), Duration::from_secs(30)),
-            &[],
-            allow_loopback,
-            &crate::runtime::outbound::SystemDnsResolver,
-        )
-        .map_err(|e| format!("Could not fetch SHA256SUMS.txt: {e}"))?;
-        let text = crate::runtime::outbound::read_bounded_string(sums_resp, 256 * 1024)
-            .map_err(|e| format!("Could not read SHA256SUMS.txt: {e}"))?;
-        for line in text.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let fname = parts[1].trim_start_matches('*');
-                if fname == asset_name
-                    && parts[0].len() == 64
-                    && parts[0].bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    return Ok(parts[0].to_ascii_lowercase());
-                }
-            }
-        }
-    }
-    Err(format!(
-        "Missing verified SHA-256 checksum for {asset_name}."
-    ))
+    Ok(signed)
+}
+
+fn signed_sha256(
+    sums: &[u8],
+    signature: &[u8],
+    signing_key: &[u8; 32],
+    asset_name: &str,
+) -> Result<String, String> {
+    let key = ed25519_compact::PublicKey::new(*signing_key);
+    let signature = std::str::from_utf8(signature)
+        .ok()
+        .and_then(|text| crate::util::base64_decode(text.trim()))
+        .and_then(|bytes| ed25519_compact::Signature::from_slice(&bytes).ok())
+        .ok_or_else(|| format!("{SIGNATURE_ASSET} is not a valid signature."))?;
+    key.verify(sums, &signature).map_err(|_| {
+        format!("{SUMS_ASSET} is not signed by Nod's release key, so Nod will not install it.")
+    })?;
+    let text = std::str::from_utf8(sums).map_err(|_| format!("{SUMS_ASSET} is not text."))?;
+    text.lines()
+        .filter_map(|line| line.split_once("  "))
+        .find(|(_, name)| name.trim_start_matches('*') == asset_name)
+        .map(|(hash, _)| hash)
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| format!("The signed {SUMS_ASSET} has no checksum for {asset_name}."))
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -683,7 +722,70 @@ fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_compact::{KeyPair, Seed};
     use tiny_http::{Header, Response, Server, StatusCode};
+
+    fn test_keys() -> KeyPair {
+        KeyPair::from_seed(Seed::new([7u8; 32]))
+    }
+
+    fn sign(keys: &KeyPair, sums: &str) -> String {
+        crate::util::base64_encode(keys.sk.sign(sums.as_bytes(), None).as_ref())
+    }
+
+    #[test]
+    fn only_checksums_signed_by_the_release_key_are_trusted() {
+        assert_eq!(update_signing_key().len(), 32);
+        let keys = test_keys();
+        let key = *keys.pk;
+        let hash = "a".repeat(64);
+        let sums = format!(
+            "{hash}  nod-windows-x86_64.exe\n{}  other\n",
+            "b".repeat(64)
+        );
+        let signature = sign(&keys, &sums);
+        assert_eq!(
+            signed_sha256(
+                sums.as_bytes(),
+                signature.as_bytes(),
+                &key,
+                "nod-windows-x86_64.exe"
+            ),
+            Ok(hash.clone())
+        );
+        let tampered = sums.replace(&hash, &"c".repeat(64));
+        assert!(
+            signed_sha256(
+                tampered.as_bytes(),
+                signature.as_bytes(),
+                &key,
+                "nod-windows-x86_64.exe"
+            )
+            .unwrap_err()
+            .contains("not signed by Nod's release key")
+        );
+        let other = KeyPair::from_seed(Seed::new([9u8; 32]));
+        assert!(
+            signed_sha256(
+                sums.as_bytes(),
+                sign(&other, &sums).as_bytes(),
+                &key,
+                "other"
+            )
+            .is_err()
+        );
+        assert!(signed_sha256(sums.as_bytes(), b"not base64!", &key, "other").is_err());
+        assert!(
+            signed_sha256(sums.as_bytes(), signature.as_bytes(), &key, "missing")
+                .unwrap_err()
+                .contains("no checksum for missing")
+        );
+        assert!(
+            fetch_release_file(&[], SIGNATURE_ASSET, 1024, true)
+                .unwrap_err()
+                .contains("has no SHA256SUMS.sig")
+        );
+    }
 
     #[test]
     fn semver_parsing_compares_versions_accurately() {
@@ -707,11 +809,13 @@ mod tests {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let srv_asset = asset_name.clone();
-        let srv_sha = expected_sha.clone();
         let srv_bytes = binary_bytes.clone();
+        let keys = test_keys();
+        let srv_sums = format!("{expected_sha}  {asset_name}\n");
+        let srv_sig = sign(&keys, &srv_sums);
 
         let handle = thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..4 {
                 let Ok(req) = server.recv() else { break };
                 let path = req.url().to_string();
                 if path == "/latest" {
@@ -728,6 +832,11 @@ mod tests {
                                 "name": "SHA256SUMS.txt",
                                 "size": 128,
                                 "browser_download_url": format!("http://127.0.0.1:{port}/SHA256SUMS.txt")
+                            },
+                            {
+                                "name": "SHA256SUMS.sig",
+                                "size": 89,
+                                "browser_download_url": format!("http://127.0.0.1:{port}/SHA256SUMS.sig")
                             }
                         ]
                     })
@@ -738,9 +847,13 @@ mod tests {
                     }
                     let _ = req.respond(r);
                 } else if path == "/SHA256SUMS.txt" {
-                    let sums = format!("{srv_sha}  {srv_asset}\n");
-                    let _ =
-                        req.respond(Response::from_string(sums).with_status_code(StatusCode(200)));
+                    let _ = req.respond(
+                        Response::from_string(srv_sums.clone()).with_status_code(StatusCode(200)),
+                    );
+                } else if path == "/SHA256SUMS.sig" {
+                    let _ = req.respond(
+                        Response::from_string(srv_sig.clone()).with_status_code(StatusCode(200)),
+                    );
                 } else {
                     let _ = req.respond(
                         Response::from_data(srv_bytes.clone()).with_status_code(StatusCode(200)),
@@ -759,6 +872,7 @@ mod tests {
             listener: Mutex::new(None),
             busy: AtomicBool::new(false),
             updates_dir,
+            signing_key: *keys.pk,
         });
 
         unsafe {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,13 @@ function git(directory, args) {
   }).trim();
 }
 
+const updateKeys = generateKeyPairSync('ed25519');
+const updatePrivateKey = updateKeys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+const updatePublicKey = updateKeys.publicKey
+  .export({ type: 'spki', format: 'der' })
+  .subarray(-32)
+  .toString('base64');
+
 function repository(t) {
   const directory = mkdtempSync(join(tmpdir(), 'nod-release-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -57,6 +64,7 @@ function writeManifest(directory, version, previousTag) {
     video: null,
   };
   mkdirSync(join(directory, 'desktop'), { recursive: true });
+  writeFileSync(join(directory, 'desktop', 'update-signing-key.pub'), updatePublicKey + '\n');
   writeFileSync(
     join(directory, 'desktop', 'release.json'),
     JSON.stringify(manifest, null, 2) + '\n',
@@ -76,6 +84,7 @@ function runNode(directory, script, args, env = {}) {
       GITHUB_REPOSITORY: 'amr-ahmed-exe/nod',
       GITHUB_OUTPUT: output,
       NOD_SIGNING_MODE: 'self-signed',
+      NOD_UPDATE_SIGNING_KEY: updatePrivateKey,
       ...env,
     },
   });
@@ -239,10 +248,37 @@ test('stage produces the Windows and Linux release contract', async (t) => {
   );
   assert.match(update.url, /\/nod-v0\.2\.0\/nod-Setup-x64\.exe$/);
   const sums = readFileSync(join(directory, 'dist', 'desktop', 'SHA256SUMS'), 'utf8');
+  const signature = readFileSync(join(directory, 'dist', 'desktop', 'SHA256SUMS.sig'), 'utf8');
+  assert.ok(
+    verify(null, Buffer.from(sums), updateKeys.publicKey, Buffer.from(signature.trim(), 'base64')),
+  );
+  assert.ok(
+    JSON.parse(stage.stdout.slice(stage.stdout.indexOf('{'))).assets.includes('SHA256SUMS.sig'),
+  );
   assert.match(
     sums,
     new RegExp('^' + sha256('windows nod-Setup-x64.exe\n') + '  nod-Setup-x64.exe$', 'm'),
   );
+});
+
+test('stage refuses to publish without the update signing key that matches the app', async (t) => {
+  const directory = repository(t);
+  writeManifest(directory, '0.2.0', 'v0.1.1');
+  writeAssets(directory);
+  assert.equal(runNode(directory, cli, ['plan']).status, 0);
+  const paths = {
+    NOD_WINDOWS_DIR: 'dist/windows',
+    NOD_LINUX_DIR: 'dist/linux',
+    NOD_RUNTIME_DIR: '.local/windows-runtime',
+  };
+  const missing = runNode(directory, cli, ['stage-all'], { ...paths, NOD_UPDATE_SIGNING_KEY: '' });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /NOD_UPDATE_SIGNING_KEY is not set/);
+  const other = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const wrong = runNode(directory, cli, ['stage-all'], { ...paths, NOD_UPDATE_SIGNING_KEY: other });
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /does not match desktop\/update-signing-key\.pub/);
+  assert.doesNotMatch(wrong.stderr + wrong.stdout, /PRIVATE KEY/);
 });
 
 test('stage rejects a changed plan and a mismatched runtime', async (t) => {

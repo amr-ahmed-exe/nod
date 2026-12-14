@@ -102,7 +102,7 @@ Nod keeps one desktop process per profile. A second launch notifies that process
 
 Nod checks for updates 15 seconds after it starts and every six hours while open. **Check for Updates…** in the tray menu checks at once. Checks continue while a downloaded update waits for restart. Public builds read the `amr-ahmed-exe/nod` GitHub releases; `NOD_UPDATE_REPO` names another repository, and `NOD_DISABLE_AUTO_UPDATE` turns the background checks off.
 
-The updater downloads `nod-windows-x86_64.exe` and checks its SHA-256 against the digest GitHub lists for the file, or against `SHA256SUMS.txt` in the release. The downloaded file must pass that check again before **Restart to update** uses it. A download that fails the check is removed. An interrupted download starts again from the beginning on the next attempt.
+The updater downloads `nod-windows-x86_64.exe` and checks its SHA-256 against `SHA256SUMS.txt` in the release. It trusts that list only when `SHA256SUMS.sig` is a valid signature from Nod's release key, which is built into the app; a release without a valid signature is never installed. When GitHub also lists a digest for the file, it must match. The downloaded file must pass that check again before **Restart to update** uses it. A download that fails the check is removed. An interrupted download starts again from the beginning on the next attempt.
 
 A failed background check doesn't retry sooner. The next check runs six hours later, or when you choose **Check for Updates…**. Nod doesn't check again when Windows wakes. Background failures don't open a dialog.
 

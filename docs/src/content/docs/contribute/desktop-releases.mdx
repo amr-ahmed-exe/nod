@@ -17,15 +17,15 @@ This page is for maintainers who publish Nod's desktop and server releases, and 
 2. The workflow waits for CI on `main`, writes `desktop/release.json`, opens or resets a `release/desktop-<version>` pull request, and commits only that file.
 3. Review the copy, the version and the source commit. Merging is the release approval.
 4. Merging starts **Build desktop release**. It builds the release commit and requires the only change since the prepared source to be `desktop/release.json`. A manual dispatch can use `automatic` for the next patch or `publish` to publish a checked draft.
-5. The release job stages Windows, Linux and the Windows runtime, attests the checksums, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
+5. The release job stages Windows, Linux and the Windows runtime, signs the checksums for the updater, attests them, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
 
-| Platform    | Assets                                                                                                                                                             |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Windows x64 | `nod-Setup-x64.exe`, `nod-windows-x86_64.exe`, `nod-windows-x86_64.zip`, `nod-Runtime-win32-x64.tar.gz`, `runtime-win32-x64-<fingerprint>.json`                    |
-| Linux x64   | `nod-linux-x86_64`, `nod-linux-x86_64.tar.gz`, `nod-linux-x86_64.deb`, `nod-linux-x86_64-headless`, `nod-linux-x86_64-headless.tar.gz`, `nod-install.sh`           |
-| Both        | `SHA256SUMS`, `SHA256SUMS.txt`, `SHA256SUMS-linux-x64`, `release.json`, `release-win32-x64.json`, `release-linux-x64.json`, `update.json`, `update-win32-x64.json` |
+| Platform    | Assets                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Windows x64 | `nod-Setup-x64.exe`, `nod-windows-x86_64.exe`, `nod-windows-x86_64.zip`, `nod-Runtime-win32-x64.tar.gz`, `runtime-win32-x64-<fingerprint>.json`                                      |
+| Linux x64   | `nod-linux-x86_64`, `nod-linux-x86_64.tar.gz`, `nod-linux-x86_64.deb`, `nod-linux-x86_64-headless`, `nod-linux-x86_64-headless.tar.gz`, `nod-install.sh`                             |
+| Both        | `SHA256SUMS`, `SHA256SUMS.txt`, `SHA256SUMS.sig`, `SHA256SUMS-linux-x64`, `release.json`, `release-win32-x64.json`, `release-linux-x64.json`, `update.json`, `update-win32-x64.json` |
 
-`SHA256SUMS.txt` is a copy of `SHA256SUMS` for the current Windows updater.
+`SHA256SUMS.txt` is a copy of `SHA256SUMS` for the updater. `SHA256SUMS.sig` is the base64 Ed25519 signature of those bytes; see [Update signing key](#update-signing-key).
 
 The Linux graphical binary is a client that connects to a server; it does not start a private computer on that machine. The headless binary is the server the [self-hosted Compose stack](/deploy/self-host/) runs. There is no Flatpak and no macOS build.
 
@@ -60,6 +60,16 @@ gh attestation verify nod-Setup-x64.exe --repo amr-ahmed-exe/nod \
 The build workflow saves the original signature bundle before upload. Recovery uses that bundle and the original source commit; it cannot create replacement provenance. Older releases built while the repository was private do not gain provenance retroactively. A release built from the public repository without its original bundle requires a new build.
 
 ## Configure the repository once
+
+### Update signing key
+
+The app trusts updates signed by one Ed25519 key. Its public half is `desktop/update-signing-key.pub`, 32 raw bytes in base64. The private half is a PKCS #8 PEM file kept outside the repository. Store its full contents as the secret `NOD_UPDATE_SIGNING_KEY` in the `release` environment. Staging signs `SHA256SUMS`, checks the signature against the public key in the release commit, and stops if the secret is missing or doesn't match. Recovery signs again with the same key.
+
+:::caution[Back up the update signing key]
+Installed apps accept only this key. If it is lost, they can't verify any later update, and users must reinstall from `nod-Setup-x64.exe`. If it leaks, anyone who can also publish a release in this repository could ship an update that apps accept. Keep the PEM in a password manager. To replace it, publish one release signed with the old key whose app contains the new public key, then switch the secret.
+:::
+
+### Windows signing
 
 Windows signing is set by the repository variable `NOD_SIGNING_MODE`, which defaults to `self-signed`. The release job runs in the `release` environment and passes the `WINDOWS_PFX_BASE64` and `WINDOWS_PFX_PASSWORD` secrets to `desktop/scripts/build-release.mjs`.
 
@@ -178,7 +188,7 @@ If only the final publisher fails, fix the publisher, then run **Recover desktop
 Drafts are never offered to the updater. It reads `releases/latest` of `amr-ahmed-exe/nod`, or the repository named by `NOD_UPDATE_REPO`.
 
 - The app checks 15 seconds after it starts and then every six hours while it runs. A failed check shows its reason. `NOD_DISABLE_AUTO_UPDATE` turns the background checks off.
-- It downloads the platform's binary, `nod-windows-x86_64.exe` on Windows or `nod-linux-x86_64` on Linux, and accepts it only when its SHA-256 matches the digest GitHub publishes for the asset or the one in `SHA256SUMS.txt`. It checks the digest again before applying. It does not check a code signature, so keep the release assets and their checksums intact.
+- It downloads the platform's binary, `nod-windows-x86_64.exe` on Windows or `nod-linux-x86_64` on Linux, and accepts it only when its SHA-256 matches `SHA256SUMS.txt` and `SHA256SUMS.sig` is a valid signature of that file from the key in `desktop/update-signing-key.pub`, which is built into the app. A GitHub digest for the asset must also match. It checks the digest again before applying. Releases before 0.4.6 have no signature, and apps from 0.4.6 on refuse an unsigned release.
 - A ready update appears in the app with its version and **Restart to update** and **Later** actions.
 - Restarting replaces the running binary with the staged one and starts it again. On Windows, a small PowerShell step waits for Nod to exit, copies the file over `nod.exe` and starts it. The installer, the profile and the private computer are not touched. A changed runtime archive is not downloaded by the updater; reinstall with the new `nod-Setup-x64.exe` for that.
 - The Linux headless server is updated by its operator.
