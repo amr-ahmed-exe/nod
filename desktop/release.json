@@ -3,5 +3,8 @@
   "previousTag": "nod-v0.4.0",
   "source": "555f13315d5314e29431a39bbb3c87873676fce1",
   "highlights": "### 🤖 A team of bots, each with its own browser\n\nSelect **+** at the top of the sidebar to add a bot for a job, such as research or trip planning. Each bot has its own chat, instructions and memory setting, and you choose the apps and skills it may use. Each bot also gets its own browser, so a site you sign in to for one bot stays signed out for the others. Put bots together in a **Room** when they should work on one conversation.\n\n### 💼 Job search in one place\n\nThe new **Jobs** page keeps postings, companies, CVs and message templates together. Nod can draft a tailored CV and a referral message for each company. When a company has no luck, Nod can apply on its careers site, but only when your rules say so, and it asks before every final Submit. Set the rule, pause it and set daily limits in **Jobs → Automation**.\n\n### 🧠 Nod learns how you work\n\nAfter a task that took several steps, Nod writes down how it did it and follows those steps next time. Check, change or forget skills in **Settings → Skills**, or select **Import** to add one written for another agent.\n\n**Also in this release**\n\n- Use your Claude Pro or Max plan through Claude Code in **Settings → Models**.\n- Reply to an approval in your own words, such as \"yes, send it\", and Nod matches it to the right card.\n- The interface now matches the latest upstream Nod design, and keeps the AMOLED, semi-AMOLED and Catppuccin Mocha themes.\n- Pages no longer freeze for several seconds on computers without a working graphics card.\n",
-  "video": null
+  "video": {
+    "url": "https://github.com/user-attachments/assets/077f8012-bf4c-47a8-a991-bd8568be456e",
+    "releaseSha256": "45e17ac17259522f0ab698813b4aba3f27dcf24e65dfc0d52bb96989dd6f30a2"
+  }
 }
