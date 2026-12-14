@@ -139,6 +139,7 @@
   display: grid;
   gap: 12px;
 }
+.jobs-views.tabs,
 .jobs-filters .tabs {
   overflow-x: auto;
   overflow-y: hidden;

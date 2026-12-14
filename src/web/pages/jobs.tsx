@@ -904,6 +904,7 @@ export function Jobs() {
         id={tabsId}
         panelId={`${tabsId}-panel`}
         label="Job search views"
+        className="jobs-views"
         value={view}
         items={[
           { value: 'postings', label: 'Postings' },

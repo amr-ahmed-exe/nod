@@ -131,3 +131,27 @@
 .sidebar-rail .room-list {
   display: none;
 }
+@media (max-width: 760px) {
+  .room-list {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    max-height: none;
+    padding: 0 0 0 8px;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+  .room-list ul {
+    display: flex;
+    gap: 4px;
+  }
+  .room-list-head > span {
+    display: none;
+  }
+  .room-row {
+    width: auto;
+    max-width: 160px;
+    border-radius: var(--radius-full);
+  }
+}
