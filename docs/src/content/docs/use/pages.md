@@ -15,7 +15,7 @@ Nod updates the same page instead of sending a new file in chat each time, and e
 
 ## Ask for a page
 
-Ask in chat, for example "make a page that tracks my reading list and update it every morning". Nod builds the page as one HTML file and publishes it to **Pages**. When you ask for a change, Nod updates the page with the same name.
+Ask in chat, for example "make a page that tracks my reading list and update it every morning". Nod builds the page as one HTML file and publishes it to **Pages**. When you ask for a change, Nod updates the page with the same name, or the page that [used to have it](#renamed-pages).
 
 A [schedule](/use/schedules/) that keeps a page current gathers fresh data on each run and publishes the page again. If nothing changed, the page gets no new version.
 
@@ -29,11 +29,21 @@ The menu on each page has these actions:
 
 - **Open chat** or **Open schedules** goes to the main chat or to your schedules, depending on which published the page last.
 - **History** lists the kept versions. **View** shows one, and **Make it the current version** brings an earlier one back as a new version. If Nod publishes a newer version at the same moment, Nod doesn't change the page and asks you to try again.
-- **Rename** changes the page's name. Nod finds the page to update by its name, so use the new name when you ask for a change. If a schedule updates the page, put the new name in the schedule too. Otherwise the next run makes another page with the old name.
-- **Archive** moves a page under **Archived**. Nod can't update an archived page until you select **Unarchive**. If a schedule still publishes that name, its next run makes a new page.
+- **Rename** changes the page's name. A schedule that still uses the old name keeps updating the same page. See [Renamed pages](#renamed-pages).
+- **Archive** moves a page under **Archived**. Nod can't update an archived page until you select **Unarchive**. If a schedule still publishes that name, its next run makes a new page, unless another open page used to have the name.
 - **Delete** removes the page and its history from **Pages**. The files stay under **Files** until you delete them there.
 
 The list and the open page update by themselves when Nod publishes a new version.
+
+### Renamed pages
+
+Nod finds the page to update by its name. Each page remembers its last 10 earlier names, so an update sent under an old name still reaches the page, and the page keeps the name you gave it.
+
+- A page that has the name now always comes first. If several open pages used to have it, Nod updates the one that gave it up last.
+- If you ask for a new page under an old name, Nod updates the renamed page instead. Pick a name that page hasn't used. To undo the update, restore the earlier version from **History**.
+- **Keep in Pages** always adds a new page, even under an old name.
+- Deleting a page also deletes its old names.
+- If you renamed a page before Nod remembered old names, Nod doesn't know its earlier name. Rename the page back to the old name, then to the new one. If a second page with the old name already exists, delete or archive it, because the page that has the name now comes first.
 
 ## What a page can do
 
