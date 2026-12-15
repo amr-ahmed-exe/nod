@@ -104,6 +104,8 @@ Nod checks for updates 15 seconds after it starts and every six hours while open
 
 The updater downloads `nod-windows-x86_64.exe` and checks its SHA-256 against `SHA256SUMS.txt` in the release. It trusts that list only when `SHA256SUMS.sig` is a valid signature from Nod's release key, which is built into the app; a release without a valid signature is never installed. When GitHub also lists a digest for the file, it must match. The downloaded file must pass that check again before **Restart to update** uses it. A download that fails the check is removed. An interrupted download starts again from the beginning on the next attempt.
 
+**Restart to update** checks for a newer release first, so Nod installs the newest one even when several came out after the download. If that check finds a newer release, Nod downloads and verifies it, as above, before it restarts, and the in-app notice shows the progress. If the check fails, Nod installs the update it already downloaded, which must still pass the same checks.
+
 A failed background check doesn't retry sooner. The next check runs six hours later, or when you choose **Check for Updates…**. Nod doesn't check again when Windows wakes. Background failures don't open a dialog.
 
 ```mermaid
@@ -129,7 +131,7 @@ An app update keeps the profile, keys and private computer. A runtime update rep
 
 A newer Nod build shows an in-app notice when an update finishes downloading. It names the version and offers **Restart to update** or **Later**. **Release notes** opens that version's GitHub release page. **Later** hides the notice for that version during the current app session; **Restart to update** stays in the menu. During restart, Nod shows **Updating Nod…** and opens again where you left it.
 
-If an update check, download or preparation fails, Nod shows the failed step and its reason. You can keep using Nod. **Try again** checks and downloads again. A restart retry uses the downloaded update when it is still verified. **Download Nod** opens the official releases page and does not install or restart anything.
+If an update check, download or preparation fails, Nod shows the failed step and its reason. You can keep using Nod. **Try again** checks and downloads again. A restart retry checks for a newer release first and otherwise uses the downloaded update when it is still verified. **Download Nod** opens the official releases page and does not install or restart anything.
 
 Updating a connected desktop client does not update its server. Follow [Server operations](/deploy/server-operations/) to update the server separately.
 

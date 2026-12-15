@@ -656,6 +656,7 @@ mod desktop_app {
         let shutdown_runtime = Arc::clone(&server.runtime);
         let loop_tray = Arc::clone(&tray);
         let loop_updater = Arc::clone(&updater);
+        let loop_proxy = proxy.clone();
         let main_origin = server.origin.clone();
         let loop_setup_flag = Arc::clone(&in_setup_view);
 
@@ -721,14 +722,16 @@ mod desktop_app {
                 loop_updater.trigger_check(true);
             }
             Event::UserEvent(BridgeEvent::TrayRestartToUpdate) => {
-                if loop_updater.restart_and_apply().is_ok() {
-                    window.set_visible(false);
-                    shut_down_and_exit(&shutdown_runtime, &loop_tray);
-                } else {
-                    window.set_minimized(false);
-                    window.set_visible(true);
-                    window.set_focus();
-                }
+                let updater = Arc::clone(&loop_updater);
+                let proxy = loop_proxy.clone();
+                thread::spawn(move || {
+                    let next = if updater.restart_and_apply().is_ok() {
+                        BridgeEvent::QuitApp
+                    } else {
+                        BridgeEvent::ShowWindow
+                    };
+                    let _ = proxy.send_event(next);
+                });
             }
             Event::UserEvent(BridgeEvent::QuitApp) => {
                 window.set_visible(false);
