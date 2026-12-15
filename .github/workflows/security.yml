@@ -50,5 +50,6 @@ jobs:
           node-version: 24.21.x
 
       - name: Audit Node dependencies
-        continue-on-error: true
-        run: pnpm audit --prod --audit-level=high
+        run: |
+          pnpm audit --audit-level=high
+          pnpm --dir docs audit --audit-level=high

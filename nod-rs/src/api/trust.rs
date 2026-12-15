@@ -262,6 +262,16 @@ pub fn local_files_gate(owner_started: bool) -> Result<(), String> {
     }
 }
 
+const READ_VERBS: [&str; 13] = [
+    "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check", "describe",
+    "lookup", "inspect",
+];
+const CHANGE_VERBS: [&str; 27] = [
+    "replace", "run", "drop", "cancel", "revoke", "approve", "reject", "reply", "forward", "mark",
+    "reset", "clear", "upload", "share", "pay", "buy", "purchase", "checkout", "enable", "disable",
+    "restore", "rename", "start", "stop", "book", "schedule", "sync",
+];
+
 pub fn name_says_read_only(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     let mutating_terms = [
@@ -272,13 +282,37 @@ pub fn name_says_read_only(tool_name: &str) -> bool {
     if mutating_terms.iter().any(|term| lower.contains(term)) {
         return false;
     }
-    let read_prefixes = [
-        "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check",
-        "describe", "lookup", "inspect",
-    ];
-    read_prefixes
-        .iter()
-        .any(|prefix| lower.starts_with(prefix) || lower.contains(&format!("_{prefix}")))
+    let verbs = name_tokens(tool_name);
+    !verbs.windows(2).any(|pair| pair == ["check", "out"])
+        && verbs
+            .iter()
+            .enumerate()
+            .find(|(_, token)| {
+                READ_VERBS.contains(&token.as_str()) || CHANGE_VERBS.contains(&token.as_str())
+            })
+            .is_some_and(|(_, token)| READ_VERBS.contains(&token.as_str()))
+        && !verbs.windows(2).any(|pair| {
+            matches!(pair[0].as_str(), "and" | "or" | "then")
+                && CHANGE_VERBS.contains(&pair[1].as_str())
+        })
+}
+
+fn name_tokens(name: &str) -> Vec<String> {
+    let mut tokens = vec![String::new()];
+    let mut after_lower = false;
+    for character in name.chars() {
+        if !character.is_alphanumeric() || (character.is_uppercase() && after_lower) {
+            tokens.push(String::new());
+        }
+        if character.is_alphanumeric()
+            && let Some(token) = tokens.last_mut()
+        {
+            token.extend(character.to_lowercase());
+        }
+        after_lower = character.is_lowercase() || character.is_numeric();
+    }
+    tokens.retain(|token| !token.is_empty());
+    tokens
 }
 
 pub fn app_tool_read_only(connection: &Value, tool_name: &str) -> bool {
@@ -730,6 +764,25 @@ mod tests {
         assert!(app_tool_read_only(&conn, "get_thing"));
         assert!(!app_tool_read_only(&conn, "MAIL_SEND_EMAIL"));
         assert!(!app_tool_read_only(&conn, "unknown"));
+        for name in [
+            "checkout_cart",
+            "check_out",
+            "find_and_replace",
+            "run_sql_query",
+            "mark_as_read",
+            "drop_view",
+            "cancelAndGetOrder",
+        ] {
+            assert!(!app_tool_read_only(&conn, name), "{name}");
+        }
+        for name in [
+            "GMAIL_FETCH_EMAILS",
+            "getUser",
+            "notion-search",
+            "get_workflow_run",
+        ] {
+            assert!(app_tool_read_only(&conn, name), "{name}");
+        }
     }
 
     #[test]

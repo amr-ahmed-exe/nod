@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -34,8 +37,10 @@ jobs:
           pnpm run check:emoji
           pnpm run format:check
 
-      - name: UI unit tests
-        run: pnpm run test:ui
+      - name: UI and release script tests
+        run: |
+          pnpm run test:ui
+          node --test .github/scripts/desktop-release.test.mjs
 
       - name: Build web and setup UI
         run: pnpm run build
@@ -124,20 +129,6 @@ jobs:
         env:
           NOD_TEST_DATABASE_URL: ${{ matrix.database }}
         run: cargo test --manifest-path nod-rs/Cargo.toml --locked
-
-      - name: Security race and boundary tests
-        env:
-          NOD_TEST_DATABASE_URL: ${{ matrix.database }}
-        run: |
-          cargo test --manifest-path nod-rs/Cargo.toml --locked api::approvals::tests
-          cargo test --manifest-path nod-rs/Cargo.toml --locked api::computer_use::tests
-          cargo test --manifest-path nod-rs/Cargo.toml --locked runtime::confined::tests
-          cargo test --manifest-path nod-rs/Cargo.toml --locked runtime::outbound::tests
-
-      - name: Contract tests
-        env:
-          NOD_TEST_DATABASE_URL: ${{ matrix.database }}
-        run: cargo test --manifest-path nod-rs/Cargo.toml --locked contract_
 
       - name: Build desktop release
         run: cargo build --manifest-path nod-rs/Cargo.toml --release --locked

@@ -574,6 +574,7 @@ fn update(ctx: &Ctx, id: &str) -> Reply {
             "This task is still open. Stop it or let it finish before closing its chat.",
         );
     }
+    let before = task.clone();
     let now = iso_now();
     if let Some(title) = title {
         task["title"] = json!(title);
@@ -589,7 +590,7 @@ fn update(ctx: &Ctx, id: &str) -> Reply {
         None => {}
     }
     task["updatedAt"] = json!(now);
-    if let Err(error) = ctx.store.put("tasks", id, &task) {
+    if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
         return Reply::error(500, error);
     }
     ctx.refresh();
@@ -603,12 +604,13 @@ fn mark_read(ctx: &Ctx, id: &str) -> Reply {
     let Some(mut task) = stored_task(ctx, id) else {
         return Reply::error(404, "Task not found.");
     };
+    let before = task.clone();
     let now = crate::util::now();
     let current = parse_iso(&text(&task, "readAt"));
     if current.is_none_or(|at| at < now) {
         task["readAt"] = json!(crate::util::iso(now));
     }
-    if let Err(error) = ctx.store.put("tasks", id, &task) {
+    if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
         return Reply::error(500, error);
     }
     ctx.refresh();
@@ -713,9 +715,10 @@ fn set_model(ctx: &Ctx, id: &str) -> Reply {
     }
     let current = task.get("model").cloned().unwrap_or(Value::Null);
     if current != choice {
+        let before = task.clone();
         task["model"] = choice;
         task["updatedAt"] = json!(iso_now());
-        if let Err(error) = ctx.store.put("tasks", id, &task) {
+        if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
             return Reply::error(500, error);
         }
         ctx.refresh();
@@ -878,12 +881,13 @@ fn stop(ctx: &Ctx, id: &str) -> Reply {
         cancelled["error"] = json!("Stopped.");
         let _ = ctx.store.put("turns", &turn_id, &cancelled);
     }
+    let before = task.clone();
     if text(&task, "state") == "open" {
         task["state"] = json!("cancelled");
         task["closedAt"] = json!(now);
     }
     task["updatedAt"] = json!(now);
-    if let Err(error) = ctx.store.put("tasks", id, &task) {
+    if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
         return Reply::error(500, error);
     }
     ctx.refresh();

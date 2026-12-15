@@ -1187,7 +1187,7 @@ pub fn tool(
         let summary = format!(
             "Moves \"{file_name}\" from \"{folder_name}\" to Nod's trash. It stays restorable in Settings until you delete it forever."
         );
-        return request_approval(
+        return request_approval_with_preview(
             store,
             thread,
             "local_file_trash",
@@ -1198,6 +1198,7 @@ pub fn tool(
                 "name": file_name
             }),
             "Nothing has been trashed yet. Ask the owner to approve the card.",
+            Some(&format!("File: {source}")),
         );
     }
     if name == "local_files_move" {
@@ -1269,7 +1270,7 @@ pub fn tool(
         let summary = format!(
             "Moves \"{file_name}\" from \"{source_folder}\" to \"{folder_name}\". Nothing is deleted; if \"{file_name}\" is already in \"{folder_name}\", Nod stops."
         );
-        let approval = super::approvals::request(
+        return request_approval_with_preview(
             store,
             thread,
             "local_file_move",
@@ -1281,31 +1282,13 @@ pub fn tool(
                 "name": file_name,
                 "summary": summary
             }),
+            "Nothing has moved yet. Ask the owner to approve the card.",
+            Some(&format!(
+                "File: {}\nTo: {}",
+                shown_path(&source_path),
+                shown_path(&destination_path)
+            )),
         );
-        return match approval {
-            Ok(view) if text(&view, "status") == "pending" => crate::llm::ToolExecResult {
-                content: json!({
-                    "ok": false,
-                    "status": "approval_required",
-                    "approvalId": text(&view, "id"),
-                    "title": text(&view, "title"),
-                    "summary": text(&view, "summary"),
-                    "note": "Nothing has moved yet. Ask the owner to approve the card."
-                })
-                .to_string(),
-                is_error: false,
-            },
-            Ok(view) => crate::llm::ToolExecResult {
-                content: json!({
-                    "ok": false,
-                    "status": text(&view, "status"),
-                    "title": text(&view, "title")
-                })
-                .to_string(),
-                is_error: false,
-            },
-            Err(error) => refused(error),
-        };
     }
     if name == "local_files_import" {
         if *files.imports >= IMPORT_LIMIT {

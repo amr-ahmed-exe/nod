@@ -497,6 +497,9 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, String> {
         return Err("No speech was detected. Check your microphone and record again.".to_string());
     }
     let frame_count = data.len() / frame_bytes;
+    if frame_count == 0 {
+        return Err("No speech was detected. Check your microphone and record again.".to_string());
+    }
     if frame_count > (sample_rate as usize) * MAX_PCM_SECONDS {
         return Err("This voice message is too long. Record a shorter message.".to_string());
     }
@@ -874,5 +877,24 @@ mod tests {
         let ready = files_ready(&tmp);
         let _ = fs::remove_dir_all(&tmp);
         assert!(ready);
+    }
+
+    #[test]
+    fn a_wav_shorter_than_one_frame_is_refused() {
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&38u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&44_100u32.to_le_bytes());
+        wav.extend_from_slice(&88_200u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&1u32.to_le_bytes());
+        wav.extend_from_slice(&[0, 0]);
+        assert!(decode_wav_to_16k_mono(&wav).is_err());
     }
 }

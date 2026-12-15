@@ -12,6 +12,7 @@ const TTL_MINUTES: i64 = 10;
 const TITLE_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 500;
 const PREVIEW_CHARS: usize = 12_000;
+const PREVIEW_CUT: &str = "[Cut here: the full action is longer than this card shows.]";
 const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
@@ -110,7 +111,13 @@ pub fn request_with_preview(
     let preview = preview.unwrap_or_default();
     let preview_cut = preview.chars().count() > PREVIEW_CHARS;
     let preview = if preview_cut {
-        preview.chars().take(PREVIEW_CHARS).collect::<String>()
+        format!(
+            "{}\n{PREVIEW_CUT}",
+            preview
+                .chars()
+                .take(PREVIEW_CHARS - PREVIEW_CUT.len() - 1)
+                .collect::<String>()
+        )
     } else {
         preview.to_string()
     };

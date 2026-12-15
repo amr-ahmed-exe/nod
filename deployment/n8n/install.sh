@@ -74,7 +74,13 @@ done
 
 tar -xzf "$WORK/$ASSET" -C "$WORK"
 [ -f "$WORK/nod" ] || fail "The Nod $TAG archive does not contain nod."
-mkdir -p "$INSTALL_DIR"
+[ -d "$WORK/postgres" ] || fail "The Nod $TAG archive does not contain its database files."
+mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/../lib/nod"
+DATABASE_DIR="$INSTALL_DIR/../lib/nod/postgres"
+rm -rf "$DATABASE_DIR.new"
+cp -R "$WORK/postgres" "$DATABASE_DIR.new" || fail "Could not install the database files to $DATABASE_DIR."
+rm -rf "$DATABASE_DIR"
+mv "$DATABASE_DIR.new" "$DATABASE_DIR" || fail "Could not install the database files to $DATABASE_DIR."
 cp "$WORK/nod" "$INSTALL_DIR/nod" || fail "Could not install Nod to $INSTALL_DIR."
 chmod 0755 "$INSTALL_DIR/nod" || fail "Could not make $INSTALL_DIR/nod executable."
 

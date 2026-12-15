@@ -357,6 +357,14 @@ pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, name: &str) -> Result
     crate::speech_local::transcribe_wav(bytes)
 }
 
+pub fn check_elevenlabs_key(key: &str) -> Result<(), String> {
+    let connection = Connection {
+        base_url: ELEVENLABS_BASE_URL.to_string(),
+        key: key.to_string(),
+    };
+    fetch_elevenlabs_voices(&connection, true).map(|_| ())
+}
+
 fn fetch_elevenlabs_voices(conn: &Connection, force_refresh: bool) -> Result<Vec<Value>, String> {
     let key_digest = sha256_hex(format!("{}|{}", conn.base_url, conn.key).as_bytes());
     if !force_refresh
