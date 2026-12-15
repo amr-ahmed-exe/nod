@@ -408,7 +408,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn legacy_distribution_name_is_stable() {
-        let root = Path::new(r"C:\Users\Amr Ahmed\AppData\Roaming\nod\profiles\local");
+        let root = Path::new(r"C:\Users\Sara Kim\AppData\Roaming\nod\profiles\local");
         assert_eq!(distribution_name(root), "nod-e78f6754b82c");
     }
 

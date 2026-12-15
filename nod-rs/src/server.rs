@@ -1723,10 +1723,10 @@ mod tests {
     #[test]
     fn query_values_decode_percent_escapes_and_plus() {
         let decoded =
-            parse_query("path=C%3A%5CUsers%5CAmr+Ahmed%5CDocuments%5Cinvoice.csv&plain=a%2Bb");
+            parse_query("path=C%3A%5CUsers%5CSara+Kim%5CDocuments%5Cinvoice.csv&plain=a%2Bb");
         assert_eq!(
             decoded.get("path").map(String::as_str),
-            Some(r"C:\Users\Amr Ahmed\Documents\invoice.csv")
+            Some(r"C:\Users\Sara Kim\Documents\invoice.csv")
         );
         assert_eq!(decoded.get("plain").map(String::as_str), Some("a+b"));
         assert_eq!(
