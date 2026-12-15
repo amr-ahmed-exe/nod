@@ -733,6 +733,7 @@ export function Chat({
   initialFocusMessageId,
   toolbarActions,
   visible = true,
+  covered = false,
   readCursor,
   readUnavailable = false,
   onReadLatest,
@@ -760,6 +761,7 @@ export function Chat({
   initialFocusMessageId?: string;
   toolbarActions?: HTMLElement | null;
   visible?: boolean;
+  covered?: boolean;
   readCursor?: ChatReadCursor | null;
   readUnavailable?: boolean;
   onReadLatest?(threadId: string): void;
@@ -1540,7 +1542,7 @@ export function Chat({
       window.removeEventListener('focus', update);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [visible, threadId, onReadLatest, focusTarget]);
+  }, [visible, covered, threadId, onReadLatest, focusTarget]);
   useEffect(() => {
     const ids = new Set(state.messages.map((message) => message.id));
     setOptimistic((current) => {
@@ -2603,6 +2605,7 @@ export function Chat({
     const element = scroll.current;
     if (
       !visible ||
+      covered ||
       focusTarget ||
       (readCursor === null && !readUnavailable) ||
       (unreadPending && unreadPositioned.current !== unreadVisit) ||
@@ -2616,7 +2619,9 @@ export function Chat({
     if (
       Array.from(
         document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
-      ).some((dialog) => dialog.getClientRects().length)
+      ).some(
+        (dialog) => dialog.getClientRects().length && !dialog.hasAttribute('data-ending-style'),
+      )
     )
       return;
     if (element.scrollHeight - element.scrollTop - element.clientHeight <= 24)

@@ -131,10 +131,9 @@ function startupAssets(): Plugin {
       await measure('workspace', files, 1_000_000, 275_000);
       files.add(entryChunk(/[\\/]web[\\/]pages[\\/]chat\.tsx$/));
       for (const file of input) files.add(file);
-      const renderer = chunks.find((chunk) =>
-        /[\\/]clay[\\/]clay\.js$/.test(chunk.facadeModuleId ?? ''),
-      );
-      if (renderer) files.add(renderer.fileName);
+      files.add(entryChunk(/[\\/]clay[\\/]surface\.js$/));
+      for (const key of Object.keys(bundle))
+        if (/^assets\/clay(?:-worker)?-[\w-]+\.js$/.test(key)) files.add(key);
       await measure('chat', files, 1_790_000, 485_000);
       const analytics = chunks.find((chunk) =>
         /[\\/]web[\\/]lib[\\/]analytics-client\.ts$/.test(chunk.facadeModuleId ?? ''),
@@ -145,13 +144,14 @@ function startupAssets(): Plugin {
       for (const file of analytics.dynamicImports) files.add(file);
       for (const file of Object.keys(bundle))
         if (/^assets\/survey-card-/.test(file)) files.add(file);
-      await measure('chat with surveys', files, 2_350_000, 640_000);
+      await measure('chat with surveys', files, 2_350_000, 645_000);
     },
   };
 }
 
 export default defineConfig({
   plugins: [react(), startupAssets()],
+  worker: { format: 'es' },
   server: { host: '127.0.0.1', port: 4310, strictPort: true },
   build: {
     outDir: 'dist/web',

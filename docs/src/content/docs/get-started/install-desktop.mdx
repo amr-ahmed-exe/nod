@@ -71,7 +71,7 @@ Nod tries to turn on **Open at login** when setup finishes. If Windows blocks th
 
 ## Update Nod
 
-Nod checks for updates 15 seconds after it starts and every six hours while it is open. To check now, choose **Check for Updates…** in the tray menu. A downloaded update waits for **Restart to update**. Nod checks the downloaded `nod-windows-x86_64.exe` against the SHA-256 that the release lists before it uses it.
+Nod checks for updates 15 seconds after it starts and every six hours while it is open. To check now, choose **Check for Updates…** in the tray menu. A downloaded update waits for **Restart to update**, which first looks for a newer release and installs that one if it finds it. Nod checks the downloaded `nod-windows-x86_64.exe` against the SHA-256 that the release lists before it uses it.
 
 If a check or download fails, Nod shows the failed step and its error reason. You can keep using Nod and select **Try again**, or download the newest installer from the releases page. A failed check waits for the next six-hour check unless you check again. An interrupted download starts again from the beginning. A file that fails its SHA-256 check is removed.
 

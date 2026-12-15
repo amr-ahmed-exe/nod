@@ -12,6 +12,7 @@ import { SearchPicker } from './search-picker';
 import { TimeZonePicker } from './time-zone-picker';
 import { TimePicker } from './time-picker';
 import { useSettingsDraft } from './settings-drafts';
+import { SettingRow } from './setting-row';
 import { usePageData } from '../hooks/use-page-data';
 import { errorMessage } from '../lib/api';
 import {
@@ -36,7 +37,6 @@ import {
   usesTwelveHourClock,
 } from '../lib/date-format';
 
-const quietKeys = ['quietHoursEnabled', 'quietStart', 'quietEnd', 'proactivePaused'] as const;
 const clocks: Array<{ value: HourCycle; label: string }> = [
   { value: 'auto', label: 'Automatic' },
   { value: 'h12', label: '12-hour' },
@@ -143,8 +143,7 @@ function FontSizeControls() {
     percent === null ? undefined : fontSizeSteps.find((value) => Math.round(value * 100) > percent);
   return (
     <>
-      <div className="account-preference-row account-font-size">
-        <span id={id}>Font size</span>
+      <SettingRow className="account-font-size" label="Font size" labelId={id}>
         <div className="account-font-size-actions" role="group" aria-labelledby={id}>
           <div className="settings-segmented account-font-size-stepper">
             <Button
@@ -184,7 +183,7 @@ function FontSizeControls() {
             Reset
           </Button>
         </div>
-      </div>
+      </SettingRow>
       {error && <Notice>{error}</Notice>}
     </>
   );
@@ -263,38 +262,45 @@ export function GeneralPreferences({
     <>
       <section className="account-region" aria-labelledby={`${id}-appearance`}>
         <h3 id={`${id}-appearance`}>Appearance</h3>
-        <ToggleGroup
-          className="account-theme-previews"
-          aria-label="Theme"
-          value={theme ? [theme] : ([] as AccountTheme[])}
-          disabled={themeBusy}
-          onValueChange={([value]) => {
-            if (!value) return;
-            setError('');
-            void (desktop ? native.save({ theme: value }) : account.onTheme(value)).catch(
-              (cause) => {
-                if (active.current) setError(errorMessage(cause));
-              },
-            );
-          }}
+        <SettingRow
+          label="Theme"
+          labelId={`${id}-theme`}
+          className="account-theme-row"
+          description="Use light or dark colors, or follow your system setting."
         >
-          {accountThemes.map((value) => {
-            const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
-            const label = themeLabels[value];
-            return (
-              <Toggle key={value} value={value} aria-label={`${label} theme`}>
-                <ThemePreview theme={value} />
-                <span className="account-theme-label">
-                  <Icon size={18} aria-hidden="true" />
-                  {label}
-                  <span className="account-theme-check">
-                    {theme === value && <Check size={14} aria-hidden="true" />}
+          <ToggleGroup
+            className="account-theme-previews"
+            aria-labelledby={`${id}-theme`}
+            value={theme ? [theme] : ([] as AccountTheme[])}
+            disabled={themeBusy}
+            onValueChange={([value]) => {
+              if (!value) return;
+              setError('');
+              void (desktop ? native.save({ theme: value }) : account.onTheme(value)).catch(
+                (cause) => {
+                  if (active.current) setError(errorMessage(cause));
+                },
+              );
+            }}
+          >
+            {accountThemes.map((value) => {
+              const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
+              const label = themeLabels[value];
+              return (
+                <Toggle key={value} value={value} aria-label={`${label} theme`}>
+                  <ThemePreview theme={value} />
+                  <span className="account-theme-label">
+                    <Icon size={18} aria-hidden="true" />
+                    {label}
+                    <span className="account-theme-check">
+                      {theme === value && <Check size={14} aria-hidden="true" />}
+                    </span>
                   </span>
-                </span>
-              </Toggle>
-            );
-          })}
-        </ToggleGroup>
+                </Toggle>
+              );
+            })}
+          </ToggleGroup>
+        </SettingRow>
         {desktop && desktopZoomAvailable() && <FontSizeControls />}
       </section>
       <section className="account-region" aria-labelledby={`${id}-date`}>
@@ -313,8 +319,11 @@ export function GeneralPreferences({
         </header>
         {data && format ? (
           <>
-            <div className="account-preference-row">
-              <label id={`${id}-region`}>Region</label>
+            <SettingRow
+              label="Region"
+              labelId={`${id}-region`}
+              description="Date and number formatting."
+            >
               <SearchPicker
                 value={region}
                 options={regionOptions}
@@ -326,10 +335,8 @@ export function GeneralPreferences({
                     void save({ locale: value === 'auto' ? null : regionLocale(value) });
                 }}
               />
-            </div>
-            <p className="field-hint">Date and number formatting.</p>
-            <div className="account-preference-row">
-              <span id={`${id}-clock`}>Clock</span>
+            </SettingRow>
+            <SettingRow label="Clock" labelId={`${id}-clock`}>
               <ToggleGroup
                 className="settings-segmented"
                 aria-labelledby={`${id}-clock`}
@@ -349,9 +356,12 @@ export function GeneralPreferences({
                   </Toggle>
                 ))}
               </ToggleGroup>
-            </div>
-            <div className="account-preference-row">
-              <span id={`${id}-zone`}>Time zone</span>
+            </SettingRow>
+            <SettingRow
+              label="Time zone"
+              labelId={`${id}-zone`}
+              description="Used for schedules and quiet hours."
+            >
               <TimeZonePicker
                 value={format.timeZone}
                 labelledBy={`${id}-zone`}
@@ -360,8 +370,7 @@ export function GeneralPreferences({
                   if (timeZone !== data.timeZone) void save({ timeZone });
                 }}
               />
-            </div>
-            <p className="field-hint">Used for schedules and quiet hours.</p>
+            </SettingRow>
           </>
         ) : loading ? (
           <Loading />
@@ -375,45 +384,48 @@ export function GeneralPreferences({
         )}
       </section>
       {desktop && native.settings && (
-        <section className="account-region">
-          <div className="account-preference-row">
-            <span>Open at login</span>
+        <section className="account-region" aria-labelledby={`${id}-desktop`}>
+          <h3 id={`${id}-desktop`}>Desktop app</h3>
+          <SettingRow
+            label="Open at login"
+            description="Starts Nod in the background when you sign in."
+          >
             <Switch
               checked={native.settings.launchAtLogin}
               disabled={native.busy}
               aria-label="Open at login"
               onCheckedChange={(launchAtLogin) => saveNative({ launchAtLogin })}
             />
-          </div>
-          <p className="field-hint">Starts Nod in the background when you sign in.</p>
+          </SettingRow>
           {desktopRuntimeAvailable() && (
-            <>
-              <div className="account-preference-row">
-                <span>Keep this computer awake when plugged in</span>
-                <Switch
-                  checked={native.settings.keepAwake}
-                  disabled={native.busy}
-                  aria-label="Keep this computer awake when plugged in"
-                  onCheckedChange={(keepAwake) => saveNative({ keepAwake })}
-                />
-              </div>
-              <p className="field-hint">
-                Schedules and phone messages keep working. The screen still turns off, and closing
-                the lid still sleeps.
-              </p>
-            </>
+            <SettingRow
+              label="Keep this computer awake when plugged in"
+              description="Schedules and phone messages keep working. The screen still turns off, and closing the lid still sleeps."
+            >
+              <Switch
+                checked={native.settings.keepAwake}
+                disabled={native.busy}
+                aria-label="Keep this computer awake when plugged in"
+                onCheckedChange={(keepAwake) => saveNative({ keepAwake })}
+              />
+            </SettingRow>
           )}
         </section>
       )}
-      <section className="account-region account-links" aria-labelledby={`${id}-community`}>
-        <h3 id={`${id}-community`}>Community</h3>
-        <p className="field-hint">
-          Report problems and share ideas in the{' '}
-          <a href={`${projectUrl}/issues`} target="_blank" rel="noreferrer">
-            Nod GitHub issues
-          </a>
-          .
-        </p>
+      <section className="account-region" aria-labelledby={`${id}-about`}>
+        <h3 id={`${id}-about`}>About</h3>
+        <SettingRow
+          label="Community"
+          description={
+            <>
+              Report problems and share ideas in the{' '}
+              <a href={`${projectUrl}/issues`} target="_blank" rel="noreferrer">
+                Nod GitHub issues
+              </a>
+              .
+            </>
+          }
+        />
       </section>
       {error && <Notice>{error}</Notice>}
     </>
@@ -428,101 +440,73 @@ export function QuietHours() {
     refresh,
   } = usePageData<AccountPreferences>('/api/preferences');
   const unpriced = usePageData<ModelsResponse>('/api/models').data?.unpricedPreparationModel;
-  const [draft, setDraft] = useState<AccountPreferences | null>(null);
-  const previous = useRef<AccountPreferences | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const request = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState<Partial<AccountPreferences>>({});
+  const [errors, setErrors] = useState<Partial<Record<keyof AccountPreferences, string>>>({});
+  const active = useRef(true);
+  const sequence = useRef(0);
+  const latest = useRef<Partial<Record<keyof AccountPreferences, number>>>({});
+  const waiting = useRef(new Map<keyof AccountPreferences, ReturnType<typeof setTimeout>>());
   const id = useId();
   useEffect(() => {
-    if (!data) return;
-    const baseline = previous.current;
-    setDraft((current) =>
-      !current || !baseline
-        ? data
-        : {
-            ...data,
-            ...Object.fromEntries(
-              quietKeys
-                .filter((key) => current[key] !== baseline[key])
-                .map((key) => [key, current[key]]),
-            ),
-          },
-    );
-    previous.current = data;
-  }, [data]);
-  useEffect(() => () => request.current?.abort(), []);
+    active.current = true;
+    const timers = waiting.current;
+    return () => {
+      active.current = false;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+  useSettingsDraft('quiet-hours', {
+    changes: [],
+    busy: Object.keys(pending).length > 0,
+    save: async () => !Object.keys(pending).length,
+    discard: () => {},
+  });
+  const draft = data && { ...data, ...pending };
   const format = data ? dateFormatFrom(data) : null;
-  const changes =
-    !data || !draft || !format
-      ? []
-      : [
-          {
-            label: 'Automatic preparation',
-            before: data.proactivePaused ? 'Off' : 'On',
-            after: draft.proactivePaused ? 'Off' : 'On',
-          },
-          {
-            label: 'Quiet hours',
-            before: data.quietHoursEnabled ? 'On' : 'Off',
-            after: draft.quietHoursEnabled ? 'On' : 'Off',
-          },
-          {
-            label: 'From',
-            before: formatClockTime(data.quietStart, format),
-            after: formatClockTime(draft.quietStart, format),
-          },
-          {
-            label: 'Until',
-            before: formatClockTime(data.quietEnd, format),
-            after: formatClockTime(draft.quietEnd, format),
-          },
-        ].filter((change) => change.before !== change.after);
-  async function save() {
-    if (!data || !draft || request.current) return false;
-    const current = draft;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setError('');
-    try {
-      const saved = await savePreferences(
-        Object.fromEntries(
-          quietKeys.filter((key) => current[key] !== data[key]).map((key) => [key, current[key]]),
+  const error = Object.values(errors).find(Boolean) ?? '';
+  function finish(keys: Array<keyof AccountPreferences>, request: number, message: string) {
+    if (!active.current) return;
+    const current = keys.filter(
+      (key) => latest.current[key] === request && !waiting.current.has(key),
+    );
+    if (!current.length) return;
+    setPending((values) =>
+      Object.fromEntries(
+        Object.entries(values).filter(
+          ([key]) => !current.includes(key as keyof AccountPreferences),
         ),
-        controller.signal,
-      );
-      if (controller.signal.aborted) return false;
-      setDraft((latest) =>
-        !latest
-          ? saved
-          : {
-              ...saved,
-              ...Object.fromEntries(
-                quietKeys
-                  .filter((key) => latest[key] !== current[key])
-                  .map((key) => [key, latest[key]]),
-              ),
-            },
-      );
-      return true;
-    } catch (cause) {
-      if (!controller.signal.aborted) setError(errorMessage(cause));
-      return false;
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        if (!controller.signal.aborted) setBusy(false);
+      ),
+    );
+    setErrors((values) => {
+      const nextErrors = { ...values };
+      for (const key of current) {
+        if (message) nextErrors[key] = message;
+        else delete nextErrors[key];
       }
-    }
+      return nextErrors;
+    });
   }
-  const discard = () => {
-    if (!busy) {
-      setDraft(data ?? null);
-      setError('');
+  function send(next: Partial<AccountPreferences>) {
+    const keys = Object.keys(next) as Array<keyof AccountPreferences>;
+    const request = ++sequence.current;
+    for (const key of keys) {
+      latest.current[key] = request;
+      waiting.current.delete(key);
     }
-  };
-  useSettingsDraft('notifications', { changes, busy, save, discard });
+    savePreferences(next).then(
+      () => finish(keys, request, ''),
+      (cause) => finish(keys, request, errorMessage(cause)),
+    );
+  }
+  function change(next: Partial<AccountPreferences>, delay = 0) {
+    setPending((current) => ({ ...current, ...next }));
+    const keys = Object.keys(next) as Array<keyof AccountPreferences>;
+    for (const key of keys) clearTimeout(waiting.current.get(key));
+    if (!delay) return send(next);
+    const timer = setTimeout(() => send(next), delay);
+    for (const key of keys) waiting.current.set(key, timer);
+  }
   if (!data || !draft || !format)
     return loading ? (
       <Loading />
@@ -536,20 +520,18 @@ export function QuietHours() {
     );
   return (
     <>
-      <section className="account-region" aria-labelledby={`${id}-preparation`}>
-        <div className="account-preference-row">
-          <span id={`${id}-preparation`}>Automatic preparation</span>
+      <section className="account-region">
+        <SettingRow
+          label="Automatic preparation"
+          labelId={`${id}-preparation`}
+          description="Prepare useful work from app changes. Spends from a $5 monthly allowance by default. Change it in Usage. Turning this off also pauses automatic email checks."
+        >
           <Switch
             checked={!draft.proactivePaused}
             aria-labelledby={`${id}-preparation`}
-            disabled={busy}
-            onCheckedChange={(enabled) => setDraft({ ...draft, proactivePaused: !enabled })}
+            onCheckedChange={(enabled) => change({ proactivePaused: !enabled })}
           />
-        </div>
-        <p className="field-hint">
-          Prepare useful work from app changes. Spends from a $5 monthly allowance by default.
-          Change it in Usage. Turning this off also pauses automatic email checks.
-        </p>
+        </SettingRow>
         {!draft.proactivePaused && unpriced && (
           <Notice kind="info">
             {unpriced} has no price, so automatic preparation can't stay within its allowance and
@@ -557,44 +539,39 @@ export function QuietHours() {
           </Notice>
         )}
       </section>
-      <section className="account-region account-quiet-hours" aria-labelledby={`${id}-heading`}>
-        <div className="account-preference-row">
-          <span id={`${id}-heading`}>Quiet hours</span>
+      <section className="account-region account-quiet-hours">
+        <SettingRow
+          label="Quiet hours"
+          labelId={`${id}-heading`}
+          description="Pause routine preparation and notifications during these hours."
+        >
           <Switch
             checked={draft.quietHoursEnabled}
             aria-labelledby={`${id}-heading`}
-            disabled={busy}
-            onCheckedChange={(quietHoursEnabled) => setDraft({ ...draft, quietHoursEnabled })}
+            onCheckedChange={(quietHoursEnabled) => change({ quietHoursEnabled })}
           />
-        </div>
-        <p className="field-hint">
-          Pause routine preparation and notifications during these hours.
-        </p>
-        <div
-          className="account-quiet-times"
-          data-cycle={usesTwelveHourClock(format) ? 'h12' : 'h23'}
-        >
-          <TimePicker
-            id={`${id}-start`}
-            label="From"
-            format={format}
-            value={draft.quietStart}
-            savedValue={data.quietStart}
-            changed={draft.quietStart !== data.quietStart}
-            disabled={busy || !draft.quietHoursEnabled}
-            onChange={(quietStart) => setDraft({ ...draft, quietStart })}
-          />
-          <TimePicker
-            id={`${id}-end`}
-            label="Until"
-            format={format}
-            value={draft.quietEnd}
-            savedValue={data.quietEnd}
-            changed={draft.quietEnd !== data.quietEnd}
-            disabled={busy || !draft.quietHoursEnabled}
-            onChange={(quietEnd) => setDraft({ ...draft, quietEnd })}
-          />
-        </div>
+        </SettingRow>
+        {draft.quietHoursEnabled && (
+          <div
+            className="account-quiet-times"
+            data-cycle={usesTwelveHourClock(format) ? 'h12' : 'h23'}
+          >
+            <TimePicker
+              id={`${id}-start`}
+              label="From"
+              format={format}
+              value={draft.quietStart}
+              onChange={(quietStart) => change({ quietStart }, 600)}
+            />
+            <TimePicker
+              id={`${id}-end`}
+              label="Until"
+              format={format}
+              value={draft.quietEnd}
+              onChange={(quietEnd) => change({ quietEnd }, 600)}
+            />
+          </div>
+        )}
         {error && <Notice>{error}</Notice>}
       </section>
     </>

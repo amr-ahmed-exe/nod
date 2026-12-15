@@ -55,6 +55,10 @@ Use `NOD_AUTH_TOKEN` from the server's private `.env`, without surrounding quote
 
 ## Desktop app
 
+### The 3D avatars do not appear
+
+You can type in chat while Nod prepares the 3D avatars in a separate worker. If the browser or the desktop window cannot start WebGL 2 or a worker, uses a software renderer, cannot draw an avatar, or the worker does not respond for 10 seconds, Nod uses the brand mark or the bot's first letter. Nod remembers a failed start for 7 days so a slow graphics driver does not delay the next start. You do not need to restart Nod.
+
 ### Windows blocks the first launch
 
 The release is signed by the publisher chosen for the release, but SmartScreen can still warn about a new version. Select **More info → Run anyway** only when the file came from the official Nod releases page.

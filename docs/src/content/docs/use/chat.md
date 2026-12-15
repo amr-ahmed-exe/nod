@@ -238,13 +238,13 @@ Open the **Settings** page, then **Models** to choose the model Nod uses from yo
 
 On a wide screen, move your pointer near the sidebar's right edge to reveal its middle button. Select it to expand or collapse the sidebar. You can also Tab to the button; on touch screens, it stays visible. Narrow screens use the navigation menu at the top.
 
-## Desktop shortcuts
+## Keyboard shortcuts
 
-In the desktop app, hold Ctrl on Windows or Linux to reveal the navigation tooltips. These are the same tooltips shown on hover. Use that key with 1–6 for Chat, Scheduled, Apps, Channels, Usage and Vault, including while the chat message box is focused; B expands or collapses the sidebar, and comma opens Settings. Web browsers keep their own shortcuts.
+Press Command+comma on a Mac or Ctrl+comma on Windows and Linux to open Settings, in the desktop app and in the web app. Settings opens over the screen you were on; press Escape or select outside it to close it. Most settings save as soon as you change them. While you are still editing a memory note, a skill, a Vault item or a new model or voice connection, Nod asks whether to save or discard it before closing.
+
+In the desktop app, hold Command on a Mac or Ctrl on Windows and Linux to reveal the navigation tooltips. These are the same tooltips shown on hover. Use that key with 1–6 for Chat, Scheduled, Apps, Channels, Usage and Vault (Usage and Vault open in Settings), including while the chat message box is focused, and with B to expand or collapse the sidebar. In the web app, the browser keeps these shortcuts.
 
 ## React to messages
-
-In the desktop app, hold Ctrl on Windows or Linux to reveal the navigation tooltips. These are the same tooltips shown on hover. Use that key with 1-6 for Chat, Scheduled, Apps, Channels, Usage and Vault, including while the chat message box is focused; B expands or collapses the sidebar, and comma opens Settings. Web browsers keep their own shortcuts.
 
 Nod sometimes reacts to your messages too, such as ✅ when you say yes to something it offered or ❤️ when you thank it. It reacts only now and then, and a reaction never replaces its reply.
 
@@ -258,8 +258,8 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 | Scheduled work                  | **Scheduled** in the sidebar              |
 | App connections                 | **Apps** in the sidebar                   |
 | Telegram and WhatsApp           | **Channels** in the sidebar               |
-| Spending and activity           | **Usage** in the sidebar                  |
-| Saved logins and cards          | **Vault** in the sidebar                  |
+| Spending and activity           | **Settings > Usage**                      |
+| Saved logins and cards          | **Settings > Vault**                      |
 | General preferences and theme   | **Settings** at the bottom of the sidebar |
 | Model connections and selection | **Settings > Models**                     |
 | Saved memory notes              | **Settings > Memory**                     |

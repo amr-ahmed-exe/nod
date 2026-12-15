@@ -49,7 +49,7 @@ Leave **Client ID** empty to let Nod register with the service. If the service r
 
 A service that requires a client secret cannot use this method. If it blocks the callback host, ask the administrator which hosts it permits.
 
-When the server's sign-in challenge names its discovery address, Nod uses that address first. The address passes the same network checks as the server URL.
+When the server's sign-in challenge names its discovery address, Nod uses that address first. The address passes the same network checks as the server URL. On a [self-hosted HTTPS domain](/deploy/self-host/#connect-apps-on-the-server), a service that accepts a client metadata document can read it at `/oauth/client-metadata.json`, and Nod uses it instead of registering. The service must be able to reach that address. If it cannot, use a registered client ID.
 
 ### Manage a custom server
 

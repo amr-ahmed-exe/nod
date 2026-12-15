@@ -11,7 +11,7 @@ Nod itself doesn't charge you. Your model provider bills you for the requests No
 
 ## See your spending
 
-Open **Usage** in the sidebar (Ctrl+5 on Windows or Linux).
+Open **Settings > Usage** (Ctrl+5 on Windows or Linux).
 
 - **The sentence at the top.** With an API model selected, this month's API spending and your monthly limit. Select the total to inspect spending or the limit to change it. With a Claude plan selected, it says your usage comes from that plan.
 - **The list.** Your requests and Nod's runs, browser steps and approvals, grouped by day. Each row shows the request, when it ran, where it came from, such as **Schedule**, **Activity check** or **Task Nod started**, and what it changed.
@@ -51,6 +51,7 @@ How Nod counts usage depends on how you pay for the model.
 | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------- | -------------------- |
 | A paid model through an API key or a cloud account, such as OpenAI, Anthropic, OpenRouter or Azure OpenAI          | Estimated API cost                           | Counts        | Counts               |
 | A Claude plan                                                                                                      | API-price estimate of what your plan covered | Doesn't count | Counts at API prices |
+| An [OpenAI-compatible model with a custom price](/connect/local-models/#set-a-models-price)                        | Estimate using your rates                    | Counts        | Counts               |
 | A model with no price, such as an [OpenAI-compatible server](/connect/local-models/), a free model or a token plan | **No price**                                 | Doesn't count | Doesn't count        |
 
 If Nod cannot save usage for a completed model request, voice reply, or transcription, it keeps the result and holds the unsaved usage in memory. Nod tries to save it before another model request, voice reply, or transcription. If that save fails, the new request stops. Saving usage again does not repeat completed work or an app action. If Nod restarts before it saves the usage, that usage can be lost from Usage and monthly-limit accounting.
@@ -63,7 +64,7 @@ Nod sets a $200 monthly limit when you finish setup. If you set up Nod before it
 
 To change it:
 
-1. Select an API model and open **Usage**.
+1. Select an API model and open **Settings > Usage**.
 2. In the sentence at the top, select **no monthly limit**, or your current limit.
 3. Enter an amount in US dollars, from $1 up, and select **Save**.
 

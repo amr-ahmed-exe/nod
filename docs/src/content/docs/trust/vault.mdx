@@ -7,7 +7,7 @@ sidebar:
 
 import { Steps } from '@astrojs/starlight/components';
 
-**Vault** in the sidebar keeps your website logins and cards. The model receives a name, website and a short username hint. A password reveal or card number reveal returns the value to the Vault window, not to a chat reply.
+**Settings > Vault** keeps your website logins and cards. The model receives a name, website and a short username hint. A password reveal or card number reveal returns the value to the Vault window, not to a chat reply.
 
 Nod's browser does not fill Vault values, sign in for you, enter one-time codes or complete a payment. It refuses passwords, codes, card numbers and other secrets. Use your own browser or enter the value yourself.
 
@@ -15,7 +15,7 @@ Nod's browser does not fill Vault values, sign in for you, enter one-time codes 
 
 <Steps>
 
-1. Open **Vault**, select **Add**, then **Login**.
+1. Open **Settings > Vault**, select **Add**, then **Login**.
 2. Enter a **Name** you'll recognize, such as "Work reports", and the **Website domain**.
 3. Enter the username or email and the **Password**.
 4. If the website asks for a code from an authenticator app, paste its setup key or `otpauth://` link into **Authenticator key**. Nod stores the setup key but does not generate codes for the browser in this build.
@@ -31,7 +31,7 @@ If the website address or authenticator key is not valid, the error explains wha
 
 ## Add a card
 
-Open **Vault**, select **Add**, then **Card**. Enter the name, number, expiry and security code. Nod keeps the last four digits and brand for the list, and stores the full number encrypted with the other saved valuesLebanon. Nod doesn't submit the card at a checkout or show the number to the model.
+Open **Settings > Vault**, select **Add**, then **Card**. Enter the name, number, expiry and security code. Nod keeps the last four digits and brand for the list, and stores the full number encrypted with the other saved valuesLebanon. Nod doesn't submit the card at a checkout or show the number to the model.
 
 ## Review and change access
 

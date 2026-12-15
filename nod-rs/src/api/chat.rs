@@ -1,3 +1,4 @@
+use super::compaction::{self, Row};
 use super::{
     Ctx, Reply, bots, configuration_for_bot, flag, interactions, phone_offer, provider_name, tasks,
     text,
@@ -215,8 +216,15 @@ pub fn message_view(message: &Value) -> Value {
         object.remove("hiddenAt");
         object.remove("demo");
         object.remove("snippet");
-        if !object.contains_key("attachments") || object["attachments"].is_null() {
-            object.insert("attachments".to_string(), json!([]));
+        match object.get_mut("attachments").and_then(Value::as_array_mut) {
+            Some(attachments) => {
+                for attachment in attachments {
+                    *attachment = super::artifacts::attachment_view(attachment.take());
+                }
+            }
+            None => {
+                object.insert("attachments".to_string(), json!([]));
+            }
         }
         if !object.contains_key("reaction") {
             object.insert("reaction".to_string(), Value::Null);
@@ -870,6 +878,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
 
     if clear {
         cancel_thread_turns(ctx.store, &thread);
+        compaction::forget(ctx.store, &thread);
         set_thread_meta(
             ctx.store,
             &thread,
@@ -1036,6 +1045,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             conversation(
                 worker_store.as_ref(),
                 &thread_for_worker,
+                &worker_bot_id,
                 &worker_message_id,
                 &prompt,
             )
@@ -1457,6 +1467,22 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             pending_question,
         );
         worker_live.broadcast(&json!({ "type": "refresh" }));
+        if worker_store.exists("stopped-turns", &worker_turn) {
+            return;
+        }
+        let (thread, bot) = (thread_for_worker, worker_bot_id);
+        let key = if room_is_group {
+            bots::group_summary_key(&thread, &bot)
+        } else {
+            thread.clone()
+        };
+        compaction::summarize_in_background(&worker_store, &worker_live, &key, move |store| {
+            if room_is_group {
+                bots::group_rows(store, &thread, &bot, "")
+            } else {
+                chat_rows(store, &thread, "")
+            }
+        });
     });
 
     let mut receipt = json!({
@@ -1549,7 +1575,7 @@ fn run_room_agents(
             })],
         );
         live.broadcast(&json!({ "type": "refresh" }));
-        let history = bots::visible_room_history(&store, &thread, &member_ids);
+        let history = bots::visible_room_history(&store, &thread, &member_ids, &bot_id);
         let system_prompt = bots::build_system_prompt(&store, &bot_id, true);
         let (model_override, backups_override) = bots::bot_model_override(&bot);
         let stream_id = format!("turn:{turn_id}");
@@ -1635,6 +1661,10 @@ fn run_room_agents(
     }
     set_thread_activity(live.as_ref(), &thread, Vec::new());
     live.broadcast(&json!({ "type": "refresh" }));
+    let room = thread.clone();
+    compaction::summarize_in_background(&store, &live, &thread, move |store| {
+        bots::room_rows(store, &room, &member_ids, None)
+    });
 }
 
 fn artifact_view(artifact: &Value) -> Value {
@@ -1700,36 +1730,52 @@ fn attach_workspace_files(store: &Store, live: &Live, thread: &str, attachments:
     }
 }
 
+pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
+    let restarted = text(&thread_meta(store, thread), "chatRestartedAt");
+    messages(store, thread)
+        .into_iter()
+        .filter(|message| {
+            let role = text(message, "role");
+            let shown = restarted.is_empty()
+                || !text(message, "taskId").is_empty()
+                || text(message, "createdAt") >= restarted;
+            let failed = text(message, "streamId").starts_with("model-failure:");
+            shown
+                && (role == "user" || (role == "assistant" && !failed))
+                && !text(message, "text").trim().is_empty()
+        })
+        .collect()
+}
+
+fn chat_rows(store: &Store, thread: &str, excluding: &str) -> Vec<Row> {
+    spoken_messages(store, thread)
+        .into_iter()
+        .filter(|message| text(message, "id") != excluding)
+        .map(|message| Row {
+            id: text(&message, "id"),
+            role: text(&message, "role"),
+            body: text(&message, "text"),
+        })
+        .collect()
+}
+
+pub(super) fn summarize_chat(store: &Arc<Store>, live: &Arc<Live>, thread: &str) {
+    let chat = thread.to_string();
+    compaction::summarize_in_background(store, live, thread, move |store| {
+        chat_rows(store, &chat, "")
+    });
+}
+
 fn conversation(
     store: &Store,
     thread: &str,
+    bot_id: &str,
     excluding: &str,
     prompt: &str,
 ) -> Vec<(String, String)> {
-    let restarted = text(&thread_meta(store, thread), "chatRestartedAt");
-    let mut history: Vec<(String, String)> = messages(store, thread)
-        .iter()
-        .filter(|message| text(message, "id") != excluding)
-        .filter(|message| {
-            restarted.is_empty()
-                || !text(message, "taskId").is_empty()
-                || text(message, "createdAt") >= restarted
-        })
-        .filter_map(|message| {
-            let role = text(message, "role");
-            if role != "user" && role != "assistant" {
-                return None;
-            }
-            if role == "assistant" && text(message, "streamId").starts_with("model-failure:") {
-                return None;
-            }
-            let body = text(message, "text");
-            if body.trim().is_empty() {
-                return None;
-            }
-            Some((role, body))
-        })
-        .collect();
+    let model = bots::model_of(store, bot_id);
+    let rows = chat_rows(store, thread, excluding);
+    let mut history = compaction::shortened(store, thread, rows, model.as_ref());
     history.push(("user".to_string(), prompt.to_string()));
     history
 }
@@ -1896,7 +1942,7 @@ pub fn accept_channel_reply(
         Ok(lease) => lease,
         Err(error) => return Some(format!("Could not answer right now: {error}")),
     };
-    let history = conversation(store, &thread, &message_id, &accepted.text);
+    let history = conversation(store, &thread, &bot_id, &message_id, &accepted.text);
     let system_prompt = bots::build_system_prompt(store, &bot_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&bot);
     let mut pending_question: Option<PendingQuestion> = None;
@@ -2244,7 +2290,7 @@ fn message_agent(
     )?;
     live.notify("session");
     let _lease = start_turn(store, live, &thread, &turn_id)?;
-    let history = conversation(store, &thread, &user_id, brief);
+    let history = conversation(store, &thread, &agent_id, &user_id, brief);
     let system_prompt = bots::build_system_prompt(store, &agent_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&agent);
     let agent_name = text(&agent, "name");
@@ -3192,6 +3238,21 @@ fn skills_tool(
     }
 }
 
+const MOST_ROUNDS: usize = 40;
+const TOOL_RESULT_CHARS: usize = 60_000;
+
+fn bounded_result(content: String) -> String {
+    let total = content.chars().count();
+    if total <= TOOL_RESULT_CHARS {
+        return content;
+    }
+    let kept: String = content.chars().take(TOOL_RESULT_CHARS).collect();
+    format!(
+        "{kept}\n[{} more characters were left out. Ask for a narrower part if you need them.]",
+        total - TOOL_RESULT_CHARS
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_agent_with_tools<E>(
     store: &Store,
@@ -3915,7 +3976,7 @@ where
         system_prompt,
         history,
         &tools,
-        8,
+        MOST_ROUNDS,
         |event| match event {
             StreamEvent::Unfinished { outcome, error } => super::usage::record_unfinished_usage(
                 store,
@@ -3935,7 +3996,8 @@ where
             event => on_event(event),
         },
         |req: &crate::llm::ToolCallRequest| {
-            let result = run_tool(req);
+            let mut result = run_tool(req);
+            result.content = bounded_result(result.content);
             if req.name != "skills" {
                 ended_on_error.store(result.is_error, std::sync::atomic::Ordering::Relaxed);
             }

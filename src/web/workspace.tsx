@@ -3,7 +3,6 @@ import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } 
 import { ArrowLeft } from './components/common-icons';
 import { RoomHeader, RoomList } from './components/chat-room';
 import { ChatTop, BotNav, PanelProvider, NewBotDialog, Toasts, newBot } from './components/bots';
-import { SettingsNav } from './components/settings-nav';
 import {
   ChatBots,
   chatUnread,
@@ -27,7 +26,6 @@ import { preparedWorkId } from '../shared/app-links';
 import { parseClayAvatar } from '../shared/clay-avatar';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountPreferences, SessionResponse } from '../shared/account';
-import { isSettingsPage } from './lib/settings-sections';
 import type { AccountControls } from './components/account-menu';
 import { resolveBrowserRegion, setDateFormat } from './lib/date-format';
 import { useBrowserTimeZone } from './hooks/use-browser-time-zone';
@@ -51,21 +49,6 @@ import './components/chat-room.css';
 
 const Chat = lazy(() => import('./pages/chat').then((m) => ({ default: m.Chat })));
 const BotChat = lazy(() => import('./pages/bot-chat').then((m) => ({ default: m.BotChat })));
-const Usage = lazy(() =>
-  Promise.all([
-    import('./pages/usage'),
-    import('./pages/usage.css'),
-    import('./components/workspace-command.css'),
-    import('./components/vault-details.css'),
-  ]).then(([m]) => ({ default: m.Usage })),
-);
-const Vault = lazy(() =>
-  Promise.all([
-    import('./pages/vault'),
-    import('./pages/usage.css'),
-    import('./components/vault-details.css'),
-  ]).then(([m]) => ({ default: m.Vault })),
-);
 const Apps = lazy(() =>
   Promise.all([
     import('./pages/apps'),
@@ -143,6 +126,7 @@ export type WorkspaceProps = {
   initialFocusMessageId?: string;
   onFocusMessageHandled(): void;
   settings: ReactNode;
+  covered?: boolean;
   onReturnToMemory?(): void;
 };
 
@@ -156,6 +140,7 @@ export default function WorkspaceView({
   initialFocusMessageId,
   onFocusMessageHandled,
   settings,
+  covered = false,
   onReturnToMemory,
 }: WorkspaceProps & { appState: ReturnType<typeof useAppState> }) {
   const { state, streams, error, connected, refresh, resetConversation, persistBotStreams } =
@@ -234,18 +219,15 @@ export default function WorkspaceView({
   if (openBot) shownBot.current = openBot.id;
   const botRemoved = Boolean(state && openBotId && !openBot && shownBot.current === openBotId);
   useEffect(() => {
-    if (botRemoved) replaceNavigation('/');
-  }, [botRemoved]);
+    if (botRemoved && !covered) replaceNavigation('/');
+  }, [botRemoved, covered]);
   const navPath = path === '/pages' ? '/artifacts' : path;
-  const inSettings = path.startsWith('/settings') || path === '/usage' || path === '/vault';
   const chatTone = openBot ? parseClayAvatar(openBot.avatar)?.color : undefined;
   useEffect(() => {
     const changed = () => void refresh();
     window.addEventListener('nod:bots-changed', changed);
     return () => window.removeEventListener('nod:bots-changed', changed);
   }, [refresh]);
-  const lastSettings = useRef('/settings');
-  if (inSettings) lastSettings.current = path;
   const mainStreams = useMemo(() => streamsForChat(streams, null), [streams]);
   const mainState = useMemo(
     () =>
@@ -362,7 +344,7 @@ export default function WorkspaceView({
     <div
       ref={shell}
       data-tone={chatTone}
-      className={`app-shell${entering ? ' shell-entering' : ''}${inSettings ? ' settings-open' : ''}`}
+      className={`app-shell${entering ? ' shell-entering' : ''}`}
     >
       <PanelProvider
         path={path}
@@ -388,7 +370,6 @@ export default function WorkspaceView({
               nodWorking={nodWorking}
               nodUnread={path !== '/' && (unread.count > 0 || unread.pending)}
               path={navPath}
-              settingsActive={inSettings}
               unread={(bot) => chatUnread(bot, chatCursors)}
               onNavigate={navigateFromNav}
               rooms={
@@ -399,7 +380,7 @@ export default function WorkspaceView({
                   onOpen={openRoom}
                 />
               }
-              onSettings={() => navigate(lastSettings.current)}
+              onSettings={(trigger) => account.onSettings('General', trigger)}
               rail={panelHidden}
             />
           }
@@ -410,13 +391,8 @@ export default function WorkspaceView({
         <ChatBots.Provider value={bots}>
           <div className="workspace-frame">
             <div className="workspace-body">
-              <main
-                id="workspace"
-                className={`main-workspace${inSettings ? ' main-settings' : ''}`}
-                tabIndex={-1}
-              >
-                {inSettings && <SettingsNav path={path} account={account} onNavigate={navigate} />}
-                {!inSettings && <PageHeader path={navPath} />}
+              <main id="workspace" className="main-workspace" tabIndex={-1}>
+                <PageHeader path={navPath} />
                 <Suspense fallback={<ChatSkeleton />}>
                   {(path === '/' || chatVisited) && (
                     <div className="chat-route chat-surface" hidden={path !== '/'}>
@@ -440,6 +416,7 @@ export default function WorkspaceView({
                           onReturnToMemory={onReturnToMemory}
                           toolbarActions={path === '/' ? mainTools : null}
                           visible={path === '/'}
+                          covered={covered}
                           readCursor={unread.cursor}
                           readUnavailable={unread.unavailable}
                           onReadLatest={unread.markRead}
@@ -481,6 +458,7 @@ export default function WorkspaceView({
                       connected={connected}
                       refresh={refresh}
                       visible
+                      covered={covered}
                       onNavigate={navigate}
                       onRead={(chatId, at) => setChatCursors(writeChatCursor(ownerId, chatId, at))}
                       onFeedback={onFeedback}
@@ -496,12 +474,6 @@ export default function WorkspaceView({
                   )}
                 </Suspense>
                 <Suspense fallback={null}>
-                  {(path === '/usage' || path === '/vault') && (
-                    <>
-                      <Usage hidden={path !== '/usage'} />
-                      <Vault hidden={path !== '/vault'} />
-                    </>
-                  )}
                   {path === '/apps' && (
                     <Apps key={ownerId} configuration={state?.configuration} onAsk={askInChat} />
                   )}
@@ -519,8 +491,7 @@ export default function WorkspaceView({
                   {preparedWorkId(path) && <PreparedWork key={path} id={preparedWorkId(path)!} />}
                   {settings}
                 </Suspense>
-                {!isSettingsPage(path) &&
-                  !preparedWorkId(path) &&
+                {!preparedWorkId(path) &&
                   !(openBotId && (openBot || !state || botRemoved)) &&
                   !sidebarItems.some((item) => item.path === navPath) && (
                     <div className="empty-state">

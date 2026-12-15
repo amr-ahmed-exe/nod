@@ -1986,6 +1986,8 @@ fn catalog_metadata_for_slug(slug: &str) -> (String, Option<String>, Vec<String>
     (slug.replace('_', " "), None, Vec::new())
 }
 
+pub const CLIENT_METADATA_PATH: &str = "/oauth/client-metadata.json";
+
 const MANAGED_ADDRESS_ERROR: &str = "Managed app sign-in cannot use this server address. Set NOD_PUBLIC_URL to an HTTPS address with a domain name, such as https://nod.example.com, or use HTTP on localhost with an SSH tunnel. Restart Nod and open that address.";
 
 fn https_domain(parsed: &ParsedUrl) -> bool {
@@ -2845,6 +2847,28 @@ fn resource_metadata_param(header: &str) -> Option<String> {
     }
 }
 
+fn public_client_metadata(callback_url: &str) -> Value {
+    json!({
+        "client_name": "Nod",
+        "redirect_uris": [callback_url],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none"
+    })
+}
+
+fn client_metadata_url(origin: &str) -> Option<String> {
+    let managed = managed_address(&format!("{origin}/api/apps/callback"))?;
+    (managed["type"] == "https").then(|| format!("{origin}{CLIENT_METADATA_PATH}"))
+}
+
+pub fn client_metadata_document(origin: &str) -> Option<Value> {
+    let url = client_metadata_url(origin)?;
+    let mut document = public_client_metadata(&format!("{origin}/api/apps/callback"));
+    document["client_id"] = json!(url);
+    Some(document)
+}
+
 fn dynamic_client_register(
     registration_endpoint: &str,
     callback_url: &str,
@@ -2858,13 +2882,7 @@ fn dynamic_client_register(
         Duration::from_secs(6),
         Duration::from_secs(10),
     )?;
-    let body = json!({
-        "client_name": "Nod",
-        "redirect_uris": [callback_url],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none"
-    });
+    let body = public_client_metadata(callback_url);
     let resp = match agent
         .post(registration_endpoint)
         .set("Content-Type", "application/json")
@@ -2938,13 +2956,21 @@ fn start_mcp_oauth(
     check_public_https_url(token_endpoint, true, allow_local)?;
 
     let callback_url = oauth_callback_url(ctx);
+    let metadata_document = (meta
+        .get("client_id_metadata_document_supported")
+        .and_then(Value::as_bool)
+        == Some(true))
+    .then(|| client_metadata_url(ctx.live.origin()))
+    .flatten();
     let registered = match (
         manual_client_id,
+        metadata_document,
         meta.get("registration_endpoint").and_then(Value::as_str),
     ) {
-        (Some(cid), _) => Ok(cid),
-        (None, Some(reg_ep)) => dynamic_client_register(reg_ep, &callback_url, allow_local),
-        (None, None) => Err("This OAuth server requires a Client ID.".to_string()),
+        (Some(cid), _, _) => Ok(cid),
+        (None, Some(document), _) => Ok(document),
+        (None, None, Some(reg_ep)) => dynamic_client_register(reg_ep, &callback_url, allow_local),
+        (None, None, None) => Err("This OAuth server requires a Client ID.".to_string()),
     };
     let client_id = match registered {
         Ok(cid) => cid,
@@ -5433,6 +5459,29 @@ mod tests {
         assert_eq!(refused.status, 422);
         assert!(refused.body.to_string().contains("NOD_PUBLIC_URL"));
         assert_eq!(store.all("app_discoveries").len(), before);
+    }
+
+    #[test]
+    fn client_metadata_is_served_only_for_an_https_domain_and_names_the_callback() {
+        let document = client_metadata_document("https://nod.example.com").unwrap();
+        assert_eq!(
+            document["client_id"],
+            json!("https://nod.example.com/oauth/client-metadata.json")
+        );
+        assert_eq!(
+            document["redirect_uris"],
+            json!(["https://nod.example.com/api/apps/callback"])
+        );
+        assert_eq!(document["token_endpoint_auth_method"], json!("none"));
+        assert!(document.get("client_secret").is_none());
+        for origin in [
+            "http://127.0.0.1:3000",
+            "http://localhost:4310",
+            "https://192.0.2.1",
+            "https://nod",
+        ] {
+            assert_eq!(client_metadata_document(origin), None, "{origin}");
+        }
     }
 
     #[test]

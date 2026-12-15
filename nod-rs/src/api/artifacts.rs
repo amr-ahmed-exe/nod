@@ -181,6 +181,13 @@ fn view(member: &Member) -> Value {
     })
 }
 
+pub(super) fn attachment_view(stored: Value) -> Value {
+    if !stored.get("version").is_some_and(Value::is_number) {
+        return stored;
+    }
+    member_of(stored.clone()).map_or(stored, |member| view(&member))
+}
+
 fn group_members(store: &Store, owner: &str, id: &str) -> Vec<Member> {
     let group = store
         .get("artifacts", id)
@@ -796,5 +803,18 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(gone.status, 404);
+    }
+
+    #[test]
+    fn a_page_attachment_shows_its_version_the_way_the_app_reads_it() {
+        let shown = attachment_view(json!({
+            "id": "a1", "groupId": "page-1", "name": "list.html", "mimeType": "text/html",
+            "size": 10, "title": "Reading list", "version": 3
+        }));
+        assert_eq!(shown["version"]["version"], json!(3));
+        assert_eq!(shown["version"]["id"], json!("page-1"));
+        assert_eq!(attachment_view(shown.clone()), shown);
+        let plain = json!({ "id": "a2", "name": "photo.png", "mimeType": "image/png" });
+        assert_eq!(attachment_view(plain.clone()), plain);
     }
 }

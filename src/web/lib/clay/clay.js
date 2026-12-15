@@ -1,8 +1,6 @@
-import { restPose, ticker } from './rig.js';
-import { roles, rgb, ORANGE, WHITE, BLACK as BLACK_CARD } from './palette.js';
+import { rgb, ORANGE, WHITE, BLACK as BLACK_CARD } from './palette.js';
 import { build, seeded } from './mesh.js';
 import { MODELS, FLOOR } from './models.js';
-import { finish, onFinish } from './finish.js';
 
 const VERT = `#version 300 es
 precision highp float;
@@ -324,20 +322,8 @@ let prog = null,
 let uni = {},
   shadowUni = {};
 let lamps = [];
-let state = 'loading';
-let notify = () => {};
-let drawn = false;
-let settling = false;
-let pollTimer = 0;
-const COMPILE_TIMEOUT = 10_000;
-const live = new Set();
-const darkPage = () => document.documentElement.dataset.theme === 'dark';
-new MutationObserver(() => {
-  for (const redraw of live) redraw();
-}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-onFinish(() => {
-  for (const redraw of live) redraw();
-});
+const within = (v) => Math.max(0, Math.min(1, v));
+const BLACK = Float32Array.from(BLACK_CARD.ramp.flatMap(rgb));
 const LAMPS = [
   { size: 512, step: 1.7, bias: 0.004 },
   { size: 128, step: 0.9, bias: 0.01 },
@@ -580,93 +566,44 @@ function linked({ p, shaders }) {
   return [p, at];
 }
 
-export const clayAvailable = () => state === 'ok' && Boolean(gl) && !gl.isContextLost();
-
-function fail(persist = true) {
-  if (state === 'failed') return;
-  state = 'failed';
-  window.clearTimeout(pollTimer);
-  live.clear();
-  try {
-    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
-  } catch {}
-  gl = null;
-  notify(persist && !drawn);
-}
-
-export function start(context, onChange) {
-  notify = onChange;
+export function start(context) {
   gl = context;
   glCanvas = gl.canvas;
-  try {
-    if (gl.isContextLost()) return fail();
-    glCanvas.addEventListener('webglcontextlost', () => fail(true));
-    const parallel = gl.getExtension('KHR_parallel_shader_compile');
-    const pending = [link(VERT, FRAG), link(SHADOW_VERT, SHADOW_FRAG)];
-    if (!parallel) return ready(pending);
-    const started = performance.now();
-    const poll = () => {
-      pollTimer = 0;
-      if (state !== 'loading' || !gl || gl.isContextLost()) return fail();
-      if (pending.every(({ p }) => gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR)))
-        return ready(pending);
-      if (performance.now() - started > COMPILE_TIMEOUT) {
-        console.error('Paper renderer timed out compiling shaders');
-        return fail(true);
-      }
-      pollTimer = window.setTimeout(poll, 50);
-    };
-    pollTimer = window.setTimeout(poll, 50);
-  } catch (err) {
-    console.error('Paper renderer unavailable:', err);
-    fail();
-  }
-}
-
-function ready(pending) {
-  try {
-    if (state !== 'loading' || !gl || gl.isContextLost()) return fail();
-    [prog, uni] = linked(pending[0]);
-    [shadowProg, shadowUni] = linked(pending[1]);
-    grain();
-    gl.activeTexture(gl.TEXTURE1);
-    lamps = LAMPS.map(({ size, step, bias }) => {
-      const depth = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, depth);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
-      const view = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, view);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
-      gl.drawBuffers([gl.NONE]);
-      gl.readBuffer(gl.NONE);
-      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-      if (status !== gl.FRAMEBUFFER_COMPLETE)
-        throw new Error(`Shadow framebuffer ${size} incomplete: 0x${status.toString(16)}`);
-      return { size, step, bias, depth, view };
-    });
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.useProgram(prog);
-    gl.uniform1i(uni.uGrain, 0);
-    gl.uniform1i(uni.uShade, 1);
-    gl.uniform1i(uni.uLie, 2);
-    gl.uniform3fv(uni.uPale, WHITE.ramp.flatMap(rgb));
-    gl.uniform3fv(uni.uOrange, ORANGE.ramp.flatMap(rgb));
-    gl.enable(gl.DEPTH_TEST);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    state = 'ok';
-    foldAhead();
-    notify();
-  } catch (err) {
-    console.error('Paper renderer unavailable:', err);
-    fail();
-  }
+  const pending = [link(VERT, FRAG), link(SHADOW_VERT, SHADOW_FRAG)];
+  [prog, uni] = linked(pending[0]);
+  [shadowProg, shadowUni] = linked(pending[1]);
+  grain();
+  gl.activeTexture(gl.TEXTURE1);
+  lamps = LAMPS.map(({ size, step, bias }) => {
+    const depth = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, depth);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    const view = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, view);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    if (status !== gl.FRAMEBUFFER_COMPLETE)
+      throw new Error(`Shadow framebuffer ${size} incomplete: 0x${status.toString(16)}`);
+    return { size, step, bias, depth, view };
+  });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.useProgram(prog);
+  gl.uniform1i(uni.uGrain, 0);
+  gl.uniform1i(uni.uShade, 1);
+  gl.uniform1i(uni.uLie, 2);
+  gl.uniform3fv(uni.uPale, WHITE.ramp.flatMap(rgb));
+  gl.uniform3fv(uni.uOrange, ORANGE.ramp.flatMap(rgb));
+  gl.enable(gl.DEPTH_TEST);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 }
 
 const folded = new Map();
@@ -795,27 +732,15 @@ function rising(model, t) {
   return vao;
 }
 
-let ahead = false;
-function foldAhead() {
-  if (ahead) return;
-  ahead = true;
-  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 120));
-  const next = () => {
-    const id = state === 'ok' && Object.keys(MODELS).find((key) => !folded.has(MODELS[key]));
-    if (!id) return (ahead = false);
-    fold(id, MODELS[id]);
-    idle(next);
-  };
-  idle(next);
-}
-
-const REST = restPose();
 const FRAME = [0, 0.02, 0.74];
 const FRAME_GROUND = [0, -0.02, 0.8];
-function draw(ctx, px, layers, sheet, pose, opts, eyes = 1, size = 0) {
-  if (state !== 'ok') return;
-  const flat = finish() === 'flat';
-  const p = pose || REST;
+export function draw(ctx, { px, layers, sheet, pose: p, opts, eyes, size }, dark, flat) {
+  if (ctx.canvas.width !== px || ctx.canvas.height !== px)
+    ctx.canvas.width = ctx.canvas.height = px;
+  for (const layer of layers) {
+    const id = Object.hasOwn(MODELS, layer.id) ? layer.id : 'drop';
+    layer.model = fold(id, (dark && MODELS[id].dark) || MODELS[id]);
+  }
   const { light, paper, folds, eyes: eye, ground, camera, wrinkles: wrinkle } = style;
   const large = flat ? 0 : within((size - wrinkle.fromSize) / Math.max(1, wrinkle.fromSize));
   const shows = large * large * (3 - 2 * large);
@@ -983,163 +908,6 @@ function draw(ctx, px, layers, sheet, pose, opts, eyes = 1, size = 0) {
     }
   }
 
-  if (!drawn && !settling) {
-    settling = true;
-    window.setTimeout(() => {
-      drawn = clayAvailable();
-      settling = false;
-    }, 1000);
-  }
   ctx.clearRect(0, 0, px, px);
   ctx.drawImage(glCanvas, 0, glCanvas.height - px, px, px, 0, 0, px, px);
-}
-
-const MOVE = { IN: 0.95, CHANGE: 1.3, OUT: 0.26, AT: 0.26 };
-const DYE = 0.22;
-const within = (v) => Math.max(0, Math.min(1, v));
-const BLACK = Float32Array.from(BLACK_CARD.ramp.flatMap(rgb));
-const sheetOf = (color) => {
-  const c = roles(color);
-  return Float32Array.from([...c.ramp.flatMap(rgb), ...rgb(c.ink), ...BLACK]);
-};
-const named = (id) => (Object.hasOwn(MODELS, id) ? id : Object.keys(MODELS)[0]);
-const modelOf = (id) => fold(id, (darkPage() && MODELS[id].dark) || MODELS[id]);
-
-function samePose(a, b) {
-  for (const key in b) {
-    if (Math.abs((a[key] ?? 0) - (b[key] ?? 0)) > 0.003) return false;
-  }
-  return true;
-}
-
-export function createClay(host, cfg, opts = {}) {
-  if (!clayAvailable()) return;
-  const canvas = document.createElement('canvas');
-  let ctx;
-  try {
-    ctx = canvas.getContext('2d');
-  } catch (err) {
-    console.error('Could not get a 2D context for the avatar.', err);
-  }
-  if (!ctx) return fail(false);
-  canvas.className = 'avatar-canvas';
-  canvas.setAttribute('aria-hidden', 'true');
-  host.append(canvas);
-  const still = opts.animated === false;
-  let now = named(cfg.character);
-  let was = null;
-  let swap = opts.arrive && !still ? 0 : 1;
-  let wasFolded = 1;
-  const foldedNow = () => (swap >= 1 ? 1 : was ? within((swap - MOVE.AT) / (1 - MOVE.AT)) : swap);
-  let sheet = sheetOf(cfg.color);
-  let dyeFrom = null,
-    dyeTo = null,
-    dye = 1;
-  let px = 0;
-  let eyes = 1;
-  let size = 0;
-  let lastPose = null;
-  let lastDrawn = null;
-
-  function resize(width) {
-    const css = width || host.clientWidth || 48;
-    size = css;
-    eyes = css < 44 ? 1.22 : css < 72 ? 1.1 : 1;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const next = Math.min(glCanvas.width, Math.max(16, Math.round(css * dpr)));
-    if (next === px) return false;
-    px = next;
-    canvas.width = canvas.height = px;
-    lastDrawn = null;
-    return true;
-  }
-  resize();
-
-  const watch =
-    'ResizeObserver' in window
-      ? new ResizeObserver((entries) => {
-          if (resize(entries[0]?.contentRect?.width) && lastPose) api.render(lastPose, 0);
-        })
-      : null;
-  watch?.observe(host);
-
-  const api = {
-    update(next, instant = false) {
-      const target = named(next.character);
-      if (target !== now) {
-        const cut = still || instant || ticker.reduced;
-        wasFolded = foldedNow();
-        was = cut ? null : now;
-        swap = cut ? 1 : 0;
-        now = target;
-      } else if (instant) {
-        was = null;
-        swap = 1;
-      }
-      if (next.color !== cfg.color) {
-        const to = sheetOf(next.color);
-        if (still || instant) {
-          sheet = to;
-          dye = 1;
-        } else {
-          dyeFrom = sheet.slice();
-          dyeTo = to;
-          dye = 0;
-        }
-      } else if (instant && dye < 1) {
-        sheet = dyeTo;
-        dye = 1;
-      }
-      cfg = next;
-      lastDrawn = null;
-    },
-    render(pose, dt = 0) {
-      if (swap < 1) {
-        swap = Math.min(1, swap + dt / (was ? MOVE.CHANGE : MOVE.IN));
-        if (swap >= 1) was = null;
-      }
-      if (dye < 1) {
-        dye = Math.min(1, dye + dt / DYE);
-        const k = dye * dye * (3 - 2 * dye);
-        sheet = dyeFrom.map((v, i) => v + (dyeTo[i] - v) * k);
-      }
-      const p = pose || REST;
-      lastPose = p;
-      if (!px) resize();
-      if (state !== 'ok') return;
-      const moving = swap < 1 || dye < 1;
-      if (!moving && lastDrawn && lastDrawn.px === px && samePose(lastDrawn.pose, p)) return;
-      const layers = [];
-      if (swap < 1) {
-        if (was) {
-          const open = within(swap / MOVE.OUT);
-          if (open < 1)
-            layers.push({
-              model: modelOf(was),
-              grow: 1,
-              seen: 1 - within(open / 0.15),
-              fold: wasFolded * (1 - open),
-            });
-        }
-        const fold = foldedNow();
-        layers.push({ model: modelOf(now), grow: 1, fold, seen: within((fold - 0.86) / 0.12) });
-      } else {
-        layers.push({ model: modelOf(now), grow: 1, seen: 1 });
-      }
-      draw(ctx, px, layers, sheet, p, opts, eyes, size);
-      lastDrawn = moving ? null : { px, pose: { ...p } };
-    },
-    moving: () => swap < 1 || dye < 1,
-    destroy() {
-      live.delete(redraw);
-      watch?.disconnect();
-      canvas.remove();
-    },
-  };
-  const redraw = () => {
-    lastDrawn = null;
-    if (lastPose) api.render(lastPose, 0);
-  };
-  live.add(redraw);
-  return api;
 }

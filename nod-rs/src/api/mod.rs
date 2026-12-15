@@ -14,6 +14,7 @@ pub mod browser;
 pub mod channels;
 pub mod chat;
 pub mod claude_plan;
+mod compaction;
 pub mod computer_use;
 pub mod feedback;
 pub mod interactions;

@@ -262,9 +262,11 @@ mod tests {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let handle = std::thread::spawn(move || {
-            let request = server.recv().unwrap();
-            let _ = request
-                .respond(Response::from_string("slow down").with_status_code(StatusCode(429)));
+            for _ in 0..2 {
+                let request = server.recv().unwrap();
+                let _ = request
+                    .respond(Response::from_string("slow down").with_status_code(StatusCode(429)));
+            }
         });
         let store = store_for(port);
         let selection = store.setting("models").unwrap()["selection"].clone();

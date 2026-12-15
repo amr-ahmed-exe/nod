@@ -597,6 +597,7 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
             }
             save_models(ctx, &state)
         }
+        ("PUT", Some("pricing")) => model_pricing(ctx, state, &connection),
         ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
             super::claude_plan::refresh(ctx, &id, &connection)
         }
@@ -611,7 +612,8 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
             }
             match crate::llm::list_model_choices(&provider, &key, &connection) {
                 Ok(models) if !models.is_empty() => {
-                    let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
+                    let mut choices: Vec<Value> = models.iter().map(model_choice_json).collect();
+                    keep_owner_pricing(&connection, &mut choices);
                     let rebuilt = connections
                         .into_iter()
                         .map(|item| {
@@ -637,6 +639,124 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
         }
         _ => Reply::error(404, "Model connection not found."),
     }
+}
+
+const MOST_RATE: f64 = 1_000_000.0;
+const RATE_FIELDS: [&str; 4] = ["input", "output", "cacheRead", "cacheWrite"];
+
+fn parse_owner_pricing(value: Option<&Value>) -> Result<Option<Value>, String> {
+    match value {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(choice)) if choice == "free" => Ok(Some(json!("free"))),
+        Some(Value::Object(map)) if map.len() == RATE_FIELDS.len() => {
+            let mut rates = Map::new();
+            for field in RATE_FIELDS {
+                let rate = map
+                    .get(field)
+                    .and_then(Value::as_f64)
+                    .filter(|rate| (0.0..=MOST_RATE).contains(rate))
+                    .ok_or_else(|| {
+                        format!("Enter {field} as a number from 0 to {MOST_RATE} USD per million tokens.")
+                    })?;
+                rates.insert(field.to_string(), json!(rate));
+            }
+            if rates.values().all(|rate| rate.as_f64() == Some(0.0)) {
+                return Err("Enter a positive rate or choose Free / included.".to_string());
+            }
+            Ok(Some(Value::Object(rates)))
+        }
+        _ => Err("Choose Automatic, Free / included or Custom pricing.".to_string()),
+    }
+}
+
+fn apply_owner_pricing(model: &mut Value, owner: Option<&Value>) {
+    let Some(object) = model.as_object_mut() else {
+        return;
+    };
+    let Some(owner) = owner else {
+        object.remove("ownerPricing");
+        object.remove("pricing");
+        return;
+    };
+    let rates = if owner.is_object() {
+        owner.clone()
+    } else {
+        Value::Object(
+            RATE_FIELDS
+                .iter()
+                .map(|field| (field.to_string(), json!(0.0)))
+                .collect(),
+        )
+    };
+    object.insert("ownerPricing".to_string(), owner.clone());
+    object.insert("pricing".to_string(), rates);
+}
+
+fn keep_owner_pricing(previous: &Value, models: &mut [Value]) {
+    if previous.get("provider").and_then(Value::as_str) != Some("compatible") {
+        return;
+    }
+    let Some(old) = previous.get("models").and_then(Value::as_array) else {
+        return;
+    };
+    for model in models {
+        let kept = old.iter().find_map(|item| {
+            let owner = item.get("ownerPricing")?;
+            (item.get("id") == model.get("id")).then_some(owner)
+        });
+        if let Some(owner) = kept {
+            apply_owner_pricing(model, Some(owner));
+        }
+    }
+}
+
+fn model_pricing(ctx: &Ctx, mut state: Value, connection: &Value) -> Reply {
+    let Some(model_id) = ctx
+        .body
+        .get("modelId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 200)
+    else {
+        return Reply::error(400, "Choose a model.");
+    };
+    let owner = match parse_owner_pricing(ctx.body.get("pricing")) {
+        Ok(owner) => owner,
+        Err(error) => return Reply::error(400, error),
+    };
+    let Some(connection_id) = connection.get("id").and_then(Value::as_str) else {
+        return Reply::error(404, "Model connection not found.");
+    };
+    let unavailable = || {
+        Reply::error(
+            409,
+            "This OpenAI-compatible model is unavailable. Refresh its models.",
+        )
+    };
+    if connection.get("provider").and_then(Value::as_str) != Some("compatible")
+        || connection.get("status").and_then(Value::as_str) != Some("connected")
+    {
+        return unavailable();
+    }
+    let Some(model) = state
+        .get_mut("connections")
+        .and_then(Value::as_array_mut)
+        .and_then(|connections| {
+            connections
+                .iter_mut()
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(connection_id))
+        })
+        .and_then(|item| item.get_mut("models"))
+        .and_then(Value::as_array_mut)
+        .and_then(|models| {
+            models
+                .iter_mut()
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(model_id))
+        })
+    else {
+        return unavailable();
+    };
+    apply_owner_pricing(model, owner.as_ref());
+    save_models(ctx, &state)
 }
 
 fn refresh_failed(ctx: &Ctx, mut state: Value, id: &str, error: &str) -> Reply {
@@ -708,6 +828,8 @@ pub fn provider_name(provider: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Store;
+    use std::sync::Arc;
 
     #[test]
     fn preferences_patch_rejects_invalid_zone_and_clock_values() {
@@ -732,6 +854,122 @@ mod tests {
             validate_preferences_patch(&json!({ "rules": "a".repeat(MOST_RULE_CHARACTERS + 1) }))
                 .is_err()
         );
+    }
+
+    fn price_call(store: &Arc<Store>, body: Value) -> Reply {
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let ctx = Ctx {
+            method: "PUT",
+            path: "/api/models/connections/conn-local/pricing",
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        };
+        handle(&ctx).expect("handled")
+    }
+
+    fn priced_models(store: &Store) -> (Value, Value) {
+        let state = crate::api::models_state(store);
+        let connection = |id: &str| {
+            state["connections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        (
+            connection("conn-local")["models"][0].clone(),
+            connection("conn-other")["models"][0].clone(),
+        )
+    }
+
+    #[test]
+    fn an_owner_price_is_validated_stored_on_one_model_and_kept_on_refresh() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let model = json!({ "id": "local", "name": "Local" });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [
+                    { "id": "conn-local", "provider": "compatible", "status": "connected", "models": [model.clone()] },
+                    { "id": "conn-other", "provider": "compatible", "status": "connected", "models": [model] }
+                ],
+                "selection": { "connectionId": "conn-local", "modelId": "local", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        for pricing in [
+            json!({ "input": -1, "output": 1, "cacheRead": 0, "cacheWrite": 0 }),
+            json!({ "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }),
+            json!({ "input": 1_000_001, "output": 1, "cacheRead": 0, "cacheWrite": 0 }),
+            json!({ "input": 1, "output": 1, "cacheRead": 0 }),
+            json!({ "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "extra": 1 }),
+            json!({ "input": "1", "output": 1, "cacheRead": 0, "cacheWrite": 0 }),
+            json!("paid"),
+        ] {
+            let reply = price_call(&store, json!({ "modelId": "local", "pricing": pricing }));
+            assert_eq!(reply.status, 400, "{pricing}");
+        }
+        assert_eq!(
+            price_call(&store, json!({ "modelId": "local" })).status,
+            400
+        );
+        assert_eq!(
+            price_call(&store, json!({ "modelId": "absent", "pricing": "free" })).status,
+            409
+        );
+        assert!(priced_models(&store).0.get("ownerPricing").is_none());
+
+        let rates = json!({ "input": 2.0, "output": 8.0, "cacheRead": 0.5, "cacheWrite": 3.0 });
+        let reply = price_call(&store, json!({ "modelId": "local", "pricing": rates }));
+        assert_eq!(reply.status, 200);
+        let (priced, untouched) = priced_models(&store);
+        assert_eq!(priced["ownerPricing"], rates);
+        assert_eq!(priced["pricing"], rates);
+        assert!(untouched.get("ownerPricing").is_none() && untouched.get("pricing").is_none());
+        let round = crate::prices::RoundUsage {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 1_000_000,
+            billed: None,
+        };
+        let costed = crate::prices::price_rounds(Some(&priced["pricing"]), &[round]).unwrap();
+        assert_eq!(costed.usd, 13.5);
+
+        let mut refreshed = vec![
+            json!({ "id": "local", "name": "Local, renamed" }),
+            json!({ "id": "new", "name": "New" }),
+        ];
+        keep_owner_pricing(
+            &crate::api::models_state(&store)["connections"][0],
+            &mut refreshed,
+        );
+        assert_eq!(refreshed[0]["pricing"], rates);
+        assert!(refreshed[1].get("ownerPricing").is_none());
+
+        assert_eq!(
+            price_call(&store, json!({ "modelId": "local", "pricing": "free" })).status,
+            200
+        );
+        let (free, _) = priced_models(&store);
+        assert_eq!(free["ownerPricing"], json!("free"));
+        assert_eq!(free["pricing"]["input"], json!(0.0));
+        assert_eq!(
+            price_call(&store, json!({ "modelId": "local", "pricing": null })).status,
+            200
+        );
+        let (reset, _) = priced_models(&store);
+        assert!(reset.get("ownerPricing").is_none() && reset.get("pricing").is_none());
     }
 
     #[test]

@@ -1040,8 +1040,11 @@ pub struct Assembler {
     pending: Vec<u8>,
     blocks: Vec<Value>,
     partial: Vec<String>,
-    input_tokens: u64,
-    output_tokens: u64,
+    usage: Map<String, Value>,
+    cut_call: Option<String>,
+    cut_reason: Option<String>,
+    fresh_text: String,
+    fresh_thinking: String,
     stop_reason: Option<String>,
     error: Option<String>,
     stopped: bool,
@@ -1085,15 +1088,15 @@ impl Assembler {
         let Some(usage) = usage else {
             return;
         };
-        let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-        let input = count("input_tokens")
-            + count("cache_creation_input_tokens")
-            + count("cache_read_input_tokens");
-        if input > 0 {
-            self.input_tokens = input;
-        }
-        if count("output_tokens") > 0 {
-            self.output_tokens = count("output_tokens");
+        for key in [
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+            "output_tokens",
+        ] {
+            if let Some(count) = usage.get(key).and_then(Value::as_u64).filter(|n| *n > 0) {
+                self.usage.insert(key.to_string(), json!(count));
+            }
         }
     }
 
@@ -1134,9 +1137,13 @@ impl Assembler {
                 };
                 let text = |key: &str| delta.get(key).and_then(Value::as_str).unwrap_or_default();
                 match kind {
-                    "text_delta" => append(&mut self.blocks[index], "text", text("text")),
+                    "text_delta" => {
+                        append(&mut self.blocks[index], "text", text("text"));
+                        self.fresh_text.push_str(text("text"));
+                    }
                     "thinking_delta" => {
                         append(&mut self.blocks[index], "thinking", text("thinking"));
+                        self.fresh_thinking.push_str(text("thinking"));
                     }
                     "signature_delta" => {
                         self.blocks[index]["signature"] = json!(text("signature"));
@@ -1160,7 +1167,11 @@ impl Assembler {
                     match serde_json::from_str::<Value>(&self.partial[index]) {
                         Ok(input) => self.blocks[index]["input"] = input,
                         Err(error) => {
-                            self.error.get_or_insert(format!(
+                            self.cut_call = self.blocks[index]
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                            self.cut_reason = Some(format!(
                                 "A tool call arrived with incomplete arguments: {error}"
                             ));
                         }
@@ -1189,6 +1200,13 @@ impl Assembler {
         }
     }
 
+    pub fn take_fresh(&mut self) -> (String, String) {
+        (
+            std::mem::take(&mut self.fresh_text),
+            std::mem::take(&mut self.fresh_thinking),
+        )
+    }
+
     pub fn is_complete(&self) -> bool {
         self.stopped || self.error.is_some()
     }
@@ -1200,6 +1218,11 @@ impl Assembler {
         if !self.stopped {
             return Err("The Claude response ended before it was complete.".to_string());
         }
+        if let Some(reason) = self.cut_reason
+            && self.stop_reason.as_deref() != Some("max_tokens")
+        {
+            return Err(format!("Claude returned an error: {reason}"));
+        }
         let content: Vec<Value> = self
             .blocks
             .into_iter()
@@ -1208,7 +1231,8 @@ impl Assembler {
         Ok(json!({
             "content": content,
             "stop_reason": self.stop_reason,
-            "usage": { "input_tokens": self.input_tokens, "output_tokens": self.output_tokens }
+            "cutCall": self.cut_call,
+            "usage": self.usage
         }))
     }
 }
@@ -1221,7 +1245,16 @@ struct RelayState {
     last_status: u16,
     last_error: String,
     native_request: bool,
+    fresh: (String, String),
     result: Option<Result<Value, String>>,
+}
+
+impl RelayState {
+    fn take_fresh(&mut self) -> (String, String) {
+        let (text, thinking) = self.assembler.take_fresh();
+        let (held_text, held_thinking) = std::mem::take(&mut self.fresh);
+        (held_text + &text, held_thinking + &thinking)
+    }
 }
 
 struct Shared {
@@ -1245,6 +1278,7 @@ impl Shared {
     fn settle_stream(&self) {
         let mut state = self.lock();
         if state.result.is_none() {
+            state.fresh = state.take_fresh();
             let assembler = std::mem::take(&mut state.assembler);
             state.result = Some(assembler.finish());
         }
@@ -1670,6 +1704,7 @@ pub fn message_round(
     config_dir: Option<&str>,
     payload: &Value,
     stopped: &dyn Fn() -> bool,
+    on_fresh: &mut dyn FnMut(&str, &str),
 ) -> Result<Value, String> {
     let command = locate().map_err(|error| error.message)?;
     if let Some(found) = version(&command)
@@ -1683,6 +1718,7 @@ pub fn message_round(
         UPSTREAM,
         payload,
         stopped,
+        on_fresh,
         START_TIMEOUT,
     )
 }
@@ -1700,6 +1736,7 @@ fn round_with(
     upstream: &str,
     payload: &Value,
     stopped: &dyn Fn() -> bool,
+    on_fresh: &mut dyn FnMut(&str, &str),
     start_timeout: Duration,
 ) -> Result<Value, String> {
     round_unredacted(
@@ -1708,6 +1745,7 @@ fn round_with(
         upstream,
         payload,
         stopped,
+        on_fresh,
         start_timeout,
     )
     .map_err(|error| crate::runtime::errors::Redactor::default().redact(&error, 2000))
@@ -1719,6 +1757,7 @@ fn round_unredacted(
     upstream: &str,
     payload: &Value,
     stopped: &dyn Fn() -> bool,
+    on_fresh: &mut dyn FnMut(&str, &str),
     start_timeout: Duration,
 ) -> Result<Value, String> {
     let loopback = upstream.starts_with("http://127.0.0.1")
@@ -1786,6 +1825,9 @@ fn round_unredacted(
     extra.insert("max_tokens".to_string(), json!(max_tokens));
     if !declared.is_empty() {
         extra.insert("tools".to_string(), Value::Array(declared));
+        if let Some(choice) = payload.get("tool_choice") {
+            extra.insert("tool_choice".to_string(), choice.clone());
+        }
     }
     let directory = std::env::temp_dir().join(format!(
         "nod-claude-turn-{}",
@@ -1825,7 +1867,11 @@ fn round_unredacted(
             frames.first().map(Value::to_string).unwrap_or_default()
         ),
     );
-    let args: Vec<String> = [
+    let effort = payload
+        .pointer("/output_config/effort")
+        .and_then(Value::as_str)
+        .filter(|effort| matches!(*effort, "low" | "medium" | "high" | "xhigh" | "max"));
+    let mut args: Vec<String> = [
         "-p",
         "--model",
         model,
@@ -1857,6 +1903,9 @@ fn round_unredacted(
     .iter()
     .map(|arg| arg.to_string())
     .collect();
+    if let Some(effort) = effort {
+        args.extend(["--effort".to_string(), effort.to_string()]);
+    }
     let mut child =
         spawn_cli(command, &args, &env, Some(&directory), true).map_err(|error| error.message)?;
     let stderr = Capture::start(
@@ -1940,6 +1989,12 @@ fn round_unredacted(
         }
         {
             let mut state = relay.shared.lock();
+            let (text, thinking) = state.take_fresh();
+            if !text.is_empty() || !thinking.is_empty() {
+                drop(state);
+                on_fresh(&text, &thinking);
+                continue;
+            }
             if let Some(result) = state.result.take() {
                 drop(state);
                 let mut message = result?;
@@ -2285,6 +2340,7 @@ mod tests {
             &upstream,
             &payload(),
             &|| false,
+            &mut |_, _| {},
             Duration::from_secs(30),
         )
         .unwrap();
@@ -2292,7 +2348,8 @@ mod tests {
         assert_eq!(content[0]["text"], "Looking it up");
         assert_eq!(content[1]["name"], "lookup");
         assert_eq!(content[1]["input"], json!({ "q": "y" }));
-        assert_eq!(message["usage"]["input_tokens"], 111);
+        assert_eq!(message["usage"]["input_tokens"], 11);
+        assert_eq!(message["usage"]["cache_read_input_tokens"], 100);
         assert_eq!(message["usage"]["output_tokens"], 7);
         let seen = seen.join().unwrap();
         assert_eq!(seen["path"], "/v1/messages");
@@ -2324,6 +2381,7 @@ mod tests {
             &upstream,
             &payload(),
             &|| false,
+            &mut |_, _| {},
             Duration::from_secs(30),
         )
         .unwrap_err();
@@ -2354,6 +2412,7 @@ mod tests {
             &upstream,
             &payload(),
             &|| false,
+            &mut |_, _| {},
             Duration::from_secs(30),
         )
         .unwrap_err();
@@ -2383,6 +2442,7 @@ mod tests {
             "http://127.0.0.1:9",
             &hanging,
             &|| Instant::now() >= stop_at,
+            &mut |_, _| {},
             Duration::from_secs(60),
         )
         .unwrap_err();
@@ -2403,6 +2463,7 @@ mod tests {
             "http://example.test",
             &payload(),
             &|| false,
+            &mut |_, _| {},
             Duration::from_secs(1),
         )
         .unwrap_err();

@@ -1,3 +1,4 @@
+use super::compaction::Row;
 use super::{Ctx, Reply, flag, text};
 use crate::db::Store;
 use crate::util::{iso_now, uuid};
@@ -508,35 +509,62 @@ pub fn room_target_bots(
     }
 }
 
+pub(super) fn model_of(store: &Store, bot_id: &str) -> Option<Value> {
+    get_bot(store, bot_id).and_then(|bot| bot_model_override(&bot).0)
+}
+
+pub(super) fn room_rows(
+    store: &Store,
+    thread_id: &str,
+    members: &[String],
+    viewer: Option<&str>,
+) -> Vec<Row> {
+    super::chat::spoken_messages(store, thread_id)
+        .into_iter()
+        .filter_map(|message| {
+            let (id, body, author) = (
+                text(&message, "id"),
+                text(&message, "text"),
+                text(&message, "botId"),
+            );
+            if text(&message, "role") == "user" {
+                return Some(Row {
+                    id,
+                    role: "user".to_string(),
+                    body,
+                });
+            }
+            if !members.contains(&author) {
+                return None;
+            }
+            let own = viewer == Some(author.as_str());
+            Some(Row {
+                id,
+                role: if own || viewer.is_none() {
+                    "assistant"
+                } else {
+                    "user"
+                }
+                .to_string(),
+                body: if own {
+                    body
+                } else {
+                    format!("[{}]: {body}", text(&message, "botName"))
+                },
+            })
+        })
+        .collect()
+}
+
 pub fn visible_room_history(
     store: &Store,
     thread_id: &str,
     members: &[String],
+    viewer: &str,
 ) -> Vec<(String, String)> {
-    let mut history: Vec<(String, String)> = Vec::new();
-    let mut rows = super::chat::messages(store, thread_id);
-    if rows.len() > 20 {
-        rows.drain(0..rows.len() - 20);
-    }
-    for message in rows {
-        if !members.contains(&text(&message, "botId")) && text(&message, "role") != "user" {
-            continue;
-        }
-        let role = text(&message, "role");
-        let body = text(&message, "text");
-        if body.trim().is_empty() {
-            continue;
-        }
-        if role == "assistant" {
-            history.push((
-                "assistant".to_string(),
-                format!("[{}]: {body}", text(&message, "botName")),
-            ));
-        } else if role == "user" {
-            history.push(("user".to_string(), body));
-        }
-    }
-    history
+    let rows = room_rows(store, thread_id, members, Some(viewer));
+    let model = model_of(store, viewer);
+    super::compaction::shortened(store, thread_id, rows, model.as_ref())
 }
 
 pub fn agent_turns_last_hour(store: &Store, thread_id: &str) -> usize {
@@ -635,6 +663,48 @@ fn find_mention_pos(haystack: &str, pattern: &str) -> Option<usize> {
     None
 }
 
+pub(super) fn group_rows(
+    store: &Store,
+    group_thread_id: &str,
+    viewer_bot_id: &str,
+    excluding_msg_id: &str,
+) -> Vec<Row> {
+    let viewer_is_main = viewer_bot_id == MAIN_BOT_ID;
+    super::chat::spoken_messages(store, group_thread_id)
+        .into_iter()
+        .filter(|message| text(message, "id") != excluding_msg_id)
+        .filter_map(|message| {
+            let (id, role, body) = (
+                text(&message, "id"),
+                text(&message, "role"),
+                text(&message, "text"),
+            );
+            let author = text(&message, "botId");
+            if !viewer_is_main {
+                let mine = if role == "assistant" {
+                    author == viewer_bot_id
+                } else {
+                    text(&message, "targetBotId") == viewer_bot_id
+                };
+                return mine.then_some(Row { id, role, body });
+            }
+            let speaker = text(&message, "botName");
+            if role == "assistant" && !speaker.is_empty() && author != MAIN_BOT_ID {
+                return Some(Row {
+                    id,
+                    role: "user".to_string(),
+                    body: format!("[{speaker}]: {body}"),
+                });
+            }
+            Some(Row { id, role, body })
+        })
+        .collect()
+}
+
+pub(super) fn group_summary_key(thread: &str, viewer: &str) -> String {
+    format!("{thread}:{viewer}")
+}
+
 pub fn visible_group_history(
     store: &Store,
     group_thread_id: &str,
@@ -642,48 +712,10 @@ pub fn visible_group_history(
     excluding_msg_id: &str,
     current_prompt: &str,
 ) -> Vec<(String, String)> {
-    let viewer_is_main = viewer_bot_id == MAIN_BOT_ID;
-    let mut history: Vec<(String, String)> = super::chat::messages(store, group_thread_id)
-        .into_iter()
-        .filter(|msg| text(msg, "id") != excluding_msg_id)
-        .filter_map(|msg| {
-            let role = text(&msg, "role");
-            if role != "user" && role != "assistant" {
-                return None;
-            }
-            if role == "assistant" && text(&msg, "streamId").starts_with("model-failure:") {
-                return None;
-            }
-            let body = text(&msg, "text");
-            if body.trim().is_empty() {
-                return None;
-            }
-            if viewer_is_main {
-                if role == "assistant" {
-                    let speaker = text(&msg, "botName");
-                    let speaker_id = text(&msg, "botId");
-                    if !speaker.is_empty() && speaker_id != MAIN_BOT_ID {
-                        return Some((role, format!("[{speaker}]: {body}")));
-                    }
-                }
-                return Some((role, body));
-            }
-
-            if role == "assistant" {
-                let author = msg.get("botId").and_then(Value::as_str).unwrap_or("");
-                if author != viewer_bot_id {
-                    return None;
-                }
-                return Some((role, body));
-            }
-            let target = msg.get("targetBotId").and_then(Value::as_str).unwrap_or("");
-            if target == viewer_bot_id {
-                Some((role, body))
-            } else {
-                None
-            }
-        })
-        .collect();
+    let rows = group_rows(store, group_thread_id, viewer_bot_id, excluding_msg_id);
+    let key = group_summary_key(group_thread_id, viewer_bot_id);
+    let model = model_of(store, viewer_bot_id);
+    let mut history = super::compaction::shortened(store, &key, rows, model.as_ref());
     history.push(("user".to_string(), current_prompt.to_string()));
     history
 }
@@ -1175,7 +1207,21 @@ pub fn context_snapshot(store: &Store, bot_id: &str) -> Option<Value> {
 
 const MEMORY_PROMPT_CHARS: usize = 12_000;
 
+pub fn notes_fit(store: &Store, bot_id: &str) -> bool {
+    let mode = get_bot(store, bot_id).map_or_else(|| "own".to_string(), |bot| memory_mode(&bot));
+    let own = if mode == "shared" {
+        MAIN_BOT_ID
+    } else {
+        bot_id
+    };
+    memory_lines(store, own).1 && (mode != "own_and_shared" || memory_lines(store, MAIN_BOT_ID).1)
+}
+
 fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
+    memory_lines(store, bot_id).0
+}
+
+fn memory_lines(store: &Store, bot_id: &str) -> (Vec<String>, bool) {
     let today = crate::util::today();
     let mut notes: Vec<Value> = store
         .all("memories")
@@ -1206,12 +1252,12 @@ fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
         };
         let size = line.chars().count();
         if total > 0 && total + size > MEMORY_PROMPT_CHARS {
-            break;
+            return (lines, false);
         }
         total += size;
         lines.push(line);
     }
-    lines
+    (lines, true)
 }
 
 fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> {
@@ -2353,10 +2399,13 @@ mod tests {
                 &json!({ "id": "a1", "threadId": "room", "role": "assistant", "botId": text(&writer, "id"), "botName": "Writer", "text": "Here" }),
             )
             .unwrap();
-        let history = visible_room_history(&store, "room", &members);
+        let history = visible_room_history(&store, "room", &members, MAIN_BOT_ID);
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].1, "Find a role");
+        assert_eq!(history[1].0, "user");
         assert!(history[1].1.starts_with("[Writer]"));
+        let own = visible_room_history(&store, "room", &members, &text(&writer, "id"));
+        assert_eq!(own[1], ("assistant".to_string(), "Here".to_string()));
     }
 
     #[test]
