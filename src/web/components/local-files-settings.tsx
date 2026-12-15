@@ -51,7 +51,7 @@ export function LocalFilesSettings() {
     <section className="account-region">
       <SettingRow
         label="Local file access"
-        description="Let Nod work with files in your home folder and external drives in work you start. You can also turn this on or off in chat."
+        description="Let Nod work with files in Desktop, Documents and Downloads in work you start. You can also turn this on or off in chat."
       >
         <Switch
           checked={preferences?.localFilesEnabled ?? false}
