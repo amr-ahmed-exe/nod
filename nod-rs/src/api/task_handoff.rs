@@ -483,6 +483,7 @@ fn update(call: &Call<'_>) -> ToolExecResult {
         Ok(task) => task,
         Err(failure) => return error(failure),
     };
+    let before = task.clone();
     for (key, limit) in [("title", TITLE_CHARS), ("now", TEXT_CHARS)] {
         if let Some(value) = call.args.get(key).and_then(Value::as_str) {
             task[key] = json!(clip(value, limit));
@@ -506,7 +507,7 @@ fn update(call: &Call<'_>) -> ToolExecResult {
     task["revision"] = json!(revision + 1);
     task["updatedAt"] = json!(iso_now());
     let id = text(&task, "id");
-    if let Err(failure) = call.store.put("tasks", &id, &task) {
+    if let Err(failure) = call.store.save_changes("tasks", &id, &before, &task) {
         return error(failure);
     }
     call.live.broadcast(&json!({ "type": "refresh" }));
@@ -546,11 +547,35 @@ fn language_notice(store: &Store, task: &Value) -> Option<String> {
     ))
 }
 
+const PENDING_REPLY: &str = "pendingReply";
+
+fn take_pending_reply(store: &Store, id: &str) -> Option<String> {
+    let mut request = None;
+    store
+        .transition_doc_tx("tasks", id, |task| {
+            let pending = text(task, PENDING_REPLY);
+            if pending.is_empty() {
+                return Ok(None);
+            }
+            request = Some(pending);
+            let mut next = task.clone();
+            next[PENDING_REPLY] = Value::Null;
+            Ok(Some(next))
+        })
+        .ok()?;
+    request
+}
+
 fn finish(call: &Call<'_>) -> ToolExecResult {
     let id = text(call.args, "id");
     let result = clip(&text(call.args, "result"), RESULT_CHARS);
     if result.is_empty() {
         return error("Finish a task with a short result.");
+    }
+    if let Some(request) = take_pending_reply(call.store, &id) {
+        return error(format!(
+            "The owner replied while this task was running, so it is not finished yet: \"{request}\". Take the reply into account, then call finish again."
+        ));
     }
     if let Ok(task) = find_open(call.store, &id)
         && let Some(notice) = language_notice(call.store, &task)
@@ -577,9 +602,9 @@ fn close_task(store: &Store, live: &Live, id: &str, result: &str) -> Result<(), 
     task["finishMessageId"] = json!(message_id);
     task["closedAt"] = json!(now);
     task["updatedAt"] = json!(now);
-    store.put("tasks", id, &task)?;
+    store.save_changes("tasks", id, &open, &task)?;
     if let Err(failure) = write_task_message(store, &task, &message_id, result, &now) {
-        let _ = store.put("tasks", id, &open);
+        let _ = store.save_changes("tasks", id, &task, &open);
         return Err(failure);
     }
     super::channels::queue_proactive(store, &message_id, result);
@@ -654,7 +679,7 @@ fn queue_turn(store: &Store, id: &str, planned: bool, turn_id: &str) -> Result<b
     )
 }
 
-fn reopen(call: &Call<'_>, id: &str, request: &str) -> Result<Value, String> {
+fn reopen(call: &Call<'_>, id: &str, request: &str) -> Result<(Value, Value), String> {
     let task = call
         .store
         .get("tasks", id.trim())
@@ -683,7 +708,7 @@ fn reopen(call: &Call<'_>, id: &str, request: &str) -> Result<Value, String> {
     {
         return Err("That task is closed. A retry reopens only the task whose result is the latest message, started by the owner within a day. To continue another task, ask the owner to reply to one of its messages.".to_string());
     }
-    let mut reopened = task;
+    let mut reopened = task.clone();
     reopened["state"] = json!("open");
     reopened["closedAt"] = Value::Null;
     reopened["nextCheck"] = Value::Null;
@@ -695,7 +720,7 @@ fn reopen(call: &Call<'_>, id: &str, request: &str) -> Result<Value, String> {
             .unwrap_or(1)
             + 1
     );
-    Ok(reopened)
+    Ok((task, reopened))
 }
 
 fn reply_to(call: &Call<'_>) -> ToolExecResult {
@@ -728,18 +753,17 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
     let owner_message = latest_owner_message(call.store, call.thread).unwrap_or_default();
     let mut forwarded = Vec::new();
     for id in ids {
-        let found = if retry {
+        let (before, mut task) = if retry {
             match reopen(call, &id, &request) {
-                Ok(task) => task,
+                Ok(found) => found,
                 Err(failure) => return error(failure),
             }
         } else {
             match find_open(call.store, &id) {
-                Ok(task) => task,
+                Ok(task) => (task.clone(), task),
                 Err(_) => continue,
             }
         };
-        let mut task = found;
         let busy = has_active_turn(call.store, &id);
         let note = if retry {
             format!("\n\nThe owner asked to try this again: {request}")
@@ -749,8 +773,16 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         let brief = format!("{}{note}", text(&task, "brief"));
         task["brief"] = json!(clip(&brief, BRIEF_CHARS));
         task["updatedAt"] = json!(iso_now());
+        if busy {
+            let earlier = text(&task, PENDING_REPLY);
+            task[PENDING_REPLY] = json!(format!("{earlier}\n{request}").trim());
+        }
         remember_request(&mut task, std::slice::from_ref(&owner_message));
-        if call.store.put("tasks", &id, &task).is_err() {
+        if call
+            .store
+            .save_changes("tasks", &id, &before, &task)
+            .is_err()
+        {
             continue;
         }
         if !busy && let Err(error) = queue_turn(call.store, &id, false, &uuid()) {
@@ -802,11 +834,12 @@ pub fn stop_task(store: &Store, id: &str) {
     if let Some(mut task) = store.get("tasks", id).filter(owned)
         && text(&task, "state") == "open"
     {
+        let before = task.clone();
         task["state"] = json!("cancelled");
         task["nextCheck"] = Value::Null;
         task["closedAt"] = json!(iso_now());
         task["updatedAt"] = json!(iso_now());
-        let _ = store.put("tasks", id, &task);
+        let _ = store.save_changes("tasks", id, &before, &task);
     }
 }
 
@@ -992,15 +1025,10 @@ fn run_once(
     usage::record_llm_usage(
         store,
         live,
-        &outcome.provider,
-        &outcome.model_id,
+        Some(turn_id),
         "task",
         &text(task, "title"),
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
+        &outcome,
     );
     let (clean, _artifacts, saved) =
         pages::extract_and_save_pages(store, live, &outcome.text, true, Some(&text(task, "id")));
@@ -1014,6 +1042,7 @@ fn run_once(
 
 fn run_turn(store: &Store, live: &Live, turn: &Value) {
     let turn_id = text(turn, "id");
+    take_pending_reply(store, &text(turn, "taskId"));
     let Some(task) = store
         .get("tasks", &text(turn, "taskId"))
         .filter(|task| text(task, "state") == "open")
@@ -1095,6 +1124,19 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
         .is_none_or(|current| text(current, "state") != "open")
     {
         settle_turn(store, turn, "succeeded", None);
+        live.broadcast(&json!({ "type": "refresh" }));
+        return;
+    }
+    if take_pending_reply(store, &text(&task, "id")).is_some() {
+        if let Ok(result) = &answer
+            && !result.is_empty()
+        {
+            post_task_message(store, &task, result);
+        }
+        match queue_turn(store, &text(&task, "id"), false, &uuid()) {
+            Ok(_) => settle_turn(store, turn, "succeeded", None),
+            Err(failure) => fail_turn(store, &task, turn, &failure),
+        }
         live.broadcast(&json!({ "type": "refresh" }));
         return;
     }
@@ -1505,5 +1547,39 @@ mod tests {
         assert!(allowed_after_handoff("SEARCH_TOOLS"));
         assert!(!allowed_after_handoff("web_fetch"));
         assert!(!allowed_after_handoff("CONNECTED_MCP_CALL"));
+    }
+
+    #[test]
+    fn a_reply_to_a_running_task_holds_the_finish_until_it_is_read() {
+        let store = Store::open_in_memory().unwrap();
+        let started = call_with(
+            &store,
+            json!({
+                "action": "start", "title": "Flights", "doneWhen": "Options listed",
+                "message": "On it.", "key": "flights"
+            }),
+        );
+        assert!(!started.is_error, "{}", started.content);
+        let id = text(&store.all("tasks")[0], "id");
+        let mut turn = store.all("turns")[0].clone();
+        turn["status"] = json!("running");
+        store.put("turns", &text(&turn, "id"), &turn).unwrap();
+        let forwarded = call_with(
+            &store,
+            json!({ "action": "reply", "ids": [id], "request": "Only direct flights" }),
+        );
+        assert!(!forwarded.is_error, "{}", forwarded.content);
+        let finish = json!({ "action": "finish", "id": id, "result": "Two options" });
+        let held = call_with(&store, finish.clone());
+        assert!(held.is_error);
+        assert!(
+            held.content.contains("Only direct flights"),
+            "{}",
+            held.content
+        );
+        assert_eq!(store.get("tasks", &id).unwrap()["state"], json!("open"));
+        let closed = call_with(&store, finish);
+        assert!(!closed.is_error, "{}", closed.content);
+        assert_eq!(store.get("tasks", &id).unwrap()["state"], json!("done"));
     }
 }

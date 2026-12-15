@@ -672,15 +672,10 @@ fn ask_model(
     super::super::usage::record_llm_usage(
         store,
         live,
-        &outcome.provider,
-        &outcome.model_id,
+        None,
         "memory",
         "Learn from your messages",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
+        &outcome,
     );
     Ok(outcome.text)
 }

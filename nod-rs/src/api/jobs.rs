@@ -109,7 +109,7 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
     }
 
     if let Some(name) = ctx.path.strip_prefix("/api/jobs/sources/telegram/") {
-        let name = url_decode_simple(name.trim_matches('/'));
+        let name = crate::util::percent_decode(name.trim_matches('/'));
         return match ctx.method {
             "PATCH" => Some(update_telegram_channel(ctx, &name)),
             "DELETE" => Some(delete_telegram_channel(ctx, &name)),
@@ -122,30 +122,11 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
     {
         return Some(update_source_switch(
             ctx,
-            &url_decode_simple(key.trim_matches('/')),
+            &crate::util::percent_decode(key.trim_matches('/')),
         ));
     }
 
     None
-}
-
-fn url_decode_simple(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &input[index + 1..index + 3];
-            if let Ok(value) = u8::from_str_radix(hex, 16) {
-                out.push(if value == b'+' { ' ' } else { value as char });
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index] as char);
-        index += 1;
-    }
-    out
 }
 
 fn notify_jobs(ctx: &Ctx) {
@@ -196,15 +177,10 @@ fn start_cv_conversion(
                 super::usage::record_llm_usage(
                     store.as_ref(),
                     &live,
-                    &outcome.provider,
-                    &outcome.model_id,
+                    None,
                     "job",
                     &text(&cv, "label"),
-                    outcome.input_tokens,
-                    outcome.output_tokens,
-                    outcome.cost_usd,
-                    &outcome.usage,
-                    None,
+                    &outcome,
                 );
                 let clean = markdown_from_reply(&outcome.text);
                 if clean.trim().is_empty() {

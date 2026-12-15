@@ -80,7 +80,7 @@ A needed change waits for you in chat. It says what it wanted to do and which pa
 
 ## The card
 
-Nod shows a short title, the target and the arguments it saved. Tool names and JSON stay out of the visible card. Known secret values are redacted before display.
+Nod shows a short title, the target and the arguments it saved. A card that moves or trashes a file shows the full path. Tool names and JSON stay out of the visible card. Known secret values are redacted before display.
 
 You can also answer a card by typing in chat, Telegram or WhatsApp. A short reply goes to the model that reads it: it counts as yes only for an unconditional approval and as no only for a definite refusal, in any language. A conditional answer, a question or an undecided one does nothing, and the model must answer within 10 seconds or the reply is treated as a normal message. A typed reply answers only one card. With exactly one card waiting, it is that card, as long as no message from you came after it. With several waiting, reply directly to the message that carries the card you mean, in chat or in Telegram or WhatsApp, or use its buttons; Nod never guesses. Payment, sign-in and Vault cards can only be answered on the card itself. Text from apps, websites, email and other bots never answers a card.
 
@@ -93,7 +93,7 @@ For a browser step, a page that changed after the card is shown stops the action
 
 ## Usage
 
-Connected app tools count as reads only by their name. A server's `readOnlyHint` annotation is never trusted to skip a card, because a connected server is not part of the product. A tool the server marks as changing things always needs a card. The card shows the account name Nod saved for the connection, never one the model supplies, and control characters in the arguments are shown as spaces so they cannot add lines.
+Connected app tools count as reads only by their name: the first action word in it must be a read, such as `get`, `list` or `search`, and no changing word may follow it with "and". So `get_workflow_run` runs directly, while `find_and_replace`, `run_query` and `mark_as_read` need a card. A server's `readOnlyHint` annotation is never trusted to skip a card, because a connected server is not part of the product. A tool the server marks as changing things always needs a card. The card shows the account name Nod saved for the connection, never one the model supplies, and control characters in the arguments are shown as spaces so they cannot add lines. An argument longer than 4,000 characters is cut, and the card says how many characters it leaves out.
 
 **Usage** lists each approved or refused action, its thread, its time and its outcome. Known secret values are removed. Browser screenshots stay chat attachments.
 

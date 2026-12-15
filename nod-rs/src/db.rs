@@ -554,6 +554,39 @@ impl Store {
         Ok(Some(current))
     }
 
+    pub fn save_changes(
+        &self,
+        collection: &str,
+        id: &str,
+        before: &Value,
+        after: &Value,
+    ) -> Result<(), String> {
+        let (Some(old), Some(new)) = (before.as_object(), after.as_object()) else {
+            return Err(format!("The saved {collection} record is not an object."));
+        };
+        let changed: serde_json::Map<String, Value> = new
+            .iter()
+            .filter(|(key, value)| old.get(*key) != Some(*value))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let removed: Vec<String> = old
+            .keys()
+            .filter(|key| !new.contains_key(*key))
+            .cloned()
+            .collect();
+        if changed.is_empty() && removed.is_empty() {
+            return Ok(());
+        }
+        let updated = self.execute(
+            "UPDATE docs SET body=(body - $3::text[]) || $4, updated_at=$5 WHERE collection=$1 AND id=$2",
+            &[&collection, &id, &removed, &Value::Object(changed), &iso_now()],
+        )?;
+        if updated == 0 {
+            return Err(format!("The saved {collection} record is no longer there."));
+        }
+        Ok(())
+    }
+
     pub fn try_newest_in_thread(
         &self,
         collection: &str,
@@ -1022,7 +1055,14 @@ impl Store {
     }
 
     pub fn update_setting(&self, key: &str, patch: &Value) -> Value {
-        let mut current = self.setting(key).unwrap_or_else(|| json!({}));
+        let saved = match self.try_setting(key) {
+            Ok(saved) => saved,
+            Err(error) => {
+                eprintln!("Could not read the {key} setting, so it was not changed: {error}");
+                return json!({});
+            }
+        };
+        let mut current = saved.unwrap_or_else(|| json!({}));
         merge(&mut current, patch);
         self.set_setting(key, &current);
         current
@@ -1634,6 +1674,13 @@ impl Store {
         Ok(next)
     }
 
+    pub fn settle_interrupted_approvals(&self, before: &str) -> Result<u64, String> {
+        self.execute(
+            "UPDATE docs SET body = body || jsonb_build_object('status', 'uncertain'), updated_at = $2 WHERE collection IN ('approvals', 'trust_approvals') AND body->>'status' = 'executing' AND body->>'decidedAt' < $1",
+            &[&before, &iso_now()],
+        )
+    }
+
     pub fn expire_pending_approvals_tx(&self, owner: &str, now: &str) -> Result<u64, String> {
         let mut client = self.connect()?;
         let mut transaction = client.transaction().map_err(|error| describe(&error))?;
@@ -2060,5 +2107,58 @@ mod tests {
         assert!(hits[0].1.contains("deployment"));
         let snippet = store.snippet("The deployment pipeline is running late", "deploy");
         assert!(snippet.unwrap().contains("deployment"));
+    }
+
+    #[test]
+    fn saving_changes_keeps_fields_another_writer_changed_meanwhile() {
+        let store = Store::open_in_memory().unwrap();
+        let before =
+            json!({ "id": "s", "title": "Old", "activeRun": { "turnId": "t" }, "note": 1 });
+        store.put("schedules", "s", &before).unwrap();
+        store
+            .put(
+                "schedules",
+                "s",
+                &json!({ "id": "s", "title": "Old", "activeRun": null, "note": 1 }),
+            )
+            .unwrap();
+        let mut after = before.clone();
+        after["title"] = json!("New");
+        after.as_object_mut().unwrap().remove("note");
+        store
+            .save_changes("schedules", "s", &before, &after)
+            .unwrap();
+        assert_eq!(
+            store.get("schedules", "s").unwrap(),
+            json!({ "id": "s", "title": "New", "activeRun": null })
+        );
+        store.delete("schedules", "s");
+        let gone = store.save_changes("schedules", "s", &before, &after);
+        assert!(gone.unwrap_err().contains("no longer there"));
+        assert!(store.get("schedules", "s").is_none());
+    }
+
+    #[test]
+    fn an_approval_left_executing_by_a_crash_becomes_uncertain_after_restart() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, status, at) in [
+            ("crashed", "executing", "2026-01-01T00:00:00.000Z"),
+            ("current", "executing", "2026-01-03T00:00:00.000Z"),
+            ("waiting", "pending", "2026-01-01T00:00:00.000Z"),
+        ] {
+            store
+                .put(
+                    "approvals",
+                    id,
+                    &json!({ "id": id, "status": status, "decidedAt": at }),
+                )
+                .unwrap();
+        }
+        let settled = store.settle_interrupted_approvals("2026-01-02T00:00:00.000Z");
+        assert_eq!(settled, Ok(1));
+        let status = |id: &str| store.get("approvals", id).unwrap()["status"].clone();
+        assert_eq!(status("crashed"), json!("uncertain"));
+        assert_eq!(status("current"), json!("executing"));
+        assert_eq!(status("waiting"), json!("pending"));
     }
 }

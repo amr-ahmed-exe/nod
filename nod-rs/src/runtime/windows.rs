@@ -231,6 +231,7 @@ pub fn pick_folder(title: &str, initial: Option<&Path>) -> Result<Option<PathBuf
             return Err("Nod could not find Windows PowerShell.".into());
         }
         let script = concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
             "Add-Type -AssemblyName System.Windows.Forms;",
             "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
             "$d.Description = $env:NOD_DIALOG_TITLE;",
@@ -281,6 +282,7 @@ pub fn pick_runtime_archive(initial: Option<&Path>) -> Result<Option<PathBuf>, S
             return Err("Nod could not find Windows PowerShell.".into());
         }
         let script = concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
             "Add-Type -AssemblyName System.Windows.Forms;",
             "$d = New-Object System.Windows.Forms.OpenFileDialog;",
             "$d.Title = 'Choose Nod Windows runtime file';",

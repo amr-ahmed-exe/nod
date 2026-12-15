@@ -1,5 +1,6 @@
 use super::{Ctx, Reply, text};
 use crate::db::Store;
+use crate::llm::CompletionOutcome;
 use crate::server::Live;
 use crate::util::{days_in_month, iso, iso_now, now, parse_iso, uuid, zone};
 use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
@@ -67,23 +68,58 @@ fn normalize(mut value: Value) -> Value {
     value
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn record_llm_usage(
     store: &Store,
     live: &Live,
-    provider: &str,
-    model_id: &str,
+    turn_id: Option<&str>,
     source: &str,
     title: &str,
-    input_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-    note: &crate::llm::UsageNote,
+    outcome: &CompletionOutcome,
+) {
+    record_usage(store, live, turn_id, source, title, outcome, None);
+}
+
+pub fn record_unfinished_usage(
+    store: &Store,
+    live: &Live,
+    turn_id: &str,
+    source: &str,
+    title: &str,
+    outcome: &CompletionOutcome,
+    error: &str,
+) {
+    record_usage(
+        store,
+        live,
+        Some(turn_id),
+        source,
+        title,
+        outcome,
+        Some(error),
+    );
+}
+
+fn record_usage(
+    store: &Store,
+    live: &Live,
+    turn_id: Option<&str>,
+    source: &str,
+    title: &str,
+    outcome: &CompletionOutcome,
     error: Option<&str>,
 ) {
+    let CompletionOutcome {
+        provider,
+        model_id,
+        input_tokens,
+        output_tokens,
+        cost_usd,
+        usage: note,
+        ..
+    } = outcome;
+    let (input_tokens, output_tokens, cost_usd) = (*input_tokens, *output_tokens, *cost_usd);
     let id = uuid();
     let at = iso_now();
-    let activity = current_activity(store);
     let clean_title: String = {
         let trimmed = title.trim();
         if trimmed.is_empty() {
@@ -146,68 +182,33 @@ pub fn record_llm_usage(
         "error".to_string(),
         error.map(|value| json!(value)).unwrap_or(Value::Null),
     );
-    if let Some(turn_id) = activity.turn_id {
+    if let Some(turn_id) = turn_id {
         doc.insert("turnId".to_string(), json!(turn_id));
-    }
-    if let Some(thread_id) = activity.thread_id {
-        doc.insert("threadId".to_string(), json!(thread_id));
-    }
-    if let Some(schedule_id) = activity.schedule_id {
-        doc.insert("scheduleId".to_string(), json!(schedule_id));
+        let (thread_id, schedule_id) = turn_origin(store, turn_id);
+        if let Some(thread_id) = thread_id {
+            doc.insert("threadId".to_string(), json!(thread_id));
+        }
+        if let Some(schedule_id) = schedule_id {
+            doc.insert("scheduleId".to_string(), json!(schedule_id));
+        }
     }
     let doc = Value::Object(doc);
     let _ = store.put(USAGE, &id, &doc);
     live.notify("usage");
 }
 
-struct Activity {
-    turn_id: Option<String>,
-    thread_id: Option<String>,
-    schedule_id: Option<String>,
-}
-
-fn current_activity(store: &Store) -> Activity {
-    let mut best: Option<(DateTime<Utc>, Activity)> = None;
-    let live_states = ["running".to_string(), "queued".to_string()];
-    for turn in store.matching_field(TURNS, "status", &live_states) {
-        let Some(at) = parse_iso(&text(&turn, "createdAt")) else {
-            continue;
-        };
-        let id = text(&turn, "id");
-        if id.is_empty() {
-            continue;
-        }
-        let activity = Activity {
-            turn_id: Some(id),
-            thread_id: non_empty(text(&turn, "threadId")),
-            schedule_id: non_empty(text(&turn, "scheduleId")),
-        };
-        if best.as_ref().is_none_or(|(current, _)| at >= *current) {
-            best = Some((at, activity));
-        }
+fn turn_origin(store: &Store, turn_id: &str) -> (Option<String>, Option<String>) {
+    if let Some(turn) = store.get(TURNS, turn_id) {
+        return (
+            non_empty(text(&turn, "threadId")),
+            non_empty(text(&turn, "scheduleId")),
+        );
     }
-    for run in store.matching_field(RUNS, "status", &["running".to_string()]) {
-        let Some(at) = parse_iso(&text(&run, "createdAt")) else {
-            continue;
-        };
-        let turn_id = text(&run, "turnId");
-        if turn_id.is_empty() {
-            continue;
-        }
-        let activity = Activity {
-            turn_id: Some(turn_id),
-            thread_id: non_empty(text(&run, "scheduleId")),
-            schedule_id: non_empty(text(&run, "scheduleId")),
-        };
-        if best.as_ref().is_none_or(|(current, _)| at >= *current) {
-            best = Some((at, activity));
-        }
-    }
-    best.map(|(_, activity)| activity).unwrap_or(Activity {
-        turn_id: None,
-        thread_id: None,
-        schedule_id: None,
-    })
+    let schedule = store
+        .matching_field(RUNS, "turnId", &[turn_id.to_string()])
+        .first()
+        .and_then(|run| non_empty(text(run, "scheduleId")));
+    (schedule.clone(), schedule)
 }
 
 pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
@@ -2863,15 +2864,20 @@ mod tests {
         record_llm_usage(
             store.as_ref(),
             live.as_ref(),
-            "openai",
-            "gpt-4o-mini",
+            None,
             "chat",
             "Say hello",
-            120,
-            45,
-            0.0025,
-            &crate::llm::UsageNote::default(),
-            None,
+            &CompletionOutcome {
+                text: String::new(),
+                thinking: String::new(),
+                provider: "openai".to_string(),
+                model_id: "gpt-4o-mini".to_string(),
+                switched_from: None,
+                input_tokens: 120,
+                output_tokens: 45,
+                cost_usd: 0.0025,
+                usage: crate::llm::UsageNote::default(),
+            },
         );
 
         let query = HashMap::new();

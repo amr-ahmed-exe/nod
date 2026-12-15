@@ -598,19 +598,7 @@ fn label_mail(
         &history,
     ) {
         Ok(outcome) => {
-            super::usage::record_llm_usage(
-                store,
-                live,
-                &outcome.provider,
-                &outcome.model_id,
-                "job",
-                "Job mail",
-                outcome.input_tokens,
-                outcome.output_tokens,
-                outcome.cost_usd,
-                &outcome.usage,
-                None,
-            );
+            super::usage::record_llm_usage(store, live, Some(turn_id), "job", "Job mail", &outcome);
             match super::job_mail_scan::parse_label(&outcome.text) {
                 Some(label) => Label::Done { label, note: None },
                 None => Label::Done {

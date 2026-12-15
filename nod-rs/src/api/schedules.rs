@@ -983,7 +983,7 @@ fn update(ctx: &Ctx, id: &str) -> Reply {
             json!(next_occurrence(&next, chrono::Utc::now()))
         };
     next["revision"] = json!(current_revision + 1);
-    if let Err(error) = ctx.store.put("schedules", id, &next) {
+    if let Err(error) = ctx.store.save_changes("schedules", id, &previous, &next) {
         return Reply::error(500, error);
     }
     ctx.refresh();
@@ -1059,8 +1059,9 @@ fn set_model(ctx: &Ctx, id: &str) -> Reply {
     else {
         return Reply::error(404, "Schedule not found.");
     };
+    let before = schedule.clone();
     schedule["model"] = model;
-    if let Err(error) = ctx.store.put("schedules", id, &schedule) {
+    if let Err(error) = ctx.store.save_changes("schedules", id, &before, &schedule) {
         return Reply::error(500, error);
     }
     ctx.refresh();
@@ -1094,13 +1095,14 @@ fn set_bot(ctx: &Ctx, id: &str) -> Reply {
     else {
         return Reply::error(404, "Schedule not found.");
     };
+    let before = schedule.clone();
     schedule["botId"] = if bot.is_empty() {
         Value::Null
     } else {
         json!(bot)
     };
     schedule["useBotModel"] = json!(use_model && !bot.is_empty());
-    if let Err(error) = ctx.store.put("schedules", id, &schedule) {
+    if let Err(error) = ctx.store.save_changes("schedules", id, &before, &schedule) {
         return Reply::error(500, error);
     }
     ctx.refresh();
@@ -2038,6 +2040,7 @@ pub fn pause_approved(store: &Store, live: &crate::server::Live, action: &Value)
     else {
         return json!({ "ok": false, "error": "That schedule is no longer there." });
     };
+    let before = schedule.clone();
     let revision = schedule
         .get("revision")
         .and_then(Value::as_i64)
@@ -2045,7 +2048,7 @@ pub fn pause_approved(store: &Store, live: &crate::server::Live, action: &Value)
     schedule["enabled"] = json!(false);
     schedule["nextRun"] = Value::Null;
     schedule["revision"] = json!(revision + 1);
-    if let Err(error) = store.put("schedules", &id, &schedule) {
+    if let Err(error) = store.save_changes("schedules", &id, &before, &schedule) {
         return json!({ "ok": false, "error": error });
     }
     live.broadcast(&json!({ "type": "refresh" }));
@@ -2102,6 +2105,7 @@ pub fn resume_approved(store: &Store, live: &crate::server::Live, action: &Value
     else {
         return json!({ "ok": false, "error": "That schedule is no longer there." });
     };
+    let before = schedule.clone();
     if text(&schedule, "kind") != "recurring" {
         return json!({ "ok": false, "error": "Only a recurring schedule can be resumed." });
     }
@@ -2112,7 +2116,7 @@ pub fn resume_approved(store: &Store, live: &crate::server::Live, action: &Value
     schedule["enabled"] = json!(true);
     schedule["revision"] = json!(revision + 1);
     schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
-    if let Err(error) = store.put("schedules", &id, &schedule) {
+    if let Err(error) = store.save_changes("schedules", &id, &before, &schedule) {
         return json!({ "ok": false, "error": error });
     }
     live.broadcast(&json!({ "type": "refresh" }));
@@ -2275,6 +2279,7 @@ pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value
     else {
         return json!({ "ok": false, "error": "That schedule is no longer there." });
     };
+    let before = schedule.clone();
     let Some(changes) = action.get("changes").filter(|value| value.is_object()) else {
         return json!({ "ok": false, "error": "The approval is missing the changes." });
     };
@@ -2299,7 +2304,7 @@ pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value
         .unwrap_or(0);
     schedule["revision"] = json!(revision + 1);
     schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
-    if let Err(error) = store.put("schedules", &id, &schedule) {
+    if let Err(error) = store.save_changes("schedules", &id, &before, &schedule) {
         return json!({ "ok": false, "error": error });
     }
     live.broadcast(&json!({ "type": "refresh" }));

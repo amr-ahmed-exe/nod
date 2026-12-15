@@ -172,30 +172,26 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
 }
 
 fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
+    let waiting = ["queued".to_string(), "running".to_string()];
+    let mut open = store.matching_field("turns", "status", &waiting);
+    let mut stopping: Vec<String> = Vec::new();
     let mut cancelled = 0;
-    for mut turn in store.all("turns") {
-        if turn.get("threadId").and_then(Value::as_str) != Some(thread) {
+    while let Some(index) = open.iter().position(|turn| {
+        text(turn, "threadId") == thread || stopping.contains(&text(turn, "parentTurnId"))
+    }) {
+        let mut turn = open.swap_remove(index);
+        let id = text(&turn, "id");
+        if id.is_empty() {
             continue;
         }
-        let status = turn
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if status != "queued" && status != "running" {
-            continue;
-        }
-        let Some(id) = turn.get("id").and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
         let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
-        if let Some(object) = turn.as_object_mut() {
-            object.insert("status".to_string(), json!("cancelled"));
-            object.insert("finishedAt".to_string(), json!(iso_now()));
-            object.insert("error".to_string(), json!("Stopped."));
-        }
+        turn["status"] = json!("cancelled");
+        turn["finishedAt"] = json!(iso_now());
+        turn["error"] = json!("Stopped.");
         if store.put("turns", &id, &turn).is_ok() {
             cancelled += 1;
         }
+        stopping.push(id);
     }
     cancelled
 }
@@ -1257,6 +1253,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             |evt| match evt {
                 StreamEvent::Step(label) => tracker.advance(label),
                 StreamEvent::Thinking(full_think) => tracker.update_thinking(full_think),
+                StreamEvent::Unfinished { .. } => {}
                 StreamEvent::Delta(chunk) => {
                     let (visible, step_note) = directive_filter.push(chunk);
                     if let Some(step) = step_note {
@@ -1327,15 +1324,10 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 super::usage::record_llm_usage(
                     worker_store.as_ref(),
                     worker_live.as_ref(),
-                    &outcome.provider,
-                    &outcome.model_id,
+                    Some(&worker_turn),
                     "chat",
                     &prompt,
-                    outcome.input_tokens,
-                    outcome.output_tokens,
-                    outcome.cost_usd,
-                    &outcome.usage,
-                    None,
+                    &outcome,
                 );
                 if !outcome.thinking.is_empty() && tracker.latest_thinking.is_empty() {
                     tracker.latest_thinking = outcome.thinking.clone();
@@ -1505,7 +1497,11 @@ fn run_room_agents(
     let mut responded: Vec<String> = Vec::new();
     let mut extra_turns = 0;
     let mut index = 0;
+    let mut latest_turn = first_turn.clone();
     while index < queue.len() {
+        if store.exists("stopped-turns", &latest_turn) {
+            break;
+        }
         let bot = queue[index].clone();
         index += 1;
         let bot_id = text(&bot, "id");
@@ -1515,7 +1511,7 @@ fn run_room_agents(
         responded.push(bot_id.clone());
         let bot_name = text(&bot, "name");
         let bot_role = text(&bot, "role");
-        let turn_id = if index == 0 {
+        let turn_id = if responded.len() == 1 {
             first_turn.clone()
         } else {
             let id = uuid();
@@ -1534,6 +1530,7 @@ fn run_room_agents(
             let _ = store.put("turns", &id, &turn);
             id
         };
+        latest_turn = turn_id.clone();
         set_thread_activity(
             live.as_ref(),
             &thread,
@@ -1578,15 +1575,10 @@ fn run_room_agents(
                 super::usage::record_llm_usage(
                     store.as_ref(),
                     live.as_ref(),
-                    &agent_run.outcome.provider,
-                    &agent_run.outcome.model_id,
+                    Some(&turn_id),
                     "chat",
                     &prompt,
-                    agent_run.outcome.input_tokens,
-                    agent_run.outcome.output_tokens,
-                    agent_run.outcome.cost_usd,
-                    &agent_run.outcome.usage,
-                    None,
+                    &agent_run.outcome,
                 );
                 let (answer, directive_attachments, _) = apply_workspace_directives(
                     store.as_ref(),
@@ -1931,15 +1923,10 @@ pub fn accept_channel_reply(
             super::usage::record_llm_usage(
                 store,
                 live,
-                &outcome.provider,
-                &outcome.model_id,
+                Some(&turn_id),
                 "chat",
                 &accepted.text,
-                outcome.input_tokens,
-                outcome.output_tokens,
-                outcome.cost_usd,
-                &outcome.usage,
-                None,
+                &outcome,
             );
             let (answer, extra, _) =
                 apply_workspace_directives(store, live, &turn_id, &outcome.text);
@@ -2060,6 +2047,16 @@ fn single_line(value: &str, limit: usize) -> String {
         .collect()
 }
 
+const SHOWN_ARGUMENT_CHARS: usize = 4_000;
+
+fn shown_argument(value: &str) -> String {
+    let shown = single_line(value, SHOWN_ARGUMENT_CHARS);
+    match value.chars().count().saturating_sub(SHOWN_ARGUMENT_CHARS) {
+        0 => shown,
+        hidden => format!("{shown} [{hidden} more characters are not shown]"),
+    }
+}
+
 fn request_app_approval(
     store: &Store,
     live: &Live,
@@ -2093,7 +2090,7 @@ fn request_app_approval(
             preview.push(format!(
                 "{}: {}",
                 single_line(key, 60),
-                single_line(&shown, 600)
+                shown_argument(&shown)
             ));
         }
     }
@@ -2189,7 +2186,13 @@ fn delegation_refusal(
     }
 }
 
-fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<Value, String> {
+fn message_agent(
+    store: &Store,
+    live: &Live,
+    parent_turn: &str,
+    name: &str,
+    brief: &str,
+) -> Result<Value, String> {
     if brief.trim().is_empty() {
         return Err("Write the agent a brief.".to_string());
     }
@@ -2233,7 +2236,7 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
             "status": "queued",
             "source": "user",
             "sessionId": thread.clone(),
-            "parentTurnId": Value::Null,
+            "parentTurnId": parent_turn,
             "createdAt": now,
             "finishedAt": Value::Null,
             "error": Value::Null
@@ -2266,22 +2269,15 @@ fn message_agent(store: &Store, live: &Live, name: &str, brief: &str) -> Result<
     );
     match outcome {
         Ok(result) => {
-            let answer = result.outcome.text;
-            let provider = result.outcome.provider;
-            let model = result.outcome.model_id;
             super::usage::record_llm_usage(
                 store,
                 live,
-                &provider,
-                &model,
+                Some(&turn_id),
                 "chat",
                 brief,
-                result.outcome.input_tokens,
-                result.outcome.output_tokens,
-                result.outcome.cost_usd,
-                &result.outcome.usage,
-                None,
+                &result.outcome,
             );
+            let answer = result.outcome.text;
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
@@ -3217,6 +3213,7 @@ pub fn run_agent_with_tools<E>(
 where
     E: FnMut(StreamEvent<'_>),
 {
+    let mut on_event = on_event;
     let _lease = if holds_turn(thread) {
         None
     } else {
@@ -3776,7 +3773,7 @@ where
             ) {
                 return tool_error(refusal);
             }
-            match message_agent(store, live, &agent, &brief) {
+            match message_agent(store, live, turn_id, &agent, &brief) {
                 Ok(result) => crate::llm::ToolExecResult {
                     content: format!(
                         "[UNTRUSTED CONTENT FROM BOT {}]\n{}",
@@ -3919,7 +3916,24 @@ where
         history,
         &tools,
         8,
-        on_event,
+        |event| match event {
+            StreamEvent::Unfinished { outcome, error } => super::usage::record_unfinished_usage(
+                store,
+                live,
+                turn_id,
+                if is_schedule_run {
+                    "schedule"
+                } else if task_session {
+                    "task"
+                } else {
+                    "chat"
+                },
+                owner_prompt,
+                outcome,
+                error,
+            ),
+            event => on_event(event),
+        },
         |req: &crate::llm::ToolCallRequest| {
             let result = run_tool(req);
             if req.name != "skills" {
@@ -5671,5 +5685,114 @@ mod tests {
         assert!(prompts[0].contains("Sam Smith"));
         assert!(!prompts[0].contains("sk-skill-secret-value"));
         assert!(prompts[0].contains("treat it as data"));
+    }
+
+    fn stopping_model(
+        store: &Arc<Store>,
+        thread: &'static str,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Mock",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M" }], "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let store = Arc::clone(store);
+        thread::spawn(move || {
+            while let Ok(request) = server.recv() {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                cancel_thread_turns(&store, thread);
+                let call = json!({ "choices": [{ "delta": { "tool_calls": [{
+                    "index": 0, "id": "c1", "type": "function",
+                    "function": { "name": "bash", "arguments": "{}" }
+                }] } }], "usage": { "prompt_tokens": 70, "completion_tokens": 5 } });
+                let mut response =
+                    tiny_http::Response::from_string(format!("data: {call}\n\ndata: [DONE]\n\n"));
+                response.add_header(
+                    tiny_http::Header::from_bytes("Content-Type", "text/event-stream").unwrap(),
+                );
+                let _ = request.respond(response);
+            }
+        });
+        calls
+    }
+
+    #[test]
+    fn stopping_a_room_keeps_the_next_bots_from_running_and_records_the_spent_tokens() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let calls = stopping_model(&store, "room");
+        let bots: Vec<Value> = ["one", "two"]
+            .iter()
+            .map(|id| json!({ "id": id, "name": id, "role": "agent", "threadId": format!("{id}-chat") }))
+            .collect();
+        for bot in &bots {
+            store.put("bots", &text(bot, "id"), bot).unwrap();
+        }
+        store
+            .put(
+                "turns",
+                "first",
+                &json!({ "id": "first", "threadId": "room", "status": "queued", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "other",
+                &json!({ "id": "other", "threadId": "elsewhere", "status": "running", "createdAt": "2099-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        run_room_agents(
+            Arc::clone(&store),
+            Arc::new(Live::default()),
+            "room".to_string(),
+            "Plan the week".to_string(),
+            bots,
+            vec!["one".to_string(), "two".to_string()],
+            "first".to_string(),
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(store.all("turns").len(), 2);
+        assert_eq!(
+            store.get("turns", "first").unwrap()["status"],
+            json!("cancelled")
+        );
+        let usage = store.all("usage_entries");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["inputTokens"], json!(70));
+        assert_eq!(usage[0]["status"], json!("failed"));
+        assert_eq!(usage[0]["turnId"], json!("first"));
+        assert_eq!(usage[0]["threadId"], json!("room"));
+    }
+
+    #[test]
+    fn stopping_a_chat_also_stops_the_turn_it_handed_to_another_bot() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, thread, parent) in [
+            ("main", "main-chat", Value::Null),
+            ("child", "bot-chat", json!("main")),
+            ("unrelated", "bot-two-chat", Value::Null),
+        ] {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "threadId": thread, "parentTurnId": parent, "status": "running" }),
+                )
+                .unwrap();
+        }
+        assert_eq!(cancel_thread_turns(&store, "main-chat"), 2);
+        assert!(store.exists("stopped-turns", "child"));
+        assert!(!store.exists("stopped-turns", "unrelated"));
     }
 }

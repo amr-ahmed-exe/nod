@@ -235,15 +235,10 @@ fn ask_model(store: &Store, live: &Live, input: &str) -> Result<String, String> 
     super::usage::record_llm_usage(
         store,
         live,
-        &outcome.provider,
-        &outcome.model_id,
+        None,
         "memory",
         "Review a finished task",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
+        &outcome,
     );
     Ok(outcome.text)
 }

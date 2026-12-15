@@ -207,15 +207,10 @@ fn ask_model(
     super::usage::record_llm_usage(
         store,
         live,
-        &outcome.provider,
-        &outcome.model_id,
+        None,
         "memory",
         "Suggest first ideas for a new bot",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
+        &outcome,
     );
     Ok(outcome.text)
 }

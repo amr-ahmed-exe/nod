@@ -313,19 +313,7 @@ fn complete(store: &Store, live: &Live, instructions: &str, input: &str) -> Resu
         Some(instructions),
         &[("user".to_string(), input.to_string())],
     )?;
-    super::usage::record_llm_usage(
-        store,
-        live,
-        &outcome.provider,
-        &outcome.model_id,
-        "memory",
-        "Find first ideas",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
-    );
+    super::usage::record_llm_usage(store, live, None, "memory", "Find first ideas", &outcome);
     Ok(outcome.text)
 }
 
