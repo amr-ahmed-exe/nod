@@ -205,6 +205,9 @@
 }
 .model-connection > .model-service-actions {
   margin-left: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .model-connection-avatar {
   display: grid;
@@ -245,6 +248,11 @@
 .model-accounts + .model-dialog-actions {
   justify-content: flex-start;
   padding-top: 18px;
+}
+.model-price-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 .model-key-form,
 .model-connect-methods {

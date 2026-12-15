@@ -425,6 +425,15 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         return;
     }
 
+    if path == api::apps::CLIENT_METADATA_PATH && request.method() == &Method::Get {
+        let reply = match api::apps::client_metadata_document(ctx.live.origin()) {
+            Some(document) => Reply::ok(document),
+            None => Reply::error(404, "Not found."),
+        };
+        send_reply(request, reply, None);
+        return;
+    }
+
     if path == "/api/access" && request.method() == &Method::Post {
         handle_access(request, ctx, cors_origin);
         return;

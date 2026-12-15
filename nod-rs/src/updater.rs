@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+const CHECK_WAIT: Duration = Duration::from_secs(600);
 const DEFAULT_REPO: &str = "amr-ahmed-exe/nod";
 
 fn update_repo() -> String {
@@ -163,11 +164,56 @@ impl UpdateManager {
     }
 
     pub fn restart_and_apply(&self) -> Result<(), String> {
-        let res = self.restart_and_apply_inner();
+        let res = self
+            .refresh_staged()
+            .and_then(|()| self.restart_and_apply_inner());
         if let Err(ref msg) = res {
             self.set_failure("restart", msg.clone(), true);
         }
         res
+    }
+
+    fn refresh_staged(&self) -> Result<(), String> {
+        let staged = self
+            .state
+            .lock()
+            .map_err(|_| "Updater state unavailable.".to_string())?
+            .staged_path
+            .is_some();
+        if !staged {
+            return Ok(());
+        }
+        let started = Instant::now();
+        while self
+            .busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            if started.elapsed() > CHECK_WAIT {
+                return Err(
+                    "An update check is still running. Try restarting again in a moment."
+                        .to_string(),
+                );
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        let checked = self.perform_update_check();
+        self.busy.store(false, Ordering::SeqCst);
+        if let Err((phase, message)) = checked {
+            eprintln!(
+                "Nod could not look for a newer update before restarting ({phase}): {message}"
+            );
+            self.set_failure(phase, message, false);
+        }
+        let restore = self
+            .state
+            .lock()
+            .ok()
+            .is_some_and(|st| st.staged_path.is_some() && st.phase != "ready");
+        if restore {
+            self.set_phase("ready", false, Some(100));
+        }
+        Ok(())
     }
 
     fn restart_and_apply_inner(&self) -> Result<(), String> {
@@ -733,6 +779,85 @@ mod tests {
         crate::util::base64_encode(keys.sk.sign(sums.as_bytes(), None).as_ref())
     }
 
+    static FEED: Mutex<()> = Mutex::new(());
+
+    fn digest(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn serve_release(
+        tag: &'static str,
+        bytes: Vec<u8>,
+        signer: KeyPair,
+        requests: usize,
+    ) -> (u16, thread::JoinHandle<()>) {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let asset = platform_asset_name();
+        let sums = format!("{}  {asset}\n", digest(&bytes));
+        let signature = sign(&signer, &sums);
+        let handle = thread::spawn(move || {
+            for _ in 0..requests {
+                let Ok(req) = server.recv() else { break };
+                let body = match req.url() {
+                    "/latest" => json!({
+                        "tag_name": tag,
+                        "draft": false,
+                        "assets": [
+                            { "name": asset, "size": bytes.len(), "browser_download_url": format!("http://127.0.0.1:{port}/download") },
+                            { "name": "SHA256SUMS.txt", "size": 128, "browser_download_url": format!("http://127.0.0.1:{port}/SHA256SUMS.txt") },
+                            { "name": "SHA256SUMS.sig", "size": 89, "browser_download_url": format!("http://127.0.0.1:{port}/SHA256SUMS.sig") }
+                        ]
+                    })
+                    .to_string()
+                    .into_bytes(),
+                    "/SHA256SUMS.txt" => sums.clone().into_bytes(),
+                    "/SHA256SUMS.sig" => signature.clone().into_bytes(),
+                    _ => bytes.clone(),
+                };
+                let _ = req.respond(Response::from_data(body).with_status_code(StatusCode(200)));
+            }
+        });
+        (port, handle)
+    }
+
+    fn manager_with_staged(
+        keys: &KeyPair,
+        version: &str,
+        bytes: &[u8],
+    ) -> (Arc<UpdateManager>, PathBuf) {
+        let root = std::env::temp_dir().join(format!("nod-upd-test-{}", storage::random_suffix(8)));
+        let updates_dir = root.join("updates");
+        fs::create_dir_all(&updates_dir).unwrap();
+        let staged = updates_dir.join(platform_asset_name());
+        fs::write(&staged, bytes).unwrap();
+        let mgr = Arc::new(UpdateManager {
+            current_version: "0.1.0".to_string(),
+            state: Mutex::new(UpdateState::default()),
+            listener: Mutex::new(None),
+            busy: AtomicBool::new(false),
+            updates_dir,
+            signing_key: *keys.pk,
+        });
+        mgr.mark_ready(version.to_string(), staged.clone(), digest(bytes));
+        (mgr, root)
+    }
+
+    fn refresh_from(mgr: &UpdateManager, port: u16) -> Result<(), String> {
+        let _feed = FEED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var("NOD_UPDATE_URL", format!("http://127.0.0.1:{port}/latest"));
+        }
+        let result = mgr.refresh_staged();
+        unsafe {
+            std::env::remove_var("NOD_UPDATE_URL");
+        }
+        result
+    }
+
     #[test]
     fn only_checksums_signed_by_the_release_key_are_trusted() {
         assert_eq!(update_signing_key().len(), 32);
@@ -875,12 +1000,15 @@ mod tests {
             signing_key: *keys.pk,
         });
 
-        unsafe {
-            std::env::set_var("NOD_UPDATE_URL", format!("http://127.0.0.1:{port}/latest"));
-        }
-        mgr.run_check(true);
-        unsafe {
-            std::env::remove_var("NOD_UPDATE_URL");
+        {
+            let _feed = FEED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            unsafe {
+                std::env::set_var("NOD_UPDATE_URL", format!("http://127.0.0.1:{port}/latest"));
+            }
+            mgr.run_check(true);
+            unsafe {
+                std::env::remove_var("NOD_UPDATE_URL");
+            }
         }
 
         let snap = mgr.status_json();
@@ -889,5 +1017,43 @@ mod tests {
         assert_eq!(mgr.ready_version().as_deref(), Some("0.99.0"));
         handle.join().unwrap();
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn restarting_to_update_installs_a_newer_release_than_the_downloaded_one() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.98.0", b"older-release");
+        let newer = b"newer-release".to_vec();
+        let (port, server) = serve_release("v0.99.0", newer.clone(), test_keys(), 4);
+        refresh_from(&mgr, port).unwrap();
+        server.join().unwrap();
+        let snap = mgr.status_json();
+        assert_eq!(snap["phase"], json!("ready"));
+        assert_eq!(snap["readyVersion"], json!("0.99.0"));
+        assert_eq!(snap["failure"], Value::Null);
+        let staged = root.join("updates").join(platform_asset_name());
+        assert_eq!(fs::read(&staged).unwrap(), newer);
+        assert_eq!(
+            mgr.state.lock().unwrap().staged_sha256.as_deref(),
+            Some(digest(&newer).as_str())
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restarting_to_update_keeps_the_downloaded_release_when_the_newer_one_cannot_be_trusted() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.98.0", b"older-release");
+        let forger = KeyPair::from_seed(Seed::new([9u8; 32]));
+        let (port, server) = serve_release("v0.99.0", b"forged-release".to_vec(), forger, 3);
+        refresh_from(&mgr, port).unwrap();
+        server.join().unwrap();
+        let snap = mgr.status_json();
+        assert_eq!(snap["phase"], json!("ready"));
+        assert_eq!(snap["readyVersion"], json!("0.98.0"));
+        assert_eq!(snap["failure"], Value::Null);
+        let staged = root.join("updates").join(platform_asset_name());
+        assert_eq!(fs::read(&staged).unwrap(), b"older-release");
+        let _ = fs::remove_dir_all(&root);
     }
 }
