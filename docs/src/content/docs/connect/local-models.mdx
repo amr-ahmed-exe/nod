@@ -113,6 +113,20 @@ If the server rejects the model list request, Nod shows its HTTP status and avai
 
 After you pull or load another model, or to change a server’s key, open **Manage** beside **OpenAI-compatible** and add the same address again. Nod updates that connection instead of adding a second one.
 
+## Set a model's price
+
+In **Settings → Models**, open **Manage** beside **OpenAI-compatible**. Select **Pricing** on your connection and choose the model.
+
+- **Automatic** is the default. Nod doesn't know the price of a model on your server, so **Usage** doesn't count its requests toward spending.
+- Choose **Free / included** only if you can confirm that requests cost you nothing extra. **Models** shows the model as free and Nod counts each request as $0.
+- Choose **Custom** for a paid model. Enter the input, output, cache read, and cache write rates in USD per million tokens, from 0 to 1,000,000. Blank cache rates use the input rate. Nod uses those rates to estimate costs for **Usage** and [spending limits](/use/spending/#how-each-model-is-priced).
+
+Reloading the model list keeps your choice for the same model on that connection. Switch back to **Automatic** to remove it.
+
+:::caution
+Your choice doesn't change what the provider charges. If you enter low rates or mark a paid model as free, your bill can exceed Nod's limits.
+:::
+
 ## Other OpenAI-compatible services
 
 For services listed in **Models**, such as Groq, Together AI, and DeepSeek, use the [named provider connection](/connect/models/). It includes the provider's model capabilities and prices.
@@ -127,7 +141,7 @@ If the server offers Ollama model details, Nod uses its capability list to filte
 
 | Area                | With a local or OpenAI-compatible model                                                                                                                                                                                                                                                         |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spending            | Nod doesn't know the server's prices, so **Usage** shows its requests as **No price**. That usage doesn't count toward the [monthly limit or task check-ins](/use/spending/#how-each-model-is-priced). A paid service still bills you.                                                          |
+| Spending            | Nod doesn't know the server's prices, so **Usage** shows its requests as **No price**. That usage doesn't count toward the [monthly limit or task check-ins](/use/spending/#how-each-model-is-priced). A paid service still bills you. You can [set a model's price](#set-a-models-price).      |
 | Images              | Ollama and LM Studio models that support vision get screenshots and images. Models on other servers get text only.                                                                                                                                                                              |
 | Thinking levels     | Only Ollama models offer them. Other servers use the model's own default.                                                                                                                                                                                                                       |
 | Decision checks     | The trust check is fixed server rules. A model call, on the model you selected, screens mail read through a connected app. See [Decision checks](/connect/models/#decision-checks).                                                                                                             |

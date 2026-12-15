@@ -95,6 +95,8 @@ export interface ModelChoice {
   textModelName?: string;
   contextWindow: number;
   pricing?: ModelPricing | 'variable';
+  ownerPricing?:
+    'free' | Required<Pick<ModelPricing, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>>;
 }
 
 export interface ModelPricing {
