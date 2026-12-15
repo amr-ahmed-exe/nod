@@ -107,26 +107,28 @@ function History({
                 </time>{' '}
                 · {updatedBy(version.source)}
               </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={shown || !version.file}
-                aria-label={`View version ${version.revision}`}
-                onClick={() => onView(version)}
-              >
-                View
-              </Button>
-              {!current && (
+              <div>
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy || !version.file}
-                  aria-label={`Make version ${version.revision} the current version`}
-                  onClick={() => void restore(version.revision)}
+                  disabled={shown || !version.file}
+                  aria-label={`View version ${version.revision}`}
+                  onClick={() => onView(version)}
                 >
-                  Make it the current version
+                  View
                 </Button>
-              )}
+                {!current && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || !version.file}
+                    aria-label={`Make version ${version.revision} the current version`}
+                    onClick={() => void restore(version.revision)}
+                  >
+                    Make it the current version
+                  </Button>
+                )}
+              </div>
             </li>
           );
         })}
@@ -135,7 +137,7 @@ function History({
   );
 }
 
-function RenameDialog({
+function RenamePage({
   page,
   refresh,
   onClose,
@@ -149,7 +151,7 @@ function RenameDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
-    <DialogContent aria-describedby={undefined}>
+    <>
       <DialogTitle>Rename page</DialogTitle>
       <form
         className="pages-rename"
@@ -189,11 +191,11 @@ function RenameDialog({
           </Button>
         </div>
       </form>
-    </DialogContent>
+    </>
   );
 }
 
-function DeleteDialog({
+function DeletePage({
   page,
   refresh,
   onClose,
@@ -218,7 +220,7 @@ function DeleteDialog({
     }
   };
   return (
-    <DialogContent>
+    <>
       <DialogTitle>Delete {page.title}?</DialogTitle>
       <p className="field-hint">
         The page and its history are removed from Pages. Its files stay in Files until you delete
@@ -233,7 +235,7 @@ function DeleteDialog({
           Delete
         </Button>
       </div>
-    </DialogContent>
+    </>
   );
 }
 
@@ -284,7 +286,9 @@ function PageRow({
           className="artifacts-card-open"
           disabled={!page.file}
           aria-current={drawer.selectedId?.startsWith(page.id) || undefined}
-          onClick={() => drawer.open(page.id)}
+          onClick={(event) =>
+            drawer.open(page.id, { element: event.currentTarget, keyboard: event.detail === 0 })
+          }
         >
           <span className="artifacts-card-glyph" data-type="docs" aria-hidden="true">
             <FileGlyph name="page.html" mimeType="text/html" size={20} />
@@ -293,7 +297,7 @@ function PageRow({
             <span className="artifacts-card-title">{page.title}</span>
             <span className="artifacts-card-meta">
               {page.file ? (
-                <span>
+                <span className="pages-updated">
                   Updated{' '}
                   <time dateTime={page.updatedAt}>{formatDateTime(page.updatedAt, format)}</time>{' '}
                   {updatedBy(page.source)}
@@ -342,10 +346,14 @@ function PageRow({
         />
       )}
       <Dialog open={dialog === 'rename'} onOpenChange={(open) => !open && close()}>
-        <RenameDialog page={page} refresh={refresh} onClose={close} />
+        <DialogContent aria-describedby={undefined}>
+          <RenamePage page={page} refresh={refresh} onClose={close} />
+        </DialogContent>
       </Dialog>
       <AlertDialog open={dialog === 'delete'} onOpenChange={(open) => !open && close()}>
-        <DeleteDialog page={page} refresh={refresh} onClose={close} />
+        <DialogContent>
+          <DeletePage page={page} refresh={refresh} onClose={close} />
+        </DialogContent>
       </AlertDialog>
     </li>
   );

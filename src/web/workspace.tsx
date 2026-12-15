@@ -522,7 +522,7 @@ export default function WorkspaceView({
                 {!isSettingsPage(path) &&
                   !preparedWorkId(path) &&
                   !(openBotId && (openBot || !state || botRemoved)) &&
-                  !sidebarItems.some((item) => item.path === path) && (
+                  !sidebarItems.some((item) => item.path === navPath) && (
                     <div className="empty-state">
                       <h1>This page isn’t here.</h1>
                       <Button variant="outline" onClick={() => navigate('/')}>

@@ -46,11 +46,11 @@ A page shows in the same [sandbox](/trust/security-model/) as an HTML file in ch
 
 ## Who can change pages
 
-| Change                    | Who                                                                                                                                                                                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anything on the Pages tab | You                                                                                                                                                                                                                                          |
-| Make or update a page     | Nod, in work that started from your message, such as a chat or a task you asked for, and in your schedules. Never in work started by an app event or by Nod's own [proactive checks](/how-it-works/proactivity/), and never in helper agents |
-| Read a page               | Nod, including helper agents. Nod's proactive checks can't use pages                                                                                                                                                                         |
+| Change                    | Who                                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anything on the Pages tab | You                                                                                                                                             |
+| Make or update a page     | Nod and your other bots, in chats, in tasks you asked for, in work one bot hands to another, and in your schedules                              |
+| Read a page               | You. Nod has no tool that opens a saved page. To have Nod work from what a page shows, open the page and select **Add to message** in the panel |
 
 Pages are your own private records, so publishing one skips the [trust check](/trust/). A page grants no permission: Nod treats what it shows as data, like any other content.
 
