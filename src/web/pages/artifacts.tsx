@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useId, useRef, useState, type ComponentProps } from 'react';
 import {
   artifactSorts,
   artifactTypes,
@@ -37,12 +37,14 @@ import {
   Toggle,
   ToggleGroup,
 } from '../components/ui';
+import { Tabs } from '../components/tabs';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { attachmentKind } from '../lib/attachment-kind';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { navigate } from '../lib/navigation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
+import { Pages } from './pages';
 import '../components/attachment-card.css';
 import './artifacts.css';
 
@@ -151,7 +153,7 @@ function ArtifactCards({
               <Button
                 variant="ghost"
                 size="icon"
-                className="artifacts-card-delete"
+                className="artifacts-card-action"
                 aria-label={`Delete ${entry.title}`}
                 title="Delete"
                 onClick={() => onDelete(entry)}
@@ -167,13 +169,7 @@ function ArtifactCards({
   );
 }
 
-export function Artifacts({
-  bots = [],
-  onAttach,
-}: {
-  bots?: Bot[];
-  onAttach?(artifact: Artifact, botId?: string): void;
-}) {
+function Files() {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   useEffect(() => {
@@ -238,12 +234,6 @@ export function Artifacts({
       setBusy(false);
     }
   };
-  useEffect(() => {
-    if (onAttach) return;
-    const attached = () => navigate('/');
-    window.addEventListener('nod:attach-artifact', attached);
-    return () => window.removeEventListener('nod:attach-artifact', attached);
-  }, [onAttach]);
   const files: ImagePreview[] = (opened?.versions ?? []).map(({ version, artifact }) => ({
     id: artifact.id,
     url: artifact.url,
@@ -279,7 +269,7 @@ export function Artifacts({
       setLoadingOlder(false);
     }
   };
-  const workspace = (
+  return (
     <ArtifactWorkspace files={files} className="artifacts-workspace">
       <div className="artifacts-scroll">
         <div className="content-page secondary-page artifacts-page">
@@ -425,9 +415,44 @@ export function Artifacts({
       </AlertDialog>
     </ArtifactWorkspace>
   );
-  return onAttach ? (
-    <AttachTargets.Provider value={{ bots, onAttach }}>{workspace}</AttachTargets.Provider>
-  ) : (
-    workspace
+}
+
+const views = [
+  { value: '/artifacts', label: 'Files' },
+  { value: '/pages', label: 'Pages' },
+] as const;
+
+export function Artifacts({
+  view,
+  bots,
+  onAttach,
+}: {
+  view: (typeof views)[number]['value'];
+  bots: Bot[];
+  onAttach(artifact: Artifact, botId?: string): void;
+}) {
+  const id = useId();
+  return (
+    <AttachTargets.Provider value={{ bots, onAttach }}>
+      <div className="artifacts-view">
+        <Tabs
+          id={id}
+          panelId={`${id}-panel`}
+          className="artifacts-tabs"
+          label="Artifacts"
+          value={view}
+          items={views}
+          onValueChange={navigate}
+        />
+        <div
+          id={`${id}-panel`}
+          className="artifacts-panel"
+          role="tabpanel"
+          aria-labelledby={`${id}-${view}`}
+        >
+          {view === '/pages' ? <Pages /> : <Files />}
+        </div>
+      </div>
+    </AttachTargets.Provider>
   );
 }

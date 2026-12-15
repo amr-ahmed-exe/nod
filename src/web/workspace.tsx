@@ -236,6 +236,7 @@ export default function WorkspaceView({
   useEffect(() => {
     if (botRemoved) replaceNavigation('/');
   }, [botRemoved]);
+  const navPath = path === '/pages' ? '/artifacts' : path;
   const inSettings = path.startsWith('/settings') || path === '/usage' || path === '/vault';
   const chatTone = openBot ? parseClayAvatar(openBot.avatar)?.color : undefined;
   useEffect(() => {
@@ -386,7 +387,7 @@ export default function WorkspaceView({
               nodLine={nodLine}
               nodWorking={nodWorking}
               nodUnread={path !== '/' && (unread.count > 0 || unread.pending)}
-              path={path}
+              path={navPath}
               settingsActive={inSettings}
               unread={(bot) => chatUnread(bot, chatCursors)}
               onNavigate={navigateFromNav}
@@ -415,7 +416,7 @@ export default function WorkspaceView({
                 tabIndex={-1}
               >
                 {inSettings && <SettingsNav path={path} account={account} onNavigate={navigate} />}
-                {!inSettings && <PageHeader path={path} />}
+                {!inSettings && <PageHeader path={navPath} />}
                 <Suspense fallback={<ChatSkeleton />}>
                   {(path === '/' || chatVisited) && (
                     <div className="chat-route chat-surface" hidden={path !== '/'}>
@@ -507,7 +508,7 @@ export default function WorkspaceView({
                   {path === '/channels' && <Channels />}
                   {path === '/jobs' && <Jobs />}
                   {(path === '/artifacts' || path === '/pages') && (
-                    <Artifacts bots={bots} onAttach={attachInChat} />
+                    <Artifacts view={path} bots={bots} onAttach={attachInChat} />
                   )}
                   {path === '/tasks' && (
                     <Scheduled

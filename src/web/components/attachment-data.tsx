@@ -1,3 +1,4 @@
+import { pageLink } from '../../shared/pages';
 import { Tooltip } from './tooltip';
 import {
   lazy,
@@ -26,6 +27,7 @@ import {
   documentFrame,
   documentHtml,
   escapeForwarder,
+  linkForwarder,
   SandboxedFrame,
   sandboxedDocument,
 } from './attachment-frame';
@@ -556,8 +558,18 @@ export default function AttachmentData({
     } else if (kind === 'html') onDetail('');
   }, [content, source, kind, mode, onDetail]);
   const frame = useMemo(
-    () => (kind === 'html' && text !== null ? sandboxedDocument(text, escapeForwarder) : null),
-    [kind, text],
+    () =>
+      kind === 'html' && text !== null
+        ? sandboxedDocument(text, item.page ? escapeForwarder + linkForwarder : escapeForwarder)
+        : null,
+    [kind, text, item.page],
+  );
+  const openLink = useCallback(
+    (href: string) => {
+      const url = text === null ? null : pageLink(href, text, window.location.origin);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    },
+    [text],
   );
   if (error || left || (kind === 'csv' && text !== null && !csv && mode === 'preview'))
     return (
@@ -626,6 +638,7 @@ export default function AttachmentData({
         title={item.name}
         scripts={!thumbnail}
         onLeave={() => setLeft(true)}
+        onLink={item.page ? openLink : undefined}
       />
     );
   if (csv) return <SheetView sheets={csv} onDetail={onDetail} />;

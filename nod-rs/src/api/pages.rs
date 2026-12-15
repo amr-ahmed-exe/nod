@@ -433,7 +433,11 @@ pub fn save_generated_page_for_owner(
         json!({
             "kind": "schedule",
             "id": schedule_id.unwrap_or("schedule"),
-            "title": title
+            "title": schedule_id
+                .and_then(|id| store.get("schedules", id))
+                .filter(|schedule| owner_ok(schedule, owner))
+                .map(|schedule| text(&schedule, "title"))
+                .filter(|title| !title.is_empty())
         })
     } else {
         json!({ "kind": "chat", "current": true })
@@ -1111,6 +1115,29 @@ mod tests {
         assert_eq!(art1["id"], art2["id"]);
         assert_eq!(pg1["id"], pg2["id"]);
         assert_eq!(pg2["file"]["id"], art2["id"]);
+
+        store
+            .put(
+                "schedules",
+                "sched-1",
+                &json!({ "id": "sched-1", "owner": crate::api::OWNER, "title": "Morning numbers" }),
+            )
+            .expect("schedule");
+        let (_, scheduled) = save_generated_page(
+            &store,
+            &live,
+            "Dashboard",
+            "dash.html",
+            "<!doctype html><html><body>v2</body></html>",
+            true,
+            Some("sched-1"),
+        )
+        .expect("save 3");
+        assert_eq!(scheduled["id"], pg1["id"]);
+        assert_eq!(
+            scheduled["source"],
+            json!({ "kind": "schedule", "id": "sched-1", "title": "Morning numbers" })
+        );
     }
 
     #[test]
