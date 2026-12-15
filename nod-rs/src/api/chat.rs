@@ -216,8 +216,15 @@ pub fn message_view(message: &Value) -> Value {
         object.remove("hiddenAt");
         object.remove("demo");
         object.remove("snippet");
-        if !object.contains_key("attachments") || object["attachments"].is_null() {
-            object.insert("attachments".to_string(), json!([]));
+        match object.get_mut("attachments").and_then(Value::as_array_mut) {
+            Some(attachments) => {
+                for attachment in attachments {
+                    *attachment = super::artifacts::attachment_view(attachment.take());
+                }
+            }
+            None => {
+                object.insert("attachments".to_string(), json!([]));
+            }
         }
         if !object.contains_key("reaction") {
             object.insert("reaction".to_string(), Value::Null);
@@ -1038,6 +1045,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             conversation(
                 worker_store.as_ref(),
                 &thread_for_worker,
+                &worker_bot_id,
                 &worker_message_id,
                 &prompt,
             )
@@ -1459,6 +1467,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             pending_question,
         );
         worker_live.broadcast(&json!({ "type": "refresh" }));
+        if worker_store.exists("stopped-turns", &worker_turn) {
+            return;
+        }
         let (thread, bot) = (thread_for_worker, worker_bot_id);
         let key = if room_is_group {
             bots::group_summary_key(&thread, &bot)
@@ -1758,10 +1769,13 @@ pub(super) fn summarize_chat(store: &Arc<Store>, live: &Arc<Live>, thread: &str)
 fn conversation(
     store: &Store,
     thread: &str,
+    bot_id: &str,
     excluding: &str,
     prompt: &str,
 ) -> Vec<(String, String)> {
-    let mut history = compaction::shortened(store, thread, chat_rows(store, thread, excluding));
+    let model = bots::model_of(store, bot_id);
+    let rows = chat_rows(store, thread, excluding);
+    let mut history = compaction::shortened(store, thread, rows, model.as_ref());
     history.push(("user".to_string(), prompt.to_string()));
     history
 }
@@ -1928,7 +1942,7 @@ pub fn accept_channel_reply(
         Ok(lease) => lease,
         Err(error) => return Some(format!("Could not answer right now: {error}")),
     };
-    let history = conversation(store, &thread, &message_id, &accepted.text);
+    let history = conversation(store, &thread, &bot_id, &message_id, &accepted.text);
     let system_prompt = bots::build_system_prompt(store, &bot_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&bot);
     let mut pending_question: Option<PendingQuestion> = None;
@@ -2276,7 +2290,7 @@ fn message_agent(
     )?;
     live.notify("session");
     let _lease = start_turn(store, live, &thread, &turn_id)?;
-    let history = conversation(store, &thread, &user_id, brief);
+    let history = conversation(store, &thread, &agent_id, &user_id, brief);
     let system_prompt = bots::build_system_prompt(store, &agent_id, false);
     let (model_override, backups_override) = bots::bot_model_override(&agent);
     let agent_name = text(&agent, "name");

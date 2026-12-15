@@ -363,12 +363,7 @@ fn ask_in_time(
 }
 
 fn already_in_prompt(store: &Store, bot_id: &str, thread: &str) -> bool {
-    let notes: usize = visible_notes(store, bot_id)
-        .iter()
-        .map(|note| note.text.chars().count() + note.path.chars().count())
-        .sum();
-    notes < bots::MEMORY_PROMPT_CHARS / 4 * 3
-        && !super::super::compaction::is_shortened(store, thread)
+    bots::notes_fit(store, bot_id) && !super::super::compaction::is_shortened(store, thread)
 }
 
 pub(crate) fn for_turn(
@@ -544,8 +539,8 @@ mod tests {
             )
             .unwrap();
         assert!(!already_in_prompt(&store, bots::MAIN_BOT_ID, "t"));
-        for index in 0..40 {
-            note(&store, &format!("long-{index}"), &"detail ".repeat(60));
+        for index in 0..12 {
+            note(&store, &format!("long-{index}"), &"detail ".repeat(150));
         }
         assert!(!already_in_prompt(&store, bots::MAIN_BOT_ID, "other"));
     }

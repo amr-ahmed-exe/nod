@@ -509,6 +509,10 @@ pub fn room_target_bots(
     }
 }
 
+pub(super) fn model_of(store: &Store, bot_id: &str) -> Option<Value> {
+    get_bot(store, bot_id).and_then(|bot| bot_model_override(&bot).0)
+}
+
 pub(super) fn room_rows(
     store: &Store,
     thread_id: &str,
@@ -559,7 +563,8 @@ pub fn visible_room_history(
     viewer: &str,
 ) -> Vec<(String, String)> {
     let rows = room_rows(store, thread_id, members, Some(viewer));
-    super::compaction::shortened(store, thread_id, rows)
+    let model = model_of(store, viewer);
+    super::compaction::shortened(store, thread_id, rows, model.as_ref())
 }
 
 pub fn agent_turns_last_hour(store: &Store, thread_id: &str) -> usize {
@@ -709,7 +714,8 @@ pub fn visible_group_history(
 ) -> Vec<(String, String)> {
     let rows = group_rows(store, group_thread_id, viewer_bot_id, excluding_msg_id);
     let key = group_summary_key(group_thread_id, viewer_bot_id);
-    let mut history = super::compaction::shortened(store, &key, rows);
+    let model = model_of(store, viewer_bot_id);
+    let mut history = super::compaction::shortened(store, &key, rows, model.as_ref());
     history.push(("user".to_string(), current_prompt.to_string()));
     history
 }
@@ -1199,9 +1205,23 @@ pub fn context_snapshot(store: &Store, bot_id: &str) -> Option<Value> {
     }))
 }
 
-pub const MEMORY_PROMPT_CHARS: usize = 12_000;
+const MEMORY_PROMPT_CHARS: usize = 12_000;
+
+pub fn notes_fit(store: &Store, bot_id: &str) -> bool {
+    let mode = get_bot(store, bot_id).map_or_else(|| "own".to_string(), |bot| memory_mode(&bot));
+    let own = if mode == "shared" {
+        MAIN_BOT_ID
+    } else {
+        bot_id
+    };
+    memory_lines(store, own).1 && (mode != "own_and_shared" || memory_lines(store, MAIN_BOT_ID).1)
+}
 
 fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
+    memory_lines(store, bot_id).0
+}
+
+fn memory_lines(store: &Store, bot_id: &str) -> (Vec<String>, bool) {
     let today = crate::util::today();
     let mut notes: Vec<Value> = store
         .all("memories")
@@ -1232,12 +1252,12 @@ fn bot_memory_lines(store: &Store, bot_id: &str) -> Vec<String> {
         };
         let size = line.chars().count();
         if total > 0 && total + size > MEMORY_PROMPT_CHARS {
-            break;
+            return (lines, false);
         }
         total += size;
         lines.push(line);
     }
-    lines
+    (lines, true)
 }
 
 fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> {

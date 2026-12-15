@@ -148,12 +148,18 @@ impl RoundLimits<'_> {
 
 #[derive(Default)]
 struct Live {
+    base: String,
     thinking: String,
     thought: bool,
     wrote: bool,
 }
 
 impl Live {
+    fn begin(&mut self) {
+        self.thinking.clone_from(&self.base);
+        self.thought = false;
+    }
+
     fn show<E: FnMut(StreamEvent<'_>)>(&mut self, text: &str, thinking: &str, on_event: &mut E) {
         if !thinking.is_empty() {
             if !self.thought {
@@ -199,6 +205,17 @@ impl<'a> StopCheck<'a> {
         }
         Ok(())
     }
+}
+
+fn brief_outage(message: &str) -> bool {
+    [
+        "overloaded_error",
+        "api_error",
+        "Overloaded",
+        "ended before",
+    ]
+    .iter()
+    .any(|sign| message.contains(sign))
 }
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -255,14 +272,7 @@ fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
     }
     assembler.finish().map_err(|message| {
         let mut failure = RoundFailure::new(message, !live.wrote, live.wrote);
-        failure.transient = [
-            "overloaded_error",
-            "api_error",
-            "rate_limit_error",
-            "ended before",
-        ]
-        .iter()
-        .any(|kind| failure.message.contains(kind));
+        failure.transient = brief_outage(&failure.message);
         failure
     })
 }
@@ -776,6 +786,10 @@ impl From<HttpFailure> for RoundFailure {
 }
 
 const CUT_CALL: &str = "This call was cut off because the reply reached the model's output limit. It did not run. Send it again in smaller parts.";
+const CUT_REPLY: &str = "[The reply reached the model's output limit and stops here.]";
+const BROKEN_CALL: &str =
+    "The arguments of this call were not valid JSON. It did not run. Send it again.";
+const NO_ANSWER: &str = "The model used all its steps without writing an answer.";
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 fn with_retries<T, S: Fn() -> bool>(
@@ -1561,7 +1575,11 @@ where
                     stopped,
                     &mut |text, thinking| live.show(text, thinking, on_event),
                 )
-                .map_err(|error| RoundFailure::new(error, !live.wrote, live.wrote))
+                .map_err(|error| {
+                    let mut failure = RoundFailure::new(error, !live.wrote, live.wrote);
+                    failure.transient = brief_outage(&failure.message);
+                    failure
+                })
             },
             on_event,
             on_tool,
@@ -1794,6 +1812,7 @@ where
         let mut spent: Vec<RoundUsage> = Vec::new();
         let limits = RoundLimits {
             effort: match candidate.effort.as_str() {
+                _ if tools.is_empty() => "low",
                 "off" if candidate.claude.is_some() => "",
                 effort => effort,
             },
@@ -2011,8 +2030,18 @@ struct OpenAiRoundOutput {
     text: String,
     thinking: String,
     tool_calls: Vec<RawToolCall>,
+    cut: bool,
     emitted_delta: bool,
     usage: RoundUsage,
+}
+
+impl RawToolCall {
+    fn parsed(&self) -> Option<Value> {
+        if self.arguments_raw.trim().is_empty() {
+            return Some(json!({}));
+        }
+        serde_json::from_str(&self.arguments_raw).ok()
+    }
 }
 
 fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
@@ -2197,12 +2226,30 @@ where
         .map(RoundUsage::from_openai)
         .unwrap_or_default();
     Ok(OpenAiRoundOutput {
+        cut: value
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("length"),
         text: clean_text,
         thinking,
         tool_calls,
         emitted_delta,
         usage,
     })
+}
+
+fn alternating(history: &[(String, String)]) -> Vec<(String, String)> {
+    let mut merged: Vec<(String, String)> = Vec::with_capacity(history.len());
+    for (role, text) in history {
+        match merged.last_mut() {
+            Some((last, joined)) if last == role => {
+                joined.push_str("\n\n");
+                joined.push_str(text);
+            }
+            _ => merged.push((role.clone(), text.clone())),
+        }
+    }
+    merged
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2235,10 +2282,15 @@ where
         provider,
         effort: Some(limits.effort).filter(|effort| matches!(*effort, "low" | "medium" | "high")),
     };
-    let mut messages: Vec<Value> = history
-        .iter()
-        .map(|(role, text)| json!({ "role": role, "content": text }))
-        .collect();
+    let keeps_tools = matches!(provider, "openai" | "openrouter" | "azure");
+    let mut messages: Vec<Value> = if keeps_tools {
+        history.to_vec()
+    } else {
+        alternating(history)
+    }
+    .iter()
+    .map(|(role, text)| json!({ "role": role, "content": text }))
+    .collect();
     if provider == "openrouter" && model_id.starts_with("anthropic/") {
         for index in [
             Some(0),
@@ -2276,19 +2328,22 @@ where
         } else {
             "none"
         };
+        let round_tools: &[Value] = if choice == "none" && !keeps_tools {
+            &[]
+        } else {
+            &tools_json
+        };
         let out = with_retries(stopped, emitted_any, || {
-            complete_openai_round(&request, &messages, &tools_json, choice, on_event, stopped)
+            complete_openai_round(&request, &messages, round_tools, choice, on_event, stopped)
         });
         let out = match out {
-            Err(error)
-                if request.effort.is_some() && error.message.contains("reasoning_effort") =>
-            {
+            Err(error) if request.effort.is_some() && error.message.contains("reasoning") => {
                 request.effort = None;
                 with_retries(stopped, emitted_any, || {
                     complete_openai_round(
                         &request,
                         &messages,
-                        &tools_json,
+                        round_tools,
                         choice,
                         on_event,
                         stopped,
@@ -2310,12 +2365,21 @@ where
         if !out.text.is_empty() {
             last_answer = out.text.clone();
         }
-        if out.tool_calls.is_empty() {
+        if out.tool_calls.is_empty() || choice == "none" {
             let final_text = if out.text.is_empty() && ran_tool {
                 last_answer
+            } else if out.cut {
+                format!("{}\n\n{CUT_REPLY}", out.text.trim_end())
             } else {
                 out.text
             };
+            if final_text.trim().is_empty() {
+                return Err(CandidateError {
+                    message: NO_ANSWER.to_string(),
+                    retryable: false,
+                    emitted_any,
+                });
+            }
             return Ok(CandidateOutput {
                 text: final_text,
                 thinking: all_thinking,
@@ -2331,7 +2395,11 @@ where
                     "type": "function",
                     "function": {
                         "name": tc.name,
-                        "arguments": tc.arguments_raw
+                        "arguments": if tc.parsed().is_some() {
+                            tc.arguments_raw.as_str()
+                        } else {
+                            "{}"
+                        }
                     }
                 })
             })
@@ -2346,18 +2414,20 @@ where
             halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
             ran_tool = true;
-            let args: Value = if tc.arguments_raw.trim().is_empty() {
-                json!({})
-            } else {
-                serde_json::from_str(&tc.arguments_raw)
-                    .unwrap_or_else(|_| json!({ "_raw": tc.arguments_raw }))
+            let res = match tc.parsed() {
+                Some(arguments) => {
+                    on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
+                    on_tool(&ToolCallRequest {
+                        id: tc.id.clone(),
+                        name: tc.name,
+                        arguments,
+                    })
+                }
+                None => ToolExecResult {
+                    content: if out.cut { CUT_CALL } else { BROKEN_CALL }.to_string(),
+                    is_error: true,
+                },
             };
-            on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
-            let res = on_tool(&ToolCallRequest {
-                id: tc.id.clone(),
-                name: tc.name,
-                arguments: args,
-            });
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": tc.id,
@@ -2454,6 +2524,7 @@ where
     let mut emitted_thinking_step = false;
     let mut emitted_writing_step = false;
     let mut saw_done = false;
+    let mut cut = false;
     let mut usage = RoundUsage::default();
     let mut stop = StopCheck::new(stopped);
 
@@ -2507,6 +2578,7 @@ where
                     ))
                 );
                 return Ok(OpenAiRoundOutput {
+                    cut: false,
                     emitted_delta: !answer.is_empty(),
                     text: partial,
                     thinking: thinking.trim().to_string(),
@@ -2552,6 +2624,13 @@ where
                 answer.is_empty(),
                 !answer.is_empty(),
             ));
+        }
+        if val
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("length")
+        {
+            cut = true;
         }
         let Some(delta) = val.pointer("/choices/0/delta") else {
             if let Some(msg) = val.pointer("/choices/0/message") {
@@ -2697,6 +2776,7 @@ where
         ));
     }
     Ok(OpenAiRoundOutput {
+        cut,
         emitted_delta: !final_answer.is_empty(),
         text: final_answer,
         thinking: final_thinking,
@@ -2833,10 +2913,13 @@ where
             }
         }
         let mut live = Live {
-            thinking: all_thinking.clone(),
+            base: all_thinking.clone(),
             ..Live::default()
         };
-        let value = with_retries(stopped, emitted_any, || post(&payload, &mut live, on_event))?;
+        let value = with_retries(stopped, emitted_any, || {
+            live.begin();
+            post(&payload, &mut live, on_event)
+        })?;
         emitted_any |= live.wrote;
 
         spent.push(
@@ -2910,10 +2993,13 @@ where
 
         let reason = value.get("stop_reason").and_then(Value::as_str);
         if tool_uses.is_empty() || reason == Some("refusal") {
-            let final_text = if clean_text.is_empty() {
-                last_answer
-            } else {
-                clean_text
+            let cut = matches!(reason, Some("max_tokens" | "model_context_window_exceeded"));
+            let final_text = match (clean_text.is_empty(), reason) {
+                (false, _) if cut => format!("{}\n\n{CUT_REPLY}", clean_text.trim_end()),
+                (false, _) => clean_text,
+                (true, Some("refusal")) => String::new(),
+                (true, _) if cut => String::new(),
+                (true, _) => last_answer,
             };
             if final_text.trim().is_empty() {
                 let message = match reason {
@@ -2924,7 +3010,7 @@ where
                             .and_then(Value::as_str)
                             .unwrap_or("no reason given")
                     ),
-                    Some("max_tokens") => {
+                    _ if cut => {
                         "The model reached its output limit before it wrote an answer.".to_string()
                     }
                     _ => format!("The model returned no text: {}", brief(&value)),
@@ -4254,5 +4340,59 @@ mod tests {
         assert!(sent.get("prompt_cache_key").is_none());
         assert!(text(&sent["messages"][0], "content").starts_with(split_system(&after).0));
         assert!(text(&sent["messages"][1], "content").ends_with("[NEWEST MESSAGE]\nhello"));
+    }
+
+    #[test]
+    fn a_compatible_server_never_runs_a_cut_call_and_gets_no_tools_on_the_last_round() {
+        let stream = |delta: Value, reason: &str| {
+            let chunk = json!({ "choices": [{ "delta": delta, "finish_reason": reason }] });
+            (200, format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+        };
+        let call = |id: &str, arguments: &str| json!({ "tool_calls": [{ "index": 0, "id": id, "function": { "name": "save", "arguments": arguments } }] });
+        let (port, handle) = serve_statuses(vec![
+            stream(call("cut", "{\"a\":"), "length"),
+            stream(call("whole", "{\"a\":1}"), "tool_calls"),
+            stream(json!({ "content": "All saved." }), "length"),
+        ]);
+        let store = single_connection_store(port);
+        let mut ran = Vec::new();
+        let outcome = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            Some("Stable"),
+            &[
+                ("user".to_string(), "[EARLIER IN THIS CHAT]".to_string()),
+                ("user".to_string(), "Save it".to_string()),
+            ],
+            &[ToolSpec {
+                name: "save".to_string(),
+                description: "Saves".to_string(),
+                parameters: json!({ "type": "object", "properties": {} }),
+            }],
+            3,
+            |_| {},
+            |request| {
+                ran.push(request.id.clone());
+                ToolExecResult {
+                    content: "ok".to_string(),
+                    is_error: false,
+                }
+            },
+            || false,
+        )
+        .unwrap();
+        assert_eq!(ran, vec!["whole"]);
+        assert!(outcome.text.starts_with("All saved."));
+        assert!(outcome.text.ends_with(CUT_REPLY));
+        let sent = handle.join().unwrap();
+        assert_eq!(sent[0]["messages"].as_array().unwrap().len(), 2);
+        assert!(sent[0].get("tools").is_some());
+        assert_eq!(sent[1]["messages"][3]["content"], CUT_CALL);
+        assert_eq!(
+            sent[1]["messages"][2]["tool_calls"][0]["function"]["arguments"],
+            "{}"
+        );
+        assert!(sent[2].get("tools").is_none());
     }
 }
