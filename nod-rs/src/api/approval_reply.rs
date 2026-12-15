@@ -175,15 +175,10 @@ fn model_classifier(store: &Arc<Store>, live: &Arc<Live>) -> impl Fn(&str) -> Op
                 super::usage::record_llm_usage(
                     &store,
                     &live,
-                    &done.provider,
-                    &done.model_id,
+                    None,
                     "approval",
                     "Read an approval reply",
-                    done.input_tokens,
-                    done.output_tokens,
-                    done.cost_usd,
-                    &done.usage,
-                    None,
+                    done,
                 );
             }
             let _ = sender.send(outcome.map(|done| done.text));

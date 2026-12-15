@@ -348,15 +348,10 @@ fn ask_in_time(
             super::super::usage::record_llm_usage(
                 &store,
                 &live,
-                &outcome.provider,
-                &outcome.model_id,
+                None,
                 "memory",
                 "Recall memory for a message",
-                outcome.input_tokens,
-                outcome.output_tokens,
-                outcome.cost_usd,
-                &outcome.usage,
-                None,
+                &outcome,
             );
             outcome.text
         });

@@ -30,7 +30,7 @@ The create route takes:
 | `timeZone` | IANA zone; Nod uses the owner's zone when it can           |
 | `watch`    | Optional connected app IDs for a check that needs a change |
 
-A recurring run uses a cron expression and a time zone. Nod computes `nextRun` from those, not from the time you saved the schedule. Set the time zone in **Settings → General** if it is wrong.
+A recurring run uses a cron expression and a time zone. Nod computes `nextRun` from those, not from the time you saved the schedule. When clocks move forward and skip the time of a run, Nod runs it that day, later by the same amount: a 02:30 run starts at 03:30. Set the time zone in **Settings → General** if it is wrong.
 
 ## When a schedule runs
 

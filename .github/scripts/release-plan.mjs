@@ -22,7 +22,7 @@ import {
   versionTag,
   writeJson,
 } from './release-lib.mjs';
-import { getRelease, releaseSource } from './release-gh.mjs';
+import { getRelease, releaseSource as publishedSource } from './release-gh.mjs';
 
 export function releasePlan(root, env = process.env) {
   const manifest = readManifest(root);
@@ -103,7 +103,7 @@ export function releasePlan(root, env = process.env) {
   }
   if (release && !release.draft && !legacy) {
     const expectedSource = releaseSource;
-    const published = releaseSource(root, repository, releaseTag, true);
+    const published = publishedSource(root, repository, releaseTag, true);
     if (published !== expectedSource) {
       fail(
         'Tag ' +

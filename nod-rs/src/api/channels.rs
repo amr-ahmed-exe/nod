@@ -32,6 +32,7 @@ const REQUEST_EXPIRED: &str = "This request expired. Ask Nod again if you still 
 const TELEGRAM_LIMIT: usize = 3500;
 const WHATSAPP_LIMIT: usize = 4096;
 const INBOX: &str = "channel_inbox";
+const RECEIVED: &str = "received";
 const OUTBOX: &str = "channel_outbox";
 const UPDATES: &str = "channel_updates";
 const REACTIONS: &str = "channel_reactions";
@@ -88,6 +89,7 @@ enum Event {
 
 struct Accepted {
     events: Vec<Event>,
+    failure: Option<(u16, String)>,
     #[cfg_attr(not(test), allow(dead_code))]
     replayed: usize,
 }
@@ -112,6 +114,7 @@ enum TelegramEvent {
 }
 
 pub fn ensure_background_listeners(store: Arc<Store>, live: Arc<Live>) {
+    recover_inbox(&store);
     spawn_outbox_sweeper(Arc::clone(&store), Arc::clone(&live));
     let Some(doc) = store.setting("channel_telegram") else {
         return;
@@ -1578,11 +1581,15 @@ fn whatsapp_webhook(ctx: &Ctx) -> Reply {
         Ok(accepted) => accepted,
         Err((status, message)) => return Reply::error(status, message),
     };
+    let failure = accepted.failure;
     if !accepted.events.is_empty() {
         let store = Arc::clone(ctx.store);
         let live = Arc::clone(ctx.live);
         let doc = doc.clone();
         thread::spawn(move || run_events(&store, &live, &doc, accepted.events));
+    }
+    if let Some((status, message)) = failure {
+        return Reply::error(status, message);
     }
     Reply::ok(json!({ "ok": true }))
 }
@@ -1614,11 +1621,15 @@ fn telegram_webhook(ctx: &Ctx) -> Reply {
         Ok(accepted) => accepted,
         Err((status, message)) => return Reply::error(status, message),
     };
+    let failure = accepted.failure;
     if !accepted.events.is_empty() {
         let store = Arc::clone(ctx.store);
         let live = Arc::clone(ctx.live);
         let doc = doc.clone();
         thread::spawn(move || run_events(&store, &live, &doc, accepted.events));
+    }
+    if let Some((status, message)) = failure {
+        return Reply::error(status, message);
     }
     Reply::ok(json!({ "ok": true }))
 }
@@ -1640,7 +1651,8 @@ fn accept_whatsapp_payload(
     let mut events = Vec::new();
     let mut replayed = 0usize;
     let mut pairing_senders: Vec<String> = Vec::new();
-    for entry in entries.iter().take(100) {
+    let mut failure = None;
+    'entries: for entry in entries.iter().take(100) {
         let Some(changes) = entry.get("changes").and_then(Value::as_array) else {
             continue;
         };
@@ -1680,11 +1692,16 @@ fn accept_whatsapp_payload(
                     continue;
                 }
                 let key = format!("whatsapp:{account_id}:{message_id}");
-                if !mark_update(store, owner, &key, "whatsapp", timestamp.timestamp())
-                    .map_err(inbound_failure)?
-                {
-                    replayed += 1;
-                    continue;
+                match mark_update(store, owner, &key, "whatsapp", timestamp.timestamp()) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        replayed += 1;
+                        continue;
+                    }
+                    Err(error) => {
+                        failure = Some(inbound_failure(error));
+                        break 'entries;
+                    }
                 }
                 let paired_in_batch = pairing_senders.iter().any(|sender| sender == from);
                 let effective_allowed = if paired_in_batch { from } else { &allowed };
@@ -1700,24 +1717,32 @@ fn accept_whatsapp_payload(
                     continue;
                 };
                 match event {
-                    Event::Message(inbound) => {
-                        if record_inbound(store, owner, &inbound).map_err(inbound_failure)? {
-                            events.push(if paired_in_batch {
-                                Event::PairedMessage(inbound)
-                            } else {
-                                Event::Message(inbound)
-                            });
+                    Event::Message(inbound) => match record_inbound(store, owner, &inbound) {
+                        Ok(true) => events.push(if paired_in_batch {
+                            Event::PairedMessage(inbound)
                         } else {
-                            replayed += 1;
+                            Event::Message(inbound)
+                        }),
+                        Ok(false) => replayed += 1,
+                        Err(error) => {
+                            failure = Some(unaccepted(store, &key, error));
+                            break 'entries;
                         }
-                    }
+                    },
                     Event::Pairing(inbound) => {
                         if pairing_senders.len() >= MAX_PAIRING_ATTEMPTS_PER_BATCH {
                             continue;
                         }
-                        if record_discarded(store, owner, &inbound).map_err(inbound_failure)? {
-                            pairing_senders.push(from.to_string());
-                            events.push(Event::Pairing(inbound));
+                        match record_discarded(store, owner, &inbound) {
+                            Ok(true) => {
+                                pairing_senders.push(from.to_string());
+                                events.push(Event::Pairing(inbound));
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                failure = Some(unaccepted(store, &key, error));
+                                break 'entries;
+                            }
                         }
                     }
                     other => events.push(other),
@@ -1725,7 +1750,11 @@ fn accept_whatsapp_payload(
             }
         }
     }
-    Ok(Accepted { events, replayed })
+    Ok(Accepted {
+        events,
+        failure,
+        replayed,
+    })
 }
 
 fn accept_telegram_update(
@@ -1744,6 +1773,7 @@ fn accept_telegram_update(
     if update_id <= previous {
         return Ok(Accepted {
             events: Vec::new(),
+            failure: None,
             replayed: 1,
         });
     }
@@ -1763,6 +1793,7 @@ fn accept_telegram_update(
     if !mark_update(store, owner, &key, "telegram", update_id).map_err(inbound_failure)? {
         return Ok(Accepted {
             events: Vec::new(),
+            failure: None,
             replayed: 1,
         });
     }
@@ -1811,10 +1842,14 @@ fn accept_telegram_update(
         match parse_telegram_message(message, &account_id, &allowed, doc) {
             Some(TelegramEvent::Message(inbound)) => {
                 if inbound.pairing_code.is_some() {
-                    if record_discarded(store, owner, &inbound).map_err(inbound_failure)? {
+                    if record_discarded(store, owner, &inbound)
+                        .map_err(|error| unaccepted(store, &key, error))?
+                    {
                         events.push(Event::Pairing(inbound));
                     }
-                } else if record_inbound(store, owner, &inbound).map_err(inbound_failure)? {
+                } else if record_inbound(store, owner, &inbound)
+                    .map_err(|error| unaccepted(store, &key, error))?
+                {
                     events.push(Event::Message(inbound));
                 } else {
                     replayed += 1;
@@ -1840,7 +1875,11 @@ fn accept_telegram_update(
         "telegram",
         &json!({ "lastUpdateId": update_id, "available": true, "lastError": Value::Null }),
     );
-    Ok(Accepted { events, replayed })
+    Ok(Accepted {
+        events,
+        failure: None,
+        replayed,
+    })
 }
 
 fn whatsapp_timestamp(value: Option<&Value>) -> Option<DateTime<Utc>> {
@@ -1859,6 +1898,11 @@ fn whatsapp_timestamp(value: Option<&Value>) -> Option<DateTime<Utc>> {
 fn stale(at: DateTime<Utc>) -> bool {
     let delta = now().signed_duration_since(at);
     delta.num_seconds() > MAX_UPDATE_AGE_SECONDS || delta.num_seconds() < -MAX_FUTURE_SECONDS
+}
+
+fn unaccepted(store: &Store, key: &str, error: String) -> (u16, String) {
+    store.delete(UPDATES, key);
+    inbound_failure(error)
 }
 
 fn inbound_failure(error: String) -> (u16, String) {
@@ -2452,7 +2496,7 @@ fn record_inbound(store: &Store, owner: &str, inbound: &Inbound) -> Result<bool,
             "attachments": inbound.attachments.clone(),
             "channel": conversation_for(inbound),
             "conversationThreadId": Value::Null,
-            "state": "submitted",
+            "state": RECEIVED,
             "message_id": inbound_uuid(owner, &inbound.source_id)
         }),
     )
@@ -2493,6 +2537,8 @@ fn run_events(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, events: Vec<Eve
             Event::PairedMessage(inbound) => {
                 if paired.contains(&inbound.sender_id) {
                     deliver_inbound(store, live, doc, &inbound);
+                } else {
+                    settle_inbound(store, &inbound.source_id, "discarded");
                 }
             }
             Event::Pairing(inbound) => {
@@ -3115,6 +3161,38 @@ fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: 
         )
     };
     send_reply(store, live, inbound, &reply);
+    settle_inbound(store, &inbound.source_id, "submitted");
+}
+
+fn settle_inbound(store: &Store, id: &str, state: &str) {
+    if let Err(error) = store.patch(INBOX, id, &json!({ "state": state })) {
+        eprintln!("Could not mark the channel message as {state}: {error}");
+    }
+}
+
+const UNANSWERED: &str =
+    "Nod was closed or restarted before it answered this message, and did not run it again:";
+const UNANSWERED_QUOTE_CHARS: usize = 120;
+
+fn recover_inbox(store: &Store) {
+    for row in store.matching_field(INBOX, "state", &[RECEIVED.to_string()]) {
+        let id = pointer_text(&row, "/id");
+        settle_inbound(store, &id, "interrupted");
+        if pointer_text(&row, "/owner") != crate::api::OWNER {
+            continue;
+        }
+        let quote = clip(&pointer_text(&row, "/text"), UNANSWERED_QUOTE_CHARS);
+        let body = format!("{UNANSWERED} \"{quote}\" Send it again if you still need it.");
+        let queued = QueuedReply {
+            text: &body,
+            keyboard: &Value::Null,
+            approval_id: None,
+            card_id: None,
+            existing_message: None,
+            dispatch: "background",
+        };
+        queue_outbound(store, &inbound_from_inbox(&row), &queued);
+    }
 }
 
 struct ReplyExtras {
@@ -3190,6 +3268,34 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
     extras
 }
 
+const REPLY_CUT: &str = "\u{2026} Open Nod for the rest.";
+
+fn fit_reply(reply: &str, limit: usize) -> String {
+    let reply = reply.trim();
+    if reply.encode_utf16().count() <= limit {
+        return reply.to_string();
+    }
+    let mut room = limit.saturating_sub(REPLY_CUT.encode_utf16().count());
+    let kept: String = reply
+        .chars()
+        .take_while(|character| {
+            let fits = character.len_utf16() <= room;
+            room = room.saturating_sub(character.len_utf16());
+            fits
+        })
+        .collect();
+    format!("{}{REPLY_CUT}", kept.trim_end())
+}
+
+fn reply_with_extras(reply: &str, extras: &str, limit: usize) -> String {
+    if extras.is_empty() {
+        return fit_reply(reply, limit);
+    }
+    let extras = fit_reply(extras, limit / 2);
+    let room = limit - extras.encode_utf16().count() - 2;
+    format!("{}\n\n{extras}", fit_reply(reply, room))
+}
+
 fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply: &str) {
     let reply = safe_reply_text(raw_reply);
     if reply.trim().is_empty() {
@@ -3202,12 +3308,7 @@ fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply:
     } else {
         WHATSAPP_LIMIT
     };
-    let body = if extras.text.is_empty() {
-        reply
-    } else {
-        format!("{reply}\n\n{}", extras.text)
-    };
-    let body = clip(&body, limit);
+    let body = reply_with_extras(&reply, &extras.text, limit);
     if body.is_empty() {
         return;
     }
@@ -3505,6 +3606,25 @@ fn spawn_outbox_sweeper(store: Arc<Store>, live: Arc<Live>) {
     });
 }
 
+fn inbound_from_inbox(row: &Value) -> Inbound {
+    Inbound {
+        provider: pointer_text(row, "/provider"),
+        account_id: pointer_text(row, "/accountId"),
+        sender_id: pointer_text(row, "/senderId"),
+        message_id: String::new(),
+        thread_id: pointer_text(row, "/threadId"),
+        topic_id: None,
+        text: String::new(),
+        reply_to: None,
+        sent_at: pointer_text(row, "/receivedAt"),
+        attachments: Vec::new(),
+        source_id: pointer_text(row, "/id"),
+        sender_name: String::new(),
+        sender_username: None,
+        pairing_code: None,
+    }
+}
+
 fn last_channel_target(store: &Store) -> Option<Inbound> {
     let mut best: Option<(String, Inbound)> = None;
     for provider in ["telegram", "whatsapp"] {
@@ -3551,23 +3671,7 @@ fn last_channel_target(store: &Store) -> Option<Inbound> {
         if best.as_ref().is_some_and(|(latest, _)| *latest >= received) {
             continue;
         }
-        let target = Inbound {
-            provider: provider.to_string(),
-            account_id: pointer_text(&row, "/accountId"),
-            sender_id: pointer_text(&row, "/senderId"),
-            message_id: String::new(),
-            thread_id: pointer_text(&row, "/threadId"),
-            topic_id: None,
-            text: String::new(),
-            reply_to: None,
-            sent_at: received.clone(),
-            attachments: Vec::new(),
-            source_id: pointer_text(&row, "/id"),
-            sender_name: String::new(),
-            sender_username: None,
-            pairing_code: None,
-        };
-        best = Some((received, target));
+        best = Some((received, inbound_from_inbox(&row)));
     }
     best.map(|(_, target)| target)
 }
@@ -3576,7 +3680,7 @@ pub fn queue_proactive(store: &Store, message_id: &str, text: &str) {
     let Some(target) = last_channel_target(store) else {
         return;
     };
-    let body = clip(
+    let body = fit_reply(
         &safe_reply_text(text),
         if target.provider == "telegram" {
             TELEGRAM_LIMIT
@@ -3890,11 +3994,15 @@ fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
                 if !enabled(&fresh) || doc_text(&fresh, "mode") == "webhook" {
                     break;
                 }
-                if let Ok(accepted) =
-                    accept_telegram_update(&store, crate::api::OWNER, update, &fresh)
-                    && !accepted.events.is_empty()
-                {
-                    run_events(&store, &live, &fresh, accepted.events);
+                match accept_telegram_update(&store, crate::api::OWNER, update, &fresh) {
+                    Ok(accepted) => run_events(&store, &live, &fresh, accepted.events),
+                    Err((status, message)) => {
+                        set_error(&store, &live, "telegram", Some(&message));
+                        if status >= 500 {
+                            thread::sleep(StdDuration::from_secs(5));
+                            break;
+                        }
+                    }
                 }
             }
             if updates.is_empty() {
@@ -4807,5 +4915,41 @@ mod tests {
             Some("uncertain")
         );
         assert!(!mock.base.is_empty());
+    }
+
+    #[test]
+    fn a_message_a_restart_left_unanswered_is_reported_once_and_never_rerun() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let row = |id: &str, state: &str| {
+            json!({
+                "id": id, "owner": crate::api::OWNER, "provider": "telegram", "accountId": "123456",
+                "senderId": "42", "threadId": "42", "text": "Find flights",
+                "receivedAt": iso_now(), "state": state
+            })
+        };
+        store.put(INBOX, "open", &row("open", RECEIVED)).unwrap();
+        store.put(INBOX, "done", &row("done", "submitted")).unwrap();
+        recover_inbox(&store);
+        recover_inbox(&store);
+        let replies = store.all(OUTBOX);
+        assert_eq!(replies.len(), 1);
+        assert!(pointer_text(&replies[0], "/text").contains("Find flights"));
+        assert_eq!(replies[0]["senderId"], json!("42"));
+        assert_eq!(
+            store.get(INBOX, "open").unwrap()["state"],
+            json!("interrupted")
+        );
+        assert!(store.all("turns").is_empty());
+    }
+
+    #[test]
+    fn a_long_reply_keeps_the_approval_question_and_says_it_was_cut() {
+        let question = "Approval needed: send it. Reply yes to allow it once.";
+        let body = reply_with_extras(&"\u{1f600}".repeat(5_000), question, TELEGRAM_LIMIT);
+        assert!(body.encode_utf16().count() <= TELEGRAM_LIMIT);
+        assert!(body.ends_with(question));
+        assert!(body.contains(REPLY_CUT));
+        assert_eq!(reply_with_extras("Short", "", TELEGRAM_LIMIT), "Short");
     }
 }

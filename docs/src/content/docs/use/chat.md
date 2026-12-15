@@ -212,7 +212,7 @@ While Nod works, the status line under the chat shows its work on your messages.
 
 While the message box is empty, **Stop** appears beside the send button while Nod is working. Select it to stop Nod. The send button stays in place and becomes available when you type a message.
 
-The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
+The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 

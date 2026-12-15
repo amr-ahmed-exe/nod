@@ -847,19 +847,7 @@ pub(crate) fn prepare_with_model(
             format!("The skill could not be prepared: {error} Nothing was saved."),
         )
     })?;
-    super::super::usage::record_llm_usage(
-        store,
-        live,
-        &outcome.provider,
-        &outcome.model_id,
-        "memory",
-        "Prepare a skill",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
-    );
+    super::super::usage::record_llm_usage(store, live, None, "memory", "Prepare a skill", &outcome);
     checked_draft(&outcome.text)
 }
 

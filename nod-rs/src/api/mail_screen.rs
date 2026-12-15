@@ -409,7 +409,7 @@ fn parse_access(reply: &str) -> Option<bool> {
         .as_bool()
 }
 
-fn ask_model(store: &Store, live: &Live, email: &Email) -> Result<bool, String> {
+fn ask_model(store: &Store, live: &Live, turn_id: &str, email: &Email) -> Result<bool, String> {
     let input =
         json!({ "email": { "from": email.from, "subject": email.subject, "text": email.text } });
     let history = vec![("user".to_string(), input.to_string())];
@@ -418,15 +418,10 @@ fn ask_model(store: &Store, live: &Live, email: &Email) -> Result<bool, String> 
     super::usage::record_llm_usage(
         store,
         live,
-        &outcome.provider,
-        &outcome.model_id,
+        (!turn_id.is_empty()).then_some(turn_id),
         "mail_check",
         "Mail safety check",
-        outcome.input_tokens,
-        outcome.output_tokens,
-        outcome.cost_usd,
-        &outcome.usage,
-        None,
+        &outcome,
     );
     parse_access(&outcome.text).ok_or_else(|| "the check model gave no valid answer".to_string())
 }
@@ -480,7 +475,7 @@ pub fn check_with_model(
                     {
                         Verdict::Unchecked(reason)
                     } else {
-                        match ask_model(store, live, &emails[index]) {
+                        match ask_model(store, live, turn_id, &emails[index]) {
                             Ok(true) => Verdict::Secret,
                             Ok(false) => Verdict::Plain,
                             Err(error) => {

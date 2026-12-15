@@ -73,6 +73,9 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
     thread::spawn(move || {
         chat::sweep_stranded_turns(store.as_ref(), &live, &booted_at);
         recover_interrupted(store.as_ref(), &live);
+        if let Err(error) = store.settle_interrupted_approvals(&booted_at) {
+            eprintln!("Could not settle the approvals a restart interrupted: {error}");
+        }
         let interval = tick_seconds();
         loop {
             let now = Utc::now();
@@ -168,6 +171,7 @@ fn run_due_with(
             continue;
         };
         let marker = watch_marker(store, &schedule);
+        let before = schedule.clone();
         let Some(action) = advance(&mut schedule, now) else {
             continue;
         };
@@ -180,21 +184,24 @@ fn run_due_with(
                         .is_some_and(|value| value == marker);
                     let succeeded = last_run_status(store, &id).as_deref() == Some("succeeded");
                     if unchanged && succeeded {
-                        let _ = store.put("schedules", &id, &schedule);
+                        let _ = store.save_changes("schedules", &id, &before, &schedule);
                         continue;
                     }
                     schedule["watchMarker"] = json!(marker);
                 }
                 let missed = missed_fires(&schedule, &due_at, now, late);
                 let note = late_note(&schedule, &due_at, now, missed.len(), late);
-                if store.put("schedules", &id, &schedule).is_err() {
+                if store
+                    .save_changes("schedules", &id, &before, &schedule)
+                    .is_err()
+                {
                     continue;
                 }
                 start(&id, schedule, claim, due_at, note, missed);
                 started += 1;
             }
             DueAction::Disabled => {
-                let _ = store.put("schedules", &id, &schedule);
+                let _ = store.save_changes("schedules", &id, &before, &schedule);
             }
         }
     }
@@ -453,9 +460,12 @@ fn begin_run(
         "status": "running",
         "questionMessageId": null
     });
+    let before = schedule.clone();
     schedule["activeRun"] = active.clone();
     schedule["jobId"] = json!(job_id);
-    store.put("schedules", id, &schedule).ok()?;
+    store
+        .save_changes("schedules", id, &before, &schedule)
+        .ok()?;
 
     let initial_run = json!({
         "id": run_id,
@@ -480,8 +490,7 @@ fn begin_run(
         "skipped": skipped
     });
     if store.put("schedule-runs", &run_id, &initial_run).is_err() {
-        schedule["activeRun"] = Value::Null;
-        let _ = store.put("schedules", id, &schedule);
+        release_active_run(store, id, &turn_id);
         return None;
     }
 
@@ -550,15 +559,10 @@ fn begin_run(
                     usage::record_llm_usage(
                         worker_store.as_ref(),
                         &worker_live,
-                        &outcome.provider,
-                        &outcome.model_id,
+                        Some(&worker_turn),
                         "schedule",
                         &worker_title,
-                        outcome.input_tokens,
-                        outcome.output_tokens,
-                        outcome.cost_usd,
-                        &outcome.usage,
-                        None,
+                        &outcome,
                     );
                     if let Some(failure) = agent_run.read_failure {
                         Err(failure)
@@ -684,15 +688,22 @@ fn finish_run(
 }
 
 fn release_active_run(store: &Store, schedule_id: &str, turn_id: &str) {
-    if let Some(mut schedule) = store.get("schedules", schedule_id)
-        && schedule
-            .get("activeRun")
-            .and_then(|active| active.get("turnId"))
+    let released = store.transition_doc_tx("schedules", schedule_id, |schedule| {
+        if schedule
+            .pointer("/activeRun/turnId")
             .and_then(Value::as_str)
-            == Some(turn_id)
+            != Some(turn_id)
+        {
+            return Ok(None);
+        }
+        let mut next = schedule.clone();
+        next["activeRun"] = Value::Null;
+        Ok(Some(next))
+    });
+    if let Err((status, error)) = released
+        && status != 404
     {
-        schedule["activeRun"] = Value::Null;
-        let _ = store.put("schedules", schedule_id, &schedule);
+        eprintln!("Could not release schedule {schedule_id} after its run: {error}");
     }
 }
 
@@ -805,14 +816,15 @@ pub fn stop(
     id: &str,
     turn_id: &str,
 ) -> Result<(), String> {
-    let Some(schedule) = store.get("schedules", id).filter(|schedule| {
+    let owned = store.get("schedules", id).is_some_and(|schedule| {
         schedule
             .get("owner")
             .and_then(Value::as_str)
             .is_none_or(|value| value == owner)
-    }) else {
+    });
+    if !owned {
         return Err("Schedule run not found.".to_string());
-    };
+    }
     let Some(mut run) = store
         .matching_field("schedule-runs", "turnId", &[turn_id.to_string()])
         .into_iter()
@@ -841,16 +853,7 @@ pub fn stop(
     run["status"] = json!("cancelled");
     run["error"] = json!("Stopped.");
     let _ = store.put("schedule-runs", &text(&run, "id"), &run);
-    let mut schedule = schedule;
-    if schedule
-        .get("activeRun")
-        .and_then(|active| active.get("turnId"))
-        .and_then(Value::as_str)
-        == Some(turn_id)
-    {
-        schedule["activeRun"] = Value::Null;
-        let _ = store.put("schedules", id, &schedule);
-    }
+    release_active_run(store, id, turn_id);
     live.broadcast(&json!({ "type": "refresh" }));
     Ok(())
 }

@@ -146,7 +146,7 @@ Secret scanning skips its generic keyword check in tests and fixtures. Known key
 
 The **Self-host bundle** workflow builds and checks the Linux AMD64 bundle on `main` when package, container, deployment, or bundled documentation inputs change. Pull requests do not export these release bundles. It also runs each Sunday and on request. To get a bundle for a specific revision, run that workflow on the revision.
 
-The **CI** workflow runs the web type check, Oxlint, the emoji policy check, the UI unit tests and the build, then verifies the Rust web manifest. On Windows and Linux it runs formatting, Clippy, the Rust tests and the contract tests against a disposable PostgreSQL database, then builds the headless crate with no default features. The **Security** workflow scans commits for secrets. The **Build desktop release** workflow repeats the Rust checks on the release commit before packaging.
+The **CI** workflow runs the web type check, Oxlint, the emoji policy check, the UI unit tests, the release script tests and the build, then verifies the Rust web manifest. On Windows and Linux it runs formatting, Clippy, the Rust tests, including the contract tests, against a disposable PostgreSQL database, then builds the headless crate with no default features. The **Security** workflow scans commits for secrets and audits the Rust, web and docs dependencies. It fails on a high or critical Node advisory, including one in a development dependency, because the web client is bundled from them. The **Build desktop release** workflow reuses the passing CI run for the same files, starts CI only when there is none, then packages.
 
 ## Write tests that catch real regressions
 
@@ -177,7 +177,7 @@ CI runs on pull requests and manual runs, not again after a merge to `main`; a d
 - The Rust unit and integration tests.
 - Clippy for the headless build with no default features.
 
-The release workflow repeats Clippy and the tests before packaging. The Windows job also needs NSIS from Chocolatey. The Linux packaging job needs WebKitGTK, GTK 3, libsoup 3 and JavaScriptCore development packages.
+The release workflow packages without repeating these checks. Its Windows job also needs NSIS from Chocolatey. The Linux packaging job needs WebKitGTK, GTK 3, libsoup 3 and JavaScriptCore development packages.
 
 ## Related resources
 

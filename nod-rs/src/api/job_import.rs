@@ -178,33 +178,6 @@ pub fn email_rows(emails: &[Value]) -> Vec<Value> {
     found
 }
 
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let hex = (bytes[index] == b'%')
-            .then(|| value.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        match hex {
-            Some(byte) => {
-                out.push(byte);
-                index += 3;
-            }
-            None => {
-                out.push(if bytes[index] == b'+' {
-                    b' '
-                } else {
-                    bytes[index]
-                });
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 fn unwrap_link(raw: &str, depth: usize) -> Option<String> {
     let raw = raw.trim().replace("&amp;", "&");
     if !(raw.starts_with("http://") || raw.starts_with("https://")) {
@@ -217,7 +190,7 @@ fn unwrap_link(raw: &str, depth: usize) -> Option<String> {
             let Some((_, value)) = pair.split_once('=') else {
                 continue;
             };
-            let value = percent_decode(value);
+            let value = crate::util::percent_decode(&value.replace('+', " "));
             if (value.starts_with("http://") || value.starts_with("https://"))
                 && let Some(inner) = unwrap_link(&value, depth + 1)
                 && job_link(&inner)

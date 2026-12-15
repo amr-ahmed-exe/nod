@@ -1,5 +1,6 @@
 use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc,
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, Offset, SecondsFormat, TimeZone,
+    Timelike, Utc,
 };
 use chrono_tz::Tz;
 use sha2::{Digest, Sha256};
@@ -263,6 +264,29 @@ pub fn is_uuid(value: &str) -> bool {
         })
 }
 
+pub fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let digit = |index: usize| {
+        bytes
+            .get(index)
+            .and_then(|byte| char::from(*byte).to_digit(16))
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let (Some(high), Some(low)) = (digit(index + 1), digit(index + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn derived_uuid(namespace: &str, source: &str) -> String {
     let hex = sha256_hex(format!("{namespace}:{source}").as_bytes());
     format!(
@@ -392,7 +416,10 @@ impl Cron {
                         let candidate = match zone_local(&start.timezone(), naive) {
                             LocalResult::Single(value) => value,
                             LocalResult::Ambiguous(first, _) => first,
-                            LocalResult::None => continue,
+                            LocalResult::None => match after_clock_gap(&start.timezone(), naive) {
+                                Some(value) => value,
+                                None => continue,
+                            },
                         };
                         if candidate > start {
                             return Some(candidate);
@@ -423,6 +450,11 @@ fn zone_local(tz: &Tz, naive: chrono::NaiveDateTime) -> LocalResult<DateTime<Tz>
     tz.from_local_datetime(&naive)
 }
 
+fn after_clock_gap(tz: &Tz, naive: chrono::NaiveDateTime) -> Option<DateTime<Tz>> {
+    let before = zone_local(tz, naive - chrono::Duration::days(1)).earliest()?;
+    Some(tz.from_utc_datetime(&(naive - before.offset().fix())))
+}
+
 fn parse_field(field: &str, minimum: u32, maximum: u32) -> Option<Vec<u32>> {
     let mut values = Vec::new();
     for part in field.split(',') {
@@ -448,11 +480,7 @@ fn parse_field(field: &str, minimum: u32, maximum: u32) -> Option<Vec<u32>> {
         if low < minimum || high > maximum || low > high {
             return None;
         }
-        let mut value = low;
-        while value <= high {
-            values.push(value);
-            value += step;
-        }
+        values.extend((low..=high).step_by(usize::try_from(step).ok()?));
     }
     values.sort_unstable();
     values.dedup();
@@ -526,5 +554,44 @@ mod tests {
         assert_eq!(try_random_base64url(32).unwrap_err(), RandomError);
         assert_eq!(try_random_hex(32).unwrap_err(), RandomError);
         assert_eq!(try_uuid().unwrap_err(), RandomError);
+    }
+
+    #[test]
+    fn a_time_the_clock_skips_runs_shifted_by_the_gap_that_day() {
+        let berlin = chrono_tz::Europe::Berlin;
+        let before = berlin.with_ymd_and_hms(2027, 3, 27, 12, 0, 0).unwrap();
+        let next = Cron::parse("30 2 * * *")
+            .unwrap()
+            .next_after(before)
+            .unwrap();
+        assert_eq!(
+            next,
+            berlin.with_ymd_and_hms(2027, 3, 28, 3, 30, 0).unwrap()
+        );
+        let hourly = Cron::parse("30 * * * *").unwrap();
+        let runs = hourly.next_runs(
+            berlin
+                .with_ymd_and_hms(2027, 3, 28, 1, 0, 0)
+                .unwrap()
+                .with_timezone(&Utc),
+            berlin,
+            3,
+        );
+        assert_eq!(runs[1] - runs[0], Duration::hours(1));
+        assert_eq!(runs[2] - runs[1], Duration::hours(1));
+    }
+
+    #[test]
+    fn a_cron_step_larger_than_the_range_ends_the_range() {
+        let cron = Cron::parse("59/4294967295 0 * * *").unwrap();
+        assert_eq!(cron.minutes, vec![59]);
+    }
+
+    #[test]
+    fn percent_decoding_survives_text_that_is_not_hex() {
+        assert_eq!(percent_decode("%D8%A7"), "\u{627}");
+        for value in ["%a\u{e9}", "%\u{4e2d}", "%", "%4", "%zz"] {
+            assert_eq!(percent_decode(value), value);
+        }
     }
 }

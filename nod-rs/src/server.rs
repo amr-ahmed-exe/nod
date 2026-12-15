@@ -556,7 +556,19 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
     let body = if body_bytes.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&body_bytes).unwrap_or(Value::Null)
+        match serde_json::from_slice(&body_bytes) {
+            Ok(body) => body,
+            Err(error) if content_type.starts_with("application/json") => {
+                send_json_error(
+                    request,
+                    400,
+                    &format!("The request body is not valid JSON: {error}"),
+                    cors_origin,
+                );
+                return;
+            }
+            Err(_) => Value::Null,
+        }
     };
     if contains_nul(&body)
         || path.contains('\0')
@@ -1256,35 +1268,13 @@ fn parse_query(query: &str) -> HashMap<String, String> {
             if key.is_empty() {
                 None
             } else {
-                Some((decode_query_component(key), decode_query_component(value)))
+                Some((
+                    crate::util::percent_decode(&key.replace('+', " ")),
+                    crate::util::percent_decode(&value.replace('+', " ")),
+                ))
             }
         })
         .collect()
-}
-
-fn decode_query_component(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'+' {
-            decoded.push(b' ');
-            index += 1;
-            continue;
-        }
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let high = (bytes[index + 1] as char).to_digit(16);
-            let low = (bytes[index + 2] as char).to_digit(16);
-            if let (Some(high), Some(low)) = (high, low) {
-                decoded.push((high * 16 + low) as u8);
-                index += 3;
-                continue;
-            }
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&decoded).to_string()
 }
 
 struct PageRequest {
@@ -1350,6 +1340,13 @@ fn find_web_root() -> Option<PathBuf> {
     None
 }
 
+fn is_web_path(relative: &str) -> bool {
+    !relative.contains(['\\', ':'])
+        && Path::new(relative)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
 fn serve_static(
     request: tiny_http::Request,
     path: &str,
@@ -1357,7 +1354,7 @@ fn serve_static(
     cors_origin: Option<&str>,
 ) {
     let relative = path.trim_start_matches('/');
-    if relative.contains("..") || relative.contains('\\') {
+    if !is_web_path(relative) {
         send_json_error(request, 404, "Not Found", cors_origin);
         return;
     }
@@ -2441,5 +2438,42 @@ mod tests {
             .into_response()
             .unwrap();
         assert_eq!(callback_no_state.status(), 401);
+    }
+
+    #[test]
+    fn static_paths_stay_under_the_web_root() {
+        for path in ["index.html", "assets/app.js", "src/web/chat.html"] {
+            assert!(is_web_path(path), "{path}");
+        }
+        for path in [
+            "C:/Windows/win.ini",
+            "C:secret.txt",
+            "../secret",
+            "assets/../../secret",
+            "assets\\..\\secret",
+            "index.html::$DATA",
+        ] {
+            assert!(!is_web_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_json_body_is_refused_before_the_route_runs() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let server = LocalServer::start_with_store(store).unwrap();
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let response = agent
+            .request(
+                "PATCH",
+                &format!("http://127.0.0.1:{}/api/computer-use", server.port),
+            )
+            .set(AUTH_HEADER_NAME, &server.auth_token)
+            .set("Content-Type", "application/json")
+            .send_string("{\"enabled\":")
+            .unwrap_err()
+            .into_response()
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert!(response.into_string().unwrap().contains("not valid JSON"));
     }
 }

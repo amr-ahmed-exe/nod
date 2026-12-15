@@ -199,6 +199,56 @@ fn model_setup(ctx: &Ctx) -> Reply {
     Reply::error(409, "Connect an AI provider before continuing.")
 }
 
+fn selection_works(state: &Value) -> bool {
+    let Some(selected) = state
+        .pointer("/selection/connectionId")
+        .and_then(Value::as_str)
+        .filter(|id| *id != super::DEMO_CONNECTION)
+    else {
+        return false;
+    };
+    state["connections"].as_array().is_some_and(|connections| {
+        connections.iter().any(|connection| {
+            connection["id"].as_str() == Some(selected)
+                && connection["status"].as_str() == Some("connected")
+        })
+    })
+}
+
+fn select_if_needed(
+    state: &mut Value,
+    connection_id: &str,
+    models: &[crate::llm::ModelChoiceMeta],
+) -> bool {
+    let Some(first) = models.first().filter(|_| !selection_works(state)) else {
+        return false;
+    };
+    let effort = if first.efforts.is_empty() || first.efforts.contains(&"high") {
+        "high"
+    } else {
+        first.efforts[0]
+    };
+    state["selection"] = json!({
+        "connectionId": connection_id,
+        "modelId": first.id,
+        "effort": effort
+    });
+    true
+}
+
+fn save_connected(
+    ctx: &Ctx,
+    state: &mut Value,
+    connection_id: &str,
+    models: &[crate::llm::ModelChoiceMeta],
+) {
+    let selected = select_if_needed(state, connection_id, models);
+    ctx.store.set_setting("models", state);
+    if selected {
+        super::model_check::start(ctx.store, &state["selection"]);
+    }
+}
+
 fn model_key(ctx: &Ctx) -> Reply {
     let provider = ctx
         .body
@@ -220,8 +270,13 @@ fn model_key(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Enter the API key.");
     }
 
-    let models = match crate::llm::list_model_choices(&provider, &key, &ctx.body) {
-        Ok(models) if !models.is_empty() => models,
+    let listed = if provider == "elevenlabs" {
+        crate::speech::check_elevenlabs_key(&key).map(|()| Vec::new())
+    } else {
+        crate::llm::list_model_choices(&provider, &key, &ctx.body)
+    };
+    let models = match listed {
+        Ok(models) if !models.is_empty() || provider == "elevenlabs" => models,
         Ok(_) => {
             return Reply::error(
                 502,
@@ -259,14 +314,7 @@ fn model_key(ctx: &Ctx) -> Reply {
     } else {
         state["connections"] = json!([connection]);
     }
-    let first = models.first().map(|m| m.id.clone()).unwrap_or_default();
-    state["selection"] = json!({
-        "connectionId": connection_id,
-        "modelId": first,
-        "effort": "high"
-    });
-    ctx.store.set_setting("models", &state);
-    super::model_check::start(ctx.store, &state["selection"]);
+    save_connected(ctx, &mut state, &connection_id, &models);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -331,13 +379,7 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     } else {
         state["connections"] = json!([connection]);
     }
-    state["selection"] = json!({
-        "connectionId": connection_id,
-        "modelId": models.first().map(|model| model.id.clone()).unwrap_or_default(),
-        "effort": "high"
-    });
-    ctx.store.set_setting("models", &state);
-    super::model_check::start(ctx.store, &state["selection"]);
+    save_connected(ctx, &mut state, &connection_id, &models);
     ctx.refresh();
     Reply::ok(models_view(ctx.store))
 }
@@ -689,6 +731,31 @@ mod tests {
         assert!(
             validate_preferences_patch(&json!({ "rules": "a".repeat(MOST_RULE_CHARACTERS + 1) }))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_new_key_keeps_a_working_model_selection() {
+        let models = vec![crate::llm::ModelChoiceMeta {
+            id: "new-model".to_string(),
+            name: "New".to_string(),
+            efforts: vec!["low", "medium"],
+            images: false,
+            context_window: 1000,
+            pricing: None,
+        }];
+        let mut state = json!({
+            "connections": [{ "id": "chat", "status": "connected" }, { "id": "new", "status": "connected" }],
+            "selection": { "connectionId": "chat", "modelId": "kept", "effort": "high" }
+        });
+        assert!(!select_if_needed(&mut state, "new", &models));
+        assert_eq!(state["selection"]["modelId"], json!("kept"));
+        state["connections"][0]["status"] = json!("reconnect");
+        assert!(!select_if_needed(&mut state, "new", &[]));
+        assert!(select_if_needed(&mut state, "new", &models));
+        assert_eq!(
+            state["selection"],
+            json!({ "connectionId": "new", "modelId": "new-model", "effort": "low" })
         );
     }
 }

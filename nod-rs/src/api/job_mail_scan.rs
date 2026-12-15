@@ -278,34 +278,13 @@ fn push_expanded(link: &str, depth: usize, out: &mut Vec<String>) {
     if let Some((_, query)) = link.split_once('?') {
         for pair in query.split('&') {
             if let Some((_, value)) = pair.split_once('=') {
-                let decoded = percent_decode(value);
+                let decoded = crate::util::percent_decode(value);
                 if decoded.starts_with("http://") || decoded.starts_with("https://") {
                     push_expanded(&decoded, depth + 1, out);
                 }
             }
         }
     }
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Some(byte) = std::str::from_utf8(&bytes[index + 1..index + 3])
-                .ok()
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
-            out.push(byte);
-            index += 3;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
 }
 
 pub fn mail_of(message: &Value) -> Option<Mail> {
@@ -625,7 +604,7 @@ pub fn profile_keys(links: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
         if host.is_empty() || !within(&host, "linkedin.com") {
             continue;
         }
-        let decoded = percent_decode(link);
+        let decoded = crate::util::percent_decode(link);
         let mut rest = decoded.as_str();
         while let Some(index) = rest.find("ACoAA") {
             let candidate: String = rest[index..]

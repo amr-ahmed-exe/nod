@@ -95,6 +95,10 @@ pub struct ModelChoiceMeta {
 
 #[derive(Debug, Clone, Copy)]
 pub enum StreamEvent<'a> {
+    Unfinished {
+        outcome: &'a CompletionOutcome,
+        error: &'a str,
+    },
     Step(&'a str),
     Thinking(&'a str),
     Delta(&'a str),
@@ -314,7 +318,6 @@ pub struct ToolExecResult {
 struct CandidateOutput {
     text: String,
     thinking: String,
-    rounds: Vec<RoundUsage>,
 }
 
 struct CandidateError {
@@ -1230,6 +1233,7 @@ fn run_candidate_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -1271,6 +1275,7 @@ where
             on_event,
             on_tool,
             stopped,
+            spent,
         );
     }
     if candidate.provider == "anthropic" {
@@ -1284,6 +1289,7 @@ where
             on_event,
             on_tool,
             stopped,
+            spent,
         );
     }
     if candidate.provider == "google" {
@@ -1297,6 +1303,7 @@ where
             on_event,
             on_tool,
             stopped,
+            spent,
         );
     }
     let base = if candidate.provider == "compatible" || candidate.provider == "bifrost" {
@@ -1337,6 +1344,7 @@ where
         on_event,
         on_tool,
         stopped,
+        spent,
     )
 }
 
@@ -1399,6 +1407,39 @@ where
     )
 }
 
+fn spent_outcome(
+    connections: &[Value],
+    candidate: &ModelCandidate,
+    rounds: &[RoundUsage],
+) -> CompletionOutcome {
+    let (cost_usd, pricing) = if candidate.claude.is_some() {
+        (PLAN_COST, "plan")
+    } else {
+        let catalog = catalog_pricing(connections, &candidate.connection_id, &candidate.model_id);
+        match prices::price_rounds(catalog.as_ref(), rounds) {
+            Some(costed) if costed.reported => (costed.usd, "reported"),
+            Some(costed) => (costed.usd, "catalog"),
+            None if is_free_model(&candidate.provider, &candidate.model_id) => (0.0, "catalog"),
+            None => (f64::NAN, "unpriced"),
+        }
+    };
+    CompletionOutcome {
+        text: String::new(),
+        thinking: String::new(),
+        provider: candidate.provider.clone(),
+        model_id: candidate.model_id.clone(),
+        switched_from: None,
+        input_tokens: rounds.iter().map(|round| round.input).sum(),
+        output_tokens: rounds.iter().map(|round| round.output).sum(),
+        cost_usd,
+        usage: UsageNote {
+            cache_read: rounds.iter().map(|round| round.cache_read).sum(),
+            cache_write: rounds.iter().map(|round| round.cache_write).sum(),
+            pricing,
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn complete_with_tools_stream<E, H, S>(
     store: &Store,
@@ -1454,6 +1495,7 @@ where
             candidate.model_id
         );
         on_event(StreamEvent::Step(&label));
+        let mut spent: Vec<RoundUsage> = Vec::new();
         let mut attempt = run_candidate_with_tools(
             candidate,
             history,
@@ -1463,6 +1505,7 @@ where
             &mut on_event,
             &mut on_tool,
             &stopped,
+            &mut spent,
         );
         if let Err(ref err) = attempt
             && !err.emitted_any
@@ -1478,59 +1521,35 @@ where
                 &mut on_event,
                 &mut on_tool,
                 &stopped,
+                &mut spent,
             );
         }
         match attempt {
             Ok(out) => {
                 let sys_chars: u64 = system_prompt.map(estimate_tokens).unwrap_or(0);
                 let hist_tokens: u64 = history.iter().map(|(_, m)| estimate_tokens(m)).sum();
-                let mut rounds = out.rounds;
-                if rounds.iter().all(RoundUsage::is_empty) {
-                    rounds = vec![RoundUsage {
+                if spent.iter().all(RoundUsage::is_empty) {
+                    spent = vec![RoundUsage {
                         input: (sys_chars + hist_tokens).max(1),
                         output: (estimate_tokens(&out.text) + estimate_tokens(&out.thinking))
                             .max(1),
                         ..RoundUsage::default()
                     }];
                 }
-                let input_tokens = rounds.iter().map(|round| round.input).sum::<u64>();
-                let output_tokens = rounds.iter().map(|round| round.output).sum::<u64>();
-                let cache_read = rounds.iter().map(|round| round.cache_read).sum::<u64>();
-                let cache_write = rounds.iter().map(|round| round.cache_write).sum::<u64>();
-                let (cost_usd, pricing) = if candidate.claude.is_some() {
-                    (PLAN_COST, "plan")
-                } else {
-                    let catalog = catalog_pricing(
-                        &connections,
-                        &candidate.connection_id,
-                        &candidate.model_id,
-                    );
-                    match prices::price_rounds(catalog.as_ref(), &rounds) {
-                        Some(costed) if costed.reported => (costed.usd, "reported"),
-                        Some(costed) => (costed.usd, "catalog"),
-                        None if is_free_model(&candidate.provider, &candidate.model_id) => {
-                            (0.0, "catalog")
-                        }
-                        None => (f64::NAN, "unpriced"),
-                    }
-                };
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
-                    provider: candidate.provider.clone(),
-                    model_id: candidate.model_id.clone(),
                     switched_from: if index > 0 { Some(primary_name) } else { None },
-                    input_tokens,
-                    output_tokens,
-                    cost_usd,
-                    usage: UsageNote {
-                        cache_read,
-                        cache_write,
-                        pricing,
-                    },
+                    ..spent_outcome(&connections, candidate, &spent)
                 });
             }
             Err(err) => {
+                if !spent.iter().all(RoundUsage::is_empty) {
+                    on_event(StreamEvent::Unfinished {
+                        outcome: &spent_outcome(&connections, candidate, &spent),
+                        error: &err.message,
+                    });
+                }
                 if err.message == TURN_STOPPED {
                     return Err(err.message);
                 }
@@ -1869,6 +1888,7 @@ fn run_openai_tool_loop<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -1904,7 +1924,6 @@ where
     let mut emitted_any = false;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
-    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut ran_tool = false;
 
     for round in 0..rounds {
@@ -1924,7 +1943,7 @@ where
         if out.emitted_delta {
             emitted_any = true;
         }
-        rounds_used.push(out.usage);
+        spent.push(out.usage);
         if !out.thinking.is_empty() {
             if !all_thinking.is_empty() {
                 all_thinking.push('\n');
@@ -1943,7 +1962,6 @@ where
             return Ok(CandidateOutput {
                 text: final_text,
                 thinking: all_thinking,
-                rounds: rounds_used,
             });
         }
 
@@ -1994,7 +2012,6 @@ where
     Ok(CandidateOutput {
         text: last_answer,
         thinking: all_thinking,
-        rounds: rounds_used,
     })
 }
 
@@ -2343,6 +2360,7 @@ fn anthropic_complete_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -2369,6 +2387,7 @@ where
         on_event,
         on_tool,
         stopped,
+        spent,
     )
 }
 
@@ -2383,6 +2402,7 @@ fn anthropic_rounds<E, H, S, P>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -2413,7 +2433,6 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
 
@@ -2432,7 +2451,7 @@ where
             emitted_any,
         })?;
 
-        rounds_used.push(
+        spent.push(
             value
                 .get("usage")
                 .map(RoundUsage::from_anthropic)
@@ -2513,7 +2532,6 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                rounds: rounds_used,
             });
         }
 
@@ -2537,7 +2555,6 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        rounds: rounds_used,
     })
 }
 
@@ -2552,6 +2569,7 @@ fn google_complete_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -2587,7 +2605,6 @@ where
         .collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
-    let mut rounds_used: Vec<RoundUsage> = Vec::new();
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
     let url =
@@ -2616,7 +2633,7 @@ where
             emitted_any,
         })?;
 
-        rounds_used.push(
+        spent.push(
             value
                 .get("usageMetadata")
                 .map(RoundUsage::from_gemini)
@@ -2674,7 +2691,6 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
-                rounds: rounds_used,
             });
         }
 
@@ -2701,7 +2717,6 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
-        rounds: rounds_used,
     })
 }
 
@@ -3028,7 +3043,7 @@ mod tests {
             &mut |evt| match evt {
                 StreamEvent::Delta(d) => streamed_text.push_str(d),
                 StreamEvent::Thinking(t) => seen_think = t.to_string(),
-                StreamEvent::Step(_) => {}
+                StreamEvent::Step(_) | StreamEvent::Unfinished { .. } => {}
             },
         )
         .unwrap();
@@ -3603,6 +3618,7 @@ mod tests {
         ]
         .into_iter();
         let mut sent = Vec::new();
+        let mut spent = Vec::new();
         let result = anthropic_rounds(
             "claude-test",
             Some(&system),
@@ -3620,14 +3636,15 @@ mod tests {
                 is_error: false,
             },
             &|| false,
+            &mut spent,
         );
         let out = match result {
             Ok(out) => out,
             Err(error) => panic!("{}", error.message),
         };
         assert_eq!(out.text, "Done.");
-        assert_eq!(out.rounds[0].cache_write, 900);
-        assert_eq!(out.rounds[1].cache_read, 900);
+        assert_eq!(spent[0].cache_write, 900);
+        assert_eq!(spent[1].cache_read, 900);
 
         let mark = json!({ "type": "ephemeral" });
         assert_eq!(sent.len(), 2);
