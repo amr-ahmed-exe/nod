@@ -126,8 +126,6 @@ jobs:
     environment: release
     env:
       NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
-      NOD_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
-      NOD_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@v4
@@ -167,6 +165,8 @@ jobs:
         env:
           NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
           NOD_SIGNING_MODE: ${{ needs.plan.outputs.signing_mode }}
+          NOD_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          NOD_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: node desktop/scripts/build-release.mjs windows --version "$env:NOD_DESKTOP_VERSION" --out dist/windows
 
       - name: Save the Windows assets
