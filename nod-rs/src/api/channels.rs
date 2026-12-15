@@ -3162,6 +3162,9 @@ fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: 
     };
     send_reply(store, live, inbound, &reply);
     settle_inbound(store, &inbound.source_id, "submitted");
+    if let Some(thread) = main_thread(store) {
+        super::chat::summarize_chat(store, live, &thread);
+    }
 }
 
 fn settle_inbound(store: &Store, id: &str, state: &str) {

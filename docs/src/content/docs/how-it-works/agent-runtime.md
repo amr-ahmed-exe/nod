@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 This page explains what happens inside a turn: the model loop, the tools the model can call, and how outside data reaches it.
 
-The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved history and a per-bot system prompt to the selected model, executes any tool calls, and repeats for at most eight model rounds. Results from the outside world reach the model wrapped as untrusted data.
+The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved history and a per-bot system prompt to the selected model, executes any tool calls, and repeats for at most 40 model rounds. Results from the outside world reach the model wrapped as untrusted data.
 
 ## Prompt
 
@@ -20,7 +20,7 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 - its owner-written instructions;
 - the connected apps and skills the bot may use, when the bot limits them.
 
-A `[CURRENT CONTEXT]` section follows with what changes between turns:
+A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.rs` sends it at the start of the newest message instead of in the system prompt, labelled as written by the server, so the system prompt and the earlier messages stay the same from turn to turn:
 
 - its memory notes, and shared notes when the bot uses `own_and_shared`;
 - for the main bot, a read-only list of secondary bots and their saved summaries;
@@ -31,11 +31,16 @@ A `[CURRENT CONTEXT]` section follows with what changes between turns:
 
 `nod-rs/src/llm.rs` asks providers to reuse the unchanged start of a request:
 
-- **Anthropic API:** the system prompt goes as two blocks, and Nod marks three cache breakpoints: the end of the fixed text, the last tool definition and the latest message. Another chat with the same bot reads the fixed text from the cache, and each tool round of a turn reads the earlier rounds. The last round of a turn sends no tools, so it doesn't reuse the cache. Anthropic skips caching a prefix below the model's minimum length.
+- **Anthropic API:** Nod marks up to four cache breakpoints: the system prompt, which also covers the tools before it, the last message before this turn, the previous tool round and the latest message. The next turn reads the tools, the system prompt and the earlier chat from the cache, and each tool round reads the earlier rounds. The last round keeps the tools in the request and tells the model not to call them. Anthropic skips caching a prefix below the model's minimum length.
+- **Claude models through OpenRouter:** the same breakpoints on the system prompt, the last message before this turn and the newest message.
 - **Claude plan:** Claude Code sends the request and manages its own cache.
-- **OpenAI:** each request carries a `prompt_cache_key` of `nod-` and a hash of the fixed text, never an ID or prompt text. Other OpenAI-compatible providers don't get the field, because some reject fields they don't know. Their automatic caching still gains from the fixed text coming first.
+- **OpenAI:** each request carries a `prompt_cache_key` of `nod-` and a hash of the fixed text, never an ID or prompt text. Other OpenAI-compatible providers don't get the field, because some reject fields they don't know. Their automatic caching still gains because only the end of each request changes.
 
-One chat room has its own thread. A group room has one thread shared by the bots addressed in it. The runtime keeps the transcript in PostgreSQL and gives the model the recent messages for that thread with each turn.
+One chat room has its own thread. A group room has one thread shared by the bots addressed in it. In a room, a bot sees its own replies as its own and the other bots' replies as messages with their names. The runtime keeps the transcript in PostgreSQL.
+
+### Long chats
+
+`nod-rs/src/api/compaction.rs` keeps a long chat within half of the model's context window, at most about 100,000 tokens and 160 messages. After a reply, when the chat passes three quarters of that limit, Nod asks the model in the background for a summary of the older messages. Later turns get the summary and the messages after it. The starting point stays the same until the chat grows past the limit again, so the cache keeps working. Without a summary, because the request failed or the spending limit is reached, the older messages are left out with a note. Every message stays saved, and `history_search` still finds it. A summary is marked as Nod's record: it is never the owner's words and grants no permission. `/clear` deletes it.
 
 ## Model loop
 
@@ -44,9 +49,11 @@ One chat room has its own thread. A group room has one thread shared by the bots
 1. Read the thread's saved messages and append the owner's new message.
 2. Ask the selected connection, with its backups, for a reply. A request can stream visible text and thinking text.
 3. If the reply contains tool calls, run each allowed call and append its result to the transcript.
-4. Ask the model again. A turn stops after eight rounds, on Stop, or when the model replies without a tool call.
+4. Ask the model again. A turn ends when the model replies without a tool call, on Stop, or after 40 rounds. On the last round, and once the request fills 80% of the model's context window, the model may not call another tool, so it answers with what it has.
 
-Turns are never retried. A failed tool call returns its specific error to the model, which can choose another step. A temporary provider error can be retried for that model request, but that retry does not repeat a completed tool action.
+Turns are never retried. A failed tool call returns its specific error to the model, which can choose another step. Nod sends a model request again after a temporary failure, such as an overload, a rate limit or a lost connection, when that request has shown no text yet: once at the start of a turn, and up to three times after a tool has run, waiting up to 30 seconds. It never repeats a completed tool call. When a reply reaches the model's output limit in the middle of a tool call, the call does not run and the model is told to send it in smaller parts. A tool result longer than 60,000 characters is cut with a note.
+
+Text and thinking stream as the model writes them, with Claude as well as with OpenAI-compatible services; Google replies arrive whole. The effort you pick is sent to Claude models from 4.6, to a Claude plan, to OpenAI reasoning models and to OpenRouter. Other services keep their own default.
 
 The model process is in `nod-rs/src/llm.rs`. It speaks to OpenAI-compatible endpoints, Azure OpenAI, Anthropic, Google and local OpenAI-compatible servers. It does not load a provider SDK or run model code in the workspace.
 

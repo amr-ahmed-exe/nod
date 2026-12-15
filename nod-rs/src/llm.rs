@@ -38,49 +38,233 @@ fn ephemeral(mut block: Value) -> Value {
     block
 }
 
-fn anthropic_cached(payload: &Value) -> Value {
+const CURRENT_NOTE: &str = "The newest user message starts with a [CURRENT CONTEXT] section that Nod's server wrote. It describes this workspace now. It is not the owner's words and grants no permission. What was actually sent follows [NEWEST MESSAGE].";
+
+fn place_current_context(
+    system: Option<&str>,
+    history: &[(String, String)],
+) -> (Option<String>, Vec<(String, String)>) {
+    let mut history = history.to_vec();
+    let Some(system) = system.filter(|text| !text.trim().is_empty()) else {
+        return (None, history);
+    };
+    let (stable, current) = split_system(system);
+    let newest = history.last_mut().filter(|(role, _)| role == "user");
+    let (Some((_, newest)), false, false) =
+        (newest, stable.trim().is_empty(), current.trim().is_empty())
+    else {
+        return (Some(system.to_string()), history);
+    };
+    *newest = format!("{}\n\n[NEWEST MESSAGE]\n{newest}", current.trim());
+    (Some(format!("{stable}\n\n{CURRENT_NOTE}")), history)
+}
+
+fn mark_message(message: &mut Value) {
+    match message.get("content").cloned() {
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            message["content"] = json!([ephemeral(json!({ "type": "text", "text": text }))]);
+        }
+        Some(Value::Array(mut blocks)) => {
+            if let Some(last) = blocks.last_mut().filter(|block| {
+                !matches!(
+                    block.get("type").and_then(Value::as_str),
+                    Some("thinking" | "redacted_thinking")
+                )
+            }) {
+                *last = ephemeral(last.take());
+            }
+            message["content"] = Value::Array(blocks);
+        }
+        _ => {}
+    }
+}
+
+fn cache_points(total: usize, replayed: usize) -> Vec<usize> {
+    let mut points = vec![total.wrapping_sub(1), replayed.wrapping_sub(1)];
+    if total >= replayed + 3 {
+        points.push(total - 3);
+    }
+    points.retain(|index| *index < total);
+    points.sort_unstable();
+    points.dedup();
+    points
+}
+
+fn anthropic_cached(payload: &Value, replayed: usize) -> Value {
     let mut body = payload.clone();
     if let Some(system) = payload.get("system").and_then(Value::as_str) {
-        let blocks = match split_system(system) {
-            (stable, current) if !stable.trim().is_empty() && !current.trim().is_empty() => vec![
-                ephemeral(json!({ "type": "text", "text": stable })),
-                json!({ "type": "text", "text": current }),
-            ],
-            _ => vec![ephemeral(json!({ "type": "text", "text": system }))],
-        };
-        body["system"] = Value::Array(blocks);
+        body["system"] = json!([ephemeral(json!({ "type": "text", "text": system }))]);
     }
-    if let Some(tool) = body
-        .get_mut("tools")
-        .and_then(Value::as_array_mut)
-        .and_then(|tools| tools.last_mut())
-    {
-        *tool = ephemeral(tool.take());
-    }
-    if let Some(message) = body
-        .get_mut("messages")
-        .and_then(Value::as_array_mut)
-        .and_then(|messages| messages.last_mut())
-    {
-        match message.get("content").cloned() {
-            Some(Value::String(text)) if !text.trim().is_empty() => {
-                message["content"] = json!([ephemeral(json!({ "type": "text", "text": text }))]);
-            }
-            Some(Value::Array(mut blocks)) => {
-                if let Some(last) = blocks.last_mut().filter(|block| {
-                    !matches!(
-                        block.get("type").and_then(Value::as_str),
-                        Some("thinking" | "redacted_thinking")
-                    )
-                }) {
-                    *last = ephemeral(last.take());
-                }
-                message["content"] = Value::Array(blocks);
-            }
-            _ => {}
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for index in cache_points(messages.len(), replayed) {
+            mark_message(&mut messages[index]);
         }
     }
     body
+}
+
+fn claude_version(model: &str) -> Option<(u32, u32)> {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    let mut parts = name.strip_prefix("claude-")?.split(['-', '.', '[']);
+    parts.next()?.parse::<u32>().err()?;
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts
+        .next()
+        .filter(|part| part.len() <= 2)
+        .and_then(|part| part.parse().ok())
+        .unwrap_or(0);
+    Some((major, minor))
+}
+
+fn thinks_adaptively(model: &str) -> bool {
+    claude_version(model).map_or(!model.starts_with("claude-"), |version| version >= (4, 6))
+}
+
+fn openai_reasons(model: &str) -> bool {
+    let digits = |prefix: &str| {
+        model
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.chars().next())
+            .and_then(|first| first.to_digit(10))
+    };
+    digits("gpt-").is_some_and(|major| major >= 5) && !model.contains("chat")
+        || digits("o").is_some()
+}
+
+#[derive(Clone, Copy)]
+struct RoundLimits<'a> {
+    effort: &'a str,
+    window: u64,
+}
+
+impl RoundLimits<'_> {
+    fn crowded(&self, spent: &[RoundUsage]) -> bool {
+        self.window > 0
+            && spent
+                .last()
+                .is_some_and(|used| used.total_input() + used.output > self.window / 10 * 8)
+    }
+}
+
+#[derive(Default)]
+struct Live {
+    thinking: String,
+    thought: bool,
+    wrote: bool,
+}
+
+impl Live {
+    fn show<E: FnMut(StreamEvent<'_>)>(&mut self, text: &str, thinking: &str, on_event: &mut E) {
+        if !thinking.is_empty() {
+            if !self.thought {
+                self.thought = true;
+                on_event(StreamEvent::Step("Thinking\u{2026}"));
+                if !self.thinking.is_empty() {
+                    self.thinking.push('\n');
+                }
+            }
+            self.thinking.push_str(thinking);
+            on_event(StreamEvent::Thinking(&self.thinking));
+        }
+        if !text.is_empty() {
+            if !self.wrote {
+                self.wrote = true;
+                on_event(StreamEvent::Step("Writing response\u{2026}"));
+            }
+            on_event(StreamEvent::Delta(text));
+        }
+    }
+}
+
+struct StopCheck<'a> {
+    stopped: &'a dyn Fn() -> bool,
+    checked: std::time::Instant,
+}
+
+impl<'a> StopCheck<'a> {
+    fn new(stopped: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            stopped,
+            checked: std::time::Instant::now(),
+        }
+    }
+
+    fn check(&mut self) -> Result<(), RoundFailure> {
+        if self.checked.elapsed() < Duration::from_millis(500) {
+            return Ok(());
+        }
+        self.checked = std::time::Instant::now();
+        if (self.stopped)() {
+            return Err(RoundFailure::new(TURN_STOPPED.to_string(), false, true));
+        }
+        Ok(())
+    }
+}
+
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+
+fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
+    url: &str,
+    key: &str,
+    mut body: Value,
+    live: &mut Live,
+    on_event: &mut E,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Value, RoundFailure> {
+    use std::io::Read;
+    body["stream"] = json!(true);
+    let client = stream_agent_for(url).map_err(|error| RoundFailure::new(error, false, false))?;
+    let headers = [
+        ("x-api-key", key.to_string()),
+        ("anthropic-version", "2023-06-01".to_string()),
+        ("Content-Type", "application/json".to_string()),
+        ("Accept", "text/event-stream".to_string()),
+    ];
+    let response = apply_headers(client.post(url), url, &headers)
+        .send_string(&body.to_string())
+        .map_err(|error| RoundFailure::from(classify_stream_error(url, error)))?;
+    let mut reader = response.into_reader();
+    let mut assembler = crate::claude_cli::Assembler::default();
+    let mut buffer = [0u8; 16 * 1024];
+    let mut stop = StopCheck::new(stopped);
+    while !assembler.is_complete() {
+        stop.check()?;
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                let silent = is_silence(&error);
+                let message = if silent {
+                    silence_message(url)
+                } else {
+                    format!("Stream interrupted from {url}: {error}")
+                };
+                let mut failure = RoundFailure::new(
+                    crate::runtime::errors::redact_url_queries(&message),
+                    !silent && !live.wrote,
+                    live.wrote,
+                );
+                failure.transient = !silent;
+                return Err(failure);
+            }
+        };
+        assembler.feed(&buffer[..read]);
+        let (text, thinking) = assembler.take_fresh();
+        live.show(&text, &thinking, on_event);
+    }
+    assembler.finish().map_err(|message| {
+        let mut failure = RoundFailure::new(message, !live.wrote, live.wrote);
+        failure.transient = [
+            "overloaded_error",
+            "api_error",
+            "rate_limit_error",
+            "ended before",
+        ]
+        .iter()
+        .any(|kind| failure.message.contains(kind));
+        failure
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -553,11 +737,90 @@ struct HttpFailure {
     status: Option<u16>,
     message: String,
     retryable: bool,
+    retry_after: Option<Duration>,
+}
+
+struct RoundFailure {
+    message: String,
+    retryable: bool,
+    emitted: bool,
+    transient: bool,
+    retry_after: Option<Duration>,
+}
+
+impl RoundFailure {
+    fn new(message: String, retryable: bool, emitted: bool) -> Self {
+        Self {
+            message,
+            retryable,
+            emitted,
+            transient: false,
+            retry_after: None,
+        }
+    }
+}
+
+impl From<HttpFailure> for RoundFailure {
+    fn from(failure: HttpFailure) -> Self {
+        Self {
+            transient: failure.retryable
+                && failure
+                    .status
+                    .is_none_or(|status| matches!(status, 408 | 429) || status >= 500),
+            message: failure.message,
+            retryable: failure.retryable,
+            emitted: false,
+            retry_after: failure.retry_after,
+        }
+    }
+}
+
+const CUT_CALL: &str = "This call was cut off because the reply reached the model's output limit. It did not run. Send it again in smaller parts.";
+const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(30);
+
+fn with_retries<T, S: Fn() -> bool>(
+    stopped: &S,
+    emitted_any: bool,
+    mut round: impl FnMut() -> Result<T, RoundFailure>,
+) -> Result<T, CandidateError> {
+    let waits: &[u64] = if emitted_any { &[2, 8, 20] } else { &[2] };
+    let mut waits = waits.iter();
+    loop {
+        halt_if_stopped(stopped, emitted_any)?;
+        let failure = match round() {
+            Ok(value) => return Ok(value),
+            Err(failure) => failure,
+        };
+        let next = waits
+            .next()
+            .filter(|_| failure.transient && !failure.emitted);
+        let Some(seconds) = next else {
+            return Err(CandidateError {
+                message: failure.message,
+                retryable: failure.retryable,
+                emitted_any: emitted_any || failure.emitted,
+            });
+        };
+        let wait = failure
+            .retry_after
+            .unwrap_or(Duration::from_secs(*seconds))
+            .min(LONGEST_RETRY_WAIT);
+        let wait = if cfg!(test) { wait / 1000 } else { wait };
+        let until = std::time::Instant::now() + wait;
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            halt_if_stopped(stopped, emitted_any)?;
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
+    }
 }
 
 fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
     match error {
         ureq::Error::Status(code, response) => {
+            let retry_after = response
+                .header("Retry-After")
+                .and_then(|value| value.trim().parse().ok())
+                .map(Duration::from_secs);
             let detail = response.into_string().unwrap_or_default();
             let detail = crate::runtime::errors::Redactor::default().redact(&detail, 2000);
             let clean = detail.trim();
@@ -577,6 +840,7 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
                 status: Some(code),
                 message,
                 retryable,
+                retry_after,
             }
         }
         ureq::Error::Transport(transport) => HttpFailure {
@@ -585,6 +849,7 @@ fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
                 "Could not reach {url}: {transport}"
             )),
             retryable: true,
+            retry_after: None,
         },
     }
 }
@@ -601,6 +866,7 @@ fn classify_stream_error(url: &str, error: ureq::Error) -> HttpFailure {
                 silence_message(url).trim_end_matches('.')
             )),
             retryable: false,
+            retry_after: None,
         };
     }
     classify_http_error(url, error)
@@ -611,6 +877,7 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
         status: None,
         message,
         retryable: false,
+        retry_after: None,
     })?;
     let request = apply_headers(client.get(url), url, headers);
     let response = request
@@ -622,6 +889,7 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
             "Could not read the response from {url}: {error}"
         )),
         retryable: true,
+        retry_after: None,
     })?;
     serde_json::from_str(&body).map_err(|error| HttpFailure {
         status: None,
@@ -629,6 +897,7 @@ fn get_json_detailed(url: &str, headers: &[(&str, String)]) -> Result<Value, Htt
             "The response from {url} was not JSON: {error}"
         )),
         retryable: false,
+        retry_after: None,
     })
 }
 
@@ -636,22 +905,24 @@ fn post_json_completion(
     url: &str,
     headers: &[(&str, String)],
     body: &Value,
-) -> Result<Value, String> {
-    let client = stream_agent_for(url)?;
+) -> Result<Value, RoundFailure> {
+    let client = stream_agent_for(url).map_err(|error| RoundFailure::new(error, false, false))?;
     let request = apply_headers(client.post(url), url, headers);
     let response = request
         .send_string(&body.to_string())
-        .map_err(|error| classify_stream_error(url, error).message)?;
-    let text = response.into_string().map_err(|error| {
-        crate::runtime::errors::redact_url_queries(&format!(
-            "Could not read the response from {url}: {error}"
-        ))
-    })?;
-    serde_json::from_str(&text).map_err(|error| {
-        crate::runtime::errors::redact_url_queries(&format!(
-            "The response from {url} was not JSON: {error}"
-        ))
-    })
+        .map_err(|error| RoundFailure::from(classify_stream_error(url, error)))?;
+    let unreadable = |error: String| {
+        RoundFailure::new(
+            crate::runtime::errors::redact_url_queries(&error),
+            true,
+            false,
+        )
+    };
+    let text = response
+        .into_string()
+        .map_err(|error| unreadable(format!("Could not read the response from {url}: {error}")))?;
+    serde_json::from_str(&text)
+        .map_err(|error| unreadable(format!("The response from {url} was not JSON: {error}")))
 }
 
 fn bearer_detailed(url: &str, key: &str) -> Result<Value, HttpFailure> {
@@ -1138,6 +1409,8 @@ struct ModelCandidate {
     key: String,
     url: String,
     claude: Option<ClaudePlan>,
+    effort: String,
+    context_window: u64,
 }
 
 #[derive(Clone)]
@@ -1177,6 +1450,13 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         return Err("Choose a model in Settings.".to_string());
     }
     let provider = text(connection, "provider");
+    let context_window = connection
+        .get("models")
+        .and_then(Value::as_array)
+        .and_then(|models| models.iter().find(|model| text(model, "id") == model_id))
+        .and_then(|model| model.get("contextWindow"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let claude = if provider == "anthropic" && text(connection, "method") == "subscription" {
         let account = connection
             .get("claude")
@@ -1220,6 +1500,8 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         key,
         url: text(connection, "url"),
         claude,
+        effort: text(selection, "effort"),
+        context_window,
     })
 }
 
@@ -1233,6 +1515,7 @@ fn run_candidate_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
@@ -1240,18 +1523,20 @@ where
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
     S: Fn() -> bool,
 {
-    let full_history: Vec<(String, String)> =
-        if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
-            if candidate.provider == "anthropic" || candidate.provider == "google" {
-                history.to_vec()
-            } else {
-                let mut list = vec![("system".to_string(), sys.to_string())];
-                list.extend_from_slice(history);
-                list
-            }
-        } else {
-            history.to_vec()
-        };
+    let (system, newest_history) = place_current_context(system_prompt, history);
+    let system_prompt = system.as_deref();
+    let full_history: Vec<(String, String)> = match system_prompt {
+        Some(system)
+            if candidate.claude.is_none()
+                && candidate.provider != "anthropic"
+                && candidate.provider != "google" =>
+        {
+            std::iter::once(("system".to_string(), system.to_string()))
+                .chain(newest_history)
+                .collect()
+        }
+        _ => newest_history,
+    };
 
     if let Some(plan) = &candidate.claude {
         if let Err(error) =
@@ -1269,12 +1554,19 @@ where
             &full_history,
             tools,
             max_rounds,
-            &mut |payload| {
-                crate::claude_cli::message_round(plan.config_dir.as_deref(), payload, stopped)
+            &mut |payload, live, on_event| {
+                crate::claude_cli::message_round(
+                    plan.config_dir.as_deref(),
+                    payload,
+                    stopped,
+                    &mut |text, thinking| live.show(text, thinking, on_event),
+                )
+                .map_err(|error| RoundFailure::new(error, !live.wrote, live.wrote))
             },
             on_event,
             on_tool,
             stopped,
+            limits,
             spent,
         );
     }
@@ -1289,6 +1581,7 @@ where
             on_event,
             on_tool,
             stopped,
+            limits,
             spent,
         );
     }
@@ -1303,6 +1596,7 @@ where
             on_event,
             on_tool,
             stopped,
+            limits,
             spent,
         );
     }
@@ -1334,6 +1628,7 @@ where
     }
     let cache_key = prompt_cache_key(&candidate.provider, system_prompt);
     run_openai_tool_loop(
+        &candidate.provider,
         &base,
         &candidate.model_id,
         &candidate.key,
@@ -1344,6 +1639,7 @@ where
         on_event,
         on_tool,
         stopped,
+        limits,
         spent,
     )
 }
@@ -1496,6 +1792,13 @@ where
         );
         on_event(StreamEvent::Step(&label));
         let mut spent: Vec<RoundUsage> = Vec::new();
+        let limits = RoundLimits {
+            effort: match candidate.effort.as_str() {
+                "off" if candidate.claude.is_some() => "",
+                effort => effort,
+            },
+            window: candidate.context_window,
+        };
         let mut attempt = run_candidate_with_tools(
             candidate,
             history,
@@ -1505,6 +1808,7 @@ where
             &mut on_event,
             &mut on_tool,
             &stopped,
+            limits,
             &mut spent,
         );
         if let Err(ref err) = attempt
@@ -1521,6 +1825,7 @@ where
                 &mut on_event,
                 &mut on_tool,
                 &stopped,
+                limits,
                 &mut spent,
             );
         }
@@ -1744,27 +2049,50 @@ fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
         .collect()
 }
 
+const PLAIN_OUTPUT: u64 = 8_192;
+const REASONING_OUTPUT: u64 = 32_000;
+
 struct OpenAiRequest<'a> {
     url: &'a str,
     model_id: &'a str,
     key: &'a str,
     cache_key: Option<&'a str>,
+    provider: &'a str,
+    effort: Option<&'a str>,
 }
 
 impl OpenAiRequest<'_> {
-    fn body(&self, messages: &[Value], tools_json: &[Value], stream: bool) -> Value {
+    fn body(&self, messages: &[Value], tools_json: &[Value], choice: &str, stream: bool) -> Value {
         let mut body = json!({
             "model": self.model_id,
             "messages": messages,
-            "max_tokens": 8192,
             "stream": stream
         });
+        let reasons = self.provider == "openai" && openai_reasons(self.model_id);
+        let limit = if reasons {
+            REASONING_OUTPUT
+        } else {
+            PLAIN_OUTPUT
+        };
+        let field = if self.provider == "openai" {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body[field] = json!(limit);
+        if let Some(effort) = self.effort {
+            if reasons {
+                body["reasoning_effort"] = json!(effort);
+            } else if self.provider == "openrouter" {
+                body["reasoning"] = json!({ "effort": effort });
+            }
+        }
         if stream {
             body["stream_options"] = json!({ "include_usage": true });
         }
         if !tools_json.is_empty() {
             body["tools"] = Value::Array(tools_json.to_vec());
-            body["tool_choice"] = json!("auto");
+            body["tool_choice"] = json!(choice);
         }
         if let Some(cache_key) = self.cache_key {
             body["prompt_cache_key"] = json!(cache_key);
@@ -1777,22 +2105,23 @@ fn complete_openai_compatible_nonstream_round<F>(
     request: &OpenAiRequest<'_>,
     messages: &[Value],
     tools_json: &[Value],
+    choice: &str,
     on_event: &mut F,
-) -> Result<OpenAiRoundOutput, (String, bool, bool)>
+) -> Result<OpenAiRoundOutput, RoundFailure>
 where
     F: FnMut(StreamEvent<'_>),
 {
     let url = request.url;
-    let body = request.body(messages, tools_json, false);
+    let body = request.body(messages, tools_json, choice, false);
     let headers = auth_headers(request.key);
-    let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
+    let client = stream_agent_for(url).map_err(|msg| RoundFailure::new(msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
     let response = request.send_string(&body.to_string()).map_err(|err| {
         let f = classify_stream_error(url, err);
-        (f.message, f.retryable, false)
+        RoundFailure::from(f)
     })?;
     let raw_text = response.into_string().map_err(|err| {
-        (
+        RoundFailure::new(
             crate::runtime::errors::redact_url_queries(&format!(
                 "Could not read the response from {url}: {err}"
             )),
@@ -1807,12 +2136,12 @@ fn parse_openai_json_round<F>(
     url: &str,
     raw_text: &str,
     on_event: &mut F,
-) -> Result<OpenAiRoundOutput, (String, bool, bool)>
+) -> Result<OpenAiRoundOutput, RoundFailure>
 where
     F: FnMut(StreamEvent<'_>),
 {
     let value: Value = serde_json::from_str(raw_text).map_err(|err| {
-        (
+        RoundFailure::new(
             crate::runtime::errors::redact_url_queries(&format!(
                 "The response from {url} was not JSON: {err}"
             )),
@@ -1825,7 +2154,7 @@ where
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
     {
-        return Err((err_msg.to_string(), true, false));
+        return Err(RoundFailure::new(err_msg.to_string(), true, false));
     }
     let msg = value
         .pointer("/choices/0/message")
@@ -1853,7 +2182,7 @@ where
         .map(|arr| parse_openai_tool_calls_array(arr))
         .unwrap_or_default();
     if clean_text.is_empty() && tool_calls.is_empty() {
-        return Err((
+        return Err(RoundFailure::new(
             format!("The model returned no text: {}", brief(&value)),
             false,
             false,
@@ -1878,6 +2207,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn run_openai_tool_loop<E, H, S>(
+    provider: &str,
     base: &str,
     model_id: &str,
     key: &str,
@@ -1888,6 +2218,7 @@ fn run_openai_tool_loop<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
@@ -1896,16 +2227,29 @@ where
     S: Fn() -> bool,
 {
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let request = OpenAiRequest {
+    let mut request = OpenAiRequest {
         url: &url,
         model_id,
         key,
         cache_key,
+        provider,
+        effort: Some(limits.effort).filter(|effort| matches!(*effort, "low" | "medium" | "high")),
     };
     let mut messages: Vec<Value> = history
         .iter()
         .map(|(role, text)| json!({ "role": role, "content": text }))
         .collect();
+    if provider == "openrouter" && model_id.starts_with("anthropic/") {
+        for index in [
+            Some(0),
+            messages.len().checked_sub(2),
+            messages.len().checked_sub(1),
+        ] {
+            if let Some(message) = index.and_then(|index| messages.get_mut(index)) {
+                mark_message(message);
+            }
+        }
+    }
     let tools_json: Vec<Value> = tools
         .iter()
         .map(|t| {
@@ -1927,19 +2271,32 @@ where
     let mut ran_tool = false;
 
     for round in 0..rounds {
-        halt_if_stopped(stopped, emitted_any)?;
-        let round_tools: &[Value] = if round + 1 < rounds || rounds == 1 {
-            &tools_json
+        let choice = if rounds == 1 || (round + 1 < rounds && !limits.crowded(spent)) {
+            "auto"
         } else {
-            &[]
+            "none"
         };
-        let out = complete_openai_round(&request, &messages, round_tools, on_event).map_err(
-            |(message, retryable, round_emitted)| CandidateError {
-                message,
-                retryable,
-                emitted_any: emitted_any || round_emitted,
-            },
-        )?;
+        let out = with_retries(stopped, emitted_any, || {
+            complete_openai_round(&request, &messages, &tools_json, choice, on_event, stopped)
+        });
+        let out = match out {
+            Err(error)
+                if request.effort.is_some() && error.message.contains("reasoning_effort") =>
+            {
+                request.effort = None;
+                with_retries(stopped, emitted_any, || {
+                    complete_openai_round(
+                        &request,
+                        &messages,
+                        &tools_json,
+                        choice,
+                        on_event,
+                        stopped,
+                    )
+                })?
+            }
+            other => other?,
+        };
         if out.emitted_delta {
             emitted_any = true;
         }
@@ -2036,33 +2393,37 @@ where
         model_id,
         key,
         cache_key: None,
+        provider: "compatible",
+        effort: None,
     };
-    complete_openai_round(&request, &messages, &[], on_event)
+    complete_openai_round(&request, &messages, &[], "auto", on_event, &|| false)
         .map(|out| (out.text, out.thinking))
-        .map_err(|(msg, retryable, _)| (msg, retryable))
+        .map_err(|failure| (failure.message, failure.retryable))
 }
 
 fn complete_openai_round<F>(
     openai: &OpenAiRequest<'_>,
     messages: &[Value],
     tools_json: &[Value],
+    choice: &str,
     on_event: &mut F,
-) -> Result<OpenAiRoundOutput, (String, bool, bool)>
+    stopped: &dyn Fn() -> bool,
+) -> Result<OpenAiRoundOutput, RoundFailure>
 where
     F: FnMut(StreamEvent<'_>),
 {
     let url = openai.url;
-    let body = openai.body(messages, tools_json, true);
+    let body = openai.body(messages, tools_json, choice, true);
     let mut headers = auth_headers(openai.key);
     headers.push(("Accept", "text/event-stream".to_string()));
     headers.push(("Cache-Control", "no-cache".to_string()));
-    let client = stream_agent_for(url).map_err(|msg| (msg, false, false))?;
+    let client = stream_agent_for(url).map_err(|msg| RoundFailure::new(msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
     let response = match request.send_string(&body.to_string()) {
         Ok(resp) => resp,
         Err(err) => {
             let f = classify_stream_error(url, err);
-            return Err((f.message, f.retryable, false));
+            return Err(f.into());
         }
     };
 
@@ -2072,7 +2433,7 @@ where
         .contains("application/json");
     if is_json {
         let raw_text = response.into_string().map_err(|err| {
-            (
+            RoundFailure::new(
                 crate::runtime::errors::redact_url_queries(&format!(
                     "Could not read the response from {url}: {err}"
                 )),
@@ -2094,13 +2455,15 @@ where
     let mut emitted_writing_step = false;
     let mut saw_done = false;
     let mut usage = RoundUsage::default();
+    let mut stop = StopCheck::new(stopped);
 
     loop {
+        stop.check()?;
         line.clear();
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
             Err(err) if is_silence(&err) => {
-                return Err((
+                return Err(RoundFailure::new(
                     crate::runtime::errors::redact_url_queries(&silence_message(url)),
                     false,
                     !answer.is_empty(),
@@ -2126,16 +2489,14 @@ where
                 if answer.trim().is_empty() && tool_calls_map.is_empty() {
                     on_event(StreamEvent::Step("Retrying response without streaming…"));
                     return complete_openai_compatible_nonstream_round(
-                        openai, messages, tools_json, on_event,
+                        openai, messages, tools_json, choice, on_event,
                     )
-                    .map_err(|(fallback_err, retryable, emitted)| {
-                        (
-                            crate::runtime::errors::redact_url_queries(&format!(
-                                "Stream interrupted from {url}: {err} ({fallback_err})"
-                            )),
-                            retryable,
-                            emitted,
-                        )
+                    .map_err(|mut failure| {
+                        failure.message = crate::runtime::errors::redact_url_queries(&format!(
+                            "Stream interrupted from {url}: {err} ({})",
+                            failure.message
+                        ));
+                        failure
                     });
                 }
                 let partial = format!(
@@ -2166,7 +2527,11 @@ where
                 && let Ok(val) = serde_json::from_str::<Value>(trimmed)
                 && let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str)
             {
-                return Err((err_msg.to_string(), answer.is_empty(), !answer.is_empty()));
+                return Err(RoundFailure::new(
+                    err_msg.to_string(),
+                    answer.is_empty(),
+                    !answer.is_empty(),
+                ));
             }
             continue;
         };
@@ -2182,7 +2547,11 @@ where
             usage.keep_larger(RoundUsage::from_openai(reported));
         }
         if let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str) {
-            return Err((err_msg.to_string(), answer.is_empty(), !answer.is_empty()));
+            return Err(RoundFailure::new(
+                err_msg.to_string(),
+                answer.is_empty(),
+                !answer.is_empty(),
+            ));
         }
         let Some(delta) = val.pointer("/choices/0/delta") else {
             if let Some(msg) = val.pointer("/choices/0/message") {
@@ -2315,13 +2684,13 @@ where
     if final_answer.is_empty() && tool_calls.is_empty() {
         if !saw_done {
             on_event(StreamEvent::Step("Retrying response without streaming…"));
-            if let Ok(fallback) =
-                complete_openai_compatible_nonstream_round(openai, messages, tools_json, on_event)
-            {
+            if let Ok(fallback) = complete_openai_compatible_nonstream_round(
+                openai, messages, tools_json, choice, on_event,
+            ) {
                 return Ok(fallback);
             }
         }
-        return Err((
+        return Err(RoundFailure::new(
             "The model returned an empty response.".to_string(),
             true,
             false,
@@ -2360,6 +2729,7 @@ fn anthropic_complete_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
@@ -2373,20 +2743,20 @@ where
         history,
         tools,
         max_rounds,
-        &mut |payload| {
-            post_json_completion(
-                "https://api.anthropic.com/v1/messages",
-                &[
-                    ("x-api-key", key.to_string()),
-                    ("anthropic-version", "2023-06-01".to_string()),
-                    ("Content-Type", "application/json".to_string()),
-                ],
-                &anthropic_cached(payload),
+        &mut |payload, live, on_event| {
+            stream_anthropic(
+                ANTHROPIC_URL,
+                key,
+                anthropic_cached(payload, history.len().saturating_sub(1)),
+                live,
+                on_event,
+                stopped,
             )
         },
         on_event,
         on_tool,
         stopped,
+        limits,
         spent,
     )
 }
@@ -2402,13 +2772,14 @@ fn anthropic_rounds<E, H, S, P>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
     S: Fn() -> bool,
-    P: FnMut(&Value) -> Result<Value, String>,
+    P: FnMut(&Value, &mut Live, &mut E) -> Result<Value, RoundFailure>,
 {
     let mut messages: Vec<Value> = history
         .iter()
@@ -2437,19 +2808,36 @@ where
     let mut last_answer = String::new();
 
     for round in 0..rounds {
-        halt_if_stopped(stopped, emitted_any)?;
-        let mut payload = json!({ "model": model, "max_tokens": 8192, "messages": messages });
+        let adaptive = thinks_adaptively(model);
+        let limit = if adaptive {
+            REASONING_OUTPUT
+        } else {
+            PLAIN_OUTPUT
+        };
+        let mut payload = json!({ "model": model, "max_tokens": limit, "messages": messages });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["system"] = json!(sys);
         }
-        if !tools_json.is_empty() && (round + 1 < rounds || rounds == 1) {
-            payload["tools"] = Value::Array(tools_json.clone());
+        if adaptive && !limits.effort.is_empty() {
+            let thinks = limits.effort != "off";
+            let effort = if thinks { limits.effort } else { "low" };
+            payload["output_config"] = json!({ "effort": effort });
+            if thinks {
+                payload["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+            }
         }
-        let value = post(&payload).map_err(|message| CandidateError {
-            message,
-            retryable: true,
-            emitted_any,
-        })?;
+        if !tools_json.is_empty() {
+            payload["tools"] = Value::Array(tools_json.clone());
+            if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
+                payload["tool_choice"] = json!({ "type": "none" });
+            }
+        }
+        let mut live = Live {
+            thinking: all_thinking.clone(),
+            ..Live::default()
+        };
+        let value = with_retries(stopped, emitted_any, || post(&payload, &mut live, on_event))?;
+        emitted_any |= live.wrote;
 
         spent.push(
             value
@@ -2508,23 +2896,41 @@ where
                 all_thinking.push('\n');
             }
             all_thinking.push_str(&round_thinking);
-            on_event(StreamEvent::Thinking(&all_thinking));
+            if !live.thought {
+                on_event(StreamEvent::Thinking(&all_thinking));
+            }
         }
         if !clean_text.is_empty() {
             emitted_any = true;
             last_answer = clean_text.clone();
-            on_event(StreamEvent::Delta(&clean_text));
+            if !live.wrote {
+                on_event(StreamEvent::Delta(&clean_text));
+            }
         }
 
-        if tool_uses.is_empty() {
+        let reason = value.get("stop_reason").and_then(Value::as_str);
+        if tool_uses.is_empty() || reason == Some("refusal") {
             let final_text = if clean_text.is_empty() {
                 last_answer
             } else {
                 clean_text
             };
             if final_text.trim().is_empty() {
+                let message = match reason {
+                    Some("refusal") => format!(
+                        "The model declined this request ({}).",
+                        value
+                            .pointer("/stop_details/category")
+                            .and_then(Value::as_str)
+                            .unwrap_or("no reason given")
+                    ),
+                    Some("max_tokens") => {
+                        "The model reached its output limit before it wrote an answer.".to_string()
+                    }
+                    _ => format!("The model returned no text: {}", brief(&value)),
+                };
                 return Err(CandidateError {
-                    message: format!("The model returned no text: {}", brief(&value)),
+                    message,
                     retryable: false,
                     emitted_any,
                 });
@@ -2535,13 +2941,21 @@ where
             });
         }
 
+        let cut_call = value.get("cutCall").and_then(Value::as_str);
         messages.push(json!({ "role": "assistant", "content": parts }));
         let mut result_blocks = Vec::new();
         for tc in tool_uses {
             halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
-            on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
-            let res = on_tool(&tc);
+            let res = if cut_call == Some(tc.id.as_str()) {
+                ToolExecResult {
+                    content: CUT_CALL.to_string(),
+                    is_error: true,
+                }
+            } else {
+                on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
+                on_tool(&tc)
+            };
             result_blocks.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tc.id,
@@ -2569,6 +2983,7 @@ fn google_complete_with_tools<E, H, S>(
     on_event: &mut E,
     on_tool: &mut H,
     stopped: &S,
+    limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
 ) -> CandidateResult
 where
@@ -2611,26 +3026,25 @@ where
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     for round in 0..rounds {
-        halt_if_stopped(stopped, emitted_any)?;
         let mut payload = json!({ "contents": contents });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
         }
-        if !decls.is_empty() && (round + 1 < rounds || rounds == 1) {
+        if !decls.is_empty() {
             payload["tools"] = json!([{ "functionDeclarations": decls }]);
+            if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
+                payload["toolConfig"] = json!({ "functionCallingConfig": { "mode": "NONE" } });
+            }
         }
-        let value = post_json_completion(
-            &url,
-            &[
-                ("x-goog-api-key", key.trim().to_string()),
-                ("Content-Type", "application/json".to_string()),
-            ],
-            &payload,
-        )
-        .map_err(|message| CandidateError {
-            message,
-            retryable: true,
-            emitted_any,
+        let value = with_retries(stopped, emitted_any, || {
+            post_json_completion(
+                &url,
+                &[
+                    ("x-goog-api-key", key.trim().to_string()),
+                    ("Content-Type", "application/json".to_string()),
+                ],
+                &payload,
+            )
         })?;
 
         spent.push(
@@ -3420,12 +3834,14 @@ mod tests {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let handle = std::thread::spawn(move || {
-            let req = server.recv().unwrap();
-            let body = format!(
-                "{{\"error\":{{\"message\":\"{} quota exceeded for key sk-abcdefghijklmnopqrstuvwxyz123456 retryDelay: 12s\"}}}}",
-                "x".repeat(900)
-            );
-            let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(429)));
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let body = format!(
+                    "{{\"error\":{{\"message\":\"{} quota exceeded for key sk-abcdefghijklmnopqrstuvwxyz123456 retryDelay: 12s\"}}}}",
+                    "x".repeat(900)
+                );
+                let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(429)));
+            }
         });
         let store = single_connection_store(port);
         let error = ask_once(&store).err().unwrap();
@@ -3598,76 +4014,194 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_requests_cache_the_fixed_prompt_tools_and_latest_message() {
+    fn a_later_claude_turn_repeats_the_earlier_request_up_to_its_newest_message() {
         let store = Store::open_in_memory().unwrap();
-        let (before, system) = prompts_before_and_after_new_context(&store);
-        let stable = split_system(&before).0;
-        assert_eq!(split_system(&system).0, stable);
-        assert!(stable.contains("[WORKSPACE CAPABILITIES]"));
+        let (before, after) = prompts_before_and_after_new_context(&store);
+        let stable = split_system(&before).0.to_string();
         assert!(!stable.contains("Prefers morning flights"));
-        assert!(!stable.contains("Chase the unpaid invoice"));
+        let turn = |role: &str, text: &str| (role.to_string(), text.to_string());
+        let first = [
+            turn("user", "One"),
+            turn("assistant", "Two"),
+            turn("user", "Three"),
+        ];
+        let second = [
+            first.as_slice(),
+            &[turn("assistant", "Four"), turn("user", "Five")],
+        ]
+        .concat();
+        let sent = |system: &str, history: &[(String, String)]| {
+            let (system, history) = place_current_context(Some(system), history);
+            let messages: Vec<Value> = history
+                .iter()
+                .map(|(role, text)| json!({ "role": role, "content": text }))
+                .collect();
+            json!({ "system": system, "messages": messages })
+        };
+        let (one, two) = (sent(&before, &first), sent(&after, &second));
+        assert_eq!(one["system"], two["system"]);
+        assert!(text(&one, "system").starts_with(&stable));
+        assert_eq!(one["messages"][0], two["messages"][0]);
+        assert_eq!(one["messages"][1], two["messages"][1]);
+        let newest = text(&two["messages"][4], "content");
+        assert!(newest.contains("Prefers morning flights"));
+        assert!(newest.ends_with("[NEWEST MESSAGE]\nFive"));
+        assert_eq!(text(&two["messages"][2], "content"), "Three");
 
+        let marked = |body: &Value| -> Vec<usize> {
+            let messages = body["messages"].as_array().unwrap();
+            (0..messages.len())
+                .filter(|index| messages[*index].to_string().contains("\"cache_control\""))
+                .collect()
+        };
+        assert_eq!(marked(&anthropic_cached(&one, 2)), vec![1, 2]);
+        assert_eq!(marked(&anthropic_cached(&two, 4)), vec![3, 4]);
+        assert_eq!(cache_points(9, 4), vec![3, 6, 8]);
+        assert_eq!(cache_points(1, 0), vec![0]);
+    }
+
+    fn anthropic_events(events: &[Value]) -> String {
+        events
+            .iter()
+            .map(|event| format!("event: {}\ndata: {event}\n\n", text(event, "type")))
+            .collect()
+    }
+
+    fn serve_statuses(replies: Vec<(u16, String)>) -> (u16, std::thread::JoinHandle<Vec<Value>>) {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in replies {
+                let mut request = server.recv().unwrap();
+                let mut sent = String::new();
+                request.as_reader().read_to_string(&mut sent).unwrap();
+                seen.push(serde_json::from_str(&sent).unwrap());
+                let kind = if status == 200 {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                };
+                let mut response = Response::from_string(body).with_status_code(StatusCode(status));
+                response.add_header(Header::from_bytes("Content-Type", kind).unwrap());
+                let _ = request.respond(response);
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn claude_streams_text_survives_an_overload_and_never_runs_a_cut_off_call() {
+        let call = [
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": 5, "cache_read_input_tokens": 900 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Saving it." } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "whole", "name": "save" } }),
+            json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": "{\"a\":1}" } }),
+            json!({ "type": "content_block_stop", "index": 1 }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "cut", "name": "save" } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"a\":" } }),
+            json!({ "type": "content_block_stop", "index": 2 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "max_tokens" }, "usage": { "output_tokens": 7 } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let done = [
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": 9 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Saved." } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 2 } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let overloaded = json!({ "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } });
+        let (port, handle) = serve_statuses(vec![
+            (200, anthropic_events(&call)),
+            (529, overloaded.to_string()),
+            (200, anthropic_events(&[overloaded])),
+            (200, anthropic_events(&done)),
+        ]);
+        let url = format!("http://127.0.0.1:{port}/v1/messages");
         let tools = vec![ToolSpec {
-            name: "create_page".to_string(),
-            description: "Saves a page".to_string(),
+            name: "save".to_string(),
+            description: "Saves".to_string(),
             parameters: json!({ "type": "object", "properties": {} }),
         }];
-        let mut replies = vec![
-            json!({ "content": [{ "type": "tool_use", "id": "tu1", "name": "create_page", "input": {} }], "usage": { "input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 900 } }),
-            json!({ "content": [{ "type": "text", "text": "Done." }], "usage": { "input_tokens": 12, "output_tokens": 1, "cache_read_input_tokens": 900 } }),
-        ]
-        .into_iter();
-        let mut sent = Vec::new();
-        let mut spent = Vec::new();
+        let (mut spent, mut ran, mut shown) = (Vec::new(), Vec::new(), String::new());
         let result = anthropic_rounds(
-            "claude-test",
-            Some(&system),
-            &[("user".to_string(), "Make a page".to_string())],
+            "claude-opus-5-5",
+            Some("Stable"),
+            &[("user".to_string(), "Save it".to_string())],
             &tools,
-            3,
-            &mut |payload: &Value| {
-                assert!(payload["system"].is_string());
-                sent.push(anthropic_cached(payload));
-                Ok(replies.next().unwrap())
+            2,
+            &mut |payload, live, on_event| {
+                stream_anthropic(
+                    &url,
+                    "sk-test",
+                    anthropic_cached(payload, 0),
+                    live,
+                    on_event,
+                    &|| false,
+                )
             },
-            &mut |_| {},
-            &mut |_| ToolExecResult {
-                content: "ok".to_string(),
-                is_error: false,
+            &mut |event| {
+                if let StreamEvent::Delta(text) = event {
+                    shown.push_str(text);
+                }
+            },
+            &mut |request| {
+                ran.push(request.id.clone());
+                ToolExecResult {
+                    content: "ok".to_string(),
+                    is_error: false,
+                }
             },
             &|| false,
+            RoundLimits {
+                effort: "medium",
+                window: 0,
+            },
             &mut spent,
         );
         let out = match result {
             Ok(out) => out,
             Err(error) => panic!("{}", error.message),
         };
-        assert_eq!(out.text, "Done.");
-        assert_eq!(spent[0].cache_write, 900);
-        assert_eq!(spent[1].cache_read, 900);
+        assert_eq!(out.text, "Saved.");
+        assert_eq!(shown, "Saving it.Saved.");
+        assert_eq!(ran, vec!["whole"]);
+        assert_eq!(spent[0].cache_read, 900);
+        let sent = handle.join().unwrap();
+        assert_eq!(sent[0]["output_config"]["effort"], "medium");
+        assert!(sent[0].get("tool_choice").is_none());
+        assert_eq!(sent[1], sent[3]);
+        assert_eq!(sent[3]["tools"], sent[0]["tools"]);
+        assert_eq!(sent[3]["tool_choice"]["type"], "none");
+        let results = sent[3]["messages"][2]["content"].as_array().unwrap();
+        assert_eq!(results[0]["content"], "ok");
+        assert_eq!(results[1]["is_error"], json!(true));
+    }
 
-        let mark = json!({ "type": "ephemeral" });
-        assert_eq!(sent.len(), 2);
-        for body in &sent {
-            assert_eq!(body["system"][0]["text"], json!(stable));
-            assert_eq!(body["system"][0]["cache_control"], mark);
-            assert!(body["system"][1].get("cache_control").is_none());
-            let joined = format!(
-                "{}{}",
-                text(&body["system"][0], "text"),
-                text(&body["system"][1], "text")
-            );
-            assert_eq!(joined, system);
-            assert_eq!(body["tools"][0]["cache_control"], mark);
-            let latest = body["messages"].as_array().unwrap().last().unwrap();
-            assert_eq!(
-                latest["content"].as_array().unwrap().last().unwrap()["cache_control"],
-                mark
-            );
-            assert_eq!(body.to_string().matches("\"cache_control\"").count(), 3);
+    #[test]
+    fn a_claude_model_name_decides_whether_effort_is_sent() {
+        for model in [
+            "claude-opus-4-6",
+            "opus",
+            "claude-sonnet-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+        ] {
+            assert!(thinks_adaptively(model), "{model}");
         }
-        assert_eq!(sent[1]["messages"][2]["content"][0]["type"], "tool_result");
-        assert!(sent[1]["messages"][0]["content"].is_string());
+        for model in [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-20250514",
+            "claude-3-5-sonnet-20241022",
+        ] {
+            assert!(!thinks_adaptively(model), "{model}");
+        }
     }
 
     #[test]
@@ -3718,6 +4252,7 @@ mod tests {
         .unwrap();
         let sent: Value = serde_json::from_str(&handle.join().unwrap()).unwrap();
         assert!(sent.get("prompt_cache_key").is_none());
-        assert_eq!(sent["messages"][0]["content"], json!(after));
+        assert!(text(&sent["messages"][0], "content").starts_with(split_system(&after).0));
+        assert!(text(&sent["messages"][1], "content").ends_with("[NEWEST MESSAGE]\nhello"));
     }
 }

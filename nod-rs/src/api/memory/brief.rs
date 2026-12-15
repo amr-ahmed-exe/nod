@@ -362,6 +362,15 @@ fn ask_in_time(
         .map_err(|_| "The recall model did not answer in time.".to_string())?
 }
 
+fn already_in_prompt(store: &Store, bot_id: &str, thread: &str) -> bool {
+    let notes: usize = visible_notes(store, bot_id)
+        .iter()
+        .map(|note| note.text.chars().count() + note.path.chars().count())
+        .sum();
+    notes < bots::MEMORY_PROMPT_CHARS / 4 * 3
+        && !super::super::compaction::is_shortened(store, thread)
+}
+
 pub(crate) fn for_turn(
     store: &Arc<Store>,
     live: &Arc<Live>,
@@ -370,6 +379,9 @@ pub(crate) fn for_turn(
     current: &str,
     request: &str,
 ) -> Option<String> {
+    if already_in_prompt(store, bot_id, thread) {
+        return None;
+    }
     let deadline = Instant::now() + Duration::from_secs(DEADLINE_SECONDS);
     let limited = super::super::usage::monthly_limit_reached(store).unwrap_or_else(|error| {
         eprintln!("Memory brief could not read the usage limit, so it skips the model: {error}");
@@ -517,5 +529,24 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn recall_is_skipped_only_while_the_prompt_already_holds_every_note_and_message() {
+        let store = Store::open_in_memory().unwrap();
+        note(&store, "seat", "Prefers an aisle seat");
+        assert!(already_in_prompt(&store, bots::MAIN_BOT_ID, "t"));
+        store
+            .put(
+                "chat_summaries",
+                "t",
+                &json!({ "id": "t", "through": "m1" }),
+            )
+            .unwrap();
+        assert!(!already_in_prompt(&store, bots::MAIN_BOT_ID, "t"));
+        for index in 0..40 {
+            note(&store, &format!("long-{index}"), &"detail ".repeat(60));
+        }
+        assert!(!already_in_prompt(&store, bots::MAIN_BOT_ID, "other"));
     }
 }
