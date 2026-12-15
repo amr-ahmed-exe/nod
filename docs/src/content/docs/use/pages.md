@@ -9,33 +9,45 @@ sidebar:
 Pages are part of [mohamed0s/nod](https://github.com/mohamed0s/nod), a fork of Nod. Nod from n8n doesn't have them.
 :::
 
-In the app, pages open from **Artifacts** in the sidebar. That view lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. This page describes how pages behave; some labels below say **Pages**, and they refer to the same view.
+**Artifacts** in the sidebar has two tabs. **Files** lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. **Pages** keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to.
 
-The **Pages** tab keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to. Nod updates the same page instead of sending a new file in chat each time, and each page keeps its last 10 versions.
+Nod updates the same page instead of sending a new file in chat each time, and each page keeps its last 10 versions.
 
 ## Ask for a page
 
-Ask in chat, for example "make a page that tracks my reading list and update it every morning". Nod builds the page as one HTML file in its [workspace](/use/workspace/) and publishes it to **Pages**. When you ask for a change, Nod updates the same page.
+Ask in chat, for example "make a page that tracks my reading list and update it every morning". Nod builds the page as one HTML file and publishes it to **Pages**. When you ask for a change, Nod updates the page with the same name, or the page that [used to have it](#renamed-pages).
 
 A [schedule](/use/schedules/) that keeps a page current gathers fresh data on each run and publishes the page again. If nothing changed, the page gets no new version.
 
-You can also keep an HTML file Nod shared in chat. Open the file, then select **Keep in Pages** in the file panel. Nod saves a copy as a new page, and **Open in Pages** takes you to it.
+You can also keep an HTML file Nod shared in chat. Open the file, then select **Keep in Pages** in the file panel. Nod adds that file as a new page, and **Open in Pages** takes you to it. If you delete the file later under **Files**, the page goes too.
 
 ## The Pages tab
 
-The list shows each page with when it was last updated and by which chat or schedule. Select a page to see it.
+The list shows when each page last changed, and whether that was in chat, by a schedule or by you. Select a page to see it in the panel beside the list. The panel can also show the page's code, copy it, download it and add it to a message.
 
-- **Open chat** or **Open schedules** goes to the chat or the schedules that publish the page.
-- **History** lists the kept versions. **View** shows an earlier one, and **Make it the current version** brings it back as a new version. If Nod published a newer version since you opened the page, Nod doesn't change it and asks you to look at the new version first.
-- **Rename** changes the page's name. Nod keeps the name when it updates the page; only you rename pages.
-- **Archive** takes a page off the list, under **Archived**. Nod can't update an archived page until you select **Unarchive**.
-- **Delete** removes the page and its versions. Nod deletes their files at its next file cleanup, unless a chat message still shows them.
+The menu on each page has these actions:
+
+- **Open chat** or **Open schedules** goes to the main chat or to your schedules, depending on which published the page last.
+- **History** lists the kept versions. **View** shows one, and **Make it the current version** brings an earlier one back as a new version. If Nod publishes a newer version at the same moment, Nod doesn't change the page and asks you to try again.
+- **Rename** changes the page's name. A schedule that still uses the old name keeps updating the same page. See [Renamed pages](#renamed-pages).
+- **Archive** moves a page under **Archived**. Nod can't update an archived page until you select **Unarchive**. If a schedule still publishes that name, its next run makes a new page, unless another open page used to have the name.
+- **Delete** removes the page and its history from **Pages**. The files stay under **Files** until you delete them there.
 
 The list and the open page update by themselves when Nod publishes a new version.
 
+### Renamed pages
+
+Nod finds the page to update by its name. Each page remembers its last 10 earlier names, so an update sent under an old name still reaches the page, and the page keeps the name you gave it.
+
+- A page that has the name now always comes first. If several open pages used to have it, Nod updates the one that gave it up last.
+- If you ask for a new page under an old name, Nod updates the renamed page instead. Pick a name that page hasn't used. To undo the update, restore the earlier version from **History**.
+- **Keep in Pages** always adds a new page, even under an old name.
+- Deleting a page also deletes its old names.
+- If you renamed a page before Nod remembered old names, Nod doesn't know its earlier name. Rename the page back to the old name, then to the new one. If a second page with the old name already exists, delete or archive it, because the page that has the name now comes first.
+
 ## What a page can do
 
-A page shows in the same sandbox as an HTML file in chat. Its scripts run apart from Nod, your sign-ins and your files.
+A page shows in the same [sandbox](/trust/security-model/) as an HTML file in chat. Its scripts run apart from Nod, your sign-ins and your files.
 
 - **No network.** A page can't load scripts, fonts, images or data from the internet, so Nod puts everything into the file. Charts drawn in the page work.
 - **Read-only.** Forms don't submit, and nothing a page saves is kept.
@@ -44,11 +56,11 @@ A page shows in the same sandbox as an HTML file in chat. Its scripts run apart 
 
 ## Who can change pages
 
-| Change                    | Who                                                                                                                                                                                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anything on the Pages tab | You                                                                                                                                                                                                                                          |
-| Make or update a page     | Nod, in work that started from your message, such as a chat or a task you asked for, and in your schedules. Never in work started by an app event or by Nod's own [proactive checks](/how-it-works/proactivity/), and never in helper agents |
-| Read a page               | Nod, including helper agents. Nod's proactive checks can't use pages                                                                                                                                                                         |
+| Change                    | Who                                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anything on the Pages tab | You                                                                                                                                             |
+| Make or update a page     | Nod and your other bots, in chats, in tasks you asked for, in work one bot hands to another, and in your schedules                              |
+| Read a page               | You. Nod has no tool that opens a saved page. To have Nod work from what a page shows, open the page and select **Add to message** in the panel |
 
 Pages are your own private records, so publishing one skips the [trust check](/trust/). A page grants no permission: Nod treats what it shows as data, like any other content.
 

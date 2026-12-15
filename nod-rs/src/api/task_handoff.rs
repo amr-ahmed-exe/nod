@@ -1031,7 +1031,7 @@ fn run_once(
         &outcome,
     );
     let (clean, _artifacts, saved) =
-        pages::extract_and_save_pages(store, live, &outcome.text, true, Some(&text(task, "id")));
+        pages::extract_and_save_pages(store, live, &outcome.text, false, None);
     let trimmed = clean.trim();
     if trimmed.is_empty() && !saved.is_empty() {
         let titles: Vec<String> = saved.iter().map(|page| text(page, "title")).collect();

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const KEPT_VERSIONS: usize = 10;
+const KEPT_FORMER_TITLES: usize = 10;
 const MAX_TITLE_CHARS: usize = 120;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -382,6 +383,54 @@ fn sanitize_html_filename(raw: &str, fallback_title: &str) -> String {
     }
 }
 
+fn former_titles(page: &Value) -> Vec<Value> {
+    page.get("formerTitles")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn titles_after_rename(page: &Value, title: &str, now: &str) -> Vec<Value> {
+    let previous = text(page, "title");
+    let mut former = former_titles(page);
+    former.retain(|entry| {
+        let kept = text(entry, "title");
+        !kept.eq_ignore_ascii_case(&previous) && !kept.eq_ignore_ascii_case(title)
+    });
+    if !previous.eq_ignore_ascii_case(title) {
+        former.push(json!({ "title": previous, "until": now }));
+    }
+    let surplus = former.len().saturating_sub(KEPT_FORMER_TITLES);
+    former.drain(..surplus);
+    former
+}
+
+fn page_to_update(store: &Store, owner: &str, title: &str) -> Option<Value> {
+    let open: Vec<Value> = store
+        .all("pages")
+        .into_iter()
+        .filter(|page| {
+            owner_ok(page, owner) && page.get("archivedAt").and_then(Value::as_str).is_none()
+        })
+        .collect();
+    if let Some(page) = open
+        .iter()
+        .find(|page| text(page, "title").eq_ignore_ascii_case(title))
+    {
+        return Some(page.clone());
+    }
+    open.into_iter()
+        .filter_map(|page| {
+            let until = former_titles(&page)
+                .iter()
+                .find(|entry| text(entry, "title").eq_ignore_ascii_case(title))
+                .map(|entry| text(entry, "until"))?;
+            Some((until, page))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, page)| page)
+}
+
 pub fn save_generated_page(
     store: &Store,
     live: &crate::server::Live,
@@ -433,18 +482,19 @@ pub fn save_generated_page_for_owner(
         json!({
             "kind": "schedule",
             "id": schedule_id.unwrap_or("schedule"),
-            "title": title
+            "title": schedule_id
+                .and_then(|id| store.get("schedules", id))
+                .filter(|schedule| owner_ok(schedule, owner))
+                .map(|schedule| text(&schedule, "title"))
+                .filter(|title| !title.is_empty())
         })
     } else {
         json!({ "kind": "chat", "current": true })
     };
     let now = iso_now();
 
-    if let Some(mut existing) = store.all("pages").into_iter().find(|p| {
-        owner_ok(p, owner)
-            && p.get("archivedAt").and_then(Value::as_str).is_none()
-            && text(p, "title").eq_ignore_ascii_case(&title)
-    }) {
+    if let Some(found) = page_to_update(store, owner, &title) {
+        let mut existing = found.clone();
         let page_id = text(&existing, "id");
         if text(&existing, "digest") == digest {
             let prev_id = text(&existing, "artifactId");
@@ -476,7 +526,7 @@ pub fn save_generated_page_for_owner(
             "url": artifact_url,
             "groupId": page_id,
             "version": next_rev,
-            "title": title,
+            "title": text(&existing, "title"),
             "createdAt": now
         });
         store.put("artifacts", &artifact_id, &artifact)?;
@@ -488,7 +538,7 @@ pub fn save_generated_page_for_owner(
             obj.insert("source".to_string(), source.clone());
             obj.insert("updatedAt".to_string(), json!(now));
         }
-        store.put("pages", &page_id, &existing)?;
+        store.save_changes("pages", &page_id, &found, &existing)?;
         let ver_key = format!("{page_id}:{next_rev}");
         let ver_doc = json!({
             "id": ver_key,
@@ -869,13 +919,14 @@ fn rename_page(ctx: &Ctx, id: &str) -> Reply {
         return Reply::error(400, "A page title needs at least one visible character.");
     }
     let current = text(&ctx.body, "current");
-    let Some(mut page) = ctx
+    let Some(found) = ctx
         .store
         .get("pages", id)
         .filter(|p| owner_ok(p, ctx.owner))
     else {
         return Reply::error(404, "Page not found.");
     };
+    let mut page = found.clone();
     let existing_title = text(&page, "title");
     if !current.is_empty() && existing_title != current {
         return Reply::error(
@@ -888,9 +939,14 @@ fn rename_page(ctx: &Ctx, id: &str) -> Reply {
     if existing_title != title
         && let Some(obj) = page.as_object_mut()
     {
+        let now = iso_now();
+        obj.insert(
+            "formerTitles".to_string(),
+            json!(titles_after_rename(&found, &title, &now)),
+        );
         obj.insert("title".to_string(), json!(title));
-        obj.insert("updatedAt".to_string(), json!(iso_now()));
-        if let Err(err) = ctx.store.put("pages", id, &page) {
+        obj.insert("updatedAt".to_string(), json!(now));
+        if let Err(err) = ctx.store.save_changes("pages", id, &found, &page) {
             return Reply::error(500, err);
         }
         notify_pages(ctx);
@@ -1111,6 +1167,133 @@ mod tests {
         assert_eq!(art1["id"], art2["id"]);
         assert_eq!(pg1["id"], pg2["id"]);
         assert_eq!(pg2["file"]["id"], art2["id"]);
+
+        store
+            .put(
+                "schedules",
+                "sched-1",
+                &json!({ "id": "sched-1", "owner": crate::api::OWNER, "title": "Morning numbers" }),
+            )
+            .expect("schedule");
+        let (_, scheduled) = save_generated_page(
+            &store,
+            &live,
+            "Dashboard",
+            "dash.html",
+            "<!doctype html><html><body>v2</body></html>",
+            true,
+            Some("sched-1"),
+        )
+        .expect("save 3");
+        assert_eq!(scheduled["id"], pg1["id"]);
+        assert_eq!(
+            scheduled["source"],
+            json!({ "kind": "schedule", "id": "sched-1", "title": "Morning numbers" })
+        );
+
+        let mut edition = 0;
+        let mut publish = |owner: &str, title: &str| {
+            edition += 1;
+            save_generated_page_for_owner(
+                &store,
+                &live,
+                owner,
+                title,
+                "",
+                &format!("<!doctype html><html><body>edition {edition}</body></html>"),
+                true,
+                Some("sched-1"),
+            )
+            .expect("publish")
+        };
+        let rename = |id: &Value, title: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            let renamed = call(
+                &store,
+                &live,
+                &runtime,
+                "PATCH",
+                &format!("/api/pages/{}", id.as_str().unwrap()),
+                json!({ "title": title }),
+            );
+            assert_eq!(renamed.status, 200);
+        };
+        let act = |id: &Value, method: &str, action: &str| {
+            let path = format!("/api/pages/{}{action}", id.as_str().unwrap());
+            assert_eq!(
+                call(&store, &live, &runtime, method, &path, json!({})).status,
+                200
+            );
+        };
+        let owner = crate::api::OWNER;
+
+        let first = pg1["id"].clone();
+        rename(&first, "Sales");
+        let (file, kept) = publish(owner, "  dashboard ");
+        assert_eq!(kept["id"], first);
+        assert_eq!(kept["title"], "Sales");
+        assert_eq!(kept["revision"], 3);
+        assert_eq!(file["title"], "Sales");
+        assert_eq!(store.all("pages").len(), 1);
+
+        rename(&first, "Dashboard");
+        assert_eq!(publish(owner, "Dashboard").1["id"], first);
+        let back = publish(owner, "Sales").1;
+        assert_eq!(back["id"], first);
+        assert_eq!(back["title"], "Dashboard");
+
+        rename(&first, "Team");
+        let html = b"<!doctype html><html><head><title>Dashboard</title></head></html>";
+        let aid = store.put_blob(html).expect("blob");
+        store
+            .put(
+                "artifacts",
+                &aid,
+                &json!({ "id": aid, "name": "dashboard.html", "mimeType": "text/html" }),
+            )
+            .expect("artifact");
+        let second = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/pages",
+            json!({ "artifactId": aid }),
+        )
+        .body["id"]
+            .clone();
+        assert_ne!(second, first);
+        assert_eq!(publish(owner, "Dashboard").1["id"], second);
+
+        rename(&second, "Finance");
+        assert_eq!(publish(owner, "Dashboard").1["id"], second);
+        rename(&first, "Dashboard");
+        rename(&first, "Team");
+        assert_eq!(publish(owner, "Dashboard").1["id"], first);
+
+        assert_eq!(publish("someone-else", "Finance").1["title"], "Finance");
+        let foreign = publish("someone-else", "Dashboard").1;
+        assert_eq!(foreign["title"], "Dashboard");
+        assert_eq!(foreign["revision"], 1);
+
+        act(&first, "POST", "/archive");
+        assert_eq!(publish(owner, "Dashboard").1["id"], second);
+        act(&second, "POST", "/archive");
+        let third = publish(owner, "Dashboard").1["id"].clone();
+        assert!(third != first && third != second);
+        act(&first, "POST", "/unarchive");
+        act(&third, "DELETE", "");
+        assert_eq!(publish(owner, "Dashboard").1["id"], first);
+        act(&first, "DELETE", "");
+        let fresh = publish(owner, "Dashboard").1;
+        assert_eq!(fresh["title"], "Dashboard");
+        assert_eq!(fresh["revision"], 1);
+
+        for step in 0..=KEPT_FORMER_TITLES {
+            rename(&fresh["id"], &format!("Step {step}"));
+        }
+        assert_eq!(publish(owner, "Step 0").1["id"], fresh["id"]);
+        assert_ne!(publish(owner, "Dashboard").1["id"], fresh["id"]);
     }
 
     #[test]

@@ -596,7 +596,7 @@ export default function ArtifactDrawer({
                 {copied ? <Check size={16} /> : <Copy size={16} />}
               </Button>
             )}
-            {kind === 'html' && <KeepInPages key={current.id} item={current} />}
+            {kind === 'html' && !current.page && <KeepInPages key={current.id} item={current} />}
             {!current.presentation && <FileActions item={current} location="drawer" />}
             <Button
               variant="ghost"

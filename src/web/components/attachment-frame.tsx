@@ -6,6 +6,9 @@ const framePolicy =
 export const escapeForwarder =
   "<script>addEventListener('keydown',function(e){if(e.key==='Escape')parent.postMessage('nod:close','*')},true)</script>";
 
+export const linkForwarder =
+  "<script>addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href],area[href]');if(!a)return;var h=(a.getAttribute('href')||'').trim();e.preventDefault();if(h.charAt(0)==='#'){try{location.hash=h}catch(x){}}else if(/^https:\\/\\//i.test(h))parent.postMessage({'nod:link':h},'*')},true)</script>";
+
 export function sandboxedDocument(content: string, head = '') {
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${framePolicy}"><meta name="referrer" content="no-referrer"><base target="_blank">${head}${content}`;
 }

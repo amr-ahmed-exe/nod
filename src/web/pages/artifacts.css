@@ -3,12 +3,30 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr);
-  height: calc(100% - 57px);
+  height: 100%;
   min-height: 0;
   container-type: inline-size;
 }
-.main-workspace > .page-header + .artifacts-workspace {
+.main-workspace:has(> .artifacts-view) {
+  display: flex;
+  flex-direction: column;
+}
+.artifacts-view {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.main-workspace > .page-header + .artifacts-view {
   padding-top: 0;
+}
+.artifacts-tabs {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.artifacts-panel {
+  min-width: 0;
+  min-height: 0;
 }
 .artifacts-scroll {
   grid-column: 1;
@@ -158,7 +176,7 @@
   width: 100%;
   text-align: left;
 }
-.artifacts-card-delete {
+.artifacts-card-action {
   position: absolute;
   right: 8px;
   bottom: 10px;
@@ -224,7 +242,7 @@
   gap: 2px;
   padding: 0;
 }
-.artifacts-grid.is-list .artifacts-card-delete {
+.artifacts-grid.is-list .artifacts-card-action {
   right: 12px;
   top: 50%;
   bottom: auto;
@@ -238,4 +256,49 @@
   border-radius: var(--control-radius);
   background: var(--tile, var(--surface-inset));
   color: var(--tile-ink, var(--muted-foreground));
+}
+.artifacts-card-open[aria-current] {
+  background: var(--accent-soft);
+}
+.pages-history {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0 12px 0 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+.pages-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pages-history li > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pages-history li > div {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.pages-history li[aria-current] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.pages-updated {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pages-archived {
+  margin-bottom: 12px;
+}
+.pages-rename {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
 }
