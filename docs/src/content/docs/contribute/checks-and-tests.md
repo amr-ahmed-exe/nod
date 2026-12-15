@@ -61,7 +61,7 @@ pnpm run check:browser
 
 ### Check startup size
 
-The web build follows static imports and counts each generated script and style once. The chat limit includes the web entry, the workspace and the optional 3D avatar renderer.
+The web build follows static imports and counts each generated script and style once. The chat limit includes the web entry, the workspace and the optional 3D avatar renderer with its worker.
 
 - Sign-in can use 63,000 bytes before compression and 19,000 bytes with Brotli. The sign-in page loads every color theme, including AMOLED, semi-AMOLED and Catppuccin Mocha.
 - The scripts and styles for the first messages and the editor can use 500,000 bytes before compression and 140,000 bytes with Brotli. The full chat limit also includes these files.
@@ -69,7 +69,7 @@ The web build follows static imports and counts each generated script and style 
 - The web entry and the shared workspace can use 1,000,000 bytes before compression and 275,000 bytes with Brotli.
 - Chat can use 1,790,000 bytes before compression and 485,000 bytes with Brotli.
 - With usage sharing on, chat can use 2,200,000 bytes before compression and 590,000 bytes with Brotli.
-- With surveys enabled, chat can use 2,350,000 bytes before compression and 640,000 bytes with Brotli.
+- With surveys enabled, chat can use 2,350,000 bytes before compression and 645,000 bytes with Brotli.
 
 The build saves Brotli copies of web startup files of 1,024 bytes or more. The Brotli check counts smaller files at their full size. The Rust server sends the Brotli copy when the browser accepts Brotli and compresses other text files with gzip. It sends HTML with `Cache-Control: no-cache` because the page can change when the user signs in.
 
