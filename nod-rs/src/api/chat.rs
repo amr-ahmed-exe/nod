@@ -2323,7 +2323,12 @@ fn message_agent(
                 brief,
                 &result.outcome,
             );
-            let answer = result.outcome.text;
+            let answer = match result.outcome.paused {
+                Some(pause) => format!("{}\n\n{}", result.outcome.text, pause.reason)
+                    .trim()
+                    .to_string(),
+                None => result.outcome.text,
+            };
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
@@ -3278,7 +3283,6 @@ where
     let limit_note = if owner_started {
         super::usage::chat_limit_note(store)?
     } else {
-        super::usage::stop_at_limit(store)?;
         None
     };
     let _lease = if holds_turn(thread) {
@@ -4032,6 +4036,12 @@ where
             result
         },
         || store.exists("stopped-turns", turn_id),
+        |run| {
+            if owner_started {
+                return None;
+            }
+            super::usage::run_pause(store, task_session.then_some(thread), run)
+        },
     );
     let outcome = match outcome {
         Ok(outcome) => {
@@ -4362,7 +4372,7 @@ pub fn model_alternative(models: &Value) -> Option<String> {
 }
 
 fn with_model_alternative(store: &Store, error: String) -> String {
-    if error.contains("connection is also set up") || super::usage::is_limit_stop(&error) {
+    if error.contains("connection is also set up") {
         return error;
     }
     match model_alternative(&super::models_state(store)) {
@@ -5898,8 +5908,9 @@ mod tests {
         assert!(requests.lock().unwrap()[0].contains("\"tools\""));
         super::super::usage::test_support::reach_limit(&store);
 
-        let refused = run("background", false).err().expect("refused");
-        assert!(refused.contains("$25"), "{refused}");
+        let refused = run("background", false).map(|run| run.outcome.paused);
+        let refused = refused.expect("no failure").expect("paused");
+        assert!(refused.reason.contains("$25"), "{}", refused.reason);
         assert_eq!(requests.lock().unwrap().len(), 1);
 
         assert!(run("chat", true).is_ok());
@@ -5907,5 +5918,38 @@ mod tests {
         assert_eq!(seen.len(), 2);
         assert!(!seen[1].contains("\"tools\""));
         assert!(seen[1].contains("$25"));
+    }
+
+    #[test]
+    fn a_background_run_stops_before_the_model_call_after_it_passes_the_limit() {
+        for (owner_started, calls) in [(false, 3), (true, 5)] {
+            let store = Store::open_in_memory().unwrap();
+            crate::api::seed(&store);
+            let requests = super::super::usage::test_support::working_model(&store, 4);
+            store.set_setting("trust_limit", &json!({ "monthlyUsd": 5 }));
+            let result = run_agent_with_tools(
+                &store,
+                &Live::default(),
+                "long-turn",
+                "long-thread",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                owner_started,
+                false,
+                "Plan the week",
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), "Plan the week".to_string())],
+                |_| {},
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(requests.lock().unwrap().len(), calls);
+            if !owner_started {
+                assert_eq!(result.outcome.input_tokens, 6_000_000);
+                assert_eq!(result.outcome.text, "Found part 3.");
+            }
+        }
     }
 }

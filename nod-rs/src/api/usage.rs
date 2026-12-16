@@ -1,6 +1,6 @@
 use super::{Ctx, Reply, text};
 use crate::db::Store;
-use crate::llm::{CompletionOutcome, StreamEvent};
+use crate::llm::{CompletionOutcome, Pause, StreamEvent};
 use crate::server::Live;
 use crate::util::{days_in_month, iso, iso_now, now, parse_iso, uuid, zone};
 use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
@@ -175,6 +175,10 @@ fn record_usage(
         ..
     } = outcome;
     let (input_tokens, output_tokens, cost_usd) = (*input_tokens, *output_tokens, *cost_usd);
+    if outcome.paused.is_some() && input_tokens + output_tokens == 0 {
+        return;
+    }
+    let (cost, estimate) = charge(outcome);
     let id = uuid();
     let at = iso_now();
     let clean_title: String = {
@@ -184,11 +188,6 @@ fn record_usage(
         } else {
             trimmed.chars().take(72).collect()
         }
-    };
-    let cost = if cost_usd.is_finite() && cost_usd >= 0.0 {
-        json!(cost_usd)
-    } else {
-        Value::Null
     };
     let mut doc = serde_json::Map::new();
     doc.insert("id".to_string(), json!(id));
@@ -218,7 +217,7 @@ fn record_usage(
     doc.insert("operation".to_string(), json!("request"));
     doc.insert("inputTokens".to_string(), json!(input_tokens));
     doc.insert("outputTokens".to_string(), json!(output_tokens));
-    doc.insert("costUsd".to_string(), cost);
+    doc.insert("costUsd".to_string(), json!(cost));
     if note.cache_read > 0 {
         doc.insert("cacheReadTokens".to_string(), json!(note.cache_read));
     }
@@ -228,12 +227,8 @@ fn record_usage(
     if !note.pricing.is_empty() {
         doc.insert("pricing".to_string(), json!(note.pricing));
     }
-    if cost_usd.is_nan() && note.pricing != "unpriced" {
-        let estimate =
-            crate::llm::estimate_cost_usd(provider, model_id, input_tokens, output_tokens);
-        if estimate > 0.0 {
-            doc.insert("estimateUsd".to_string(), json!(estimate));
-        }
+    if estimate > 0.0 {
+        doc.insert("estimateUsd".to_string(), json!(estimate));
     }
     doc.insert(
         "error".to_string(),
@@ -252,6 +247,23 @@ fn record_usage(
     let doc = Value::Object(doc);
     let _ = store.put(USAGE, &id, &doc);
     live.notify("usage");
+}
+
+fn charge(outcome: &CompletionOutcome) -> (Option<f64>, f64) {
+    let cost = outcome.cost_usd;
+    if cost.is_nan() && outcome.usage.pricing != "unpriced" {
+        let estimate = crate::llm::estimate_cost_usd(
+            &outcome.provider,
+            &outcome.model_id,
+            outcome.input_tokens,
+            outcome.output_tokens,
+        );
+        return (None, estimate);
+    }
+    (
+        Some(cost).filter(|cost| cost.is_finite() && *cost >= 0.0),
+        0.0,
+    )
 }
 
 fn turn_origin(store: &Store, turn_id: &str) -> (Option<String>, Option<String>) {
@@ -275,7 +287,37 @@ pub fn is_limit_stop(error: &str) -> bool {
 }
 
 pub fn stop_at_limit(store: &Store) -> Result<(), String> {
-    match reached_limit(store) {
+    stop_past_limit(store, 0.0)
+}
+
+pub fn run_pause(store: &Store, task: Option<&str>, run: &CompletionOutcome) -> Option<Pause> {
+    let (cost, estimate) = charge(run);
+    let cost = cost.unwrap_or(0.0);
+    if let Err(reason) = stop_past_limit(store, cost) {
+        return Some(Pause {
+            reason,
+            check_in: false,
+        });
+    }
+    let checked = store
+        .try_matching_field(TURNS, "taskId", &[task?.to_string()])
+        .and_then(|turns| task_check_in(store, &turns, cost, estimate));
+    match checked {
+        Ok(check_in) => check_in.map(|reason| Pause {
+            reason,
+            check_in: true,
+        }),
+        Err(error) => Some(Pause {
+            reason: format!(
+                "The task's spending could not be read, so the model was not called: {error}"
+            ),
+            check_in: false,
+        }),
+    }
+}
+
+fn stop_past_limit(store: &Store, unrecorded: f64) -> Result<(), String> {
+    match reached_limit(store, unrecorded) {
         Ok(None) => Ok(()),
         Ok(Some(monthly)) => Err(format!(
             "{LIMIT_STOP}{}. Raise or remove it in [Usage](/usage), then try again.",
@@ -288,7 +330,7 @@ pub fn stop_at_limit(store: &Store) -> Result<(), String> {
 }
 
 pub fn chat_limit_note(store: &Store) -> Result<Option<String>, String> {
-    Ok(reached_limit(store)?.map(|monthly| {
+    Ok(reached_limit(store, 0.0)?.map(|monthly| {
         format!(
             "\n\n[MONTHLY SPENDING LIMIT REACHED]\nThe owner's monthly spending limit of {} is reached, so you have no tools and can do no work in this reply. Do not claim or promise any work, and output no <nod-page> or schedule directive. Reply briefly: say that the limit is reached and that the owner can raise or remove it in Settings > Usage in the Nod app, then send the request again. You cannot change the limit.",
             dollars(monthly)
@@ -296,7 +338,12 @@ pub fn chat_limit_note(store: &Store) -> Result<Option<String>, String> {
     }))
 }
 
-pub fn task_check_in(store: &Store, turns: &[Value]) -> Result<Option<String>, String> {
+pub fn task_check_in(
+    store: &Store,
+    turns: &[Value],
+    unrecorded: f64,
+    unrecorded_plan: f64,
+) -> Result<Option<String>, String> {
     let limit = match store
         .try_setting(LIMIT_SETTING)?
         .as_ref()
@@ -320,18 +367,20 @@ pub fn task_check_in(store: &Store, turns: &[Value]) -> Result<Option<String>, S
         .map(|turn| text(turn, "id"))
         .collect();
     let usage = store.try_matching_field(USAGE, "turnId", &ids)?;
-    let spent: f64 = usage.iter().map(billed_cost).sum();
+    let recorded: f64 = usage.iter().map(billed_cost).sum();
+    let spent = recorded + unrecorded + unrecorded_plan;
     if spent < limit {
         return Ok(None);
     }
-    let plan: f64 = usage.iter().filter(|doc| is_plan(doc)).map(estimate).sum();
+    let recorded: f64 = usage.iter().filter(|doc| is_plan(doc)).map(estimate).sum();
+    let plan = recorded + unrecorded_plan;
     let plan = if plan > 0.0 {
         format!(", {} of it covered by your plan", dollars(plan))
     } else {
         String::new()
     };
     Ok(Some(format!(
-        "used {} since your last message{plan}, past its {} check-in",
+        "used {} since your last message{plan}. It paused at its {} check-in, before its next step. Reply to keep going, or tell me to stop it.",
         dollars(spent),
         dollars(limit)
     )))
@@ -346,10 +395,10 @@ fn dollars(usd: f64) -> String {
 }
 
 pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
-    Ok(reached_limit(store)?.is_some())
+    Ok(reached_limit(store, 0.0)?.is_some())
 }
 
-fn reached_limit(store: &Store) -> Result<Option<f64>, String> {
+fn reached_limit(store: &Store, unrecorded: f64) -> Result<Option<f64>, String> {
     let Some(monthly) = store
         .try_setting(LIMIT_SETTING)?
         .filter(Value::is_object)
@@ -367,7 +416,7 @@ fn reached_limit(store: &Store) -> Result<Option<f64>, String> {
         .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
         .map(spent_cost)
         .sum();
-    Ok((spent >= monthly).then_some(monthly))
+    Ok((spent + unrecorded >= monthly).then_some(monthly))
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -2835,6 +2884,10 @@ pub(super) mod test_support {
     use std::sync::{Arc, Mutex};
 
     pub fn priced_model(store: &Store) -> Arc<Mutex<Vec<String>>> {
+        working_model(store, 0)
+    }
+
+    pub fn working_model(store: &Store, tool_rounds: usize) -> Arc<Mutex<Vec<String>>> {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         store.set_setting(
@@ -2859,11 +2912,28 @@ pub(super) mod test_support {
             while let Ok(mut request) = server.recv() {
                 let mut body = String::new();
                 let _ = request.as_reader().read_to_string(&mut body);
-                seen.lock().unwrap().push(body);
-                let chunk = json!({
-                    "choices": [{ "delta": { "content": "A short answer." } }],
-                    "usage": { "prompt_tokens": 1000, "completion_tokens": 100 }
-                });
+                let round = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(body);
+                    seen.len()
+                };
+                let chunk = if round <= tool_rounds {
+                    json!({
+                        "choices": [{ "delta": {
+                            "content": format!("Found part {round}."),
+                            "tool_calls": [{
+                                "index": 0, "id": format!("c{round}"), "type": "function",
+                                "function": { "name": "schedule_list", "arguments": "{}" }
+                            }]
+                        } }],
+                        "usage": { "prompt_tokens": 2_000_000, "completion_tokens": 0 }
+                    })
+                } else {
+                    json!({
+                        "choices": [{ "delta": { "content": "A short answer." } }],
+                        "usage": { "prompt_tokens": 1000, "completion_tokens": 100 }
+                    })
+                };
                 let mut response =
                     tiny_http::Response::from_string(format!("data: {chunk}\n\ndata: [DONE]\n\n"));
                 response.add_header(
@@ -3069,6 +3139,7 @@ mod tests {
                 provider: "openai".to_string(),
                 model_id: "gpt-4o-mini".to_string(),
                 switched_from: None,
+                paused: None,
                 input_tokens: 120,
                 output_tokens: 45,
                 cost_usd: 0.0025,

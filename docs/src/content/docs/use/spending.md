@@ -93,7 +93,8 @@ When the month's spending reaches your limit:
 - A stopped task sends one message that names the limit and stays open. Reply to it after you change the limit.
 - Your messages still reach Nod, in Nod, Telegram and WhatsApp. Nod answers without tools, so it can't read your apps, browse, change files or start work. It tells you that the limit is reached. These replies use your model and are counted like any other request.
 - Reading your answer to an approval and checking a model you select in **Settings** still call the model.
-- Work that's already running can finish, so spending can pass the limit by the cost of that work. Nod checks the limit when a run starts, not between its steps.
+- Nod also checks the limit before each model call inside a running schedule or task. When the run passes the limit, Nod finishes the tool calls the model already asked for, then stops. It keeps saved pages and files, sends you the last text the model wrote, and doesn't start the run again by itself.
+- A chat reply or a single model call that's already running can finish, so spending can pass the limit by that cost.
 - An action you already approved still runs once.
 
 The pause lifts at the start of next month, or as soon as you raise or remove the limit in **Usage**. Then send your request again.
@@ -118,14 +119,14 @@ Conservative bounds can pause preparation before its recorded spending reaches t
 
 ## Task check-ins
 
-A task can plan its own later checks, for example to see whether someone replied. Before each planned check, Nod adds up what the task has spent since your last message to it. When that reaches $5, the check doesn't run. Nod sends one message with the amount spent and waits for you.
+Nod adds up what a task has spent since your last message to it. It checks the total before each model call, and before each later check the task planned, for example to see whether someone replied. When the total reaches $5, the task pauses. Nod sends you the last text the model wrote, if there is any, then a message with the amount spent, and waits for you.
 
 - Reply to keep going, and the count starts again.
 - Ask Nod to stop the task, and it closes.
 
 The count covers the model calls recorded for every turn of the task since your last message. Usage on a Claude plan counts at the model's API price here, so plan tasks check in too, even though that usage costs you nothing extra. The message says how much of the amount your plan covered.
 
-A check-in doesn't interrupt a run in progress, so a single long run can pass $5. Chat and schedules don't check in. The app has no setting for the check-in amount.
+Nod finishes the tool calls the model already asked for before it pauses. A single model call can take the total past $5. Chat and schedules don't check in. The app has no setting for the check-in amount.
 
 ## Related resources
 
