@@ -408,15 +408,27 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn private_folders_lose_inherited_access() {
-        let dir = std::env::temp_dir().join(format!("nod-acl-{}", crate::util::uuid()));
+        let icacls = |path: &Path, args: &[&str]| {
+            let output = Command::new(system32().join("icacls.exe"))
+                .arg(path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).to_string()
+        };
+        let parent = std::env::temp_dir().join(format!("nod-acl-{}", crate::util::uuid()));
+        std::fs::create_dir_all(&parent).unwrap();
+        icacls(&parent, &["/grant", "*S-1-1-0:(OI)(CI)R"]);
+        let dir = parent.join("private");
+        std::fs::create_dir_all(&dir).unwrap();
+        let before = icacls(&dir, &[]);
         protect_profile_directory(&[&dir]).unwrap();
-        let output = Command::new(system32().join("icacls.exe"))
-            .arg(&dir)
-            .output()
-            .unwrap();
-        let listing = String::from_utf8_lossy(&output.stdout).to_string();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(listing.matches(":(OI)(CI)(F)").count(), 2, "{listing}");
-        assert!(!listing.contains("(I)"), "{listing}");
+        let after = icacls(&dir, &[]);
+        std::fs::remove_dir_all(&parent).unwrap();
+        assert!(before.contains("(I)"), "{before}");
+        assert!(!after.contains("(I)"), "{after}");
+        assert!(!after.contains("(R)"), "{after}");
+        assert!(after.matches(":(OI)(CI)(F)").count() >= 2, "{after}");
     }
 }
