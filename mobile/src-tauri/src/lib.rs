@@ -1,8 +1,6 @@
 use nod_link::{Computer, Connection, Device, Endpoint, PairingCode};
 use std::{path::PathBuf, sync::Arc};
-use tauri::{
-    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Mutex, OnceCell};
 
