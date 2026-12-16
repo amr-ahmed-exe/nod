@@ -105,6 +105,13 @@ export interface AddedSkill {
   hash: string;
 }
 
+export interface BuiltInSkill {
+  name: string;
+  description: string;
+  body: string;
+  enabled: boolean;
+}
+
 export interface AddedSkillPreview {
   name: string;
   description: string;
@@ -134,6 +141,7 @@ export interface MemoryView {
   skills: LearnedSkill[];
   skillArchive: ArchivedLearnedSkill[];
   addedSkills: AddedSkill[];
+  builtInSkills: BuiltInSkill[];
   maintenanceFailure: { message: string; at: string } | null;
 }
 

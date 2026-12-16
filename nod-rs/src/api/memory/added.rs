@@ -805,6 +805,9 @@ fn same(left: &(String, String), right: &(String, String)) -> bool {
 }
 
 fn clash(store: &Store, name: &str) -> Option<&'static str> {
+    if super::builtin::find(name).is_some() {
+        return Some("A built-in skill has this name.");
+    }
     super::skills::names(store)
         .iter()
         .any(|item| item == name)

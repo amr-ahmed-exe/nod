@@ -7,6 +7,7 @@ const DAY_SECONDS: i64 = 86_400;
 const STALE_FAILURES: u64 = 2;
 const PREPARE_INPUT_CHARS: usize = 20_000;
 const SENSITIVE_TOPICS: &str = "health, religion, politics, sexuality, gender identity, ethnicity, immigration status or criminal history";
+const BUILTIN_CLASH: &str = "A built-in skill has this name, so you cannot save one. Read it with skills read and follow it. Do not save this flow under another name.";
 const ADDED_CLASH: &str = "The owner added a skill with this name, so you cannot save one. Read it with skills read and follow it. Do not save this flow under another name. If it was wrong or out of date, tell the owner in your reply which step and what worked instead.";
 const OWNER_EDITED: &str =
     "The owner edited this skill, so you cannot change it. Ask the owner before changing it.";
@@ -654,7 +655,8 @@ pub(super) fn create(ctx: &Ctx) -> Reply {
     }
     let owner = owner_of(ctx);
     let _guard = write_lock();
-    if added::names(ctx.store, owner).contains(&name)
+    if builtin::find(&name).is_some()
+        || added::names(ctx.store, owner).contains(&name)
         || read_skills(ctx.store, owner, None)
             .iter()
             .any(|skill| skill.name == name)
@@ -705,7 +707,8 @@ pub(super) fn bring_back(ctx: &Ctx) -> Reply {
     else {
         return Reply::error(404, ARCHIVED_MISSING);
     };
-    if added::names(ctx.store, owner).contains(&name)
+    if builtin::find(&name).is_some()
+        || added::names(ctx.store, owner).contains(&name)
         || read_skills(ctx.store, owner, None)
             .iter()
             .any(|skill| skill.name == name)
@@ -936,6 +939,9 @@ pub(crate) fn learn_with(
     if matches!(change, Change::Save { overlay: true, .. }) {
         return Err("overlayFor must name a built-in guide. This build has none.".into());
     }
+    if builtin::find(&name).is_some() {
+        return Err(Refusal::new("name_taken", BUILTIN_CLASH));
+    }
     if added::names(store, owner).contains(&name) {
         return Err(Refusal::new("name_taken", ADDED_CLASH));
     }
@@ -1087,6 +1093,9 @@ pub(crate) fn read(store: &Store, name: &str) -> Result<Value, String> {
     if let Some(skill) = added::read(store, owner, name)? {
         return Ok(skill);
     }
+    if let Some(skill) = builtin::read(store, name) {
+        return skill;
+    }
     Err("No learned or added skill has this name. Use skills list to see the names.".to_string())
 }
 
@@ -1108,6 +1117,7 @@ pub(crate) fn index(store: &Store) -> Vec<Value> {
             json!({ "name": skill.name, "description": description })
         })
         .chain(added)
+        .chain(builtin::index(store))
         .collect();
     rows.sort_by_key(|row| text(row, "name"));
     rows
