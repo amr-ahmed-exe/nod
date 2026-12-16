@@ -1433,7 +1433,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     let speech_doc = json!({
                         "id": speech_id,
                         "owner": worker_owner,
-                        "name": "reply.mp3",
+                        "name": format!("reply.{}", crate::speech::audio_extension_for(audio_mime, "")),
                         "mimeType": audio_mime,
                         "size": audio_bytes.len(),
                         "url": format!("/api/artifacts/{speech_id}"),

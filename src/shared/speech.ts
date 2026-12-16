@@ -94,9 +94,6 @@ const builtInSpeechVoices = [
   { id: 'openai:ash', name: 'Ash', description: 'Multilingual', engine: 'OpenAI' },
   { id: 'openai:ballad', name: 'Ballad', description: 'Multilingual', engine: 'OpenAI' },
   { id: 'openai:echo', name: 'Echo', description: 'Multilingual', engine: 'OpenAI' },
-  { id: 'openai:fable', name: 'Fable', description: 'Multilingual', engine: 'OpenAI' },
-  { id: 'openai:nova', name: 'Nova', description: 'Multilingual', engine: 'OpenAI' },
-  { id: 'openai:onyx', name: 'Onyx', description: 'Multilingual', engine: 'OpenAI' },
   { id: 'openai:shimmer', name: 'Shimmer', description: 'Multilingual', engine: 'OpenAI' },
   { id: 'openai:verse', name: 'Verse', description: 'Multilingual', engine: 'OpenAI' },
 ] as const satisfies readonly SpeechVoice[];

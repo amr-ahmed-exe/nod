@@ -8,6 +8,7 @@ use std::time::Duration;
 
 const SYNTHESIS_CHARS: usize = 4096;
 const AUDIO_BYTES: usize = 50 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(80);
 const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 const ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io";
@@ -21,9 +22,6 @@ const OPENAI_VOICES: &[(&str, &str, &str)] = &[
     ("ash", "Ash", "Multilingual"),
     ("ballad", "Ballad", "Multilingual"),
     ("echo", "Echo", "Multilingual"),
-    ("fable", "Fable", "Multilingual"),
-    ("nova", "Nova", "Multilingual"),
-    ("onyx", "Onyx", "Multilingual"),
     ("shimmer", "Shimmer", "Multilingual"),
     ("verse", "Verse", "Multilingual"),
 ];
@@ -163,7 +161,7 @@ fn clean_audio_mime(mime: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn audio_extension_for(base_mime: &str, name: &str) -> &'static str {
+pub fn audio_extension_for(base_mime: &str, name: &str) -> &'static str {
     let lower_name = name.trim().to_ascii_lowercase();
     for (suffix, ext) in [
         (".wav", "wav"),
@@ -238,7 +236,7 @@ fn post_multipart_transcription(
         true,
     )
     .map_err(|error| format!("The recording could not be transcribed: {error}"))?;
-    let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
+    let agent = target.pinned_agent(CONNECT_TIMEOUT, TIMEOUT);
     let mut req = agent
         .post(&target.normalized_url)
         .set(auth_header.0, &auth_header.1)
@@ -383,7 +381,7 @@ fn fetch_elevenlabs_voices(conn: &Connection, force_refresh: bool) -> Result<Vec
         true,
     )
     .map_err(|err| format!("Could not load ElevenLabs voices: {err}"))?;
-    let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
+    let agent = target.pinned_agent(CONNECT_TIMEOUT, TIMEOUT);
     let response = match agent
         .get(&target.normalized_url)
         .set("xi-api-key", &conn.key)
@@ -597,7 +595,7 @@ pub fn synthesize(
             true,
         )
         .map_err(|error| format!("Voice preview failed: {error}"))?;
-        let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
+        let agent = target.pinned_agent(CONNECT_TIMEOUT, TIMEOUT);
         let response = match agent
             .post(&target.normalized_url)
             .set("xi-api-key", &conn.key)
@@ -651,7 +649,7 @@ pub fn synthesize(
             true,
         )
         .map_err(|error| format!("Voice preview failed: {error}"))?;
-        let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
+        let agent = target.pinned_agent(CONNECT_TIMEOUT, TIMEOUT);
         let response = match agent
             .post(&target.normalized_url)
             .set("Authorization", &format!("Bearer {}", conn.key))
@@ -687,37 +685,17 @@ pub fn synthesize(
     if !OPENAI_VOICES.iter().any(|(name, _, _)| *name == id) {
         return Err("Choose an available voice.".to_string());
     }
-    let url = format!("{}/audio/speech", conn.base_url);
-    let target = crate::runtime::outbound::resolve_and_validate(
-        &url,
-        crate::runtime::outbound::RequestClass::ModelProvider,
-        true,
-        true,
-    )
+    let bytes = crate::realtime_speech::speak(&crate::realtime_speech::Request {
+        base_url: &conn.base_url,
+        key: &conn.key,
+        voice: id,
+        text,
+        connect_timeout: CONNECT_TIMEOUT,
+        timeout: CONNECT_TIMEOUT + TIMEOUT,
+        max_bytes: AUDIO_BYTES,
+    })
     .map_err(|error| format!("Voice preview failed: {error}"))?;
-    let agent = target.pinned_agent(Duration::from_secs(10), TIMEOUT);
-    let response = match agent
-        .post(&target.normalized_url)
-        .set("Authorization", &format!("Bearer {}", conn.key))
-        .set("Content-Type", "application/json")
-        .send_string(
-            &json!({
-                "model": "gpt-4o-mini-tts",
-                "voice": id,
-                "input": text,
-                "response_format": "mp3"
-            })
-            .to_string(),
-        ) {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
-            let body = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
-                .unwrap_or_default();
-            return Err(format!("Voice preview failed ({status}): {body}"));
-        }
-        Err(error) => return Err(format!("Voice preview failed: {error}")),
-    };
-    Ok((read_audio_response(response)?, "audio/mpeg"))
+    Ok((bytes, "audio/wav"))
 }
 
 pub const NO_VOICE_FOR_LANGUAGE: &str = "The available voices don't speak this reply's language. OpenAI and ElevenLabs voices speak it; connect one in Settings → Voice.";

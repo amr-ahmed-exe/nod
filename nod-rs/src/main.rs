@@ -11,6 +11,7 @@ mod db;
 mod llm;
 mod multipart;
 mod prices;
+mod realtime_speech;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;
