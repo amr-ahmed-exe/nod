@@ -2797,7 +2797,7 @@ pub fn build_turn_tools(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_bash".to_string(),
-        description: "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds. When the owner's latest message gives this exact command it runs at once. Otherwise the owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first. Prefer the workspace file tools for reading and writing files. Not available to scheduled runs.".to_string(),
+        description: super::workspace_command::description(store),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -3459,6 +3459,7 @@ where
     };
 
     let handed_off = std::cell::Cell::new(false);
+    let read_outside = std::cell::Cell::new(false);
     let mut run_tool = |req: &crate::llm::ToolCallRequest| {
         match req.name.as_str() {
         _ if pending_question.lock().is_ok_and(|slot| slot.is_some()) => tool_error(
@@ -3761,16 +3762,19 @@ where
         }
         "workspace_bash" => {
             let command = text(&req.arguments, "command");
-            if is_schedule_run {
-                tool_error("Scheduled runs cannot use the shell. Ask the owner to run it in chat.")
-            } else if owner_covers_workspace_command(owner_prompt, &command) {
-                workspace_tool(live, thread, WorkspaceQuery::Bash { command: &command })
-            } else if owner_started {
-                super::workspace_command::request(store, live, thread, &command)
-            } else {
-                tool_error(
-                    "Only work the owner started in chat can ask to run a command. Do this without the shell, or say what needs a command.",
-                )
+            let gate = super::trust::workspace_command_gate(&super::trust::CommandRequest {
+                owner_started,
+                scheduled: is_schedule_run,
+                covered: owner_covers_workspace_command(owner_prompt, &command),
+                without_asking: super::workspace_command::without_asking(store),
+                read_outside: read_outside.get(),
+            });
+            match gate {
+                super::trust::Gate::Run => super::workspace_command::run_now(live, thread, &command),
+                super::trust::Gate::Ask => {
+                    super::workspace_command::request(store, live, thread, &command)
+                }
+                super::trust::Gate::Refuse(reason) => tool_error(reason),
             }
         }
         "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume" => {
@@ -4111,6 +4115,9 @@ where
                 Some(refusal) => tool_error(refusal),
                 None => {
                     let mut result = run_tool(req);
+                    if super::trust::brings_outside_content(&req.name) {
+                        read_outside.set(true);
+                    }
                     result.content = bounded_result(result.content);
                     tool_guard.settle(req, &mut result);
                     turn_calls.push(super::turn_state::called(req, &result));

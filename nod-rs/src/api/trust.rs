@@ -254,6 +254,49 @@ pub fn browser_step_gate(scheduled: bool, action: &str) -> Gate {
     Gate::Ask
 }
 
+pub struct CommandRequest {
+    pub owner_started: bool,
+    pub scheduled: bool,
+    pub covered: bool,
+    pub without_asking: bool,
+    pub read_outside: bool,
+}
+
+pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
+    if request.scheduled {
+        return Gate::Refuse(
+            "Scheduled runs cannot use the shell. Ask the owner to run it in chat.".to_string(),
+        );
+    }
+    if request.covered {
+        return Gate::Run;
+    }
+    if !request.owner_started {
+        return Gate::Refuse(
+            "Only work the owner started in chat can ask to run a command. Do this without the shell, or say what needs a command.".to_string(),
+        );
+    }
+    if request.without_asking && !request.read_outside {
+        Gate::Run
+    } else {
+        Gate::Ask
+    }
+}
+
+pub fn brings_outside_content(tool: &str) -> bool {
+    matches!(
+        tool,
+        "web_search"
+            | "web_fetch"
+            | "browser"
+            | "SEARCH_TOOLS"
+            | "CONNECTED_MCP_CALL"
+            | "agent_read"
+            | "agent_send"
+            | "jobs"
+    )
+}
+
 pub fn local_files_gate(owner_started: bool) -> Result<(), String> {
     if owner_started {
         Ok(())
@@ -519,6 +562,35 @@ pub fn app_tool_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_run_without_asking_only_when_allowed_and_before_outside_content() {
+        let gate = |owner_started, scheduled, covered, without_asking, read_outside| {
+            workspace_command_gate(&CommandRequest {
+                owner_started,
+                scheduled,
+                covered,
+                without_asking,
+                read_outside,
+            })
+        };
+        assert!(matches!(gate(true, false, false, false, false), Gate::Ask));
+        assert!(matches!(gate(true, false, false, true, false), Gate::Run));
+        assert!(matches!(gate(true, false, false, true, true), Gate::Ask));
+        assert!(matches!(gate(true, false, true, false, true), Gate::Run));
+        assert!(matches!(
+            gate(false, false, false, true, false),
+            Gate::Refuse(_)
+        ));
+        assert!(matches!(
+            gate(true, true, true, true, false),
+            Gate::Refuse(_)
+        ));
+        for tool in ["web_fetch", "web_search", "browser", "CONNECTED_MCP_CALL"] {
+            assert!(brings_outside_content(tool), "{tool}");
+        }
+        assert!(!brings_outside_content("workspace_read"));
+    }
 
     #[test]
     fn trust_guard_blocks_password_fields_and_sensitive_apps() {

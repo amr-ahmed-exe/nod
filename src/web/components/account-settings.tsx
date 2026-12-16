@@ -15,6 +15,7 @@ import { Switch } from './check-controls';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
 import { DataSharing } from './data-sharing';
 import { SettingRow } from './setting-row';
+import { CommandsSettings } from './commands-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
 import { ModelSettings } from './models';
@@ -463,6 +464,7 @@ export function AccountSettings({
                       </SettingRow>
                     </section>
                   )}
+                  <CommandsSettings />
                   <LocalFilesSettings />
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">

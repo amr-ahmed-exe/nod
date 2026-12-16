@@ -119,7 +119,7 @@ pub fn called(request: &ToolCallRequest, result: &ToolExecResult) -> Value {
         (false, true) => "not run yet, the owner was asked",
         (false, false) => "",
     };
-    let mut about: Vec<String> = ["action", "tool", "path", "title", "url", "query"]
+    let mut about: Vec<String> = ["action", "tool", "path", "title", "url", "query", "command"]
         .iter()
         .filter_map(|key| request.arguments[*key].as_str())
         .map(|value| {

@@ -436,6 +436,7 @@ export interface Preferences {
   quietEnd: string;
   proactivePaused: boolean;
   localFilesEnabled: boolean;
+  commandsWithoutAsking?: boolean;
 }
 export type ChannelProvider = 'telegram' | 'whatsapp';
 export interface ChannelLinkStatus {

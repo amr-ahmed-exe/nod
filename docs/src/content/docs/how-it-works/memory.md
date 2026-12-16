@@ -32,6 +32,8 @@ Each batch is one model call, and the monthly spending limit is checked first. A
 
 When the batch fails only because memory is full, Nod checks for room before it asks the model, so a full memory costs no model call. It keeps the watermark and does not count a retry, so no message is skipped, and it tries again on the next run. Every failed run stores its cause and time, and **Settings → Memory** shows the latest one until a run succeeds.
 
+The learner is told to keep facts and skip requests. What you asked Nod to do, read, send or remind you of isn't saved as a fact, and an instruction for one answer, such as "reply with one sentence", isn't saved as a preference. A preference needs general words, such as "always" or "I prefer", or the same correction in separate tasks.
+
 Nod does not learn memory from:
 
 - its own replies or thinking;

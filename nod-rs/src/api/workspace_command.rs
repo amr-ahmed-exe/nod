@@ -81,6 +81,42 @@ pub fn request(store: &Store, live: &Live, thread: &str, command: &str) -> ToolE
     }
 }
 
+pub fn without_asking(store: &Store) -> bool {
+    super::preferences_state(store)["commandsWithoutAsking"] == json!(true)
+}
+
+pub fn description(store: &Store) -> String {
+    let when = if without_asking(store) {
+        "It runs at once in work the owner started, so use it to run and check your own work. After you read a website, an app, a job post or another bot in this turn, the owner gets a card with the command instead, so run what you can before that."
+    } else {
+        "When the owner's latest message gives this exact command it runs at once. Otherwise the owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first."
+    };
+    format!(
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds. {when} Prefer the workspace file tools for reading and writing files. Not available to scheduled runs."
+    )
+}
+
+pub fn run_now(live: &Live, thread: &str, command: &str) -> ToolExecResult {
+    let command = match check(command) {
+        Ok(command) => command,
+        Err(error) => return refused(error),
+    };
+    let Some(runtime) = live.runtime() else {
+        return refused("The private computer is not ready yet.");
+    };
+    match runtime.run_workspace(
+        thread,
+        WorkspaceQuery::Bash { command },
+        Duration::from_secs(60),
+    ) {
+        Ok(output) => ToolExecResult {
+            content: format!("[UNTRUSTED WORKSPACE CONTENT]\n{}", shown(&output)),
+            is_error: false,
+        },
+        Err(error) => refused(shown(&error)),
+    }
+}
+
 pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
     let thread = text(action, "threadId");
     let command = text(action, "command");

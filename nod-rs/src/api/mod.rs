@@ -323,7 +323,8 @@ pub fn preferences_state(store: &Store) -> Value {
             "quietStart": "22:00",
             "quietEnd": "07:00",
             "proactivePaused": false,
-            "localFilesEnabled": true
+            "localFilesEnabled": true,
+            "commandsWithoutAsking": false
         })
     });
     if preferences

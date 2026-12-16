@@ -429,7 +429,12 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
             ));
         }
     }
-    for key in ["quietHoursEnabled", "localFilesEnabled", "proactivePaused"] {
+    for key in [
+        "quietHoursEnabled",
+        "localFilesEnabled",
+        "proactivePaused",
+        "commandsWithoutAsking",
+    ] {
         if patch.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(format!("{key} must be true or false."));
         }
@@ -847,6 +852,7 @@ mod tests {
         assert!(validate_preferences_patch(&json!({ "quietHoursEnabled": "yes" })).is_err());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": false })).is_ok());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": 0 })).is_err());
+        assert!(validate_preferences_patch(&json!({ "commandsWithoutAsking": "yes" })).is_err());
         assert!(validate_preferences_patch(&json!([])).is_err());
         assert!(validate_preferences_patch(&json!({ "rules": "Apply when no luck." })).is_ok());
         assert!(validate_preferences_patch(&json!({ "rules": 5 })).is_err());
