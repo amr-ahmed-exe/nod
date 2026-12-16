@@ -4408,9 +4408,13 @@ fn complete_turn_for_bot(
     question: Option<PendingQuestion>,
 ) {
     let plan = super::plan::take(target.turn_id);
+    let receipt = super::receipt::of(store, target.turn_id);
     let attach = |message: &mut Value| {
         if !plan.is_empty() {
             message["plan"] = json!(plan);
+        }
+        if let Some(receipt) = &receipt {
+            message["receipt"] = receipt.clone();
         }
     };
     if store.exists("stopped-turns", target.turn_id) {
@@ -5524,6 +5528,22 @@ mod tests {
             assert_eq!(reply["plan"].as_array().unwrap().len(), 3);
             assert_eq!(reply["plan"][1]["status"], json!(statuses[1]));
         }
+    }
+
+    #[test]
+    fn a_reply_that_used_tools_keeps_a_receipt_with_its_failures() {
+        let (store, live, handle) = scripted_model(vec![
+            model_call("workspace_ls", json!({ "path": "notes" })),
+            MODEL_DONE.to_string(),
+        ]);
+        let reply = persisted_reply(&store, &live, "What is in my notes folder?", false);
+        handle.join().unwrap();
+        assert_eq!(reply["receipt"]["line"], json!("1 step failed."));
+        assert_eq!(reply["receipt"]["failed"], json!(1));
+        assert_eq!(
+            reply["receipt"]["items"][0]["text"],
+            json!("Could not look at a file: notes")
+        );
     }
 
     #[test]

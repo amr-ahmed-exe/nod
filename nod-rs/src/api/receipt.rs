@@ -1,0 +1,374 @@
+use super::{text, trust};
+use crate::db::Store;
+use serde_json::{Value, json};
+
+const MOST_ITEMS: usize = 20;
+const ABOUT_CHARS: usize = 80;
+const WAITING: &str = "not run yet, the owner was asked";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Read,
+    Changed,
+    Ran,
+}
+
+struct Group {
+    id: &'static str,
+    kind: Kind,
+    past: &'static str,
+    infinitive: &'static str,
+    one: &'static str,
+    many: &'static str,
+    shows_about: bool,
+}
+
+const fn group(
+    id: &'static str,
+    kind: Kind,
+    verbs: (&'static str, &'static str),
+    nouns: (&'static str, &'static str),
+    shows_about: bool,
+) -> Group {
+    Group {
+        id,
+        kind,
+        past: verbs.0,
+        infinitive: verbs.1,
+        one: nouns.0,
+        many: nouns.1,
+        shows_about,
+    }
+}
+
+const GROUPS: [Group; 15] = [
+    group(
+        "search",
+        Kind::Read,
+        ("searched", "search"),
+        ("the web", "the web {n} times"),
+        true,
+    ),
+    group(
+        "page",
+        Kind::Read,
+        ("read", "read"),
+        ("a web page", "{n} web pages"),
+        true,
+    ),
+    group(
+        "file",
+        Kind::Read,
+        ("looked at", "look at"),
+        ("a file", "{n} files"),
+        true,
+    ),
+    group(
+        "memory",
+        Kind::Read,
+        ("checked", "check"),
+        ("memory", "memory {n} times"),
+        true,
+    ),
+    group(
+        "app_read",
+        Kind::Read,
+        ("looked something up in", "look something up in"),
+        ("a connected app", "connected apps {n} times"),
+        false,
+    ),
+    group(
+        "write",
+        Kind::Changed,
+        ("changed", "change"),
+        ("a file", "{n} files"),
+        true,
+    ),
+    group(
+        "made",
+        Kind::Changed,
+        ("made", "make"),
+        ("a page", "{n} pages"),
+        true,
+    ),
+    group(
+        "shared",
+        Kind::Changed,
+        ("shared", "share"),
+        ("a file", "{n} files"),
+        true,
+    ),
+    group(
+        "schedule",
+        Kind::Changed,
+        ("changed", "change"),
+        ("a schedule", "{n} schedules"),
+        true,
+    ),
+    group(
+        "local",
+        Kind::Changed,
+        ("changed", "change"),
+        ("a file on this computer", "{n} files on this computer"),
+        true,
+    ),
+    group(
+        "app_change",
+        Kind::Changed,
+        ("changed something in", "change something in"),
+        ("a connected app", "connected apps {n} times"),
+        false,
+    ),
+    group(
+        "setting",
+        Kind::Changed,
+        ("updated", "update"),
+        ("a setting or task", "{n} settings or tasks"),
+        false,
+    ),
+    group(
+        "command",
+        Kind::Ran,
+        ("ran", "run"),
+        ("a command", "{n} commands"),
+        false,
+    ),
+    group(
+        "browser",
+        Kind::Ran,
+        ("used", "use"),
+        ("the private browser", "the private browser {n} times"),
+        false,
+    ),
+    group(
+        "helper",
+        Kind::Ran,
+        ("ran", "run"),
+        ("a helper step", "{n} helper steps"),
+        false,
+    ),
+];
+
+fn grouped(tool: &str, about: &str) -> Option<&'static str> {
+    let app = |real: &str| {
+        if trust::name_says_read_only(real) {
+            "app_read"
+        } else {
+            "app_change"
+        }
+    };
+    Some(match tool {
+        "web_search" => "search",
+        "web_fetch" => "page",
+        "workspace_ls" | "workspace_read" | "workspace_find" | "workspace_grep"
+        | "local_files_list" | "local_files_read" => "file",
+        "memory_find" | "memory_read" | "history_search" => "memory",
+        "workspace_write" | "workspace_edit" => "write",
+        "create_page" => "made",
+        "share_file" => "shared",
+        "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume"
+        | "schedule_delete" => "schedule",
+        "local_files_import"
+        | "local_files_export"
+        | "local_files_create_folder"
+        | "local_files_write"
+        | "local_files_edit"
+        | "local_files_keep_out"
+        | "local_files_move"
+        | "local_files_trash" => "local",
+        "workspace_bash" => "command",
+        "browser" => "browser",
+        "bots" | "task" => "setting",
+        "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
+        "jobs" | "agent_send" => "helper",
+        "CONNECTED_MCP_CALL" => app(about.split_whitespace().next().unwrap_or_default()),
+        other if other.starts_with("mcp__") => app(other.rsplit("__").next().unwrap_or(other)),
+        _ => return None,
+    })
+}
+
+fn find(id: &str) -> Option<&'static Group> {
+    GROUPS.iter().find(|group| group.id == id)
+}
+
+fn count_noun(group: &Group, count: usize) -> String {
+    if count == 1 {
+        group.one.to_string()
+    } else {
+        group.many.replace("{n}", &count.to_string())
+    }
+}
+
+fn capitalized(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+fn shown_about(about: &str) -> String {
+    let plain = about
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let short: String = plain.chars().take(ABOUT_CHARS).collect();
+    if plain.chars().count() > ABOUT_CHARS {
+        format!("{short}\u{2026}")
+    } else {
+        short
+    }
+}
+
+struct Entry {
+    group: &'static Group,
+    state: &'static str,
+    about: String,
+}
+
+fn entries(calls: &[Value]) -> Vec<Entry> {
+    calls
+        .iter()
+        .filter_map(|call| {
+            let about = text(call, "about");
+            let group = find(grouped(&text(call, "tool"), &about)?)?;
+            let state = match text(call, "outcome").as_str() {
+                "failed" => "failed",
+                WAITING => "waiting",
+                _ => "done",
+            };
+            Some(Entry {
+                group,
+                state,
+                about: if group.shows_about {
+                    shown_about(&about)
+                } else {
+                    String::new()
+                },
+            })
+        })
+        .collect()
+}
+
+fn describe(entry: &Entry) -> String {
+    let what = match entry.state {
+        "failed" => format!("Could not {} {}", entry.group.infinitive, entry.group.one),
+        "waiting" => format!(
+            "Waiting for your approval to {} {}",
+            entry.group.infinitive, entry.group.one
+        ),
+        _ => capitalized(&format!("{} {}", entry.group.past, entry.group.one)),
+    };
+    if entry.about.is_empty() {
+        what
+    } else {
+        format!("{what}: {}", entry.about)
+    }
+}
+
+pub fn from_calls(calls: &[Value]) -> Option<Value> {
+    let entries = entries(calls);
+    if entries.is_empty() {
+        return None;
+    }
+    let count = |state: &str| entries.iter().filter(|entry| entry.state == state).count();
+    let (failed, waiting) = (count("failed"), count("waiting"));
+    let mut phrases = Vec::new();
+    for kind in [Kind::Read, Kind::Changed, Kind::Ran] {
+        for group in GROUPS.iter().filter(|group| group.kind == kind) {
+            let done = entries
+                .iter()
+                .filter(|entry| entry.state == "done" && entry.group.id == group.id)
+                .count();
+            if done > 0 {
+                phrases.push(format!("{} {}", group.past, count_noun(group, done)));
+            }
+        }
+    }
+    let mut line = capitalized(&phrases.join(", "));
+    let mut notes = Vec::new();
+    if failed > 0 {
+        notes.push(format!(
+            "{failed} {} failed",
+            if failed == 1 { "step" } else { "steps" }
+        ));
+    }
+    if waiting > 0 {
+        notes.push(format!(
+            "{waiting} {} for your approval",
+            if waiting == 1 { "waits" } else { "wait" }
+        ));
+    }
+    if !line.is_empty() {
+        line.push('.');
+    }
+    if !notes.is_empty() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&capitalized(&format!("{}.", notes.join(", "))));
+    }
+    Some(json!({
+        "line": line,
+        "failed": failed,
+        "waiting": waiting,
+        "items": entries
+            .iter()
+            .take(MOST_ITEMS)
+            .map(|entry| json!({ "text": describe(entry), "state": entry.state }))
+            .collect::<Vec<_>>()
+    }))
+}
+
+pub fn of(store: &Store, turn_id: &str) -> Option<Value> {
+    let turn = store.get("turns", turn_id)?;
+    from_calls(turn["toolCalls"].as_array()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(tool: &str, about: &str, outcome: &str) -> Value {
+        json!({ "tool": tool, "about": about, "outcome": outcome })
+    }
+
+    #[test]
+    fn the_line_says_what_was_read_changed_run_failed_and_waits_in_plain_words() {
+        let receipt = from_calls(&[
+            call("web_search", "best oat milk", ""),
+            call("web_fetch", "https://shop.test/oat", ""),
+            call("web_fetch", "https://shop.test/other", "failed"),
+            call("web_fetch", "https://shop.test/third", ""),
+            call("workspace_write", "notes.md", ""),
+            call("workspace_bash", "rm -rf secret-folder", "failed"),
+            call("CONNECTED_MCP_CALL", "GMAIL_SEND_EMAIL", WAITING),
+            call("mcp__gmail__GMAIL_FETCH_EMAILS", "", ""),
+            call("present", "", ""),
+        ])
+        .unwrap();
+        assert_eq!(
+            receipt["line"],
+            json!(
+                "Searched the web, read 2 web pages, looked something up in a connected app, changed a file. 2 steps failed, 1 waits for your approval."
+            )
+        );
+        assert_eq!(
+            (receipt["failed"].clone(), receipt["waiting"].clone()),
+            (json!(2), json!(1))
+        );
+        let shown = receipt.to_string();
+        for private in [
+            "GMAIL",
+            "workspace_",
+            "web_fetch",
+            "secret-folder",
+            "rm -rf",
+        ] {
+            assert!(!shown.contains(private), "{private} in {shown}");
+        }
+        assert!(shown.contains("Could not read a web page: shop.test/other"));
+        assert!(shown.contains("Waiting for your approval to change something in a connected app"));
+        assert!(from_calls(&[call("present", "", ""), call("ask_user", "", "")]).is_none());
+    }
+}

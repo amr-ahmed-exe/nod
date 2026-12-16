@@ -1,4 +1,5 @@
-import type { PlanItem } from '../../shared/contracts';
+import type { PlanItem, Receipt } from '../../shared/contracts';
+import { ChevronDown, CircleAlert } from './common-icons';
 import { TaskMark } from './task-mark';
 
 const statusWords: Record<PlanItem['status'], string> = {
@@ -36,5 +37,25 @@ export function PlanList({ items }: { items: PlanItem[] }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+export function ReceiptLine({ receipt }: { receipt: Receipt }) {
+  if (!receipt.line) return null;
+  return (
+    <details className="receipt" data-failed={receipt.failed > 0 || undefined}>
+      <summary>
+        {receipt.failed > 0 && <CircleAlert size={14} aria-hidden="true" />}
+        <span dir="auto">{receipt.line}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </summary>
+      <ul aria-label="What Nod did">
+        {receipt.items.map((item, index) => (
+          <li key={index} data-state={item.state}>
+            <span dir="auto">{item.text}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

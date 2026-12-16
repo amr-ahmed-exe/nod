@@ -45,6 +45,7 @@ mod presentation;
 mod presentation_schema;
 pub mod procedure;
 pub mod read_tools;
+mod receipt;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;

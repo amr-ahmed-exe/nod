@@ -29,7 +29,7 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
 import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
-import { PlanList } from './message-extras';
+import { PlanList, ReceiptLine } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
@@ -1507,6 +1507,9 @@ export const MessageBubble = memo(function MessageBubble({
         )}
         {message.role === 'assistant' && !streaming && message.plan && (
           <PlanList items={message.plan} />
+        )}
+        {message.role === 'assistant' && !streaming && message.receipt && (
+          <ReceiptLine receipt={message.receipt} />
         )}
         {task && <div className="message-task">{task}</div>}
         {message.role === 'assistant' &&

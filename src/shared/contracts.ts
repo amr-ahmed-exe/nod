@@ -36,6 +36,12 @@ export interface PlanItem {
   text: string;
   status: 'open' | 'doing' | 'done' | 'blocked';
 }
+export interface Receipt {
+  line: string;
+  failed: number;
+  waiting: number;
+  items: Array<{ text: string; state: 'done' | 'failed' | 'waiting' }>;
+}
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -47,6 +53,7 @@ export interface Message {
   attachments: Artifact[];
   presentation?: Presentation;
   plan?: PlanItem[];
+  receipt?: Receipt;
   streamId?: string | null;
   reaction?: MessageReaction | null;
   reactions?: Array<{ actor: 'user' | 'assistant'; reaction: MessageReaction }>;
