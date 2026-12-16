@@ -12,22 +12,29 @@ const FIND_DEPTH: usize = 4;
 const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
 const DOCKER_FAILED: i32 = 125;
+const SYSTEM_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const KEEP_KIB: u64 = 262_144;
 const KEEP: &str = r#"set -e
-root=$1
-copy=/var/tmp/nod-keep/$2
+copy=/var/tmp/nod-keep
 rm -rf -- "$copy"
-size=$(du -sk -- "$root" | cut -f1)
-if [ "$size" -gt "$3" ]; then echo "The workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
+size=$(du -sk -- /workspace | cut -f1)
+if [ "$size" -gt "$1" ]; then echo "The workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
 mkdir -p -- "$copy"
-cp -a -- "$root/." "$copy/""#;
-const RESTORE: &str = r#"root=$1
-copy=/var/tmp/nod-keep/$2
+cp -a -- /workspace/. "$copy/""#;
+const RESTORE: &str = r#"copy=/var/tmp/nod-keep
 cd -- "$copy" || exit 8
 status=0
 find . \( -type f -o -type l \) | while IFS= read -r file; do
-  if [ ! -e "$root/$file" ] && [ ! -L "$root/$file" ]; then
-    mkdir -p -- "$root/${file%/*}" && cp -a -- "$file" "$root/$file" && printf '%s\n' "${file#./}" || exit 9
+  name=${file#./}
+  walk=/workspace
+  rest=$name
+  while [ "${rest#*/}" != "$rest" ]; do
+    walk=$walk/${rest%%/*}
+    rest=${rest#*/}
+    if [ -L "$walk" ] || { [ -e "$walk" ] && [ ! -d "$walk" ]; }; then rm -f -- "$walk"; fi
+  done
+  if [ ! -e "/workspace/$name" ] && [ ! -L "/workspace/$name" ]; then
+    mkdir -p -- "$walk" && cp -a -- "$file" "/workspace/$name" && printf '%s\n' "$name" || exit 9
   fi
 done || status=$?
 cd / && rm -rf -- "$copy"
@@ -294,7 +301,7 @@ impl RuntimeManager {
                 "-w",
                 "/var/tmp",
                 container.as_str(),
-                "mkdir",
+                "/bin/mkdir",
                 "-p",
                 root.as_str(),
             ],
@@ -317,24 +324,24 @@ impl RuntimeManager {
             input,
         } = render(&query, &root)?;
         let offline = matches!(query, WorkspaceQuery::Bash { network: false, .. });
-        let root_path = root.clone();
         let container_name = container.clone();
         let mut command = if offline {
             offline_container(&docker, &container, &root)?
         } else {
-            ["exec", "-i", "-u", "node", "-w", &root, &container, "sh"]
-                .map(String::from)
-                .to_vec()
+            [
+                "exec", "-i", "-u", "node", "-w", &root, &container, "/bin/sh",
+            ]
+            .map(String::from)
+            .to_vec()
         };
         command.extend(["-c".to_string(), script, "nod".to_string()]);
         command.extend(args);
-        let keeping = offline.then_some([root_path.as_str(), thread]);
-        if let Some([root, thread]) = keeping {
+        if offline {
             guard_files(
                 &docker,
                 &container_name,
                 KEEP,
-                &[root, thread, &KEEP_KIB.to_string()],
+                &[&KEEP_KIB.to_string()],
                 "Could not protect the workspace files, so the command did not run",
             )?;
         }
@@ -350,15 +357,16 @@ impl RuntimeManager {
         if offline && output.code != Some(DOCKER_FAILED) {
             output.stderr.clear();
         }
-        let restored = match keeping {
-            Some([root, thread]) => guard_files(
+        let restored = if offline {
+            guard_files(
                 &docker,
                 &container_name,
                 RESTORE,
-                &[root, thread],
+                &[],
                 "The command ran, but Nod could not put back files it may have removed",
-            )?,
-            None => String::new(),
+            )?
+        } else {
+            String::new()
         };
         if output.timed_out {
             return Err(format!(
@@ -539,7 +547,20 @@ fn guard_files(
     args: &[&str],
     failed: &str,
 ) -> Result<String, String> {
-    let mut command = vec!["exec", "-u", "node", container, "sh", "-c", script, "nod"];
+    let mut command = vec![
+        "exec",
+        "-u",
+        "node",
+        "-e",
+        SYSTEM_PATH,
+        "-w",
+        "/var/tmp",
+        container,
+        "/bin/sh",
+        "-c",
+        script,
+        "nod",
+    ];
     command.extend(args);
     let output = docker.run(&command, Duration::from_secs(60), false)?;
     if !output.success() {
@@ -569,7 +590,7 @@ fn offline_container(
         &[
             "inspect",
             "-f",
-            "{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}",
+            "{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}{{range .Mounts}} {{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}{{end}}",
             container,
         ],
         Duration::from_secs(8),
@@ -584,12 +605,12 @@ fn offline_container(
             1_000,
         ));
     }
-    offline_arguments(&output.stdout, container, root)
+    offline_arguments(&output.stdout, root)
 }
 
-fn offline_arguments(limits: &str, container: &str, root: &str) -> Result<Vec<String>, String> {
+fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
     let fields: Vec<&str> = limits.split_whitespace().collect();
-    let [image, memory, nano_cpus] = fields[..] else {
+    let [image, memory, nano_cpus, ref mounts @ ..] = fields[..] else {
         return Err(
             "Could not prepare a command without internet: the workspace limits are missing."
                 .to_string(),
@@ -603,7 +624,30 @@ fn offline_arguments(limits: &str, container: &str, root: &str) -> Result<Vec<St
     };
     let cpus = format!("{:.2}", nano_cpus as f64 / 1e9);
     let memory = memory.to_string();
-    Ok([
+    let mut volumes = Vec::new();
+    for mount in mounts {
+        let [kind, name, source, destination] = mount.split('|').collect::<Vec<_>>()[..] else {
+            return Err(
+                "Could not prepare a command without internet: a workspace folder is missing."
+                    .to_string(),
+            );
+        };
+        let from = if kind == "volume" { name } else { source };
+        let mode = if destination == "/workspace" {
+            ""
+        } else {
+            ":ro"
+        };
+        volumes.push("--volume".to_string());
+        volumes.push(format!("{from}:{destination}{mode}"));
+    }
+    if !volumes.iter().any(|volume| volume.ends_with(":/workspace")) {
+        return Err(
+            "Could not prepare a command without internet: the workspace folder is missing."
+                .to_string(),
+        );
+    }
+    let mut arguments: Vec<String> = [
         "run",
         "--rm",
         "-i",
@@ -624,18 +668,20 @@ fn offline_arguments(limits: &str, container: &str, root: &str) -> Result<Vec<St
         &memory,
         "--cpus",
         &cpus,
-        "--volumes-from",
-        container,
         "-u",
         "node",
         "-w",
         root,
+        "-e",
+        SYSTEM_PATH,
         "--entrypoint",
-        "sh",
-        image,
+        "/bin/sh",
     ]
     .map(String::from)
-    .to_vec())
+    .to_vec();
+    arguments.extend(volumes);
+    arguments.push(image.to_string());
+    Ok(arguments)
 }
 
 fn relative_results(stdout: &str, thread: &str) -> String {
@@ -872,8 +918,8 @@ mod tests {
 
     #[test]
     fn a_command_without_internet_keeps_the_workspace_limits() {
-        let made = offline_arguments("sha256:abc 1073741824 1500000000\n", "ws", "/workspace/t1")
-            .expect("arguments");
+        let limits = "sha256:abc 1073741824 1500000000 volume|ws-files|/var/lib/x|/workspace volume|ws-tools|/var/lib/y|/home/node";
+        let made = offline_arguments(limits, "/workspace/t1").expect("arguments");
         let shown = made.join(" ");
         for kept in [
             "--network none",
@@ -882,12 +928,13 @@ mod tests {
             "--memory 1073741824",
             "--cpus 1.50",
             "-u node",
+            "--volume ws-files:/workspace --volume ws-tools:/home/node:ro",
         ] {
             assert!(shown.contains(kept), "{kept}: {shown}");
         }
         assert_eq!(made.last().unwrap(), "sha256:abc");
-        for broken in ["", "sha256:abc", "sha256:abc many 1"] {
-            assert!(offline_arguments(broken, "ws", "/workspace/t1").is_err());
+        for broken in ["", "sha256:abc", "sha256:abc many 1", "sha256:abc 1 1"] {
+            assert!(offline_arguments(broken, "/workspace/t1").is_err());
         }
     }
 
