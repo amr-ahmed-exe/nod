@@ -1,6 +1,8 @@
 use nod_link::{Computer, Connection, Device, Endpoint, PairingCode};
 use std::{path::PathBuf, sync::Arc};
-use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Mutex, OnceCell};
 
@@ -136,6 +138,22 @@ fn may_open(app: &AppHandle, url: &Url) -> bool {
     false
 }
 
+#[cfg(mobile)]
+fn returned(event: &RunEvent) -> bool {
+    matches!(
+        event,
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::Resumed,
+            ..
+        }
+    )
+}
+
+#[cfg(not(mobile))]
+fn returned(event: &RunEvent) -> bool {
+    matches!(event, RunEvent::Resumed)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
@@ -147,6 +165,7 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .initialization_script(include_str!("links.js"))
                 .on_navigation(move |url| may_open(&handle, url));
             #[cfg(desktop)]
             let window = window.title("Nod").inner_size(412.0, 860.0);
@@ -156,7 +175,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("could not start Nod")
         .run(|app, event| {
-            if let RunEvent::Resumed = event {
+            if returned(&event) {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let device = app.state::<Link>().device.lock().await.clone();

@@ -1,6 +1,6 @@
 use crate::{
-    EndpointId, LinkError, PING, PROTOCOL, PairingCode, REFUSED, http, random_secret, route,
-    same_secret, save,
+    EndpointId, LinkError, PING, PROTOCOL, PairingCode, REFUSED, http, locked, random_secret,
+    route, same_secret, save,
 };
 use iroh::{
     Endpoint,
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -52,10 +52,6 @@ struct Shared {
 pub struct Host {
     endpoint: Endpoint,
     shared: Arc<Shared>,
-}
-
-fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 impl Host {

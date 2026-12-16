@@ -89,3 +89,7 @@ pub(crate) fn route(connection: &Connection) -> Option<String> {
             format!("{kind}, {} ms", path.rtt().as_millis())
         })
 }
+
+pub(crate) fn locked<T>(value: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(|error| error.into_inner())
+}

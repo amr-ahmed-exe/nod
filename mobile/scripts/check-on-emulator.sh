@@ -88,16 +88,29 @@ sleep 3
 shot 4-reopened
 no_crash
 
-adb shell input keyevent KEYCODE_HOME
-sleep 2
-adb shell am freeze --sticky "$app"
-sleep 60
-adb shell am unfreeze --sticky "$app"
-adb shell am start -W -n "$app/.MainActivity"
-started=$SECONDS
+for pause in 25 70 70; do
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  adb shell am freeze --sticky "$app"
+  sleep "$pause"
+  adb shell am unfreeze --sticky "$app"
+  adb shell am start -W -n "$app/.MainActivity" > /dev/null
+  started=$SECONDS
+  tap '"Settings"'
+  wait_for 'text="Appearance"' 15
+  took=$((SECONDS - started))
+  echo "Nod answered $took seconds after $pause seconds in the background."
+  if [ "$took" -gt 12 ]; then
+    echo "That is too slow."
+    exit 1
+  fi
+  adb shell am force-stop "$app"
+  adb shell am start -W -n "$app/.MainActivity" > /dev/null
+  wait_for 'Message Nod' 45
+  sleep 8
+done
 tap '"Settings"'
 wait_for 'text="Appearance"' 15
-echo "Nod answered $((SECONDS - started)) seconds after a minute in the background."
 shot 6-after-background
 no_crash
 

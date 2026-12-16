@@ -2,18 +2,19 @@ use crate::{
     CONNECT_PATIENCE, EndpointAddr, LinkError, PING, PROTOCOL, PairingCode, REFUSED,
     host::Hello,
     http::{self, Head},
-    random_secret, route, same_secret,
+    locked, random_secret, route, same_secret,
 };
 use iroh::{
-    Endpoint,
+    Endpoint, TransportAddr,
     endpoint::{Connection, ConnectionError},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    net::Ipv4Addr,
+    collections::BTreeSet,
+    net::{Ipv4Addr, SocketAddr},
     path::Path,
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex as StdMutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -26,6 +27,7 @@ use tokio::{
 };
 
 const WAKE_PATIENCE: Duration = Duration::from_secs(2);
+const SETTLED: Duration = Duration::from_secs(5);
 const COOKIE: &str = "nod_link";
 const OPEN: &str = "/__link/open";
 
@@ -60,6 +62,7 @@ pub struct Device {
     computer: Computer,
     current: Mutex<Option<Connection>>,
     refused: AtomicBool,
+    nearby: Arc<StdMutex<BTreeSet<SocketAddr>>>,
     access: String,
     serving: OnceLock<AbortHandle>,
     port: u16,
@@ -104,11 +107,15 @@ impl Device {
             computer,
             current: Mutex::new(connection),
             refused: AtomicBool::new(false),
+            nearby: Arc::default(),
             access: random_secret(),
             serving: OnceLock::new(),
             port,
             home,
         });
+        if let Some(connection) = device.current.lock().await.as_ref() {
+            device.remember(connection);
+        }
         let answering = Arc::clone(&device);
         let task = tokio::spawn(async move {
             loop {
@@ -192,14 +199,38 @@ impl Device {
             return Ok(connection.clone());
         }
         *current = None;
-        let result = connect(&self.endpoint, &self.computer.address, None).await;
+        let mut address = self.computer.address.clone();
+        for nearby in locked(&self.nearby).iter() {
+            address = address.with_ip_addr(*nearby);
+        }
+        let result = connect(&self.endpoint, &address, None).await;
         self.refused.store(
             result.as_ref().is_err_and(LinkError::is_refused),
             Ordering::Relaxed,
         );
         let connection = result?;
         *current = Some(connection.clone());
+        self.remember(&connection);
         Ok(connection)
+    }
+
+    fn remember(&self, connection: &Connection) {
+        let connection = connection.clone();
+        let nearby = Arc::clone(&self.nearby);
+        tokio::spawn(async move {
+            tokio::time::sleep(SETTLED).await;
+            let found: BTreeSet<_> = connection
+                .paths()
+                .iter()
+                .filter_map(|path| match path.remote_addr() {
+                    TransportAddr::Ip(address) => Some(*address),
+                    _ => None,
+                })
+                .collect();
+            if !found.is_empty() {
+                *locked(&nearby) = found;
+            }
+        });
     }
 
     async fn answer(&self, mut browser: TcpStream) {
