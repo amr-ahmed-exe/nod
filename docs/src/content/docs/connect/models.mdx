@@ -21,7 +21,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 
 | Connection                         | Setup                                                     | Initial choice                       |
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
-| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
+| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Hydrogen, medium effort     |
 | OpenAI                             | API key                                                   | GPT-6.2 Sol, high effort             |
 | Anthropic                          | API key, or Claude Code sign-in in the desktop app        | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key                                                   | GPT-6.1 Sol, high effort             |
@@ -37,12 +37,12 @@ Other providers include Ant Ling, Baseten, Cerebras, DeepSeek, Fireworks AI, Gro
 
 When an account model list is available, Nod loads it. For services with only a bundled catalog, Nod saves the key and checks access on first use. Neither a catalog nor a saved key proves that your account has credit or permission to run every listed model.
 
-You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Argon is unavailable.
+You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Hydrogen is unavailable.
 
 New OpenAI connections prefer GPT-6.2 Sol when OpenAI lists it for your account, and GPT-6.1 Sol otherwise. Other supported models remain available in the picker.
 
 :::note[Google API access]
-Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
+Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Hydrogen, which works on Google's free and paid tiers, within your project's quotas. Gemini 4 Carbon and Neon need paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
@@ -163,7 +163,7 @@ Nod uses each model's output limit, up to 32,768 tokens per response.
 
 1. Select **Google Gemini**, then open the link to create a key in AI Studio.
 2. Copy the key into **API key** and select **Connect**.
-3. Keep the recommended Gemini 4 Argon if your project has paid API access. For a lower-cost option with limited free access, choose Gemini 3.8 Flash.
+3. Keep the recommended Gemini 4 Hydrogen, or choose another model, such as Gemini 3.8 Flash for a lower cost.
 
 </Steps>
 
