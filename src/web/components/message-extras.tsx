@@ -1,0 +1,40 @@
+import type { PlanItem } from '../../shared/contracts';
+import { TaskMark } from './task-mark';
+
+const statusWords: Record<PlanItem['status'], string> = {
+  open: 'Not started',
+  doing: 'In progress',
+  done: 'Done',
+  blocked: 'Blocked',
+};
+
+export function PlanList({ items }: { items: PlanItem[] }) {
+  if (!items.length) return null;
+  const done = items.filter((item) => item.status === 'done').length;
+  return (
+    <section className="plan-list" aria-label={`Plan, ${done} of ${items.length} done`}>
+      <ol>
+        {items.map((item, index) => (
+          <li key={index} data-status={item.status}>
+            {item.status === 'open' ? (
+              <span className="plan-open" aria-hidden="true" />
+            ) : (
+              <TaskMark
+                size={18}
+                status={
+                  item.status === 'done'
+                    ? 'done'
+                    : item.status === 'blocked'
+                      ? 'needs_you'
+                      : 'working'
+                }
+              />
+            )}
+            <span dir="auto">{item.text}</span>
+            <span className="sr-only">{statusWords[item.status]}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

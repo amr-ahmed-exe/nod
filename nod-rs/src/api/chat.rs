@@ -33,6 +33,17 @@ fn set_thread_activity(live: &Live, thread_id: &str, items: Vec<Value>) {
     live.broadcast(&json!({ "type": "activity", "items": items }));
 }
 
+fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
+    let mut shown = thread_activity(thread_id);
+    for item in shown
+        .iter_mut()
+        .filter(|item| item["turnId"] == json!(turn_id))
+    {
+        item["plan"] = json!(items);
+    }
+    set_thread_activity(live, thread_id, shown);
+}
+
 fn thread_activity(thread_id: &str) -> Vec<Value> {
     active_activities()
         .lock()
@@ -1139,7 +1150,8 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         "doing": "model",
                         "quietSince": iso_now(),
                         "model": self.model,
-                        "recent": self.completed
+                        "recent": self.completed,
+                        "plan": super::plan::current(self.turn_id)
                     })],
                 );
             }
@@ -3009,6 +3021,7 @@ pub fn build_turn_tools(
     }
 
     if owner_started {
+        specs.push(super::plan::spec());
         specs.push(super::task_handoff::spec());
         specs.push(crate::llm::ToolSpec {
             name: "schedule_delete".to_string(),
@@ -3589,6 +3602,18 @@ where
             }
             result
         }
+        "plan" if owner_started && !is_schedule_run => {
+            match super::plan::set(turn_id, &req.arguments) {
+                Ok(items) => {
+                    show_plan(live, thread, turn_id, &items);
+                    crate::llm::ToolExecResult {
+                        content: json!({ "ok": true, "items": items.len() }).to_string(),
+                        is_error: false,
+                    }
+                }
+                Err(error) => tool_error(error),
+            }
+        }
         "present" => match super::presentation::validate(&req.arguments)
             .and_then(|card| super::bot_pass::queue_card(turn_id, card))
         {
@@ -4085,124 +4110,148 @@ where
     };
     let mut tool_guard = super::tool_guard::ToolGuard::default();
     let mut turn_calls: Vec<Value> = Vec::new();
-    let outcome = crate::llm::complete_with_tools_stream(
-        store,
-        primary_override,
-        backups_override,
-        system_prompt,
-        history,
-        &tools,
-        MOST_ROUNDS,
-        |event| match event {
-            StreamEvent::Unfinished { outcome, error } => super::usage::record_unfinished_usage(
-                store,
-                live,
-                turn_id,
-                if is_schedule_run {
-                    "schedule"
-                } else if task_session {
-                    "task"
-                } else {
-                    "chat"
-                },
-                owner_prompt,
-                outcome,
-                error,
-            ),
-            event => on_event(event),
-        },
-        |calls: &[crate::llm::ToolCallRequest]| {
-            let many = calls.len() > 1;
-            let mut outside = read_outside.get();
-            let mut guarded = Vec::with_capacity(calls.len());
-            let mut results: Vec<Option<crate::llm::ToolExecResult>> =
-                Vec::with_capacity(calls.len());
-            for req in calls {
-                let refusal = tool_guard.refusal(req);
-                guarded.push(refusal.is_some());
-                results.push(match refusal {
-                    Some(refusal) => Some(tool_error(refusal)),
-                    None if many => refused(req, outside),
-                    None => Some(run_tool(req)),
-                });
-                outside = outside
-                    || super::trust::brings_outside_content(&req.name)
-                    || super::trust::reads_attachments(&req.name, &req.arguments);
+    let mut on_stream = |event: StreamEvent<'_>| match event {
+        StreamEvent::Unfinished { outcome, error } => super::usage::record_unfinished_usage(
+            store,
+            live,
+            turn_id,
+            if is_schedule_run {
+                "schedule"
+            } else if task_session {
+                "task"
+            } else {
+                "chat"
+            },
+            owner_prompt,
+            outcome,
+            error,
+        ),
+        event => on_event(event),
+    };
+    let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
+        let many = calls.len() > 1;
+        let mut outside = read_outside.get();
+        let mut guarded = Vec::with_capacity(calls.len());
+        let mut results: Vec<Option<crate::llm::ToolExecResult>> = Vec::with_capacity(calls.len());
+        for req in calls {
+            let refusal = tool_guard.refusal(req);
+            guarded.push(refusal.is_some());
+            results.push(match refusal {
+                Some(refusal) => Some(tool_error(refusal)),
+                None if many => refused(req, outside),
+                None => Some(run_tool(req)),
+            });
+            outside = outside
+                || super::trust::brings_outside_content(&req.name)
+                || super::trust::reads_attachments(&req.name, &req.arguments);
+        }
+        if many {
+            let waiting: Vec<usize> = (0..calls.len())
+                .filter(|index| results[*index].is_none())
+                .collect();
+            let ran = reads.run_all(
+                &waiting
+                    .iter()
+                    .map(|index| &calls[*index])
+                    .collect::<Vec<_>>(),
+            );
+            for (index, result) in waiting.into_iter().zip(ran) {
+                results[index] = Some(result);
             }
-            if many {
-                let waiting: Vec<usize> = (0..calls.len())
-                    .filter(|index| results[*index].is_none())
-                    .collect();
-                let ran = reads.run_all(
-                    &waiting
-                        .iter()
-                        .map(|index| &calls[*index])
-                        .collect::<Vec<_>>(),
-                );
-                for (index, result) in waiting.into_iter().zip(ran) {
-                    results[index] = Some(result);
+        }
+        let mut finished = Vec::with_capacity(calls.len());
+        for ((req, guarded), result) in calls.iter().zip(guarded).zip(results) {
+            let mut result = result.unwrap_or_else(|| tool_error("The tool did not run."));
+            if !guarded {
+                let attachments = super::trust::reads_attachments(&req.name, &req.arguments);
+                if super::trust::brings_outside_content(&req.name) || attachments {
+                    note_outside();
                 }
-            }
-            let mut finished = Vec::with_capacity(calls.len());
-            for ((req, guarded), result) in calls.iter().zip(guarded).zip(results) {
-                let mut result = result.unwrap_or_else(|| tool_error("The tool did not run."));
-                if !guarded {
-                    let attachments = super::trust::reads_attachments(&req.name, &req.arguments);
-                    if super::trust::brings_outside_content(&req.name) || attachments {
-                        note_outside();
+                result.content = bounded_result(result.content);
+                if !result.is_error {
+                    match req.name.as_str() {
+                        "web_search" => address_rules.saw_search(&result.content),
+                        "web_fetch" | "browser" | "jobs" => address_rules.saw_page(&result.content),
+                        _ => {}
                     }
-                    result.content = bounded_result(result.content);
-                    if !result.is_error {
-                        match req.name.as_str() {
-                            "web_search" => address_rules.saw_search(&result.content),
-                            "web_fetch" | "browser" | "jobs" => {
-                                address_rules.saw_page(&result.content)
-                            }
-                            _ => {}
-                        }
-                        if (super::trust::reads_private_data(&req.name)
-                            || mcp_aliases.contains_key(&req.name)
-                            || attachments)
-                            && !read_private.replace(true)
-                        {
-                            super::turn_state::mark_read_private(store, turn_id);
-                        }
+                    if (super::trust::reads_private_data(&req.name)
+                        || mcp_aliases.contains_key(&req.name)
+                        || attachments)
+                        && !read_private.replace(true)
+                    {
+                        super::turn_state::mark_read_private(store, turn_id);
                     }
-                    tool_guard.settle(req, &mut result);
-                    turn_calls.push(super::turn_state::called(req, &result));
-                    super::turn_state::save_calls(store, turn_id, &turn_calls);
                 }
-                if req.name != "skills" {
-                    ended_on_error.store(result.is_error, std::sync::atomic::Ordering::Relaxed);
-                }
-                if !result.is_error
-                    && read_failure
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .is_some()
-                {
-                    fallback_succeeded.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                if trace_enabled && trace_calls.len() < super::traces::CALL_LIMIT {
-                    trace_calls.push(json!({
-                        "tool": req.name.clone(),
-                        "arguments": req.arguments.clone(),
-                        "result": result.content.clone(),
-                        "isError": result.is_error
-                    }));
-                }
-                finished.push(result);
+                tool_guard.settle(req, &mut result);
+                turn_calls.push(super::turn_state::called(req, &result));
+                super::turn_state::save_calls(store, turn_id, &turn_calls);
             }
-            finished
-        },
-        || store.exists("stopped-turns", turn_id),
-        |run| {
-            if owner_started {
-                return None;
+            if req.name != "skills" {
+                ended_on_error.store(result.is_error, std::sync::atomic::Ordering::Relaxed);
             }
-            super::usage::run_pause(store, task_session.then_some(thread), run)
-        },
-    );
+            if !result.is_error
+                && read_failure
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_some()
+            {
+                fallback_succeeded.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            if trace_enabled && trace_calls.len() < super::traces::CALL_LIMIT {
+                trace_calls.push(json!({
+                    "tool": req.name.clone(),
+                    "arguments": req.arguments.clone(),
+                    "result": result.content.clone(),
+                    "isError": result.is_error
+                }));
+            }
+            finished.push(result);
+        }
+        finished
+    };
+    let mut converse = |history: &[(String, String)]| {
+        crate::llm::complete_with_tools_stream(
+            store,
+            primary_override,
+            backups_override,
+            system_prompt,
+            history,
+            &tools,
+            MOST_ROUNDS,
+            &mut on_stream,
+            &mut on_calls,
+            || store.exists("stopped-turns", turn_id),
+            |run| {
+                if owner_started {
+                    return None;
+                }
+                super::usage::run_pause(store, task_session.then_some(thread), run)
+            },
+        )
+    };
+    let outcome = converse(history);
+    let outcome = match outcome {
+        Ok(first)
+            if first.paused.is_none()
+                && pending_question.lock().is_ok_and(|slot| slot.is_none())
+                && !super::bot_pass::has_card(turn_id)
+                && !store.exists("stopped-turns", turn_id) =>
+        {
+            match super::plan::reminder(turn_id) {
+                Some(note) => {
+                    let mut longer = history.to_vec();
+                    longer.push(("assistant".to_string(), first.text.clone()));
+                    longer.push(("user".to_string(), note));
+                    Ok(match converse(&longer) {
+                        Ok(second) => first.then(second),
+                        Err(_) => first,
+                    })
+                }
+                None => Ok(first),
+            }
+        }
+        other => other,
+    };
     let outcome = match outcome {
         Ok(outcome) => {
             super::procedure::settle_turn(
@@ -4358,6 +4407,12 @@ fn complete_turn_for_bot(
     result: Result<(String, String, Vec<Value>), String>,
     question: Option<PendingQuestion>,
 ) {
+    let plan = super::plan::take(target.turn_id);
+    let attach = |message: &mut Value| {
+        if !plan.is_empty() {
+            message["plan"] = json!(plan);
+        }
+    };
     if store.exists("stopped-turns", target.turn_id) {
         finish_turn(store, target.turn_id, "cancelled", Some("Stopped."));
         return;
@@ -4387,6 +4442,7 @@ fn complete_turn_for_bot(
                 if let Some(card) = question.presentation.or(draft) {
                     message["presentation"] = card;
                 }
+                attach(&mut message);
                 let message_id = text(&message, "id");
                 let valid_until = interactions::default_valid_until();
                 if let Err(error) = interactions::open(store, target.owner, &message, &valid_until)
@@ -4417,6 +4473,7 @@ fn complete_turn_for_bot(
             if let Some(draft) = draft {
                 message["presentation"] = draft;
             }
+            attach(&mut message);
             if let Err(error) = store.put("messages", &assistant_id, &message) {
                 finish_turn(store, target.turn_id, "failed", Some(&error));
                 return;
@@ -4427,7 +4484,7 @@ fn complete_turn_for_bot(
             let _ = super::bot_pass::take_draft(target.turn_id);
             let assistant_id = uuid();
             let error = with_model_alternative(store, error);
-            let message = json!({
+            let mut message = json!({
                 "id": assistant_id,
                 "owner": target.owner,
                 "threadId": target.thread,
@@ -4443,6 +4500,7 @@ fn complete_turn_for_bot(
                 "reaction": Value::Null,
                 "streamId": format!("model-failure:{}", target.turn_id)
             });
+            attach(&mut message);
             let _ = store.put("messages", &assistant_id, &message);
             finish_turn(store, target.turn_id, "failed", Some(&error));
         }
@@ -4821,7 +4879,10 @@ mod tests {
                 json!({ "choices": [{ "delta": { "tool_calls": calls } }] })
             )
         };
-        let broken = ("workspace_ls", json!({ "path": "notes" }));
+        let broken = (
+            "workspace_write",
+            json!({ "path": "notes.md", "content": "x" }),
+        );
         let question = (
             "ask_user",
             json!({ "question": "Which day?", "choices": [{ "label": "Monday" }, { "label": "Friday" }] }),
@@ -5252,6 +5313,16 @@ mod tests {
     }
 
     fn run_scripted_turn(store: &Store, live: &Live, starter: Starter, prompt: &str) {
+        run_scripted(store, live, starter, prompt, false);
+    }
+
+    fn run_scripted(
+        store: &Store,
+        live: &Live,
+        starter: Starter,
+        prompt: &str,
+        allow_question: bool,
+    ) -> (String, AgentRunResult) {
         let thread = "thread-script";
         let turn = format!("turn-{}", uuid());
         store
@@ -5282,7 +5353,7 @@ mod tests {
             scheduled,
             scheduled.then_some("schedule-script"),
             owner_started,
-            false,
+            allow_question,
             prompt,
             None,
             None,
@@ -5290,7 +5361,32 @@ mod tests {
             &[("user".to_string(), prompt.to_string())],
             |_| {},
         )
-        .unwrap();
+        .map(|run| (turn.clone(), run))
+        .unwrap()
+    }
+
+    fn persisted_reply(store: &Store, live: &Live, prompt: &str, allow_question: bool) -> Value {
+        let (turn, run) = run_scripted(store, live, Starter::Owner, prompt, allow_question);
+        complete_turn_for_bot(
+            store,
+            TurnOutcomeTarget {
+                owner: super::super::OWNER,
+                thread: "thread-script",
+                turn_id: &turn,
+                bot_id: bots::MAIN_BOT_ID,
+                bot_name: "Nod",
+                bot_role: "main",
+                stream_id: "stream",
+            },
+            &[],
+            Ok((run.outcome.text, String::new(), run.attachments)),
+            run.question,
+        );
+        store
+            .all("messages")
+            .into_iter()
+            .find(|message| message["role"] == json!("assistant"))
+            .unwrap()
     }
 
     fn last_request(handle: std::thread::JoinHandle<Vec<String>>) -> String {
@@ -5390,6 +5486,60 @@ mod tests {
         let last = last_request(handle);
         let at = |id: &str| last.find(&format!("\"tool_call_id\":\"{id}\"")).unwrap();
         assert!(at("c_0") < at("c_1") && at("c_1") < at("c_2"), "{last}");
+    }
+
+    fn plan_of(statuses: &[&str]) -> String {
+        let items: Vec<Value> = statuses
+            .iter()
+            .enumerate()
+            .map(|(index, status)| json!({ "text": format!("Step {index}"), "status": status }))
+            .collect();
+        model_call("plan", json!({ "items": items }))
+    }
+
+    #[test]
+    fn a_plan_with_open_steps_earns_one_reminder_round_and_no_more() {
+        let (store, live, handle) = scripted_model(vec![
+            plan_of(&["done", "doing", "open"]),
+            MODEL_DONE.to_string(),
+            MODEL_DONE.to_string(),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Owner, "Do the three steps");
+        let bodies = handle.join().unwrap();
+        assert_eq!(bodies.len(), 3, "{bodies:?}");
+        assert!(
+            bodies[2].contains("Your plan still lists these steps as not done: Step 1; Step 2")
+        );
+        assert!(!bodies[1].contains("Your plan still lists"));
+    }
+
+    #[test]
+    fn a_finished_or_blocked_plan_gets_no_reminder_and_stays_with_the_reply() {
+        for statuses in [["done", "done", "done"], ["done", "blocked", "open"]] {
+            let (store, live, handle) =
+                scripted_model(vec![plan_of(&statuses), MODEL_DONE.to_string()]);
+            let reply = persisted_reply(&store, &live, "Do the three steps", false);
+            assert_eq!(handle.join().unwrap().len(), 2);
+            assert_eq!(reply["plan"].as_array().unwrap().len(), 3);
+            assert_eq!(reply["plan"][1]["status"], json!(statuses[1]));
+        }
+    }
+
+    #[test]
+    fn a_question_in_the_reply_gets_no_plan_reminder() {
+        let (store, live, handle) = scripted_model(vec![
+            model_round(vec![
+                (
+                    "plan",
+                    json!({ "items": [{ "text": "Ask", "status": "open" }] }),
+                ),
+                ("ask_user", json!({ "question": "Which day?" })),
+            ]),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted(&store, &live, Starter::Owner, "Plan my week", true);
+        assert_eq!(handle.join().unwrap().len(), 2);
     }
 
     #[test]

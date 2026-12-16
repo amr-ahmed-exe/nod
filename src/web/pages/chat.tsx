@@ -81,6 +81,7 @@ import {
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { Rise, prefersReducedMotion } from '../components/motion';
 import { LiveLine } from '../components/live-line';
+import { PlanList } from '../components/message-extras';
 import { TaskChip } from '../components/task-stack';
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
@@ -3282,6 +3283,11 @@ export function Chat({
                   );
                 }),
               ]}
+              {Boolean(chatWork?.plan?.length) && (
+                <div className="plan-live">
+                  <PlanList items={chatWork!.plan!} />
+                </div>
+              )}
               {planning ? (
                 <Working
                   bot={chat}

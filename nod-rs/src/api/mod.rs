@@ -40,6 +40,7 @@ pub mod onboarding_offer;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod plan;
 mod presentation;
 mod presentation_schema;
 pub mod procedure;

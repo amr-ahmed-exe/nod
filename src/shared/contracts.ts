@@ -32,6 +32,10 @@ export type AgentReactionResult =
       status: 'skipped';
       reason: 'already_reacted' | 'unavailable' | 'unsupported' | 'delivery_failed';
     };
+export interface PlanItem {
+  text: string;
+  status: 'open' | 'doing' | 'done' | 'blocked';
+}
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -42,6 +46,7 @@ export interface Message {
   createdAt: string;
   attachments: Artifact[];
   presentation?: Presentation;
+  plan?: PlanItem[];
   streamId?: string | null;
   reaction?: MessageReaction | null;
   reactions?: Array<{ actor: 'user' | 'assistant'; reaction: MessageReaction }>;
@@ -129,6 +134,7 @@ export interface Activity {
   runId?: string;
   scheduleId?: string;
   recent?: Array<{ id: string; summary: string; site: string | null }>;
+  plan?: PlanItem[];
 }
 export interface VaultLoginEntry {
   kind: 'login';

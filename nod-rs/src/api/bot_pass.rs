@@ -85,6 +85,12 @@ pub fn queue_card(turn_id: &str, card: Value) -> Result<(), String> {
     Ok(())
 }
 
+pub fn has_card(turn_id: &str) -> bool {
+    pending()
+        .lock()
+        .is_ok_and(|slot| slot.contains_key(turn_id))
+}
+
 pub fn take_draft(turn_id: &str) -> Option<Value> {
     pending().lock().ok()?.remove(turn_id)
 }

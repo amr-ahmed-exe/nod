@@ -36,6 +36,7 @@ import './components/feedback-discovery.css';
 import './components/message-presentation.css';
 import './components/bots.css';
 import './components/message-actions.css';
+import './components/message-extras.css';
 import './components/action-card.css';
 import './components/schedule-run.css';
 import './components/telegram-chat-link.css';

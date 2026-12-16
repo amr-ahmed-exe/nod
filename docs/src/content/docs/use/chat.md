@@ -164,6 +164,10 @@ Nod sends the first result that meets these conditions as soon as it is ready, t
 
 Routine activity stays in the live line. Time passing alone does not trigger another message. If no useful result is supported, Nod keeps checking. The status line continues while work remains.
 
+### The plan
+
+For work with three or more real steps, Nod can show a short checklist under its reply while it works. Each step is **Not started**, **In progress**, **Done** or **Blocked**, and the list updates as Nod goes. It stays with the finished reply. The list is for you to follow along: it changes nothing and gives Nod no permission to act. If Nod ends its reply while steps are still open and none is blocked, the server asks it once to finish them or mark them blocked. It doesn't ask when Nod is waiting on your answer or a card, or after you press **Stop**.
+
 ### When Nod stops
 
 Work ends with an answer, a question, or a short message saying what stopped it. A schedule, or a task Nod started on its own, also tells you by name when it fails. When you only share context, such as a routine, Nod can save it without replying.

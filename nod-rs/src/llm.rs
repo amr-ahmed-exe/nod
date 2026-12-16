@@ -611,6 +611,34 @@ pub struct CompletionOutcome {
     pub usage: UsageNote,
 }
 
+impl CompletionOutcome {
+    pub fn then(self, next: CompletionOutcome) -> CompletionOutcome {
+        let thinking = [self.thinking, next.thinking]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        CompletionOutcome {
+            text: if next.text.trim().is_empty() {
+                self.text
+            } else {
+                next.text
+            },
+            thinking,
+            switched_from: self.switched_from.or(next.switched_from),
+            input_tokens: self.input_tokens + next.input_tokens,
+            output_tokens: self.output_tokens + next.output_tokens,
+            cost_usd: self.cost_usd + next.cost_usd,
+            usage: UsageNote {
+                cache_read: self.usage.cache_read + next.usage.cache_read,
+                cache_write: self.usage.cache_write + next.usage.cache_write,
+                pricing: next.usage.pricing,
+            },
+            ..next
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct UsageNote {
     pub cache_read: u64,

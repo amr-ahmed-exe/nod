@@ -476,6 +476,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
             | "memory_find"
             | "memory_read"
             | "pass_to_bot"
+            | "plan"
             | "present"
             | "schedule_create"
             | "schedule_delete"

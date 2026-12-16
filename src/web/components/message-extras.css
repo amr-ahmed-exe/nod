@@ -1,0 +1,42 @@
+.plan-list {
+  min-width: 0;
+  margin-block: 10px 4px;
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  line-height: 18px;
+}
+.plan-list > ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plan-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-list li > :is(svg, .plan-open) {
+  flex: none;
+  margin-block-start: 0;
+}
+.plan-list .plan-open {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 50%;
+}
+.plan-list li > span:not(.plan-open, .sr-only) {
+  padding-block-start: 0;
+}
+.plan-list li[data-status='doing'] {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.plan-list li[data-status='blocked'] {
+  color: var(--color-text-secondary);
+}

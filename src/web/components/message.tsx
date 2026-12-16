@@ -29,6 +29,7 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
 import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
+import { PlanList } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
@@ -1503,6 +1504,9 @@ export const MessageBubble = memo(function MessageBubble({
               Retry
             </Button>
           </div>
+        )}
+        {message.role === 'assistant' && !streaming && message.plan && (
+          <PlanList items={message.plan} />
         )}
         {task && <div className="message-task">{task}</div>}
         {message.role === 'assistant' &&
