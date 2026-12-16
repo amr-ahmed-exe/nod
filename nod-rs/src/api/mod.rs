@@ -43,6 +43,7 @@ pub mod phone_offer;
 mod presentation;
 mod presentation_schema;
 pub mod procedure;
+pub mod read_tools;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;

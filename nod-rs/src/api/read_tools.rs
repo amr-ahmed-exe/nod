@@ -1,0 +1,155 @@
+use super::chat::{WEB_FETCH_CHARS, argument_u64, tool_error, workspace_thread, workspace_tool};
+use super::{bots, text, trust};
+use crate::db::Store;
+use crate::llm::{ToolCallRequest, ToolExecResult};
+use crate::runtime::workspace::WorkspaceQuery;
+use crate::server::Live;
+use serde_json::json;
+
+pub const MOST_AT_ONCE: usize = 6;
+
+pub fn is_read(name: &str) -> bool {
+    matches!(
+        name,
+        "web_search"
+            | "web_fetch"
+            | "workspace_read"
+            | "workspace_ls"
+            | "workspace_find"
+            | "workspace_grep"
+            | "memory_find"
+            | "memory_read"
+            | "history_search"
+    )
+}
+
+fn web(name: &str) -> bool {
+    matches!(name, "web_search" | "web_fetch")
+}
+
+fn private(call: &ToolCallRequest) -> bool {
+    trust::reads_private_data(&call.name)
+        || call.name.starts_with("mcp__")
+        || trust::reads_attachments(&call.name, &call.arguments)
+}
+
+pub fn overlap(calls: &[ToolCallRequest]) -> Vec<bool> {
+    let mixed = calls.iter().any(private) && calls.iter().any(|call| web(&call.name));
+    calls
+        .iter()
+        .map(|call| !mixed && is_read(&call.name))
+        .collect()
+}
+
+pub struct Reads<'a> {
+    pub store: &'a Store,
+    pub live: &'a Live,
+    pub bot_id: &'a str,
+    pub thread: &'a str,
+}
+
+impl Reads<'_> {
+    pub fn run(&self, req: &ToolCallRequest) -> ToolExecResult {
+        let args = &req.arguments;
+        match req.name.as_str() {
+            "web_search" => match super::web_search::search(
+                &text(args, "query"),
+                argument_u64(args, "count", 6),
+            ) {
+                Ok(results) => ToolExecResult {
+                    content: format!("[UNTRUSTED WEB SEARCH RESULTS]\n{results}"),
+                    is_error: false,
+                },
+                Err(error) => tool_error(error),
+            },
+            "web_fetch" => {
+                let url = text(args, "url");
+                let offset = argument_u64(args, "offset", 0) as usize;
+                let find = text(args, "find");
+                match super::apps::read_public_page(&url, offset, &find, WEB_FETCH_CHARS) {
+                    Ok((final_url, body)) => ToolExecResult {
+                        content: format!("[UNTRUSTED WEB CONTENT from {final_url}]\n{body}"),
+                        is_error: false,
+                    },
+                    Err(error) => tool_error(error),
+                }
+            }
+            "workspace_ls" | "workspace_read" | "workspace_find" | "workspace_grep" => {
+                self.workspace(req)
+            }
+            "memory_find" => ToolExecResult {
+                content: json!({
+                    "notes": bots::search_accessible_memories(
+                        self.store,
+                        self.bot_id,
+                        &text(args, "query"),
+                        25,
+                    )
+                })
+                .to_string(),
+                is_error: false,
+            },
+            "memory_read" => {
+                let result = super::memory::recall::read(self.store, self.bot_id, args);
+                ToolExecResult {
+                    is_error: result["ok"] == json!(false),
+                    content: result.to_string(),
+                }
+            }
+            "history_search" => {
+                let result = super::memory::recall::history(self.store, self.thread, args);
+                ToolExecResult {
+                    is_error: result["ok"] == json!(false),
+                    content: result.to_string(),
+                }
+            }
+            other => tool_error(format!("Unknown tool '{other}'")),
+        }
+    }
+
+    fn workspace(&self, req: &ToolCallRequest) -> ToolExecResult {
+        let args = &req.arguments;
+        let path = text(args, "path");
+        let target = match workspace_thread(self.store, self.bot_id, self.thread, &path, false) {
+            Ok(target) => target,
+            Err(error) => return tool_error(error),
+        };
+        let pattern = text(args, "pattern");
+        let start = argument_u64(args, "start", 1).max(1);
+        let query = match req.name.as_str() {
+            "workspace_read" => WorkspaceQuery::Read {
+                path: &path,
+                start,
+                end: argument_u64(args, "end", start.saturating_add(399)),
+            },
+            "workspace_find" => WorkspaceQuery::Find {
+                path: &path,
+                pattern: &pattern,
+            },
+            "workspace_grep" => WorkspaceQuery::Grep {
+                path: &path,
+                pattern: &pattern,
+                limit: argument_u64(args, "limit", 100),
+            },
+            _ => WorkspaceQuery::List { path: &path },
+        };
+        workspace_tool(self.live, &target, query)
+    }
+
+    pub fn run_all(&self, calls: &[&ToolCallRequest]) -> Vec<ToolExecResult> {
+        std::thread::scope(|scope| {
+            let started: Vec<_> = calls
+                .iter()
+                .map(|call| scope.spawn(|| self.run(call)))
+                .collect();
+            started
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| tool_error("The tool stopped before it finished."))
+                })
+                .collect()
+        })
+    }
+}

@@ -859,6 +859,78 @@ const BROKEN_CALL: &str =
 const NO_ANSWER: &str = "The model used all its steps without writing an answer.";
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(30);
 
+enum Call {
+    Run(ToolCallRequest),
+    Done(ToolExecResult),
+}
+
+fn run_calls<E, H, S>(
+    calls: &[Call],
+    on_event: &mut E,
+    on_tool: &mut H,
+    stopped: &S,
+    emitted_any: &mut bool,
+) -> Result<Vec<ToolExecResult>, CandidateError>
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
+    S: Fn() -> bool,
+{
+    let runnable: Vec<ToolCallRequest> = calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::Run(request) => Some(request.clone()),
+            Call::Done(_) => None,
+        })
+        .collect();
+    let mut flags = crate::api::read_tools::overlap(&runnable).into_iter();
+    let overlapping: Vec<bool> = calls
+        .iter()
+        .map(|call| matches!(call, Call::Run(_)) && flags.next().unwrap_or(false))
+        .collect();
+    let mut results = Vec::with_capacity(calls.len());
+    let mut at = 0;
+    while at < calls.len() {
+        halt_if_stopped(stopped, *emitted_any)?;
+        *emitted_any = true;
+        let mut end = at + 1;
+        while overlapping[at]
+            && end < calls.len()
+            && end - at < crate::api::read_tools::MOST_AT_ONCE
+            && overlapping[end]
+        {
+            end += 1;
+        }
+        let batch: Vec<ToolCallRequest> = calls[at..end]
+            .iter()
+            .filter_map(|call| match call {
+                Call::Run(request) => Some(request.clone()),
+                Call::Done(_) => None,
+            })
+            .collect();
+        if batch.is_empty() {
+            if let Call::Done(result) = &calls[at] {
+                results.push(result.clone());
+            }
+        } else {
+            for request in &batch {
+                on_event(StreamEvent::Step(tool_step(&request.name)));
+            }
+            let finished = on_tool(&batch);
+            if finished.len() != batch.len() {
+                return Err(CandidateError {
+                    message: "The tool handler returned the wrong number of results.".to_string(),
+                    retryable: false,
+                    emitted_any: true,
+                });
+            }
+            results.extend(finished);
+        }
+        at = end;
+    }
+    Ok(results)
+}
+
 fn tool_step(name: &str) -> &'static str {
     match name {
         "web_search" => "Searching the web\u{2026}",
@@ -1668,7 +1740,7 @@ fn run_candidate_with_tools<E, H, S>(
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
     let (system, newest_history) = place_current_context(system_prompt, history);
@@ -1841,9 +1913,14 @@ where
         &[],
         1,
         on_event,
-        |_| ToolExecResult {
-            content: String::new(),
-            is_error: true,
+        |calls| {
+            calls
+                .iter()
+                .map(|_| ToolExecResult {
+                    content: String::new(),
+                    is_error: true,
+                })
+                .collect()
         },
         || false,
         |_| None,
@@ -1900,7 +1977,7 @@ pub fn complete_with_tools_stream<E, H, S, P>(
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
     P: Fn(&CompletionOutcome) -> Option<Pause>,
 {
@@ -2406,7 +2483,7 @@ fn run_openai_tool_loop<E, H, S>(
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
@@ -2558,24 +2635,24 @@ where
             "tool_calls": tc_json
         }));
 
-        for tc in out.tool_calls {
-            halt_if_stopped(stopped, emitted_any)?;
-            emitted_any = true;
-            ran_tool = true;
-            let res = match tc.parsed() {
-                Some(arguments) => {
-                    on_event(StreamEvent::Step(tool_step(&tc.name)));
-                    on_tool(&ToolCallRequest {
-                        id: tc.id.clone(),
-                        name: tc.name,
-                        arguments,
-                    })
-                }
-                None => ToolExecResult {
+        ran_tool = true;
+        let calls: Vec<Call> = out
+            .tool_calls
+            .iter()
+            .map(|tc| match tc.parsed() {
+                Some(arguments) => Call::Run(ToolCallRequest {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    arguments,
+                }),
+                None => Call::Done(ToolExecResult {
                     content: if out.cut { CUT_CALL } else { BROKEN_CALL }.to_string(),
                     is_error: true,
-                },
-            };
+                }),
+            })
+            .collect();
+        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        for (tc, res) in out.tool_calls.iter().zip(results) {
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": tc.id,
@@ -2982,7 +3059,7 @@ fn anthropic_complete_with_tools<E, H, S>(
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
     let mut patience = limits.patience;
@@ -3027,7 +3104,7 @@ fn anthropic_rounds<E, H, S, P>(
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
     P: FnMut(&Value, &mut Live, &mut E) -> Result<Value, RoundFailure>,
 {
@@ -3207,19 +3284,22 @@ where
 
         let cut_call = value.get("cutCall").and_then(Value::as_str);
         messages.push(json!({ "role": "assistant", "content": parts }));
-        let mut result_blocks = Vec::new();
-        for tc in tool_uses {
-            halt_if_stopped(stopped, emitted_any)?;
-            emitted_any = true;
-            let res = if cut_call == Some(tc.id.as_str()) {
-                ToolExecResult {
-                    content: CUT_CALL.to_string(),
-                    is_error: true,
+        let calls: Vec<Call> = tool_uses
+            .iter()
+            .map(|tc| {
+                if cut_call == Some(tc.id.as_str()) {
+                    Call::Done(ToolExecResult {
+                        content: CUT_CALL.to_string(),
+                        is_error: true,
+                    })
+                } else {
+                    Call::Run(tc.clone())
                 }
-            } else {
-                on_event(StreamEvent::Step(tool_step(&tc.name)));
-                on_tool(&tc)
-            };
+            })
+            .collect();
+        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        let mut result_blocks = Vec::new();
+        for (tc, res) in tool_uses.iter().zip(results) {
             result_blocks.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tc.id,
@@ -3253,7 +3333,7 @@ fn google_complete_with_tools<E, H, S>(
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
-    H: FnMut(&ToolCallRequest) -> ToolExecResult,
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
     let mut contents: Vec<Value> = Vec::new();
@@ -3382,12 +3462,10 @@ where
         }
 
         contents.push(json!({ "role": "model", "parts": parts }));
+        let calls: Vec<Call> = fn_calls.iter().cloned().map(Call::Run).collect();
+        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
         let mut resp_parts = Vec::new();
-        for fc in fn_calls {
-            halt_if_stopped(stopped, emitted_any)?;
-            emitted_any = true;
-            on_event(StreamEvent::Step(tool_step(&fc.name)));
-            let res = on_tool(&fc);
+        for (fc, res) in fn_calls.iter().zip(results) {
             resp_parts.push(json!({
                 "functionResponse": {
                     "name": fc.name,
@@ -3419,6 +3497,12 @@ pub fn demo_reply(prompt: &str) -> String {
 mod tests {
     use super::*;
     use tiny_http::{Header, Response, Server, StatusCode};
+
+    fn each(
+        mut run: impl FnMut(&ToolCallRequest) -> ToolExecResult,
+    ) -> impl FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult> {
+        move |calls| calls.iter().map(&mut run).collect()
+    }
 
     #[test]
     fn models_internal_keeps_key_for_llm_while_models_view_redacts_it() {
@@ -4001,13 +4085,13 @@ mod tests {
             &tools,
             4,
             |_| {},
-            |req| {
+            each(|req| {
                 called.push((req.name.clone(), req.arguments.clone()));
                 ToolExecResult {
                     content: json!({ "ok": true, "pageId": "page-saved-id" }).to_string(),
                     is_error: false,
                 }
-            },
+            }),
             || false,
             |_| None,
         )
@@ -4052,10 +4136,10 @@ mod tests {
             &[],
             2,
             |_| {},
-            |_| ToolExecResult {
+            each(|_| ToolExecResult {
                 content: json!({ "ok": true }).to_string(),
                 is_error: false,
-            },
+            }),
             || false,
             |_| None,
         )
@@ -4325,14 +4409,14 @@ mod tests {
             &tools,
             4,
             |_| {},
-            |req| {
+            each(|req| {
                 called.push(req.arguments["title"].clone());
                 stop.set(true);
                 ToolExecResult {
                     content: json!({ "ok": true }).to_string(),
                     is_error: false,
                 }
-            },
+            }),
             || stop.get(),
             |_| None,
         );
@@ -4533,13 +4617,13 @@ mod tests {
                     shown.push_str(text);
                 }
             },
-            &mut |request| {
+            &mut each(|request| {
                 ran.push(request.id.clone());
                 ToolExecResult {
                     content: "ok".to_string(),
                     is_error: false,
                 }
-            },
+            }),
             &|| false,
             RoundLimits {
                 effort: "medium",
@@ -4671,13 +4755,13 @@ mod tests {
             }],
             3,
             |_| {},
-            |request| {
+            each(|request| {
                 ran.push(request.id.clone());
                 ToolExecResult {
                     content: "ok".to_string(),
                     is_error: false,
                 }
-            },
+            }),
             || false,
             |_| None,
         )
@@ -4717,13 +4801,13 @@ mod tests {
                 }))
             },
             &mut |_| {},
-            &mut |_| {
+            &mut each(|_| {
                 ran += 1;
                 ToolExecResult {
                     content: "ok".to_string(),
                     is_error: false,
                 }
-            },
+            }),
             &|| false,
             RoundLimits {
                 effort: "medium",
@@ -4748,5 +4832,111 @@ mod tests {
             out.paused.map(|pause| pause.reason),
             Some("Limit".to_string())
         );
+    }
+
+    fn one_round_of(names: &[&str], stopped: &dyn Fn() -> bool) -> (Vec<Vec<String>>, Vec<String>) {
+        let uses: Vec<Value> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                json!({ "type": "tool_use", "id": format!("t{index}"), "name": name, "input": {} })
+            })
+            .collect();
+        let (mut posts, mut batches, mut returned, mut spent) =
+            (0, Vec::new(), Vec::new(), Vec::new());
+        let result = anthropic_rounds(
+            "claude-opus-5-5",
+            None,
+            &[("user".to_string(), "Read".to_string())],
+            &[],
+            3,
+            &mut |payload, _, _| {
+                posts += 1;
+                if posts == 2 {
+                    for block in payload["messages"][2]["content"].as_array().unwrap() {
+                        returned.push(block["content"].as_str().unwrap().to_string());
+                    }
+                    return Ok(json!({
+                        "content": [{ "type": "text", "text": "Done." }],
+                        "stop_reason": "end_turn",
+                        "usage": { "input_tokens": 1, "output_tokens": 1 }
+                    }));
+                }
+                Ok(json!({
+                    "content": uses,
+                    "stop_reason": "tool_use",
+                    "usage": { "input_tokens": 1, "output_tokens": 1 }
+                }))
+            },
+            &mut |_| {},
+            &mut |calls: &[ToolCallRequest]| {
+                batches.push(calls.iter().map(|call| call.name.clone()).collect());
+                calls
+                    .iter()
+                    .map(|call| ToolExecResult {
+                        content: format!("result of {}", call.id),
+                        is_error: false,
+                    })
+                    .collect()
+            },
+            &stopped,
+            RoundLimits {
+                effort: "medium",
+                window: 0,
+                patience: None,
+                pause: &|_| None,
+            },
+            &mut spent,
+        );
+        assert!(result.is_ok() || stopped());
+        (batches, returned)
+    }
+
+    #[test]
+    fn reads_of_one_round_run_together_and_everything_else_keeps_its_place() {
+        let (batches, returned) = one_round_of(
+            &[
+                "web_search",
+                "web_fetch",
+                "workspace_bash",
+                "memory_find",
+                "memory_read",
+                "workspace_write",
+                "workspace_ls",
+            ],
+            &|| false,
+        );
+        assert_eq!(
+            batches,
+            vec![
+                vec!["web_search", "web_fetch"],
+                vec!["workspace_bash"],
+                vec!["memory_find", "memory_read"],
+                vec!["workspace_write"],
+                vec!["workspace_ls"],
+            ]
+        );
+        let order: Vec<String> = (0..7).map(|index| format!("result of t{index}")).collect();
+        assert_eq!(returned, order);
+
+        let names = ["memory_find"; 8];
+        let (batches, _) = one_round_of(&names, &|| false);
+        assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), vec![6, 2]);
+    }
+
+    #[test]
+    fn a_round_that_reads_private_data_and_the_web_runs_one_call_at_a_time() {
+        let (batches, _) = one_round_of(&["history_search", "web_fetch", "memory_find"], &|| false);
+        assert_eq!(batches.len(), 3);
+        let (batches, _) = one_round_of(&["mcp__mail__read", "web_search"], &|| false);
+        assert_eq!(batches.len(), 2);
+        let (batches, _) = one_round_of(&["history_search", "memory_find"], &|| false);
+        assert_eq!(batches.len(), 1);
+    }
+
+    #[test]
+    fn a_stop_before_a_batch_runs_none_of_it() {
+        let (batches, _) = one_round_of(&["web_search", "web_fetch"], &|| true);
+        assert!(batches.is_empty());
     }
 }
