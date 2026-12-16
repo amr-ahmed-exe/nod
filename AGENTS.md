@@ -17,9 +17,12 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.
 - Desktop releases follow [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx), including its video and highlights steps. Preparing a release does not authorize a merge or publication.
 
-## Model
+## Who does the work
 
-- All work on this repository runs on Sonnet 5.5, to keep token use down: the main session and every delegated worker (subagents, forks of the task, review or search agents). Workers run at high effort. A main session on a costlier model hands the work to Sonnet workers and only plans, checks and reports. Use another model or effort only when the owner asks for it.
+- The main session is the lead and runs on Opus 5.5 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
+- Workers run on Sonnet 5.5 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
+- The lead does not write code, edit the app or run its tests by hand. When a worker is stuck or its result is wrong, the lead finds out why and sends it back with a clearer instruction.
+- This applies from the first request of every session, without the owner asking. Use another model or effort only when the owner asks for it.
 
 ## Code
 
