@@ -83,6 +83,36 @@ sleep 3
 shot 4-reopened
 no_crash
 
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am freeze --sticky "$app"
+sleep 60
+adb shell am unfreeze --sticky "$app"
+adb shell am start -W -n "$app/.MainActivity"
+started=$SECONDS
+tap '"Settings"'
+wait_for 'text="Appearance"' 15
+echo "Nod answered $((SECONDS - started)) seconds after a minute in the background."
+shot 6-after-background
+no_crash
+
+for _ in $(seq 1 12); do
+  adb shell input swipe 540 1900 540 500 200
+  sleep 1
+  case "$(screen)" in *'Nod GitHub issues'*) break ;; esac
+done
+tap 'Nod GitHub issues'
+sleep 6
+shot 7-link
+front=$(adb shell dumpsys activity activities | grep -m 1 -E 'topResumedActivity|ResumedActivity' || true)
+echo "In front: $front"
+case "$front" in
+  *"$app"*)
+    echo "The link didn't leave the app."
+    exit 1
+    ;;
+esac
+
 adb shell pm clear "$app"
 adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45

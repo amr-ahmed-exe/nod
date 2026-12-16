@@ -155,8 +155,9 @@ pub fn run() {
             if let RunEvent::Resumed = event {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Some(endpoint) = app.state::<Link>().endpoint.get() {
-                        endpoint.network_change().await;
+                    let device = app.state::<Link>().device.lock().await.clone();
+                    if let Some(device) = device {
+                        device.wake().await;
                     }
                 });
             }

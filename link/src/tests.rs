@@ -262,6 +262,12 @@ async fn a_device_returns_after_the_connection_drops_without_a_new_code() {
     let cookie = cookie(&device).await;
     let request = format!("GET / HTTP/1.1\r\nhost: HOST\r\ncookie: {cookie}\r\n\r\n");
     assert!(send(&device, &request).await.ends_with("hi"));
+    let before = device.connection_id().await;
+    device.wake().await;
+    assert_eq!(device.connection_id().await, before);
+    device.drop_connection().await;
+    device.wake().await;
+    assert_ne!(device.connection_id().await, before);
     device.drop_connection().await;
     assert!(send(&device, &request).await.ends_with("hi"));
     std::fs::remove_file(pair.devices).unwrap();

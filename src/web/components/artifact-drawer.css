@@ -320,8 +320,20 @@
   }
 
   .artifact-drawer-header {
+    position: relative;
     gap: 8px;
     padding-left: 12px;
+  }
+
+  .artifact-drawer-title {
+    flex-basis: calc(100% - 80px);
+    padding-inline-end: 44px;
+  }
+
+  .artifact-drawer-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
   }
 
   .artifact-drawer-nav span,

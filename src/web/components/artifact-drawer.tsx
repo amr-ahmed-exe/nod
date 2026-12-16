@@ -211,6 +211,8 @@ const ArtifactView = memo(function ArtifactView({
   );
 });
 
+const phone = '(max-width: 640px)';
+
 function storedWidth() {
   const value = Number(readUiPreference('nod.artifact-width'));
   return Number.isFinite(value) && value >= minimumWidth ? value : null;
@@ -377,6 +379,18 @@ export default function ArtifactDrawer({
     window.addEventListener('message', forward);
     return () => window.removeEventListener('message', forward);
   }, [close]);
+  useEffect(() => {
+    if (!visible || !window.matchMedia(phone).matches) return;
+    window.history.pushState({ nodArtifact: true }, '');
+    const leave = () => {
+      if (!window.history.state?.nodArtifact) onClose();
+    };
+    window.addEventListener('popstate', leave);
+    return () => {
+      window.removeEventListener('popstate', leave);
+      if (window.history.state?.nodArtifact) window.history.back();
+    };
+  }, [onClose, visible]);
   const move = (next: number) => {
     if (next < 0 || next >= items.length) return;
     onSelect(items[next].id);
@@ -612,6 +626,7 @@ export default function ArtifactDrawer({
             <Button
               variant="ghost"
               size="icon"
+              className="artifact-drawer-close"
               aria-label="Close preview"
               title="Close"
               shortcut="Esc"

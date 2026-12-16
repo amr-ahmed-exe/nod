@@ -6,6 +6,7 @@ on:
     paths:
       - link/**
       - mobile/**
+      - src/web/**
       - .github/workflows/android.yml
   workflow_dispatch:
 
@@ -111,8 +112,29 @@ jobs:
             ${{ runner.temp }}/apk/SHA256SUMS
           retention-days: 14
 
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:web
+      - run: pnpm run assemble:rust-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: nod-rs/web
+          retention-days: 3
+
   emulator:
-    needs: [link, apk]
+    needs: [link, apk, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -133,6 +155,10 @@ jobs:
         with:
           name: apk-x86_64
           path: ${{ runner.temp }}/work
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/work/web
       - name: Start Nod and the link
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,7 +172,7 @@ jobs:
           chmod +x nod-linux-x86_64-headless
           mkdir -p data link
           openssl rand -hex 32 > token
-          NOD_SERVER=1 NOD_HOST=127.0.0.1 PORT=4310 NOD_DATA_DIR="$WORK/data" \
+          NOD_WEB_ROOT="$WORK/web" NOD_SERVER=1 NOD_HOST=127.0.0.1 PORT=4310 NOD_DATA_DIR="$WORK/data" \
             NOD_AUTH_TOKEN="$(cat token)" NOD_VAULT_KEY="$(openssl rand -base64 32)" \
             DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres \
             nohup ./nod-linux-x86_64-headless > nod.log 2>&1 &

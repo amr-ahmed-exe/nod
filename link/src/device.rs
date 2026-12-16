@@ -1,5 +1,5 @@
 use crate::{
-    CONNECT_PATIENCE, EndpointAddr, LinkError, PROTOCOL, PairingCode, REFUSED,
+    CONNECT_PATIENCE, EndpointAddr, LinkError, PING, PROTOCOL, PairingCode, REFUSED,
     host::Hello,
     http::{self, Head},
     random_secret, route, same_secret,
@@ -25,6 +25,7 @@ use tokio::{
     task::AbortHandle,
 };
 
+const WAKE_PATIENCE: Duration = Duration::from_secs(2);
 const COOKIE: &str = "nod_link";
 const OPEN: &str = "/__link/open";
 
@@ -134,6 +135,15 @@ impl Device {
     }
 
     #[cfg(test)]
+    pub(crate) async fn connection_id(&self) -> Option<usize> {
+        self.current
+            .lock()
+            .await
+            .as_ref()
+            .map(Connection::stable_id)
+    }
+
+    #[cfg(test)]
     pub(crate) async fn drop_connection(&self) {
         if let Some(connection) = self.current.lock().await.as_ref() {
             connection.close(0u32.into(), b"dropped");
@@ -156,6 +166,17 @@ impl Device {
 
     pub fn was_refused(&self) -> bool {
         self.refused.load(Ordering::Relaxed)
+    }
+
+    pub async fn wake(&self) {
+        self.endpoint.network_change().await;
+        let Some(connection) = self.current.lock().await.clone() else {
+            return;
+        };
+        if !answers(&connection).await {
+            connection.close(0u32.into(), b"asleep");
+        }
+        let _ = self.connection().await;
     }
 
     pub async fn route(&self) -> Option<String> {
@@ -358,6 +379,19 @@ async fn connect(
                 "Your computer didn't answer. Check that it's on, connected to the internet and running Nod.",
             ))
         })
+}
+
+async fn answers(connection: &Connection) -> bool {
+    let question = async {
+        let (mut send, mut recv) = connection.open_bi().await.ok()?;
+        send.write_all(format!("GET {PING} HTTP/1.1\r\n\r\n").as_bytes())
+            .await
+            .ok()?;
+        recv.read(&mut [0u8; 8]).await.ok()?
+    };
+    tokio::time::timeout(WAKE_PATIENCE, question)
+        .await
+        .is_ok_and(|answer| answer.is_some())
 }
 
 fn wants_page(head: &Head) -> bool {

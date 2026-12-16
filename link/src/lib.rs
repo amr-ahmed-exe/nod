@@ -14,6 +14,7 @@ pub use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, endpoint::Connecti
 
 pub(crate) const PROTOCOL: &[u8] = b"nod/link/1";
 pub(crate) const REFUSED: u32 = 1;
+pub(crate) const PING: &str = "/__link/ping";
 pub(crate) const CONNECT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub async fn endpoint(key: SecretKey) -> Result<Endpoint, LinkError> {

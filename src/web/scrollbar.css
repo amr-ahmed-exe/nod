@@ -1,4 +1,4 @@
-@supports selector(::-webkit-scrollbar) {
+@media (pointer: fine) {
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -27,6 +27,11 @@
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+@media not (pointer: fine) {
+  * {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }

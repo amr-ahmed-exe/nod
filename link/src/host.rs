@@ -1,6 +1,6 @@
 use crate::{
-    EndpointId, LinkError, PROTOCOL, PairingCode, REFUSED, http, random_secret, route, same_secret,
-    save,
+    EndpointId, LinkError, PING, PROTOCOL, PairingCode, REFUSED, http, random_secret, route,
+    same_secret, save,
 };
 use iroh::{
     Endpoint,
@@ -247,6 +247,12 @@ impl Shared {
         let Some((head, rest)) = http::Head::read(recv).await.map_err(bad)? else {
             return Ok(());
         };
+        if head.path() == PING {
+            let _ = send
+                .write_all(&http::answer("204 No Content", "text/plain", "", ""))
+                .await;
+            return Ok(());
+        }
         if head.only_on_the_computer() {
             return Err((
                 "403 Forbidden",
