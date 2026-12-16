@@ -178,6 +178,8 @@ Work ends with an answer, a question, or a short message saying what stopped it.
 
 In the web and desktop apps, if Nod cannot recover from a context error, a small banner offers **Restart chat**. Select it, then send your request again. Nod starts with fresh model context. Your messages, files, saved memory, connections and independent tasks stay. Earlier messages remain available through chat search. Restart does not repeat the failed request or any action it started.
 
+After a request fails or you stop it, a **Continue** button appears above the message box when Nod did some work first, or when you stopped it. Select it to send a normal message that asks Nod to carry on from what is left without repeating the steps that finished. It names any action that failed partway or whose result is uncertain as something to check first. Nothing continues by itself. The message names no address or command, so it doesn't approve any action; Nod still asks as usual.
+
 The banner appears only after automatic recovery fails and the chat has stopped. It is hidden when you start another chat request. Connection, access and quota errors keep their specific error and recovery steps.
 
 In the sidebar, the Chat item shows a moving dot while Nod works and a solid dot when it's waiting for you.
@@ -234,7 +236,7 @@ While the message box is empty, **Stop** appears beside the send button while No
 
 The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
 
-A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
+A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, select **Continue** or ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 
 You can also tell Nod in the main chat, for example "stop everything" or "stop the hotel search". Nod stops every task, scheduled run and app check, or only the task you name, and tells you what it stopped. Nod reads your message after its current step. For an immediate stop, use the Stop control. You can't stop work from Telegram or WhatsApp.
 

@@ -281,6 +281,11 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         Ok(rows) => rows.into_iter().map(|turn| turn_view(turn, None)).collect(),
         Err(error) => return Reply::error(500, format!("Could not read the turns: {error}")),
     };
+    if let Some(newest) = all_turns.first_mut()
+        && let Some(resume) = super::receipt::resume(ctx.store, &room.thread_id, newest)
+    {
+        newest["resume"] = json!(resume);
+    }
     let mut activity: Vec<Value> = thread_activity(&room.thread_id);
     for (thread, bot) in &bot_threads {
         if *thread == room.thread_id {

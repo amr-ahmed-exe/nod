@@ -20,6 +20,7 @@ import {
   Check,
   CornerUpLeft,
   LoaderCircle,
+  Play,
   Repeat,
   Route,
 } from '../components/common-icons';
@@ -1242,6 +1243,8 @@ export function Chat({
           disabled: recovering || working || sending,
         }
       : undefined;
+  const continueText =
+    connected && !working ? state.turns.find((turn) => turn.resume)?.resume : undefined;
   const chatWork = connected
     ? live.find((item) => !item.background && !item.taskId && !item.runId)
     : undefined;
@@ -3430,6 +3433,20 @@ export function Chat({
                 Checking your model connection…
               </div>
             )}
+          {continueText && (
+            <div className="chat-continue">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={recovering || working || sending}
+                onClick={() => void send(continueText, [], null)}
+              >
+                <Play size={14} aria-hidden="true" />
+                Continue
+              </Button>
+            </div>
+          )}
           {state.configuration.llmReady &&
             !state.chatRecovery &&
             !cardRecovery &&

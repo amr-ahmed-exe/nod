@@ -122,6 +122,7 @@ export interface Turn {
   createdAt: string;
   finishedAt?: string | null;
   error?: string | null;
+  resume?: string;
   botId?: string | null;
 }
 export interface Activity {

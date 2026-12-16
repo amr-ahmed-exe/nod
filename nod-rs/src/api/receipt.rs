@@ -3,6 +3,7 @@ use crate::db::Store;
 use serde_json::{Value, json};
 
 const MOST_ITEMS: usize = 20;
+const MOST_CHECKS: usize = 5;
 const ABOUT_CHARS: usize = 80;
 const WAITING: &str = "not run yet, the owner was asked";
 
@@ -325,6 +326,36 @@ pub fn of(store: &Store, turn_id: &str) -> Option<Value> {
     from_calls(turn["toolCalls"].as_array()?)
 }
 
+pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
+    if !matches!(text(turn, "status").as_str(), "failed" | "cancelled") {
+        return None;
+    }
+    let calls = turn["toolCalls"].as_array().cloned().unwrap_or_default();
+    if text(turn, "status") == "failed" && calls.is_empty() {
+        return None;
+    }
+    let mut checks: Vec<String> = entries(&calls)
+        .iter()
+        .filter(|entry| entry.state == "failed" && entry.group.kind != Kind::Read)
+        .map(|entry| format!("{} (it may or may not have happened)", describe(entry)))
+        .collect();
+    checks.extend(
+        store
+            .newest_in_thread("approvals", thread, 8)
+            .iter()
+            .filter(|row| matches!(text(row, "status").as_str(), "uncertain" | "executing"))
+            .map(|row| text(row, "title"))
+            .filter(|title| !title.is_empty() && !title.contains("://"))
+            .map(|title| format!("{} (the result is uncertain)", shown_about(&title))),
+    );
+    checks.truncate(MOST_CHECKS);
+    let mut message = "Please continue from what is left of my last request, without repeating the steps that already finished.".to_string();
+    if !checks.is_empty() {
+        message.push_str(&format!(" Check first: {}.", checks.join("; ")));
+    }
+    Some(message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,5 +401,46 @@ mod tests {
         assert!(shown.contains("Could not read a web page: shop.test/other"));
         assert!(shown.contains("Waiting for your approval to change something in a connected app"));
         assert!(from_calls(&[call("present", "", ""), call("ask_user", "", "")]).is_none());
+    }
+
+    #[test]
+    fn a_failed_or_stopped_turn_offers_a_continue_that_names_uncertain_actions() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "approvals",
+                "a1",
+                &json!({ "id": "a1", "threadId": "t1", "status": "uncertain", "title": "Send the invoice mail", "createdAt": "2026-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        let turn = |status: &str, calls: Value| json!({ "id": "turn-1", "status": status, "toolCalls": calls });
+        let failed = resume(
+            &store,
+            "t1",
+            &turn(
+                "failed",
+                json!([
+                    call("workspace_write", "plan.md", ""),
+                    call("workspace_bash", "make build", "failed")
+                ]),
+            ),
+        )
+        .unwrap();
+        assert!(failed.contains("without repeating the steps that already finished"));
+        assert!(
+            failed
+                .contains("Check first: Could not run a command (it may or may not have happened)")
+        );
+        assert!(failed.contains("Send the invoice mail (the result is uncertain)"));
+        assert!(!failed.contains("make build"));
+        let stopped = resume(
+            &Store::open_in_memory().unwrap(),
+            "t1",
+            &turn("cancelled", json!([])),
+        )
+        .unwrap();
+        assert!(!stopped.contains("Check first"));
+        assert!(resume(&store, "t1", &turn("succeeded", json!([]))).is_none());
+        assert!(resume(&store, "t1", &turn("failed", json!([]))).is_none());
     }
 }
