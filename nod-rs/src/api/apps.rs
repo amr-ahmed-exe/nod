@@ -1250,15 +1250,275 @@ fn notify_apps(ctx: &Ctx) {
     ctx.refresh();
 }
 
-const RECONNECTABLE_SLUGS: &[&str] = &[
-    "gmail",
-    "googlecalendar",
-    "googledrive",
-    "googledocs",
-    "googlesheets",
-    "outlook",
-    "sentry",
+const IDENTITY_TTL: ChronoDuration = ChronoDuration::minutes(15);
+const IDENTITY_TOOLS: &[(&str, &str, &str)] = &[
+    ("gmail", "GMAIL_GET_PROFILE", r#"{"user_id":"me"}"#),
+    ("slack", "SLACK_WHO_AM_I", "{}"),
+    ("sentry", "SENTRY_VALIDATE_CREDENTIAL", "{}"),
+    ("googlecalendar", "GOOGLECALENDAR_GET_CURRENT_USER", "{}"),
+    (
+        "googledrive",
+        "GOOGLEDRIVE_GET_ABOUT",
+        r#"{"fields":"user(displayName,emailAddress)"}"#,
+    ),
 ];
+
+fn valid_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    text.len() <= 320
+        && (1..=64).contains(&local.len())
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+/=?^_`{|}~.-".contains(c))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+fn display_name(value: Option<&Value>) -> Option<String> {
+    let name = value?.as_str()?.trim();
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    };
+    let lower = name.to_lowercase();
+    let masked = matches!(lower.as_str(), "redacted" | "[redacted]" | "<redacted>")
+        || (name.len() >= 3 && name.chars().all(|c| c == '*'));
+    ((1..=200).contains(&name.chars().count()) && !name.chars().any(hidden) && !masked)
+        .then(|| name.to_string())
+}
+
+fn identity_fields(value: &Value, slug: &str) -> Option<(Option<String>, Option<String>)> {
+    let mut data = value.as_object()?.clone();
+    for _ in 0..4 {
+        if data.get("error").is_some_and(|error| !error.is_null())
+            || data.get("successful").and_then(Value::as_bool) == Some(false)
+        {
+            return None;
+        }
+        let slack = ["user", "team"]
+            .iter()
+            .filter_map(|key| data.get(*key).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        if slug == "slack" && !slack.is_empty() {
+            data = serde_json::Map::from_iter([("name".to_string(), json!(slack.join(" · ")))]);
+            break;
+        }
+        if let Some(user) = data.get("user").and_then(Value::as_object) {
+            data = user.clone();
+            break;
+        }
+        match data.get("data").and_then(Value::as_object) {
+            Some(inner) => data = inner.clone(),
+            None => break,
+        }
+    }
+    if data.get("error").is_some_and(|error| !error.is_null())
+        || data.get("successful").and_then(Value::as_bool) == Some(false)
+    {
+        return None;
+    }
+    let email_keys: &[&str] = if slug == "outlook" {
+        &["mail", "userPrincipalName"]
+    } else {
+        &["email", "emailAddress", "id"]
+    };
+    let email = email_keys
+        .iter()
+        .find_map(|key| data.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|candidate| valid_email(candidate))
+        .map(str::to_string);
+    let name = ["name", "displayName", "display_name"]
+        .iter()
+        .find_map(|key| data.get(*key))
+        .and_then(|value| display_name(Some(value)));
+    (email.is_some() || name.is_some()).then_some((name, email))
+}
+
+fn same_text(left: &str, right: &str) -> bool {
+    !left.is_empty() && left.trim().to_lowercase() == right.trim().to_lowercase()
+}
+
+fn account_label(app: &Value) -> String {
+    let email = text(app, "accountEmail");
+    let identity = text(app, "identityName");
+    let kept = [
+        email,
+        if identity.eq_ignore_ascii_case(&text(app, "name")) {
+            String::new()
+        } else {
+            identity
+        },
+        text(app, "accountAlias"),
+        text(app, "accountWordId"),
+        text(app, "accountOrdinal"),
+    ];
+    kept.into_iter()
+        .find(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| text(app, "name"))
+}
+
+fn merge_identity(record: &mut Value, name: Option<String>, email: Option<String>) {
+    if let Some(email) = email {
+        record["accountEmail"] = json!(email);
+    }
+    if let Some(name) = name {
+        record["identityName"] = json!(name);
+    }
+    record["accountName"] = json!(account_label(record));
+}
+
+fn learn_remote_identity(record: &mut Value, remote: &Value) {
+    for (field, key) in [("accountAlias", "alias"), ("accountWordId", "word_id")] {
+        if let Some(value) = display_name(remote.get(key)) {
+            record[field] = json!(value);
+        }
+    }
+    let shown = display_name(remote.pointer("/state/val/displayName"));
+    merge_identity(record, shown, None);
+}
+
+fn next_ordinal(store: &Store, owner: &str, slug: &str, name: &str, except: &str) -> String {
+    let taken = store
+        .all("apps")
+        .iter()
+        .filter(|app| {
+            owned_doc(app, owner)
+                && text(app, "slug") == slug
+                && is_proxy_account(app)
+                && text(app, "id") != except
+        })
+        .count();
+    if taken == 0 {
+        String::new()
+    } else {
+        format!("{name} account {}", taken + 1)
+    }
+}
+
+fn read_identity(store: &Store, id: &str) -> Result<(), String> {
+    let Some(app) = store.get("apps", id) else {
+        return Ok(());
+    };
+    let slug = text(&app, "slug");
+    let Some((_, tool, arguments)) = IDENTITY_TOOLS.iter().find(|(known, _, _)| *known == slug)
+    else {
+        return Ok(());
+    };
+    let input: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+    let answer = call_connected_mcp_tool_detailed(store, id, tool, input).map_err(String::from);
+    let Some(mut record) = store.get("apps", id) else {
+        return Ok(());
+    };
+    record["identityCheckedAt"] = json!(iso_now());
+    let outcome = match answer {
+        Ok(result) => {
+            let value = result.get("data").unwrap_or(&result);
+            if let Some((name, email)) = identity_fields(value, &slug) {
+                merge_identity(&mut record, name, email);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    store.put("apps", id, &record)?;
+    outcome
+}
+
+fn identity_due(app: &Value) -> bool {
+    text(app, "accountEmail").is_empty()
+        && IDENTITY_TOOLS
+            .iter()
+            .any(|(slug, _, _)| *slug == text(app, "slug"))
+        && parse_iso(&text(app, "identityCheckedAt"))
+            .is_none_or(|checked| crate::util::now() - checked > IDENTITY_TTL)
+}
+
+fn learn_search_identity(store: &Store, statuses: &[Value]) {
+    for status in statuses {
+        let slug = status
+            .get("toolkit")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_lowercase();
+        let accounts = status.get("accounts").and_then(Value::as_array);
+        let single = accounts.is_some_and(|list| list.len() == 1);
+        for remote in accounts.into_iter().flatten() {
+            let id = remote.get("id").and_then(Value::as_str).unwrap_or_default();
+            let info = remote
+                .get("user_info")
+                .or_else(|| single.then(|| status.get("current_user_info")).flatten());
+            let found = match info {
+                Some(Value::Object(_)) => info.and_then(|info| identity_fields(info, &slug)),
+                Some(Value::String(line)) if valid_email(line.trim()) => {
+                    Some((None, Some(line.trim().to_string())))
+                }
+                Some(Value::String(_)) => display_name(info).map(|name| (Some(name), None)),
+                _ => None,
+            };
+            let Some((name, email)) = found else {
+                continue;
+            };
+            for mut app in store.all("apps") {
+                if is_proxy_account(&app)
+                    && text(&app, "slug") == slug
+                    && text(&app, "connectionId") == id
+                {
+                    merge_identity(&mut app, name.clone(), email.clone());
+                    let _ = store.put("apps", &text(&app, "id"), &app);
+                }
+            }
+        }
+    }
+}
+
+fn same_account(old: &Value, new: &Value) -> Result<(), &'static str> {
+    let (old_email, new_email) = (text(old, "accountEmail"), text(new, "accountEmail"));
+    if !old_email.is_empty() && !new_email.is_empty() {
+        return if same_text(&old_email, &new_email) {
+            Ok(())
+        } else {
+            Err(
+                "Sign in with the original account to reconnect it. The account that signed in is a different one, so the saved account was kept.",
+            )
+        };
+    }
+    let (old_name, new_name) = (text(old, "identityName"), text(new, "identityName"));
+    if !old_name.is_empty() && !new_name.is_empty() {
+        return if same_text(&old_name, &new_name) {
+            Ok(())
+        } else {
+            Err(
+                "Sign in with the original account to reconnect it. The account that signed in is a different one, so the saved account was kept.",
+            )
+        };
+    }
+    Err(
+        "Nod could not confirm that this is the same account, so the saved account was kept. Sign in with the original account, or remove it and connect again.",
+    )
+}
+
+fn approval_binding(app: &Value) -> Option<String> {
+    (text(app, "kind") == "composio_proxy").then(|| {
+        sha256_hex(format!("{}|{}", text(app, "slug"), text(app, "connectionId")).as_bytes())
+    })
+}
+
+pub fn app_approval_binding(store: &Store, connection_id: &str) -> Option<String> {
+    store
+        .get("apps", connection_id)
+        .and_then(|app| approval_binding(&app))
+}
+
 const ACCOUNT_RECHECK: ChronoDuration = ChronoDuration::seconds(60);
 const INACTIVE_DESCRIPTION: &str = "This account is inactive. Reconnect it to use it again.";
 const INACTIVE_REFUSAL: &str =
@@ -1315,11 +1575,18 @@ fn refresh_account(store: &Store, app: &Value) -> Result<(), String> {
                 && remote.get("is_disabled").and_then(Value::as_bool) != Some(true)
                 && slug_matches;
             record["accountActive"] = json!(active);
+            learn_remote_identity(&mut record, &remote);
             Ok(())
         }
         Err(error) => Err(error),
     };
     store.put("apps", &id, &record)?;
+    if outcome.is_ok()
+        && record.get("accountActive").and_then(Value::as_bool) == Some(true)
+        && identity_due(&record)
+    {
+        let _ = read_identity(store, &id);
+    }
     outcome
 }
 
@@ -1364,9 +1631,7 @@ fn public_connection(doc: &Value) -> Value {
     }
     if is_proxy_account(doc) {
         let inactive = account_inactive(doc);
-        let reconnectable = !text(doc, "accountEmail").trim().is_empty()
-            || RECONNECTABLE_SLUGS.contains(&text(doc, "slug").as_str());
-        view["canReconnect"] = json!(reconnectable);
+        view["canReconnect"] = json!(!remote.is_empty());
         view["reconnectRequired"] = json!(inactive);
         if inactive {
             view["status"] = json!("disconnected");
@@ -1931,6 +2196,29 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
         );
     };
 
+    if connection_id.is_none()
+        && ctx
+            .store
+            .all("apps")
+            .iter()
+            .filter(|app| {
+                owned_doc(app, ctx.owner) && text(app, "slug") == slug && usable_proxy_account(app)
+            })
+            .count()
+            >= ACCOUNT_LIMIT
+    {
+        return Reply::error(409, "This service supports up to ten connected accounts.");
+    }
+    if proxy_attempts().lock().is_ok_and(|attempts| {
+        attempts.values().any(|attempt| {
+            attempt.slug == slug && attempt.starting && attempt.expires_at > Instant::now()
+        })
+    }) {
+        return Reply::error(
+            409,
+            "This sign-in is finishing. Wait for its result before starting again.",
+        );
+    }
     let (display_name, _, _) = catalog_metadata_for_slug(slug);
     let capability = match try_random_base64url(32) {
         Ok(value) => value,
@@ -3526,20 +3814,25 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 let (cat_name, logo_opt, categories) = catalog_metadata_for_slug(&slug);
                 let final_name = if name.is_empty() { cat_name } else { name };
                 let replaced = text(&disc, "reconnectId");
-                let kept = ctx.store.get("apps", &replaced).filter(|old| {
+                let old = ctx.store.get("apps", &replaced).filter(|old| {
                     !replaced.is_empty()
                         && owned_doc(old, ctx.owner)
                         && text(old, "slug") == slug
                         && text(old, "kind") == "composio_proxy"
-                        && text(old, "connectionId") == conn_id
                 });
-                let mut record = match kept {
+                let same_remote = old
+                    .as_ref()
+                    .is_some_and(|old| text(old, "connectionId") == conn_id);
+                let mut record = match old.clone().filter(|_| same_remote) {
                     Some(mut old) => {
                         if let Some(obj) = old.as_object_mut() {
                             obj.insert("status".to_string(), json!("connected"));
                             obj.insert("proxyOrigin".to_string(), json!(proxy_origin));
                             obj.insert("connectedAt".to_string(), json!(iso_now()));
-                            obj.remove("accountActive");
+                            for stale in ["accountActive", "accountCheckedAt", "identityCheckedAt"]
+                            {
+                                obj.remove(stale);
+                            }
                         }
                         old
                     }
@@ -3556,22 +3849,48 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                         "triggersEnabled": false,
                         "supportsTriggers": false,
                         "accountName": final_name,
+                        "accountOrdinal": next_ordinal(ctx.store, ctx.owner, &slug, &final_name, &replaced),
                         "connectedAt": iso_now(),
                     }),
                 };
                 if let Some(logo) = logo_opt {
                     record["logoUrl"] = json!(logo);
                 }
+                merge_identity(&mut record, None, None);
                 let stored = ctx.store.put("apps", &text(&record, "id"), &record);
                 if stored.is_ok()
-                    && !replaced.is_empty()
-                    && replaced != text(&record, "id")
-                    && ctx.store.get("apps", &replaced).is_some_and(|old| {
-                        owned_doc(&old, ctx.owner)
-                            && text(&old, "slug") == slug
-                            && text(&old, "kind") == "composio_proxy"
-                    })
+                    && let Some(old) = old.filter(|_| !same_remote)
                 {
+                    let fresh = text(&record, "id");
+                    let _ = refresh_account(ctx.store, &record);
+                    let _ = read_identity(ctx.store, &fresh);
+                    let learned = ctx.store.get("apps", &fresh).unwrap_or(record.clone());
+                    if let Err(why) = same_account(&old, &learned) {
+                        ctx.store.delete("apps", &fresh);
+                        let _ = proxy_signed_request_timed(
+                            ctx.store,
+                            &proxy_origin,
+                            "DELETE",
+                            &format!(
+                                "/v2/api/v3.1/connected_accounts/{}",
+                                url_encode_component(&conn_id)
+                            ),
+                            None,
+                            ProxyTimeouts::Status,
+                        );
+                        if let Some(obj) = disc.as_object_mut() {
+                            obj.insert("oauthStatus".to_string(), json!("failed"));
+                            obj.insert("oauthError".to_string(), json!(why));
+                            obj.insert("oauthStateHash".to_string(), Value::Null);
+                        }
+                        let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
+                        return Reply::redirect(format!(
+                            "/connected.html?connection=failed&service={}&serviceName={}&attempt={}{desktop_q}",
+                            url_encode_component(&slug),
+                            url_encode_component(&final_name),
+                            url_encode_component(&state),
+                        ));
+                    }
                     ctx.store.delete("apps", &replaced);
                 }
                 if let Some(obj) = disc.as_object_mut() {
@@ -4498,6 +4817,17 @@ pub fn execute_approved_tool(
     {
         return Ok(json!({ "ok": false, "error": notice }));
     }
+    let changed = (text(&connection, "kind") == "composio_proxy" && !is_proxy_account(&connection))
+        || action
+            .get("binding")
+            .and_then(Value::as_str)
+            .is_some_and(|bound| approval_binding(&connection).as_deref() != Some(bound));
+    if changed {
+        return Ok(json!({
+            "ok": false,
+            "error": "The selected account changed after this action was approved, so nothing was sent."
+        }));
+    }
     let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
     match call_connected_mcp_tool_detailed(store, connection_id, tool_name, input) {
         Ok(result) => {
@@ -5012,6 +5342,7 @@ pub fn search_connected_tools(
                 "service": text(a, "slug"),
                 "appName": text(a, "name"),
                 "accountName": text(a, "accountName"),
+                "accountEmail": text(a, "accountEmail"),
             })
         })
         .collect();
@@ -5064,6 +5395,7 @@ pub fn search_connected_tools(
     let mut schema_error = None;
     let mut several_accounts = false;
     for search in hosted {
+        learn_search_identity(store, &search.statuses);
         tools.extend(search.tools);
         suggestions.extend(search.suggestions);
         statuses.extend(search.statuses);
@@ -5515,7 +5847,12 @@ pub fn connected_apps_summary(store: &Store) -> String {
         .zip(&tools)
         .zip(&listed)
         .map(|((app, names), listed)| {
-            let line = format!("- {} ({})", text(app, "name"), text(app, "accountName"));
+            let line = format!(
+                "- {} · {} · id {}",
+                text(app, "name"),
+                text(app, "accountName"),
+                text(app, "id")
+            );
             match (names.len(), listed) {
                 (0, _) => line,
                 (_, true) => format!("{line} [MCP tools: {}]", names.join(", ")),
@@ -5553,8 +5890,8 @@ mod tests {
                 .unwrap();
         }
         let summary = connected_apps_summary(&store);
-        assert!(summary.contains("- Small (demo) [MCP tools: b_tool_0, b_tool_1]"));
-        assert!(summary.contains("- Big (demo) [400 MCP tools; find"));
+        assert!(summary.contains("- Small · demo · id b [MCP tools: b_tool_0, b_tool_1]"));
+        assert!(summary.contains("- Big · demo · id a [400 MCP tools; find"));
         assert!(!summary.contains("a_tool_0"));
     }
 
@@ -6133,7 +6470,8 @@ mod tests {
     }
 
     struct FakeService {
-        requests: Arc<Mutex<Vec<(String, Value)>>>,
+        origin: String,
+        requests: Arc<Mutex<Vec<(String, Value, String)>>>,
         stop: Arc<std::sync::atomic::AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
         previous: Option<String>,
@@ -6146,8 +6484,8 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|(path, _)| path.ends_with(suffix))
-                .map(|(_, body)| body.clone())
+                .filter(|(path, _, _)| path.ends_with(suffix))
+                .map(|(_, body, _)| body.clone())
                 .collect()
         }
     }
@@ -6204,7 +6542,11 @@ mod tests {
                 let _ = request.as_reader().read_to_string(&mut raw);
                 let body: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
                 let path = request.url().to_string();
-                seen.lock().unwrap().push((path.clone(), body.clone()));
+                seen.lock().unwrap().push((
+                    path.clone(),
+                    body.clone(),
+                    request.method().to_string(),
+                ));
                 let answer = if path == "/v2/access/enroll" {
                     Answer::Json(200, json!({ "state": "enabled", "userId": user_id }))
                 } else {
@@ -6234,6 +6576,7 @@ mod tests {
             }
         });
         FakeService {
+            origin: format!("http://127.0.0.1:{port}"),
             requests,
             stop,
             worker: Some(worker),
@@ -6769,7 +7112,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .map(|(path, _)| path.clone())
+            .map(|(path, _, _)| path.clone())
             .collect();
         assert!(
             paths.contains(&format!("{SESSION_PATH}/sess-old")),
@@ -7850,57 +8193,53 @@ mod tests {
         drop(handle);
     }
 
-    #[test]
-    fn reconnecting_replaces_the_inactive_record_with_the_new_account() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
-        let store = Arc::new(Store::open_in_memory().expect("store"));
-        let identity = load_or_create_proxy_identity(&store).expect("identity");
-        let user_id = identity.user_id;
-        if let Ok(mut g) = proxy_enrolled().lock() {
-            g.clear();
-        }
-        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
-        let port = server.server_addr().to_ip().unwrap().port();
-        let origin = format!("http://127.0.0.1:{port}");
-        unsafe {
-            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
-        }
-        thread::spawn(move || {
-            for req in server.incoming_requests().take(4) {
-                let path = req.url().to_string();
-                let reply = if path == "/v2/access/enroll" {
-                    json!({ "state": "enabled", "userId": user_id })
-                } else if path == "/v2/connect/complete" {
-                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-new" })
-                } else {
-                    json!({})
-                };
-                let header =
-                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-                let _ = req.respond(
-                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
-                );
+    fn profile_routes(
+        email: Arc<Mutex<String>>,
+        remote_id: &'static str,
+    ) -> impl Fn(&str, &Value) -> Option<(u16, Value)> + Send + 'static {
+        move |path, body| {
+            if path == "/v2/connect/complete" {
+                return Some((
+                    200,
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": remote_id }),
+                ));
             }
+            if path.starts_with("/v2/api/v3.1/connected_accounts/") {
+                return Some((
+                    200,
+                    json!({ "status": "ACTIVE", "toolkit": { "slug": "GMAIL" }, "alias": "alias-new", "word_id": "word-new" }),
+                ));
+            }
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if path.ends_with("/execute") && body["tool_slug"] == json!("GMAIL_GET_PROFILE") {
+                return Some((
+                    200,
+                    json!({ "result_type": "completed", "data": { "emailAddress": email.lock().unwrap().clone() } }),
+                ));
+            }
+            None
+        }
+    }
+
+    fn start_reconnect(store: &Store, origin: &str, old_email: Option<&str>, old_remote: &str) {
+        for app in store.all("apps") {
+            store.delete("apps", &text(&app, "id"));
+        }
+        let mut old = json!({
+            "id": "app-old",
+            "connectionId": old_remote,
+            "slug": "gmail",
+            "name": "Gmail",
+            "kind": "composio_proxy",
+            "status": "connected",
+            "accountActive": false
         });
-        store
-            .put(
-                "apps",
-                "app-old",
-                &json!({
-                    "id": "app-old",
-                    "connectionId": "ca-old",
-                    "slug": "gmail",
-                    "name": "Gmail",
-                    "kind": "composio_proxy",
-                    "status": "connected",
-                    "accountActive": false
-                }),
-            )
-            .unwrap();
+        if let Some(email) = old_email {
+            old["accountEmail"] = json!(email);
+        }
+        store.put("apps", "app-old", &old).unwrap();
         store
             .put(
                 "app_discoveries",
@@ -7919,6 +8258,9 @@ mod tests {
                 }),
             )
             .unwrap();
+    }
+
+    fn finish_sign_in(store: &Arc<Store>) -> Reply {
         let live = Arc::new(Live::default());
         let runtime = RuntimeManager::new(Arc::clone(&live));
         let mut query = HashMap::new();
@@ -7931,23 +8273,312 @@ mod tests {
             body: Value::Null,
             body_bytes: &[],
             content_type: "application/json",
-            store: &store,
+            store,
             live: &live,
             runtime: &runtime,
             owner: "owner",
         };
-        let reply = handle(&ctx).expect("callback");
-        unsafe {
-            match previous {
-                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-            }
-        }
-        assert_eq!(reply.status, 302);
+        handle(&ctx).expect("callback")
+    }
+
+    #[test]
+    fn reconnecting_as_another_remote_account_needs_the_same_identity() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let email = Arc::new(Mutex::new("ada@example.com".to_string()));
+        let service = fake_service(&store, profile_routes(Arc::clone(&email), "ca-new"));
+
+        start_reconnect(&store, &service.origin, Some("Ada@Example.com"), "ca-old");
+        let same = finish_sign_in(&store);
+        assert!(
+            same.location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=connected"),
+            "{:?}",
+            same.location
+        );
         assert!(store.get("apps", "app-old").is_none());
         let remaining = store.all("apps");
         assert_eq!(remaining.len(), 1);
         assert_eq!(text(&remaining[0], "connectionId"), "ca-new");
+        assert_eq!(text(&remaining[0], "accountEmail"), "ada@example.com");
+        assert_eq!(text(&remaining[0], "accountName"), "ada@example.com");
+
+        *email.lock().unwrap() = "bob@example.com".to_string();
+        start_reconnect(&store, &service.origin, Some("ada@example.com"), "ca-old");
+        let other = finish_sign_in(&store);
+        assert!(
+            other
+                .location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=failed")
+        );
+        assert!(store.get("apps", "app-old").is_some());
+        assert_eq!(store.all("apps").len(), 1);
+        let disc = store.get("app_discoveries", "disc-1").unwrap();
+        assert!(
+            text(&disc, "oauthError")
+                .starts_with("Sign in with the original account to reconnect it.")
+        );
+        assert!(
+            service
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(path, _, method)| method == "DELETE"
+                    && path == "/v2/api/v3.1/connected_accounts/ca-new")
+        );
+
+        start_reconnect(&store, &service.origin, None, "ca-old");
+        let unknown = finish_sign_in(&store);
+        assert!(
+            unknown
+                .location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=failed")
+        );
+        assert!(store.get("apps", "app-old").is_some());
+        let disc = store.get("app_discoveries", "disc-1").unwrap();
+        assert!(
+            text(&disc, "oauthError").contains("could not confirm that this is the same account")
+        );
+    }
+
+    #[test]
+    fn reconnecting_the_same_remote_account_keeps_the_local_record() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let email = Arc::new(Mutex::new("ada@example.com".to_string()));
+        let service = fake_service(&store, profile_routes(email, "ca-old"));
+        start_reconnect(&store, &service.origin, None, "ca-old");
+        let done = finish_sign_in(&store);
+        assert!(
+            done.location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=connected")
+        );
+        let kept = store.get("apps", "app-old").expect("same local record");
+        assert!(kept.get("accountActive").is_none());
+        assert_eq!(store.all("apps").len(), 1);
+        assert!(public_connection(&kept)["canReconnect"] == json!(true));
+    }
+
+    #[test]
+    fn accounts_are_named_from_what_the_service_knows_about_them() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        for (id, slug, remote) in [
+            ("app-gmail", "gmail", "ca-gmail"),
+            ("app-slack", "slack", "ca-slack"),
+            ("app-cal", "googlecalendar", "ca-cal"),
+            ("app-drive", "googledrive", "ca-drive"),
+            ("app-li-1", "linkedin", "ca-li-1"),
+            ("app-li-2", "linkedin", "ca-li-2"),
+        ] {
+            proxy_app(&store, id, slug);
+            let mut app = store.get("apps", id).unwrap();
+            app["connectionId"] = json!(remote);
+            store.put("apps", id, &app).unwrap();
+        }
+        let _service = fake_service(&store, |path, body| {
+            if let Some(remote) = path.strip_prefix("/v2/api/v3.1/connected_accounts/") {
+                let extra = match remote {
+                    "ca-li-1" => json!({ "alias": "sunny-otter", "word_id": "word-1" }),
+                    "ca-li-2" => json!({ "word_id": "calm-river" }),
+                    _ => json!({}),
+                };
+                let mut answer = json!({ "status": "ACTIVE", "toolkit": { "slug": remote.replace("ca-", "").split('-').next().unwrap_or_default() } });
+                let toolkit = match remote {
+                    "ca-gmail" => "gmail",
+                    "ca-slack" => "slack",
+                    "ca-cal" => "googlecalendar",
+                    "ca-drive" => "googledrive",
+                    _ => "linkedin",
+                };
+                answer["toolkit"]["slug"] = json!(toolkit);
+                if let (Some(target), Some(fields)) = (answer.as_object_mut(), extra.as_object()) {
+                    target.extend(fields.clone());
+                }
+                return Some((200, answer));
+            }
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            let data = match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_GET_PROFILE" => json!({ "emailAddress": "ada@example.com" }),
+                "SLACK_WHO_AM_I" => json!({ "ok": true, "user": "ada", "team": "Acme" }),
+                "GOOGLECALENDAR_GET_CURRENT_USER" => {
+                    json!({ "data": { "email": "cal@example.com" } })
+                }
+                "GOOGLEDRIVE_GET_ABOUT" => {
+                    json!({ "user": { "displayName": "Dana", "emailAddress": "dana@example.com" } })
+                }
+                _ => return None,
+            };
+            Some((200, json!({ "result_type": "completed", "data": data })))
+        });
+        for app in store.all("apps") {
+            refresh_account(&store, &app).unwrap();
+        }
+        let label = |id: &str| text(&store.get("apps", id).unwrap(), "accountName");
+        assert_eq!(label("app-gmail"), "ada@example.com");
+        assert_eq!(label("app-slack"), "ada · Acme");
+        assert_eq!(label("app-cal"), "cal@example.com");
+        assert_eq!(label("app-drive"), "dana@example.com");
+        assert_eq!(
+            text(&store.get("apps", "app-drive").unwrap(), "identityName"),
+            "Dana"
+        );
+        assert_eq!(label("app-li-1"), "sunny-otter");
+        assert_eq!(label("app-li-2"), "calm-river");
+        let gmail = store.get("apps", "app-gmail").unwrap();
+        assert!(!identity_due(&gmail));
+        let summary = connected_apps_summary(&store);
+        assert!(summary.contains("sunny-otter · id app-li-1"), "{summary}");
+        assert!(summary.contains("calm-river · id app-li-2"), "{summary}");
+    }
+
+    #[test]
+    fn identity_fields_take_a_name_and_an_email_from_the_shapes_services_use() {
+        let read = |value: Value, slug: &str| identity_fields(&value, slug);
+        assert_eq!(
+            read(
+                json!({ "data": { "user": { "displayName": "Dana", "emailAddress": "d@example.com" } } }),
+                "googledrive"
+            ),
+            Some((Some("Dana".to_string()), Some("d@example.com".to_string())))
+        );
+        assert_eq!(
+            read(
+                json!({ "ok": true, "user": "ada", "team": "Acme" }),
+                "slack"
+            ),
+            Some((Some("ada · Acme".to_string()), None))
+        );
+        assert_eq!(
+            read(
+                json!({ "mail": "o@example.com", "userPrincipalName": "x" }),
+                "outlook"
+            ),
+            Some((None, Some("o@example.com".to_string())))
+        );
+        assert_eq!(
+            read(
+                json!({ "successful": false, "email": "a@example.com" }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({ "data": { "error": "denied", "email": "a@example.com" } }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({ "name": "[redacted]", "email": "not an address" }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(read(json!({ "name": "***" }), "gmail"), None);
+        assert_eq!(read(json!({ "name": "A\u{202e}B" }), "gmail"), None);
+        assert_eq!(
+            read(json!({ "id": "me@example.com", "name": "  Me  " }), "gmail"),
+            Some((Some("Me".to_string()), Some("me@example.com".to_string())))
+        );
+    }
+
+    #[test]
+    fn an_eleventh_account_and_a_second_sign_in_in_progress_are_refused() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        for n in 0..ACCOUNT_LIMIT {
+            proxy_app(&store, &format!("app-gmail-{n}"), "gmail");
+        }
+        let _service = fake_service(&store, |_, _| None::<(u16, Value)>);
+        let refused = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "returnTo": "apps" }),
+        );
+        assert_eq!(refused.status, 409, "{:?}", refused.body);
+        assert_eq!(
+            refused.body["error"],
+            json!("This service supports up to ten connected accounts.")
+        );
+        store.delete("apps", "app-gmail-0");
+        proxy_attempts().lock().unwrap().insert(
+            "cap".to_string(),
+            ProxyConnectAttempt {
+                capability: "cap".to_string(),
+                transaction_id: "t".to_string(),
+                discovery_id: "d".to_string(),
+                slug: "gmail".to_string(),
+                challenge: "c".to_string(),
+                bridge_key: "b".to_string(),
+                origin: live.origin().to_string(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+                bootstrapped: true,
+                starting: true,
+                reconnect_account_id: None,
+            },
+        );
+        let busy = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "returnTo": "apps" }),
+        );
+        assert_eq!(busy.status, 409, "{:?}", busy.body);
+        assert!(text(&busy.body, "error").starts_with("This sign-in is finishing."));
+    }
+
+    #[test]
+    fn an_approved_call_runs_only_against_the_account_it_was_approved_for() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |path, _| {
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            path.ends_with("/execute")
+                .then(|| (200, json!({ "result_type": "completed", "data": {} })))
+        });
+        let binding = app_approval_binding(&store, "app-gmail").expect("binding");
+        let live = Live::default();
+        let action = json!({ "connectionId": "app-gmail", "tool": "GMAIL_SEND_EMAIL", "input": {}, "binding": binding });
+        assert_eq!(
+            execute_approved_tool(&store, &live, &action).unwrap()["ok"],
+            json!(true)
+        );
+        let mut swapped = store.get("apps", "app-gmail").unwrap();
+        swapped["connectionId"] = json!("ca-someone-else");
+        store.put("apps", "app-gmail", &swapped).unwrap();
+        let refused = execute_approved_tool(&store, &live, &action).unwrap();
+        assert_eq!(refused["ok"], json!(false));
+        assert!(text(&refused, "error").contains("changed after this action was approved"));
+        swapped["connectionId"] = json!("ca-gmail");
+        swapped["revoked"] = json!(true);
+        store.put("apps", "app-gmail", &swapped).unwrap();
+        let revoked = execute_approved_tool(&store, &live, &action).unwrap();
+        assert!(text(&revoked, "error").contains("changed after this action was approved"));
+        assert_eq!(service.requests_to("/execute").len(), 1);
     }
 
     #[test]

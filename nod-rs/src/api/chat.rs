@@ -2181,6 +2181,10 @@ fn request_app_approval(
             ));
         }
     }
+    let mut action = json!({ "connectionId": connection_id, "tool": tool_name, "input": input });
+    if let Some(binding) = super::apps::app_approval_binding(store, connection_id) {
+        action["binding"] = json!(binding);
+    }
     let requested = super::approvals::request_with_preview(
         store,
         thread,
@@ -2189,7 +2193,7 @@ fn request_app_approval(
         &format!(
             "Nod asks to {step} in {app} with the details shown. Allow once runs this exact call one time; it is never retried."
         ),
-        json!({ "connectionId": connection_id, "tool": tool_name, "input": input }),
+        action,
         Some(&preview.join("\n")),
     );
     match requested {
