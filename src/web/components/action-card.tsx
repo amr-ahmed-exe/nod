@@ -57,11 +57,15 @@ export function ApprovalFields({
         {fields.map((field) => (
           <Fragment key={field.label}>
             <dt>{field.label}</dt>
-            <dd>{field.value}</dd>
+            <dd dir="auto">{field.value}</dd>
           </Fragment>
         ))}
       </dl>
-      {body && <div className="action-card-content">{body}</div>}
+      {body && (
+        <div className="action-card-content" dir="auto">
+          {body}
+        </div>
+      )}
       {bodyCut && (
         <p className="action-card-cut">Only the start is shown. The rest is included too.</p>
       )}
@@ -292,7 +296,7 @@ export function ApprovalChoiceCard({
 
 export function ApprovalCard({ approval, disabled = false, onAnswer, children }: ApprovalProps) {
   const { state, locked, error, answer } = useApproval(approval, disabled, onAnswer);
-  const verb = approval.title.split(' ')[0] || 'Approve';
+  const action = approval.title.trim() || 'Approve';
   const refusal = declineLabel(approval);
   return (
     <ActionCard
@@ -318,11 +322,11 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
             </Button>
             <Button
               type="button"
-              variant={/^(delete|remove|trash)\b/i.test(verb) ? 'destructive' : 'default'}
+              variant={/^(delete|remove|trash)\b/i.test(action) ? 'destructive' : 'default'}
               aria-disabled={locked}
-              onClick={() => void answer(true, verb)}
+              onClick={() => void answer(true, action)}
             >
-              {verb}
+              {action}
             </Button>
           </div>
         ) : state === 'uncertain' ? (
@@ -331,7 +335,7 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
           <div className="action-card-footer">
             <ApprovalStatus
               state={state}
-              sends={verb === 'Send'}
+              sends={/^Send\b/.test(action)}
               notRun={Boolean(approval.failure)}
             />
           </div>

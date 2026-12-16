@@ -16,6 +16,7 @@ const PREVIEW_CUT: &str = "[Cut here: the full action is longer than this card s
 const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
+const CARD_LOOKBACK: i64 = 40;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if !ctx.path.starts_with("/api/approvals") {
@@ -124,7 +125,7 @@ pub fn request_with_preview(
     let hash = action_hash(kind, &action);
     let at = iso_now();
     let _ = store.expire_pending_approvals_tx(crate::api::OWNER, &at);
-    let ttl_start = crate::util::iso(crate::util::now() - chrono::Duration::minutes(TTL_MINUTES));
+    let asked_at = newest_request(store, thread);
     let in_thread = store.try_matching_any(COLLECTION, &[("threadId", &[thread.to_string()])])?;
     for approval in in_thread.iter() {
         if text(approval, "owner") != crate::api::OWNER
@@ -133,11 +134,11 @@ pub fn request_with_preview(
         {
             continue;
         }
-        let status = text(approval, "status");
-        if status == "denied" || status == "expired" || status == "failed" {
-            if text(approval, "createdAt") > ttl_start {
-                return Ok(public_view(approval));
-            }
+        let settled = matches!(
+            text(approval, "status").as_str(),
+            "done" | "denied" | "expired" | "failed"
+        );
+        if settled && text(approval, "createdAt") <= asked_at {
             continue;
         }
         return Ok(public_view(approval));
@@ -178,7 +179,133 @@ pub fn request_with_preview(
         return Err("The approval is too large.".to_string());
     }
     store.put(COLLECTION, &id, &approval)?;
+    post_card(store, &approval)?;
     Ok(public_view(&approval))
+}
+
+fn newest_request(store: &Store, thread: &str) -> String {
+    store
+        .newest_in_thread("messages", thread, CARD_LOOKBACK)
+        .iter()
+        .find(|message| {
+            text(message, "role") == "user" && message["cardAnswer"].as_bool() != Some(true)
+        })
+        .map(|message| text(message, "createdAt"))
+        .unwrap_or_default()
+}
+
+fn post_card(store: &Store, approval: &Value) -> Result<(), String> {
+    let thread = text(approval, "threadId");
+    let turn = store
+        .newest_in_thread("turns", &thread, 1)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let id = uuid();
+    store.put(
+        "messages",
+        &id,
+        &json!({
+            "id": id,
+            "owner": crate::api::OWNER,
+            "threadId": thread,
+            "botId": turn["botId"],
+            "role": "assistant",
+            "text": text(approval, "summary"),
+            "approvalId": text(approval, "id"),
+            "turnId": turn["id"],
+            "createdAt": text(approval, "createdAt"),
+            "attachments": [],
+            "reaction": Value::Null
+        }),
+    )
+}
+
+pub fn attach_card(store: &Store, message: &mut Value) {
+    let id = text(message, "approvalId");
+    if id.is_empty() {
+        return;
+    }
+    if let Some(approval) = store.get(COLLECTION, &id) {
+        let mut card = card_view(&approval);
+        if text(&approval, "kind") == super::apps::APPROVED_TOOL_KIND
+            && let Some(object) = card.as_object_mut()
+        {
+            object.remove("body");
+            object.remove("bodyCut");
+            crate::db::merge(
+                &mut card,
+                &super::app_card::describe(store, &approval["action"]),
+            );
+        }
+        message["approval"] = card;
+    }
+}
+
+fn card_view(approval: &Value) -> Value {
+    let status = text(approval, "status");
+    let state = match status.as_str() {
+        "pending" if is_expired(approval) => "expired",
+        "pending" => "pending",
+        "executing" => "working",
+        "done" => "done",
+        "denied" => "declined",
+        "uncertain" => "uncertain",
+        _ => "expired",
+    };
+    let mut view = json!({
+        "id": text(approval, "id"),
+        "state": state,
+        "title": text(approval, "title"),
+        "decline": "Deny",
+        "app": "",
+        "slug": "",
+        "fields": [],
+        "cardQuestion": text(approval, "summary")
+    });
+    if let Some(preview) = approval["preview"].as_str() {
+        view["body"] = json!(preview);
+    }
+    if approval["previewCut"] == json!(true) {
+        view["bodyCut"] = json!(true);
+    }
+    if status == "failed" {
+        view["failure"] = json!(
+            approval["result"]["error"]
+                .as_str()
+                .unwrap_or("It ran, and the result says it failed.")
+        );
+    }
+    view
+}
+
+pub(super) fn waiting(store: &Store, thread: &str) -> bool {
+    store
+        .newest_in_thread(COLLECTION, thread, LIST_LIMIT as i64)
+        .iter()
+        .any(|approval| text(approval, "status") == "pending" && !is_expired(approval))
+}
+
+pub(super) fn title_of(store: &Store, id: &str) -> String {
+    store
+        .get(COLLECTION, id)
+        .map(|approval| text(&approval, "title"))
+        .unwrap_or_default()
+}
+
+pub(super) fn decide_card(
+    ctx: &Ctx,
+    thread: &str,
+    id: &str,
+    allow: bool,
+) -> Result<(), (u16, String)> {
+    let known = ctx.store.get(COLLECTION, id).is_some_and(|approval| {
+        text(&approval, "owner") == ctx.owner && text(&approval, "threadId") == thread
+    });
+    if !known {
+        return Err((404, "Approval not found.".to_string()));
+    }
+    decide_text(ctx, id, allow).map(|_| ())
 }
 
 fn decide(ctx: &Ctx, id: &str) -> Result<Value, (u16, String)> {
@@ -300,6 +427,7 @@ fn execute(
         "job_apply_site" => super::job_apply::approve_site(store, action),
         "job_limits" => super::jobs::ops::limits_approved(store, action),
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
+        super::workspace_command::KIND => super::workspace_command::run(runtime, action),
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
         }
@@ -680,7 +808,6 @@ mod tests {
         assert!(!pending.is_error, "{}", pending.content);
         assert!(answer_text(&ctx, "another-thread", "yes").is_none());
         assert!(answer_text(&ctx, thread, "maybe").is_none());
-        assert!(answer_text(&ctx, thread, "yes").is_none());
         store
             .put(
                 "messages",

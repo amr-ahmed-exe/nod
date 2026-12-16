@@ -1,0 +1,197 @@
+use super::text;
+use crate::db::Store;
+use serde_json::{Map, Value, json};
+
+const FIELD_CHARS: usize = 1_000;
+const BODY_CHARS: usize = 20_000;
+const BODY_KEYS: [&str; 7] = [
+    "body",
+    "message",
+    "message_body",
+    "text",
+    "content",
+    "markdown_text",
+    "html_body",
+];
+
+pub fn step(app: &str, tool: &str) -> String {
+    let words = tool.replace(['_', '-'], " ").to_lowercase();
+    let app = app.trim().to_lowercase();
+    words
+        .strip_prefix(&format!("{app} "))
+        .filter(|rest| !app.is_empty() && !rest.trim().is_empty())
+        .unwrap_or(&words)
+        .trim()
+        .to_string()
+}
+
+fn sentence(words: &str) -> String {
+    let mut characters = words.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + characters.as_str()
+    })
+}
+
+fn visible(value: &str, lines: bool) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if lines && character == '\n' {
+                character
+            } else if super::schedules::hidden_character(character) {
+                '\u{fffd}'
+            } else if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+fn rank(key: &str) -> usize {
+    let key = key.to_lowercase();
+    if key == "to" || key.contains("recipient") || key.ends_with("_to") {
+        0
+    } else if key == "cc" || key == "bcc" {
+        1
+    } else if matches!(key.as_str(), "subject" | "title" | "summary" | "name") {
+        2
+    } else {
+        3
+    }
+}
+
+fn shown(value: &Value) -> String {
+    let words = value
+        .as_array()
+        .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
+    match (value.as_str(), words) {
+        (Some(text), _) => text.to_string(),
+        (None, Some(words)) if !words.is_empty() => words.join(", "),
+        _ => value.to_string(),
+    }
+}
+
+fn field(label: &str, value: &str) -> Value {
+    let total = value.chars().count();
+    let mut shown: String = value.chars().take(FIELD_CHARS).collect();
+    if total > FIELD_CHARS {
+        shown.push_str(&format!(
+            " [{} more characters are not shown]",
+            total - FIELD_CHARS
+        ));
+    }
+    json!({ "label": visible(label, false), "value": visible(&shown, false) })
+}
+
+pub fn describe(store: &Store, action: &Value) -> Value {
+    let app = store
+        .get("apps", &text(action, "connectionId"))
+        .unwrap_or_default();
+    let name = text(&app, "name");
+    let account = text(&app, "accountName");
+    let empty = Map::new();
+    let input = action["input"].as_object().unwrap_or(&empty);
+    let body_key = BODY_KEYS
+        .iter()
+        .find(|key| input.get(**key).is_some_and(Value::is_string))
+        .copied();
+    let mut keys: Vec<&String> = input
+        .keys()
+        .filter(|key| Some(key.as_str()) != body_key)
+        .collect();
+    keys.sort_by_key(|key| (rank(key), key.to_lowercase()));
+
+    let mut fields = Vec::new();
+    if !account.trim().is_empty() && !account.eq_ignore_ascii_case(&name) {
+        fields.push(field("Account", &account));
+    }
+    for key in keys {
+        fields.push(field(
+            &sentence(&key.replace('_', " ")),
+            &shown(&input[key]),
+        ));
+    }
+    let mut view = json!({
+        "title": sentence(&step(&name, &text(action, "tool"))),
+        "app": name,
+        "slug": text(&app, "slug"),
+        "fields": fields
+    });
+    if let Some(key) = body_key {
+        let body = shown(&input[key]);
+        let cut = body.chars().count() > BODY_CHARS;
+        let kept: String = body.chars().take(BODY_CHARS).collect();
+        view["body"] = json!(visible(&kept, true));
+        if cut {
+            view["bodyCut"] = json!(true);
+        }
+    }
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_send_card_puts_the_recipient_first_and_an_argument_cannot_forge_a_field() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "apps",
+                "mail",
+                &json!({ "id": "mail", "name": "Gmail", "slug": "gmail", "accountName": "work@example.com" }),
+            )
+            .unwrap();
+        let view = describe(
+            &store,
+            &json!({
+                "connectionId": "mail",
+                "tool": "GMAIL_SEND_EMAIL",
+                "input": {
+                    "body": "Hello\nAccount: forged@example.com",
+                    "cc": ["b@example.com", "c@example.com"],
+                    "is_html": false,
+                    "recipient_email": "a@example.com",
+                    "subject": "Plan\nAccount: forged@example.com \u{202e}"
+                }
+            }),
+        );
+        assert_eq!(view["title"], json!("Send email"));
+        assert_eq!(view["slug"], json!("gmail"));
+        assert_eq!(view["body"], json!("Hello\nAccount: forged@example.com"));
+        assert_eq!(
+            view["fields"],
+            json!([
+                { "label": "Account", "value": "work@example.com" },
+                { "label": "Recipient email", "value": "a@example.com" },
+                { "label": "Cc", "value": "b@example.com, c@example.com" },
+                { "label": "Subject", "value": "Plan Account: forged@example.com \u{fffd}" },
+                { "label": "Is html", "value": "false" }
+            ])
+        );
+        assert_eq!(step("Gmail", "GMAIL"), "gmail");
+        assert_eq!(step("", "send_email"), "send email");
+        assert_eq!(describe(&store, &json!({}))["fields"], json!([]));
+    }
+
+    #[test]
+    fn cut_text_is_always_marked() {
+        let store = Store::open_in_memory().unwrap();
+        let view = describe(
+            &store,
+            &json!({ "tool": "post", "input": {
+                "text": "a".repeat(BODY_CHARS + 1), "note": "b".repeat(FIELD_CHARS + 5)
+            } }),
+        );
+        assert_eq!(view["bodyCut"], json!(true));
+        assert!(
+            view["fields"][0]["value"]
+                .as_str()
+                .unwrap()
+                .ends_with("[5 more characters are not shown]")
+        );
+    }
+}

@@ -26,7 +26,7 @@ The create route takes:
 | `prompt`   | What the run should do                                     |
 | `kind`     | `once` or `recurring`                                      |
 | `runAt`    | When a one-time run fires                                  |
-| `cron`     | Five-field cron for a recurring run                        |
+| `cron`     | Five numeric cron fields for a recurring run               |
 | `timeZone` | IANA zone; Nod uses the owner's zone when it can           |
 | `watch`    | Optional connected app IDs for a check that needs a change |
 
@@ -41,7 +41,9 @@ A schedule fires only while Nod runs:
 
 A schedule that comes due while Nod was stopped runs once when Nod starts again, then waits for its next time. A run that starts more than 10 minutes late says how late it was and how many earlier times were skipped. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.
 
-A read that the connection service refuses with a known code is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work.
+A read that the connection service refuses with a known code is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work. After any other failed app read, a run that would have stayed quiet fails with that reason, so a broken connection never looks like nothing new.
+
+Each run also gets the last result the same schedule delivered, up to 2,000 characters, so it can say what changed.
 
 The first time you connect an app, Nod plans one **Your first morning brief** for the next 08:00 in your time zone. It runs once, is hidden from the Scheduled page, and ends by offering the brief every morning. Saying yes saves a daily schedule. On the desktop app Nod shows a one-time notice that schedules need the computer awake, offering to open Nod at login and keep the computer awake when plugged in.
 

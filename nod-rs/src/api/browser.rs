@@ -13,9 +13,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
+const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 const SNAPSHOT_CHARS: usize = 40_000;
+const SCRIPT_RESULT_CHARS: usize = 4_000;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
 pub const TOOL_ACTIONS: &[&str] = &[
     "open",
@@ -98,37 +100,10 @@ fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn browser_error_message(code: Option<&str>) -> Option<&'static str> {
-    match code? {
-        "browser_not_open" => Some("No page is open in the browser. Open the website first."),
-        "browser_navigation_failed" => Some(
-            "The website did not load successfully. Open another public page or retry navigation later; taking screenshots cannot recover a failed page.",
-        ),
-        "browser_action_failed" => Some(
-            "The page did not accept that browser action. Take a fresh snapshot and use a current control.",
-        ),
-        "browser_target_changed" => Some(
-            "Nod could not confirm it was still on the page and control it checked, so nothing was done. Take a fresh snapshot and choose the control again.",
-        ),
-        "browser_dialog_open" => Some(
-            "A JavaScript dialog blocks the page, so the action did not run. Take a snapshot to read it, then use accept_dialog or dismiss_dialog.",
-        ),
-        "browser_start_failed" => Some("The workspace browser could not start, so no page opened."),
-        "browser_restarted" => Some(
-            "The workspace browser stopped answering, so Nod restarted it and no page opened. Open the website again.",
-        ),
-        "browser_sessions_busy" => Some(
-            "The browser sessions are busy, so no page opened. Finish an open browser task and retry.",
-        ),
-        "locked" => Some("The private browser is locked."),
-        "cancelled" => Some("The browser action was cancelled."),
-        _ => None,
-    }
-}
-
 fn handoff_failure(error: BridgeError, fallback: &str) -> Reply {
     let redactor = Redactor::default();
-    let message = browser_error_message(error.code.as_deref())
+    let message = error
+        .known_message()
         .map(str::to_string)
         .unwrap_or_else(|| {
             if error.uncertain {
@@ -377,7 +352,7 @@ fn browser_snapshot(
             502,
             json!({ "error": "The private browser screen had an unexpected shape.", "status": "setup_required" }),
         ),
-        Err(error) => match browser_error_message(error.code.as_deref()) {
+        Err(error) => match error.known_message() {
             Some(message) => {
                 let mut body = json!({ "error": message });
                 if let Some(code) = error.code {
@@ -790,6 +765,18 @@ fn insert_wait(input: &mut serde_json::Map<String, Value>, args: &Value) {
     }
 }
 
+fn pause_length(input: &Value) -> Option<Duration> {
+    let waits_for_page = ["text", "url", "load"]
+        .iter()
+        .any(|condition| input.get(condition).is_some());
+    if input["action"] != "wait" || waits_for_page {
+        return None;
+    }
+    input["waitMs"]
+        .as_u64()
+        .map(|wait| Duration::from_millis(wait).min(LONGEST_PAUSE))
+}
+
 fn http_url(value: &str) -> bool {
     if value.is_empty() || value.len() > 8192 || value.chars().any(char::is_whitespace) {
         return false;
@@ -857,27 +844,29 @@ fn browser_input(args: &Value, action: &str) -> Result<Value, String> {
             input.insert("tabId".to_string(), json!(tab));
         }
         "wait" => {
-            let mut waiting = false;
+            let mut conditions = 0;
             if let Some(text) = string_argument(args, "text", 2000)? {
                 input.insert("text".to_string(), json!(text));
-                waiting = true;
+                conditions += 1;
             }
             if let Some(url) = string_argument(args, "url", 8192)? {
                 input.insert("url".to_string(), json!(url));
-                waiting = true;
+                conditions += 1;
             }
             if let Some(load) = string_argument(args, "load", 32)? {
                 if !matches!(load.as_str(), "load" | "domcontentloaded" | "networkidle") {
                     return Err("That page load state is not supported.".to_string());
                 }
                 input.insert("load".to_string(), json!(load));
-                waiting = true;
+                conditions += 1;
             }
-            if let Some(wait) = args.get("waitMs").and_then(Value::as_u64) {
-                input.insert("waitMs".to_string(), json!(wait.min(60_000)));
-            }
-            if !waiting {
-                return Err("Waiting needs page text, a URL or a load state.".to_string());
+            insert_wait(&mut input, args);
+            let delay = input.get("waitMs").and_then(Value::as_u64).unwrap_or(0);
+            if conditions > 1 || (conditions == 0 && delay == 0) {
+                return Err(
+                    "Waiting needs one of page text, a URL or a load state, or a positive waitMs delay on its own."
+                        .to_string(),
+                );
             }
         }
         "click" => {
@@ -1184,7 +1173,8 @@ pub fn execute_approved(
     let action_name = input
         .get("action")
         .and_then(Value::as_str)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_string();
     if kind != format!("browser_{action_name}") {
         return Err("The approval does not match this browser action.".to_string());
     }
@@ -1197,8 +1187,12 @@ pub fn execute_approved(
         ACTION_TIMEOUT,
     ) {
         Ok(result) => {
-            let url = value_text(&result, "url");
-            Ok(json!({ "ok": true, "url": url }))
+            let mut body = json!({ "ok": true, "url": value_text(&result, "url") });
+            if action_name == "evaluate" {
+                let shown = value_text(&sanitize_browser_result(result), "text");
+                body["result"] = json!(shown.chars().take(SCRIPT_RESULT_CHARS).collect::<String>());
+            }
+            Ok(body)
         }
         Err(error) if error.uncertain => Ok(json!({
             "ok": false,
@@ -1347,6 +1341,13 @@ pub fn tool(
         return request_browser_approval(store, thread, action, input);
     }
 
+    let input = match pause_length(&input) {
+        Some(pause) => {
+            std::thread::sleep(pause);
+            json!({ "action": "snapshot" })
+        }
+        None => input,
+    };
     match runtime.browser_request(
         &bots::browser_bot(store, thread),
         thread,
@@ -1745,7 +1746,7 @@ fn capture_frame(ctx: &Ctx, browser: &str) -> Result<Vec<u8>, Reply> {
             502,
             json!({ "error": "The private browser screen had an unexpected shape." }),
         )),
-        Err(error) => Err(match browser_error_message(error.code.as_deref()) {
+        Err(error) => Err(match error.known_message() {
             Some(message) => {
                 let mut body = json!({ "error": message });
                 if let Some(code) = error.code {
@@ -2167,6 +2168,24 @@ mod tests {
             .is_ok()
         );
         assert!(browser_input(&json!({ "action": "wait" }), "wait").is_err());
+        let delay = browser_input(&json!({ "action": "wait", "waitMs": 2000 }), "wait").unwrap();
+        assert_eq!(pause_length(&delay), Some(Duration::from_secs(2)));
+        let long = browser_input(&json!({ "action": "wait", "waitMs": 50_000 }), "wait").unwrap();
+        assert_eq!(pause_length(&long), Some(LONGEST_PAUSE));
+        let load = browser_input(
+            &json!({ "action": "wait", "load": "load", "waitMs": 2000 }),
+            "wait",
+        )
+        .unwrap();
+        assert_eq!(pause_length(&load), None);
+        assert!(browser_input(&json!({ "action": "wait", "waitMs": 0 }), "wait").is_err());
+        assert!(
+            browser_input(
+                &json!({ "action": "wait", "text": "Ready", "load": "load" }),
+                "wait"
+            )
+            .is_err()
+        );
         assert!(
             browser_input(&json!({ "action": "click", "selector": "button" }), "click").is_ok()
         );

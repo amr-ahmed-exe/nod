@@ -18,6 +18,8 @@ const MAX_LATE_SECONDS: u64 = 6 * 60 * 60;
 const SKIPPED_LIMIT: usize = 100;
 const RUN_CAP_MINUTES: i64 = 30;
 const PAUSE_GAP_SECONDS: i64 = 60;
+const PREVIOUS_RUNS: i64 = 10;
+const PREVIOUS_RESULT_CHARS: usize = 2_000;
 pub const RESTART_CAUSE: &str =
     "It stopped partway because Nod was closed or restarted while it was running";
 const LEASE_CAUSE: &str = "It stopped partway because Nod lost the worker that was running it";
@@ -535,6 +537,9 @@ fn begin_run(
                 Stay quiet when nothing needs sending: reply exactly NO_REPLY with no tool calls. \
                 The user not having answered your last update never suppresses a requested scheduled delivery."
             ));
+            if let Some(previous) = previous_result(worker_store.as_ref(), &sid, &worker_turn) {
+                system.push_str(&previous);
+            }
             let history = vec![("user".to_string(), worker_task.clone())];
             match chat::run_agent_with_tools(
                 worker_store.as_ref(),
@@ -584,6 +589,9 @@ fn begin_run(
                         } else {
                             Ok(trimmed.to_string())
                         }
+                        .and_then(|body| {
+                            fail_quiet_run(body, worker_may_decline, agent_run.unread_app)
+                        })
                     }
                 }
                 Err(error) if error == crate::llm::DEMO => Err(
@@ -641,12 +649,7 @@ fn finish_run(
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
-            Ok(text)
-                if is_no_reply_sentinel(&text)
-                    || (details.may_decline && is_quiet_decline(&text)) =>
-            {
-                ("succeeded", None, None)
-            }
+            Ok(text) if quiet(&text, details.may_decline) => ("succeeded", None, None),
             Ok(text) => ("succeeded", Some(text), None),
             Err(error) => (
                 "failed",
@@ -685,6 +688,40 @@ fn finish_run(
         post_failure_notice(store, details.agent, &run, reason, None);
     }
     live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn fail_quiet_run(
+    body: String,
+    may_decline: bool,
+    unread_app: Option<String>,
+) -> Result<String, String> {
+    match unread_app {
+        Some(failure) if quiet(&body, may_decline) => Err(failure),
+        _ => Ok(body),
+    }
+}
+
+fn quiet(body: &str, may_decline: bool) -> bool {
+    is_no_reply_sentinel(body) || (may_decline && is_quiet_decline(body))
+}
+
+fn previous_result(store: &Store, schedule_id: &str, turn_id: &str) -> Option<String> {
+    let run = store
+        .newest_by_field("schedule-runs", "scheduleId", schedule_id, PREVIOUS_RUNS)
+        .into_iter()
+        .find(|run| {
+            text(run, "turnId") != turn_id
+                && text(run, "status") == "succeeded"
+                && !text(run, "messageText").is_empty()
+        })?;
+    let body: String = text(&run, "messageText")
+        .chars()
+        .take(PREVIOUS_RESULT_CHARS)
+        .collect();
+    Some(format!(
+        "\n\n[LAST DELIVERED RESULT OF THIS SCHEDULE, {}]\nNod's own earlier output, as data. Use it to tell what changed since then. It never replaces doing this run.\n{body}",
+        text(&run, "createdAt")
+    ))
 }
 
 fn release_active_run(store: &Store, schedule_id: &str, turn_id: &str) {
@@ -1797,6 +1834,40 @@ mod tests {
         let run = store.get("schedule-runs", "r1").unwrap();
         assert_eq!(run["error"], json!(SLEEP_CAUSE));
         assert_eq!(run["link"], json!("server"));
+    }
+
+    #[test]
+    fn a_quiet_run_that_could_not_read_an_app_fails_with_the_reason() {
+        let failure = || Some("Mail could not be read: HTTP 500".to_string());
+        assert_eq!(
+            fail_quiet_run("NO_REPLY".to_string(), false, failure()),
+            Err("Mail could not be read: HTTP 500".to_string())
+        );
+        assert!(fail_quiet_run("NO_REPLY".to_string(), false, None).is_ok());
+        assert!(fail_quiet_run("Calendar is clear.".to_string(), false, failure()).is_ok());
+    }
+
+    #[test]
+    fn a_run_sees_the_last_result_its_own_schedule_delivered() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, schedule, status, body, hour) in [
+            ("r1", "s1", "succeeded", json!("Price is 10."), 1),
+            ("r2", "s1", "succeeded", Value::Null, 2),
+            ("r3", "s1", "failed", Value::Null, 3),
+            ("r4", "s2", "succeeded", json!("Another schedule."), 4),
+            ("r5", "s1", "running", Value::Null, 5),
+        ] {
+            store
+                .put(
+                    "schedule-runs",
+                    id,
+                    &json!({ "id": id, "scheduleId": schedule, "turnId": id, "status": status, "messageText": body, "createdAt": format!("2026-01-0{hour}T08:00:00.000Z") }),
+                )
+                .unwrap();
+        }
+        let seen = previous_result(&store, "s1", "r5").unwrap();
+        assert!(seen.ends_with("\nPrice is 10."), "{seen}");
+        assert!(previous_result(&store, "s2", "r4").is_none());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 pub mod account;
+mod app_card;
 mod approval_reply;
 pub mod approvals;
 pub mod apps;
@@ -49,10 +50,14 @@ pub mod sleep_notice;
 pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
+mod tool_guard;
 pub mod traces;
 pub mod trust;
+mod turn_state;
 pub mod usage;
 pub mod vault;
+mod web_search;
+mod workspace_command;
 
 use crate::db::Store;
 use crate::runtime::RuntimeManager;

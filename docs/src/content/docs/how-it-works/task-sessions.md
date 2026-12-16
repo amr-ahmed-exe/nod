@@ -9,13 +9,14 @@ Chat can hand long read-only work to a task with the `task` tool. A task has its
 
 ## How a hand-off works
 
-- `start` needs a title, what done looks like and one short acknowledgement for you. It saves the task, posts that acknowledgement in chat and queues the task's first turn together. An open task with the same `key` is reused instead of started again.
+- `start` needs a title, what done looks like and one short acknowledgement for you. It saves the task, posts that acknowledgement in chat and queues the task's first turn together. An open task with the same `key` is reused instead of started again. If its last turn failed, starting it from chat queues a new turn.
 - `update` changes the title, steps, what is being waited for (each as who and via), the current step or `nextCheck`, an ISO time with an offset. A task whose `nextCheck` has passed and that has no turn queued or running gets one planned-check turn, once per check, and `nextCheck` is cleared. A planned check is not asked for a result when it ends silently, and it grants no permission. A task can call `update` and `finish` for itself from its own turn. `finish` closes the task with a short result that is posted in chat, and the Scheduled page's done list jumps to it. If you wrote again after the task began, the first `finish` is held once and returns a 60-character sample of your latest message, so the model can write the result in the language you now use; the next `finish` closes the task. `list` shows open tasks. `reply` forwards your own message to the chosen open tasks. `reply` with `retry` reopens one finished task, only when it was started from chat within the last day, its result is the latest message and you asked to try it again; Nod never reopens a task by itself. `stop` with an ID stops one task, and with no ID stops all open tasks. Schedules are kept.
 - After a start, the rest of that chat turn may only reply, ask, use memory or skills, search tools or start another task. Anything else is refused with a note that the task does this work, so the work isn't done twice.
 - A task ends with plain text, which becomes its result. A task that ends with nothing is asked once for its result; if it is still empty the turn is marked failed.
 - While a task has a turn queued or running, the chat message that started it, the messages forwarded to it and its first message stay out of the conversation context that schedules and other tasks load. They return when the task's turn ends.
 - A task result, a progress message and a failure notice also go to the chat app you wrote from last, like schedule results.
-- Up to 12 tasks can be open and 3 run at once. A turn left queued or running when Nod closed is marked failed on the next start and never re-run.
+- Up to 12 tasks can be open and 3 run at once. A turn left queued or running when Nod closed is marked failed on the next start and never re-run on its own.
+- A reply you send to a task is added to its brief. When the brief passes 8,000 characters, the middle is left out with a note, and the start and the newest replies stay.
 
 ## Limits
 

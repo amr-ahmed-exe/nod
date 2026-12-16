@@ -290,15 +290,19 @@ fn next_occurrence(schedule: &Value, after: chrono::DateTime<chrono::Utc>) -> Op
     super::schedule_runner::next_run_at(&text(schedule, "cron"), &text(schedule, "timeZone"), after)
 }
 
+const CRON_RULE: &str = "The cron expression could not be read. Use five fields of numbers, *, ranges, lists and steps: minute, hour, day of month, month, day of week from 0 (Sunday) to 6, such as 0 8 * * 1-5. Names such as MON and shortcuts such as @daily are not supported.";
+
 fn validate_cron(cron: &str, time_zone: &str) -> Result<(), String> {
     let Some(parsed) = Cron::parse(cron) else {
-        return Err("Check the schedule and time zone.".to_string());
+        return Err(CRON_RULE.to_string());
     };
     if parsed
         .next_runs(chrono::Utc::now(), zone(time_zone), 1)
         .is_empty()
     {
-        return Err("Check the schedule and time zone.".to_string());
+        return Err(
+            "That cron expression never matches a real date. Check its day and month.".to_string(),
+        );
     }
     Ok(())
 }
@@ -1538,7 +1542,7 @@ pub fn owner_time_zone(store: &Store) -> String {
         .unwrap_or_else(|| crate::util::local_zone().name().to_string())
 }
 
-fn hidden_character(character: char) -> bool {
+pub(super) fn hidden_character(character: char) -> bool {
     matches!(
         character,
         '\u{200B}'..='\u{200F}'
@@ -1659,9 +1663,7 @@ impl ScheduleArgs {
             Some(at) => {
                 validate_timing("once", None, Some(at), zone_name, !self.paused, false).err()
             }
-            None => validate_cron(&self.cron, zone_name).err().map(|_| {
-                "Check the cron expression: use five fields such as 0 8 * * *.".to_string()
-            }),
+            None => validate_cron(&self.cron, zone_name).err(),
         }
     }
 
@@ -1695,14 +1697,7 @@ fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
     if title.chars().count() > MAX_TITLE || prompt.chars().count() > MAX_PROMPT {
         return Err("The schedule name or instruction is too long.".to_string());
     }
-    let cron = {
-        let value = text(args, "cron");
-        if value.trim().is_empty() {
-            "0 8 * * *".to_string()
-        } else {
-            value.trim().to_string()
-        }
-    };
+    let cron = text(args, "cron").trim().to_string();
     let time_zone = match args.get("timeZone") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) if name.trim().is_empty() => None,
@@ -1713,7 +1708,13 @@ fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
     };
     let paused = args.get("paused").and_then(Value::as_bool).unwrap_or(false);
     let run_at = parse_run_at(args)?;
-    if run_at.is_some() && !text(args, "cron").trim().is_empty() {
+    if run_at.is_none() && cron.is_empty() {
+        return Err(
+            "Give a cron for a repeating schedule or runAt for a one-off. Nothing was saved."
+                .to_string(),
+        );
+    }
+    if run_at.is_some() && !cron.is_empty() {
         return Err(
             "Give either a cron for a repeating schedule or runAt for a one-off, not both."
                 .to_string(),
@@ -1722,11 +1723,7 @@ fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
     Ok(ScheduleArgs {
         title,
         prompt,
-        cron: if run_at.is_some() {
-            String::new()
-        } else {
-            cron
-        },
+        cron,
         run_at,
         time_zone,
         paused,
@@ -2233,8 +2230,10 @@ pub fn update_tool(
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| text(&schedule, "timeZone"));
-    if text(&schedule, "kind") == "recurring" && validate_cron(&cron, &zone_name).is_err() {
-        return tool_error("Check the cron expression: use five fields such as 0 8 * * *.");
+    if text(&schedule, "kind") == "recurring"
+        && let Err(error) = validate_cron(&cron, &zone_name)
+    {
+        return tool_error(error);
     }
     if covered {
         let result = update_approved(
@@ -2294,9 +2293,9 @@ pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value
         schedule[key] = value.clone();
     }
     if text(&schedule, "kind") == "recurring"
-        && validate_cron(&text(&schedule, "cron"), &text(&schedule, "timeZone")).is_err()
+        && let Err(error) = validate_cron(&text(&schedule, "cron"), &text(&schedule, "timeZone"))
     {
-        return json!({ "ok": false, "error": "Check the cron expression and time zone." });
+        return json!({ "ok": false, "error": error });
     }
     let revision = schedule
         .get("revision")

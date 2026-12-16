@@ -1,0 +1,149 @@
+use super::approvals;
+use super::text;
+use crate::db::Store;
+use crate::llm::ToolExecResult;
+use crate::runtime::RuntimeManager;
+use crate::runtime::workspace::WorkspaceQuery;
+use crate::server::Live;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub const KIND: &str = "workspace_command";
+const COMMAND_BYTES: usize = 4_000;
+const RESULT_CHARS: usize = 8_000;
+
+fn refused(error: impl Into<String>) -> ToolExecResult {
+    ToolExecResult {
+        content: json!({ "ok": false, "error": error.into() }).to_string(),
+        is_error: true,
+    }
+}
+
+fn check(command: &str) -> Result<&str, String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("Give the shell command to run.".to_string());
+    }
+    if command.len() > COMMAND_BYTES {
+        return Err(format!(
+            "A command takes at most {COMMAND_BYTES} bytes. Write a script with workspace_write and ask to run it."
+        ));
+    }
+    if command.chars().any(|character| {
+        super::schedules::hidden_character(character)
+            || (character.is_control() && !matches!(character, '\n' | '\t'))
+    }) {
+        return Err(
+            "The command contains hidden characters. Rewrite it in plain text.".to_string(),
+        );
+    }
+    Ok(command)
+}
+
+pub fn request(store: &Store, live: &Live, thread: &str, command: &str) -> ToolExecResult {
+    let command = match check(command) {
+        Ok(command) => command,
+        Err(error) => return refused(error),
+    };
+    let asked = approvals::request_with_preview(
+        store,
+        thread,
+        KIND,
+        "Run command",
+        "Nod asks to run this command in its private computer, not on yours. It runs once, exactly as shown.",
+        json!({ "threadId": thread, "command": command }),
+        Some(command),
+    );
+    let view = match asked {
+        Ok(view) => view,
+        Err(error) => return refused(error),
+    };
+    let status = text(&view, "status");
+    let body = if status == "pending" {
+        live.broadcast(&json!({ "type": "refresh" }));
+        json!({
+            "ok": false,
+            "status": "approval_required",
+            "approvalId": text(&view, "id"),
+            "note": "The owner sees a card with this exact command. Nothing ran yet. End the turn; when they allow it, the command runs and you continue with its output."
+        })
+    } else {
+        json!({
+            "ok": false,
+            "status": status,
+            "result": view["result"],
+            "note": "The owner already decided on this exact command in this request. Do not ask for it again."
+        })
+    };
+    ToolExecResult {
+        content: body.to_string(),
+        is_error: false,
+    }
+}
+
+pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
+    let thread = text(action, "threadId");
+    let command = text(action, "command");
+    let command = check(&command)?;
+    match runtime.run_workspace(
+        &thread,
+        WorkspaceQuery::Bash { command },
+        Duration::from_secs(60),
+    ) {
+        Ok(output) => Ok(json!({ "ok": true, "result": shown(&output) })),
+        Err(error) if error.starts_with(crate::runtime::workspace::NO_ANSWER) => {
+            Ok(json!({ "ok": false, "uncertain": true, "error": error }))
+        }
+        Err(error) => Ok(json!({ "ok": false, "error": shown(&error) })),
+    }
+}
+
+fn shown(output: &str) -> String {
+    let output = output.trim();
+    if output.is_empty() {
+        return "It finished and printed nothing.".to_string();
+    }
+    let total = output.chars().count();
+    if total <= RESULT_CHARS {
+        return output.to_string();
+    }
+    let kept: String = output.chars().skip(total - RESULT_CHARS).collect();
+    format!("[The first part of the output was left out.]\n{kept}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_card_shows_the_exact_command_once_per_request() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        let ask = |command: &str| request(&store, &live, "chat-a", command);
+        assert!(ask("ls -la").content.contains("approval_required"));
+        let saved = store.all("approvals");
+        assert_eq!(saved[0]["preview"], json!("ls -la"));
+        assert_eq!(saved[0]["action"]["command"], json!("ls -la"));
+        assert_eq!(store.all("messages").len(), 1);
+
+        ask("ls -la");
+        assert_eq!(store.all("approvals").len(), 1);
+        for hidden in ["", "ls \u{202e}", "ls \u{200b}-la", "ls \u{7}"] {
+            assert!(ask(hidden).is_error, "{hidden:?}");
+        }
+        assert!(ask(&"a".repeat(COMMAND_BYTES + 1)).is_error);
+
+        let mut done = saved[0].clone();
+        done["status"] = json!("done");
+        store.put("approvals", &text(&done, "id"), &done).unwrap();
+        assert!(ask("ls -la").content.contains("already decided"));
+        store
+            .put(
+                "messages",
+                "again",
+                &json!({ "id": "again", "threadId": "chat-a", "role": "user", "text": "run it again", "createdAt": "2999-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        assert!(ask("ls -la").content.contains("approval_required"));
+    }
+}
