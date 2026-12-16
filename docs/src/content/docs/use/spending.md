@@ -25,8 +25,6 @@ With a Claude plan selected, Usage hides cost amounts, forecasts and monthly lim
 
 Scroll down to load earlier activity automatically. Select **Export** to download the full log as a CSV file: one row for every step of every request, with the time to the second in your time zone, the request, where it came from and the cost of each model call. The CSV also has **Command**, **Exit code**, **State** and **Output** columns for recorded workspace commands. Output is limited to the saved tail and can include private file content. Known secrets are removed before the command record is saved. Plan-covered and unpriced model calls leave the cost empty. When Usage shows one task or run, Export downloads only its log.
 
-You can also ask Nod in any chat, including Telegram and WhatsApp, for example "What did you do today?" or "Did you change any files this week?". It answers from the same records. To get this every evening, ask for it as a [schedule](/use/schedules/).
-
 A workspace command opens its saved output when it is still available. Select **Show in chat** on any step to open the message that started it.
 
 To review or change [standing instructions](/trust/approvals/) or [rules](/trust/approvals/), ask Nod in chat.

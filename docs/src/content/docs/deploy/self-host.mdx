@@ -127,13 +127,10 @@ After changing that address or restarting the server, start a fresh connection f
 
 ## Connect Telegram or WhatsApp
 
-Open **Channels** in Nod and follow [Telegram and WhatsApp](/use/channels/). Leave that channel's environment variables blank or unset to configure it in the app. Both share the server's assistant.
+Open **Channels** in Nod and follow [Telegram and WhatsApp](/use/channels/). The server reads no channel setting from `.env`. Nod answers quick questions there with the server's model and memory, but without your chat history or tools.
 
 - Telegram polling needs outbound internet access and works without a public domain. WhatsApp Cloud API needs a public HTTPS callback.
-- Telegram webhooks and Meta's WhatsApp Cloud API need a public HTTPS address.
 - Private sign-in and payment steps stay in Nod's web app.
-
-Connect Telegram and WhatsApp in **Channels**; see [Telegram and WhatsApp](/use/channels/).
 
 ## What runs on the server
 

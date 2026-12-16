@@ -30,7 +30,7 @@ Nod asks first only when a choice changes what it builds, such as where the resu
 2. It writes the workflow as code in its workspace, checks it with n8n and creates it in your n8n.
 3. It tests the workflow with sample data. n8n replaces the steps that call another service, such as Slack or an HTTP request, with that sample data, and runs the rest, so Nod checks what each replaced step would have sent. A test or run you didn't ask for goes through the [trust check](/trust/approvals/) first.
 
-The reply shows the workflow as a canvas you can open in the side panel, with **Open in n8n** to jump to the editor. On Telegram, which can't show the canvas, Nod sends a picture of the workflow instead. Nod says which paths it tested and which it could not, and what you still need to do, such as adding credentials.
+The reply shows the workflow as a canvas you can open in the side panel, with **Open in n8n** to jump to the editor. Ask for workflows in the Nod app: Telegram and WhatsApp can't show the canvas, and Nod can't build from a message there. Nod says which paths it tested and which it could not, and what you still need to do, such as adding credentials.
 
 ## Before it runs for real
 

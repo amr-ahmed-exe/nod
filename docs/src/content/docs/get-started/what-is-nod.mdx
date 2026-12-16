@@ -15,11 +15,12 @@ Nod is a personal assistant you talk to in one chat. It has its own Linux worksp
 
 ## How Nod fits together
 
-You have one ongoing conversation with Nod. The app, your web browser, Telegram and WhatsApp all show the same conversation, so you can start a task on your laptop and check on it from your phone.
+You have one ongoing conversation with Nod. The app and your web browser show the same conversation. Telegram and WhatsApp bring you results and approvals and answer quick questions, but without that conversation's history or tools.
 
 ```mermaid
 flowchart LR
-  you([You]):::accent --> chat[One conversation<br/>app · browser · Telegram · WhatsApp]
+  you([You]):::accent --> chat[One conversation<br/>app · browser]
+  you --> phone[Quick questions<br/>Telegram · WhatsApp]:::muted --> model
   timers[Schedules and<br/>background checks]:::muted --> chat
   chat --> Nod[Nod plans the work]:::accent
   Nod <--> model[Model provider<br/>you choose]:::muted
@@ -42,7 +43,7 @@ flowchart LR
 | Email and apps | "Find client emails from this week that still need a reply and draft answers."       |
 | Websites       | "Compare the public pricing pages for these three services and put them in a table." |
 | Schedules      | "Every Friday at 5 pm, send me a recap of what we finished this week."               |
-| On the go      | Message Nod on Telegram: "Did the supplier reply yet?"                               |
+| On the go      | Message Nod on Telegram: "Suggest a polite way to decline a meeting."                |
 
 Nod is designed to check with you before it sends, posts or deletes anything you didn't ask for. The Nod server runs that check before every such action with fixed rules, not a model's opinion, but a rule can still be wrong. Background work that Nod starts on its own only reads and drafts, unless you've told it what to do on its own. See [Trust and Vault](/trust/) for how that works.
 
