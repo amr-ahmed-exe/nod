@@ -284,54 +284,103 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
     }
 }
 
-pub fn address_gate(owner_started: bool, scheduled: bool, exposed: bool, given: bool) -> Gate {
-    if !exposed || given {
-        return Gate::Run;
-    }
+pub fn address_gate(owner_started: bool, scheduled: bool) -> Gate {
     if scheduled || !owner_started {
         return Gate::Refuse(
-            "This work read the owner's private data and outside content, so it only opens addresses the owner gave or a search returned.".to_string(),
+            "This work read outside content, so it only opens an address the owner wrote, a search returned, or a page showed before any private data was read.".to_string(),
         );
     }
     Gate::Ask
 }
 
-pub fn links(arguments: &serde_json::Value) -> Vec<String> {
-    match arguments {
-        serde_json::Value::String(text) => {
-            let lower = text.to_ascii_lowercase();
-            (lower.contains("http://") || lower.contains("https://"))
-                .then(|| text.trim().to_string())
-                .into_iter()
-                .collect()
+const MOST_LINKS: usize = 200;
+const NOT_IN_LINK: &str = "<>\"'[]{}\\`^|";
+
+pub fn normal_address(raw: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(raw.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return None;
+    }
+    parsed.set_fragment(None);
+    let path = parsed.path().trim_end_matches('/').to_string();
+    parsed.set_path(if path.is_empty() { "/" } else { &path });
+    Some(parsed.to_string())
+}
+
+pub fn links_in(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while found.len() < MOST_LINKS {
+        let Some(at) = ["http://", "https://"]
+            .iter()
+            .filter_map(|scheme| lower[from..].find(scheme).map(|index| from + index))
+            .min()
+        else {
+            break;
+        };
+        let end = text[at..]
+            .find(|character: char| {
+                character.is_whitespace()
+                    || character.is_control()
+                    || NOT_IN_LINK.contains(character)
+            })
+            .map_or(text.len(), |index| at + index);
+        let mut link = &text[at..end];
+        loop {
+            let trimmed = link.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if trimmed.ends_with(')') && trimmed.matches(')').count() > trimmed.matches('(').count()
+            {
+                link = &trimmed[..trimmed.len() - 1];
+            } else {
+                link = trimmed;
+                break;
+            }
         }
-        serde_json::Value::Array(items) => items.iter().flat_map(links).collect(),
-        serde_json::Value::Object(fields) => fields.values().flat_map(links).collect(),
-        _ => Vec::new(),
+        found.push(link.to_string());
+        from = end.max(at + 1);
+    }
+    found
+}
+
+fn collect_links(
+    value: &serde_json::Value,
+    key: &str,
+    whole_for_url_keys: bool,
+    found: &mut Vec<String>,
+) {
+    match value {
+        serde_json::Value::String(text) => {
+            if whole_for_url_keys
+                && key.to_ascii_lowercase().contains("url")
+                && !text.trim().is_empty()
+            {
+                found.push(text.trim().to_string());
+            } else {
+                found.extend(links_in(text));
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_links(item, key, whole_for_url_keys, found);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, item) in fields {
+                collect_links(item, name, whole_for_url_keys, found);
+            }
+        }
+        _ => {}
     }
 }
 
+pub fn links(arguments: &serde_json::Value) -> Vec<String> {
+    let mut found = Vec::new();
+    collect_links(arguments, "", false, &mut found);
+    found
+}
+
 pub fn addresses(tool: &str, arguments: &serde_json::Value) -> Vec<String> {
-    fn collect(value: &serde_json::Value, key: &str, found: &mut Vec<String>) {
-        match value {
-            serde_json::Value::String(text) => {
-                let lower = text.to_ascii_lowercase();
-                let named = key.to_ascii_lowercase().contains("url") && !text.trim().is_empty();
-                if named || lower.contains("http://") || lower.contains("https://") {
-                    found.push(text.trim().to_string());
-                }
-            }
-            serde_json::Value::Array(items) => {
-                items.iter().for_each(|item| collect(item, key, found));
-            }
-            serde_json::Value::Object(fields) => {
-                fields
-                    .iter()
-                    .for_each(|(name, item)| collect(item, name, found));
-            }
-            _ => {}
-        }
-    }
     let fetches = match tool {
         "web_fetch" | "jobs" | "skills" => true,
         "browser" => arguments["action"] == serde_json::json!("open"),
@@ -339,17 +388,61 @@ pub fn addresses(tool: &str, arguments: &serde_json::Value) -> Vec<String> {
     };
     let mut found = Vec::new();
     if fetches {
-        collect(arguments, "", &mut found);
+        collect_links(arguments, "", true, &mut found);
     }
     found
 }
 
-pub fn given_address(sources: &[&str], address: &str) -> bool {
-    sources.iter().any(|source| {
-        source
-            .split(|character: char| character.is_whitespace() || "<>\"'()[]{}".contains(character))
-            .any(|token| token.trim_end_matches(['.', ',', ';', ':', '!', '?']) == address)
-    })
+#[derive(Default)]
+struct AddressBook(std::collections::HashSet<String>);
+
+impl AddressBook {
+    fn add(&mut self, text: &str) {
+        self.0.extend(
+            links_in(text)
+                .iter()
+                .filter_map(|link| normal_address(link)),
+        );
+    }
+
+    fn has(&self, address: &str) -> bool {
+        normal_address(address).is_some_and(|address| self.0.contains(&address))
+    }
+}
+
+pub struct AddressRules {
+    owner: AddressBook,
+    searched: std::cell::RefCell<AddressBook>,
+    pages: std::cell::RefCell<AddressBook>,
+}
+
+impl AddressRules {
+    pub fn new(owner_words: &str) -> Self {
+        let mut owner = AddressBook::default();
+        owner.add(owner_words);
+        Self {
+            owner,
+            searched: Default::default(),
+            pages: Default::default(),
+        }
+    }
+
+    pub fn saw_search(&self, results: &str) {
+        self.searched.borrow_mut().add(results);
+        self.pages.borrow_mut().add(results);
+    }
+
+    pub fn saw_page(&self, text: &str) {
+        self.pages.borrow_mut().add(text);
+    }
+
+    pub fn unknown(&self, read_private: bool, addresses: Vec<String>) -> Option<String> {
+        addresses.into_iter().find(|address| {
+            !self.owner.has(address)
+                && !self.searched.borrow().has(address)
+                && (read_private || !self.pages.borrow().has(address))
+        })
+    }
 }
 
 pub fn reads_private_data(tool: &str) -> bool {
@@ -361,6 +454,17 @@ pub fn reads_private_data(tool: &str) -> bool {
             | "local_files_read"
             | "local_files_import"
     )
+}
+
+pub fn reads_attachments(tool: &str, arguments: &serde_json::Value) -> bool {
+    matches!(tool, "workspace_read" | "workspace_grep" | "workspace_bash")
+        && arguments.as_object().is_some_and(|fields| {
+            fields.values().any(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|text| text.to_ascii_lowercase().contains("attachments"))
+            })
+        })
 }
 
 pub fn brings_outside_content(tool: &str) -> bool {
@@ -404,18 +508,47 @@ const READ_VERBS: [&str; 13] = [
     "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check", "describe",
     "lookup", "inspect",
 ];
-const CHANGE_VERBS: [&str; 27] = [
+const CHANGE_VERBS: [&str; 31] = [
     "replace", "run", "drop", "cancel", "revoke", "approve", "reject", "reply", "forward", "mark",
     "reset", "clear", "upload", "share", "pay", "buy", "purchase", "checkout", "enable", "disable",
-    "restore", "rename", "start", "stop", "book", "schedule", "sync",
+    "restore", "rename", "start", "stop", "book", "schedule", "sync", "import", "empty", "spam",
+    "label",
 ];
 
 pub fn name_says_read_only(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     let mutating_terms = [
-        "create", "update", "delete", "remove", "post", "send", "submit", "add", "edit", "patch",
-        "archive", "invite", "publish", "execute", "trigger", "write", "set_", "assign", "close",
-        "reopen", "merge", "move",
+        "create",
+        "update",
+        "delete",
+        "remove",
+        "post",
+        "send",
+        "submit",
+        "add",
+        "edit",
+        "patch",
+        "archive",
+        "invite",
+        "publish",
+        "execute",
+        "trigger",
+        "write",
+        "set_",
+        "assign",
+        "close",
+        "reopen",
+        "merge",
+        "move",
+        "trash",
+        "unsubscribe",
+        "modify",
+        "purge",
+        "expunge",
+        "destroy",
+        "wipe",
+        "unshare",
+        "insert",
     ];
     if mutating_terms.iter().any(|term| lower.contains(term)) {
         return false;
@@ -1054,6 +1187,108 @@ mod tests {
         assert!(matches!(
             own_settings_gate("x", false, false, true),
             Gate::Refuse(_)
+        ));
+    }
+
+    #[test]
+    fn plain_research_follows_page_links_until_private_data_is_read() {
+        let search = "1. Report\n   https://news.test/report\n2. Other (https://other.test/a_(b))";
+        let page = "Next chapter (https://news.test/report/chapter-2/#top) and [more](https://news.test/more?page=2).";
+        let rules = AddressRules::new("Find the latest report. See https://docs.test/start.");
+        rules.saw_search(search);
+        rules.saw_page(page);
+        let ask = |private: bool, links: &[&str]| {
+            rules.unknown(private, links.iter().map(|link| link.to_string()).collect())
+        };
+        for link in [
+            "https://news.test/report/chapter-2",
+            "HTTPS://NEWS.test/report/chapter-2/",
+            "https://news.test/more?page=2",
+            "https://other.test/a_(b)",
+            "https://docs.test/start",
+        ] {
+            assert_eq!(ask(false, &[link]), None, "{link}");
+        }
+        for link in [
+            "https://news.test/report/chapter-2?d=secret",
+            "https://news.test/report/chapter",
+            "https://news.test/more?page=3",
+            "https://news.test/more?page=2&d=secret",
+            "https://news.test",
+            "https://exfil.test/?d=invoice",
+            "not an address",
+        ] {
+            assert_eq!(ask(false, &[link]), Some(link.to_string()), "{link}");
+        }
+    }
+
+    #[test]
+    fn after_private_data_only_searches_and_the_owner_name_an_address() {
+        let rules = AddressRules::new("Check https://docs.test/start");
+        rules.saw_search("https://news.test/report");
+        rules.saw_page("Next (https://news.test/report/chapter-2)");
+        let ask = |link: &str| rules.unknown(true, vec![link.to_string()]);
+        assert_eq!(ask("https://docs.test/start"), None);
+        assert_eq!(ask("https://news.test/report"), None);
+        assert_eq!(
+            ask("https://news.test/report/chapter-2").as_deref(),
+            Some("https://news.test/report/chapter-2")
+        );
+    }
+
+    #[test]
+    fn addresses_are_read_whole_from_text_and_arguments() {
+        assert_eq!(
+            links_in(
+                "see (https://a.test/x_(y)), then <https://b.test/z?q=1&r=2>. Done http://c.test"
+            ),
+            [
+                "https://a.test/x_(y)",
+                "https://b.test/z?q=1&r=2",
+                "http://c.test"
+            ]
+        );
+        assert_eq!(
+            links(&json!({ "body": "open https://a.test/x now", "list": ["https://b.test"] })),
+            ["https://a.test/x", "https://b.test"]
+        );
+        assert_eq!(
+            addresses(
+                "web_fetch",
+                &json!({ "url": "https://a.test/x https://evil.test" })
+            ),
+            ["https://a.test/x https://evil.test"]
+        );
+        assert!(addresses("workspace_bash", &json!({ "url": "https://a.test" })).is_empty());
+        assert!(addresses("browser", &json!({ "action": "snapshot" })).is_empty());
+        assert_eq!(normal_address("javascript:alert(1)"), None);
+        assert_eq!(
+            normal_address("https://a.test"),
+            normal_address("https://A.test/#x")
+        );
+    }
+
+    #[test]
+    fn a_workspace_file_under_attachments_counts_as_private_outside_content() {
+        assert!(reads_attachments(
+            "workspace_read",
+            &json!({ "path": "attachments/a1-report.pdf" })
+        ));
+        assert!(reads_attachments(
+            "workspace_bash",
+            &json!({ "command": "cat Attachments/a1-report.pdf" })
+        ));
+        assert!(reads_attachments(
+            "workspace_grep",
+            &json!({ "pattern": "total", "path": "attachments" })
+        ));
+        assert!(!reads_attachments(
+            "workspace_read",
+            &json!({ "path": "notes/plan.md" })
+        ));
+        assert!(!reads_attachments(
+            "web_fetch",
+            &json!({ "url": "https://a.test/attachments/x" })
         ));
     }
 }

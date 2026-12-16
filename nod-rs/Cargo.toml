@@ -38,6 +38,7 @@ candle-core = "0.11.1"
 candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
 unicode-normalization = "0.1"
+url = "2"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hmac = "0.12"
 aes-gcm = "0.10"

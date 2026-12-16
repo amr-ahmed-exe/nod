@@ -113,6 +113,12 @@ fn gather(store: &Store, task_id: &str) -> Option<Gathered> {
     {
         return None;
     }
+    if turns
+        .iter()
+        .any(|turn| turn["readOutside"] == json!(true) || turn["readPrivate"] == json!(true))
+    {
+        return None;
+    }
     let turn_ids: Vec<String> = turns.iter().map(|turn| text(turn, "id")).collect();
     let task_turn = text(&task, "turnId");
     if task_turn.is_empty() {
@@ -393,6 +399,15 @@ mod tests {
         let quiet = Store::open_in_memory().unwrap();
         finished_task(&quiet, 1);
         assert!(gather(&quiet, "task-1").is_none());
+        for flag in ["readOutside", "readPrivate"] {
+            store
+                .patch("turns", "turn-1", &json!({ flag: true }))
+                .unwrap();
+            assert!(gather(&store, "task-1").is_none(), "{flag}");
+            store
+                .patch("turns", "turn-1", &json!({ flag: false }))
+                .unwrap();
+        }
 
         store
             .patch("tasks", "task-1", &json!({ "activityKey": "background" }))

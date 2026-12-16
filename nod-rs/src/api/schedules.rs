@@ -1550,6 +1550,16 @@ pub(super) fn hidden_character(character: char) -> bool {
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180E}'
+            | '\u{2028}'..='\u{2029}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0D}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
     ) || (character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
 }
 
@@ -1881,6 +1891,7 @@ pub fn create_tool(
     if parsed.paused {
         preview.push("Starts paused".to_string());
     }
+    preview.push(format!("Instruction: {}", parsed.prompt));
     let summary = format!(
         "Saves the schedule \"{title}\" ({}). Approving saves it only and grants no outside action; each run can read and draft.",
         parsed.when()
@@ -2247,7 +2258,10 @@ pub fn update_tool(
     let mut preview = vec![format!("Schedule: {title}")];
     for (key, value) in &changes {
         if key == "prompt" {
-            preview.push("Instruction: changed".to_string());
+            preview.push(format!(
+                "Instruction: {}",
+                value.as_str().unwrap_or_default()
+            ));
         } else if key == "cron" {
             preview.push(format!("When: {}", timing_words(&cron)));
         } else {

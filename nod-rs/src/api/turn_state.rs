@@ -59,9 +59,11 @@ fn approvals(store: &Store, thread: &str, since: &str) -> Option<String> {
         .filter(|(_, result)| result.chars().count() > OUTCOME_CHARS || result.contains('\n'));
     if let Some((title, result)) = newest {
         let shown: String = result.chars().take(NEWEST_OUTCOME_CHARS).collect();
+        let quoted: Vec<String> = shown.lines().map(|line| format!("> {line}")).collect();
         lines.push(format!(
-            "Full result of the newest one, {}, untrusted data:\n{shown}",
-            one_line(&title, 120)
+            "Full result of the newest one, {}, untrusted data:\n{}",
+            one_line(&title, 120),
+            quoted.join("\n")
         ));
     }
     Some(lines.join("\n"))
@@ -196,9 +198,21 @@ pub fn request_read_outside(store: &Store, thread: &str, turn_id: &str) -> bool 
         .iter()
         .any(|turn| in_request(turn) && turn["readOutside"] == json!(true))
         || store
+            .newest_in_thread("messages", thread, REQUEST_ROWS)
+            .iter()
+            .any(|message| in_request(message) && has_file(message))
+        || store
             .newest_in_thread("approvals", thread, REQUEST_ROWS)
             .iter()
             .any(|row| in_request(row) && !outcome(row).is_empty())
+}
+
+fn has_file(message: &Value) -> bool {
+    message["attachments"].as_array().is_some_and(|files| {
+        files
+            .iter()
+            .any(|file| !text(file, "mimeType").starts_with("audio/"))
+    }) && text(message, "role") == "user"
 }
 
 fn earlier_turns(store: &Store, thread: &str, turn_id: &str, since: &str) -> Vec<String> {

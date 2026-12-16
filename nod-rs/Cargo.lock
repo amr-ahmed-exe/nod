@@ -2326,6 +2326,7 @@ dependencies = [
  "tungstenite",
  "unicode-normalization",
  "ureq",
+ "url",
  "webpki-roots 1.0.12",
  "windows-sys 0.60.2",
  "winresource",
