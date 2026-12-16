@@ -37,11 +37,30 @@ tap() {
   adb shell input tap $(((left + right) / 2)) $(((top + bottom) / 2))
 }
 
+no_crash() {
+  local crashes
+  crashes=$(adb logcat -b crash -d; adb logcat -d | grep 'panicked at' || true)
+  if [ -n "$crashes" ] && ! [[ "$crashes" =~ ^-+\ beginning\ of\ crash$ ]]; then
+    echo "$crashes"
+    shot "crashed"
+    return 1
+  fi
+  adb shell pidof "$app" > /dev/null || { echo "The app closed."; shot "closed"; return 1; }
+}
+
 adb install -r "$work/nod.apk"
-adb logcat -c
+adb logcat -b all -c
 adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
 shot 1-pairing
+adb shell pm grant "$app" android.permission.CAMERA
+tap 'text="Scan the code"'
+sleep 12
+shot 1-scanning
+no_crash
+adb shell am force-stop "$app"
+adb shell am start -W -n "$app/.MainActivity"
+wait_for 'Connect to your computer' 45
 tap 'class="android.widget.EditText"'
 sleep 2
 adb shell "input text '$(cat "$work/link/code.txt")'"
@@ -61,8 +80,5 @@ wait_for 'Message Nod' 45
 sleep 3
 shot 4-reopened
 
-if adb logcat -d | grep -E "FATAL EXCEPTION|panicked at"; then
-  echo "The app crashed."
-  exit 1
-fi
-echo "The app paired, opened Nod and opened it again by itself."
+no_crash
+echo "The camera opened. The app paired, opened Nod and opened it again by itself."
