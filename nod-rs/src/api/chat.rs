@@ -3080,7 +3080,7 @@ pub fn build_turn_tools(
     if has_connected_apps {
         specs.push(crate::llm::ToolSpec {
             name: "SEARCH_TOOLS".to_string(),
-            description: "Search tools and schemas across connected apps and MCP servers.".to_string(),
+            description: "Search tools and schemas across connected apps and MCP servers. Hosted apps are ranked by the connection service; a long result lists names first and marks them hasFullSchema:false, so search again with the exact name to read the schema. When an app has several accounts, pass the connectionId of the one the owner means.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -3418,11 +3418,12 @@ where
             return tool_error("The app input must be a JSON object with one field per argument.");
         }
         let Some(conn) = store.get("apps", cid) else {
-            return crate::llm::ToolExecResult {
-                content: json!({ "ok": false, "error": "Connected app account not found." })
-                    .to_string(),
-                is_error: true,
-            };
+            return tool_error(format!(
+                "Connected app account not found. Pass the connectionId of one of these accounts:\n{}",
+                super::apps::account_choices(store, |app| acting_bot
+                    .as_ref()
+                    .is_none_or(|bot| bots::app_allowed(bot, &text(app, "id"), app)))
+            ));
         };
         if let Some(bot) = &acting_bot
             && !bots::app_allowed(bot, cid, &conn)
