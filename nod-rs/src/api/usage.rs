@@ -2897,7 +2897,7 @@ pub(super) mod test_support {
                     "id": "conn", "provider": "compatible", "method": "api_key", "label": "Mock",
                     "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
                     "models": [{
-                        "id": "m", "name": "M",
+                        "id": "m", "name": "M", "contextWindow": 10_000_000,
                         "pricing": { "input": 1.0, "output": 2.0 }
                     }],
                     "key": "sk-mock"
