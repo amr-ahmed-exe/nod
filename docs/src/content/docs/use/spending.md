@@ -58,8 +58,8 @@ If Nod cannot save usage for a completed model request, it keeps the result. Tha
 
 Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too.
 
-:::caution[Speech isn't counted]
-Spoken replies, voice samples and transcription have no usage records. They don't count toward the monthly limit and don't stop when you reach it, so check your speech provider's bill.
+:::caution[Some requests aren't counted]
+Spoken replies, voice samples and transcription have no usage records. Neither does the short check Nod makes when you select a model. They don't count toward the monthly limit and don't stop when you reach it, so check your provider's bill.
 :::
 
 ## Set a monthly limit
@@ -126,16 +126,6 @@ A task can plan its own later checks, for example to see whether someone replied
 The count covers the model calls recorded for every turn of the task since your last message. Usage on a Claude plan counts at the model's API price here, so plan tasks check in too, even though that usage costs you nothing extra. The message says how much of the amount your plan covered.
 
 A check-in doesn't interrupt a run in progress, so a single long run can pass $5. Chat and schedules don't check in. The app has no setting for the check-in amount.
-
-## Check usage from Telegram or WhatsApp
-
-Send `/usage` for a summary written by your selected model. That model call counts toward usage. Telegram and WhatsApp receive text only, so open Nod to get a statement as a file.
-
-## Ask Nod
-
-You can ask Nod about its own spending and app actions, for example "How much have you spent this month?" Nod reads the same view.
-
-Nod can't change a limit from chat. Change it in **Settings > Usage**.
 
 ## Related resources
 
