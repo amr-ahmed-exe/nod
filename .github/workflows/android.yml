@@ -16,9 +16,6 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  TAURI_CLI: '@tauri-apps/cli@2.13.1'
-
 jobs:
   link:
     runs-on: ubuntu-24.04
@@ -68,14 +65,15 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           (cd src-tauri && cargo fmt --check)
-          npx --yes "$TAURI_CLI" android init --ci
-          npx --yes "$TAURI_CLI" icon src-tauri/icons/icon.png
+          npm ci
+          npm run tauri -- android init --ci
+          npm run tauri -- icon src-tauri/icons/icon.png
           node scripts/prepare-android.mjs
       - name: Build the app
         working-directory: mobile
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npx --yes "$TAURI_CLI" android build --ci --apk --split-per-abi --target aarch64 x86_64
+          npm run tauri -- android build --ci --apk --split-per-abi --target aarch64 x86_64
       - name: Sign the app with a key for this build only
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
