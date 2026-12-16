@@ -13,7 +13,7 @@ Select **New nod** at the top of the sidebar. A dialog opens with a name and a p
 
 A picture is an emoji, an image you upload, or a 3D character folded from paper in the color you pick. Under **Style** in the avatar editor, **Paper** draws folded card with light and shadow and **Flat** draws plain shapes; the choice applies to every avatar on this computer. If your computer has no graphics card the app can draw with, or the characters take more than 10 seconds to prepare, Nod shows each bot's first letter instead and tries again a week later.
 
-Open a bot's chat and use its panel to set what it's for and its instructions (up to 2,000 characters). Nod follows them for focus, tone and method in that chat. They never give permission: actions still need your words or your yes. Right-click a bot in the sidebar to **Edit** or **Remove** it.
+Open a bot's chat and use its panel to set what it's for and its instructions (up to 2,000 characters). Nod follows them for focus, tone and method in that chat. They never give permission: actions still need your words or your yes. Right-click a bot in the sidebar to **Edit** or **Remove** it. On a phone, open its panel and select **Remove** at the bottom of **Settings**.
 
 You can also ask Nod in chat to list, make, change or archive a bot. Changing your bots changes Nod's own settings, so it goes through the [action check](/trust/approvals/): when your latest message asks for exactly that change, it runs; otherwise a card shows the settings and nothing changes until you approve it. It never runs in a schedule or other background work.
 

@@ -726,6 +726,20 @@ button.panel-row-head {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.panel-remove {
+  align-self: center;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.panel-remove:hover,
+.panel-remove:focus-visible {
+  color: var(--error);
+}
 .panel-row-icon {
   flex: none;
   color: var(--color-text-tertiary);
