@@ -17,6 +17,7 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
+const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if !ctx.path.starts_with("/api/approvals") {
@@ -108,6 +109,9 @@ pub fn request_with_preview(
 ) -> Result<Value, String> {
     if thread.is_empty() || kind.is_empty() || !action.is_object() {
         return Err("The approval request is incomplete.".to_string());
+    }
+    if kind == super::apps::APPROVED_TOOL_KIND && !super::app_card::shows_all(&action) {
+        return Err(NOT_SHOWN_IN_FULL.to_string());
     }
     let preview = preview.unwrap_or_default();
     let preview_cut = preview.chars().count() > PREVIEW_CHARS;
@@ -279,6 +283,42 @@ fn card_view(approval: &Value) -> Value {
     view
 }
 
+pub(super) fn full_text(store: &Store, id: &str) -> Option<String> {
+    let approval = store.get(COLLECTION, id)?;
+    let kind = text(&approval, "kind");
+    let action = &approval["action"];
+    if card_only(&kind) {
+        return None;
+    }
+    if kind == super::apps::APPROVED_TOOL_KIND {
+        if !super::app_card::shows_all(action) {
+            return None;
+        }
+        let view = super::app_card::describe(store, action);
+        let mut lines: Vec<String> = view["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|field| format!("{}: {}", text(field, "label"), text(field, "value")))
+            .collect();
+        if let Some(body) = view["body"].as_str() {
+            lines.push(format!("Message:\n{body}"));
+        }
+        return Some(lines.join("\n"));
+    }
+    let preview = text(&approval, "preview");
+    let instructions_cut = kind.starts_with("bot_")
+        && action["instructions"]
+            .as_str()
+            .is_some_and(|whole| !preview.contains(whole));
+    if approval["previewCut"] == json!(true) || instructions_cut {
+        return None;
+    }
+    let mut lines = vec![text(&approval, "summary"), preview];
+    lines.retain(|line| !line.is_empty());
+    Some(lines.join("\n"))
+}
+
 pub(super) fn waiting(store: &Store, thread: &str) -> bool {
     store
         .newest_in_thread(COLLECTION, thread, LIST_LIMIT as i64)
@@ -426,6 +466,9 @@ fn execute(
         }
         "job_apply_site" => super::job_apply::approve_site(store, action),
         "job_limits" => super::jobs::ops::limits_approved(store, action),
+        super::apps::APPROVED_TOOL_KIND if !super::app_card::shows_all(action) => {
+            Err(NOT_SHOWN_IN_FULL.to_string())
+        }
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
         super::workspace_command::KIND => super::workspace_command::run(runtime, action),
         super::memory::added::APPROVED_KIND => {
@@ -639,6 +682,66 @@ mod tests {
     }
 
     #[test]
+    fn an_app_action_that_cannot_be_shown_in_full_is_neither_queued_nor_run() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-app-unshown";
+        let kind = super::super::apps::APPROVED_TOOL_KIND;
+        let action = json!({
+            "connectionId": "app-closed",
+            "tool": "MAIL_SEND_EMAIL",
+            "input": ["someone@example.com"]
+        });
+        let refused = request(
+            &store,
+            thread,
+            kind,
+            "Mail: send",
+            "Allow one call.",
+            action.clone(),
+        );
+        assert_eq!(refused.unwrap_err(), NOT_SHOWN_IN_FULL);
+        assert!(store.all(COLLECTION).is_empty());
+
+        store
+            .put(
+                COLLECTION,
+                "stored-before",
+                &json!({
+                    "id": "stored-before",
+                    "owner": crate::api::OWNER,
+                    "threadId": thread,
+                    "kind": kind,
+                    "action": action,
+                    "hash": action_hash(kind, &action),
+                    "status": "pending",
+                    "createdAt": iso_now(),
+                    "expiresAt": "2999-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let query = HashMap::new();
+        let decided = dispatch(&request_ctx(
+            "POST",
+            "/api/approvals/stored-before/decision",
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(
+            decided.body["status"],
+            json!("failed"),
+            "{:?}",
+            decided.body
+        );
+        assert_eq!(decided.body["result"]["error"], json!(NOT_SHOWN_IN_FULL));
+    }
+
+    #[test]
     fn action_hash_ignores_key_order_and_keeps_the_kind() {
         let left = json!({ "scheduleId": "abc", "title": "9am reminder" });
         let right = json!({ "title": "9am reminder", "scheduleId": "abc" });
@@ -678,10 +781,10 @@ mod tests {
         let approval_id = payload["approvalId"].as_str().unwrap().to_string();
         let stored = store.get(COLLECTION, &approval_id).unwrap();
         assert!(
-            !stored["preview"]
+            stored["preview"]
                 .as_str()
                 .unwrap()
-                .contains("Check the price")
+                .contains("Instruction: Check the price")
         );
         assert!(
             stored["preview"]

@@ -129,7 +129,7 @@ Reading runs directly: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`
 
 A `wait` takes one condition (text to appear, a URL to match or a page load state, with `waitMs` as its timeout) or `waitMs` alone for a pause of up to 10 seconds. A failed browser step returns its code and the specific reason from `src/shared/browser-errors.json`, which the server and the browser container share.
 
-Changing a page becomes an approval card: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page, control and exact text, key, script or points. **Allow once** runs that one step with those arguments, and only while the page still matches. If the page, frame or control changed, Nod refuses it and does not retry.
+Changing a page becomes an approval card: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page and exact text, key, script or points, with the control's role and name, the focused control for a key press, the message of a dialog and where a form would be sent. When Nod can't identify the control, it asks for a new snapshot instead of showing a card. **Allow once** runs that one step with those arguments, and only while the page and control still match. If the page, frame or control changed, Nod refuses it and does not retry.
 
 A scheduled or background run may open pages, read, scroll, wait and take a screenshot. It cannot approve or perform a mutation. A mutation from that run waits for the owner in chat.
 

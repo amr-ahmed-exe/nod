@@ -2254,7 +2254,13 @@ export function createAgentBrowserComputer(options: {
       return { controls: [], identity: { kind: 'page' } };
     const devtools = await inspector(state).catch(() => undefined);
     try {
-      const resolved = await devtools?.target(target).catch(() => undefined);
+      const resolved = await devtools
+        ?.target(target)
+        .then(
+          (found) =>
+            found ?? (target.focused ? { controls: [], identity: { kind: 'unfocused' } } : found),
+        )
+        .catch(() => undefined);
       return {
         controls: (resolved?.controls ?? []).map((control) => ({
           role: control.role,
@@ -2369,7 +2375,7 @@ export function createAgentBrowserComputer(options: {
       input.expectTarget === undefined
     )
       return;
-    const dialog = input.action === 'accept_dialog' ? await openDialog(state, signal) : undefined;
+    const dialog = answersDialog(input.action) ? await openDialog(state, signal) : undefined;
     const at = dialog
       ? await dialogPageUrl(state, signal).catch(() => '')
       : await currentUrl(state, signal).catch(() => '');
@@ -2398,6 +2404,10 @@ export function createAgentBrowserComputer(options: {
       throw new BrowserActionError('browser_target_changed');
   }
 
+  function answersDialog(action: BrowserAction['action'] | undefined) {
+    return action === 'accept_dialog' || action === 'dismiss_dialog';
+  }
+
   async function dialogPageUrl(state: BrowserState, signal?: AbortSignal) {
     const active = (await browserTabs(state, signal)).find((tab) => tab.active);
     if (!active?.url) throw new BrowserActionError('browser_target_changed');
@@ -2421,7 +2431,7 @@ export function createAgentBrowserComputer(options: {
     return serialize(state, async () => {
       if (state.injecting) throw new BrowserLockedError();
       if (await privateDocumentOpen(state)) throw new BrowserLockedError();
-      const dialog = step?.action === 'accept_dialog' ? await openDialog(state) : undefined;
+      const dialog = answersDialog(step?.action) ? await openDialog(state) : undefined;
       const url = dialog ? await dialogPageUrl(state) : await currentUrl(state);
       const page = { origin: browserUrl(url).origin, url: redactBrowserUrl(url, state.secrets) };
       const { target, details } = await targetDetails(

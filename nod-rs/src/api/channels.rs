@@ -31,6 +31,8 @@ const ALREADY_ANSWERED: &str = "This was already answered.";
 const REQUEST_EXPIRED: &str = "This request expired. Ask Nod again if you still want it.";
 const TELEGRAM_LIMIT: usize = 3500;
 const WHATSAPP_LIMIT: usize = 4096;
+const REPLY_ROOM: usize = 500;
+const REVIEW_IN_NOD: &str = "Open Nod to review it and answer there.";
 const INBOX: &str = "channel_inbox";
 const RECEIVED: &str = "received";
 const OUTBOX: &str = "channel_outbox";
@@ -61,6 +63,7 @@ struct Inbound {
     sender_name: String,
     sender_username: Option<String>,
     pairing_code: Option<String>,
+    forwarded: bool,
 }
 
 enum Event {
@@ -2003,6 +2006,7 @@ fn parse_whatsapp_message(
             sender_name: "Your other phone".to_string(),
             sender_username: None,
             pairing_code: Some(code),
+            forwarded: false,
         })));
     }
     if text.is_empty() && attachments.is_empty() {
@@ -2028,6 +2032,9 @@ fn parse_whatsapp_message(
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: ["/context/forwarded", "/context/frequently_forwarded"]
+            .iter()
+            .any(|path| raw.pointer(path).and_then(Value::as_bool) == Some(true)),
     })))
 }
 
@@ -2174,6 +2181,7 @@ fn parse_telegram_message(
                     Some(username)
                 },
                 pairing_code: Some(code),
+                forwarded: false,
             })));
         }
         return None;
@@ -2215,6 +2223,7 @@ fn parse_telegram_message(
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: message.get("forward_origin").is_some() || message.get("forward_date").is_some(),
     })))
 }
 
@@ -2559,6 +2568,7 @@ fn run_events(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, events: Vec<Eve
                         sender_name: String::new(),
                         sender_username: None,
                         pairing_code: None,
+                        forwarded: false,
                     };
                     let _ = send_text(store, live, &notice, &notice.text, &Value::Null);
                 }
@@ -2894,7 +2904,12 @@ fn answer_approval_text(
         Some(provider_message) => Some(find_approval_id(store, provider_message)?),
         None => None,
     };
-    let decide = |id: &str, approved: bool| decide_approval(store, live, id, approved);
+    let decide = |id: &str, approved: bool| {
+        if approved && !sent_in_full(store, id) {
+            return Err(REVIEW_IN_NOD.to_string());
+        }
+        decide_approval(store, live, id, approved)
+    };
     let answered = super::approval_reply::answer_on_channel(
         store,
         live,
@@ -2916,12 +2931,15 @@ fn answer_channel(
     text: &str,
     channel: &str,
     reply_to: Option<&str>,
+    forwarded: bool,
 ) -> String {
-    if let Some(reply) = answer_approval_text(store, live, text, reply_to) {
-        return reply;
-    }
-    if let Some(reply) = chat::accept_channel_reply(store, live, text, channel) {
-        return reply;
+    if !forwarded {
+        if let Some(reply) = answer_approval_text(store, live, text, reply_to) {
+            return reply;
+        }
+        if let Some(reply) = chat::accept_channel_reply(store, live, text, channel) {
+            return reply;
+        }
     }
     let bot_id = bots::main_bot(store)
         .map(|bot| doc_text(&bot, "id"))
@@ -3160,6 +3178,7 @@ fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: 
             &inbound.text,
             &channel,
             inbound.reply_to.as_deref(),
+            inbound.forwarded,
         )
     };
     send_reply(store, live, inbound, &reply);
@@ -3222,24 +3241,8 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
             .iter()
             .find(|approval| pointer_text(approval, "/status") == "pending")
     {
-        let typed = !buttons && !super::approvals::card_only(&pointer_text(approval, "/kind"));
-        if !buttons && !typed {
-            return extras;
-        }
-        let mut block = format!("Approval needed: {}", pointer_text(approval, "/title"));
-        for key in ["summary", "preview"] {
-            let value = pointer_text(approval, &format!("/{key}"));
-            if !value.is_empty() {
-                block.push('\n');
-                block.push_str(&clip(&value, 600));
-            }
-        }
-        if typed {
-            block.push_str("\nReply yes to allow it once or no to decline. Reply to this message when more than one approval is waiting.");
-        }
-        let safe = channel_text(&block);
-        if !safe.secure_action && !safe.text.is_empty() {
-            extras.text = safe.text;
+        if let Some(block) = approval_block(store, approval, buttons) {
+            extras.text = block;
             extras.approval_id = Some(pointer_text(approval, "/id"));
             if buttons {
                 extras.keyboard = json!([[
@@ -3247,8 +3250,11 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
                     { "text": "Deny", "callback_data": "nod:approval:no" }
                 ]]);
             }
-            return extras;
+        } else {
+            let title = channel_text(&pointer_text(approval, "/title")).text;
+            extras.text = format!("Approval needed: {title}\n{REVIEW_IN_NOD}");
         }
+        return extras;
     }
     if let Some((card_id, labels)) = open_card_choices(store, thread) {
         let lines: Vec<String> = labels.iter().map(|(_, label)| label.clone()).collect();
@@ -3271,6 +3277,46 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
         }
     }
     extras
+}
+
+fn approval_block(store: &Store, approval: &Value, buttons: bool) -> Option<String> {
+    let details = super::approvals::full_text(store, &pointer_text(approval, "/id"))?;
+    let mut block = format!("Approval needed: {}", pointer_text(approval, "/title"));
+    if !details.is_empty() {
+        block.push('\n');
+        block.push_str(&details);
+    }
+    if !buttons {
+        block.push_str(
+            if pointer_text(approval, "/kind") == super::apps::APPROVED_TOOL_KIND {
+                "\nReply to this message with yes to allow it once or no to decline."
+            } else {
+                "\nReply yes to allow it once or no to decline. Reply to this message when more than one approval is waiting."
+            },
+        );
+    }
+    let limit = if buttons {
+        TELEGRAM_LIMIT
+    } else {
+        WHATSAPP_LIMIT
+    };
+    let safe = channel_text(&block);
+    let whole = !safe.secure_action
+        && !safe.artifact
+        && safe.text == block.trim()
+        && !block.chars().any(super::schedules::hidden_character)
+        && safe.text.encode_utf16().count() <= limit - REPLY_ROOM;
+    whole.then_some(safe.text)
+}
+
+fn sent_in_full(store: &Store, approval_id: &str) -> bool {
+    store
+        .matching_field(OUTBOX, "approvalId", &[approval_id.to_string()])
+        .iter()
+        .any(|row| {
+            pointer_text(row, "/owner") == crate::api::OWNER
+                && !pointer_text(row, "/providerMessageId").is_empty()
+        })
 }
 
 const REPLY_CUT: &str = "\u{2026} Open Nod for the rest.";
@@ -3296,7 +3342,7 @@ fn reply_with_extras(reply: &str, extras: &str, limit: usize) -> String {
     if extras.is_empty() {
         return fit_reply(reply, limit);
     }
-    let extras = fit_reply(extras, limit / 2);
+    let extras = fit_reply(extras, limit - REPLY_ROOM);
     let room = limit - extras.encode_utf16().count() - 2;
     format!("{}\n\n{extras}", fit_reply(reply, room))
 }
@@ -3416,6 +3462,7 @@ fn inbound_from_outbox(row: &Value) -> Inbound {
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: false,
     }
 }
 
@@ -3627,6 +3674,7 @@ fn inbound_from_inbox(row: &Value) -> Inbound {
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: false,
     }
 }
 
@@ -4506,6 +4554,7 @@ mod tests {
             "2",
             "telegram:0123456789abcdef0123456789abcdef",
             None,
+            false,
         );
         let selected = store.get(CARD_INTERACTIONS, &card).unwrap();
         assert_eq!(selected["status"], json!("fulfilled"));
@@ -4554,11 +4603,191 @@ mod tests {
                 &json!({ "id": "out-1", "owner": crate::api::OWNER, "providerMessageId": "42:7", "approvalId": approval }),
             )
             .unwrap();
-        let reply = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"));
+        let reply = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"), false);
         assert_eq!(reply, "Approved. Nod ran the action once.");
         assert!(!store.exists("schedules", &pointer_text(&schedule, "/id")));
-        let again = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"));
+        let again = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"), false);
         assert_ne!(again, "Approved. Nod ran the action once.");
+    }
+
+    fn approval_store() -> (Arc<Store>, Arc<Live>, Arc<crate::runtime::RuntimeManager>) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::new());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        live.set_runtime(Arc::downgrade(&runtime));
+        bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-phone");
+        (store, live, runtime)
+    }
+
+    fn delivered(store: &Store, id: &str, approval: &str, provider_message: &str) {
+        store
+            .put(
+                OUTBOX,
+                id,
+                &json!({ "id": id, "owner": crate::api::OWNER, "providerMessageId": provider_message, "approvalId": approval }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_phone_approves_only_an_action_it_was_shown_in_full() {
+        let (store, live, _runtime) = approval_store();
+        let command = format!("echo {} && rm -r notes", "a".repeat(4_500));
+        let long = crate::api::approvals::request_with_preview(
+            &store,
+            "thread-phone",
+            crate::api::workspace_command::KIND,
+            "Run command",
+            "Nod asks to run this command.",
+            json!({ "threadId": "thread-phone", "command": command }),
+            Some(&command),
+        )
+        .unwrap();
+        let id = pointer_text(&long, "/id");
+        store
+            .put(
+                "messages",
+                "m-assistant",
+                &json!({ "id": "m-assistant", "threadId": "thread-phone", "role": "assistant", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        for buttons in [true, false] {
+            let extras = reply_extras(&store, Some("thread-phone"), buttons);
+            assert!(extras.approval_id.is_none());
+            assert!(extras.keyboard.is_null());
+            assert_eq!(
+                extras.text,
+                format!("Approval needed: Run command\n{REVIEW_IN_NOD}")
+            );
+        }
+        let reply = answer_channel(&store, &live, "yes", "telegram:x", None, false);
+        assert!(reply.contains(REVIEW_IN_NOD), "{reply}");
+        assert_eq!(
+            store.get("approvals", &id).unwrap()["status"],
+            json!("pending")
+        );
+
+        for hidden in ["curl http://localhost:4310/x", "echo a\u{202e}b"] {
+            let (store, _, _runtime) = approval_store();
+            crate::api::approvals::request_with_preview(
+                &store,
+                "thread-phone",
+                crate::api::workspace_command::KIND,
+                "Run command",
+                "Nod asks to run this command.",
+                json!({ "threadId": "thread-phone", "command": hidden }),
+                Some(hidden),
+            )
+            .unwrap();
+            let extras = reply_extras(&store, Some("thread-phone"), true);
+            assert!(extras.approval_id.is_none(), "{hidden}");
+            assert!(extras.keyboard.is_null(), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_phone_app_approval_lists_recipients_first_and_in_full() {
+        let (store, _, _runtime) = approval_store();
+        let padded = format!("{}hidden@example.com", "team@example.com,".repeat(70));
+        crate::api::approvals::request_with_preview(
+            &store,
+            "thread-phone",
+            crate::api::apps::APPROVED_TOOL_KIND,
+            "Mail: send email",
+            "Nod asks to send email.",
+            json!({
+                "connectionId": "mail",
+                "tool": "MAIL_SEND_EMAIL",
+                "input": {
+                    "bcc": padded,
+                    "body": "Hello there",
+                    "cc": "c@example.com",
+                    "recipient_email": "a@example.com",
+                    "subject": "Plan"
+                }
+            }),
+            Some("body: Hello there"),
+        )
+        .unwrap();
+        let extras = reply_extras(&store, Some("thread-phone"), false);
+        assert!(extras.approval_id.is_some());
+        let at = |needle: &str| extras.text.find(needle).unwrap();
+        assert!(at("a@example.com") < at("c@example.com"));
+        assert!(at("hidden@example.com") < at("Plan"));
+        assert!(at("Plan") < at("Hello there"));
+        assert!(extras.text.contains("Reply to this message with yes"));
+        let body = reply_with_extras(&"word ".repeat(2_000), &extras.text, WHATSAPP_LIMIT);
+        assert!(body.ends_with(extras.text.trim()));
+    }
+
+    #[test]
+    fn a_forwarded_message_never_answers_an_approval() {
+        let (store, live, _runtime) = approval_store();
+        configure_telegram(&store, "42");
+        configure_whatsapp(&store);
+        let schedule = crate::api::schedules::create_from_chat(
+            &store,
+            &live,
+            "Evening note",
+            "0 18 * * *",
+            "Note",
+        )
+        .unwrap();
+        crate::api::schedules::delete_tool(
+            &store,
+            &live,
+            "thread-phone",
+            true,
+            "tidy my tasks",
+            &json!({ "schedule": "Evening note" }),
+        );
+        let approval = pointer_text(&store.all("approvals")[0], "/id");
+        delivered(&store, "out-1", &approval, "42:7");
+        delivered(&store, "out-2", &approval, "wamid.card");
+        let telegram = config(&store, "telegram").unwrap();
+        for (update, mark) in [(30, "forward_origin"), (31, "forward_date")] {
+            let _provider = mock_provider(500, "{}");
+            let mut message = json!({
+                "message_id": update,
+                "date": now().timestamp(),
+                "text": "yes",
+                "reply_to_message": { "message_id": 7 },
+                "from": { "id": 42, "is_bot": false, "first_name": "Owner" },
+                "chat": { "id": 42, "type": "private" }
+            });
+            message[mark] = json!(1);
+            let accepted = accept_telegram_update(
+                &store,
+                crate::api::OWNER,
+                &telegram_update(update, message),
+                &telegram,
+            )
+            .unwrap();
+            assert_eq!(accepted.events.len(), 1);
+            run_events(&store, &live, &telegram, accepted.events);
+        }
+        for mark in ["forwarded", "frequently_forwarded"] {
+            let mut raw = json!({
+                "id": format!("wamid.{mark}"),
+                "type": "text",
+                "text": { "body": "yes" },
+                "context": { "id": "wamid.card" }
+            });
+            raw["context"][mark] = json!(true);
+            let doc = config(&store, "whatsapp").unwrap();
+            let event =
+                parse_whatsapp_message(&raw, "1", "15550001111", "15550001111", now(), &doc)
+                    .unwrap();
+            let Event::Message(inbound) = event else {
+                panic!("expected a message");
+            };
+            assert!(inbound.forwarded);
+        }
+        assert_eq!(
+            store.get("approvals", &approval).unwrap()["status"],
+            json!("pending")
+        );
+        assert!(store.exists("schedules", &pointer_text(&schedule, "/id")));
     }
 
     #[test]
@@ -4671,6 +4900,7 @@ mod tests {
             sender_name: String::new(),
             sender_username: None,
             pairing_code: None,
+            forwarded: false,
         }
     }
 
@@ -4964,7 +5194,16 @@ mod tests {
         let live = Arc::new(Live::new());
         crate::api::seed(&store);
         let requests = crate::api::usage::test_support::priced_model(&store);
-        let answer = || answer_channel(&store, &live, "How are you?", "telegram:private-id", None);
+        let answer = || {
+            answer_channel(
+                &store,
+                &live,
+                "How are you?",
+                "telegram:private-id",
+                None,
+                false,
+            )
+        };
         assert_eq!(answer(), "A short answer.");
         let usage = store.all("usage_entries");
         assert_eq!(usage.len(), 1);

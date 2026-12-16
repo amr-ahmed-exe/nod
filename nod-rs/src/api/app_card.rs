@@ -2,8 +2,7 @@ use super::text;
 use crate::db::Store;
 use serde_json::{Map, Value, json};
 
-const FIELD_CHARS: usize = 1_000;
-const BODY_CHARS: usize = 20_000;
+const SHOWN_CHARS: usize = 20_000;
 const BODY_KEYS: [&str; 7] = [
     "body",
     "message",
@@ -75,14 +74,24 @@ fn shown(value: &Value) -> String {
 
 fn field(label: &str, value: &str) -> Value {
     let total = value.chars().count();
-    let mut shown: String = value.chars().take(FIELD_CHARS).collect();
-    if total > FIELD_CHARS {
+    let mut shown: String = value.chars().take(SHOWN_CHARS).collect();
+    if total > SHOWN_CHARS {
         shown.push_str(&format!(
             " [{} more characters are not shown]",
-            total - FIELD_CHARS
+            total - SHOWN_CHARS
         ));
     }
     json!({ "label": visible(label, false), "value": visible(&shown, false) })
+}
+
+pub fn shows_all(action: &Value) -> bool {
+    match &action["input"] {
+        Value::Null => true,
+        Value::Object(input) => input
+            .values()
+            .all(|value| shown(value).chars().count() <= SHOWN_CHARS),
+        _ => false,
+    }
 }
 
 pub fn describe(store: &Store, action: &Value) -> Value {
@@ -121,8 +130,8 @@ pub fn describe(store: &Store, action: &Value) -> Value {
     });
     if let Some(key) = body_key {
         let body = shown(&input[key]);
-        let cut = body.chars().count() > BODY_CHARS;
-        let kept: String = body.chars().take(BODY_CHARS).collect();
+        let cut = body.chars().count() > SHOWN_CHARS;
+        let kept: String = body.chars().take(SHOWN_CHARS).collect();
         view["body"] = json!(visible(&kept, true));
         if cut {
             view["bodyCut"] = json!(true);
@@ -183,7 +192,7 @@ mod tests {
         let view = describe(
             &store,
             &json!({ "tool": "post", "input": {
-                "text": "a".repeat(BODY_CHARS + 1), "note": "b".repeat(FIELD_CHARS + 5)
+                "text": "a".repeat(SHOWN_CHARS + 1), "note": "b".repeat(SHOWN_CHARS + 5)
             } }),
         );
         assert_eq!(view["bodyCut"], json!(true));
@@ -193,5 +202,37 @@ mod tests {
                 .unwrap()
                 .ends_with("[5 more characters are not shown]")
         );
+    }
+
+    #[test]
+    fn a_padded_argument_is_shown_to_its_end_or_counted_as_not_shown() {
+        let store = Store::open_in_memory().unwrap();
+        let padded = format!("{}hidden@example.com", "a@example.com,".repeat(200));
+        let action = json!({ "tool": "send", "input": {
+            "extra_recipients": padded,
+            "headers": { "list": [padded] },
+            "html_body": padded,
+            "body": "Hello"
+        } });
+        assert!(shows_all(&action));
+        for field in describe(&store, &action)["fields"].as_array().unwrap() {
+            assert!(
+                field["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("hidden@example.com"),
+                "{field}"
+            );
+        }
+        for input in [
+            json!({ "bcc": "b".repeat(SHOWN_CHARS + 1) }),
+            json!({ "bcc": vec!["b".repeat(SHOWN_CHARS / 2); 3] }),
+            json!({ "options": { "note": "b".repeat(SHOWN_CHARS) } }),
+            json!(["b@example.com"]),
+            json!("b@example.com"),
+        ] {
+            assert!(!shows_all(&json!({ "input": input })));
+        }
+        assert!(shows_all(&json!({ "tool": "list" })));
     }
 }

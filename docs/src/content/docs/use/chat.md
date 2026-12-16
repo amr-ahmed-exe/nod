@@ -206,7 +206,7 @@ For a question with a few useful answers, Nod shows the question as a card with 
 
 To answer in your own words, type in **Type your own answer** at the bottom of the card, then press Enter or the send arrow that appears; on a card where you can pick several, press Enter or select **Done**. To attach files or write at length, reply to the question from the message box instead. After your answer is sent, the card keeps only what you chose or wrote, in place of a separate reply. An answer with a file or a voice recording appears as your own message below the question instead. Stopped or replaced questions no longer offer choices. Telegram and WhatsApp show the choices as a numbered list; answer there with a number or the exact text of a choice.
 
-An approval appears as a card with a short title and the exact action. In web and desktop, choose **Allow once** or **Deny**. In Telegram, use the two buttons or type yes or no; WhatsApp uses a written reply. The card is single use. A browser step whose page or control changed is refused, not retried.
+An approval appears as a card with a short title and the exact action. In web and desktop, choose **Allow once** or **Deny**. In Telegram, use the two buttons or type yes or no; WhatsApp uses a written reply. A connected app card needs its button or a reply to its own message. The card is single use. A browser step whose page or control changed is refused, not retried.
 
 Nod doesn't ask for passwords or card numbers in chat. Vault stores them for you but doesn't fill Nod's browser. Use your own browser for a sign-in. See [Vault](/trust/vault/).
 
