@@ -12,7 +12,7 @@ Local files lets Nod work with files on your computer. For example, ask it to li
 Open chat in the desktop app and tell Nod what to do. Local file access is controlled by **Local file access** in **Settings → Privacy & data**, and it is on by default.
 
 :::caution[This native build]
-Nod can reach Desktop, Documents and Downloads in your home folder. It can list a folder, read a UTF-8 text file of up to 256 KB there, copy a document, image, audio, video or text file of up to 16 MB into Nod and attach it to the reply, move a file into another of those folders, put a file in Nod's own trash, save a file from the chat into one of those folders, create one folder, write a short UTF-8 text file, or edit a UTF-8 text file of up to 1 MB. To read, copy, move, trash, save, write or edit a file, your latest message must name it with its extension, as in "read invoice.csv"; a new folder needs its name. Otherwise Nod refuses or asks first.
+Nod can reach Desktop, Documents and Downloads in your home folder. It can list a folder, read a UTF-8 text file of up to 256 KB there, copy a document, image, audio, video or text file of up to 16 MB into Nod and attach it to the reply, move a file into another of those folders, put a file in Nod's own trash, save a file from the chat into one of those folders, create one folder, write a short UTF-8 text file, or edit a UTF-8 text file of up to 1 MB. To read or copy a file, your latest message must name it with its extension, as in "read invoice.csv"; otherwise Nod refuses. A save or a new folder runs when your message asks for it and names it. A move runs when your message asks for it and names both the file and the destination folder. Otherwise a card appears. Trashing, writing and editing always ask on a card.
 
 Every write and edit asks on a card that shows the complete text or every change; the card runs once. A replaced version goes to Nod's own trash first. Writing binary files, creating nested folders at once and emptying the whole trash at once are not available yet. A copy, move, trash or save never changes the file's contents, and a move or a save never overwrites another file. Trashing doesn't delete the file: Nod keeps it in its data folder until you restore it or delete it forever in **Settings**, and it isn't your system Recycle Bin. You can add a kept-out folder from chat or in **Settings → Privacy & data**, **Kept out of local files**, and you can remove one there. Nod can't remove one.
 :::
@@ -47,6 +47,7 @@ Nod can work in three folders under your home folder:
 It refuses, for every action:
 
 - anything outside those three folders, and Nod's own data;
+- a network or device path, such as `\\server\share`, or a path with `..`, which it refuses before touching it;
 - hidden files and folders, and any folder whose name starts with a dot, such as `.ssh`, `.config` or `.env`;
 - files that usually hold secrets: keys and certificates (`.key`, `.pem`, `.pfx`, `.p12`, `.crt` and similar), password databases (`.kdbx`), `.env` files, `.ovpn` files, `.gpg` and `.asc` files, `wallet.dat`, and names such as `credentials.json`, `secrets.json`, `passwords.txt`, `logins.json` or `cookies.sqlite`;
 - a link that resolves outside those folders or into a kept-out one, because Nod checks the real path;
