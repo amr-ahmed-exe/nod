@@ -47,17 +47,18 @@ const directed = new Set([
   'th',
 ]);
 
+const technicalWord = /[/\\@_]|[a-z\d-]\.[a-z\d]/i;
+const rightToLeft =
+  /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+
 export function textDirection(value: string | Root | Element) {
   let score = 0;
   function count(text: string | Root | Element) {
     if (typeof text === 'string') {
-      for (const letter of text.match(/\p{L}/gu) ?? [])
-        score +=
-          /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(
-            letter,
-          )
-            ? 1
-            : -1;
+      for (const word of text.split(/\s+/)) {
+        const letter = technicalWord.test(word) ? undefined : /\p{L}/u.exec(word)?.[0];
+        if (letter) score += rightToLeft.test(letter) ? 1 : -1;
+      }
       return;
     }
     for (const child of text.children) {

@@ -330,8 +330,6 @@ select.input {
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 .conversation-column {
   width: 100%;

@@ -14,6 +14,7 @@ import {
 import { DesktopResizeEdges, DesktopTitlebar } from '../../src/web/components/desktop-toolbar';
 import { StartupFeedback, type StartupFeedbackDesktop } from './feedback';
 import '../../src/web/theme.css';
+import '../../src/web/scrollbar.css';
 import '../../src/web/components/motion.css';
 import '../../src/web/components/setup-progress.css';
 import '../../src/web/components/controls.css';

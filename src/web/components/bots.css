@@ -1355,7 +1355,6 @@ button.panel-row-head {
   padding: 4px 12px 8px 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
   min-height: 0;
 }
 

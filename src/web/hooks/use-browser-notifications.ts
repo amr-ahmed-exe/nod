@@ -113,8 +113,7 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
       sessionStore.getSnapshot().epoch === scope.epoch &&
       sessionStore.getSnapshot().session?.user?.id === ownerId;
     for (const [botId, at] of latest) {
-      if ((previous.get(botId) ?? '') >= at || window.location.pathname === `/bot/${botId}`)
-        continue;
+      if ((previous.get(botId) ?? '') >= at) continue;
       void deliverBrowserNotification(
         ownerId,
         state.threadId,

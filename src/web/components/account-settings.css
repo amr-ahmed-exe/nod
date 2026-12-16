@@ -79,7 +79,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
 }
 .account-settings-body {
   width: 100%;
@@ -561,7 +560,6 @@
 .settings-change-list {
   max-height: min(400px, 45dvh);
   overflow-y: auto;
-  scrollbar-width: thin;
   margin: 20px 0;
 }
 .settings-change-list > div {
@@ -852,8 +850,6 @@
   padding-right: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 .voice-picker-group {
   position: sticky;

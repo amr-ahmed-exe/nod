@@ -54,7 +54,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
 }
 .search-picker-option {
   gap: 12px;

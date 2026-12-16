@@ -34,7 +34,6 @@
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .schedule-editor-fields > .field {
   margin: 0;

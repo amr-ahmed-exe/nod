@@ -127,7 +127,6 @@
 .chat-emoji-popover .EmojiPickerReact .epr-body,
 .avatar-catalog .EmojiPickerReact .epr-body {
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .chat-emoji-popover .EmojiPickerReact .epr-category-nav,
