@@ -1,5 +1,4 @@
 use super::*;
-use crate::llm;
 use crate::server::Live;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -819,12 +818,12 @@ pub(crate) fn prepare_with_model(
             "body": redactor.redact(body, PREPARE_INPUT_CHARS)
         }
     });
-    let outcome = llm::complete_with_selection(
+    let reply = super::super::usage::background_call(
         store,
-        None,
-        None,
-        Some(&instructions(sensitive)),
-        &[("user".to_string(), input.to_string())],
+        live,
+        &super::super::usage::ModelCall::new("memory", "Prepare a skill"),
+        &instructions(sensitive),
+        &input.to_string(),
     )
     .map_err(|error| {
         Refusal::new(
@@ -832,8 +831,7 @@ pub(crate) fn prepare_with_model(
             format!("The skill could not be prepared: {error} Nothing was saved."),
         )
     })?;
-    super::super::usage::record_llm_usage(store, live, None, "memory", "Prepare a skill", &outcome);
-    checked_draft(&outcome.text)
+    checked_draft(&reply)
 }
 
 enum Change {

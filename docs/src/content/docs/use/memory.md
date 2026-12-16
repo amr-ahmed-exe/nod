@@ -98,9 +98,9 @@ Note and skill edits appear in the Settings save review. Save or discard them be
 
 Changes to notes happen in Settings: Nod can't add, edit or forget a note from chat.
 
-## Check memory from Telegram or WhatsApp
+## Memory in Telegram and WhatsApp
 
-Send `/memory` (or `/context`) for a short summary written by your selected model. That model call counts toward usage. Telegram and the WhatsApp QR connection also receive the full export as a document. With the WhatsApp Cloud API, open Nod to get it.
+Nod uses your saved notes when it answers in [Telegram or WhatsApp](/use/channels/). It doesn't learn new notes from plain messages you send there, and those apps have no memory commands. To read or export your notes, open **Settings → Memory** in Nod.
 
 ## Memory is context, not permission
 

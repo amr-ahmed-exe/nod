@@ -17,17 +17,18 @@ Nod keeps your data on your computer, or on your server if you self-host.
 
 ## What leaves your computer
 
-| Destination                         | What it receives                                               | When                                        |
-| ----------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
-| Your model service                  | The conversation, tool results and the model's instructions    | Each model request                          |
-| The connection service and Composio | App connection state and a connected app tool's call           | When you use an app                         |
-| A direct MCP server                 | The tool call and its input                                    | When you use that server                    |
-| Telegram or WhatsApp                | Channel messages and replies                                   | When a channel is configured                |
-| Exa, the web search service         | The search words the model wrote, without your name or account | When Nod searches the web                   |
-| A website you open                  | The public URL, any approved step and the page's requests      | When Nod browses                            |
-| A speech service                    | Audio or text you send for a voice reply                       | When you use that voice                     |
-| `github.com/amr-ahmed-exe/nod`      | Update check, app version and platform                         | Windows update checks                       |
-| The feedback collector              | The report and any attachments you send                        | Only when one is configured and you send it |
+| Destination                         | What it receives                                                       | When                                                                                       |
+| ----------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Your model service                  | The conversation, tool results and the model's instructions            | Each model request                                                                         |
+| The connection service and Composio | App connection state and a connected app tool's call                   | When you use an app                                                                        |
+| A direct MCP server                 | The tool call and its input                                            | When you use that server                                                                   |
+| Telegram or WhatsApp                | Channel messages and replies                                           | When a channel is configured                                                               |
+| Exa, the web search service         | The search words the model wrote, without your name or account         | When Nod searches the web                                                                  |
+| A website you open                  | The public URL, any approved step and the page's requests              | When Nod browses                                                                           |
+| A connected speech service          | Each recording you send in Nod chat, and the text of each spoken reply | While an OpenAI, ElevenLabs or OpenRouter API key is connected, whichever voice you choose |
+| `huggingface.co`                    | A download request for the on-device speech model                      | The first recording without a connected speech service, or **Free voices → Download**      |
+| `github.com/amr-ahmed-exe/nod`      | Update check, app version and platform                                 | Windows update checks                                                                      |
+| The feedback collector              | The report and any attachments you send                                | Only when one is configured and you send it                                                |
 
 Nod doesn't add your chat text, files, memory or Vault values to an analytics payload because there is no analytics payload.
 
@@ -64,7 +65,7 @@ ZDR doesn't limit the permissions you grant to an app. Nod calls a connected too
 
 Feedback has no default recipient. Until an operator sets `NOD_FEEDBACK_URL` and `NOD_FEEDBACK_RECEIPT_URL_PREFIX`, **Report bug** says feedback isn't configured and sends nothing. When a collector is configured, a report goes to the recipient the dialog names. It includes a diagnostic report unless you untick it. The report can include recent messages and tool results, with known secrets and recognized personal details masked. It also includes technical details about your setup: operating system version, memory, time zone, the selected model, settings such as quiet hours and spending limits, recent failures, and the desktop startup and update log. Select **Review** to check it before you send. On desktop, the draft can include a screenshot of the Nod window; you can remove it.
 
-A bug report Nod drafts in chat sends Nod's written summary as you see it, without masking, plus the app version and platform. From the card in Nod it also sends the diagnostic report unless you untick it, and you can review it first. A reply in Telegram or WhatsApp sends the summary and those technical details, without the diagnostic report. Nothing goes until you select **Send report** or reply to send it.
+A bug report Nod drafts in chat sends Nod's written summary as you see it, without masking, plus the app version and platform. From the card in Nod it also sends the diagnostic report unless you untick it, and you can review it first. Nothing goes until you select **Send report**. You can't send a report from Telegram or WhatsApp.
 
 Your Nod runtime redacts the report before it goes to the recipient the dialog names. It masks the names, addresses, account identifiers, file paths and links it recognizes, and keeps technical values such as versions, error types and status codes. Redaction can miss personal details, so review the report before you send it. Nod omits encoded or structured text when it can't keep that text safe.
 

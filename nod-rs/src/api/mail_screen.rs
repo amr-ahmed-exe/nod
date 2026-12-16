@@ -412,18 +412,13 @@ fn parse_access(reply: &str) -> Option<bool> {
 fn ask_model(store: &Store, live: &Live, turn_id: &str, email: &Email) -> Result<bool, String> {
     let input =
         json!({ "email": { "from": email.from, "subject": email.subject, "text": email.text } });
-    let history = vec![("user".to_string(), input.to_string())];
-    let outcome =
-        crate::llm::complete_with_selection(store, None, None, Some(INSTRUCTIONS), &history)?;
-    super::usage::record_llm_usage(
-        store,
-        live,
-        (!turn_id.is_empty()).then_some(turn_id),
-        "mail_check",
-        "Mail safety check",
-        &outcome,
-    );
-    parse_access(&outcome.text).ok_or_else(|| "the check model gave no valid answer".to_string())
+    let call = super::usage::ModelCall {
+        turn_id: (!turn_id.is_empty()).then_some(turn_id),
+        ..super::usage::ModelCall::new("mail_check", "Mail safety check")
+    };
+    let reply =
+        super::usage::background_call(store, live, &call, INSTRUCTIONS, &input.to_string())?;
+    parse_access(&reply).ok_or_else(|| "the check model gave no valid answer".to_string())
 }
 
 fn failure(error: &str) -> Verdict {

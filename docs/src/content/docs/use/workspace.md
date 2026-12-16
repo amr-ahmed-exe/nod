@@ -114,7 +114,7 @@ Previews have size limits: 4 MB for text, Markdown, HTML and spreadsheets, 25 MB
 
 When Nod puts a full workspace file path in a link or inline code in a reply, the server checks the file and attaches it. The link opens the attachment. A path the server can't attach, such as a folder, a missing file or a location outside this conversation's workspace, stays as plain text and the rest of the reply still arrives. File paths in code blocks remain examples.
 
-Files Nod saves along the way stay private in the workspace until it shares them. Ask for one by name if you want it. Telegram and the WhatsApp QR connection receive shared files up to 50 MB each. With the WhatsApp Cloud API, open Nod to get files. See [Telegram and WhatsApp](/use/channels/).
+Files Nod saves along the way stay private in the workspace until it shares them. Ask for one by name if you want it. Telegram and WhatsApp receive text only, so open Nod to get files. See [Telegram and WhatsApp](/use/channels/).
 
 ## One workspace for all tasks
 

@@ -11,7 +11,7 @@ This page explains the words you'll meet in these docs. Select a term to read th
 
 | Term                                     | What it means                                                                                                                                    |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Conversation](/use/chat/)               | Your one ongoing chat with Nod. The app, Telegram and WhatsApp all show the same conversation, which engineering pages call the thread.          |
+| [Conversation](/use/chat/)               | Your one ongoing chat with Nod, shown in the desktop and web apps. Engineering pages call it the thread.                                         |
 | [Scheduled work](/use/tasks/)            | A schedule and its runs, plus tasks that chat handed long read-only work to. The **Scheduled** page shows them.                                  |
 | [Turn](/how-it-works/threads-and-turns/) | One run of Nod's work, started by your message or by a due schedule. Your chat runs one turn at a time; a schedule run uses the same bot thread. |
 | [Schedule](/use/schedules/)              | Work that runs at a set time or on repeat, such as every Friday at 5 pm. You set one up by asking Nod in plain words.                            |
@@ -36,7 +36,7 @@ This page explains the words you'll meet in these docs. Select a term to read th
 | [Connected app](/connect/apps/)      | An account Nod can use for you, such as Gmail, Calendar or Slack.                                                                                                     |
 | [Composio](/connect/apps/)           | The service Nod uses to connect many apps for you. You sign in to each app and choose what it can access.                                                             |
 | [MCP](/connect/mcp-api-cli/)         | Model Context Protocol, a standard way for an app to offer tools to an assistant. Notion, Linear and n8n connect through their own MCP servers.                       |
-| [Channel](/use/channels/)            | Another place to chat with Nod besides the app: Telegram or WhatsApp.                                                                                                 |
+| [Channel](/use/channels/)            | Telegram or WhatsApp, for quick questions, results and approvals. It doesn't share the app's conversation.                                                            |
 
 ## Safety and control
 

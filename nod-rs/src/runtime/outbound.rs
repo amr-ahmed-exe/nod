@@ -1,8 +1,8 @@
 use std::fmt;
-use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestClass {
@@ -142,6 +142,129 @@ impl OutboundTarget {
             .timeout_read(read_timeout)
             .user_agent("nod")
             .build()
+    }
+
+    pub fn pinned_stream(
+        &self,
+        connect_timeout: Duration,
+        deadline: Instant,
+    ) -> Result<DeadlineStream, OutboundError> {
+        let failed = |error: &dyn fmt::Display| {
+            OutboundError::new(
+                OutboundErrorClass::TransportFailed,
+                format!("Could not connect to {}: {error}", self.host),
+            )
+        };
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no pinned socket addresses");
+        for address in &self.resolved_ips {
+            let attempt = remaining(deadline)
+                .and_then(|left| TcpStream::connect_timeout(address, left.min(connect_timeout)));
+            match attempt {
+                Ok(tcp) => {
+                    let socket = DeadlineSocket { tcp, deadline };
+                    if self.scheme != "https" {
+                        return Ok(DeadlineStream::Plain(socket));
+                    }
+                    let name = rustls::pki_types::ServerName::try_from(self.host.clone())
+                        .map_err(|error| failed(&error))?;
+                    let session = rustls::ClientConnection::new(tls_config()?, name)
+                        .map_err(|error| failed(&error))?;
+                    return Ok(DeadlineStream::Tls(Box::new(rustls::StreamOwned::new(
+                        session, socket,
+                    ))));
+                }
+                Err(error) => last = error,
+            }
+        }
+        Err(failed(&last))
+    }
+}
+
+fn tls_config() -> Result<Arc<rustls::ClientConfig>, OutboundError> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|error| {
+        OutboundError::new(
+            OutboundErrorClass::TransportFailed,
+            format!("Could not prepare a secure connection: {error}"),
+        )
+    })?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
+fn timeout_kind(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        io::ErrorKind::TimedOut.into()
+    } else {
+        error
+    }
+}
+
+pub struct DeadlineSocket {
+    tcp: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineSocket {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.tcp.set_read_timeout(Some(remaining(self.deadline)?))?;
+        self.tcp.read(buffer).map_err(timeout_kind)
+    }
+}
+
+impl Write for DeadlineSocket {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.tcp
+            .set_write_timeout(Some(remaining(self.deadline)?))?;
+        self.tcp.write(buffer).map_err(timeout_kind)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush().map_err(timeout_kind)
+    }
+}
+
+pub enum DeadlineStream {
+    Plain(DeadlineSocket),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, DeadlineSocket>>),
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.read(buffer),
+            Self::Tls(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.write(buffer),
+            Self::Tls(stream) => stream.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(stream) => stream.flush(),
+            Self::Tls(stream) => stream.flush(),
+        }
     }
 }
 

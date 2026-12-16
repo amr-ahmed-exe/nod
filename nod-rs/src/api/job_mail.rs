@@ -586,27 +586,24 @@ fn label_mail(
         }
         None => return Label::Retry("the sign-in check returned no answer".to_string()),
     }
-    let history = vec![(
-        "user".to_string(),
-        super::job_mail_scan::label_input(mail, company),
-    )];
-    match crate::llm::complete_with_selection(
+    let call = super::usage::ModelCall {
+        turn_id: Some(turn_id),
+        ..super::usage::ModelCall::new("job", "Job mail")
+    };
+    match super::usage::background_call(
         store,
-        None,
-        None,
-        Some(super::job_mail_scan::LABEL_INSTRUCTIONS),
-        &history,
+        live,
+        &call,
+        super::job_mail_scan::LABEL_INSTRUCTIONS,
+        &super::job_mail_scan::label_input(mail, company),
     ) {
-        Ok(outcome) => {
-            super::usage::record_llm_usage(store, live, Some(turn_id), "job", "Job mail", &outcome);
-            match super::job_mail_scan::parse_label(&outcome.text) {
-                Some(label) => Label::Done { label, note: None },
-                None => Label::Done {
-                    label: "other".to_string(),
-                    note: Some("Labelled other because the model's label wasn't interview, rejection, other or unrelated.".to_string()),
-                },
-            }
-        }
+        Ok(reply) => match super::job_mail_scan::parse_label(&reply) {
+            Some(label) => Label::Done { label, note: None },
+            None => Label::Done {
+                label: "other".to_string(),
+                note: Some("Labelled other because the model's label wasn't interview, rejection, other or unrelated.".to_string()),
+            },
+        },
         Err(error) if error == crate::llm::DEMO => Label::Done {
             label: "other".to_string(),
             note: Some("Labelled other because no model is connected.".to_string()),

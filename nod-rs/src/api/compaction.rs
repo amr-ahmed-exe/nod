@@ -271,22 +271,13 @@ pub fn summarize_in_background(
 }
 
 fn ask(store: &Store, live: &Live, input: &str) -> Result<String, String> {
-    let outcome = crate::llm::complete_with_selection(
-        store,
-        None,
-        None,
-        Some(INSTRUCTIONS),
-        &[("user".to_string(), input.to_string())],
-    )?;
-    super::usage::record_llm_usage(
+    super::usage::background_call(
         store,
         live,
-        None,
-        "memory",
-        "Summarize the earlier part of a chat",
-        &outcome,
-    );
-    Ok(outcome.text)
+        &super::usage::ModelCall::new("memory", "Summarize the earlier part of a chat"),
+        INSTRUCTIONS,
+        input,
+    )
 }
 
 #[cfg(test)]

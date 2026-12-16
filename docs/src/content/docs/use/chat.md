@@ -7,7 +7,7 @@ sidebar:
 
 Chat is where you give Nod work, answer its questions and get the results.
 
-Nod keeps one ongoing conversation with you. The desktop app, the web app, Telegram and WhatsApp all add to that same conversation, so Nod remembers what you said in any of them.
+Nod keeps one ongoing conversation with you, shared by the desktop app and the web app. Telegram and WhatsApp are for quick questions: Nod answers each message there on its own, without this conversation's history. See [Telegram and WhatsApp](/use/channels/).
 
 Ask what Nod can do and it answers with four to six short lines, each with an example in your terms, says which need a connection or the desktop app, and offers one small task it can finish now. A bare greeting, a chat test or a first message that only sets a language or tone gets the same short offer in the same reply. The list covers only what this build does: research, files and pages in its workspace, connected apps, the browser, schedules and tasks, memory, Telegram and WhatsApp, voice, bots, and local files on the desktop. It says where a missing tool works instead of saying Nod can't.
 
@@ -23,11 +23,9 @@ Pasted text stays literal by default. Nod uses the clipboard's plain text even w
 
 Messages can contain up to 100,000 characters. Some emoji and symbols count as two characters toward this limit. If your text is longer, the composer keeps your draft and asks you to shorten it or attach the content as a file.
 
-Web and desktop chat limit text message attempts to 120 per minute and audio message attempts to 120 per minute. If you reach either limit, wait and send again.
-
 Use the formatting toolbar to add underline, links, and other formatting to typed or pasted text. To link a selection within one paragraph, paste a single URL beginning with `https://` or `http://`. Code stays literal, including text that looks like a link or a code fence.
 
-- **Attach files.** Select **Attach files**, press Command+U on Mac or Ctrl+U on Windows and Linux while writing a message, paste an image or drop files anywhere in the conversation. Each file stays inside the composer while it uploads. Select it to open the same file viewer used for sent attachments, or retry or remove a failed upload. Each file can be 90 MB or smaller. Nod gets a copy in its [workspace](/use/workspace/). It sees PNG, JPEG and WebP images directly, up to 3.75 MB each and 16 MB per message, unless the model you chose can't read images.
+- **Attach files.** Select **Attach files**, press Command+U on Mac or Ctrl+U on Windows and Linux while writing a message, paste an image or drop files anywhere in the conversation. Each file stays inside the composer while it uploads. Select it to open the same file viewer used for sent attachments, or retry or remove a failed upload. Each file can be 16 MB or smaller. Nod gets a copy in its [workspace](/use/workspace/), and the model gets the file's name and path. The model doesn't see the picture in an image you attach, so describe what matters in your message. See [Images](/connect/models/#images).
 - **Reply to a message.** Hover over a message and select **Reply**. On touch screens or in a narrow chat, hold or right-click the bubble to open **Reply**, **React** and **Copy**. You can also focus a message and press Shift+F10. Replies show a formatted excerpt in the composer and sent reply. Select it to jump to the original message, then select **Return to previous position** to go back. To see the time inside the bottom-right corner of a bubble, hover over the message, focus one of its controls, or tap its text.
 
 Your unfinished draft stays on this device for your account and conversation. After a reload, Nod restores its text, reply target, and available uploaded files. It checks saved files before you can send them. If a check fails, select **Retry** or remove the file. An interrupted upload needs the original file again. Private entry values and recognized verification replies are excluded. A file that exceeds the limit is rejected individually; other valid files stay attached. Removing an uploaded draft file offers **Undo**.
@@ -46,23 +44,35 @@ Action confirmation cards show the action status after you answer. [Usage](/use/
 
 Press and hold the microphone beside the send button and allow microphone access. Release to finish recording, then select **Send**. You can also press Ctrl+D to start recording, then press it again to stop into preview. The shortcut does not send the message or replace an existing preview. To listen first, select **Preview**. You can discard the recording before sending. Recordings can be up to five minutes long. They stay in this window until you send them and are not restored after a reload.
 
-Recording works without setting up a voice provider. Nod reuses a connected transcription service when available. Otherwise, the first recording starts an automatic download of the local transcription model, about 80 MB, on the computer hosting Nod. You can record and preview while it prepares. Send waits until preparation finishes; **Cancel sending** keeps your recording and caption. If preparation fails, send again to retry. Discarding the recording or leaving chat cancels its preparation request. This does not download reply voices or change your chosen voice.
+Recording works without setting up a voice provider. Nod turns each recording into text with the first connected service in this order: OpenAI, ElevenLabs, OpenRouter. Each one needs an API key. A ChatGPT or Claude subscription alone doesn't include transcription, and Nod skips a connection marked as needing attention. Nod picks one service before it sends the audio, and a failed request doesn't go to another service.
+
+Nod uses `gpt-transcribe` on OpenAI, `scribe_v2` on ElevenLabs and `openai/gpt-transcribe` on OpenRouter. You can't change the transcription model. Your chat model and the voice you choose for replies don't affect it.
+
+Without a connected service, Nod transcribes on the computer that runs it. The first recording downloads the speech model, about 290 MB. You can record and preview while it downloads. Send waits until the model is ready; **Cancel sending** keeps your recording and caption. If the download fails, send again to retry.
+
+:::caution[A connected speech service gets your recordings]
+No setting keeps transcription on your computer while an OpenAI, ElevenLabs or OpenRouter API key is connected. To keep recordings local, disconnect those keys before you record.
+:::
 
 Right-click the microphone to choose an input. Before you grant browser access, the menu only offers **Allow microphone access**. Device choices appear after access is granted. With the microphone focused, press Shift+F10 or Alt+Down to open the same settings. Nod remembers your choice in this browser. If that microphone is disconnected, Nod uses your system default.
 
-Your message shows the recording and any caption you typed. Nod keeps an internal transcript for private verification and action authorization; the generated transcript is not shown in the message. Models marked **Audio input**, currently **GPT Audio 1.5** through an OpenAI API connection, also receive the actual recording. Text-only models use the transcript. If sending fails, your recording and typed text remain available. A recording that answers a private verification request is handled privately instead of being added to the conversation.
+Your message shows the recording and any caption you typed, but not the transcript. Your chat model gets the transcript and the caption. No model in this build listens to the recording itself. If sending fails, your recording and typed text remain available.
 
-An audio model's **Text support** label shows its companion from the same connection. Requests to the selected model without recordings, including a new text conversation, trust checks and session summaries, use that companion. Background work can still use a smaller model from the same connection. Follow-ups that still include recent recordings use the audio model. Your saved model selection stays unchanged. An audio model is unavailable when its connection has no text companion.
+In **Settings → Voice & audio**, open **Voice** to search available voices and compare samples. Changes apply immediately; a failed save restores the previous choice.
 
-With **Auto**, Nod chooses when a spoken reply helps. Ask it to answer in audio notes to keep a conversation in that format, or ask for text when you prefer reading. Select **Play audio** to listen; replies do not play automatically.
+**Spoken replies** sets when Nod adds audio to a chat reply:
 
-In **Settings → Voice & audio**, open **Voice** to search available voices and compare samples. Set **Spoken replies** to **Auto**, **After audio**, **Always**, or **Off**. Changes apply immediately; a failed save restores the previous choice. Off stops automatic spoken replies, but you can still explicitly request an audio file.
+- **Auto** and **After audio** speak only the reply to a recording. Both work the same way in this build.
+- **Always** speaks every chat reply.
+- **Off** speaks none.
+
+Asking for a spoken reply in a message doesn't change this setting. Task results, schedule results, and messages in Telegram and WhatsApp stay written. Nod speaks up to the first 4,096 characters of a reply. If the voice service fails, you get the written reply without audio and without an error. Select **Play audio** to listen; replies don't play automatically.
 
 The **Microphone** control uses the same device preference as the chat composer. Select **Allow access** before choosing a device. Nod only requests permission when you select that action. Recording audio messages doesn't require setting up a spoken-reply voice.
 
-**Automatic** uses the first connected speech service in this order: OpenRouter, OpenAI, ElevenLabs, then downloaded free voices. Multilingual voices follow the reply's language. For voices with a specific language, **Automatic** chooses a matching voice from that service. If the language is unclear or unsupported, it keeps the service's default. When the language is clear and none of the available voices speaks it, Nod sends no audio rather than mispronouncing the reply, and the written reply stays. A voice you pick yourself is always used. Select **Automatic** in the voice picker to restore this behavior. This default can change when your connections or provider's voice list change. To keep a particular voice, select it in the picker. Your chat model stays unchanged. Cloud speech uses the provider's credits; a chat subscription alone does not include it.
+**Automatic** uses the first connected service in this order: ElevenLabs with the first voice in your account, OpenRouter with Sarah, then OpenAI with Coral. These voices are multilingual, so they speak the language of the reply. This default can change when your connections or your ElevenLabs voices change. To keep one voice, select it in the picker. Select **Automatic** to go back. Your chat model stays unchanged. Cloud speech uses the provider's credits; a chat subscription alone doesn't include it.
 
-Native audio keeps the two most recent recording messages available across follow-ups and session compaction. Older recordings remain saved and their transcripts provide conversation context. Each recording is limited to five minutes and 25 MB. Browser recordings are converted to WAV for compatible models; externally uploaded native audio supports WAV, WebM, Ogg and MP3. Audio input uses the selected model's API credits, separately from your chosen spoken-reply voice.
+Each recording is limited to five minutes and 25 MB. Sent recordings stay saved in the conversation.
 
 Existing speech connections make their voices available in the picker. Open a provider under **Connections** or **More voices** to manage access. Connect OpenRouter with an API key for ElevenLabs and Kokoro voices, or connect ElevenLabs or OpenAI with an API key. OpenRouter doesn't need a separate ElevenLabs key. OpenAI speech requires API access, separate from a ChatGPT plan. Connecting a provider returns you to the chooser without selecting a voice for you.
 
@@ -70,7 +80,11 @@ A direct ElevenLabs connection brings in voices saved in your account. Give the 
 
 ElevenLabs and OpenAI voices are multilingual: they speak the language of the reply. Kokoro voices have a specific language, shown beside their name. Through OpenRouter, Kokoro offers English, Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese and Mandarin Chinese. Choose a specific voice to keep it across replies, or **Automatic** to follow the conversation language. Changing a voice doesn't change the language Nod writes in.
 
-Under **Free voices**, select **Download** for a one-time download of about 180 MB, with no account needed. The chooser shows download progress, then preparation. Voices become selectable only when preparation completes. You can cancel your download or retry a failed attempt; your current voice stays selected. Local replies offer English, Spanish, French, Hindi, Italian and Brazilian Portuguese voices. Downloads need an internet connection; downloaded voices run on the computer hosting nod. Choose a local assistant voice to keep both transcription and replies local, including when you have an API connection. Local speech can take longer on slower computers. A ChatGPT or Claude subscription alone does not include those providers' speech APIs.
+OpenAI voices use `gpt-realtime-2.1-mini` through OpenAI's Realtime API, because OpenAI [shuts down its earlier speech models](https://developers.openai.com/api/docs/deprecations#2026-10-01-text-to-speech-models) on January 6, 2027. The OpenAI project behind your key needs access to that model. The model is instructed to read the text word for word, but it is a conversational model, so the audio can occasionally differ from the written reply. OpenAI speech is saved as WAV, which is larger than the MP3 files from other cloud voices, and generation stops after 90 seconds or 50 MB. When OpenAI refuses a voice sample, Nod shows OpenAI's reason. The Realtime API doesn't offer Fable, Nova or Onyx. If you saved one of them, **Voice** says it is unavailable and spoken replies use **Automatic** until you choose another voice.
+
+:::caution[Free voices don't speak yet]
+This build has no on-device reply voices, so spoken replies need a connected ElevenLabs, OpenRouter or OpenAI API key. The picker still shows **Free voices**, but **Download** gets only the transcription model, about 290 MB rather than the 180 MB it names, and adds no voice.
+:::
 
 ## See visual answers
 
@@ -80,7 +94,7 @@ Each visual appears as a single preview. Hover over it or focus it with the keyb
 
 When the file panel has more than one file, select the filename at the top to switch files. You can also use the previous and next buttons.
 
-When nod suggests apps to connect, it lists up to three below its message, each with a **Connect** button. Connect starts sign-in right there in the chat, the same as the email step in onboarding. If the app list fails to load, select **Try again** below the message. If catalog access is unavailable, select **Open Apps** to see the available connections. In Telegram and WhatsApp, nod names the apps to connect in [Apps](/connect/apps/) instead.
+When nod suggests apps to connect, it lists up to three below its message, each with a **Connect** button. Connect starts sign-in right there in the chat, the same as the email step in onboarding. If the app list fails to load, select **Try again** below the message. If catalog access is unavailable, select **Open Apps** to see the available connections.
 
 Location cards pair a numbered overview with a list of places. Select a marker or place, then **Open in Maps** to open its marked location in OpenStreetMap. Select **Map** to load the selected place's street map in chat, or **Overview** to return to relative positions. Maps load only when you choose. With a marker or place focused, use the arrow keys to change selection. A place's **Source** link opens its supplied reference separately.
 
@@ -98,7 +112,7 @@ Charts use bars for comparisons, lines for trends, and pie or donut charts for p
 
 Nod checks every card before it shows one. A card must fit in 24 KB, use only public HTTPS links, keep its text short, and match its type: a comparison needs one value per column, a diagram's steps need unique ids and connections between existing steps, a chart's lines share their labels, a booking's rating cannot exceed its scale, and a connecting flight describes each change. A card with any problem is dropped, and the model is told every problem so it can send a corrected card. Nod uses plain text for advice, explanations and one or two simple items.
 
-Telegram and WhatsApp receive the answer and visual details as text, with source links, even when the card has no accompanying message. Locations keep their marked map links. Flights keep their separate journey details and booking references. Telegram and the WhatsApp QR connection also receive image attachments up to 50 MB each. The WhatsApp Cloud API receives PNG and JPEG images up to 5 MB each. If a file cannot be delivered in the channel, the answer points you back to nod to open it. Interactive visuals stay in nod's chat.
+Cards, images and other files stay in Nod's chat. Telegram and WhatsApp receive only the text of a message, without the card's details.
 
 ## Listen to audio
 
@@ -162,12 +176,9 @@ In the sidebar, the Chat item shows a moving dot while Nod works and a solid dot
 
 ### In Telegram and WhatsApp
 
-- **typing…** shows while Nod works on something you asked for, and stays on during slow steps.
-- A message you send while Nod works gets a 👀 reaction until Nod reads it.
-- Telegram also shows a quoted progress section when its first message [supports live updates](/use/channels/#while-nod-works). Named steps use your conversation language; fallbacks such as **Using Gmail** or **Running code**, and retry notes, are in English. Telegram doesn't show the **Waiting for** line. A longer request has one short opening message so the progress has a place to update; a saved task uses its start message.
-- WhatsApp Business Cloud connections stop typing when the 24-hour reply window closes. QR connections have no such limit.
+Nod shows no progress in these apps. Telegram shows **typing…** only just before the reply arrives. See [While Nod works](/use/channels/#while-nod-works).
 
-None of these send a notification. See [Message cadence](/how-it-works/agent-runtime/). A file Nod shares is attached to its next answer, or sent on its own when none follows.
+### When a request becomes a task
 
 Reply to a task's message to continue that task. A message without a reply target goes to the main chat. If it clearly changes an existing task, Nod sends your message to that task. If the target is unclear, Nod asks which task you mean.
 
@@ -193,14 +204,15 @@ When a task needs a decision, an approval or your help in its browser, it asks a
 
 For a question with a few useful answers, Nod shows the question as a card with its choices, each marked A, B, C, one line each. Select a choice to send it as a reply to that question, even when a newer question appears below it. When Nod says you can pick one or more, select every choice that fits, add your own in **Type your own answer** if you like, then select **Done** or press Enter.
 
-To answer in your own words, type in **Type your own answer** at the bottom of the card, then press Enter or the send arrow that appears; on a card where you can pick several, press Enter or select **Done**. To attach files or write at length, reply to the question from the message box instead. After your answer is sent, the card keeps only what you chose or wrote, in place of a separate reply. An answer with a file or a voice recording appears as your own message below the question instead. Stopped or replaced questions no longer offer choices. Telegram and WhatsApp show the choices as text, which you can reply to normally.
-An approval appears as a card with a short title and the exact action. In web and desktop, choose **Allow once** or **Deny**. In Telegram, use the two buttons; WhatsApp uses a written reply. The card is single use. A browser step whose page or control changed is refused, not retried.
+To answer in your own words, type in **Type your own answer** at the bottom of the card, then press Enter or the send arrow that appears; on a card where you can pick several, press Enter or select **Done**. To attach files or write at length, reply to the question from the message box instead. After your answer is sent, the card keeps only what you chose or wrote, in place of a separate reply. An answer with a file or a voice recording appears as your own message below the question instead. Stopped or replaced questions no longer offer choices. Telegram and WhatsApp show the choices as a numbered list; answer there with a number or the exact text of a choice.
+
+An approval appears as a card with a short title and the exact action. In web and desktop, choose **Allow once** or **Deny**. In Telegram, use the two buttons or type yes or no; WhatsApp uses a written reply. The card is single use. A browser step whose page or control changed is refused, not retried.
 
 Nod doesn't ask for passwords or card numbers in chat. Vault stores them for you but doesn't fill Nod's browser. Use your own browser for a sign-in. See [Vault](/trust/vault/).
 
 ## Start a fresh chat
 
-Send `/clear` as a text message without attachments or a recording to start fresh chat context and a clean view. This command works without a model connection on the web, desktop, Telegram and WhatsApp.
+Send `/clear` as a text message without attachments or a recording to start fresh chat context and a clean view. This command works in the web and desktop apps, without a model connection. Telegram and WhatsApp have no `/clear`.
 
 Nod stops work in the main chat. Independent tasks keep running, and saved task and schedule instructions stay valid. Files, apps, Vault, memory, schedules and settings stay. Previous messages remain available in chat search. The next message starts with fresh model context; automatic related-chat recall also starts at this point.
 
@@ -216,7 +228,7 @@ The main Stop control ends active work, cancels queued messages and open questio
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 
-You can also tell Nod in the main chat, from any app, for example "stop everything" or "stop the hotel search". Nod stops every task, scheduled run and app check, or only the task you name, and tells you what it stopped. Nod reads your message after its current step, or after its current reply if you write from another app. For an immediate stop, use the Stop control, or `/stop` in Telegram.
+You can also tell Nod in the main chat, for example "stop everything" or "stop the hotel search". Nod stops every task, scheduled run and app check, or only the task you name, and tells you what it stopped. Nod reads your message after its current step. For an immediate stop, use the Stop control. You can't stop work from Telegram or WhatsApp.
 
 When a run you started stops on an error or on your spending limit, Nod tells you what failed in the main chat or as a reply to the affected task. For a failed agent model request, Nod shows the provider and model that handled it, the service's specific reason and status, and useful details after removing secrets.
 
@@ -246,7 +258,7 @@ In the desktop app, hold Command on a Mac or Ctrl on Windows and Linux to reveal
 
 ## React to messages
 
-Nod sometimes reacts to your messages too, such as ✅ when you say yes to something it offered or ❤️ when you thank it. It reacts only now and then, and a reaction never replaces its reply.
+Hover over a message from Nod and select **React** to add an emoji. Select the same emoji again to remove it. A reaction is a mark for you: Nod doesn't see it or answer it, and it doesn't approve an action. Nod doesn't react to your messages.
 
 ## Open links in replies
 
@@ -268,13 +280,13 @@ Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **
 
 This build has no public page for links to Nod screens, so a screen link in Telegram or WhatsApp doesn't open Nod. Open the named screen in Nod on your computer. Copied card text names the screen, such as `Nod > Usage`, instead of a link.
 
-You can also ask Nod to change supported settings from any channel. For example, ask it to use a connected model, for chat, schedules, one schedule, one task or its own work, set quiet hours, change the time zone or clock format, or set a spending limit. Nod uses its tools and reports the saved result. It asks when your request does not identify the target or value. Device settings, such as launch at login, still need the app.
+In the Nod app's chat, you can also ask Nod to create, change, pause, resume or delete a [schedule](/use/schedules/), and to add, change or archive a [bot](/use/bots/). Change other settings, such as the model, quiet hours or the time zone, in **Settings**. Nod can't change settings from a Telegram or WhatsApp message.
 
 Links stay inline in the reply. Hover over a link, or focus it with the keyboard, to see its full address. Select a link, or press Enter while it is focused, to open its page. In the desktop app, right-click a link and choose **Copy link address** to copy its destination. Nod sends Telegram and WhatsApp replies with link previews turned off.
 
 ## Replies go back where you wrote
 
-Nod answers each request in the app you sent it from. A message from Telegram gets its reply on Telegram. Everything also appears in the chat in Nod's own app. See [Telegram and WhatsApp](/use/channels/).
+Nod answers each message in the app you sent it from. A message from Telegram gets its reply on Telegram. Nod's reply also appears in the chat in Nod's own app, but your message from Telegram or WhatsApp doesn't. See [Telegram and WhatsApp](/use/channels/).
 
 ## Report a bug
 
@@ -286,7 +298,7 @@ When something in Nod itself fails, or you tell Nod that something in Nod isn't 
 
 A request, task or schedule run that stops on an unexpected error outside the model connection ends with the same card. Its short summary names the error's code or type when it has one, such as `EADDRINUSE`. The full error goes in the diagnostic report, not the summary. When the computer runs out of disk space, Nod says so and asks you to free up space, without a card. When Nod loses the connection to a service it runs on your computer, it says so and asks you to restart Nod. A model connection failure links to **Settings > Models** instead. A reply the model cut off at its output limit offers no bug report either: say continue to pick up where it stopped, or choose a model with a larger output limit in **Settings > Models**.
 
-In Telegram and WhatsApp, the draft arrives as text. Reply "send" to share the summary, without a diagnostic report, since you can't review one there. To add the report, send the same draft from its card in Nod on your computer. Nod sends it only when your reply clearly asks for that, and otherwise asks you to confirm first. Nothing is sent until you click **Send report** or reply to send it.
+You can't send a bug report from Telegram or WhatsApp. Nothing is sent until you click **Send report** in Nod.
 
 **Include diagnostic report** starts selected for every feedback category until you change it. It adds recent messages, tool inputs and results, errors, and app activity to help fix problems and improve Nod. Known secrets and recognized personal details are masked, but redaction can miss information.
 

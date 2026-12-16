@@ -198,8 +198,14 @@ mod tests {
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
     use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::sync::Arc;
+    use std::time::Duration;
     use tiny_http::{Header, Response, Server};
+    use tungstenite::handshake::server::{Request as UpgradeRequest, Response as UpgradeReply};
+    use tungstenite::protocol::CloseFrame;
+    use tungstenite::{Message, WebSocket};
 
     fn call(
         store: &Arc<Store>,
@@ -225,22 +231,9 @@ mod tests {
         handle(&ctx).expect("handled")
     }
 
-    #[test]
-    fn speech_preview_calls_the_configured_openai_connection() {
-        let server = Server::http("127.0.0.1:0").unwrap();
-        let port = server.server_addr().to_ip().unwrap().port();
-        let handle = std::thread::spawn(move || {
-            let mut request = server.recv().unwrap();
-            let mut body = String::new();
-            let _ = request.as_reader().read_to_string(&mut body);
-            assert!(body.contains("\"voice\":\"nova\""), "{body}");
-            assert!(body.contains("\"model\":\"gpt-4o-mini-tts\""), "{body}");
-            let mut response =
-                Response::from_data(vec![0xff, 0xfb, 0x90, 0x64]).with_status_code(200);
-            response.add_header(Header::from_bytes("Content-Type", "audio/mpeg").unwrap());
-            let _ = request.respond(response);
-        });
+    const OPENAI_KEY: &str = "sk-synthetic-speech-key";
 
+    fn openai_store(port: u16) -> Arc<Store> {
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::api::seed(&store);
         store.set_setting(
@@ -250,7 +243,7 @@ mod tests {
                     "id": "c",
                     "provider": "openai",
                     "url": format!("http://127.0.0.1:{port}/v1"),
-                    "key": "sk-test",
+                    "key": OPENAI_KEY,
                     "status": "connected",
                     "models": []
                 }],
@@ -260,6 +253,88 @@ mod tests {
                 "light": null
             }),
         );
+        store
+    }
+
+    fn listen() -> (TcpListener, u16) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn accept_realtime(listener: &TcpListener) -> (WebSocket<TcpStream>, Value) {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept_hdr(
+            stream,
+            |request: &UpgradeRequest, response: UpgradeReply| {
+                assert_eq!(
+                    request.uri().to_string(),
+                    "/v1/realtime?model=gpt-realtime-2.1-mini"
+                );
+                assert_eq!(
+                    request.headers()["Authorization"],
+                    format!("Bearer {OPENAI_KEY}")
+                );
+                Ok(response)
+            },
+        )
+        .unwrap();
+        let sent = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        (socket, sent)
+    }
+
+    fn send(socket: &mut WebSocket<TcpStream>, event: Value) {
+        let _ = socket.send(Message::text(event.to_string()));
+    }
+
+    fn delta(samples: &[u8]) -> Value {
+        json!({
+            "type": "response.output_audio.delta",
+            "delta": crate::util::base64_encode(samples)
+        })
+    }
+
+    fn speak_to(port: u16, timeout: Duration, max_bytes: usize) -> Result<Vec<u8>, String> {
+        crate::realtime_speech::speak(&crate::realtime_speech::Request {
+            base_url: &format!("http://127.0.0.1:{port}/v1"),
+            key: OPENAI_KEY,
+            voice: "sage",
+            text: "Synthetic text.",
+            connect_timeout: timeout,
+            timeout,
+            max_bytes,
+        })
+    }
+
+    #[test]
+    fn speech_preview_calls_the_configured_openai_connection() {
+        let (listener, port) = listen();
+        let handle = std::thread::spawn(move || {
+            let (mut socket, sent) = accept_realtime(&listener);
+            assert_eq!(sent["type"], json!("response.create"));
+            let response = &sent["response"];
+            assert_eq!(response["output_modalities"], json!(["audio"]));
+            assert_eq!(
+                response["audio"]["output"],
+                json!({ "format": { "type": "audio/pcm", "rate": 24000 }, "voice": "sage" })
+            );
+            assert!(
+                response["instructions"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(PREVIEWS[0].1)
+            );
+            send(&mut socket, json!({ "type": "session.created" }));
+            send(&mut socket, delta(&[1, 2, 3]));
+            send(&mut socket, delta(&[4]));
+            send(
+                &mut socket,
+                json!({ "type": "response.done", "response": { "status": "completed" } }),
+            );
+        });
+
+        let store = openai_store(port);
         let live = Arc::new(Live::default());
         let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
 
@@ -275,12 +350,20 @@ mod tests {
             &runtime,
             "POST",
             "/api/speech/preview",
-            json!({ "voice": "openai:nova", "locale": "en-US" }),
+            json!({ "voice": "openai:sage", "locale": "en-US" }),
         );
         assert_eq!(preview.status, 200, "{:?}", preview.body);
         let (bytes, mime) = preview.raw.expect("audio");
-        assert_eq!(mime, "audio/mpeg");
-        assert_eq!(bytes, vec![0xff, 0xfb, 0x90, 0x64]);
+        assert_eq!(mime, "audio/wav");
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(bytes[4..8], 40u32.to_le_bytes());
+        assert_eq!(&bytes[8..16], b"WAVEfmt ");
+        assert_eq!(bytes[22..24], 1u16.to_le_bytes());
+        assert_eq!(bytes[24..28], 24_000u32.to_le_bytes());
+        assert_eq!(bytes[34..36], 16u16.to_le_bytes());
+        assert_eq!(&bytes[36..40], b"data");
+        assert_eq!(bytes[40..44], 4u32.to_le_bytes());
+        assert_eq!(bytes[44..], [1, 2, 3, 4]);
 
         let prepare = call(
             &store,
@@ -299,7 +382,7 @@ mod tests {
             let mut request = server.recv().unwrap();
             let mut body = String::new();
             let _ = request.as_reader().read_to_string(&mut body);
-            assert!(body.contains("whisper-1"), "{body}");
+            assert!(body.contains("\r\n\r\ngpt-transcribe\r\n"), "{body}");
             let mut response = Response::from_string("{\"text\":\"hello from audio\"}");
             response.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
             let _ = request.respond(response);
@@ -325,6 +408,117 @@ mod tests {
         handle.join().unwrap();
         audio_handle.join().unwrap();
         assert_eq!(audio.unwrap(), "hello from audio");
+    }
+
+    #[test]
+    fn openai_speech_keeps_the_reason_for_a_refused_request() {
+        let (listener, port) = listen();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            while !received.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8; 1];
+                stream.read_exact(&mut byte).unwrap();
+                received.push(byte[0]);
+            }
+            let body = json!({ "error": {
+                "message": format!("Incorrect API key provided: {OPENAI_KEY}."),
+                "type": "invalid_request_error",
+                "code": "invalid_api_key"
+            }})
+            .to_string();
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            stream.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            stream.write_all(body.as_bytes()).unwrap();
+
+            for event in [
+                json!({ "type": "error", "error": {
+                    "message": "The model is not available to this project.",
+                    "type": "invalid_request_error",
+                    "code": "model_not_found"
+                }}),
+                json!({ "type": "response.done", "response": {
+                    "status": "failed",
+                    "status_details": { "error": {
+                        "message": "You exceeded your current quota.",
+                        "type": "insufficient_quota",
+                        "code": "insufficient_quota"
+                    }}
+                }}),
+                json!({ "type": "response.done", "response": {
+                    "status": "incomplete",
+                    "status_details": { "reason": "content_filter" }
+                }}),
+            ] {
+                let (mut socket, _) = accept_realtime(&listener);
+                send(&mut socket, delta(&[1, 2]));
+                send(&mut socket, event);
+            }
+            let (mut socket, _) = accept_realtime(&listener);
+            let _ = socket.close(Some(CloseFrame {
+                code: 3000.into(),
+                reason: "session rejected".into(),
+            }));
+            while socket.read().is_ok() {}
+        });
+        let store = openai_store(port);
+        let speak =
+            || crate::speech::synthesize(&store, "Synthetic text.", "openai:sage").unwrap_err();
+
+        let unauthorized = speak();
+        assert!(
+            unauthorized.contains("(401): Incorrect API key provided"),
+            "{unauthorized}"
+        );
+        assert!(unauthorized.contains("invalid_api_key"), "{unauthorized}");
+        assert!(!unauthorized.contains(OPENAI_KEY), "{unauthorized}");
+        let missing = speak();
+        assert!(
+            missing.contains("The model is not available to this project."),
+            "{missing}"
+        );
+        assert!(missing.contains("model_not_found"), "{missing}");
+        let quota = speak();
+        assert!(
+            quota.contains("You exceeded your current quota."),
+            "{quota}"
+        );
+        assert!(speak().contains("incomplete (content_filter)"));
+        let closed = speak();
+        assert!(closed.contains("(3000): session rejected"), "{closed}");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn openai_speech_stops_at_its_size_and_time_limits() {
+        let (listener, port) = listen();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let (mut large, _) = accept_realtime(&listener);
+            send(&mut large, delta(&[0; 64]));
+            let (mut stalled, _) = accept_realtime(&listener);
+            while held.recv_timeout(Duration::from_millis(50)).is_err() {
+                send(&mut stalled, delta(&[0; 2]));
+            }
+        });
+
+        let large = speak_to(port, Duration::from_secs(30), 100).unwrap_err();
+        assert!(large.contains("OpenAI returned more than"), "{large}");
+        let started = std::time::Instant::now();
+        let stalled = speak_to(port, Duration::from_secs(1), 1024 * 1024).unwrap_err();
+        assert!(stalled.contains("within 1 seconds"), "{stalled}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        release.send(()).unwrap();
+        handle.join().unwrap();
     }
 
     #[test]

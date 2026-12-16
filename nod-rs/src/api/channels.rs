@@ -2927,15 +2927,17 @@ fn answer_channel(
         .map(|bot| doc_text(&bot, "id"))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| bots::MAIN_BOT_ID.to_string());
-    let system = bots::build_system_prompt(store, &bot_id, false);
-    match crate::llm::complete_with_selection(
-        store,
-        None,
-        None,
-        Some(&system),
-        &[("user".to_string(), text.to_string())],
-    ) {
-        Ok(output) => output.text,
+    let mut system = bots::build_system_prompt(store, &bot_id, false);
+    match super::usage::chat_limit_note(store) {
+        Ok(note) => system.push_str(&note.unwrap_or_default()),
+        Err(error) => return format!("Could not answer right now: {error}"),
+    }
+    let call = super::usage::ModelCall {
+        channel: channel.split(':').next().unwrap_or_default(),
+        ..super::usage::ModelCall::new("chat", text)
+    };
+    match super::usage::recorded_call(store, live, &call, &system, text) {
+        Ok(answer) => answer,
         Err(error) if error == crate::llm::DEMO => crate::llm::demo_reply(text),
         Err(error) => format!("Could not answer right now: {error}"),
     }
@@ -4954,5 +4956,24 @@ mod tests {
         assert!(body.ends_with(question));
         assert!(body.contains(REPLY_CUT));
         assert_eq!(reply_with_extras("Short", "", TELEGRAM_LIMIT), "Short");
+    }
+
+    #[test]
+    fn a_channel_answer_is_recorded_in_usage_and_still_comes_at_the_limit() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::new());
+        crate::api::seed(&store);
+        let requests = crate::api::usage::test_support::priced_model(&store);
+        let answer = || answer_channel(&store, &live, "How are you?", "telegram:private-id", None);
+        assert_eq!(answer(), "A short answer.");
+        let usage = store.all("usage_entries");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["inputTokens"], json!(1000));
+        assert!(usage[0]["costUsd"].as_f64().unwrap() > 0.0);
+        assert_eq!(usage[0]["channel"], json!("telegram"));
+        assert!(!usage[0].to_string().contains("private-id"));
+        crate::api::usage::test_support::reach_limit(&store);
+        assert_eq!(answer(), "A short answer.");
+        assert!(requests.lock().unwrap()[1].contains("$25"));
     }
 }
