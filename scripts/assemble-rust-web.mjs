@@ -25,7 +25,6 @@ const setupFileMappings = [
   ['setup.js', 'setup.js'],
   ['setup.css', 'setup.css'],
   ['styles.css', 'styles.css'],
-  ['Geist-Variable.woff2', 'Geist-Variable.woff2'],
 ];
 
 function sha256Hex(buffer) {

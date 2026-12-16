@@ -1,6 +1,6 @@
 @font-face {
-  font-family: 'Geist';
-  src: url('./Geist-Variable.woff2') format('woff2');
+  font-family: 'Inter Variable';
+  src: url('./fonts/InterVariable.woff2') format('woff2');
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -8,16 +8,14 @@
 :root {
   --desktop-titlebar-height: 40px;
   font:
-    14px/1.5 'Geist',
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
+    14px/1.5 'Inter Variable',
+    system-ui,
     sans-serif;
   font-synthesis: none;
   font-feature-settings: 'liga' 1;
   -webkit-font-smoothing: antialiased;
-  color: var(--foreground);
-  background: var(--canvas);
+  color: var(--color-text);
+  background: var(--color-bg-page);
 }
 * {
   box-sizing: border-box;
@@ -55,12 +53,12 @@ body {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
   cursor: pointer;
 }
 .desktop-window-btn:hover {
   background: var(--hover);
-  color: var(--foreground);
+  color: var(--color-text);
 }
 .desktop-window-btn.is-close:hover {
   background: #c42b1c;
@@ -154,7 +152,7 @@ button:focus-visible {
   padding: 8px 12px;
   border: 0;
   background: transparent;
-  color: var(--foreground);
+  color: var(--color-text);
   font-size: var(--text-control);
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -214,7 +212,7 @@ button:focus-visible {
 
 .server-form > p {
   margin: 0 0 24px;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 
 .server-form label {
@@ -225,12 +223,12 @@ button:focus-visible {
 
 .server-form input {
   width: 100%;
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border-secondary);
   border-radius: 10px;
   padding: 12px;
   font: inherit;
-  background: var(--canvas);
-  color: var(--foreground);
+  background: var(--color-bg-page);
+  color: var(--color-text);
 }
 
 .server-form input:focus-visible {
@@ -252,8 +250,8 @@ button:focus-visible {
   border: 0;
   border-radius: 999px;
   padding: 12px 20px;
-  background: var(--foreground);
-  color: var(--canvas);
+  background: var(--color-bg-inverse);
+  color: var(--color-text-inverse);
   font-weight: 500;
 }
 
@@ -266,5 +264,5 @@ button:focus-visible {
   border: 0;
   padding: 4px 0;
   background: transparent;
-  color: var(--foreground);
+  color: var(--color-text);
 }

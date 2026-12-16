@@ -509,7 +509,7 @@ mod desktop_app {
             .and_then(Value::as_str)
             .unwrap_or("dark");
         let initial_bg: (u8, u8, u8, u8) = match initial_theme {
-            "light" => (250, 250, 250, 255),
+            "light" => (253, 253, 253, 255),
             "amoled" => (0, 0, 0, 255),
             "semi-amoled" => (11, 12, 14, 255),
             "cmlk" | "catppuccin-mocha" => (30, 30, 46, 255),
