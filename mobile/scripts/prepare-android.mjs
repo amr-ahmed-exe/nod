@@ -49,16 +49,7 @@ change(
 change(
   gradle,
   '\ndependencies {\n',
-  `
-configurations.all {
-    resolutionStrategy.dependencySubstitution {
-        substitute(module("com.google.android.gms:play-services-mlkit-barcode-scanning"))
-            .using(module("com.google.mlkit:barcode-scanning:17.3.0"))
-    }
-}
-
-dependencies {
-`,
+  '\ndependencies {\n    implementation("com.google.mlkit:barcode-scanning:17.3.0")\n',
 );
 
 const xml = join(main, 'res', 'xml');
