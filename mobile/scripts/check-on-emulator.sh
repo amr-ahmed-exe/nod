@@ -106,7 +106,9 @@ for _ in 1 2 3 4 5 6; do
   sleep 1
 done
 wait_for 'Nod GitHub issues' 5
-tap 'Nod GitHub issues'
+screen | grep 'GitHub issues' | grep -oE '(class|text|content-desc|clickable|bounds)="[^"]*"' | paste -sd' ' -
+adb logcat -c
+tap 'text="Nod GitHub issues"'
 sleep 6
 shot 7-link
 front=$(adb shell dumpsys activity activities | grep -m 1 -E 'topResumedActivity|ResumedActivity' || true)
@@ -114,6 +116,7 @@ echo "In front: $front"
 case "$front" in
   *"$app"*)
     echo "The link didn't leave the app."
+    adb logcat -d | grep -iE 'ActivityTaskManager: START|opener|chromium|Tauri|nod\.preview' | tail -30 || true
     exit 1
     ;;
 esac
