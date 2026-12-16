@@ -12,6 +12,7 @@ use std::thread;
 const TITLE_CHARS: usize = 120;
 const TEXT_CHARS: usize = 600;
 const BRIEF_CHARS: usize = 8_000;
+const BRIEF_GAP: &str = "\n[Part of this brief was left out to make room for newer replies.]\n";
 const RESULT_CHARS: usize = 12_000;
 const OPEN_LIMIT: usize = 12;
 const MAX_WORKERS: usize = 3;
@@ -147,6 +148,18 @@ fn clip(value: &str, limit: usize) -> String {
     value.trim().chars().take(limit).collect()
 }
 
+fn with_note(brief: &str, note: &str) -> String {
+    let note = clip(note, BRIEF_CHARS / 2);
+    let room = BRIEF_CHARS.saturating_sub(note.chars().count() + BRIEF_GAP.chars().count() + 2);
+    let total = brief.chars().count();
+    if total <= room {
+        return format!("{brief}\n\n{note}");
+    }
+    let head: String = brief.chars().take(room / 2).collect();
+    let tail: String = brief.chars().skip(total - room / 2).collect();
+    format!("{head}{BRIEF_GAP}{tail}\n\n{note}")
+}
+
 fn owned(task: &Value) -> bool {
     task.get("owner")
         .and_then(Value::as_str)
@@ -244,6 +257,13 @@ fn has_active_turn(store: &Store, task_id: &str) -> bool {
         .any(|turn| matches!(text(turn, "status").as_str(), "queued" | "running"))
 }
 
+fn last_turn_failed(store: &Store, task_id: &str) -> bool {
+    store
+        .newest_by_field("turns", "taskId", task_id, 1)
+        .first()
+        .is_some_and(|turn| text(turn, "status") == "failed")
+}
+
 pub fn hidden_from_background(store: &Store, except_task: Option<&str>) -> HashSet<String> {
     let mut hidden = HashSet::new();
     for task in open_tasks(store) {
@@ -316,12 +336,27 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     if !key.is_empty()
         && let Some(existing) = open.iter().find(|task| text(task, "key") == key)
     {
+        let id = text(existing, "id");
+        let resumed = last_turn_failed(call.store, &id);
+        if resumed {
+            if let Err(failure) = queue_turn(call.store, &id, false, &uuid()) {
+                return error(format!(
+                    "The open task could not be started again: {failure}"
+                ));
+            }
+            wake();
+            call.live.broadcast(&json!({ "type": "refresh" }));
+        }
         return reply(json!({
             "ok": true,
             "started": true,
             "reused": true,
-            "id": text(existing, "id"),
-            "note": "An open task already covers this. It was reused, not started again."
+            "id": id,
+            "note": if resumed {
+                "An open task already covers this. Its last turn had failed, so it is running again now."
+            } else {
+                "An open task already covers this. It was reused, not started again."
+            }
         }));
     }
     if open.len() >= OPEN_LIMIT {
@@ -658,7 +693,14 @@ fn list(store: &Store) -> ToolExecResult {
                 "title": text(task, "title"),
                 "doneWhen": text(task, "doneWhen"),
                 "now": text(task, "now"),
-                "key": text(task, "key")
+                "key": text(task, "key"),
+                "status": if has_active_turn(store, &text(task, "id")) {
+                    "working"
+                } else if last_turn_failed(store, &text(task, "id")) {
+                    "failed"
+                } else {
+                    "waiting"
+                }
             })
         })
         .collect();
@@ -766,12 +808,11 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         };
         let busy = has_active_turn(call.store, &id);
         let note = if retry {
-            format!("\n\nThe owner asked to try this again: {request}")
+            format!("The owner asked to try this again: {request}")
         } else {
-            format!("\n\nThe owner replied: {request}")
+            format!("The owner replied: {request}")
         };
-        let brief = format!("{}{note}", text(&task, "brief"));
-        task["brief"] = json!(clip(&brief, BRIEF_CHARS));
+        task["brief"] = json!(with_note(&text(&task, "brief"), &note));
         task["updatedAt"] = json!(iso_now());
         if busy {
             let earlier = text(&task, PENDING_REPLY);
@@ -1213,12 +1254,34 @@ mod tests {
         let ack: Vec<Value> = store.all("messages");
         assert_eq!(ack.len(), 1);
         assert_eq!(ack[0]["text"], json!("On it."));
-        let again = call_with(&store, args);
+        let again = call_with(&store, args.clone());
         assert!(started(&again));
         assert_eq!(store.all("tasks").len(), 1);
         assert_eq!(store.all("turns").len(), 1);
+
+        let turn = store.all("turns")[0].clone();
+        settle_turn(&store, &turn, "failed", Some("The model is overloaded."));
+        let listed = call_with(&store, json!({ "action": "list" }));
+        assert!(listed.content.contains("\"status\":\"failed\""));
+        assert!(started(&call_with(&store, args)));
+        let queued = store.matching_field("turns", "status", &["queued".to_string()]);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["taskId"], store.all("tasks")[0]["id"]);
         let missing = call_with(&store, json!({ "action": "start", "title": "x" }));
         assert!(missing.is_error);
+    }
+
+    #[test]
+    fn a_long_brief_keeps_its_start_and_the_newest_reply() {
+        let brief = format!("Find flights. {}", "detail ".repeat(BRIEF_CHARS));
+        let first = with_note(&brief, "The owner replied: only mornings");
+        let second = with_note(&first, "The owner replied: window seat");
+        assert!(second.chars().count() <= BRIEF_CHARS);
+        assert!(second.starts_with("Find flights."));
+        assert!(second.contains("only mornings"));
+        assert!(second.ends_with("The owner replied: window seat"));
+        assert!(second.contains(BRIEF_GAP));
+        assert_eq!(with_note("Short.", "More."), "Short.\n\nMore.");
     }
 
     #[test]

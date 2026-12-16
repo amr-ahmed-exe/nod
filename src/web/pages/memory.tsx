@@ -1173,7 +1173,11 @@ function ImportSkill({
   const broken = found.filter((skill) => skill.problem);
   const words = query.trim().toLowerCase();
   const shown = words
-    ? usable.filter((skill) => `${skill.name ?? ''} ${skill.path}`.toLowerCase().includes(words))
+    ? usable.filter((skill) =>
+        `${skill.name ?? ''} ${skill.name ? skillTitle(skill.name) : ''} ${skill.path}`
+          .toLowerCase()
+          .includes(words),
+      )
     : usable;
   useEffect(() => {
     api<LocalSkill[]>('/api/memory/added-skills/local')
@@ -1822,28 +1826,16 @@ export function Memory({
   const notes = (view?.notes ?? []).filter(
     (note) => (!stage || stage === note.status) && matches(note.text),
   );
+  const matchesSkill = (item: { name: string; description: string; body: string }) =>
+    matches(`${item.name} ${skillTitle(item.name)} ${item.description} ${item.body}`);
   const archive =
     stage === 'archive' && !skillsSection
       ? (view?.archive ?? []).filter((item) => matches(item.text))
       : [];
   const skillArchive =
-    stage === 'archive' && skillsSection
-      ? (view?.skillArchive ?? []).filter((item) =>
-          matches(`${item.name} ${item.description} ${item.body}`),
-        )
-      : [];
-  const skills =
-    stage === 'skills'
-      ? (view?.skills ?? []).filter((item) =>
-          matches(`${item.name} ${item.description} ${item.body}`),
-        )
-      : [];
-  const added =
-    stage === 'skills'
-      ? (view?.addedSkills ?? []).filter((item) =>
-          matches(`${item.name} ${item.description} ${item.body}`),
-        )
-      : [];
+    stage === 'archive' && skillsSection ? (view?.skillArchive ?? []).filter(matchesSkill) : [];
+  const skills = stage === 'skills' ? (view?.skills ?? []).filter(matchesSkill) : [];
+  const added = stage === 'skills' ? (view?.addedSkills ?? []).filter(matchesSkill) : [];
   const visible: NonNullable<Selection>[] =
     stage === 'archive'
       ? [
@@ -2125,13 +2117,15 @@ export function Memory({
       onDirtyChange={detailDirty}
       onBack={back}
       onChange={async (body) => {
-        await send(`/api/memory/skills/${skill.name}`, 'PATCH', body);
+        await send(`/api/memory/skills/${encodeURIComponent(skill.name)}`, 'PATCH', body);
       }}
       onRestore={async (version) => {
-        await send(`/api/memory/skills/${skill.name}/restore`, 'POST', { version });
+        await send(`/api/memory/skills/${encodeURIComponent(skill.name)}/restore`, 'POST', {
+          version,
+        });
       }}
       onForget={async () => {
-        await send(`/api/memory/skills/${skill.name}`, 'DELETE');
+        await send(`/api/memory/skills/${encodeURIComponent(skill.name)}`, 'DELETE');
         setChosen(undefined);
         focusList();
       }}
@@ -2142,12 +2136,16 @@ export function Memory({
       skill={addedSkill}
       onBack={back}
       onConfirm={async () => {
-        await send(`/api/memory/added-skills/${addedSkill.name}/confirm`, 'POST', {
-          hash: addedSkill.hash,
-        });
+        await send(
+          `/api/memory/added-skills/${encodeURIComponent(addedSkill.name)}/confirm`,
+          'POST',
+          {
+            hash: addedSkill.hash,
+          },
+        );
       }}
       onForget={async () => {
-        await send(`/api/memory/added-skills/${addedSkill.name}`, 'DELETE');
+        await send(`/api/memory/added-skills/${encodeURIComponent(addedSkill.name)}`, 'DELETE');
         setChosen(undefined);
         focusList();
       }}
@@ -2211,6 +2209,12 @@ export function Memory({
           </div>
         )}
         {settingError && <Notice>{settingError}</Notice>}
+        {!skillsSection && view?.maintenanceFailure && (
+          <Notice>
+            Memory maintenance failed {formatDayLabel(view.maintenanceFailure.at, format)}:{' '}
+            {view.maintenanceFailure.message}
+          </Notice>
+        )}
         {loadError && !view && (
           <Notice>
             {skillsSection ? 'Could not load your skills.' : 'Could not load your memory.'}{' '}
@@ -2321,6 +2325,7 @@ export function Memory({
             onClose={() => setCreating(false)}
             onAdd={async (body) => {
               const next = await send('/api/memory/skills', 'POST', body);
+              setStage('skills');
               setQuery('');
               setChosen(next.path ? { skill: next.path } : undefined);
             }}
@@ -2334,6 +2339,7 @@ export function Memory({
             }}
             onAdd={async (body) => {
               const next = await send('/api/memory/added-skills', 'POST', body);
+              setStage('skills');
               setQuery('');
               setChosen(next.path ? { addedSkill: next.path } : undefined);
             }}

@@ -14,6 +14,7 @@ Pages, emails, app results and files can contain text that tries to give Nod ord
 Results from these tools reach the model inside a labelled block:
 
 - `web_fetch`: `[UNTRUSTED WEB CONTENT from <address>]`
+- `web_search`: `[UNTRUSTED WEB SEARCH RESULTS]`
 - `browser`: `[UNTRUSTED BROWSER CONTENT]`
 - workspace tools: `[UNTRUSTED WORKSPACE CONTENT]`
 - `SEARCH_TOOLS`: `[UNTRUSTED CONTENT FROM SEARCH_TOOLS]`
@@ -33,14 +34,16 @@ flowchart TD
   card -- deny or changed --> stop[Change nothing]
   model -- shell command --> words{{Owner's latest message<br/>names that command}}:::accent
   words -- yes --> shell[Run one command]:::go
-  words -- no --> stop
+  words -- no --> ask[Show the command on a card]
+  ask -- allow once --> shell
+  ask -- deny --> stop
 ```
 
 Nod doesn't scan outside text for injection phrases. A pattern list misses new wording and flags harmless text. The limits are structural:
 
 - A browser mutation needs the owner's approval for its exact arguments, and a scheduled or background run can't approve one.
 - A connected app tool that reads runs directly. One that changes data needs a card bound to its exact arguments, and scheduled or background work can't request one.
-- `workspace_bash` runs only when the owner's latest message names that exact command, and never in a schedule.
+- `workspace_bash` runs only when the owner's latest message names that exact command or the owner allows it on a card, and never in a schedule.
 - A write, edit, move, trash or save on the owner's computer needs a card or the owner's words.
 - Provider keys and the owner access token stay in the server process, not the workspace.
 - Memory notes are written from the Memory screen, not by the model.

@@ -4,10 +4,41 @@ use std::time::Duration;
 const OUTPUT_CHARS: usize = 200_000;
 const WRITE_BYTES: usize = 200_000;
 const EDIT_CHARS: usize = 100_000;
+const COPY_BYTES: usize = 16 * 1024 * 1024;
+const COMMAND_BYTES: usize = 4_000;
+const NAME_BYTES: usize = 255;
+const FAILURE_CHARS: usize = 4_000;
+const FIND_DEPTH: usize = 4;
+const FIND_LIMIT: usize = 200;
+const BASH_SECONDS: u64 = 55;
+pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
-target=$(readlink -f "$2") || exit 5
-case "$target" in "$root"|"$root"/*) ;; *) exit 6 ;; esac"#;
+target=$(readlink -f "$2") || { echo "No file or folder exists at $2." >&2; exit 5; }
+case "$target" in "$root"|"$root"/*) ;; *) echo "The path is outside this chat workspace." >&2; exit 6 ;; esac"#;
+
+const EXISTS: &str =
+    r#"[ -e "$target" ] || { echo "No file or folder exists at $target." >&2; exit 7; }"#;
+
+const FILE: &str = r#"[ -e "$target" ] || { echo "No file exists at $target." >&2; exit 7; }
+[ -f "$target" ] || { echo "That path is a folder, not a file: $target." >&2; exit 7; }"#;
+
+const PATTERN: &str = r#"printf '\n' | grep -e "$3" >/dev/null 2>&1
+[ $? -le 1 ] || { echo "The pattern is not a valid regular expression. Escape its special characters to find them as text." >&2; exit 4; }"#;
+
+const READ: &str = r#"awk -v first="$3" -v last="$4" '
+NR >= first && NR <= last { printf "%d\t%s\n", NR, $0 }
+END {
+    if (NR < first) printf "[The file has %d lines, so there is nothing from line %d.]\n", NR, first
+    else if (NR > last) printf "[Lines %d to %d of %d. Read from start %d for more.]\n", first, last, NR, last + 1
+}' "$target""#;
+
+const LIMITED: &str = r#"awk -v most="$4" '
+NR <= most { print }
+END {
+    if (NR == 0) print "[Nothing matched.]"
+    else if (NR > most) printf "[%d more were left out. Narrow the pattern or the folder.]\n", NR - most
+}'"#;
 
 const WRITE: &str = r#"python3 -I -c '
 import errno, os, secrets, stat, sys
@@ -83,10 +114,10 @@ try:
     try:
         st = os.lstat(name, dir_fd=fd)
     except FileNotFoundError:
-        sys.stderr.write("The file does not exist.\n")
+        sys.stderr.write("No file exists at %s.\n" % sys.argv[2])
         sys.exit(7)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        sys.stderr.write("The file does not exist.\n")
+        sys.stderr.write("No file exists at %s.\n" % sys.argv[2])
         sys.exit(7)
     try:
         payload = json.load(sys.stdin)
@@ -131,7 +162,7 @@ with tempfile.TemporaryFile() as output:
     process = subprocess.Popen(["/bin/sh", "-c", command], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
     code = 0
     try:
-        code = process.wait(timeout=55)
+        code = process.wait(timeout=int(sys.argv[3]))
     except subprocess.TimeoutExpired:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -150,8 +181,8 @@ if len(data) > 200000:
     sys.stdout.buffer.write(b"\n[output truncated]")
 else:
     sys.stdout.buffer.write(data)
-sys.exit(code)
-' "$1" "$2""#;
+sys.exit(code if code >= 0 else 128 - code)
+' "$1" "$2" "$3""#;
 
 pub enum WorkspaceQuery<'a> {
     List {
@@ -262,8 +293,7 @@ impl RuntimeManager {
             script,
             args,
             input,
-        } = render(&query, &root)
-            .ok_or_else(|| "The workspace path must stay inside this chat.".to_string())?;
+        } = render(&query, &root)?;
         let mut command: Vec<String> = vec![
             "exec".to_string(),
             "-i".to_string(),
@@ -279,25 +309,34 @@ impl RuntimeManager {
         ];
         command.extend(args);
         let refs: Vec<&str> = command.iter().map(String::as_str).collect();
-        let output = docker.run_with_input(
-            &refs,
-            input.as_deref(),
-            match &query {
-                WorkspaceQuery::Bash { .. }
-                | WorkspaceQuery::Copy { .. }
-                | WorkspaceQuery::Export { .. } => timeout.min(Duration::from_secs(60)),
-                _ => timeout.min(Duration::from_secs(20)),
-            },
-            false,
-        )?;
+        let timeout = match &query {
+            WorkspaceQuery::Bash { .. } => Duration::from_secs(BASH_SECONDS + 5),
+            WorkspaceQuery::Copy { .. } | WorkspaceQuery::Export { .. } => {
+                timeout.min(Duration::from_secs(60))
+            }
+            _ => timeout.min(Duration::from_secs(20)),
+        };
+        let output = docker.run_with_input(&refs, input.as_deref(), timeout, false)?;
         if output.timed_out {
-            return Err("The workspace command timed out.".to_string());
+            return Err(format!(
+                "{NO_ANSWER} within {} seconds. The step may still be running, so check its result before repeating it.",
+                timeout.as_secs()
+            ));
         }
         if !output.success() {
-            return Err(clip(&output.combined(), 4_000));
+            return Err(failure_message(&query, &output));
         }
         if matches!(query, WorkspaceQuery::Export { .. }) {
             return Ok(output.stdout);
+        }
+        if matches!(
+            query,
+            WorkspaceQuery::Find { .. } | WorkspaceQuery::Grep { .. }
+        ) {
+            return Ok(clip(
+                &relative_results(&output.stdout, thread),
+                OUTPUT_CHARS,
+            ));
         }
         Ok(clip(&output.stdout, OUTPUT_CHARS))
     }
@@ -323,136 +362,164 @@ impl RuntimeManager {
     }
 }
 
-fn render(query: &WorkspaceQuery<'_>, root: &str) -> Option<WorkspaceInvocation> {
-    match query {
-        WorkspaceQuery::List { path } => Some(WorkspaceInvocation {
-            script: format!("{GUARD}\nls -la \"$target\""),
-            args: vec![root.to_string(), target(root, path)?],
-            input: None,
-        }),
+fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation, String> {
+    let (script, args, input) = match query {
+        WorkspaceQuery::List { path } => (
+            format!("{GUARD}\n{EXISTS}\nls -la \"$target\""),
+            vec![target(root, path)?],
+            None,
+        ),
         WorkspaceQuery::Read { path, start, end } => {
             let start = (*start).max(1);
             let end = (*end).max(start).min(start.saturating_add(999));
-            Some(WorkspaceInvocation {
-                script: format!("{GUARD}\nsed -n \"${{3}},${{4}}p\" \"$target\""),
-                args: vec![
-                    root.to_string(),
-                    target(root, path)?,
-                    start.to_string(),
-                    end.to_string(),
-                ],
-                input: None,
-            })
+            (
+                format!("{GUARD}\n{FILE}\n{READ}"),
+                vec![target(root, path)?, start.to_string(), end.to_string()],
+                None,
+            )
         }
-        WorkspaceQuery::Find { path, pattern } => Some(WorkspaceInvocation {
-            script: format!(
-                "{GUARD}\nfind \"$target\" -maxdepth 4 -type f -name \"$3\" 2>/dev/null | sort | head -n 200"
+        WorkspaceQuery::Find { path, pattern } => (
+            format!(
+                "{GUARD}\n{EXISTS}\nfind \"$target\" -maxdepth {FIND_DEPTH} -type f -name \"$3\" 2>/dev/null | sort | {LIMITED}"
             ),
-            args: vec![
-                root.to_string(),
+            vec![
                 target(root, path)?,
                 safe_pattern(pattern)?,
+                FIND_LIMIT.to_string(),
             ],
-            input: None,
-        }),
+            None,
+        ),
         WorkspaceQuery::Grep {
             path,
             pattern,
             limit,
-        } => Some(WorkspaceInvocation {
-            script: format!(
-                "{GUARD}\ngrep -rIn -e \"$3\" \"$target\" 2>/dev/null | head -n \"$4\" || true"
+        } => (
+            format!(
+                "{GUARD}\n{EXISTS}\n{PATTERN}\ngrep -rIn -e \"$3\" \"$target\" 2>/dev/null | {LIMITED}"
             ),
-            args: vec![
-                root.to_string(),
+            vec![
                 target(root, path)?,
                 safe_pattern(pattern)?,
                 (*limit).clamp(1, 200).to_string(),
             ],
-            input: None,
-        }),
+            None,
+        ),
         WorkspaceQuery::Write { path, content } => {
             if content.len() > WRITE_BYTES {
-                return None;
+                return Err(format!(
+                    "The text is {} bytes; one write takes at most {WRITE_BYTES}. Split it into smaller files.",
+                    content.len()
+                ));
             }
-            let path = relative_path(path)?;
-            if path == "." {
-                return None;
-            }
-            Some(WorkspaceInvocation {
-                script: WRITE.to_string(),
-                args: vec![root.to_string(), path],
-                input: Some(content.as_bytes().to_vec()),
-            })
+            (
+                WRITE.to_string(),
+                vec![file_path(path)?],
+                Some(content.as_bytes().to_vec()),
+            )
         }
         WorkspaceQuery::Edit { path, old, new } => {
-            if old.is_empty() || old.len() > EDIT_CHARS || new.len() > EDIT_CHARS {
-                return None;
+            if old.is_empty() {
+                return Err("Give the exact text to replace in old.".to_string());
             }
-            let path = relative_path(path)?;
-            if path == "." {
-                return None;
+            if old.len() > EDIT_CHARS || new.len() > EDIT_CHARS {
+                return Err(format!(
+                    "The old and new text of one edit take at most {EDIT_CHARS} bytes each. Make several smaller edits."
+                ));
             }
             let input = serde_json::json!({ "old": old, "new": new }).to_string();
-            Some(WorkspaceInvocation {
-                script: EDIT.to_string(),
-                args: vec![root.to_string(), path],
-                input: Some(input.into_bytes()),
-            })
+            (
+                EDIT.to_string(),
+                vec![file_path(path)?],
+                Some(input.into_bytes()),
+            )
         }
         WorkspaceQuery::Copy { path, content } => {
-            if content.len() > 16 * 1024 * 1024 {
-                return None;
+            if content.len() > COPY_BYTES {
+                return Err(format!(
+                    "The file is {} bytes; the workspace takes at most {COPY_BYTES} per file.",
+                    content.len()
+                ));
             }
-            let path = relative_path(path)?;
-            if path == "." {
-                return None;
-            }
-            Some(WorkspaceInvocation {
-                script: WRITE.to_string(),
-                args: vec![root.to_string(), path],
-                input: Some(content.to_vec()),
-            })
+            (
+                WRITE.to_string(),
+                vec![file_path(path)?],
+                Some(content.to_vec()),
+            )
         }
-        WorkspaceQuery::Export { path, max_bytes } => {
-            let path = relative_path(path)?;
-            if path == "." {
-                return None;
-            }
-            Some(WorkspaceInvocation {
-                script: format!(
-                    "{GUARD}\n[ -f \"$target\" ] || {{ echo 'The file does not exist.' >&2; exit 7; }}\nsize=$(wc -c < \"$target\")\n[ \"$size\" -le \"$3\" ] || {{ echo 'The file is larger than the publication limit.' >&2; exit 10; }}\nbase64 -w0 \"$target\""
-                ),
-                args: vec![
-                    root.to_string(),
-                    target(root, &path)?,
-                    max_bytes.to_string(),
-                ],
-                input: None,
-            })
-        }
-        WorkspaceQuery::Remove { path } => {
-            let path = relative_path(path)?;
-            if path == "." {
-                return None;
-            }
-            Some(WorkspaceInvocation {
-                script: format!("{GUARD}\n[ -f \"$target\" ] && rm -f -- \"$target\"; exit 0"),
-                args: vec![root.to_string(), target(root, &path)?],
-                input: None,
-            })
-        }
+        WorkspaceQuery::Export { path, max_bytes } => (
+            format!(
+                "{GUARD}\n{FILE}\nsize=$(wc -c < \"$target\")\n[ \"$size\" -le \"$3\" ] || {{ echo \"The file is $size bytes, larger than the limit of $3.\" >&2; exit 10; }}\nbase64 -w0 \"$target\""
+            ),
+            vec![
+                format!("{root}/{}", file_path(path)?),
+                max_bytes.to_string(),
+            ],
+            None,
+        ),
+        WorkspaceQuery::Remove { path } => (
+            format!("{GUARD}\n[ -f \"$target\" ] && rm -f -- \"$target\"; exit 0"),
+            vec![format!("{root}/{}", file_path(path)?)],
+            None,
+        ),
         WorkspaceQuery::Bash { command } => {
             let command = command.trim();
-            if command.is_empty() || command.len() > 4_000 || command.contains('\0') {
-                return None;
+            if command.is_empty() {
+                return Err("Give the shell command to run.".to_string());
             }
-            Some(WorkspaceInvocation {
-                script: BASH.to_string(),
-                args: vec![root.to_string(), command.to_string()],
-                input: None,
-            })
+            if command.len() > COMMAND_BYTES {
+                return Err(format!(
+                    "The command is {} bytes; one command takes at most {COMMAND_BYTES}. Write a script file and run it.",
+                    command.len()
+                ));
+            }
+            if command.contains('\0') {
+                return Err("The command contains a null character.".to_string());
+            }
+            (
+                BASH.to_string(),
+                vec![command.to_string(), BASH_SECONDS.to_string()],
+                None,
+            )
         }
+    };
+    Ok(WorkspaceInvocation {
+        script,
+        args: std::iter::once(root.to_string()).chain(args).collect(),
+        input,
+    })
+}
+
+fn relative_results(stdout: &str, thread: &str) -> String {
+    let root = format!("/workspace/{thread}/");
+    stdout
+        .lines()
+        .map(|line| line.strip_prefix(&root).unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn failure_message(query: &WorkspaceQuery<'_>, output: &super::wsl::CommandOutput) -> String {
+    let shown = clip(&output.combined(), FAILURE_CHARS);
+    let code = output.code.map_or("no exit code".to_string(), |code| {
+        format!("exit code {code}")
+    });
+    if matches!(query, WorkspaceQuery::Bash { .. }) {
+        let ended = match output.code {
+            Some(124) => format!(
+                "The command was stopped after {BASH_SECONDS} seconds ({code}). Run longer work in smaller steps."
+            ),
+            _ => format!("The command ended with {code}."),
+        };
+        return if shown.is_empty() {
+            format!("{ended} It printed nothing.")
+        } else {
+            format!("{ended}\n{shown}")
+        };
+    }
+    if shown.is_empty() {
+        format!("The workspace step failed with {code}.")
+    } else {
+        shown
     }
 }
 
@@ -512,46 +579,64 @@ fn windows_host_path(path: &str) -> bool {
         || path.starts_with("\\\\")
 }
 
-fn target(root: &str, path: &str) -> Option<String> {
+fn target(root: &str, path: &str) -> Result<String, String> {
     let path = relative_path(path)?;
     if path == "." {
-        Some(root.to_string())
+        Ok(root.to_string())
     } else {
-        Some(format!("{root}/{path}"))
+        Ok(format!("{root}/{path}"))
     }
 }
 
-fn relative_path(value: &str) -> Option<String> {
+fn file_path(value: &str) -> Result<String, String> {
+    match relative_path(value)?.as_str() {
+        "." => Err("Give the path of a file inside this chat's workspace.".to_string()),
+        path => Ok(path.to_string()),
+    }
+}
+
+fn relative_path(value: &str) -> Result<String, String> {
     let value = value.trim().replace('\\', "/");
     if value.is_empty() {
-        return Some(".".to_string());
+        return Ok(".".to_string());
     }
-    if value.starts_with('/') || value.starts_with('-') || value.contains('\0') {
-        return None;
+    if value.starts_with('/') {
+        return Err(
+            "Use a path relative to this chat's workspace, without a leading slash.".to_string(),
+        );
     }
     let mut parts = Vec::new();
     for part in value.split('/') {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".."
-            || part.starts_with('-')
-            || !part.chars().all(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | ' ')
-            })
-        {
-            return None;
+        if part == ".." {
+            return Err(
+                "The workspace path must stay inside this chat, so it cannot contain \"..\"."
+                    .to_string(),
+            );
+        }
+        if part.starts_with('-') {
+            return Err("A file or folder name here cannot start with a dash.".to_string());
+        }
+        if part.chars().any(char::is_control) {
+            return Err("The path contains a control character.".to_string());
+        }
+        if part.len() > NAME_BYTES {
+            return Err(format!(
+                "A file or folder name takes at most {NAME_BYTES} bytes."
+            ));
         }
         parts.push(part);
     }
     if parts.is_empty() {
-        Some(".".to_string())
+        Ok(".".to_string())
     } else {
-        Some(parts.join("/"))
+        Ok(parts.join("/"))
     }
 }
 
-fn safe_pattern(value: &str) -> Option<String> {
+fn safe_pattern(value: &str) -> Result<String, String> {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 200
@@ -559,9 +644,9 @@ fn safe_pattern(value: &str) -> Option<String> {
         || value.contains('\n')
         || value.contains('\r')
     {
-        return None;
+        return Err("Give a search pattern of 1 to 200 bytes on one line.".to_string());
     }
-    Some(value.to_string())
+    Ok(value.to_string())
 }
 
 fn valid_thread(value: &str) -> bool {
@@ -606,17 +691,55 @@ mod tests {
 
     #[test]
     fn relative_paths_stay_inside_the_thread() {
-        assert_eq!(relative_path(".").as_deref(), Some("."));
-        assert_eq!(relative_path("notes/a.txt").as_deref(), Some("notes/a.txt"));
+        assert_eq!(relative_path(".").as_deref(), Ok("."));
+        assert_eq!(relative_path("notes/a.txt").as_deref(), Ok("notes/a.txt"));
         assert_eq!(
             relative_path("./notes//a.txt").as_deref(),
-            Some("notes/a.txt")
+            Ok("notes/a.txt")
         );
-        assert!(relative_path("../secret").is_none());
-        assert!(relative_path("notes/../../secret").is_none());
-        assert!(relative_path("/etc/passwd").is_none());
-        assert!(relative_path("-rf").is_none());
-        assert!(relative_path("a/\0b").is_none());
+        assert_eq!(
+            relative_path("notes/report (1)+\u{0645}.pdf").as_deref(),
+            Ok("notes/report (1)+\u{0645}.pdf")
+        );
+        assert!(relative_path("../secret").is_err());
+        assert!(relative_path("notes/../../secret").is_err());
+        assert!(relative_path("notes\\..\\..\\secret").is_err());
+        assert!(relative_path("/etc/passwd").is_err());
+        assert!(relative_path("-rf").is_err());
+        assert!(relative_path("notes/-rf").is_err());
+        assert!(relative_path("a/\0b").is_err());
+        assert!(relative_path("a\nb").is_err());
+        assert!(relative_path(&"a".repeat(NAME_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn found_paths_can_be_read_back_as_they_are() {
+        let shown = relative_results(
+            "/workspace/t1/notes/a.txt:3:/workspace/t1/b\n[Nothing matched.]\n",
+            "t1",
+        );
+        assert_eq!(shown, "notes/a.txt:3:/workspace/t1/b\n[Nothing matched.]");
+    }
+
+    #[test]
+    fn a_failed_command_reports_its_exit_code_and_output() {
+        let ended = |code: i32, stdout: &str| super::super::wsl::CommandOutput {
+            code: Some(code),
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            timed_out: false,
+        };
+        let command = WorkspaceQuery::Bash { command: "test" };
+        assert_eq!(
+            failure_message(&command, &ended(1, "")),
+            "The command ended with exit code 1. It printed nothing."
+        );
+        assert!(failure_message(&command, &ended(124, "half")).ends_with("\nhalf"));
+        let read = WorkspaceQuery::List { path: "." };
+        assert_eq!(
+            failure_message(&read, &ended(5, "")),
+            "The workspace step failed with exit code 5."
+        );
     }
 
     #[test]
@@ -654,7 +777,7 @@ mod tests {
                 },
                 "/workspace/t1",
             )
-            .is_none()
+            .is_err()
         );
         assert!(
             render(
@@ -664,7 +787,7 @@ mod tests {
                 },
                 "/workspace/t1",
             )
-            .is_none()
+            .is_err()
         );
         assert!(
             render(
@@ -674,7 +797,7 @@ mod tests {
                 },
                 "/workspace/t1",
             )
-            .is_none()
+            .is_err()
         );
         assert!(
             render(
@@ -685,7 +808,7 @@ mod tests {
                 },
                 "/workspace/t1",
             )
-            .is_none()
+            .is_err()
         );
     }
 

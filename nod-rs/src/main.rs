@@ -9,6 +9,7 @@ mod claude_cli;
 mod database;
 mod db;
 mod llm;
+mod model_stream;
 mod multipart;
 mod prices;
 #[allow(clippy::result_large_err)]

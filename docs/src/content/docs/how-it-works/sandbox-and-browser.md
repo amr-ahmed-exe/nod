@@ -47,7 +47,9 @@ The workspace tools (`workspace_ls`, `workspace_read`, `workspace_find`, `worksp
 - Commands run as the unprivileged `node` user, without sudo.
 - Bash gets no host environment.
 - No workspace file is loaded as instructions.
-- `workspace_bash` runs only a command the owner's latest message asked for, and never in a scheduled run.
+- `workspace_bash` runs a command the owner's latest message gives exactly, or one the owner allows on a card, and never in a scheduled run. It stops a command after 55 seconds. A failed command returns its exit code and output.
+- `workspace_read` numbers the lines and says when a file goes on. `workspace_find` and `workspace_grep` say how many results they left out.
+- File and folder names can use any letters and symbols except a slash, a backslash and control characters. A name can't start with a dash, and `..` is refused.
 
 Both containers drop all capabilities, set `no-new-privileges` and have a process limit. These are the defaults:
 
@@ -64,7 +66,7 @@ When the Docker daemon briefly stops answering during shutdown, Nod retries stop
 
 ## Command permission
 
-Every model-issued workspace command passes the same turn checks as the other tools. The runtime supplies the exact command, its folder and its time limit. It waits behind an earlier approval and checks Stop and application shutdown again before dispatch. A command that is not covered by the owner's latest message is refused, and a scheduled run cannot start one. No pending shell approval is saved.
+Every model-issued workspace command passes the same turn checks as the other tools. The runtime supplies the exact command, its folder and its time limit. It waits behind an earlier approval and checks Stop and application shutdown again before dispatch. A command that the owner's latest message does not give exactly becomes a card in work the owner started: it shows the whole command, runs once when the owner allows it, and expires after 10 minutes. A command with hidden characters is refused, so the card can't show something else. A task or a scheduled run cannot start or ask for one.
 
 The check cannot read a script from its filename. A refusal names that reason rather than retrying a variant. Generated file helpers and command wrappers use an absolute shell and a fixed path of system programs. Python helpers run `/usr/bin/python3 -I`, so workspace modules and user startup files cannot replace them.
 
@@ -124,6 +126,8 @@ A Chromium per bot replaces one per session, which is where most of the containe
 ## Browser mutations
 
 Reading runs directly: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`. A screenshot becomes a chat attachment.
+
+A `wait` takes one condition (text to appear, a URL to match or a page load state, with `waitMs` as its timeout) or `waitMs` alone for a pause of up to 10 seconds. A failed browser step returns its code and the specific reason from `src/shared/browser-errors.json`, which the server and the browser container share.
 
 Changing a page becomes an approval card: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page, control and exact text, key, script or points. **Allow once** runs that one step with those arguments, and only while the page still matches. If the page, frame or control changed, Nod refuses it and does not retry.
 

@@ -9,6 +9,8 @@ use std::time::Instant;
 const BATCH: i64 = 40;
 const BATCHES_PER_SWEEP: usize = 5;
 const MAX_RETRIES: u64 = 3;
+const LEARN_ROOM: usize = 8 * 1024;
+const MEMORY_MAINTENANCE: &str = "memory_maintenance";
 const MIN_AGE_MINUTES: i64 = 10;
 const SWEEP_SECONDS: u64 = 1800;
 const MESSAGE_CHARS: usize = 4000;
@@ -502,17 +504,9 @@ fn write_scope(
         })
         .collect();
     archive.extend(new_archive.iter().cloned());
-    let skills = read_skills(store, OWNER, agent);
-    let skill_archive = read_skill_archive(store, OWNER, agent);
-    let Some(drop) = plan_trim(
-        &change.entries,
-        &archive,
-        &skills,
-        &skill_archive,
-        &settings,
-    ) else {
+    let Some(compaction) = plan_notes(store, OWNER, agent, &change.entries, &archive) else {
         eprintln!("Memory learning stopped: memory is full.");
-        return Err(FULL_NOTE.to_string());
+        return Err(full_message(agent).to_string());
     };
     let mut written = 0;
     for entry in &change.entries {
@@ -534,7 +528,7 @@ fn write_scope(
         written += 1;
     }
     for (key, item) in &new_archive {
-        if !drop.notes.contains(key) {
+        if !compaction.drops.notes.contains(key) {
             store.put(
                 archive_collection(agent),
                 key,
@@ -550,8 +544,57 @@ fn write_scope(
             written += 1;
         }
     }
-    drop_archive(store, agent, &drop);
+    apply_compaction(store, OWNER, agent, &compaction)?;
     Ok(written)
+}
+
+fn full_message(agent: Option<&str>) -> &'static str {
+    if agent.is_some() {
+        FULL_NOTE
+    } else {
+        FULL_SKILL
+    }
+}
+
+fn is_full(error: &str) -> bool {
+    error == FULL_NOTE || error == FULL_SKILL
+}
+
+fn has_room(store: &Store, agent: Option<&str>, settings: &Settings) -> bool {
+    compact(
+        &read_entries(store, OWNER, agent),
+        &read_archive(store, OWNER, agent),
+        &read_skills(store, OWNER, agent),
+        &read_skill_archive(store, OWNER, agent),
+        settings,
+        MAX_BYTES - LEARN_ROOM,
+    )
+    .is_some()
+}
+
+pub(crate) fn maintenance_failure(store: &Store) -> Value {
+    store
+        .setting(MEMORY_MAINTENANCE)
+        .filter(|value| !text(value, "message").is_empty())
+        .map_or(
+            Value::Null,
+            |value| json!({ "message": text(&value, "message"), "at": text(&value, "at") }),
+        )
+}
+
+fn record_failure(store: &Store, cause: &str) {
+    let message = super::super::traces::redactor(store).redact(cause, 400);
+    eprintln!("Memory learning failed: {message}");
+    store.set_setting(
+        MEMORY_MAINTENANCE,
+        &json!({ "message": message, "at": iso_now() }),
+    );
+}
+
+fn clear_failure(store: &Store) {
+    if !maintenance_failure(store).is_null() {
+        store.set_setting(MEMORY_MAINTENANCE, &json!({}));
+    }
 }
 
 fn set_watermark(store: &Store, mark: Option<&str>, retries: u64) {
@@ -586,6 +629,7 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         .take_while(|row| text(row, "createdAt").as_str() <= limit.as_str())
         .collect();
     let Some(last) = rows.last() else {
+        clear_failure(store);
         return Sweep::Idle;
     };
     let mut next = format!("{}/{}", text(last, "createdAt"), text(last, "id"));
@@ -613,11 +657,16 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         grouped.entry(scope).or_default().push(message);
     }
     let mut failure: Option<String> = None;
+    let mut full: Option<String> = None;
     let mut learned = 0;
     for (scope, messages) in &grouped {
         let agent = scope.as_deref();
         let scope_settings = read_settings(store, OWNER, agent);
         if !scope_settings.saving {
+            continue;
+        }
+        if !has_room(store, agent, &scope_settings) {
+            full = Some(full_message(agent).to_string());
             continue;
         }
         let input = json!({
@@ -638,12 +687,16 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         };
         match write_scope(store, agent, messages, &ops) {
             Ok(written) => learned += written,
+            Err(error) if is_full(&error) => full = Some(error),
             Err(error) => failure = Some(error),
         }
     }
+    if let Some(cause) = full {
+        record_failure(store, &cause);
+        return Sweep::Failed;
+    }
     if let Some(cause) = failure {
-        let redactor = super::super::traces::redactor(store);
-        eprintln!("Memory learning failed: {}", redactor.redact(&cause, 400));
+        record_failure(store, &cause);
         let retries = settings.retries + 1;
         if retries >= MAX_RETRIES {
             set_watermark(store, Some(&next), 0);
@@ -652,6 +705,7 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         }
         return Sweep::Failed;
     }
+    clear_failure(store);
     set_watermark(store, Some(&next), 0);
     Sweep::Learned(learned)
 }
@@ -1018,6 +1072,78 @@ mod tests {
             done.reflected.unwrap(),
             format!("2026-01-02T10:00:00.000Z/{FIRST}")
         );
+    }
+
+    #[test]
+    fn learning_waits_without_calling_the_model_while_memory_is_full_and_keeps_every_message() {
+        let store = Store::open_in_memory().unwrap();
+        start(&store);
+        put(
+            &store,
+            FIRST,
+            "user",
+            "I adopted a dog named Biscuit",
+            "2026-01-02T10:00:00.000Z",
+            "",
+        );
+        let mut count = 0;
+        while tree_len(
+            &read_entries(&store, OWNER, None),
+            &[],
+            &[],
+            &[],
+            &read_settings(&store, OWNER, None),
+        ) < MAX_BYTES - LEARN_ROOM + 1000
+        {
+            let entry = Entry {
+                area: "about".to_string(),
+                slug: format!("filler-{count}"),
+                text: "n".repeat(4000),
+                abstract_text: None,
+                origin: "stated".to_string(),
+                updated: iso_now(),
+                edited: Some(iso_now()),
+                sources: Vec::new(),
+                expires: None,
+                fact: None,
+                quote: None,
+                bot: None,
+            };
+            store
+                .put(
+                    MEMORY_ENTRIES,
+                    &entry_path(&entry),
+                    &entry_doc(OWNER, None, &entry),
+                )
+                .unwrap();
+            count += 1;
+        }
+        let calls = RefCell::new(0);
+        let ask = |_: &str, _: &str| {
+            *calls.borrow_mut() += 1;
+            reply(&[add(
+                1,
+                "adopted a dog named Biscuit",
+                "Owns a dog named Biscuit",
+                false,
+            )])
+        };
+        for _ in 0..4 {
+            assert_eq!(reflect_batch(&store, &ask), Sweep::Failed);
+        }
+        assert_eq!(*calls.borrow(), 0);
+        let waiting = read_settings(&store, OWNER, None);
+        assert_eq!(waiting.retries, 0);
+        assert!(waiting.reflected.unwrap().starts_with("2026-01-01"));
+        let failure = maintenance_failure(&store);
+        assert_eq!(failure["message"], json!(FULL_SKILL));
+        assert!(failure["at"].as_str().is_some_and(|at| !at.is_empty()));
+        for index in 0..count {
+            delete_entry(&store, OWNER, None, &format!("about/filler-{index}"));
+        }
+        assert_eq!(reflect_batch(&store, &ask), Sweep::Learned(1));
+        assert_eq!(*calls.borrow(), 1);
+        assert!(maintenance_failure(&store).is_null());
     }
 
     #[test]

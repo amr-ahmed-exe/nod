@@ -434,7 +434,7 @@ fn proxy_request_once(
     }
 }
 
-fn pinned_app_agent(
+pub(super) fn pinned_app_agent(
     raw_url: &str,
     class: RequestClass,
     allow_local_loopback: bool,
@@ -3088,7 +3088,7 @@ fn parse_mcp_json_rpc_response(body: &str) -> Result<Value, String> {
     last_json.ok_or_else(|| "Server did not return a valid MCP JSON-RPC response.".to_string())
 }
 
-fn mcp_post(
+pub(super) fn mcp_post(
     agent: &ureq::Agent,
     endpoint: &str,
     auth: &str,
@@ -4370,6 +4370,64 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
+const SKIPPED_BLOCKS: [(&str, &str); 7] = [
+    ("<script", "</script>"),
+    ("<style", "</style>"),
+    ("<noscript", "</noscript>"),
+    ("<template", "</template>"),
+    ("<svg", "</svg>"),
+    ("<nav", "</nav>"),
+    ("<footer", "</footer>"),
+];
+
+fn skipped_block(rest: &[u8]) -> Option<(&'static str, &'static str)> {
+    SKIPPED_BLOCKS.into_iter().find(|(open, _)| {
+        starts_with_ascii_ci(rest, open.as_bytes())
+            && rest
+                .get(open.len())
+                .is_some_and(|next| next.is_ascii_whitespace() || matches!(next, b'>' | b'/'))
+    })
+}
+
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest
+            .as_bytes()
+            .iter()
+            .take(12)
+            .position(|byte| *byte == b';');
+        let decoded = end.and_then(|end| {
+            let name = &rest[1..end];
+            let character = match name {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "nbsp" => ' ',
+                _ => {
+                    let number = name.strip_prefix('#')?;
+                    let code = match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => number.parse().ok()?,
+                    };
+                    char::from_u32(code).filter(|character| !character.is_control())?
+                }
+            };
+            Some((character, end + 1))
+        });
+        let (character, used) = decoded.unwrap_or(('&', 1));
+        out.push(character);
+        rest = &rest[used..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn strip_html_to_text(raw: &str) -> String {
     let mut cleaned = String::with_capacity(raw.len());
     let mut in_tag = false;
@@ -4386,14 +4444,9 @@ fn strip_html_to_text(raw: &str) -> String {
             }
             break;
         }
-        if starts_with_ascii_ci(rest, b"<script") {
-            skip_block = Some("</script>");
-            i += 7;
-            continue;
-        }
-        if starts_with_ascii_ci(rest, b"<style") {
-            skip_block = Some("</style>");
-            i += 6;
+        if let Some((open, close)) = skipped_block(rest) {
+            skip_block = Some(close);
+            i += open.len();
             continue;
         }
         let Some(ch) = raw[i..].chars().next() else {
@@ -4412,45 +4465,139 @@ fn strip_html_to_text(raw: &str) -> String {
         }
         i += ch_len;
     }
-    let decoded = cleaned
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ");
-    let mut collapsed = String::new();
-    let mut last_space = false;
-    for ch in decoded.chars() {
-        if ch == '\r' {
-            continue;
-        }
-        if ch == ' ' || ch == '\t' {
-            if !last_space {
-                collapsed.push(' ');
-                last_space = true;
-            }
-        } else {
-            collapsed.push(ch);
-            last_space = false;
-        }
-    }
-    collapsed.trim().to_string()
+    decode_entities(&cleaned)
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
+const PAGE_BYTES: usize = 4 * 1024 * 1024;
+const FOUND_AROUND: usize = 300;
+const FOUND_LIMIT: usize = 12;
+
 pub fn fetch_public_url_text(raw_url: &str, max_chars: usize) -> Result<(String, String), String> {
+    let (url, cleaned) = public_page_text(raw_url)?;
+    let limit = max_chars.clamp(500, 32_000);
+    let out = if cleaned.chars().count() > limit {
+        format!(
+            "{}\n\n[Truncated]",
+            cleaned.chars().take(limit).collect::<String>()
+        )
+    } else {
+        cleaned
+    };
+    Ok((url, out))
+}
+
+pub fn read_public_page(
+    raw_url: &str,
+    offset: usize,
+    find: &str,
+    limit: usize,
+) -> Result<(String, String), String> {
+    let (url, page) = public_page_text(raw_url)?;
+    let characters: Vec<char> = page.chars().collect();
+    let shown = if find.trim().is_empty() {
+        page_window(&characters, offset, limit)
+    } else {
+        page_matches(&characters, find.trim())
+    };
+    Ok((url, shown))
+}
+
+fn page_window(page: &[char], offset: usize, limit: usize) -> String {
+    let total = page.len();
+    if offset > 0 && offset >= total {
+        return format!("[The page has {total} characters, so there is nothing from {offset}.]");
+    }
+    let end = (offset + limit).min(total);
+    let shown: String = page[offset..end].iter().collect();
+    if end == total {
+        return shown;
+    }
+    format!(
+        "{shown}\n[Characters {offset} to {end} of {total}. Fetch again with offset {end} for more, or with find to read around a word.]"
+    )
+}
+
+fn page_matches(page: &[char], find: &str) -> String {
+    let fold = |character: &char| character.to_lowercase().next().unwrap_or(*character);
+    let folded: Vec<char> = page.iter().map(fold).collect();
+    let needles: Vec<Vec<char>> = find
+        .split('|')
+        .map(|word| {
+            word.trim()
+                .chars()
+                .map(|character| fold(&character))
+                .collect()
+        })
+        .filter(|word: &Vec<char>| !word.is_empty())
+        .collect();
+    let mut passages: Vec<(usize, usize)> = Vec::new();
+    let mut count = 0;
+    let mut at = 0;
+    while at < folded.len() {
+        let Some(needle) = needles
+            .iter()
+            .find(|needle| folded[at..].starts_with(needle))
+        else {
+            at += 1;
+            continue;
+        };
+        count += 1;
+        let start = at.saturating_sub(FOUND_AROUND);
+        let end = (at + needle.len() + FOUND_AROUND).min(page.len());
+        at += needle.len();
+        let room = passages.len() < FOUND_LIMIT;
+        match passages.last_mut() {
+            Some(last) if start <= last.1 => last.1 = end,
+            _ if room => passages.push((start, end)),
+            _ => {}
+        }
+    }
+    let total = page.len();
+    if passages.is_empty() {
+        return format!(
+            "[\"{find}\" is not in the text of this page, {total} characters. Try another word, or fetch it without find.]"
+        );
+    }
+    let shown: Vec<String> = passages
+        .iter()
+        .map(|(start, end)| {
+            format!(
+                "[From character {start}]\n{}",
+                page[*start..*end].iter().collect::<String>()
+            )
+        })
+        .collect();
+    format!(
+        "[\"{find}\" appears {count} times in {total} characters; {} passages follow.]\n{}",
+        passages.len(),
+        shown.join("\n\n")
+    )
+}
+
+fn public_page_text(raw_url: &str) -> Result<(String, String), String> {
     let (final_target, status, ctype, buf) = outbound::get_with_redirects(
         raw_url,
         RequestClass::AppCatalog,
         3,
-        512 * 1024,
+        PAGE_BYTES,
         "text/html,application/json,text/plain,*/*;q=0.8",
         false,
         &SystemDnsResolver,
     )
     .map_err(|err| err.to_string())?;
     if status >= 400 {
-        let snippet: String = String::from_utf8_lossy(&buf).chars().take(240).collect();
+        let body = String::from_utf8_lossy(&buf);
+        let readable = if ctype.contains("html") {
+            strip_html_to_text(&body)
+        } else {
+            body.into_owned()
+        };
+        let snippet: String = readable.chars().take(240).collect();
         return Err(format!("Remote host returned HTTP {status}: {snippet}"));
     }
     if !ctype.is_empty()
@@ -4469,43 +4616,52 @@ pub fn fetch_public_url_text(raw_url: &str, max_chars: usize) -> Result<(String,
     } else {
         raw_text.trim().to_string()
     };
-    let limit = max_chars.clamp(500, 32_000);
-    let out: String = if cleaned.chars().count() > limit {
-        format!(
-            "{}\n\n[Truncated]",
-            cleaned.chars().take(limit).collect::<String>()
-        )
-    } else {
-        cleaned
-    };
-    Ok((final_target.normalized_url, out))
+    Ok((final_target.normalized_url, cleaned))
 }
 
+const LISTED_TOOL_NAMES: usize = 150;
+
 pub fn connected_apps_summary(store: &Store) -> String {
-    let apps = store.all("apps");
-    if apps.is_empty() {
-        return String::new();
+    let mut apps = store.all("apps");
+    apps.retain(|app| text(app, "status") == "connected");
+    let tools: Vec<Vec<&str>> = apps
+        .iter()
+        .map(|app| {
+            let mut names: Vec<&str> = app
+                .get("tools")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            names.sort_unstable();
+            names
+        })
+        .collect();
+    let mut by_size: Vec<usize> = (0..tools.len()).collect();
+    by_size.sort_by_key(|index| tools[*index].len());
+    let mut room = LISTED_TOOL_NAMES;
+    let mut listed = vec![false; tools.len()];
+    for index in by_size {
+        let count = tools[index].len();
+        if count > room {
+            break;
+        }
+        room -= count;
+        listed[index] = true;
     }
     let lines: Vec<String> = apps
         .iter()
-        .filter(|a| text(a, "status") == "connected")
-        .map(|a| {
-            let name = text(a, "name");
-            let account = text(a, "accountName");
-            let tools = a
-                .get("tools")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            if tools.is_empty() {
-                format!("- {name} ({account})")
-            } else {
-                format!("- {name} ({account}) [MCP tools: {tools}]")
+        .zip(&tools)
+        .zip(&listed)
+        .map(|((app, names), listed)| {
+            let line = format!("- {} ({})", text(app, "name"), text(app, "accountName"));
+            match (names.len(), listed) {
+                (0, _) => line,
+                (_, true) => format!("{line} [MCP tools: {}]", names.join(", ")),
+                (count, false) => {
+                    format!("{line} [{count} MCP tools; find the one you need with SEARCH_TOOLS]")
+                }
             }
         })
         .collect();
@@ -4522,6 +4678,26 @@ pub fn connected_apps_summary(store: &Store) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_app_catalog_is_counted_instead_of_listed() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, name, count) in [("a", "Big", 400), ("b", "Small", 2)] {
+            let tools: Vec<String> = (0..count).map(|n| format!("{id}_tool_{n}")).collect();
+            store
+                .put(
+                    "apps",
+                    id,
+                    &json!({ "id": id, "name": name, "accountName": "demo", "status": "connected", "tools": tools }),
+                )
+                .unwrap();
+        }
+        let summary = connected_apps_summary(&store);
+        assert!(summary.contains("- Small (demo) [MCP tools: b_tool_0, b_tool_1]"));
+        assert!(summary.contains("- Big (demo) [400 MCP tools; find"));
+        assert!(!summary.contains("a_tool_0"));
+    }
+
     #[test]
     fn strip_html_to_text_is_linear_and_handles_blocks() {
         let big = "<p>word</p>".repeat(200_000);
@@ -4533,6 +4709,39 @@ mod tests {
             strip_html_to_text("a<SCRIPT>x()</Script>b<style>p{}</STYLE>c"),
             "abc"
         );
+        assert_eq!(
+            strip_html_to_text(
+                "<nav><a>Menu</a></nav>\n \n\n<header><h1>Title</h1></header>\n\n \n<p>146.6&#160;m &amp; &#x645; &bogus; AT&T</p><footer>Legal</footer>"
+            ),
+            "Title\n146.6 m & \u{645} &bogus; AT&T"
+        );
+    }
+
+    #[test]
+    fn a_long_page_can_be_continued_and_searched() {
+        let text = format!(
+            "{}Height \u{645}146{}",
+            "a".repeat(5_000),
+            "b".repeat(5_000)
+        );
+        let page: Vec<char> = text.chars().collect();
+        let first = page_window(&page, 0, 4_000);
+        assert!(first.contains("Fetch again with offset 4000"), "{first}");
+        assert!(page_window(&page, 8_000, 4_000).ends_with('b'));
+        assert!(page_window(&page, 99_999, 4_000).contains("nothing from 99999"));
+        let found = page_matches(&page, "height \u{645}");
+        assert!(found.contains("appears 1 times"), "{found}");
+        assert!(found.contains("Height \u{645}146"));
+        assert!(found.chars().count() < 1_000);
+        assert!(page_matches(&page, "missing").contains("is not in the text"));
+        assert!(page_matches(&page, "missing | height").contains("appears 1 times"));
+        assert!(page_matches(&page, "|").contains("is not in the text"));
+        let crowded: Vec<char> = format!("x{}", " ".repeat(1_000))
+            .repeat(50)
+            .chars()
+            .collect();
+        assert!(page_matches(&crowded, "x").contains("50 times"));
+        assert!(page_matches(&crowded, "x").contains("12 passages"));
     }
 
     #[test]

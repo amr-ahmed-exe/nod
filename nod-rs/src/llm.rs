@@ -135,14 +135,53 @@ fn openai_reasons(model: &str) -> bool {
 struct RoundLimits<'a> {
     effort: &'a str,
     window: u64,
+    patience: Option<Duration>,
 }
+
+fn backup_patience() -> Duration {
+    #[cfg(test)]
+    if let Some(seconds) = PATIENCE_OVERRIDE.with(|cell| cell.get()) {
+        return Duration::from_secs(seconds);
+    }
+    Duration::from_secs(120)
+}
+
+fn late_failure(url: &str, patience: Option<Duration>) -> RoundFailure {
+    RoundFailure::new(
+        crate::runtime::errors::redact_url_queries(&format!(
+            "The model at {url} did not start answering within {} seconds.",
+            patience.unwrap_or_default().as_secs()
+        )),
+        true,
+        false,
+    )
+}
+
+fn open_failure(
+    url: &str,
+    patience: Option<Duration>,
+    failure: crate::model_stream::OpenFailure,
+) -> RoundFailure {
+    use crate::model_stream::OpenFailure;
+    match failure {
+        OpenFailure::Http(error) => classify_stream_error(url, *error).into(),
+        OpenFailure::Late => late_failure(url, patience),
+        OpenFailure::Stopped => RoundFailure::new(TURN_STOPPED.to_string(), false, true),
+    }
+}
+
+const UNKNOWN_WINDOW: u64 = 128_000;
 
 impl RoundLimits<'_> {
     fn crowded(&self, spent: &[RoundUsage]) -> bool {
-        self.window > 0
-            && spent
-                .last()
-                .is_some_and(|used| used.total_input() + used.output > self.window / 10 * 8)
+        let window = if self.window == 0 {
+            UNKNOWN_WINDOW
+        } else {
+            self.window
+        };
+        spent
+            .last()
+            .is_some_and(|used| used.total_input() + used.output > window / 10 * 8)
     }
 }
 
@@ -226,6 +265,7 @@ fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
     mut body: Value,
     live: &mut Live,
     on_event: &mut E,
+    patience: Option<Duration>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Value, RoundFailure> {
     use std::io::Read;
@@ -237,10 +277,9 @@ fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
         ("Content-Type", "application/json".to_string()),
         ("Accept", "text/event-stream".to_string()),
     ];
-    let response = apply_headers(client.post(url), url, &headers)
-        .send_string(&body.to_string())
-        .map_err(|error| RoundFailure::from(classify_stream_error(url, error)))?;
-    let mut reader = response.into_reader();
+    let request = apply_headers(client.post(url), url, &headers);
+    let mut reader = crate::model_stream::open(request, body.to_string(), patience, stopped)
+        .map_err(|failure| open_failure(url, patience, failure))?;
     let mut assembler = crate::claude_cli::Assembler::default();
     let mut buffer = [0u8; 16 * 1024];
     let mut stop = StopCheck::new(stopped);
@@ -250,6 +289,12 @@ fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) if stopped() => {
+                return Err(RoundFailure::new(TURN_STOPPED.to_string(), false, true));
+            }
+            Err(error) if crate::model_stream::is_late(&error) => {
+                return Err(late_failure(url, patience));
+            }
             Err(error) => {
                 let silent = is_silence(&error);
                 let message = if silent {
@@ -662,6 +707,7 @@ fn is_local_host(host: &str) -> bool {
 #[cfg(test)]
 thread_local! {
     static SILENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static PATIENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 fn stream_silence(url: &str) -> Duration {
@@ -786,11 +832,83 @@ impl From<HttpFailure> for RoundFailure {
 }
 
 const CUT_CALL: &str = "This call was cut off because the reply reached the model's output limit. It did not run. Send it again in smaller parts.";
+const STUCK_REPLY: &str = "The model got stuck repeating the same words, so Nod stopped this reply. Ask again, or choose another model in Settings > Models.";
+const JSON_REPLY_BYTES: u64 = 32 * 1024 * 1024;
+const STUCK_TAIL: usize = 1_200;
+const STUCK_UNIT: usize = 80;
+const STUCK_STEP: usize = 400;
 const CUT_REPLY: &str = "[The reply reached the model's output limit and stops here.]";
 const BROKEN_CALL: &str =
     "The arguments of this call were not valid JSON. It did not run. Send it again.";
 const NO_ANSWER: &str = "The model used all its steps without writing an answer.";
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(30);
+
+fn tool_step(name: &str) -> &'static str {
+    match name {
+        "web_search" => "Searching the web\u{2026}",
+        "web_fetch" => "Reading a web page\u{2026}",
+        "browser" => "Using the browser\u{2026}",
+        "workspace_ls" | "workspace_read" | "workspace_find" | "workspace_grep" => {
+            "Looking through files\u{2026}"
+        }
+        "workspace_write" | "workspace_edit" => "Writing a file\u{2026}",
+        "workspace_bash" => "Running a command\u{2026}",
+        "create_page" => "Making a page\u{2026}",
+        "present" => "Making a card\u{2026}",
+        "share_file" => "Sharing a file\u{2026}",
+        "history_search" => "Searching earlier messages\u{2026}",
+        "memory_find" | "memory_read" => "Checking memory\u{2026}",
+        "skills" => "Checking skills\u{2026}",
+        "task" => "Updating tasks\u{2026}",
+        "ask_user" => "Asking you\u{2026}",
+        "SEARCH_TOOLS" => "Looking for an app tool\u{2026}",
+        "CONNECTED_MCP_CALL" => "Using a connected app\u{2026}",
+        _ if name.starts_with("mcp__") => "Using a connected app\u{2026}",
+        _ if name.starts_with("schedule_") => "Checking schedules\u{2026}",
+        _ if name.starts_with("local_files_") => "Using files on this computer\u{2026}",
+        _ => "Working\u{2026}",
+    }
+}
+
+fn repeats_itself(text: &str) -> bool {
+    let mut tail: Vec<char> = text.trim_end().chars().rev().take(STUCK_TAIL).collect();
+    if tail.len() < STUCK_TAIL {
+        return false;
+    }
+    tail.reverse();
+    let Some(unit) = (1..=STUCK_UNIT).find(|unit| tail[*unit..] == tail[..tail.len() - unit])
+    else {
+        return false;
+    };
+    let mut letters: Vec<char> = tail[..unit]
+        .iter()
+        .copied()
+        .filter(|character| character.is_alphabetic())
+        .collect();
+    letters.sort_unstable();
+    letters.dedup();
+    letters.len() > 1
+}
+
+#[derive(Default)]
+struct StuckCheck {
+    checked: usize,
+}
+
+impl StuckCheck {
+    fn check(&mut self, text: &str, emitted: bool) -> Result<(), RoundFailure> {
+        if text.len() < self.checked + STUCK_STEP {
+            return Ok(());
+        }
+        self.checked = text.len();
+        if !repeats_itself(text) {
+            return Ok(());
+        }
+        let mut failure = RoundFailure::new(STUCK_REPLY.to_string(), false, emitted);
+        failure.transient = !emitted;
+        Err(failure)
+    }
+}
 
 fn with_retries<T, S: Fn() -> bool>(
     stopped: &S,
@@ -1670,12 +1788,6 @@ fn is_context_overflow_message(msg: &str) -> bool {
         || lower.contains("token limit")
 }
 
-fn is_tools_unsupported_message(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    (lower.contains("(400)") || lower.contains("(404)") || lower.contains("(422)"))
-        && (lower.contains("tool") || lower.contains("function"))
-}
-
 pub fn complete_with_selection(
     store: &Store,
     primary_override: Option<&Value>,
@@ -1817,8 +1929,9 @@ where
                 effort => effort,
             },
             window: candidate.context_window,
+            patience: (index + 1 < chain.len()).then(backup_patience),
         };
-        let mut attempt = run_candidate_with_tools(
+        let attempt = run_candidate_with_tools(
             candidate,
             history,
             system_prompt,
@@ -1829,25 +1942,17 @@ where
             &stopped,
             limits,
             &mut spent,
-        );
-        if let Err(ref err) = attempt
-            && !err.emitted_any
-            && !tools.is_empty()
-            && is_tools_unsupported_message(&err.message)
-        {
-            attempt = run_candidate_with_tools(
-                candidate,
-                history,
-                system_prompt,
-                &[],
-                1,
-                &mut on_event,
-                &mut on_tool,
-                &stopped,
-                limits,
-                &mut spent,
-            );
-        }
+        )
+        .and_then(|out| {
+            if repeats_itself(&out.text) {
+                return Err(CandidateError {
+                    message: STUCK_REPLY.to_string(),
+                    retryable: false,
+                    emitted_any: true,
+                });
+            }
+            Ok(out)
+        });
         match attempt {
             Ok(out) => {
                 let sys_chars: u64 = system_prompt.map(estimate_tokens).unwrap_or(0);
@@ -2088,6 +2193,7 @@ struct OpenAiRequest<'a> {
     cache_key: Option<&'a str>,
     provider: &'a str,
     effort: Option<&'a str>,
+    patience: Option<Duration>,
 }
 
 impl OpenAiRequest<'_> {
@@ -2281,6 +2387,7 @@ where
         cache_key,
         provider,
         effort: Some(limits.effort).filter(|effort| matches!(*effort, "low" | "medium" | "high")),
+        patience: None,
     };
     let keeps_tools = matches!(provider, "openai" | "openrouter" | "azure");
     let mut messages: Vec<Value> = if keeps_tools {
@@ -2333,6 +2440,9 @@ where
         } else {
             &tools_json
         };
+        request.patience = limits
+            .patience
+            .filter(|_| !emitted_any && (cfg!(test) || !is_local_host(&host_of(&url))));
         let out = with_retries(stopped, emitted_any, || {
             complete_openai_round(&request, &messages, round_tools, choice, on_event, stopped)
         });
@@ -2416,7 +2526,7 @@ where
             ran_tool = true;
             let res = match tc.parsed() {
                 Some(arguments) => {
-                    on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
+                    on_event(StreamEvent::Step(tool_step(&tc.name)));
                     on_tool(&ToolCallRequest {
                         id: tc.id.clone(),
                         name: tc.name,
@@ -2465,6 +2575,7 @@ where
         cache_key: None,
         provider: "compatible",
         effort: None,
+        patience: None,
     };
     complete_openai_round(&request, &messages, &[], "auto", on_event, &|| false)
         .map(|out| (out.text, out.thinking))
@@ -2489,20 +2600,27 @@ where
     headers.push(("Cache-Control", "no-cache".to_string()));
     let client = stream_agent_for(url).map_err(|msg| RoundFailure::new(msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
-    let response = match request.send_string(&body.to_string()) {
-        Ok(resp) => resp,
-        Err(err) => {
-            let f = classify_stream_error(url, err);
-            return Err(f.into());
-        }
-    };
+    let mut response =
+        crate::model_stream::open(request, body.to_string(), openai.patience, stopped)
+            .map_err(|failure| open_failure(url, openai.patience, failure))?;
 
     let is_json = response
-        .content_type()
+        .content_type
         .to_ascii_lowercase()
         .contains("application/json");
     if is_json {
-        let raw_text = response.into_string().map_err(|err| {
+        let mut raw_text = String::new();
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(&mut response, JSON_REPLY_BYTES),
+            &mut raw_text,
+        )
+        .map_err(|err| {
+            if stopped() {
+                return RoundFailure::new(TURN_STOPPED.to_string(), false, true);
+            }
+            if crate::model_stream::is_late(&err) {
+                return late_failure(url, openai.patience);
+            }
             RoundFailure::new(
                 crate::runtime::errors::redact_url_queries(&format!(
                     "Could not read the response from {url}: {err}"
@@ -2514,7 +2632,7 @@ where
         return parse_openai_json_round(url, &raw_text, on_event);
     }
 
-    let mut reader = BufReader::new(response.into_reader());
+    let mut reader = BufReader::new(response);
     let mut line = String::new();
     let mut splitter = ThinkStreamSplitter::default();
     let mut answer = String::new();
@@ -2527,12 +2645,22 @@ where
     let mut cut = false;
     let mut usage = RoundUsage::default();
     let mut stop = StopCheck::new(stopped);
+    let mut stuck_answer = StuckCheck::default();
+    let mut stuck_thinking = StuckCheck::default();
 
     loop {
         stop.check()?;
+        stuck_answer.check(&answer, true)?;
+        stuck_thinking.check(&thinking, !answer.is_empty())?;
         line.clear();
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
+            Err(_) if stopped() => {
+                return Err(RoundFailure::new(TURN_STOPPED.to_string(), false, true));
+            }
+            Err(err) if crate::model_stream::is_late(&err) => {
+                return Err(late_failure(url, openai.patience));
+            }
             Err(err) if is_silence(&err) => {
                 return Err(RoundFailure::new(
                     crate::runtime::errors::redact_url_queries(&silence_message(url)),
@@ -2557,7 +2685,7 @@ where
                         on_event(StreamEvent::Delta(&emit_tail));
                     }
                 }
-                if answer.trim().is_empty() && tool_calls_map.is_empty() {
+                if answer.trim().is_empty() {
                     on_event(StreamEvent::Step("Retrying response without streaming…"));
                     return complete_openai_compatible_nonstream_round(
                         openai, messages, tools_json, choice, on_event,
@@ -2684,6 +2812,7 @@ where
                     && !name.is_empty()
                 {
                     entry.1.push_str(name);
+                    on_event(StreamEvent::Step(tool_step(&entry.1)));
                 }
                 if let Some(args) = tc.pointer("/function/arguments").and_then(Value::as_str) {
                     entry.2.push_str(args);
@@ -2817,6 +2946,7 @@ where
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
     S: Fn() -> bool,
 {
+    let mut patience = limits.patience;
     anthropic_rounds(
         model,
         system_prompt,
@@ -2830,6 +2960,7 @@ where
                 anthropic_cached(payload, history.len().saturating_sub(1)),
                 live,
                 on_event,
+                patience.take(),
                 stopped,
             )
         },
@@ -3039,7 +3170,7 @@ where
                     is_error: true,
                 }
             } else {
-                on_event(StreamEvent::Step(&format!("Running {}…", tc.name)));
+                on_event(StreamEvent::Step(tool_step(&tc.name)));
                 on_tool(&tc)
             };
             result_blocks.push(json!({
@@ -3199,7 +3330,7 @@ where
         for fc in fn_calls {
             halt_if_stopped(stopped, emitted_any)?;
             emitted_any = true;
-            on_event(StreamEvent::Step(&format!("Running {}…", fc.name)));
+            on_event(StreamEvent::Step(tool_step(&fc.name)));
             let res = on_tool(&fc);
             resp_parts.push(json!({
                 "functionResponse": {
@@ -3506,6 +3637,76 @@ mod tests {
         b_handle.join().unwrap();
     }
 
+    fn silent_server() -> (u16, std::net::TcpListener) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        (listener.local_addr().unwrap().port(), listener)
+    }
+
+    #[test]
+    fn a_silent_model_gives_way_to_the_backup() {
+        let (silent, _open) = silent_server();
+        let backup = Server::http("127.0.0.1:0").unwrap();
+        let port = backup.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let request = backup.recv().unwrap();
+            let body = json!({ "choices": [{ "message": { "content": "From the backup." } }] });
+            let header = Header::from_bytes("Content-Type", "application/json").unwrap();
+            let _ = request.respond(Response::from_string(body.to_string()).with_header(header));
+        });
+        let connection = |id: &str, port: u16| {
+            json!({
+                "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                "models": [{ "id": "m", "name": "M" }], "key": "sk-test"
+            })
+        };
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [connection("busy", silent), connection("spare", port)],
+                "selection": { "connectionId": "busy", "modelId": "m", "effort": "high" },
+                "backups": [{ "connectionId": "spare", "modelId": "m", "effort": "high" }],
+                "routes": {}
+            }),
+        );
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let outcome = complete_with_selection(
+            &store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "hello".to_string())],
+        )
+        .unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        handle.join().unwrap();
+        assert_eq!(outcome.text, "From the backup.");
+        assert!(outcome.switched_from.is_some());
+    }
+
+    #[test]
+    fn a_stop_ends_a_turn_whose_model_is_still_silent() {
+        let (silent, _open) = silent_server();
+        let store = single_connection_store(silent);
+        let begun = std::time::Instant::now();
+        let error = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            None,
+            &[("user".to_string(), "hello".to_string())],
+            &[],
+            1,
+            |_| {},
+            |_| unreachable!(),
+            || begun.elapsed() > Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert_eq!(error, TURN_STOPPED);
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
     #[test]
     fn split_think_tags_and_sse_streaming_work() {
         let (clean, think) = split_think_tags("<think>step 1\nstep 2</think>\n\nHello there!");
@@ -3555,6 +3756,31 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_stuck_on_the_same_words_is_caught_and_ordinary_text_is_not() {
+        let opening = "Philae is worth a visit.";
+        assert!(repeats_itself(&format!("{opening}{}", "jorge".repeat(300))));
+        assert!(repeats_itself(
+            &"\u{645}\u{631}\u{62d}\u{628}\u{627} ".repeat(300)
+        ));
+        assert!(!repeats_itself(&"jorge".repeat(20)));
+        assert!(!repeats_itself(&"-".repeat(3_000)));
+        assert!(!repeats_itself(&"| --- ".repeat(500)));
+        assert!(!repeats_itself(&"0, ".repeat(900)));
+        let list: String = (0..300)
+            .map(|index| format!("- Item {index} is ready\n"))
+            .collect();
+        assert!(!repeats_itself(&list));
+
+        let mut check = StuckCheck::default();
+        let failure = check.check(&"jorge".repeat(300), true).unwrap_err();
+        assert!(failure.emitted && !failure.transient);
+        let thinking = StuckCheck::default()
+            .check(&"jorge".repeat(300), false)
+            .unwrap_err();
+        assert!(thinking.transient);
+    }
+
+    #[test]
     fn stream_interrupted_before_output_falls_back_to_nonstream() {
         use std::io::{Read, Write};
         use std::net::{Shutdown, TcpListener, TcpStream};
@@ -3595,41 +3821,50 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let cut_after = [
+            r#"{"content":""}"#,
+            r#"{"tool_calls":[{"index":0,"id":"c1","function":{"name":"browser","arguments":"{"}}]}"#,
+        ];
         let srv = std::thread::spawn(move || {
-            let (mut s1, _) = listener.accept().unwrap();
-            let _ = read_full_req(&mut s1);
-            let _ = s1.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nFF\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\r\n",
-            );
-            let _ = s1.shutdown(Shutdown::Both);
-            drop(s1);
+            for delta in cut_after {
+                let (mut s1, _) = listener.accept().unwrap();
+                let _ = read_full_req(&mut s1);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n";
+                let _ = s1.write_all(
+                    format!("{head}data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n").as_bytes(),
+                );
+                let _ = s1.shutdown(Shutdown::Both);
+                drop(s1);
 
-            let (mut s2, _) = listener.accept().unwrap();
-            let req2 = read_full_req(&mut s2);
-            assert!(req2.contains("\"stream\":false"), "unexpected req2: {req2}");
-            let body = json!({
-                "choices": [{ "message": { "content": "Recovered reading list!" } }]
-            })
-            .to_string();
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = s2.write_all(resp.as_bytes());
-            let _ = s2.flush();
-            let _ = s2.shutdown(Shutdown::Write);
+                let (mut s2, _) = listener.accept().unwrap();
+                let req2 = read_full_req(&mut s2);
+                assert!(req2.contains("\"stream\":false"), "unexpected req2: {req2}");
+                let body = json!({
+                    "choices": [{ "message": { "content": "Recovered reading list!" } }]
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = s2.write_all(resp.as_bytes());
+                let _ = s2.flush();
+                let _ = s2.shutdown(Shutdown::Write);
+            }
         });
 
-        let (answer, _) = complete_openai_compatible_stream(
-            &format!("http://127.0.0.1:{port}/v1"),
-            "demo-model",
-            "sk-test",
-            &[("user".to_string(), "make a page".to_string())],
-            &mut |_| {},
-        )
-        .unwrap();
-        assert_eq!(answer, "Recovered reading list!");
+        for _ in 0..2 {
+            let (answer, _) = complete_openai_compatible_stream(
+                &format!("http://127.0.0.1:{port}/v1"),
+                "demo-model",
+                "sk-test",
+                &[("user".to_string(), "make a page".to_string())],
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(answer, "Recovered reading list!");
+        }
         srv.join().unwrap();
     }
 
@@ -4228,6 +4463,7 @@ mod tests {
                     anthropic_cached(payload, 0),
                     live,
                     on_event,
+                    None,
                     &|| false,
                 )
             },
@@ -4247,6 +4483,7 @@ mod tests {
             RoundLimits {
                 effort: "medium",
                 window: 0,
+                patience: None,
             },
             &mut spent,
         );

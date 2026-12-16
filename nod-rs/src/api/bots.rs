@@ -151,7 +151,7 @@ fn allowlist_of(bot: &Value, key: &str) -> Vec<String> {
 
 fn skill_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
-        "web_fetch" | "browser" => Some("web"),
+        "web_search" | "web_fetch" | "browser" => Some("web"),
         "create_page" => Some("pages"),
         "share_file" => Some("files"),
         "schedule_list" | "schedule_create" | "schedule_delete" | "schedule_update"
@@ -201,6 +201,7 @@ pub fn workspace_access(
     write: bool,
 ) -> Result<WorkspaceAccess, String> {
     let segments: Vec<&str> = path
+        .trim()
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();

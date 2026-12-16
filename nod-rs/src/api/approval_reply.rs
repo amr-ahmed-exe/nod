@@ -25,8 +25,26 @@ pub enum Pick {
 }
 
 pub struct Answered {
+    pub id: String,
     pub allow: bool,
     pub outcome: Result<(), String>,
+}
+
+const ARABIC_YES: &str = include_str!("../../assets/locale/ar/approval-yes.txt");
+const ARABIC_NO: &str = include_str!("../../assets/locale/ar/approval-no.txt");
+
+fn every_word_in(reply: &str, words: &str) -> bool {
+    let mut found = false;
+    for word in reply
+        .split([' ', ',', '\u{60c}'])
+        .filter(|word| !word.is_empty())
+    {
+        if !words.lines().any(|known| known.trim() == word) {
+            return false;
+        }
+        found = true;
+    }
+    found
 }
 
 fn fast_decision(reply: &str) -> Option<bool> {
@@ -46,6 +64,12 @@ fn fast_decision(reply: &str) -> Option<bool> {
         "\u{1f44d}" => return Some(true),
         "\u{1f44e}" => return Some(false),
         _ => {}
+    }
+    if every_word_in(&plain, ARABIC_YES) {
+        return Some(true);
+    }
+    if every_word_in(&plain, ARABIC_NO) {
+        return Some(false);
     }
     match plain.as_str() {
         "yes" | "y" | "yes please" | "approve" | "approved" | "go ahead" | "do it" | "ok"
@@ -102,6 +126,16 @@ pub fn pick(store: &Store, thread: &str, target: &Target) -> Pick {
     let mut cards = pending_cards(store, thread);
     match target {
         Target::Approval(id) => cards.retain(|card| text(card, "id") == *id),
+        Target::Message(message_id)
+            if store
+                .get("messages", message_id)
+                .is_some_and(|message| !text(&message, "approvalId").is_empty()) =>
+        {
+            let card = store
+                .get("messages", message_id)
+                .map(|message| text(&message, "approvalId"));
+            cards.retain(|item| Some(text(item, "id")) == card);
+        }
         Target::Message(message_id) => {
             let Some((start, end)) = turn_window(store, thread, message_id) else {
                 return Pick::Nothing;
@@ -152,7 +186,11 @@ pub fn answer_with(
     let allow = fast_decision(reply).or_else(|| classify(reply))?;
     let approval_id = text(&card, "id");
     let outcome = decide(&approval_id, allow);
-    Some(Answered { allow, outcome })
+    Some(Answered {
+        id: approval_id,
+        allow,
+        outcome,
+    })
 }
 
 fn model_classifier(store: &Arc<Store>, live: &Arc<Live>) -> impl Fn(&str) -> Option<bool> {
@@ -195,7 +233,7 @@ pub fn answer_in_chat(
     thread: &str,
     message: &str,
     reply_to: Option<&str>,
-) -> Option<Result<(), String>> {
+) -> Option<Answered> {
     let target = reply_to.map_or(Target::Latest, Target::Message);
     let classify = model_classifier(ctx.store, ctx.live);
     let decide = |id: &str, allow: bool| {
@@ -204,7 +242,6 @@ pub fn answer_in_chat(
             .map_err(|(_, message)| message)
     };
     answer_with(ctx.store, thread, message, &target, &classify, &decide)
-        .map(|answered| answered.outcome)
 }
 
 pub fn answer_on_channel(
@@ -305,6 +342,25 @@ mod tests {
         let (answered, _, decided) = run(&store, "nah, leave it", &Target::Latest, Some(false));
         assert!(answered.is_some());
         assert_eq!(decided, vec!["c1:false".to_string()]);
+    }
+
+    #[test]
+    fn plain_arabic_answers_are_read_without_a_model() {
+        for (words, expected) in [(ARABIC_YES, true), (ARABIC_NO, false)] {
+            let words: Vec<&str> = words.lines().collect();
+            for word in &words {
+                assert_eq!(fast_decision(word), Some(expected), "{word}");
+            }
+            assert_eq!(
+                fast_decision(&format!("{} {}.", words[0], words[1])),
+                Some(expected)
+            );
+        }
+        let yes = ARABIC_YES.lines().next().unwrap();
+        let no = ARABIC_NO.lines().next().unwrap();
+        assert_eq!(fast_decision(&format!("{no} {yes}")), None);
+        assert_eq!(fast_decision(&format!("\u{645}\u{634} {yes}")), None);
+        assert_eq!(fast_decision(" , "), None);
     }
 
     #[test]

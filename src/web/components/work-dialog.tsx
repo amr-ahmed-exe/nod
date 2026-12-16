@@ -18,6 +18,7 @@ import {
   type WorkView,
 } from './bot-work';
 import { useDateFormat } from '../lib/date-format';
+import { desktopRuntimeAvailable } from '../lib/desktop';
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -151,7 +152,9 @@ export default function WorkDialog({
       <>
         {head(
           `${owner} schedules`,
-          'They run only while your computer is on.',
+          desktopRuntimeAvailable()
+            ? 'They run only while your computer is on.'
+            : 'Repeating and one-time runs.',
           <NewPlan onAsk={ask} />,
         )}
         <div className="work-dialog-body">

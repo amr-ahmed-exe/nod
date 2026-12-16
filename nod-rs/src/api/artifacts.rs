@@ -99,7 +99,9 @@ pub fn resolve_publication(
     }
     let actual = format!("/{}", parts.join("/"));
     let Some(relative) = actual.strip_prefix(&format!("{base}/")) else {
-        return Err("Only files inside this workspace can be published.".to_string());
+        return Err(format!(
+            "Only files inside {base} can be published, and {actual} is not. Copy the file into this chat's workspace first."
+        ));
     };
     let file = parts.last().copied().unwrap_or_default();
     let suffix = suffix_of(file);

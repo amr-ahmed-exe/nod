@@ -219,6 +219,48 @@ pub(crate) fn read(store: &Store, owner: &str, name: &str) -> Result<Option<Valu
     })))
 }
 
+fn hex_char(characters: &mut std::str::Chars<'_>, count: usize) -> Option<char> {
+    let hex: String = characters.by_ref().take(count).collect();
+    if hex.chars().count() != count || !hex.chars().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+}
+
+fn escaped(characters: &mut std::str::Chars<'_>) -> Option<String> {
+    Some(match characters.next()? {
+        'n' | 'r' | 't' | ' ' => " ".to_string(),
+        'x' => hex_char(characters, 2)?.to_string(),
+        'u' => hex_char(characters, 4)?.to_string(),
+        'U' => hex_char(characters, 8)?.to_string(),
+        other @ ('\\' | '"' | '/') => other.to_string(),
+        other => format!("\\{other}"),
+    })
+}
+
+fn unquoted(value: &str) -> String {
+    if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
+        return value[1..value.len() - 1].replace("''", "'");
+    }
+    if value.len() < 2 || !value.starts_with('"') || !value.ends_with('"') {
+        return value.to_string();
+    }
+    let inner = &value[1..value.len() - 1];
+    let mut out = String::new();
+    let mut characters = inner.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => match escaped(&mut characters) {
+                Some(text) => out.push_str(&text),
+                None => return value.to_string(),
+            },
+            '"' => return value.to_string(),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
     let blank = |line: &str| line.trim_end_matches([' ', '\t']).to_string();
     let Some(first_end) = text.find('\n') else {
@@ -228,7 +270,13 @@ fn frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
         return (Vec::new(), text);
     }
     let mut offset = first_end + 1;
-    let mut fields: Vec<(String, String)> = Vec::new();
+    let mut fields: Vec<(String, String, bool)> = Vec::new();
+    let finished = |fields: Vec<(String, String, bool)>| {
+        fields
+            .into_iter()
+            .map(|(key, value, block)| (key, if block { value } else { unquoted(&value) }))
+            .collect::<Vec<_>>()
+    };
     loop {
         let Some(length) = text[offset..].find('\n').or_else(|| {
             let rest = &text[offset..];
@@ -239,7 +287,7 @@ fn frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
         let line = &text[offset..offset + length];
         let next = (offset + length + 1).min(text.len());
         if blank(line) == "---" && offset > first_end + 1 {
-            return (fields, &text[next..]);
+            return (finished(fields), &text[next..]);
         }
         offset = next;
         let key_end = line
@@ -253,20 +301,14 @@ fn frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
             .is_some_and(|character| character.is_ascii_alphabetic());
         if starts_key && line[key_end..].starts_with(':') {
             let mut value = line[key_end + 1..].trim().to_string();
-            if matches!(value.as_str(), ">" | "|" | ">-" | ">+" | "|-" | "|+") {
+            let block = matches!(value.as_str(), ">" | "|" | ">-" | ">+" | "|-" | "|+");
+            if block {
                 value.clear();
             }
-            let quoted = value.len() >= 2
-                && ["\"", "'"]
-                    .iter()
-                    .any(|quote| value.starts_with(quote) && value.ends_with(quote));
-            if quoted {
-                value = value[1..value.len() - 1].to_string();
-            }
-            fields.push((line[..key_end].to_lowercase(), value));
+            fields.push((line[..key_end].to_lowercase(), value, block));
         } else if line.starts_with([' ', '\t'])
             && !line.trim().is_empty()
-            && let Some((_, value)) = fields.last_mut()
+            && let Some((_, value, _)) = fields.last_mut()
         {
             *value = format!("{value} {}", line.trim()).trim().to_string();
         }
@@ -519,18 +561,21 @@ pub(crate) fn preview_skill(raw: &str, source: &str, folder: &str) -> Result<Pre
         return Err(Refusal::new("empty", "Paste the text of the skill."));
     }
     let (fields, rest) = frontmatter(text);
-    let title = field(&fields, "name")
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .or_else(|| first_heading(rest))
-        .unwrap_or_else(|| folder.to_string());
-    let name = slug(&title);
-    if !valid_name(&name) {
-        return Err(Refusal::new(
+    let name = [
+        field(&fields, "name").map(str::to_string),
+        Some(folder.to_string()),
+        first_heading(rest),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|title| slug(&title))
+    .find(|name| valid_name(name))
+    .ok_or_else(|| {
+        Refusal::new(
             "missing_name",
             "The skill needs a name. Add a name: line at the top.",
-        ));
-    }
+        )
+    })?;
     let described = field(&fields, "description")
         .unwrap_or_default()
         .to_string();

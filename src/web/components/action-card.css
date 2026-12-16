@@ -48,6 +48,10 @@
   gap: 8px;
   padding: 16px;
 }
+.action-card-actions .button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .action-card-actions .button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
@@ -396,7 +400,7 @@ button.choice-card-row[data-readonly] {
 }
 .action-card-fields {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   margin: 0;
   font-size: 14px;
   line-height: 20px;
@@ -408,6 +412,8 @@ button.choice-card-row[data-readonly] {
   overflow-wrap: anywhere;
 }
 .action-card-fields dt {
+  min-width: 64px;
+  padding-inline-end: 16px;
   color: var(--text-secondary);
 }
 .action-card-fields :is(dt:nth-last-child(2), dd:last-child) {

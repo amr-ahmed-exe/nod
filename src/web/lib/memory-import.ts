@@ -25,7 +25,7 @@ export function parseMemoryImport(text: string): ImportedNote[] {
       area = headings.get(heading[1]!.toLowerCase()) ?? 'about';
       return [];
     }
-    const bullet = /^(?:[-*•]|\d+[.)])\s+(.*\S)/.exec(row);
+    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.*\S)/.exec(row);
     const line = (bullet?.[1] ?? row).replace(/\s+/g, ' ').trim();
     return line && !line.startsWith('```') && line.length <= noteChars
       ? [{ area, text: line, bullet: !!bullet }]

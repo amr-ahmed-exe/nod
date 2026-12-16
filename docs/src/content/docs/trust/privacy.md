@@ -17,16 +17,17 @@ Nod keeps your data on your computer, or on your server if you self-host.
 
 ## What leaves your computer
 
-| Destination                         | What it receives                                            | When                                        |
-| ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------- |
-| Your model service                  | The conversation, tool results and the model's instructions | Each model request                          |
-| The connection service and Composio | App connection state and a connected app tool's call        | When you use an app                         |
-| A direct MCP server                 | The tool call and its input                                 | When you use that server                    |
-| Telegram or WhatsApp                | Channel messages and replies                                | When a channel is configured                |
-| A website you open                  | The public URL, any approved step and the page's requests   | When Nod browses                            |
-| A speech service                    | Audio or text you send for a voice reply                    | When you use that voice                     |
-| `github.com/amr-ahmed-exe/nod`      | Update check, app version and platform                      | Windows update checks                       |
-| The feedback collector              | The report and any attachments you send                     | Only when one is configured and you send it |
+| Destination                         | What it receives                                               | When                                        |
+| ----------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| Your model service                  | The conversation, tool results and the model's instructions    | Each model request                          |
+| The connection service and Composio | App connection state and a connected app tool's call           | When you use an app                         |
+| A direct MCP server                 | The tool call and its input                                    | When you use that server                    |
+| Telegram or WhatsApp                | Channel messages and replies                                   | When a channel is configured                |
+| Exa, the web search service         | The search words the model wrote, without your name or account | When Nod searches the web                   |
+| A website you open                  | The public URL, any approved step and the page's requests      | When Nod browses                            |
+| A speech service                    | Audio or text you send for a voice reply                       | When you use that voice                     |
+| `github.com/amr-ahmed-exe/nod`      | Update check, app version and platform                         | Windows update checks                       |
+| The feedback collector              | The report and any attachments you send                        | Only when one is configured and you send it |
 
 Nod doesn't add your chat text, files, memory or Vault values to an analytics payload because there is no analytics payload.
 

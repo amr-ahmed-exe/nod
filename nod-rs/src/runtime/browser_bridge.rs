@@ -1,9 +1,11 @@
 use super::health::DockerTransport;
 use super::storage;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +23,19 @@ const METHODS: &[&str] = &[
     "typedLogin",
 ];
 
+static ERROR_MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/shared/browser-errors.json"))
+        .expect("browser-errors.json maps error codes to messages")
+});
+
+pub fn error_message(code: &str) -> Option<&'static str> {
+    match code {
+        "locked" => Some("The private browser is locked."),
+        "cancelled" => Some("The browser action was cancelled."),
+        _ => ERROR_MESSAGES.get(code).map(String::as_str),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BridgeError {
     pub message: String,
@@ -30,6 +45,13 @@ pub struct BridgeError {
 }
 
 impl BridgeError {
+    pub fn known_message(&self) -> Option<&'static str> {
+        if self.uncertain {
+            return None;
+        }
+        error_message(self.code.as_deref()?)
+    }
+
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -41,7 +63,9 @@ impl BridgeError {
 
     fn response(code: String, detail: Option<String>) -> Self {
         Self {
-            message: "The private browser could not complete this action.".to_string(),
+            message: error_message(&code)
+                .unwrap_or("The private browser could not complete this action.")
+                .to_string(),
             code: Some(code),
             detail,
             uncertain: false,
@@ -345,6 +369,24 @@ mod tests {
         assert_eq!(first.len(), 27);
         assert!(first[3..].bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(first, namespace(Path::new("/var/lib/another")));
+    }
+
+    #[test]
+    fn an_error_code_carries_its_specific_message() {
+        let covered = BridgeError::response("browser_click_intercepted".to_string(), None);
+        assert!(
+            covered
+                .message
+                .contains("another element covers the target")
+        );
+        assert_eq!(covered.known_message(), Some(covered.message.as_str()));
+
+        let uncertain = BridgeError::uncertain("The private browser stopped before it answered.");
+        assert_eq!(uncertain.known_message(), None);
+        assert_eq!(
+            uncertain.message,
+            "The private browser stopped before it answered."
+        );
     }
 
     #[test]

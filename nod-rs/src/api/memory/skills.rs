@@ -291,26 +291,26 @@ pub(crate) fn hidden_order(value: &str) -> Option<String> {
 }
 
 pub(crate) fn slug(title: &str) -> String {
-    let lowered: String = visible_text(title)
+    let lowered = visible_text(title)
         .nfkd()
-        .filter(|character| !is_combining_mark(*character))
         .collect::<String>()
         .to_lowercase();
     let mut out = String::new();
     for character in lowered.chars() {
-        if character.is_ascii_lowercase() || character.is_ascii_digit() {
+        let after_ascii = out.chars().last().is_some_and(|last| last.is_ascii());
+        if is_combining_mark(character) {
+            if !out.is_empty() && !out.ends_with('-') && !after_ascii {
+                out.push(character);
+            }
+        } else if character.is_alphanumeric() {
             out.push(character);
         } else if !out.ends_with('-') {
             out.push('-');
         }
     }
-    let trimmed = out.trim_matches('-');
-    let cut: String = trimmed.chars().take(64).collect();
+    let composed: String = out.nfc().collect();
+    let cut: String = composed.trim_matches('-').chars().take(64).collect();
     cut.trim_end_matches('-').to_string()
-}
-
-fn recent(skill: &Skill) -> &str {
-    skill.used.as_deref().unwrap_or(&skill.updated)
 }
 
 struct Room {
@@ -328,38 +328,24 @@ fn plan_room(
     keep: &str,
     settings: &Settings,
 ) -> Option<Room> {
-    let mut rewritten: Vec<String> = Vec::new();
-    loop {
-        let notes: Vec<&(String, Archived)> = archive.iter().collect();
-        let kept: Vec<&(String, ArchivedSkill)> = skill_archive.iter().collect();
-        if tree_len(entries, &notes, &current, &kept, settings) <= MAX_BYTES {
-            break;
-        }
-        let Some(index) = current
-            .iter()
-            .enumerate()
-            .filter(|(_, skill)| !skill.history.is_empty())
-            .min_by(|left, right| recent(left.1).cmp(recent(right.1)))
-            .map(|(index, _)| index)
-        else {
-            break;
-        };
-        current[index].history.remove(0);
-        if !rewritten.contains(&current[index].name) {
-            rewritten.push(current[index].name.clone());
-        }
-    }
     let now = iso_now();
     let mut moved = Vec::new();
     loop {
         if current.len() <= MAX_SKILLS
-            && let Some(drops) = plan_trim(entries, archive, &current, &skill_archive, settings)
+            && let Some(compaction) = compact(
+                entries,
+                archive,
+                &current,
+                &skill_archive,
+                settings,
+                MAX_BYTES,
+            )
         {
             return Some(Room {
-                current,
-                rewritten,
+                current: compaction.skills,
+                rewritten: compaction.rewritten,
                 moved,
-                drops,
+                drops: compaction.drops,
             });
         }
         let position = current
@@ -370,7 +356,6 @@ fn plan_room(
             .map(|(index, _)| index)?;
         let mut skill = current.remove(position);
         skill.history.clear();
-        rewritten.retain(|name| *name != skill.name);
         let item = ArchivedSkill {
             skill,
             archived: now.clone(),
@@ -884,7 +869,7 @@ fn parse_learn(input: &Value) -> Result<(String, Change), String> {
         .and_then(Value::as_str)
         .filter(|name| valid_name(name))
         .ok_or_else(|| {
-            "The skill name must be lowercase words joined by dashes, at most 64 characters."
+            "The skill name must be lowercase letters and digits joined by dashes, at most 64 characters."
                 .to_string()
         })?
         .to_string();
