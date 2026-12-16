@@ -13,18 +13,27 @@ screen() {
 }
 wait_for() {
   for _ in $(seq 1 "${2:-30}"); do
-    if screen | grep -q "$1"; then return 0; fi
+    case "$(screen)" in *"$1"*) return 0 ;; esac
     sleep 2
   done
   shot "missing"
   echo "The screen never showed: $1"
-  screen | grep -oE '(text|content-desc)="[^"]+"' | head -40
-  adb logcat -d | grep -iE 'nod|tauri|rust|chromium|AndroidRuntime' | tail -60
+  screen | grep -oE '(text|content-desc)="[^"]+"' || true
+  cat "$work/link/log.txt"
+  adb logcat -d | grep -iE 'nod|tauri|rust|chromium|AndroidRuntime' | tail -60 || true
   return 1
 }
 tap() {
-  bounds=$(screen | grep "$1" | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1)
-  read -r left top right bottom < <(echo "$bounds" | grep -oE '[0-9]+' | tr '\n' ' ')
+  local left top right bottom
+  read -r left top right bottom <<< "$(screen | awk -v wanted="$1" '
+    index($0, wanted) && !done && match($0, /bounds="[^"]+"/) {
+      box = substr($0, RSTART, RLENGTH); gsub(/[^0-9]+/, " ", box); print box; done = 1
+    }')"
+  if [ -z "${bottom:-}" ]; then
+    echo "There is nothing to tap: $1"
+    shot "nothing-to-tap"
+    return 1
+  fi
   adb shell input tap $(((left + right) / 2)) $(((top + bottom) / 2))
 }
 

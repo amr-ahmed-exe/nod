@@ -68,6 +68,8 @@ writeFileSync(
   join(main, 'java', ...identifier.split('.'), 'MainActivity.kt'),
   `package ${identifier}
 
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
@@ -78,7 +80,12 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { view, insets ->
+    val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    val content = findViewById<View>(android.R.id.content)
+    content.setBackgroundColor(
+      Color.parseColor(if (night == Configuration.UI_MODE_NIGHT_YES) "#191919" else "#fdfdfd"),
+    )
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       val taken = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or
           WindowInsetsCompat.Type.displayCutout() or
