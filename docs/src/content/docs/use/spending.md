@@ -138,9 +138,9 @@ Nod finishes an action that has already started before it checks in. If the mode
 
 ## Ask Nod
 
-Nod can't read **Usage** from a chat message, in Nod, Telegram or WhatsApp, and there is no `/usage` command. Open **Usage** to see spending and app actions.
+You can ask Nod about its own spending and app actions, for example "How much have you spent this month?" Nod reads the same view.
 
-You can tell Nod to change a limit, for example "Raise my monthly limit to $40" or "Stop checking in on tasks". The same check that guards app actions decides: Nod changes a limit when your own words ask for it, and asks you first otherwise. A web page or email can't change your limits.
+You can also tell Nod to change a limit, for example "Raise my monthly limit to $40" or "Stop checking in on tasks". The same check that guards app actions decides: Nod changes a limit when your own words ask for it, and asks you first otherwise. A web page or email can't change your limits.
 
 ## Related resources
 
