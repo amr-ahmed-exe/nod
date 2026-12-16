@@ -124,7 +124,7 @@ A connected account can still lack permission for an action. When the provider r
 
 ## Every action goes through the trust check
 
-A connected app read runs directly. A tool that sends, posts, deletes or changes data waits for a card that shows the app, the action and every argument. **Allow once** runs that exact call one time; a call that fails partway shows **May have run** and is never retried. Mentioning the app in your message doesn't approve a change. Scheduled and background work can't change a connected app. See [Approvals and browser steps](/trust/approvals/).
+A connected app read runs directly. A tool that sends, posts, deletes or changes data waits for a card that shows the app, the action and every argument. **Allow once** runs that exact call one time; a call the app reports as failed shows the app's own reason and is never retried. A call whose answer was lost, or that ended in a server error, shows **May have run** and is never retried either. An error that an app puts inside an otherwise normal reply counts as a failure too, for reads as well, so Nod never reports it as done. Mentioning the app in your message doesn't approve a change. Scheduled and background work can't change a connected app. See [Approvals and browser steps](/trust/approvals/).
 
 Nod can read what you ask it to read and write the answer in chat. To send a reply or change anything in the app, it shows you a card first.
 

@@ -4038,21 +4038,281 @@ fn ensure_composio_proxy_session(
     Ok((proxy_origin, sid))
 }
 
+const FAILURE_DETAIL_CHARS: usize = 4_000;
+const MCP_FAILURE_CHARS: usize = 40_000;
+const SCOPE_FAILURE_NOTE: &str = "The account stays connected; its sign-in lacks a permission this action needs. Do not retry until permissions change; the connection service's operator may need to update the app's scopes before reconnecting helps.";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallError {
+    NotRun(String),
+    Failed(String),
+    Unknown(String),
+}
+
+impl CallError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotRun(message) | Self::Failed(message) | Self::Unknown(message) => message,
+        }
+    }
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> String {
+        match error {
+            CallError::NotRun(message)
+            | CallError::Failed(message)
+            | CallError::Unknown(message) => message,
+        }
+    }
+}
+
+fn hide_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = ["https://", "http://"]
+            .iter()
+            .filter_map(|scheme| lower.find(scheme))
+            .min()
+        else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str("[link]");
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn failure_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+        other => Some(other.to_string()),
+    }
+}
+
+fn status_code(value: &Value) -> Option<u16> {
+    match value {
+        Value::Number(number) => number.as_u64().and_then(|code| u16::try_from(code).ok()),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn limited_status(result: &Value) -> Option<u16> {
+    let data = result.get("data");
+    let nested = data.and_then(|data| data.get("error"));
+    let by_field = [data, nested]
+        .into_iter()
+        .flatten()
+        .flat_map(|object| ["status", "status_code", "code"].map(|key| object.get(key)))
+        .flatten()
+        .filter_map(status_code)
+        .find(|code| matches!(code, 429 | 503));
+    let by_line = || {
+        [result.get("error"), nested]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|line| {
+                let lower = line.trim().to_ascii_lowercase();
+                let code = lower
+                    .strip_prefix("http ")
+                    .or_else(|| lower.strip_prefix("status "))?;
+                [429, 503]
+                    .into_iter()
+                    .find(|limit| code.starts_with(&limit.to_string()))
+            })
+    };
+    let slack_limited = nested.and_then(Value::as_str) == Some("ratelimited");
+    by_field.or_else(by_line).or(slack_limited.then_some(429))
+}
+
+fn failure_detail(result: &Value) -> String {
+    let data = result.get("data");
+    let mut parts: Vec<String> = Vec::new();
+    let mut add = |value: Option<&Value>| {
+        if let Some(text) = value.and_then(failure_text)
+            && !parts.contains(&text)
+        {
+            parts.push(text);
+        }
+    };
+    add(result.get("error"));
+    add(data.and_then(|data| data.get("error")));
+    add(data.and_then(|data| data.get("message")));
+    add(result.get("message"));
+    add(result.get("reason"));
+    for key in ["needed", "provided"] {
+        let found = [data.and_then(|data| data.get("error")), data]
+            .into_iter()
+            .flatten()
+            .find_map(|object| object.get(key))
+            .and_then(failure_text);
+        if let Some(found) = found {
+            parts.push(format!("{key}: {found}"));
+        }
+    }
+    if parts.is_empty() {
+        "the service gave no reason".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
+fn clean_detail(detail: &str, limit: usize) -> String {
+    crate::runtime::errors::Redactor::default().redact(&hide_links(detail), limit)
+}
+
+pub fn failure_of(tool: &str, result: &Value) -> Option<CallError> {
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let detail = result
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|block| block.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|detail| !detail.trim().is_empty())
+            .unwrap_or_else(|| "the server gave no reason".to_string());
+        return Some(CallError::Failed(format!(
+            "{tool} did not complete: {}",
+            clean_detail(&detail, MCP_FAILURE_CHARS)
+        )));
+    }
+    let result_type = result.get("result_type").and_then(Value::as_str);
+    match result_type {
+        Some("blocked") => {
+            return Some(CallError::NotRun(format!(
+                "{tool} was blocked by the connection service and did not run: {}",
+                clean_detail(&failure_detail(result), FAILURE_DETAIL_CHARS)
+            )));
+        }
+        Some("input_required") => {
+            return Some(CallError::NotRun(format!(
+                "{tool} needs the owner's input before it can run, so nothing was done."
+            )));
+        }
+        _ => {}
+    }
+    let data = result.get("data");
+    let slack = tool.starts_with("SLACK_") || tool.starts_with("SLACKBOT_");
+    let failed = result_type.is_some_and(|kind| kind != "completed")
+        || result.get("error").and_then(failure_text).is_some()
+        || result.get("successful").and_then(Value::as_bool) == Some(false)
+        || data
+            .and_then(|data| data.get("successful"))
+            .and_then(Value::as_bool)
+            == Some(false)
+        || (slack
+            && data
+                .and_then(|data| data.get("ok"))
+                .and_then(Value::as_bool)
+                == Some(false));
+    if !failed {
+        return None;
+    }
+    let detail = clean_detail(&failure_detail(result), FAILURE_DETAIL_CHARS);
+    let mut message = format!("{tool} did not complete: {detail}");
+    if let Some(log) = result.get("log_id").and_then(Value::as_str) {
+        message.push_str(&format!(" (Composio log {})", clean_detail(log, 200)));
+    }
+    let lower = detail.to_ascii_lowercase();
+    if [
+        "missing_scope",
+        "insufficient_scope",
+        "access_token_scope_insufficient",
+        "insufficient scopes",
+        "insufficient authentication scopes",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        message.push(' ');
+        message.push_str(SCOPE_FAILURE_NOTE);
+    }
+    if let Some(status) = limited_status(result) {
+        message = format!("App request was rate limited (HTTP {status}). {message}");
+    }
+    Some(CallError::Failed(message))
+}
+
+fn execute_failure(tool: &str, error: String) -> CallError {
+    let status = error
+        .strip_prefix("App connection service returned HTTP ")
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse::<u16>().ok());
+    match status {
+        Some(404) => CallError::NotRun(format!(
+            "{error} The connection service did not know {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
+        )),
+        Some(code) if code >= 500 => CallError::Unknown(error),
+        Some(_) => CallError::NotRun(error),
+        None if error.starts_with("Could not reach app connection service")
+            || error.starts_with("Could not read proxy response")
+            || error == "App connection service returned invalid JSON." =>
+        {
+            CallError::Unknown(error)
+        }
+        None => CallError::NotRun(error),
+    }
+}
+
+fn mcp_call_failure(error: String) -> CallError {
+    if error.starts_with("MCP error:") {
+        return CallError::Failed(error);
+    }
+    let rejected = error
+        .strip_prefix("MCP server answered HTTP ")
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse::<u16>().ok())
+        .is_some_and(|code| code < 500);
+    if rejected {
+        CallError::NotRun(error)
+    } else {
+        CallError::Unknown(error)
+    }
+}
+
 pub fn call_connected_mcp_tool(
     store: &Store,
     connection_id: &str,
     tool_name: &str,
     input: Value,
 ) -> Result<Value, String> {
+    call_connected_mcp_tool_detailed(store, connection_id, tool_name, input).map_err(String::from)
+}
+
+pub fn call_connected_mcp_tool_detailed(
+    store: &Store,
+    connection_id: &str,
+    tool_name: &str,
+    input: Value,
+) -> Result<Value, CallError> {
     let conn = store
         .get("apps", connection_id)
-        .ok_or_else(|| "Connected app account not found.".to_string())?;
+        .ok_or_else(|| CallError::NotRun("Connected app account not found.".to_string()))?;
     if text(&conn, "kind") == "composio_proxy" {
         if account_inactive(&conn) {
-            return Err(INACTIVE_REFUSAL.to_string());
+            return Err(CallError::NotRun(INACTIVE_REFUSAL.to_string()));
         }
         let account_id = text(&conn, "connectionId");
-        let (proxy_origin, sid) = ensure_composio_proxy_session(store, Some(connection_id))?;
+        let (proxy_origin, sid) =
+            ensure_composio_proxy_session(store, Some(connection_id)).map_err(CallError::NotRun)?;
         let path = format!("/v2/api/v3.1/tool_router/session/{sid}/execute");
         let res = proxy_signed_request(
             store,
@@ -4064,19 +4324,23 @@ pub fn call_connected_mcp_tool(
                 "arguments": input,
                 "account": account_id,
             })),
-        )?;
-        return Ok(res);
+        )
+        .map_err(|error| execute_failure(tool_name, error))?;
+        return match failure_of(tool_name, &res) {
+            Some(error) => Err(error),
+            None => Ok(res),
+        };
     }
     let endpoint = conn
         .pointer("/accessPaths/0/endpoint")
         .and_then(Value::as_str)
-        .ok_or_else(|| "Missing MCP endpoint.".to_string())?
+        .ok_or_else(|| CallError::NotRun("Missing MCP endpoint.".to_string()))?
         .to_string();
     let allow_local = conn
         .pointer("/accessPaths/0/local")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let (auth, token) = access_token_for_connection(store, &conn)?;
+    let (auth, token) = access_token_for_connection(store, &conn).map_err(CallError::NotRun)?;
     let agent = pinned_app_agent(
         &endpoint,
         RequestClass::AppCatalog,
@@ -4084,7 +4348,8 @@ pub fn call_connected_mcp_tool(
         false,
         Duration::from_secs(6),
         Duration::from_secs(30),
-    )?;
+    )
+    .map_err(CallError::NotRun)?;
     let init_req = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -4096,7 +4361,7 @@ pub fn call_connected_mcp_tool(
         }
     });
     let (session_id, _) = mcp_post(&agent, &endpoint, &auth, &token, None, &init_req)
-        .map_err(|e| redact_secret(&e, &token))?;
+        .map_err(|e| CallError::NotRun(redact_secret(&e, &token)))?;
     let call_req = json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -4114,13 +4379,17 @@ pub fn call_connected_mcp_tool(
         session_id.as_deref(),
         &call_req,
     )
-    .map_err(|e| redact_secret(&e, &token))?;
+    .map_err(|e| mcp_call_failure(redact_secret(&e, &token)))?;
     let result = resp.get("result").cloned().unwrap_or(resp);
     let safe_str = redact_secret(&result.to_string(), &token);
-    Ok(match serde_json::from_str::<Value>(&safe_str) {
+    let value = match serde_json::from_str::<Value>(&safe_str) {
         Ok(v) => v,
         Err(_) => Value::String(safe_str),
-    })
+    };
+    match failure_of(tool_name, &value) {
+        Some(error) => Err(error),
+        None => Ok(value),
+    }
 }
 
 pub const APPROVED_TOOL_KIND: &str = "app_tool";
@@ -4150,12 +4419,8 @@ pub fn execute_approved_tool(
         return Ok(json!({ "ok": false, "error": notice }));
     }
     let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
-    match call_connected_mcp_tool(store, connection_id, tool_name, input) {
+    match call_connected_mcp_tool_detailed(store, connection_id, tool_name, input) {
         Ok(result) => {
-            let failed = result
-                .get("isError")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             let source = format!("{} {tool_name}", text(&connection, "slug"));
             let result = super::mail_screen::screen_from(store, live, "", &source, &result);
             let shown = result.to_string();
@@ -4164,9 +4429,12 @@ pub fn execute_approved_tool(
             } else {
                 result
             };
-            Ok(json!({ "ok": !failed, "result": result }))
+            Ok(json!({ "ok": true, "result": result }))
         }
-        Err(error) => Ok(json!({ "ok": false, "uncertain": true, "error": error })),
+        Err(CallError::Unknown(error)) => {
+            Ok(json!({ "ok": false, "uncertain": true, "error": error }))
+        }
+        Err(error) => Ok(json!({ "ok": false, "error": error.message() })),
     }
 }
 
@@ -5365,6 +5633,338 @@ mod tests {
         assert_eq!(executed["successful"], json!(true));
 
         let _ = srv_handle.join();
+    }
+
+    enum Answer {
+        Json(u16, Value),
+        Truncated,
+    }
+
+    impl From<(u16, Value)> for Answer {
+        fn from((status, body): (u16, Value)) -> Self {
+            Answer::Json(status, body)
+        }
+    }
+
+    struct FakeService {
+        requests: Arc<Mutex<Vec<(String, Value)>>>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+        previous: Option<String>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl FakeService {
+        fn requests_to(&self, suffix: &str) -> Vec<Value> {
+            self.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(path, _)| path.ends_with(suffix))
+                .map(|(_, body)| body.clone())
+                .collect()
+        }
+    }
+
+    impl Drop for FakeService {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+            unsafe {
+                match &self.previous {
+                    Some(value) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", value),
+                    None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+                }
+            }
+        }
+    }
+
+    fn fake_service<A: Into<Answer>>(
+        store: &Store,
+        routes: impl Fn(&str, &Value) -> Option<A> + Send + 'static,
+    ) -> FakeService {
+        let lock = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Ok(mut cache) = composio_cache().lock() {
+            *cache = None;
+        }
+        proxy_enrolled().lock().unwrap().clear();
+        proxy_sessions().lock().unwrap().clear();
+        proxy_attempts().lock().unwrap().clear();
+        *service_pause().0.lock().unwrap() = PauseState::default();
+        let user_id = load_or_create_proxy_identity(store)
+            .expect("identity")
+            .user_id;
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("fake service");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", format!("http://127.0.0.1:{port}"));
+        }
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&requests);
+        let halt = Arc::clone(&stop);
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let body: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let path = request.url().to_string();
+                seen.lock().unwrap().push((path.clone(), body.clone()));
+                let answer = if path == "/v2/access/enroll" {
+                    Answer::Json(200, json!({ "state": "enabled", "userId": user_id }))
+                } else {
+                    routes(&path, &body).map_or(Answer::Json(404, json!({})), Into::into)
+                };
+                let json_header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                match answer {
+                    Answer::Json(status, body) => {
+                        let _ = request.respond(
+                            tiny_http::Response::from_string(body.to_string())
+                                .with_status_code(status)
+                                .with_header(json_header),
+                        );
+                    }
+                    Answer::Truncated => {
+                        let close = tiny_http::Header::from_bytes("Connection", "close").unwrap();
+                        let _ = request.respond(tiny_http::Response::new(
+                            tiny_http::StatusCode(200),
+                            vec![json_header, close],
+                            std::io::Cursor::new(b"{\"da".to_vec()),
+                            Some(100),
+                            None,
+                        ));
+                    }
+                }
+            }
+        });
+        FakeService {
+            requests,
+            stop,
+            worker: Some(worker),
+            previous,
+            _lock: lock,
+        }
+    }
+
+    fn proxy_app(store: &Store, id: &str, slug: &str) {
+        store
+            .put(
+                "apps",
+                id,
+                &json!({
+                    "id": id,
+                    "connectionId": format!("ca-{slug}"),
+                    "slug": slug,
+                    "name": slug,
+                    "kind": "composio_proxy",
+                    "status": "connected"
+                }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_failure_inside_a_response_keeps_the_service_reason() {
+        let kind = |result: &Value, tool: &str| failure_of(tool, result).expect("failure");
+        let failed = kind(
+            &json!({ "result_type": "failed", "error": "Mailbox is full", "log_id": "log_9" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert_eq!(
+            failed,
+            CallError::Failed(
+                "GMAIL_SEND_EMAIL did not complete: Mailbox is full (Composio log log_9)"
+                    .to_string()
+            )
+        );
+        let nested = kind(
+            &json!({ "result_type": "failed", "error": null, "data": { "error": { "message": "Bad range" }, "needed": "read" } }),
+            "GOOGLESHEETS_GET",
+        );
+        assert!(
+            matches!(&nested, CallError::Failed(text) if text.contains("Bad range") && text.contains("needed: read")),
+            "{nested:?}"
+        );
+        let limited = kind(
+            &json!({ "result_type": "completed", "data": { "successful": false, "status": 429, "error": "Too many requests" } }),
+            "GITHUB_LIST_ISSUES",
+        );
+        let CallError::Failed(limited) = limited else {
+            panic!("rate limits are failures")
+        };
+        assert!(limited.starts_with("App request was rate limited (HTTP 429)."));
+        assert!(limited.contains("Too many requests"));
+        assert_eq!(service_refusal(&limited), None);
+        let slack = kind(
+            &json!({ "result_type": "completed", "data": { "ok": false, "error": "channel_not_found" } }),
+            "SLACK_SEND_MESSAGE",
+        );
+        assert!(matches!(&slack, CallError::Failed(text) if text.contains("channel_not_found")));
+        assert!(
+            failure_of(
+                "GMAIL_SEND_EMAIL",
+                &json!({ "result_type": "completed", "data": { "ok": false } })
+            )
+            .is_none()
+        );
+        let scope = kind(
+            &json!({ "result_type": "failed", "error": "Insufficient_Scope for gmail.send" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert!(
+            matches!(&scope, CallError::Failed(text) if text.contains("Do not retry until permissions change"))
+        );
+        let blocked = kind(
+            &json!({ "result_type": "blocked", "message": "Policy says no", "reason": "policy" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert!(
+            matches!(&blocked, CallError::NotRun(text) if text.contains("Policy says no") && text.contains("did not run"))
+        );
+        assert!(matches!(
+            kind(
+                &json!({ "result_type": "input_required", "input_requests": [] }),
+                "GMAIL_SEND_EMAIL"
+            ),
+            CallError::NotRun(_)
+        ));
+        let mcp = kind(
+            &json!({ "isError": true, "content": [{ "type": "text", "text": "Quota used up" }] }),
+            "list_docs",
+        );
+        assert_eq!(
+            mcp,
+            CallError::Failed("list_docs did not complete: Quota used up".to_string())
+        );
+        let linked = kind(
+            &json!({ "result_type": "failed", "error": "Upload to https://files.example.test/a?sig=abc123 failed" }),
+            "DROPBOX_UPLOAD",
+        );
+        let CallError::Failed(linked) = linked else {
+            panic!("failure")
+        };
+        assert!(linked.contains("Upload to [link] failed"), "{linked}");
+        for fine in [
+            json!({ "result_type": "completed", "data": { "messages": [] }, "error": null }),
+            json!({ "data": { "successful": true }, "successful": true }),
+            json!({ "content": [{ "type": "text", "text": "ok" }] }),
+        ] {
+            assert!(failure_of("GMAIL_FETCH_EMAILS", &fine).is_none(), "{fine}");
+        }
+    }
+
+    #[test]
+    fn only_a_lost_answer_or_a_server_error_may_have_run() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |path, body| {
+            if path == "/v2/api/v3.1/tool_router/session" {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_OK" => Some((200, json!({ "result_type": "completed", "data": {} }))),
+                "GMAIL_FAILED" => Some((
+                    200,
+                    json!({ "result_type": "failed", "error": "Mailbox is full", "log_id": "log_1" }),
+                )),
+                "GMAIL_UNKNOWN_TOOL" => Some((
+                    404,
+                    json!({ "error": "not_found", "message": "No such action" }),
+                )),
+                "GMAIL_BAD_ARGS" => Some((
+                    422,
+                    json!({ "error": "invalid_request", "message": "to is required" }),
+                )),
+                "GMAIL_CRASH" => Some((500, json!({ "message": "upstream exploded" }))),
+                _ => None,
+            }
+        });
+        let run =
+            |tool: &str| call_connected_mcp_tool_detailed(&store, "app-gmail", tool, json!({}));
+        assert!(run("GMAIL_OK").is_ok());
+        assert_eq!(
+            run("GMAIL_FAILED"),
+            Err(CallError::Failed(
+                "GMAIL_FAILED did not complete: Mailbox is full (Composio log log_1)".to_string()
+            ))
+        );
+        let missing = run("GMAIL_UNKNOWN_TOOL").unwrap_err();
+        assert!(
+            matches!(&missing, CallError::NotRun(text) if text.contains("No such action") && text.contains("SEARCH_TOOLS")),
+            "{missing:?}"
+        );
+        let invalid = run("GMAIL_BAD_ARGS").unwrap_err();
+        assert!(
+            matches!(&invalid, CallError::NotRun(text) if text.contains("to is required")),
+            "{invalid:?}"
+        );
+        let crashed = run("GMAIL_CRASH").unwrap_err();
+        assert!(
+            matches!(&crashed, CallError::Unknown(text) if text.contains("upstream exploded")),
+            "{crashed:?}"
+        );
+        assert_eq!(service.requests_to("/execute").len(), 5);
+    }
+
+    #[test]
+    fn an_approved_app_call_is_uncertain_only_when_the_answer_was_lost() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let _service = fake_service(&store, |path, body| {
+            if path == "/v2/api/v3.1/tool_router/session" {
+                return Some(Answer::Json(200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_OK" => Some(Answer::Json(
+                    200,
+                    json!({ "result_type": "completed", "data": { "id": "m1" } }),
+                )),
+                "GMAIL_FAILED" => Some(Answer::Json(
+                    200,
+                    json!({ "result_type": "failed", "error": "Mailbox is full" }),
+                )),
+                "GMAIL_DROPPED" => Some(Answer::Truncated),
+                _ => None,
+            }
+        });
+        let live = Live::default();
+        let run = |tool: &str| {
+            execute_approved_tool(
+                &store,
+                &live,
+                &json!({ "connectionId": "app-gmail", "tool": tool, "input": {} }),
+            )
+            .unwrap()
+        };
+        assert_eq!(run("GMAIL_OK")["ok"], json!(true));
+        let failed = run("GMAIL_FAILED");
+        assert_eq!(failed["ok"], json!(false));
+        assert!(failed.get("uncertain").is_none(), "{failed}");
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .contains("Mailbox is full")
+        );
+        let dropped = run("GMAIL_DROPPED");
+        assert_eq!(dropped["ok"], json!(false));
+        assert_eq!(dropped["uncertain"], json!(true), "{dropped}");
     }
 
     fn route(

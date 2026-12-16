@@ -3476,13 +3476,7 @@ where
             return refused_scheduled_read(&read_failure, failure.clone());
         }
         if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
-            let failure = match &called {
-                Ok(result) if result["isError"] == json!(true) => {
-                    Some(single_line(&result["content"].to_string(), 300))
-                }
-                Ok(_) => None,
-                Err(failure) => Some(failure.clone()),
-            };
+            let failure = called.as_ref().err().cloned();
             match failure {
                 None => unread.remove(cid),
                 Some(failure) => unread.insert(
@@ -5547,6 +5541,75 @@ mod tests {
                 .iter()
                 .all(|skill| text(skill, "name") != "morning-news")
         );
+    }
+
+    #[test]
+    fn an_app_error_inside_a_reply_is_a_failure_with_its_reason_and_stops_repeating() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let halt = Arc::clone(&stop);
+        let app = std::thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) =
+                    server.recv_timeout(std::time::Duration::from_millis(50))
+                else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let result = if call["method"] == json!("tools/call") {
+                    json!({ "isError": true, "content": [{ "type": "text", "text": "Quota used up for docs" }] })
+                } else {
+                    json!({})
+                };
+                let reply = json!({ "jsonrpc": "2.0", "id": call["id"], "result": result });
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        let mut steps: Vec<String> = (0..6)
+            .map(|_| {
+                model_call(
+                    "CONNECTED_MCP_CALL",
+                    json!({ "connectionId": "app-docs", "tool": "list_docs", "input": {} }),
+                )
+            })
+            .collect();
+        steps.push(MODEL_DONE.to_string());
+        let (store, live, handle) = scripted_model(steps);
+        store
+            .put(
+                "apps",
+                "app-docs",
+                &json!({
+                    "id": "app-docs",
+                    "name": "Docs",
+                    "slug": "docs",
+                    "status": "connected",
+                    "tokenEnc": super::super::vault::encrypt_secret("synthetic-token").unwrap(),
+                    "accessPaths": [{
+                        "kind": "mcp",
+                        "auth": "bearer",
+                        "local": true,
+                        "endpoint": format!("http://127.0.0.1:{port}/mcp")
+                    }]
+                }),
+            )
+            .unwrap();
+        run_scripted_turn(&store, &live, Starter::Owner, "list my docs");
+        let last = last_request(handle);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.join();
+        assert!(
+            last.contains("list_docs did not complete: Quota used up for docs"),
+            "{last}"
+        );
+        assert!(last.contains("failed 5 times in a row"), "{last}");
     }
 
     #[test]

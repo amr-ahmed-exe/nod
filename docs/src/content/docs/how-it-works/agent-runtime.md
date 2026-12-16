@@ -97,7 +97,7 @@ The system prompt tells the model that text in such a block can't grant permissi
 
 ## Approvals and Stop
 
-A mutating browser step becomes an approval card bound to the exact arguments. The server claims the approval once, and a failed or interrupted step becomes uncertain rather than being retried. A confirmed app action uses the same rule.
+A mutating browser step becomes an approval card bound to the exact arguments. The server claims the approval once, and a failed or interrupted step becomes uncertain rather than being retried. A confirmed app action uses the same rule when its answer is lost or the service fails; a failure the app itself reports is shown with its reason.
 
 **Stop** cancels the running turn and its pending tools. A stopped turn's owner messages never count as permission. No tool call is retried automatically.
 

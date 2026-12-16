@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_app_approval_is_uncertain_and_never_runs_again() {
+    fn a_failed_app_approval_never_runs_again() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed_all(&store);
         let live = Arc::new(Live::default());
@@ -667,7 +667,7 @@ mod tests {
             &runtime,
         ));
         assert_eq!(first.status, 200, "{:?}", first.body);
-        assert_eq!(first.body["status"], json!("uncertain"), "{:?}", first.body);
+        assert_eq!(first.body["status"], json!("failed"), "{:?}", first.body);
 
         let second = dispatch(&request_ctx(
             "POST",
