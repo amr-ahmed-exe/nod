@@ -197,8 +197,12 @@ fn shared_routes(ctx: &Ctx, rest: &str) -> Reply {
                 && !tail.is_empty()
             {
                 return match (ctx.method, tail.split_once('/')) {
-                    ("POST", Some((name, "confirm"))) => added::confirm_route(ctx, name),
-                    ("DELETE", None) => added::forget_route(ctx, tail),
+                    ("POST", Some((name, "confirm"))) => {
+                        added::confirm_route(ctx, &crate::util::percent_decode(name))
+                    }
+                    ("DELETE", None) => {
+                        added::forget_route(ctx, &crate::util::percent_decode(tail))
+                    }
                     _ => Reply::error(404, MEMORY_MISSING),
                 };
             }
@@ -206,16 +210,18 @@ fn shared_routes(ctx: &Ctx, rest: &str) -> Reply {
                 && !tail.is_empty()
             {
                 if let Some((name, action)) = tail.split_once('/') {
+                    let name = crate::util::percent_decode(name);
                     return match (ctx.method, action) {
-                        ("GET", "history") => skills::history(ctx, name),
-                        ("POST", "restore") => skills::restore(ctx, name),
+                        ("GET", "history") => skills::history(ctx, &name),
+                        ("POST", "restore") => skills::restore(ctx, &name),
                         _ => Reply::error(404, MEMORY_MISSING),
                     };
                 }
+                let name = crate::util::percent_decode(tail);
                 return match ctx.method {
-                    "GET" => skills::read_route(ctx, tail),
-                    "PATCH" | "PUT" => skills::change(ctx, tail),
-                    "DELETE" => skills::forget(ctx, tail),
+                    "GET" => skills::read_route(ctx, &name),
+                    "PATCH" | "PUT" => skills::change(ctx, &name),
+                    "DELETE" => skills::forget(ctx, &name),
                     _ => Reply::error(404, MEMORY_MISSING),
                 };
             }
@@ -313,15 +319,7 @@ fn valid_slug(value: &str) -> bool {
 }
 
 fn valid_name(value: &str) -> bool {
-    if value.is_empty() || value.chars().count() > 64 {
-        return false;
-    }
-    value.split('-').all(|part| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit())
-    })
+    !value.is_empty() && skills::slug(value) == value
 }
 
 fn valid_path(value: &str) -> bool {
@@ -551,6 +549,7 @@ fn plan_trim(
     skills: &[Skill],
     skill_archive: &[(String, ArchivedSkill)],
     settings: &Settings,
+    limit: usize,
 ) -> Option<Drops> {
     let mut order: Vec<(&str, bool, usize)> = archive
         .iter()
@@ -578,7 +577,7 @@ fn plan_trim(
             .filter(|(index, _)| !gone.iter().any(|row| row.1 && row.2 == *index))
             .map(|(_, row)| row)
             .collect();
-        tree_len(entries, &notes, skills, &kept, settings) <= MAX_BYTES
+        tree_len(entries, &notes, skills, &kept, settings) <= limit
     };
     if !fits(order.len()) {
         return None;
@@ -610,6 +609,80 @@ fn drop_archive(store: &Store, agent: Option<&str>, drops: &Drops) {
     for key in &drops.skills {
         store.delete(MEMORY_SKILL_ARCHIVE, key);
     }
+}
+
+fn recent(skill: &Skill) -> &str {
+    skill.used.as_deref().unwrap_or(&skill.updated)
+}
+
+struct Compaction {
+    drops: Drops,
+    skills: Vec<Skill>,
+    rewritten: Vec<String>,
+}
+
+fn compact(
+    entries: &[Entry],
+    archive: &[(String, Archived)],
+    skills: &[Skill],
+    skill_archive: &[(String, ArchivedSkill)],
+    settings: &Settings,
+    limit: usize,
+) -> Option<Compaction> {
+    let mut skills = skills.to_vec();
+    let mut rewritten: Vec<String> = Vec::new();
+    while tree_len(entries, &[], &skills, &[], settings) > limit {
+        let index = skills
+            .iter()
+            .enumerate()
+            .filter(|(_, skill)| !skill.history.is_empty())
+            .min_by(|left, right| recent(left.1).cmp(recent(right.1)))
+            .map(|(index, _)| index)?;
+        skills[index].history.remove(0);
+        if !rewritten.contains(&skills[index].name) {
+            rewritten.push(skills[index].name.clone());
+        }
+    }
+    let drops = plan_trim(entries, archive, &skills, skill_archive, settings, limit)?;
+    Some(Compaction {
+        drops,
+        skills,
+        rewritten,
+    })
+}
+
+fn plan_notes(
+    store: &Store,
+    owner: &str,
+    agent: Option<&str>,
+    entries: &[Entry],
+    archive: &[(String, Archived)],
+) -> Option<Compaction> {
+    compact(
+        entries,
+        archive,
+        &read_skills(store, owner, agent),
+        &read_skill_archive(store, owner, agent),
+        &read_settings(store, owner, agent),
+        MAX_BYTES,
+    )
+}
+
+fn apply_compaction(
+    store: &Store,
+    owner: &str,
+    agent: Option<&str>,
+    compaction: &Compaction,
+) -> Result<(), String> {
+    for skill in compaction
+        .skills
+        .iter()
+        .filter(|skill| compaction.rewritten.contains(&skill.name))
+    {
+        store.put(MEMORY_SKILLS, &skill.name, &skill_doc(owner, skill))?;
+    }
+    drop_archive(store, agent, &compaction.drops);
+    Ok(())
 }
 
 fn entry_json(entry: &Entry) -> Value {
@@ -1667,7 +1740,12 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
         "archive": archived,
         "skills": skill_views,
         "skillArchive": skill_archive,
-        "addedSkills": added
+        "addedSkills": added,
+        "maintenanceFailure": if agent.is_some() {
+            Value::Null
+        } else {
+            learning::maintenance_failure(store)
+        }
     })
 }
 
@@ -1715,10 +1793,7 @@ fn add_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
     let path = entry_path(&entry);
     entries.push(entry.clone());
     let archive = read_archive(ctx.store, owner, agent);
-    let skills = read_skills(ctx.store, owner, agent);
-    let skill_archive = read_skill_archive(ctx.store, owner, agent);
-    let settings = read_settings(ctx.store, owner, agent);
-    let Some(drop) = plan_trim(&entries, &archive, &skills, &skill_archive, &settings) else {
+    let Some(compaction) = plan_notes(ctx.store, owner, agent, &entries, &archive) else {
         return Reply::error(400, FULL_NOTE);
     };
     if let Err(error) = ctx.store.put(
@@ -1728,7 +1803,9 @@ fn add_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
     ) {
         return Reply::error(500, error);
     }
-    drop_archive(ctx.store, agent, &drop);
+    if let Err(error) = apply_compaction(ctx.store, owner, agent, &compaction) {
+        return Reply::error(500, error);
+    }
     changed(ctx, agent, Some(path))
 }
 
@@ -1802,15 +1879,12 @@ fn change_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
             },
         ));
     }
-    let skills = read_skills(ctx.store, owner, agent);
-    let skill_archive = read_skill_archive(ctx.store, owner, agent);
-    let settings = read_settings(ctx.store, owner, agent);
-    let Some(drop) = plan_trim(&prospective, &archive, &skills, &skill_archive, &settings) else {
+    let Some(compaction) = plan_notes(ctx.store, owner, agent, &prospective, &archive) else {
         return Reply::error(400, FULL_NOTE);
     };
     if rewritten
         && let Some((key, entry)) = archive.last()
-        && !drop.notes.contains(key)
+        && !compaction.drops.notes.contains(key)
         && let Err(error) = ctx.store.put(
             archive_collection(agent),
             key,
@@ -1826,7 +1900,9 @@ fn change_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
     ) {
         return Reply::error(500, error);
     }
-    drop_archive(ctx.store, agent, &drop);
+    if let Err(error) = apply_compaction(ctx.store, owner, agent, &compaction) {
+        return Reply::error(500, error);
+    }
     changed(ctx, agent, None)
 }
 
@@ -1859,13 +1935,10 @@ fn archive_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
     let mut archive = read_archive(ctx.store, owner, agent);
     let key = format!("{path}@{}", uuid());
     archive.push((key.clone(), record.clone()));
-    let skills = read_skills(ctx.store, owner, agent);
-    let skill_archive = read_skill_archive(ctx.store, owner, agent);
-    let settings = read_settings(ctx.store, owner, agent);
-    let Some(drop) = plan_trim(&prospective, &archive, &skills, &skill_archive, &settings) else {
+    let Some(compaction) = plan_notes(ctx.store, owner, agent, &prospective, &archive) else {
         return Reply::error(400, FULL_NOTE);
     };
-    if !drop.notes.contains(&key)
+    if !compaction.drops.notes.contains(&key)
         && let Err(error) = ctx.store.put(
             archive_collection(agent),
             &key,
@@ -1875,7 +1948,9 @@ fn archive_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
         return Reply::error(500, error);
     }
     delete_entry(ctx.store, owner, agent, path);
-    drop_archive(ctx.store, agent, &drop);
+    if let Err(error) = apply_compaction(ctx.store, owner, agent, &compaction) {
+        return Reply::error(500, error);
+    }
     changed(ctx, agent, None)
 }
 
@@ -1960,14 +2035,11 @@ fn restore_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
     };
     let restored_path = entry_path(&restored);
     prospective.push(restored.clone());
-    let skills = read_skills(ctx.store, owner, agent);
-    let skill_archive = read_skill_archive(ctx.store, owner, agent);
-    let settings = read_settings(ctx.store, owner, agent);
-    let Some(drop) = plan_trim(&prospective, &archive, &skills, &skill_archive, &settings) else {
+    let Some(compaction) = plan_notes(ctx.store, owner, agent, &prospective, &archive) else {
         return Reply::error(400, FULL_NOTE);
     };
     if let Some((key, entry)) = &archived_current
-        && !drop.notes.contains(key)
+        && !compaction.drops.notes.contains(key)
         && let Err(error) = ctx.store.put(
             archive_collection(agent),
             key,
@@ -1983,7 +2055,9 @@ fn restore_note(ctx: &Ctx, agent: Option<&str>) -> Reply {
     ) {
         return Reply::error(500, error);
     }
-    drop_archive(ctx.store, agent, &drop);
+    if let Err(error) = apply_compaction(ctx.store, owner, agent, &compaction) {
+        return Reply::error(500, error);
+    }
     changed(ctx, agent, Some(restored_path))
 }
 
@@ -2147,10 +2221,7 @@ fn import_notes(ctx: &Ctx, agent: Option<&str>) -> Reply {
     let existing = processed - skipped - added;
     let skipped = skipped + items.len().saturating_sub(MAX_IMPORT);
     let archive = read_archive(ctx.store, owner, agent);
-    let skills = read_skills(ctx.store, owner, agent);
-    let skill_archive = read_skill_archive(ctx.store, owner, agent);
-    let settings = read_settings(ctx.store, owner, agent);
-    let Some(drop) = plan_trim(&prospective, &archive, &skills, &skill_archive, &settings) else {
+    let Some(compaction) = plan_notes(ctx.store, owner, agent, &prospective, &archive) else {
         return Reply::error(400, FULL_NOTE);
     };
     for entry in &updates {
@@ -2171,7 +2242,9 @@ fn import_notes(ctx: &Ctx, agent: Option<&str>) -> Reply {
             return Reply::error(500, error);
         }
     }
-    drop_archive(ctx.store, agent, &drop);
+    if let Err(error) = apply_compaction(ctx.store, owner, agent, &compaction) {
+        return Reply::error(500, error);
+    }
     if added + confirmed > 0 {
         ctx.refresh();
     }
@@ -2347,10 +2420,7 @@ fn share_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
         };
         shared.push(moved.clone());
         let archive = read_archive(ctx.store, owner, None);
-        let skills = read_skills(ctx.store, owner, None);
-        let skill_archive = read_skill_archive(ctx.store, owner, None);
-        let Some(drop) = plan_trim(&shared, &archive, &skills, &skill_archive, &shared_settings)
-        else {
+        let Some(compaction) = plan_notes(ctx.store, owner, None, &shared, &archive) else {
             return Reply::error(409, "Shared memory is full.");
         };
         if let Err(error) = ctx.store.put(
@@ -2360,7 +2430,9 @@ fn share_note(ctx: &Ctx, agent: Option<&str>, path: &str) -> Reply {
         ) {
             return Reply::error(500, error);
         }
-        drop_archive(ctx.store, None, &drop);
+        if let Err(error) = apply_compaction(ctx.store, owner, None, &compaction) {
+            return Reply::error(500, error);
+        }
     }
     forget_note_locked(ctx, Some(id), path)
 }
@@ -3928,5 +4000,287 @@ mod tests {
             &store.get("added_skills", "water-plants").unwrap(),
             "source",
         )
+    }
+
+    fn history_row(version: u64, body: &str, updated: &str) -> Value {
+        json!({ "version": version, "description": "Use when testing", "body": body, "updated": updated })
+    }
+
+    fn skill_with_history(name: &str, updated: &str, versions: u64) -> Skill {
+        Skill {
+            name: name.to_string(),
+            description: "Use when testing".to_string(),
+            body: "1. Current".to_string(),
+            learned: updated.to_string(),
+            updated: updated.to_string(),
+            used: None,
+            edited: None,
+            version: versions + 1,
+            stale: false,
+            overlay_for: None,
+            history: (1..=versions)
+                .map(|version| history_row(version, &"h".repeat(600), updated))
+                .collect(),
+            failures: 0,
+            turn: None,
+        }
+    }
+
+    fn filler_note(slug: &str, length: usize) -> Entry {
+        Entry {
+            area: "about".to_string(),
+            slug: slug.to_string(),
+            text: "n".repeat(length),
+            abstract_text: None,
+            origin: "stated".to_string(),
+            updated: recent_stamp(0),
+            edited: Some(recent_stamp(0)),
+            sources: Vec::new(),
+            expires: None,
+            fact: None,
+            quote: None,
+            bot: None,
+        }
+    }
+
+    fn live_len(store: &Store) -> usize {
+        tree_len(
+            &read_entries(store, OWNER, None),
+            &[],
+            &read_skills(store, OWNER, None),
+            &[],
+            &read_settings(store, OWNER, None),
+        )
+    }
+
+    #[test]
+    fn compaction_drops_the_oldest_archive_then_the_least_recent_skill_history_and_never_live_content()
+     {
+        let settings = Settings {
+            saving: true,
+            sensitive: false,
+            generation: 0,
+            reflected: None,
+            retries: 0,
+        };
+        let entries = vec![filler_note("kept", 200)];
+        let archive = vec![(
+            "about/old@1".to_string(),
+            Archived {
+                entry: filler_note("old", 3000),
+                archived: stamp(1),
+                reason: "manual".to_string(),
+                by: None,
+            },
+        )];
+        let skills = vec![
+            skill_with_history("stale-one", &stamp(5), 2),
+            skill_with_history("fresh-one", &stamp(50), 2),
+        ];
+        let without_archive = tree_len(&entries, &[], &skills, &[], &settings);
+        let mut bare = skills.clone();
+        bare.iter_mut().for_each(|skill| skill.history.clear());
+        let without_history = tree_len(&entries, &[], &bare, &[], &settings);
+
+        let archive_only =
+            compact(&entries, &archive, &skills, &[], &settings, without_archive).expect("fits");
+        assert_eq!(archive_only.drops.notes, vec!["about/old@1".to_string()]);
+        assert!(archive_only.rewritten.is_empty());
+
+        let trimmed = compact(
+            &entries,
+            &archive,
+            &skills,
+            &[],
+            &settings,
+            without_archive - 1,
+        )
+        .expect("fits");
+        assert_eq!(trimmed.drops.notes, vec!["about/old@1".to_string()]);
+        assert_eq!(trimmed.rewritten, vec!["stale-one".to_string()]);
+        assert_eq!(trimmed.skills[0].history.len(), 1);
+        assert_eq!(trimmed.skills[1].history.len(), 2);
+
+        assert!(
+            compact(
+                &entries,
+                &archive,
+                &skills,
+                &[],
+                &settings,
+                without_history - 1
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_note_save_reclaims_saved_skill_history_instead_of_saying_memory_is_full() {
+        let (store, live, runtime) = env();
+        store.set_setting(MEMORY_SETTINGS, &json!({ "saving": false }));
+        for index in 0..5 {
+            let skill = skill_with_history(&format!("skill-{index}"), &stamp(index), 5);
+            store
+                .put(MEMORY_SKILLS, &skill.name, &skill_doc(OWNER, &skill))
+                .unwrap();
+        }
+        let mut count = 0;
+        while live_len(&store) + 4600 < MAX_BYTES {
+            let entry = filler_note(&format!("filler-{count}"), 4000);
+            store
+                .put(
+                    MEMORY_ENTRIES,
+                    &entry_path(&entry),
+                    &entry_doc(OWNER, None, &entry),
+                )
+                .unwrap();
+            count += 1;
+        }
+        let spare = MAX_BYTES - live_len(&store);
+        assert!(spare < 4700);
+        let entry = filler_note("last-filler", spare.saturating_sub(1200));
+        store
+            .put(
+                MEMORY_ENTRIES,
+                &entry_path(&entry),
+                &entry_doc(OWNER, None, &entry),
+            )
+            .unwrap();
+        assert!(live_len(&store) < MAX_BYTES);
+        let before = read_entries(&store, OWNER, None).len();
+        let saved = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/notes",
+            json!({ "area": "about", "text": "t".repeat(2500) }),
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(read_entries(&store, OWNER, None).len(), before + 1);
+        assert!(live_len(&store) <= MAX_BYTES);
+        let skills = read_skills(&store, OWNER, None);
+        assert_eq!(skills.len(), 5);
+        let history = |name: &str| {
+            skills
+                .iter()
+                .find(|skill| skill.name == name)
+                .unwrap()
+                .history
+                .len()
+        };
+        assert!(history("skill-0") < 5);
+        assert_eq!(history("skill-4"), 5);
+        assert!(skills.iter().all(|skill| skill.body == "1. Current"));
+    }
+
+    #[test]
+    fn skill_names_keep_letters_and_digits_of_any_script_and_stay_path_safe() {
+        let arabic = "\u{645}\u{644}\u{62e}\u{635}";
+        assert_eq!(skills::slug(&format!("{arabic} 2")), format!("{arabic}-2"));
+        assert_eq!(
+            skills::slug("\u{3a3}\u{3a4}\u{391}"),
+            "\u{3c3}\u{3c4}\u{3b1}"
+        );
+        assert_eq!(skills::slug("\u{30ac}\u{30c9}"), "\u{30ac}\u{30c9}");
+        assert_eq!(
+            skills::slug("\u{c6}r\u{f8}sk\u{f8}bing ferry"),
+            "\u{e6}r\u{f8}sk\u{f8}bing-ferry"
+        );
+        assert_eq!(skills::slug("Caf\u{e9}"), "cafe");
+        assert_eq!(skills::slug("../a/b\\c.d"), "a-b-c-d");
+        assert_eq!(skills::slug(&arabic.repeat(40)).chars().count(), 64);
+        for name in [arabic, "a-1", "\u{30ac}\u{30c9}"] {
+            assert!(valid_name(name), "{name}");
+        }
+        for name in [
+            "", "A", "a--b", "-a", "../x", "x%2Fy", "x/y", "e\u{301}", "a.b",
+        ] {
+            assert!(!valid_name(name), "{name}");
+        }
+        let (store, live, runtime) = env();
+        store.set_setting(MEMORY_SETTINGS, &json!({ "saving": false }));
+        let created = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills",
+            json!({ "title": arabic, "description": "Use when testing", "body": "1. Step" }),
+        );
+        assert_eq!(created.status, 200, "{:?}", created.body);
+        assert_eq!(created.body["path"], json!(arabic));
+        let encoded = "%D9%85%D9%84%D8%AE%D8%B5";
+        let read = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            &format!("/api/memory/skills/{encoded}"),
+            Value::Null,
+        );
+        assert_eq!(read.status, 200, "{:?}", read.body);
+        let unsafe_name = call(
+            &store,
+            &live,
+            &runtime,
+            "GET",
+            "/api/memory/skills/a%2Fb",
+            Value::Null,
+        );
+        assert_eq!(unsafe_name.status, 400);
+        let forgotten = call(
+            &store,
+            &live,
+            &runtime,
+            "DELETE",
+            &format!("/api/memory/skills/{encoded}"),
+            Value::Null,
+        );
+        assert_eq!(forgotten.status, 200, "{:?}", forgotten.body);
+    }
+
+    #[test]
+    fn a_pasted_skill_takes_its_folder_name_before_its_heading_and_unquotes_its_description() {
+        let preview = |text: &str, folder: &str| {
+            serde_json::to_value(added::preview_skill(text, "Pasted", folder).unwrap()).unwrap()
+        };
+        let plain =
+            "---\ndescription: Use when filling a form\n---\n# PDF Processing Guide\n1. Open it\n";
+        assert_eq!(preview(plain, "pdf")["name"], json!("pdf"));
+        assert_eq!(preview(plain, "")["name"], json!("pdf-processing-guide"));
+        let symbols =
+            "---\nname: \u{2605}\u{2605}\ndescription: Use when testing\n---\n1. Open it\n";
+        assert_eq!(
+            preview(symbols, "supplier-statement")["name"],
+            json!("supplier-statement")
+        );
+        assert!(added::preview_skill(symbols, "Pasted", "").is_err());
+        let russian = "---\nname: \u{412}\u{44b}\u{43f}\u{438}\u{441}\u{43a}\u{430}\ndescription: Use when testing\n---\n1. Open it\n";
+        assert_eq!(
+            preview(russian, "supplier-statement")["name"],
+            json!("\u{432}\u{44b}\u{43f}\u{438}\u{441}\u{43a}\u{430}")
+        );
+        let described = |value: &str| {
+            let text = format!("---\nname: Quoted\ndescription: {value}\n---\n1. Open it\n");
+            preview(&text, "")["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            described("'Use when the user''s PDF needs filling'"),
+            "Use when the user's PDF needs filling"
+        );
+        assert_eq!(
+            described("\"Use when the user says \\\"deploy\\\" or \\\\ ok\""),
+            "Use when the user says \"deploy\" or \\ ok"
+        );
+        assert_eq!(
+            described("\"Use when the user asks to\n  fill a PDF form\""),
+            "Use when the user asks to fill a PDF form"
+        );
+        assert_eq!(described("\"caf\\u00e9 \\x41\""), "caf\u{e9} A");
+        assert_eq!(described("\"abc\\\""), "\"abc\\\"");
     }
 }

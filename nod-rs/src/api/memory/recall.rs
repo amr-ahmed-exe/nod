@@ -5,6 +5,7 @@ use chrono::{Duration, NaiveDate, TimeZone};
 const NOTE_LIMIT: usize = 25;
 const PAGE: usize = 20;
 const SEARCH_LIMIT: usize = 200;
+const WINDOW_SEARCH_LIMIT: usize = 3200;
 const EXCERPT_CHARS: usize = 1200;
 const CONTEXT: i64 = 5;
 
@@ -45,8 +46,38 @@ pub(crate) fn read(store: &Store, viewer_bot_id: &str, arguments: &Value) -> Val
             .cmp(&text(left, "updated"))
             .then_with(|| text(left, "path").cmp(&text(right, "path")))
     });
+    let total = notes.len();
     notes.truncate(NOTE_LIMIT);
-    json!({ "ok": true, "notes": notes })
+    let mut out =
+        json!({ "ok": true, "notes": notes, "totalNotes": total, "complete": total <= NOTE_LIMIT });
+    if total > NOTE_LIMIT {
+        out["note"] = json!(format!(
+            "Showing the {NOTE_LIMIT} most recently updated of {total} notes. Read a narrower path such as area/slug to see the others."
+        ));
+    }
+    out
+}
+
+fn search_messages(
+    store: &Store,
+    thread_id: &str,
+    query: &str,
+    lower: Option<&str>,
+    windowed: bool,
+) -> Result<(Vec<Value>, bool), String> {
+    let mut limit = SEARCH_LIMIT;
+    loop {
+        let hits = store.search("messages", thread_id, query, limit)?;
+        let complete = hits.len() < limit
+            || lower
+                .zip(hits.last())
+                .is_some_and(|(bound, (last, _))| text(last, "createdAt").as_str() < bound);
+        if complete || !windowed || limit >= WINDOW_SEARCH_LIMIT {
+            let messages = hits.into_iter().map(|(message, _)| message).collect();
+            return Ok((messages, complete));
+        }
+        limit *= 2;
+    }
 }
 
 fn day_start(zone: chrono_tz::Tz, value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -171,7 +202,7 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
     let newest = text(arguments, "order") != "relevance" || query.is_empty();
     let offset = text(arguments, "cursor").parse::<usize>().unwrap_or(0);
     let window = (lower.as_deref(), upper.as_deref());
-    let (rows, complete, total) = if query.is_empty() {
+    let (rows, complete, total, next) = if query.is_empty() {
         if lower.is_none() && upper.is_none() {
             return json!({
                 "ok": false,
@@ -188,19 +219,29 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
             Ok(rows) => rows,
             Err(error) => return history_failure(&error),
         };
-        let rows: Vec<Value> = fetched.into_iter().filter(usable).collect();
-        let more = rows.len() > PAGE;
-        let rows: Vec<Value> = rows.into_iter().take(PAGE).collect();
-        let total = offset + rows.len() + usize::from(more);
-        (rows, !more, total)
+        let more = fetched.len() > PAGE;
+        let taken = fetched.len().min(PAGE);
+        let rows: Vec<Value> = fetched.into_iter().take(PAGE).filter(usable).collect();
+        let total = offset + taken + usize::from(more);
+        (
+            rows,
+            !more,
+            total,
+            more.then(|| (offset + PAGE).to_string()),
+        )
     } else {
-        let hits = match store.search("messages", thread_id, query, SEARCH_LIMIT) {
-            Ok(hits) => hits,
+        let (hits, searched_all) = match search_messages(
+            store,
+            thread_id,
+            query,
+            lower.as_deref(),
+            lower.is_some() || upper.is_some(),
+        ) {
+            Ok(result) => result,
             Err(error) => return history_failure(&error),
         };
         let mut found: Vec<Value> = hits
             .into_iter()
-            .map(|(message, _)| message)
             .filter(usable)
             .filter(|message| {
                 let at = text(message, "createdAt");
@@ -208,7 +249,6 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
                     && upper.as_deref().is_none_or(|bound| at.as_str() < bound)
             })
             .collect();
-        let complete = found.len() < SEARCH_LIMIT;
         if !newest {
             let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
             let score = |message: &Value| {
@@ -222,17 +262,22 @@ pub(crate) fn history(store: &Store, thread_id: &str, arguments: &Value) -> Valu
         }
         let total = found.len();
         let page: Vec<Value> = found.into_iter().skip(offset).take(PAGE).collect();
-        (page, complete, total)
+        let shown = offset + page.len();
+        let next = (shown < total).then(|| shown.to_string());
+        (page, searched_all, total, next)
     };
-    let shown = offset + rows.len();
-    let next = (shown < total).then(|| shown.to_string());
+    let mut note =
+        "Dates filter when messages were sent, not when their events happened.".to_string();
+    if !complete && !query.is_empty() {
+        note.push_str(" The search stopped at its limit, so matches may be missing. Narrow the words or the dates.");
+    }
     json!({
         "ok": true,
         "messages": rows.iter().map(|message| hit(message, &zone_name, &names)).collect::<Vec<_>>(),
         "totalMatches": total,
         "nextCursor": next,
         "complete": complete,
-        "note": "Dates filter when messages were sent, not when their events happened."
+        "note": note
     })
 }
 
@@ -374,5 +419,56 @@ mod tests {
         assert_eq!(foreign["ok"], json!(false));
         let invalid = history(&store, "t1", &json!({ "query": "x", "from": "yesterday" }));
         assert_eq!(invalid["ok"], json!(false));
+    }
+
+    #[test]
+    fn memory_read_says_when_notes_were_left_out() {
+        let store = Store::open_in_memory().unwrap();
+        for index in 0..NOTE_LIMIT + 2 {
+            note(&store, "", &format!("item-{index:02}"), "Likes tea");
+        }
+        let found = read(&store, bots::MAIN_BOT_ID, &json!({ "path": "preferences" }));
+        assert_eq!(found["notes"].as_array().unwrap().len(), NOTE_LIMIT);
+        assert_eq!(found["totalNotes"], json!(NOTE_LIMIT + 2));
+        assert_eq!(found["complete"], json!(false));
+        assert!(found["note"].as_str().unwrap().contains("narrower path"));
+        let one = read(
+            &store,
+            bots::MAIN_BOT_ID,
+            &json!({ "path": "preferences/item-00" }),
+        );
+        assert_eq!(one["complete"], json!(true));
+        assert!(one.get("note").is_none());
+    }
+
+    #[test]
+    fn a_dated_history_search_finds_matches_older_than_the_newest_search_page() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting("preferences", &json!({ "timeZone": "UTC" }));
+        for index in 0..SEARCH_LIMIT + 20 {
+            let at = if index < 5 {
+                format!("2026-01-0{}T09:00:00.000Z", index + 1)
+            } else {
+                format!("2026-03-01T09:{:02}:{:02}.000Z", index / 60, index % 60)
+            };
+            message(
+                &store,
+                &format!("m{index}"),
+                "user",
+                "dentist visit",
+                &at,
+                "t1",
+            );
+        }
+        let old = history(
+            &store,
+            "t1",
+            &json!({ "query": "dentist", "from": "2026-01-01", "to": "2026-01-31" }),
+        );
+        assert_eq!(old["totalMatches"], json!(5));
+        assert_eq!(old["complete"], json!(true));
+        let everything = history(&store, "t1", &json!({ "query": "dentist" }));
+        assert_eq!(everything["complete"], json!(false));
+        assert!(everything["note"].as_str().unwrap().contains("limit"));
     }
 }

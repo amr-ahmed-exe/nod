@@ -33,7 +33,7 @@ Under the write lock Nod checks again that memory, the sensitive setting and the
 
 ## Limits and archive
 
-Nod keeps up to 40 learned skills and one 256 KiB memory document for notes, skills and both archives. When it needs room, it first trims old versions, then moves the least recently used skill you did not edit to **Let go**. When the size limit is reached, the oldest archived note or skill goes first, across both archives. Skills you wrote or edited never move.
+Nod keeps up to 40 learned skills and one 256 KiB memory document for notes, skills and both archives. When the size limit is reached, every save, of a note or a skill, drops the oldest archived note or skill first, across both archives, then the oldest saved versions of the least recently used skill. When a skill needs a slot, Nod then moves the least recently used skill you did not edit to **Let go**. A skill name is lowercase letters and digits of any script joined by dashes, up to 64 characters, so a name written in Arabic, Russian, Greek or Japanese is kept as written. Skills you wrote or edited never move.
 
 Added skills have their own limits: 40 skills, 20,000 characters of steps and 1,024 of description.
 

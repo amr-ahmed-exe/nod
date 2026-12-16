@@ -134,6 +134,7 @@ export interface MemoryView {
   skills: LearnedSkill[];
   skillArchive: ArchivedLearnedSkill[];
   addedSkills: AddedSkill[];
+  maintenanceFailure: { message: string; at: string } | null;
 }
 
 export interface MemoryImported {
@@ -147,8 +148,10 @@ export interface MemoryUpdate extends MemoryView {
   imported?: MemoryImported;
 }
 
-export const skillTitle = (name: string) =>
-  `${name[0]!.toUpperCase()}${name.slice(1).replaceAll('-', ' ')}`;
+export const skillTitle = (name: string) => {
+  const [first = ''] = name;
+  return `${first.toUpperCase()}${name.slice(first.length).replaceAll('-', ' ')}`;
+};
 
 export function changedLines(before: string, after: string) {
   const a = before.split('\n');
