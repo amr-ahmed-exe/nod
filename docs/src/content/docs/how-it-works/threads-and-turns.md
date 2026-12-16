@@ -72,7 +72,7 @@ A tool result that arrives after Stop is not added to the reply. A browser step 
 
 ## Reset
 
-`/clear` in chat starts a fresh history in the same thread: running turns are cancelled, older messages are hidden from the chat but stay in search, and the workspace folder and browser state stay. Schedules stay configured.
+`/clear` in chat starts a fresh history in the same thread: running turns are cancelled, older messages are hidden from the chat but stay in search, results of earlier tasks stay visible but are no longer sent to the model, and the workspace folder and browser state stay. Schedules stay configured.
 
 `POST /api/thread/reset` starts a new thread for the bot and archives the previous one. `/api/thread/stop` stops the current thread's active work.
 

@@ -1776,9 +1776,7 @@ pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
         .into_iter()
         .filter(|message| {
             let role = text(message, "role");
-            let shown = restarted.is_empty()
-                || !text(message, "taskId").is_empty()
-                || text(message, "createdAt") >= restarted;
+            let shown = restarted.is_empty() || text(message, "createdAt") >= restarted;
             let failed = text(message, "streamId").starts_with("model-failure:");
             shown
                 && (role == "user" || (role == "assistant" && !failed))
@@ -5646,6 +5644,24 @@ mod tests {
                 }),
             )
             .unwrap();
+        let task_result = |id: &str, at: &str| {
+            store
+                .put(
+                    "messages",
+                    id,
+                    &json!({
+                        "id": id,
+                        "threadId": "thread-clear",
+                        "taskId": "task-1",
+                        "role": "assistant",
+                        "text": id,
+                        "createdAt": at,
+                        "attachments": []
+                    }),
+                )
+                .unwrap();
+        };
+        task_result("old-task-result", "2026-01-01T00:00:01.000Z");
         let reply = crate::api::dispatch(&Ctx {
             method: "POST",
             path: "/api/messages",
@@ -5688,6 +5704,23 @@ mod tests {
         assert!(
             !texts.iter().any(|value| value == "old-secret"),
             "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|value| value == "old-task-result"),
+            "{texts:?}"
+        );
+        task_result("new-task-result", "2999-01-01T00:00:00.000Z");
+        let sent: Vec<String> = chat_rows(&store, "thread-clear", "")
+            .into_iter()
+            .map(|row| row.body)
+            .collect();
+        assert!(
+            !sent.iter().any(|body| body.starts_with("old-")),
+            "{sent:?}"
+        );
+        assert!(
+            sent.iter().any(|body| body == "new-task-result"),
+            "{sent:?}"
         );
 
         let mut search_query = std::collections::HashMap::new();
