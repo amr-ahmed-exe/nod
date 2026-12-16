@@ -152,6 +152,7 @@ impl Store {
         let manager = PostgresConnectionManager::new(config, NoTls);
         let pool = Pool::builder()
             .max_size(pool_size())
+            .min_idle(Some(pool_size().min(IDLE_CONNECTIONS)))
             .connection_timeout(Duration::from_secs(10))
             .build(manager)
             .map_err(|error| format!("Could not open the database pool: {error}"))?;
@@ -1794,6 +1795,8 @@ fn resolve_test_database_url(value: Option<String>) -> Result<String, String> {
     }
     Ok(url)
 }
+
+const IDLE_CONNECTIONS: u32 = 3;
 
 fn pool_size() -> u32 {
     let default = if cfg!(test) { 4 } else { 12 };

@@ -76,7 +76,7 @@ export default defineConfig({
       autoTheme: false,
       enableLog: false,
       mermaidConfig: {
-        fontFamily: "'Geist', system-ui, sans-serif",
+        fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, sans-serif",
         themeVariables: { fontSize: '15px' },
         flowchart: { curve: 'basis', padding: 10, nodeSpacing: 28, rankSpacing: 32 },
         sequence: {

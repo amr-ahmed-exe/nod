@@ -240,7 +240,7 @@ impl RuntimeManager {
         query: WorkspaceQuery<'_>,
         timeout: Duration,
     ) -> Result<String, String> {
-        if !self.is_ready() {
+        if !self.wait_until_started(super::START_PATIENCE) {
             return Err("The private computer is not ready yet.".to_string());
         }
         if !valid_thread(thread) {

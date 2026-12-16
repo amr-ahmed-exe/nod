@@ -26,6 +26,6 @@
           ? '#1e1e2e'
           : theme === 'dark'
             ? '#191919'
-            : '#fafafa';
+            : '#fdfdfd';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', metaColor);
 })();

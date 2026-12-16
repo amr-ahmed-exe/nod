@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 const LABEL_MANAGED_BY: &str = "io.nod.managed=true";
 const STOP_TIMEOUT_SECS: &str = "20";
 const LIVE_HEALTH_TTL: Duration = Duration::from_secs(5);
+pub const START_PATIENCE: Duration = Duration::from_secs(60);
 
 const PROTECT_NETWORKS_SCRIPT: &str = r#"set -eu
 ensure_chain() {
@@ -149,6 +150,32 @@ impl RuntimeManager {
 
     pub fn is_ready(&self) -> bool {
         self.status().state == Phase::Ready
+    }
+
+    pub fn set_up_before(&self) -> bool {
+        self.server.is_none()
+            && self.persisted.lock().is_ok_and(|saved| {
+                saved
+                    .as_ref()
+                    .is_some_and(|state| state.services_ready && !state.initializing)
+            })
+    }
+
+    pub fn wait_until_started(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let (lock, cvar) = &self.setup_gate;
+        let mut active = lock.lock().unwrap_or_else(|error| error.into_inner());
+        while *active {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            active = cvar
+                .wait_timeout(active, left)
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
+        }
+        drop(active);
+        self.is_ready()
     }
 
     pub fn browser_ready(&self) -> bool {
@@ -1195,64 +1222,46 @@ impl RuntimeManager {
             "Starting workspace and private browser services…",
             Phase::StartingServices.progress_start(),
         );
-        for image in &manifest.images {
-            let inspect = docker.run(
-                &["image", "inspect", "--format", "{{.Id}}", &image.reference],
-                Duration::from_secs(10),
-                false,
-            );
-            let loaded = inspect
-                .map(|o| o.success() && o.stdout.trim() == image.id)
-                .unwrap_or(false);
-            if !loaded {
-                let payload = json!({ "identity": identity, "name": image.name }).to_string();
-                let out = wsl
-                    .guest_stdin(
-                        &paths.distribution,
-                        &[
-                            "/usr/bin/python3",
-                            "/usr/local/lib/nod/windows-guest.py",
-                            "image",
-                        ],
-                        &payload,
-                        Duration::from_secs(600),
-                    )
-                    .map_err(|err| {
-                        RuntimeError::command_failed(
-                            "services",
-                            format!("Could not load {} container image.", image.name),
-                            err,
-                            None,
-                            redactor,
-                        )
-                    })?;
-                if !out.success() {
-                    return Err(RuntimeError::not_ready(out.combined(), redactor));
-                }
+        thread::scope(|scope| {
+            let steps = manifest
+                .images
+                .iter()
+                .map(|image| {
+                    scope.spawn(move || ensure_image(wsl, docker, paths, identity, image, redactor))
+                })
+                .collect();
+            join_steps(steps)
+        })?;
+        let networks = [
+            (control_network(identity), "172.31.80.0/24", "nod-control"),
+            (
+                workspace_network(identity),
+                "172.31.81.0/24",
+                "nod-workspace",
+            ),
+            (browser_network(identity), "172.31.82.0/24", "nod-browser"),
+        ];
+        let volumes =
+            ["workspace", "tools", "browser"].map(|kind| format!("nod-{kind}-{identity}"));
+        thread::scope(|scope| {
+            let mut steps = Vec::new();
+            for (name, subnet, bridge) in &networks {
+                steps.push(
+                    scope.spawn(move || ensure_network(docker, name, subnet, bridge, redactor)),
+                );
             }
-        }
-
-        ensure_network(
-            docker,
-            &control_network(identity),
-            "172.31.80.0/24",
-            "nod-control",
-            redactor,
-        )?;
-        ensure_network(
-            docker,
-            &workspace_network(identity),
-            "172.31.81.0/24",
-            "nod-workspace",
-            redactor,
-        )?;
-        ensure_network(
-            docker,
-            &browser_network(identity),
-            "172.31.82.0/24",
-            "nod-browser",
-            redactor,
-        )?;
+            for volume in &volumes {
+                steps.push(scope.spawn(move || {
+                    let _ = docker.run(
+                        &["volume", "create", "--label", LABEL_MANAGED_BY, volume],
+                        Duration::from_secs(15),
+                        false,
+                    );
+                    Ok(())
+                }));
+            }
+            join_steps(steps)
+        })?;
 
         let fw_out = wsl
             .guest_stdin(
@@ -1279,21 +1288,13 @@ impl RuntimeManager {
             .details(fw_out.combined(), redactor));
         }
 
-        for vol in [
-            format!("nod-workspace-{identity}"),
-            format!("nod-tools-{identity}"),
-            format!("nod-browser-{identity}"),
-        ] {
-            let _ = docker.run(
-                &["volume", "create", "--label", LABEL_MANAGED_BY, &vol],
-                Duration::from_secs(15),
-                false,
-            );
-        }
-
-        ensure_workspace_container(docker, manifest, identity, redactor)?;
-        ensure_browser_container(docker, manifest, identity, redactor)?;
-        Ok(())
+        thread::scope(|scope| {
+            let steps = vec![
+                scope.spawn(|| ensure_workspace_container(docker, manifest, identity, redactor)),
+                scope.spawn(|| ensure_browser_container(docker, manifest, identity, redactor)),
+            ];
+            join_steps(steps)
+        })
     }
 
     fn ensure_holder(&self, wsl: &Wsl, distribution: &str) -> Result<(), RuntimeError> {
@@ -1504,6 +1505,64 @@ fn save_persisted_state(
         )
         .step("storage")
     })
+}
+
+fn join_steps(
+    steps: Vec<thread::ScopedJoinHandle<'_, Result<(), RuntimeError>>>,
+) -> Result<(), RuntimeError> {
+    let results: Vec<_> = steps
+        .into_iter()
+        .map(|step| {
+            step.join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+        .collect();
+    results.into_iter().collect()
+}
+
+fn ensure_image(
+    wsl: &Wsl,
+    docker: &DockerTransport,
+    paths: &RuntimePaths,
+    identity: &str,
+    image: &assets::ImageAsset,
+    redactor: &Redactor,
+) -> Result<(), RuntimeError> {
+    let inspect = docker.run(
+        &["image", "inspect", "--format", "{{.Id}}", &image.reference],
+        Duration::from_secs(10),
+        false,
+    );
+    let loaded = inspect
+        .map(|o| o.success() && o.stdout.trim() == image.id)
+        .unwrap_or(false);
+    if !loaded {
+        let payload = json!({ "identity": identity, "name": image.name }).to_string();
+        let out = wsl
+            .guest_stdin(
+                &paths.distribution,
+                &[
+                    "/usr/bin/python3",
+                    "/usr/local/lib/nod/windows-guest.py",
+                    "image",
+                ],
+                &payload,
+                Duration::from_secs(600),
+            )
+            .map_err(|err| {
+                RuntimeError::command_failed(
+                    "services",
+                    format!("Could not load {} container image.", image.name),
+                    err,
+                    None,
+                    redactor,
+                )
+            })?;
+        if !out.success() {
+            return Err(RuntimeError::not_ready(out.combined(), redactor));
+        }
+    }
+    Ok(())
 }
 
 fn ensure_network(
@@ -2005,6 +2064,28 @@ mod tests {
 
         assert!(!manager.is_ready());
         assert!(!manager.browser_ready());
+
+        assert!(!manager.set_up_before());
+        let mut saved = PersistedState::new("nod-test654321".into(), "b".repeat(64));
+        *manager.persisted.lock().unwrap() = Some(saved.clone());
+        assert!(!manager.set_up_before());
+        saved.initializing = false;
+        saved.services_ready = true;
+        *manager.persisted.lock().unwrap() = Some(saved);
+        assert!(manager.set_up_before());
+
+        assert!(!manager.wait_until_started(Duration::from_secs(30)));
+        *manager.setup_gate.0.lock().unwrap() = true;
+        assert!(!manager.wait_until_started(Duration::from_millis(20)));
+        let starting = Arc::clone(&manager);
+        let start = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            starting.force_ready_for_test();
+            *starting.setup_gate.0.lock().unwrap() = false;
+            starting.setup_gate.1.notify_all();
+        });
+        assert!(manager.wait_until_started(Duration::from_secs(30)));
+        start.join().unwrap();
 
         manager.fail_status(&RuntimeError::wsl_required());
         let wsl_json = manager.status_json();

@@ -328,48 +328,107 @@ pub fn protect_profile_directory(paths: &[&Path]) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let powershell = powershell_exe();
-        if !powershell.is_file() {
-            return Err("Nod could not find Windows PowerShell.".into());
+        let user = current_user_sid()?;
+        let icacls = system32().join("icacls.exe");
+        for path in paths {
+            std::fs::create_dir_all(path)
+                .map_err(|error| format!("Could not create {}: {error}", path.display()))?;
+            let mut command = Command::new(&icacls);
+            command.arg(path).args([
+                "/inheritance:r",
+                "/grant:r",
+                &format!("*{user}:(OI)(CI)F"),
+                "*S-1-5-18:(OI)(CI)F",
+            ]);
+            hide_console(&mut command);
+            let output = command.output().map_err(|error| {
+                format!("Could not protect runtime storage permissions: {error}")
+            })?;
+            if !output.status.success() {
+                let detail = [&output.stderr, &output.stdout]
+                    .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+                    .into_iter()
+                    .find(|text| !text.is_empty())
+                    .unwrap_or_else(|| output.status.to_string());
+                return Err(format!(
+                    "Windows could not protect the private runtime folder permissions: {detail}"
+                ));
+            }
         }
-        let joined = paths
-            .iter()
-            .filter_map(|p| p.to_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let script = concat!(
-            "$ErrorActionPreference = 'Stop';",
-            "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;",
-            "foreach ($dir in ($env:NOD_PROTECT_DIRS -split \"`n\")) {",
-            "  if (-not $dir) { continue }",
-            "  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
-            "  & icacls.exe $dir /inheritance:r /grant:r \"*$($user):(OI)(CI)F\" '*S-1-5-18:(OI)(CI)F' | Out-Null;",
-            "  if ($LASTEXITCODE -ne 0) { throw \"icacls could not protect $dir (exit $LASTEXITCODE).\" }",
-            "}"
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn current_user_sid() -> Result<String, String> {
+    let mut command = Command::new(system32().join("whoami.exe"));
+    command.args(["/user", "/fo", "csv", "/nh"]);
+    hide_console(&mut command);
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not read the Windows user ID: {error}"))?;
+    parse_user_sid(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| {
+        format!(
+            "Could not read the Windows user ID: whoami.exe returned no user ID ({}).",
+            output.status
+        )
+    })
+}
+
+#[cfg(any(windows, test))]
+fn parse_user_sid(output: &str) -> Option<String> {
+    let sid = output.trim().rsplit(',').next()?.trim().trim_matches('"');
+    let valid = sid.strip_prefix("S-1-").is_some_and(|rest| {
+        rest.split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    });
+    valid.then(|| sid.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_whole_user_id_is_granted_the_private_folders() {
+        assert_eq!(
+            parse_user_sid("\"pc\\a, b\",\"S-1-5-21-1-2-3-1001\"\r\n").as_deref(),
+            Some("S-1-5-21-1-2-3-1001")
         );
-        let mut command = Command::new(powershell);
-        command.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ]);
-        command.env("NOD_PROTECT_DIRS", joined);
-        hide_console(&mut command);
-        let output = command
-            .output()
-            .map_err(|error| format!("Could not protect runtime storage permissions: {error}"))?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            Err(if err.is_empty() {
-                "Windows could not protect the private runtime folder permissions.".into()
-            } else {
-                err
-            })
+        for bad in [
+            "",
+            "\"pc\\user\"",
+            "\"a\",\"S-1-5-21-1 /grant\"",
+            "\"a\",\"S-1-\"",
+        ] {
+            assert_eq!(parse_user_sid(bad), None, "{bad}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_folders_lose_inherited_access() {
+        let icacls = |path: &Path, args: &[&str]| {
+            let output = Command::new(system32().join("icacls.exe"))
+                .arg(path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).to_string()
+        };
+        let parent = std::env::temp_dir().join(format!("nod-acl-{}", crate::util::uuid()));
+        std::fs::create_dir_all(&parent).unwrap();
+        icacls(&parent, &["/grant", "*S-1-1-0:(OI)(CI)R"]);
+        let dir = parent.join("private");
+        std::fs::create_dir_all(&dir).unwrap();
+        let before = icacls(&dir, &[]);
+        protect_profile_directory(&[&dir]).unwrap();
+        let after = icacls(&dir, &[]);
+        std::fs::remove_dir_all(&parent).unwrap();
+        assert!(before.contains("(I)"), "{before}");
+        assert!(!after.contains("(I)"), "{after}");
+        assert!(!after.contains("(R)"), "{after}");
+        assert!(after.matches(":(OI)(CI)(F)").count() >= 2, "{after}");
     }
 }

@@ -22,7 +22,7 @@
   gap: 8px;
 }
 .jobs-checklist li[data-done='true'] {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .jobs-panel {
   display: grid;
@@ -34,14 +34,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
 }
 .jobs-badge {
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--surface-subtle);
-  color: var(--muted-foreground);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
   font-size: 12px;
   line-height: 1.6;
   white-space: nowrap;
@@ -51,7 +51,7 @@
   color: var(--accent);
 }
 .jobs-meta {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
   font-size: var(--text-control);
   overflow-wrap: anywhere;
 }
@@ -105,7 +105,7 @@
 }
 .jobs-chip:hover,
 .jobs-chip:focus-visible {
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
 }
 .jobs-numbers {
   display: grid;
@@ -126,7 +126,7 @@
   display: grid;
   gap: 6px;
   list-style: none;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
 }
 .jobs-history li {
@@ -158,7 +158,7 @@
   text-underline-offset: 3px;
 }
 .jobs-posting-place {
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
   overflow-wrap: anywhere;
 }
@@ -272,7 +272,7 @@
   align-items: center;
   gap: 8px;
   margin-inline-start: auto;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
 }
 .jobs-inline-field .input {
@@ -283,12 +283,12 @@
   gap: 8px;
   padding: 12px 16px;
   border-radius: var(--input-radius);
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
 }
 .jobs-draft h4 {
   font-size: 12px;
   font-weight: 500;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .jobs-draft .muted {
   font-size: var(--text-control);
@@ -325,7 +325,7 @@
   gap: 6px;
   margin: 12px 0 16px;
   padding-inline-start: 20px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
   overflow-wrap: anywhere;
 }
@@ -354,7 +354,7 @@
   gap: 4px;
   margin: 0;
   padding-inline-start: 20px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
   overflow-wrap: anywhere;
 }
@@ -371,6 +371,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: var(--text-control);
 }

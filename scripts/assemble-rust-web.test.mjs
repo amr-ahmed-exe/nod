@@ -26,7 +26,6 @@ function makeFixtureRoot() {
   writeFileSync(join(desktopDist, 'setup.js'), 'console.log("setup");');
   writeFileSync(join(desktopDist, 'setup.css'), 'body {}');
   writeFileSync(join(desktopDist, 'styles.css'), 'html {}');
-  writeFileSync(join(desktopDist, 'Geist-Variable.woff2'), 'font-bytes');
   return { root, webDist, desktopDist, targetDir };
 }
 

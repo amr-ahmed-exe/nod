@@ -509,7 +509,7 @@ mod desktop_app {
             .and_then(Value::as_str)
             .unwrap_or("dark");
         let initial_bg: (u8, u8, u8, u8) = match initial_theme {
-            "light" => (250, 250, 250, 255),
+            "light" => (253, 253, 253, 255),
             "amoled" => (0, 0, 0, 255),
             "semi-amoled" => (11, 12, 14, 255),
             "cmlk" | "catppuccin-mocha" => (30, 30, 46, 255),
@@ -555,12 +555,14 @@ mod desktop_app {
             attach_window_icon(hwnd);
         }
 
-        let initial_path =
-            if server.runtime.is_ready() || std::env::var_os("NOD_START_ON_MAIN").is_some() {
-                "/"
-            } else {
-                "/setup.html"
-            };
+        let initial_path = if server.runtime.is_ready()
+            || server.runtime.set_up_before()
+            || std::env::var_os("NOD_START_ON_MAIN").is_some()
+        {
+            "/"
+        } else {
+            "/setup.html"
+        };
         let in_setup_view = Arc::new(AtomicBool::new(initial_path == "/setup.html"));
         let initial_url = server.bootstrap_url(initial_path);
 
@@ -661,6 +663,7 @@ mod desktop_app {
         let loop_proxy = proxy.clone();
         let main_origin = server.origin.clone();
         let loop_setup_flag = Arc::clone(&in_setup_view);
+        let mut starting_behind_chat = initial_path == "/" && server.runtime.set_up_before();
 
         event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -787,6 +790,14 @@ mod desktop_app {
                     && loop_setup_flag.swap(false, Ordering::SeqCst)
                 {
                     let _ = webview.load_url(&format!("{main_origin}/"));
+                }
+                if channel == "nod:status" && starting_behind_chat {
+                    let failed = payload.get("phase").and_then(Value::as_str) == Some("error");
+                    starting_behind_chat = !ready_now && !failed;
+                    if failed {
+                        loop_setup_flag.store(true, Ordering::SeqCst);
+                        let _ = webview.load_url(&format!("{main_origin}/setup.html"));
+                    }
                 }
             }
             Event::UserEvent(BridgeEvent::Navigate(url)) if url.starts_with(&main_origin) => {

@@ -400,5 +400,5 @@ No. This fork builds the Windows app, a Linux x64 client preview and the Linux x
 </p>
 
 <p align="center">
-  <sub>Nod is by <a href="https://n8n.io">n8n</a> · <a href="LICENSE">Apache License 2.0</a> · <a href="NOTICE">This fork's notice</a><br />Bundled third-party assets keep their own terms: <a href="public/fonts/Geist-OFL.txt">Geist</a> and <a href="public/logos/SOURCES.md">provider logos</a>.</sub>
+  <sub>Nod is by <a href="https://n8n.io">n8n</a> · <a href="LICENSE">Apache License 2.0</a> · <a href="NOTICE">This fork's notice</a><br />Bundled third-party assets keep their own terms: <a href="public/fonts/Inter-OFL.txt">Inter</a>, <a href="public/fonts/GeistMono-OFL.txt">Geist Mono</a> and <a href="public/logos/SOURCES.md">provider logos</a>.</sub>
 </p>

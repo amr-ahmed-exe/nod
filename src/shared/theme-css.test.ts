@@ -3,13 +3,15 @@ import { describe, expect, it } from 'vitest';
 import themesConfig from './themes.json';
 
 const css = readFileSync(new URL('../web/theme.css', import.meta.url), 'utf8');
+const tones = readFileSync(new URL('../web/tones.css', import.meta.url), 'utf8');
 const requiredTokens = [
-  '--background',
-  '--sidebar',
-  '--surface',
-  '--surface-overlay',
-  '--foreground',
-  '--border',
+  '--color-bg-page',
+  '--color-bg-sidebar',
+  '--color-bg-raised',
+  '--color-bg-overlay',
+  '--color-text',
+  '--color-text-placeholder',
+  '--color-base',
   '--ring',
   '--input-background',
   '--selection',
@@ -32,7 +34,7 @@ describe('theme tokens', () => {
   it('applies the dark tone overrides in every dark theme', () => {
     const dark = themesConfig.themes.map(({ id }) => id).filter((id) => id !== 'light');
     const selectors =
-      css.match(/:root:is\(([^)]*)\)\s*:is\(\.app-shell, \.bot-tone\)\[data-tone[^{]*\{/g) ?? [];
+      tones.match(/:root:is\(([^)]*)\)\s*:is\(\.app-shell, \.bot-tone\)\[data-tone[^{]*\{/g) ?? [];
     expect(selectors.length).toBeGreaterThanOrEqual(2);
     for (const selector of selectors)
       for (const id of dark)

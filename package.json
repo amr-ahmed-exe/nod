@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "style-guide": "vite --open /style-guide.html",
     "dev:rust": "node scripts/assemble-rust-web.mjs --check && cargo run --manifest-path nod-rs/Cargo.toml",
     "build:web": "pnpm run typecheck && vite build && node desktop/scripts/build-ui.mjs",
     "assemble:rust-web": "node scripts/assemble-rust-web.mjs",
