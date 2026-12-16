@@ -87,7 +87,7 @@ pub fn without_asking(store: &Store) -> bool {
 
 pub fn description(store: &Store) -> String {
     let when = if without_asking(store) {
-        "It runs at once, without internet, in work the owner started, so use it to run and check your own work. The owner gets a card with the command instead when you set internet to true, for example to install a package, or after this request has read outside content such as a website, an app, a file from the owner's computer or another bot."
+        "It runs at once, without internet, in work the owner started, so use it to run and check your own work. Files it removes are put back. The owner gets a card with the command instead when you set internet or removesFiles to true, or after this request has read outside content such as a website, an app, a file from the owner's computer or another bot."
     } else {
         "When the owner's latest message gives this exact command it runs at once. Otherwise the owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first."
     };

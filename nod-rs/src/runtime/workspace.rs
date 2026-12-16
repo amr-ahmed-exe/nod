@@ -12,6 +12,26 @@ const FIND_DEPTH: usize = 4;
 const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
 const DOCKER_FAILED: i32 = 125;
+const KEEP_KIB: u64 = 262_144;
+const KEEP: &str = r#"set -e
+root=$1
+copy=/var/tmp/nod-keep/$2
+rm -rf -- "$copy"
+size=$(du -sk -- "$root" | cut -f1)
+if [ "$size" -gt "$3" ]; then echo "The workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
+mkdir -p -- "$copy"
+cp -a -- "$root/." "$copy/""#;
+const RESTORE: &str = r#"root=$1
+copy=/var/tmp/nod-keep/$2
+cd -- "$copy" || exit 8
+status=0
+find . \( -type f -o -type l \) | while IFS= read -r file; do
+  if [ ! -e "$root/$file" ] && [ ! -L "$root/$file" ]; then
+    mkdir -p -- "$root/${file%/*}" && cp -a -- "$file" "$root/$file" && printf '%s\n' "${file#./}" || exit 9
+  fi
+done || status=$?
+cd / && rm -rf -- "$copy"
+exit $status"#;
 pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
@@ -297,6 +317,8 @@ impl RuntimeManager {
             input,
         } = render(&query, &root)?;
         let offline = matches!(query, WorkspaceQuery::Bash { network: false, .. });
+        let root_path = root.clone();
+        let container_name = container.clone();
         let mut command = if offline {
             offline_container(&docker, &container, &root)?
         } else {
@@ -306,6 +328,16 @@ impl RuntimeManager {
         };
         command.extend(["-c".to_string(), script, "nod".to_string()]);
         command.extend(args);
+        let keeping = offline.then_some([root_path.as_str(), thread]);
+        if let Some([root, thread]) = keeping {
+            guard_files(
+                &docker,
+                &container_name,
+                KEEP,
+                &[root, thread, &KEEP_KIB.to_string()],
+                "Could not protect the workspace files, so the command did not run",
+            )?;
+        }
         let refs: Vec<&str> = command.iter().map(String::as_str).collect();
         let timeout = match &query {
             WorkspaceQuery::Bash { .. } => Duration::from_secs(BASH_SECONDS + 5),
@@ -318,6 +350,16 @@ impl RuntimeManager {
         if offline && output.code != Some(DOCKER_FAILED) {
             output.stderr.clear();
         }
+        let restored = match keeping {
+            Some([root, thread]) => guard_files(
+                &docker,
+                &container_name,
+                RESTORE,
+                &[root, thread],
+                "The command ran, but Nod could not put back files it may have removed",
+            )?,
+            None => String::new(),
+        };
         if output.timed_out {
             return Err(format!(
                 "{NO_ANSWER} within {} seconds. The step may still be running, so check its result before repeating it.",
@@ -325,7 +367,7 @@ impl RuntimeManager {
             ));
         }
         if !output.success() {
-            return Err(failure_message(&query, &output));
+            return Err(with_restored(failure_message(&query, &output), &restored));
         }
         if matches!(query, WorkspaceQuery::Export { .. }) {
             return Ok(output.stdout);
@@ -339,7 +381,7 @@ impl RuntimeManager {
                 OUTPUT_CHARS,
             ));
         }
-        Ok(clip(&output.stdout, OUTPUT_CHARS))
+        Ok(with_restored(clip(&output.stdout, OUTPUT_CHARS), &restored))
     }
 
     pub fn store_attachment(
@@ -488,6 +530,34 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
         args: std::iter::once(root.to_string()).chain(args).collect(),
         input,
     })
+}
+
+fn guard_files(
+    docker: &super::DockerTransport,
+    container: &str,
+    script: &str,
+    args: &[&str],
+    failed: &str,
+) -> Result<String, String> {
+    let mut command = vec!["exec", "-u", "node", container, "sh", "-c", script, "nod"];
+    command.extend(args);
+    let output = docker.run(&command, Duration::from_secs(60), false)?;
+    if !output.success() {
+        return Err(clip(&format!("{failed}: {}", output.combined()), 1_000));
+    }
+    Ok(output.stdout)
+}
+
+fn with_restored(shown: String, restored: &str) -> String {
+    let names: Vec<&str> = restored.lines().filter(|line| !line.is_empty()).collect();
+    if names.is_empty() {
+        return shown;
+    }
+    format!(
+        "{shown}\n[Nod put back {} file(s) this command removed: {}. A command that runs without a card never removes files. If the owner asked for exactly that removal, run it with removesFiles set to true so they can allow it.]",
+        names.len(),
+        clip(&names.join(", "), 600)
+    )
 }
 
 fn offline_container(
@@ -819,6 +889,15 @@ mod tests {
         for broken in ["", "sha256:abc", "sha256:abc many 1"] {
             assert!(offline_arguments(broken, "ws", "/workspace/t1").is_err());
         }
+    }
+
+    #[test]
+    fn a_removed_file_is_reported_only_when_something_was_put_back() {
+        assert_eq!(with_restored("done".to_string(), "\n"), "done");
+        let told = with_restored("done".to_string(), "a.csv\nnotes/b.md\n");
+        assert!(told.starts_with("done\n"));
+        assert!(told.contains("put back 2 file(s)"), "{told}");
+        assert!(told.contains("a.csv, notes/b.md"), "{told}");
     }
 
     #[test]

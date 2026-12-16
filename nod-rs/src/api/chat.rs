@@ -2802,7 +2802,8 @@ pub fn build_turn_tools(
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear." },
-                "internet": { "type": "boolean", "description": "True only when the command needs the internet. The owner is then asked first." }
+                "internet": { "type": "boolean", "description": "True only when the command needs the internet. The owner is then asked first." },
+                "removesFiles": { "type": "boolean", "description": "True only when the owner asked for files to be deleted, moved or renamed. The owner is then asked first; without it Nod puts removed files back." }
             },
             "required": ["command"]
         }),
@@ -3775,7 +3776,9 @@ where
                 covered,
                 without_asking: super::workspace_command::without_asking(store),
                 read_outside: read_outside.get(),
-                internet: req.arguments["internet"] == json!(true),
+                asks_owner: ["internet", "removesFiles"]
+                    .iter()
+                    .any(|key| req.arguments[*key] == json!(true)),
             });
             match gate {
                 super::trust::Gate::Run => {

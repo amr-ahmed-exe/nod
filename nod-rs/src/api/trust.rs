@@ -260,7 +260,7 @@ pub struct CommandRequest {
     pub covered: bool,
     pub without_asking: bool,
     pub read_outside: bool,
-    pub internet: bool,
+    pub asks_owner: bool,
 }
 
 pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
@@ -277,7 +277,7 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
             "Only work the owner started in chat can ask to run a command. Do this without the shell, or say what needs a command.".to_string(),
         );
     }
-    if request.without_asking && !request.read_outside && !request.internet {
+    if request.without_asking && !request.read_outside && !request.asks_owner {
         Gate::Run
     } else {
         Gate::Ask
@@ -581,14 +581,14 @@ mod tests {
 
     #[test]
     fn commands_run_without_asking_only_when_allowed_and_before_outside_content() {
-        let gate = |owner_started, scheduled, covered, without_asking, read_outside, internet| {
+        let gate = |owner_started, scheduled, covered, without_asking, read_outside, asks_owner| {
             workspace_command_gate(&CommandRequest {
                 owner_started,
                 scheduled,
                 covered,
                 without_asking,
                 read_outside,
-                internet,
+                asks_owner,
             })
         };
         assert!(matches!(
