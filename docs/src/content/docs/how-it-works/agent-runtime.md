@@ -15,7 +15,7 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 
 `nod-rs/src/api/bots.rs` builds the system prompt from the bot record. Text that rarely changes comes first:
 
-- how Nod works on a request (understand, act, check, report), the workspace rules, the map of what Nod can do and the conversation style;
+- how Nod works on a request (understand, act, check, report), the workspace rules, the map of what Nod can do and the conversation style. For a draft or research it gives a first version and says what it assumed instead of asking, and it asks at most one question in a reply. For research it runs several searches at once, opens the best two or three sources and gives the date of facts that change. It shows a plan only for work with three or more real steps;
 - the bot's name, handle, role and description;
 - its owner-written instructions;
 - the connected apps and skills the bot may use, when the bot limits them.
