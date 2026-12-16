@@ -289,7 +289,7 @@ pub fn transcribe(store: &Store, bytes: &[u8], mime: &str, name: &str) -> Result
             &url,
             ("Authorization", format!("Bearer {}", conn.key)),
             &[],
-            &[("model", "whisper-1"), ("response_format", "json")],
+            &[("model", "gpt-transcribe"), ("response_format", "json")],
             &upload_name,
             &base_mime,
             bytes,

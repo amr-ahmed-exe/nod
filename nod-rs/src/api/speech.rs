@@ -382,7 +382,7 @@ mod tests {
             let mut request = server.recv().unwrap();
             let mut body = String::new();
             let _ = request.as_reader().read_to_string(&mut body);
-            assert!(body.contains("whisper-1"), "{body}");
+            assert!(body.contains("\r\n\r\ngpt-transcribe\r\n"), "{body}");
             let mut response = Response::from_string("{\"text\":\"hello from audio\"}");
             response.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
             let _ = request.respond(response);

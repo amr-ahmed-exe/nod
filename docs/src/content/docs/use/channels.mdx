@@ -116,9 +116,9 @@ A message usually has one file. An animated Telegram sticker can include its ori
 
 Nod prepares at most four file messages at a time. If the channel is busy, send the message again after the current files finish. A caption and its transcript must fit within 100,000 characters. A failed save removes files that have no saved record.
 
-Voice input reuses a connected OpenAI, OpenRouter or ElevenLabs account, or downloaded free voices. Choosing a local voice keeps transcription local; choosing a direct ElevenLabs voice uses that connection. Otherwise, Nod uses an available OpenAI connection, then OpenRouter, then ElevenLabs, then prepared local models. A connection marked as needing attention is not used. If you have several keys for the same provider, select the connection you want to use. A ChatGPT or Claude subscription alone does not include cloud speech. Source installs can also use `OPENAI_API_KEY` or `OPENROUTER_API_KEY` after the connection is validated. Nod selects one service before sending audio; a failed request does not send the recording to another service.
+Recordings you make in Nod chat are transcribed by the first connected service in this order: OpenAI, ElevenLabs, OpenRouter, then the on-device model. The voice you choose for replies doesn't change this order. A connection marked as needing attention is not used. A ChatGPT or Claude subscription alone does not include cloud speech. Nod selects one service before sending audio; a failed request does not send the recording to another service.
 
-`STT_MODEL` selects the transcription model. The default is `gpt-transcribe` for OpenAI and `openai/gpt-transcribe` for OpenRouter. For OpenRouter, use a full model ID from its [transcription catalog](https://openrouter.ai/models?fmt=cards&output_modalities=transcription). A model ID without `/` gets the `openai/` prefix on OpenRouter. Text-only chat models cannot transcribe audio. Without speech setup, Nod asks you to send text. Text and file messages still work.
+Nod uses `gpt-transcribe` on OpenAI, `openai/gpt-transcribe` on OpenRouter and `scribe_v2` on ElevenLabs. You can't change the transcription model, and your chat model doesn't affect it. Each recording can be up to 25 MB.
 
 Use text to approve an action. A file or voice attachment does not approve it.
 
