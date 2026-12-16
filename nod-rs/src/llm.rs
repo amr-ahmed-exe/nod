@@ -136,6 +136,7 @@ struct RoundLimits<'a> {
     effort: &'a str,
     window: u64,
     patience: Option<Duration>,
+    pause: &'a dyn Fn(&[RoundUsage]) -> Option<Pause>,
 }
 
 fn backup_patience() -> Duration {
@@ -173,6 +174,13 @@ fn open_failure(
 const UNKNOWN_WINDOW: u64 = 128_000;
 
 impl RoundLimits<'_> {
+    fn pause(&self, spent: &[RoundUsage]) -> Option<Pause> {
+        if spent.is_empty() {
+            return None;
+        }
+        (self.pause)(spent)
+    }
+
     fn crowded(&self, spent: &[RoundUsage]) -> bool {
         let window = if self.window == 0 {
             UNKNOWN_WINDOW
@@ -557,6 +565,13 @@ pub struct ToolExecResult {
 struct CandidateOutput {
     text: String,
     thinking: String,
+    paused: Option<Pause>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pause {
+    pub reason: String,
+    pub check_in: bool,
 }
 
 struct CandidateError {
@@ -589,6 +604,7 @@ pub struct CompletionOutcome {
     pub provider: String,
     pub model_id: String,
     pub switched_from: Option<String>,
+    pub paused: Option<Pause>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_usd: f64,
@@ -1830,6 +1846,7 @@ where
             is_error: true,
         },
         || false,
+        |_| None,
     )
 }
 
@@ -1855,6 +1872,7 @@ fn spent_outcome(
         provider: candidate.provider.clone(),
         model_id: candidate.model_id.clone(),
         switched_from: None,
+        paused: None,
         input_tokens: rounds.iter().map(|round| round.input).sum(),
         output_tokens: rounds.iter().map(|round| round.output).sum(),
         cost_usd,
@@ -1867,7 +1885,7 @@ fn spent_outcome(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn complete_with_tools_stream<E, H, S>(
+pub fn complete_with_tools_stream<E, H, S, P>(
     store: &Store,
     primary_override: Option<&Value>,
     backups_override: Option<&[Value]>,
@@ -1878,11 +1896,13 @@ pub fn complete_with_tools_stream<E, H, S>(
     mut on_event: E,
     mut on_tool: H,
     stopped: S,
+    pause: P,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&ToolCallRequest) -> ToolExecResult,
     S: Fn() -> bool,
+    P: Fn(&CompletionOutcome) -> Option<Pause>,
 {
     let state = crate::api::models_internal(store);
     let connections = state
@@ -1915,6 +1935,14 @@ where
     let mut errors: Vec<String> = Vec::new();
     let primary_name = format!("{} / {}", primary.provider, primary.model_id);
     for (index, candidate) in chain.iter().enumerate() {
+        let pause_after =
+            |rounds: &[RoundUsage]| pause(&spent_outcome(&connections, candidate, rounds));
+        if let Some(paused) = pause_after(&[]) {
+            return Ok(CompletionOutcome {
+                paused: Some(paused),
+                ..spent_outcome(&connections, candidate, &[])
+            });
+        }
         let label = format!(
             "Sending to {} ({})",
             provider_name(&candidate.provider),
@@ -1930,6 +1958,7 @@ where
             },
             window: candidate.context_window,
             patience: (index + 1 < chain.len()).then(backup_patience),
+            pause: &pause_after,
         };
         let attempt = run_candidate_with_tools(
             candidate,
@@ -1969,6 +1998,7 @@ where
                     text: out.text,
                     thinking: out.thinking,
                     switched_from: if index > 0 { Some(primary_name) } else { None },
+                    paused: out.paused,
                     ..spent_outcome(&connections, candidate, &spent)
                 });
             }
@@ -2430,6 +2460,13 @@ where
     let mut ran_tool = false;
 
     for round in 0..rounds {
+        if let Some(paused) = limits.pause(spent) {
+            return Ok(CandidateOutput {
+                text: last_answer,
+                thinking: all_thinking,
+                paused: Some(paused),
+            });
+        }
         let choice = if rounds == 1 || (round + 1 < rounds && !limits.crowded(spent)) {
             "auto"
         } else {
@@ -2493,6 +2530,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text,
                 thinking: all_thinking,
+                paused: None,
             });
         }
 
@@ -2549,6 +2587,7 @@ where
     Ok(CandidateOutput {
         text: last_answer,
         thinking: all_thinking,
+        paused: None,
     })
 }
 
@@ -3019,6 +3058,13 @@ where
     let mut last_answer = String::new();
 
     for round in 0..rounds {
+        if let Some(paused) = limits.pause(spent) {
+            return Ok(CandidateOutput {
+                text: last_answer.trim().to_string(),
+                thinking: all_thinking.trim().to_string(),
+                paused: Some(paused),
+            });
+        }
         let adaptive = thinks_adaptively(model);
         let limit = if adaptive {
             REASONING_OUTPUT
@@ -3155,6 +3201,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
+                paused: None,
             });
         }
 
@@ -3186,6 +3233,7 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
+        paused: None,
     })
 }
 
@@ -3243,6 +3291,13 @@ where
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     for round in 0..rounds {
+        if let Some(paused) = limits.pause(spent) {
+            return Ok(CandidateOutput {
+                text: last_answer.trim().to_string(),
+                thinking: all_thinking.trim().to_string(),
+                paused: Some(paused),
+            });
+        }
         let mut payload = json!({ "contents": contents });
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
@@ -3322,6 +3377,7 @@ where
             return Ok(CandidateOutput {
                 text: final_text.trim().to_string(),
                 thinking: all_thinking.trim().to_string(),
+                paused: None,
             });
         }
 
@@ -3348,6 +3404,7 @@ where
     Ok(CandidateOutput {
         text: last_answer.trim().to_string(),
         thinking: all_thinking.trim().to_string(),
+        paused: None,
     })
 }
 
@@ -3701,6 +3758,7 @@ mod tests {
             |_| {},
             |_| unreachable!(),
             || begun.elapsed() > Duration::from_secs(1),
+            |_| None,
         )
         .unwrap_err();
         assert_eq!(error, TURN_STOPPED);
@@ -3951,6 +4009,7 @@ mod tests {
                 }
             },
             || false,
+            |_| None,
         )
         .unwrap();
 
@@ -3998,6 +4057,7 @@ mod tests {
                 is_error: false,
             },
             || false,
+            |_| None,
         )
     }
 
@@ -4274,6 +4334,7 @@ mod tests {
                 }
             },
             || stop.get(),
+            |_| None,
         );
 
         assert_eq!(outcome.unwrap_err(), TURN_STOPPED);
@@ -4484,6 +4545,7 @@ mod tests {
                 effort: "medium",
                 window: 0,
                 patience: None,
+                pause: &|_| None,
             },
             &mut spent,
         );
@@ -4617,6 +4679,7 @@ mod tests {
                 }
             },
             || false,
+            |_| None,
         )
         .unwrap();
         assert_eq!(ran, vec!["whole"]);
@@ -4631,5 +4694,59 @@ mod tests {
             "{}"
         );
         assert!(sent[2].get("tools").is_none());
+    }
+
+    #[test]
+    fn an_anthropic_run_pauses_after_its_tools_and_keeps_the_last_text() {
+        let (mut posts, mut ran, mut spent) = (0, 0, Vec::new());
+        let result = anthropic_rounds(
+            "claude-opus-5-5",
+            None,
+            &[("user".to_string(), "Save it".to_string())],
+            &[],
+            5,
+            &mut |_, _, _| {
+                posts += 1;
+                Ok(json!({
+                    "content": [
+                        { "type": "text", "text": format!("Part {posts}.") },
+                        { "type": "tool_use", "id": "t", "name": "save", "input": {} }
+                    ],
+                    "stop_reason": "tool_use",
+                    "usage": { "input_tokens": 10, "output_tokens": 1 }
+                }))
+            },
+            &mut |_| {},
+            &mut |_| {
+                ran += 1;
+                ToolExecResult {
+                    content: "ok".to_string(),
+                    is_error: false,
+                }
+            },
+            &|| false,
+            RoundLimits {
+                effort: "medium",
+                window: 0,
+                patience: None,
+                pause: &|spent| {
+                    (spent.len() == 2).then(|| Pause {
+                        reason: "Limit".to_string(),
+                        check_in: false,
+                    })
+                },
+            },
+            &mut spent,
+        );
+        let out = match result {
+            Ok(out) => out,
+            Err(error) => panic!("{}", error.message),
+        };
+        assert_eq!((posts, ran, spent.len()), (2, 2, 2));
+        assert_eq!(out.text, "Part 2.");
+        assert_eq!(
+            out.paused.map(|pause| pause.reason),
+            Some("Limit".to_string())
+        );
     }
 }

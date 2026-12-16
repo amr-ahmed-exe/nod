@@ -100,7 +100,7 @@ Changes to notes happen in Settings: Nod can't add, edit or forget a note from c
 
 ## Check memory from Telegram or WhatsApp
 
-Send `/memory` (or `/context`) for a short summary written by your selected model. That model call counts toward usage. Telegram and the WhatsApp QR connection also receive the full export as a document. With the WhatsApp Cloud API, open Nod to get it.
+Send `/memory` (or `/context`) for a short summary written by your selected model. That model call counts toward usage. Telegram and WhatsApp receive text only, so open Nod to get the full export.
 
 ## Memory is context, not permission
 

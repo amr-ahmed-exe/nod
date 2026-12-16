@@ -1,7 +1,6 @@
 use super::memory::skills::{self, Prepare};
 use super::text;
 use crate::db::Store;
-use crate::llm;
 use crate::server::Live;
 use crate::util::iso_now;
 use serde_json::{Value, json};
@@ -225,22 +224,13 @@ pub(crate) fn inspect_task(
 }
 
 fn ask_model(store: &Store, live: &Live, input: &str) -> Result<String, String> {
-    let outcome = llm::complete_with_selection(
-        store,
-        None,
-        None,
-        Some(INSTRUCTIONS),
-        &[("user".to_string(), input.to_string())],
-    )?;
-    super::usage::record_llm_usage(
+    super::usage::background_call(
         store,
         live,
-        None,
-        "memory",
-        "Review a finished task",
-        &outcome,
-    );
-    Ok(outcome.text)
+        &super::usage::ModelCall::new("memory", "Review a finished task"),
+        INSTRUCTIONS,
+        input,
+    )
 }
 
 const SWEEP_SECONDS: u64 = 120;
@@ -264,6 +254,7 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
         if id.is_empty()
             || task.get("curatedAt").is_some()
             || text(&task, "updatedAt") < since
+            || super::usage::stop_at_limit(store).is_err()
             || !matches!(
                 store.patch("tasks", &id, &json!({ "curatedAt": iso_now() })),
                 Ok(Some(_))
@@ -535,5 +526,20 @@ mod tests {
         assert_eq!(store.count(SKILL_EVENTS).unwrap(), EVENTS_KEEP);
         assert!(store.exists(SKILL_EVENTS, &format!("turn-{}", EVENTS_PRUNE_ABOVE + 4)));
         assert!(!store.exists(SKILL_EVENTS, "turn-0"));
+    }
+
+    #[test]
+    fn at_the_monthly_limit_no_skill_review_or_preparation_calls_the_model() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        let requests = crate::api::usage::test_support::priced_model(&store);
+        crate::api::usage::test_support::reach_limit(&store);
+        let refused = ask_model(&store, &live, "{}").unwrap_err();
+        assert!(refused.contains("$25"), "{refused}");
+        let refused =
+            skills::prepare_with_model(&store, &live, "pay-bill", "Pay", "Open it.", false)
+                .expect_err("refused");
+        assert!(refused.message.contains("$25"), "{}", refused.message);
+        assert!(requests.lock().unwrap().is_empty());
     }
 }

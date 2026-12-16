@@ -1473,7 +1473,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     let speech_doc = json!({
                         "id": speech_id,
                         "owner": worker_owner,
-                        "name": "reply.mp3",
+                        "name": format!("reply.{}", crate::speech::audio_extension_for(audio_mime, "")),
                         "mimeType": audio_mime,
                         "size": audio_bytes.len(),
                         "url": format!("/api/artifacts/{speech_id}"),
@@ -2365,7 +2365,12 @@ fn message_agent(
                 brief,
                 &result.outcome,
             );
-            let answer = result.outcome.text;
+            let answer = match result.outcome.paused {
+                Some(pause) => format!("{}\n\n{}", result.outcome.text, pause.reason)
+                    .trim()
+                    .to_string(),
+                None => result.outcome.text,
+            };
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
@@ -3332,6 +3337,11 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
+    let limit_note = if owner_started {
+        super::usage::chat_limit_note(store)?
+    } else {
+        None
+    };
     let _lease = if holds_turn(thread) {
         None
     } else {
@@ -3348,6 +3358,12 @@ where
     if task_session {
         tools.push(super::task_handoff::session_spec());
     }
+    let limited_prompt =
+        limit_note.map(|note| format!("{}{note}", system_prompt.unwrap_or_default()));
+    if limited_prompt.is_some() {
+        tools.clear();
+    }
+    let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
     let mut tool_notes: Vec<String> = Vec::new();
     let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
@@ -4126,6 +4142,12 @@ where
             result
         },
         || store.exists("stopped-turns", turn_id),
+        |run| {
+            if owner_started {
+                return None;
+            }
+            super::usage::run_pause(store, task_session.then_some(thread), run)
+        },
     );
     let outcome = match outcome {
         Ok(outcome) => {
@@ -6169,5 +6191,78 @@ mod tests {
         assert_eq!(cancel_thread_turns(&store, "main-chat"), 2);
         assert!(store.exists("stopped-turns", "child"));
         assert!(!store.exists("stopped-turns", "unrelated"));
+    }
+
+    #[test]
+    fn at_the_monthly_limit_background_work_makes_no_model_call_and_chat_only_replies() {
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        let requests = super::super::usage::test_support::priced_model(&store);
+        let run = |turn: &str, owner_started: bool| {
+            run_agent_with_tools(
+                &store,
+                &Live::default(),
+                turn,
+                "limit-thread",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                owner_started,
+                false,
+                "Plan the week",
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), "Plan the week".to_string())],
+                |_| {},
+            )
+        };
+        assert!(run("before", false).is_ok());
+        assert!(requests.lock().unwrap()[0].contains("\"tools\""));
+        super::super::usage::test_support::reach_limit(&store);
+
+        let refused = run("background", false).map(|run| run.outcome.paused);
+        let refused = refused.expect("no failure").expect("paused");
+        assert!(refused.reason.contains("$25"), "{}", refused.reason);
+        assert_eq!(requests.lock().unwrap().len(), 1);
+
+        assert!(run("chat", true).is_ok());
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(!seen[1].contains("\"tools\""));
+        assert!(seen[1].contains("$25"));
+    }
+
+    #[test]
+    fn a_background_run_stops_before_the_model_call_after_it_passes_the_limit() {
+        for (owner_started, calls) in [(false, 3), (true, 5)] {
+            let store = Store::open_in_memory().unwrap();
+            crate::api::seed(&store);
+            let requests = super::super::usage::test_support::working_model(&store, 4);
+            store.set_setting("trust_limit", &json!({ "monthlyUsd": 5 }));
+            let result = run_agent_with_tools(
+                &store,
+                &Live::default(),
+                "long-turn",
+                "long-thread",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                owner_started,
+                false,
+                "Plan the week",
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), "Plan the week".to_string())],
+                |_| {},
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(requests.lock().unwrap().len(), calls);
+            if !owner_started {
+                assert_eq!(result.outcome.input_tokens, 6_000_000);
+                assert_eq!(result.outcome.text, "Found part 3.");
+            }
+        }
     }
 }

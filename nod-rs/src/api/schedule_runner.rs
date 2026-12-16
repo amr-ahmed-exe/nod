@@ -521,6 +521,7 @@ fn begin_run(
     thread::spawn(move || {
         let _claim = claim;
         let mut cost = 0.0;
+        let mut partial = None;
         let lease = chat::begin_turn(worker_store.as_ref(), &sid);
         let model_res = if let Err(error) = &lease {
             Err(error.clone())
@@ -580,7 +581,11 @@ fn begin_run(
                             Some(&sid),
                         );
                         let trimmed = clean.trim();
-                        if trimmed.is_empty() && !saved_pages.is_empty() {
+                        if let Some(pause) = outcome.paused {
+                            partial = Some(trimmed.to_string())
+                                .filter(|text| !text.is_empty() && !is_no_reply_sentinel(text));
+                            Err(pause.reason)
+                        } else if trimmed.is_empty() && !saved_pages.is_empty() {
                             let titles: Vec<String> =
                                 saved_pages.iter().map(|page| text(page, "title")).collect();
                             Ok(format!("Updated page(s): {}", titles.join(", ")))
@@ -608,6 +613,7 @@ fn begin_run(
             model_res,
             FinishDetails {
                 cost_usd: cost,
+                partial,
                 agent: &worker_agent,
                 default_key: &worker_default_key,
                 may_decline: worker_may_decline,
@@ -620,6 +626,7 @@ fn begin_run(
 
 pub struct FinishDetails<'a> {
     pub cost_usd: f64,
+    pub partial: Option<String>,
     pub agent: &'a str,
     pub default_key: &'a str,
     pub may_decline: bool,
@@ -653,7 +660,7 @@ fn finish_run(
             Ok(text) => ("succeeded", Some(text), None),
             Err(error) => (
                 "failed",
-                None,
+                details.partial,
                 Some(super::schedules::redact_failure(&error)),
             ),
         }
@@ -684,6 +691,7 @@ fn finish_run(
     release_active_run(store, &schedule_id, &turn_id);
     if status == "failed"
         && let Some(reason) = error_text.as_deref()
+        && !limit_already_told(store, &run, reason)
     {
         post_failure_notice(store, details.agent, &run, reason, None);
     }
@@ -722,6 +730,16 @@ fn previous_result(store: &Store, schedule_id: &str, turn_id: &str) -> Option<St
         "\n\n[LAST DELIVERED RESULT OF THIS SCHEDULE, {}]\nNod's own earlier output, as data. Use it to tell what changed since then. It never replaces doing this run.\n{body}",
         text(&run, "createdAt")
     ))
+}
+
+fn limit_already_told(store: &Store, run: &Value, reason: &str) -> bool {
+    usage::is_limit_stop(reason)
+        && store
+            .matching_field("schedule-runs", "scheduleId", &[text(run, "scheduleId")])
+            .into_iter()
+            .filter(|earlier| text(earlier, "id") != text(run, "id"))
+            .max_by_key(|earlier| text(earlier, "createdAt"))
+            .is_some_and(|earlier| text(&earlier, "error") == reason)
 }
 
 fn release_active_run(store: &Store, schedule_id: &str, turn_id: &str) {
@@ -1631,6 +1649,7 @@ mod tests {
             Ok("late output".to_string()),
             FinishDetails {
                 cost_usd: 0.0,
+                partial: None,
                 agent: "main",
                 default_key: "",
                 may_decline: false,
@@ -1799,6 +1818,7 @@ mod tests {
             Ok("late".to_string()),
             FinishDetails {
                 cost_usd: 0.0,
+                partial: None,
                 agent: "main",
                 default_key: "",
                 may_decline: false,
@@ -1882,6 +1902,7 @@ mod tests {
         };
         let details = || FinishDetails {
             cost_usd: 0.25,
+            partial: None,
             agent: "main",
             default_key: "first-brief",
             may_decline: false,
@@ -1981,5 +2002,98 @@ mod tests {
         ready_app(&upgraded, "app-1", "x");
         assert!(plan_first_brief(&upgraded, Utc::now()).is_none());
         assert!(upgraded.all("schedules").is_empty());
+    }
+
+    #[test]
+    fn at_the_monthly_limit_a_schedule_fails_before_the_model_and_tells_the_owner_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        crate::api::seed(&store);
+        let requests = usage::test_support::priced_model(&store);
+        usage::test_support::reach_limit(&store);
+        let id = "00000000-0000-4000-8000-0000000000a1";
+        let mut due = schedule(id, "2026-01-01T08:00:00Z");
+        due["title"] = json!("Digest");
+        store.put("schedules", id, &due).unwrap();
+        for expected in 1..=2 {
+            begin_now(
+                Arc::clone(&store),
+                Arc::clone(&live),
+                id,
+                store.get("schedules", id).unwrap(),
+                RunInput {
+                    scheduled_for: None,
+                    note: "",
+                    job_id: None,
+                    skipped: &[],
+                },
+            )
+            .expect("run");
+            let finished = || {
+                let runs = store.all("schedule-runs");
+                runs.len() == expected
+                    && runs.iter().all(|run| text(run, "status") != "running")
+                    && !claimed(id)
+            };
+            for _ in 0..500 {
+                if finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(finished());
+        }
+        assert!(requests.lock().unwrap().is_empty());
+        for run in store.all("schedule-runs") {
+            assert_eq!(text(&run, "status"), "failed");
+            assert!(text(&run, "error").contains("$25"), "{run}");
+        }
+        let notices = store
+            .all("messages")
+            .iter()
+            .filter(|message| !text(message, "scheduleRunId").is_empty())
+            .count();
+        assert_eq!(notices, 1);
+    }
+
+    #[test]
+    fn a_schedule_stopped_part_way_keeps_its_text_and_records_its_spending_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        crate::api::seed(&store);
+        let requests = usage::test_support::working_model(&store, 4);
+        store.set_setting("trust_limit", &json!({ "monthlyUsd": 3 }));
+        let id = "00000000-0000-4000-8000-0000000000a2";
+        let mut due = schedule(id, "2026-01-01T08:00:00Z");
+        due["title"] = json!("Digest");
+        store.put("schedules", id, &due).unwrap();
+        begin_now(
+            Arc::clone(&store),
+            live,
+            id,
+            due,
+            RunInput {
+                scheduled_for: None,
+                note: "",
+                job_id: None,
+                skipped: &[],
+            },
+        )
+        .expect("run");
+        for _ in 0..500 {
+            if !claimed(id) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!claimed(id));
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        let run = store.all("schedule-runs").remove(0);
+        assert_eq!(text(&run, "status"), "failed");
+        assert!(text(&run, "error").contains("$3"), "{run}");
+        assert_eq!(text(&run, "messageText"), "Found part 2.");
+        let usage = store.all("usage_entries");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["costUsd"], json!(4.0));
     }
 }

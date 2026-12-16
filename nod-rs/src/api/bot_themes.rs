@@ -1,7 +1,6 @@
 use super::memory::learning::{self, Ask, SENSITIVE_TOPICS};
 use super::{bots, text};
 use crate::db::Store;
-use crate::llm;
 use crate::server::Live;
 use crate::util::uuid;
 use serde_json::{Value, json};
@@ -197,22 +196,13 @@ fn ask_model(
     instructions: &str,
     input: &str,
 ) -> Result<String, String> {
-    let outcome = llm::complete_with_selection(
-        store,
-        None,
-        None,
-        Some(instructions),
-        &[("user".to_string(), input.to_string())],
-    )?;
-    super::usage::record_llm_usage(
+    super::usage::background_call(
         store,
         live,
-        None,
-        "memory",
-        "Suggest first ideas for a new bot",
-        &outcome,
-    );
-    Ok(outcome.text)
+        &super::usage::ModelCall::new("memory", "Suggest first ideas for a new bot"),
+        instructions,
+        input,
+    )
 }
 
 pub fn offer_in_background(store: &Arc<Store>, live: &Arc<Live>, bot_id: &str) {

@@ -143,11 +143,13 @@ The self-hosting stack sets these names to `nod-workspace-<project>` and `nod-br
 
 ## Local speech
 
-In **Settings → Voice & audio**, choose **Free voices**, then **Set up → Download voices**, or enable local speech from chat. Nod downloads pinned `openai/whisper-base` model weights into its data directory and runs on-device speech-to-text in memory inside the runtime host, with no provider keys or connected account credentials sent out. With **Assistant voice** on **Automatic**, Nod uses the configured voice service and chooses a matching voice when available. Downloading the on-device speech model alone doesn't change a saved voice choice; explicitly choosing **Free voices** selects on-device speech once the download finishes. If you connect to a remote Nod server, inference runs on that server.
+Local speech covers transcription only. Without a connected speech service, the first recording downloads pinned `openai/whisper-base` weights, about 290 MB, from `huggingface.co` into the data directory. Nod then transcribes in memory on the computer that runs the server, and the recording goes to no speech service. If you connect to a remote Nod server, transcription runs on that server.
 
-The default voice uses OpenRouter, then OpenAI, then ElevenLabs, then local speech, depending on which connection is available. Selecting a local voice explicitly uses local speech for both transcription and replies. Nod does not change providers automatically after a failed paid request.
+A connected OpenAI, ElevenLabs or OpenRouter API key always takes priority over the local model, even after the download. The voice you choose doesn't change this. To keep transcription on the server, don't connect those keys.
 
-Local audio has a five-minute limit. A short passage can also exceed a local voice's pronunciation limit, especially with numbers or an unsupported language. Nod reports that limit separately. Try shorter text or choose a voice service that supports the language, such as Russian, that you need.
+Spoken replies have no local voice in this build. They need a connected service, and the default voice uses ElevenLabs, then OpenRouter, then OpenAI. Nod doesn't change providers after a failed request. See [Send an audio message](/use/chat/#send-an-audio-message).
+
+Recordings made in Nod chat stop at five minutes.
 
 ## Docker stack settings
 

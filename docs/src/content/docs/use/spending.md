@@ -1,6 +1,6 @@
 ---
 title: Spending and usage
-description: See what Nod spends and does, set a monthly spending limit, and choose when a task checks in before it spends more.
+description: See what Nod spends and does, set a monthly spending limit, and learn when a task checks in before it spends more.
 sidebar:
   order: 8
 ---
@@ -29,7 +29,7 @@ You can also ask Nod in any chat, including Telegram and WhatsApp, for example "
 
 A workspace command opens its saved output when it is still available. Select **Show in chat** on any step to open the message that started it.
 
-To review or change [standing instructions](/trust/approvals/), [rules](/trust/approvals/) or task check-ins, ask Nod in chat.
+To review or change [standing instructions](/trust/approvals/) or [rules](/trust/approvals/), ask Nod in chat.
 
 Chat messages don't include cost or action receipts. Review spending and app actions in **Usage**. On **Scheduled**, an enabled recurring schedule shows its projected monthly cost once there's priced usage to base it on, and its details show its runs and their recorded costs. A new schedule's projection uses your other schedules' recent runs, your recent tasks, your recent requests, or the request that set it up, until it has finished runs of its own. When Nod creates a recurring schedule or changes its timing, its reply states the projection. Plan usage and unpriced runs have no recorded cost amount. If you switch a schedule from a Claude plan to a priced API model, its forecast uses recorded tokens. A run with an unknown supporting charge, such as a review, cannot be used for the forecast.
 
@@ -39,7 +39,7 @@ Model and schedule forecasts reuse the cost of the main model requests when the 
 
 A schedule forecast cannot use a run if a successful model request has no known cost and no token counts. A cancelled request with no usage does not prevent the forecast.
 
-Older cache writes without a saved duration use the standard cache-write rate. The usage record combines text and audio tokens, which have different input rates. Native audio forecasts therefore need matching recorded rates. The original amounts are available in Usage and schedule history.
+Older cache writes without a saved duration use the standard cache-write rate. The original amounts are available in Usage and schedule history.
 
 To spend less on work you don't watch, choose a lighter model for schedules or for work Nod starts on its own. See [Models for each kind of work](/connect/models/#models-for-each-kind-of-work).
 
@@ -54,9 +54,13 @@ How Nod counts usage depends on how you pay for the model.
 | An [OpenAI-compatible model with a custom price](/connect/local-models/#set-a-models-price)                        | Estimate using your rates                    | Counts        | Counts               |
 | A model with no price, such as an [OpenAI-compatible server](/connect/local-models/), a free model or a token plan | **No price**                                 | Doesn't count | Doesn't count        |
 
-If Nod cannot save usage for a completed model request, voice reply, or transcription, it keeps the result and holds the unsaved usage in memory. Nod tries to save it before another model request, voice reply, or transcription. If that save fails, the new request stops. Saving usage again does not repeat completed work or an app action. If Nod restarts before it saves the usage, that usage can be lost from Usage and monthly-limit accounting.
+If Nod cannot save usage for a completed model request, it keeps the result. That usage is then missing from Usage and from the monthly limit.
 
-Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too, as does a voice reply or transcription without a known price.
+Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too.
+
+:::caution[Some requests aren't counted]
+Spoken replies, voice samples and transcription have no usage records. Neither does the short check Nod makes when you select a model. They don't count toward the monthly limit and don't stop when you reach it, so check your provider's bill.
+:::
 
 ## Set a monthly limit
 
@@ -68,7 +72,7 @@ To change it:
 2. In the sentence at the top, select **no monthly limit**, or your current limit.
 3. Enter an amount in US dollars, from $1 up, and select **Save**.
 
-To remove the limit, select it, then **Remove**. You can also tell Nod, for example "Set my monthly limit to $40". See [Ask Nod](#ask-nod).
+To remove the limit, select it, then **Remove**. Nod can't change the limit from chat.
 
 ## What happens at the limit
 
@@ -77,23 +81,29 @@ flowchart LR
   req[New request<br/>chat or background]:::accent --> check{{Spent less than<br/>the limit this month?}}
   check -- yes --> run[Nod works]:::go
   check -- no --> stop[Schedules, tasks and<br/>background work stop]:::stop
-  check -- no --> ask[Nod answers your messages<br/>only to change the limit]:::muted
+  check -- no --> ask[Nod answers your messages<br/>without any tools]:::muted
   stop -.-> lift[Next month, or you<br/>raise or remove the limit]:::muted
   ask -.-> lift
 ```
 
 When the month's spending reaches your limit:
 
-- Schedules, tasks and background work stop before Nod calls the model. Work you started gets one message that names the limit and asks whether to raise or remove it, in Nod and in the chat app you used.
-- Your messages still reach Nod, in Nod, Telegram and WhatsApp, voice messages included. Nod tells you the limit is reached and asks whether to raise or remove it. Reply with what you want, for example "Raise it to $300" or "Remove the limit", and Nod changes it. Until then, it only replies, reads usage and changes limits. These replies use your model and are counted like any other request.
-- Work that's already running can finish.
+- Schedules, tasks and background work stop before Nod calls the model. Background work includes memory upkeep, chat summaries, email checks, skill reviews, first ideas and CV conversion.
+- A stopped schedule shows as failed and names the limit. You get one message for each schedule, not one for each run. A one-time schedule that the limit stopped doesn't run again by itself.
+- A stopped task sends one message that names the limit and stays open. Reply to it after you change the limit.
+- Your messages still reach Nod, in Nod, Telegram and WhatsApp. Nod answers without tools, so it can't read your apps, browse, change files or start work. It tells you that the limit is reached. These replies use your model and are counted like any other request.
+- Reading your answer to an approval and checking a model you select in **Settings** still call the model.
+- Nod also checks the limit before each model call inside a running schedule or task. When the run passes the limit, Nod finishes the tool calls the model already asked for, then stops. It keeps saved pages and files, sends you the last text the model wrote, and doesn't start the run again by itself.
+- A chat reply or a single model call that's already running can finish, so spending can pass the limit by that cost.
 - An action you already approved still runs once.
 
-The pause lifts at the start of next month, or as soon as you raise or remove the limit, in **Usage** or by telling Nod. Then send your request again.
+The pause lifts at the start of next month, or as soon as you raise or remove the limit in **Usage**. Then send your request again.
+
+If Nod can't read the limit or the month's spending, it doesn't call the model for that work and gives the reason.
 
 Only paid usage with a known price counts toward the limit. See [How each model is priced](#how-each-model-is-priced).
 
-Switching to a Claude plan doesn't remove an existing monthly limit or its recorded API spending. If that limit is already reached, schedules, tasks and background work stay paused, and Nod answers your messages only to change the limit. Tell Nod to raise or remove it, or select an API model to review it in **Usage**.
+Switching to a Claude plan doesn't remove an existing monthly limit or its recorded API spending. If that limit is already reached, schedules, tasks and background work stay paused, and Nod answers your messages without tools. Select an API model to review the limit in **Usage**.
 
 ## Automatic preparation allowance
 
@@ -103,46 +113,20 @@ In **Usage**, select the preparation allowance to change it. You can also say "S
 
 The allowance covers email privacy checks, source reviews, the observer, and tasks Nod starts from those changes. Plan usage counts toward preparation only at a known positive API-price estimate. A plan request without a known price does not start. Plan usage does not count toward the normal monthly spending limit. Your chat requests, schedules, and tasks keep their normal limits.
 
-Nod reserves an estimated maximum before each model request. Parallel requests share the same allowance. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks automatic preparation. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, preparation doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Automatic preparation cannot generate speech. Request audio in chat.
+Nod reserves an estimated maximum before each model request. Parallel requests share the same allowance. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks automatic preparation. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, preparation doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Automatic preparation cannot generate speech.
 
 Conservative bounds can pause preparation before its recorded spending reaches the allowance. Preparation can continue next month, or after you raise the allowance. Your normal monthly limit and task check-ins still apply.
 
 ## Task check-ins
 
-A task checks in with you when its spending since your last message to it passes the check-in amount, $5 by default. Nod stops before its next step. It first shows everything useful it found so far, then states what the task has spent at the moment it asks and what continuing would add, and asks whether to keep going.
+Nod adds up what a task has spent since your last message to it. It checks the total before each model call, and before each later check the task planned, for example to see whether someone replied. When the total reaches $5, the task pauses. Nod sends you the last text the model wrote, if there is any, then a message with the amount spent, and waits for you.
 
-- Say yes, and the task continues until it spends that amount again.
-- Say no, and Nod stops the task.
+- Reply to keep going, and the count starts again.
+- Ask Nod to stop the task, and it closes.
 
-![Nod in chat: the first draft is ready and both revisions remain, the run has reached the $5 check-in, and Nod asks whether to continue. The reply is yes, keep going.](../../../assets/screens/trust-check-in.png)
+The count covers the model calls recorded for every turn of the task since your last message. Usage on a Claude plan counts at the model's API price here, so plan tasks check in too, even though that usage costs you nothing extra. The message says how much of the amount your plan covered.
 
-The count covers every turn of the task and its helpers, so a task that works in small steps over several days checks in too. Chat, schedules, and the background observer check in the same way. The observer counts across its turns until you answer its check-in.
-
-Trust checks and the [decision check](/connect/models/#decision-checks) count toward the monthly limit. Those made during a running task, and its other model calls, also count toward its check-in. The approval-reply check runs before the task resumes. Each request counts once.
-
-An action that your words cover needs one authorization review. If it needs approval, the selected text model writes and checks the question and button label in separate requests for most actions. For permanent Gmail deletion, the server writes the question and button label from verified target details without a wording-model request. Reading your answer adds another check. Each extra conversation turn also uses the main model with its session context.
-
-To reduce repeated questions, set [rules for what Nod can do directly](/trust/approvals/). Nod can change from an app tool to the same service's website when the account and requested outcome stay the same. It also reuses saved procedures and writing style. Routine drafts do not require fresh style samples, and optional offers do not require extra schedule or history reads.
-
-Usage on a Claude plan counts at the model's API price here, so plan tasks check in too, even though that usage costs you nothing extra. The check-in says how much of the amount is plan usage.
-
-### Change when tasks check in
-
-Tell Nod in chat, for example "Check in when a task passes $20" or "Stop checking in on tasks". You can also ask what the current check-in amount is.
-
-:::note
-Nod finishes an action that has already started before it checks in. If the model keeps trying to work after the check-in, Nod pauses and waits for you with a notice such as **Paused at the $5 check-in. Reply to keep going.** The task shows **Needs you**, and your reply continues it. The background observer works the same way: its checks resume once you reply.
-:::
-
-## Check usage from Telegram or WhatsApp
-
-Send `/usage` for a summary written by your selected model. That model call counts toward usage. Telegram and the WhatsApp QR connection also receive this month's statement as a PDF. With the WhatsApp Cloud API, open Nod to get it.
-
-## Ask Nod
-
-You can ask Nod about its own spending and app actions, for example "How much have you spent this month?" Nod reads the same view.
-
-You can also tell Nod to change a limit, for example "Raise my monthly limit to $40" or "Stop checking in on tasks". The same check that guards app actions decides: Nod changes a limit when your own words ask for it, and asks you first otherwise. A web page or email can't change your limits.
+Nod finishes the tool calls the model already asked for before it pauses. A single model call can take the total past $5. Chat and schedules don't check in. The app has no setting for the check-in amount.
 
 ## Related resources
 

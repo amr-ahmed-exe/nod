@@ -156,16 +156,16 @@ fn start_cv_conversion(
     source: String,
 ) {
     thread::spawn(move || {
-        let history = vec![(
-            "user".to_string(),
-            format!("{CV_CONVERSION_PROMPT}\n\n{source}"),
-        )];
-        let result = crate::llm::complete_with_selection(
+        let label = store
+            .get("cvs", &cv_id)
+            .map(|cv| text(&cv, "label"))
+            .unwrap_or_default();
+        let result = super::usage::background_call(
             store.as_ref(),
-            None,
-            None,
-            Some("You convert documents into faithful Markdown."),
-            &history,
+            &live,
+            &super::usage::ModelCall::new("job", &label),
+            "You convert documents into faithful Markdown.",
+            &format!("{CV_CONVERSION_PROMPT}\n\n{source}"),
         );
         let mut cv = store.get("cvs", &cv_id).unwrap_or(Value::Null);
         if !cv.is_object() {
@@ -173,16 +173,8 @@ fn start_cv_conversion(
         }
         let owner = text(&cv, "owner");
         let (markdown, error) = match result {
-            Ok(outcome) => {
-                super::usage::record_llm_usage(
-                    store.as_ref(),
-                    &live,
-                    None,
-                    "job",
-                    &text(&cv, "label"),
-                    &outcome,
-                );
-                let clean = markdown_from_reply(&outcome.text);
+            Ok(reply) => {
+                let clean = markdown_from_reply(&reply);
                 if clean.trim().is_empty() {
                     (
                         String::new(),
@@ -5462,5 +5454,35 @@ mod tests {
             text(&paused.body, "rules"),
             "When a company is marked no luck, apply to its matching jobs."
         );
+    }
+
+    #[test]
+    fn at_the_monthly_limit_a_cv_conversion_makes_no_model_call_and_says_why() {
+        let (store, live, _) = test_env();
+        let requests = crate::api::usage::test_support::priced_model(&store);
+        crate::api::usage::test_support::reach_limit(&store);
+        store
+            .put(
+                "cvs",
+                "cv-1",
+                &json!({ "id": "cv-1", "label": "CV", "revision": 0 }),
+            )
+            .unwrap();
+        start_cv_conversion(
+            Arc::clone(&store),
+            live,
+            "cv-1".to_string(),
+            "Alex Example".to_string(),
+        );
+        for _ in 0..500 {
+            let cv = store.get("cvs", "cv-1").unwrap();
+            if cv.get("updatedAt").is_some() {
+                assert!(text(&cv, "conversionError").contains("$25"), "{cv}");
+                assert!(requests.lock().unwrap().is_empty());
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("The conversion did not finish.");
     }
 }
