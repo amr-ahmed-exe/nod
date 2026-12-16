@@ -77,3 +77,14 @@ pub(crate) fn same_secret(left: &str, right: &str) -> bool {
             .fold(0, |difference, (a, b)| difference | (a ^ b))
             == 0
 }
+
+pub(crate) fn route(connection: &Connection) -> Option<String> {
+    connection
+        .paths()
+        .iter()
+        .find(|path| path.is_selected())
+        .map(|path| {
+            let kind = if path.is_relay() { "relay" } else { "direct" };
+            format!("{kind}, {} ms", path.rtt().as_millis())
+        })
+}

@@ -29,12 +29,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(folder.join("code.txt"), &code)?;
     println!("The pairing code is in {}", folder.display());
     let mut known = host.devices().len();
+    let mut seconds = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let now = host.devices().len();
         if now != known {
             println!("paired devices: {now}");
             known = now;
+        }
+        seconds += 1;
+        if seconds % 5 == 0 {
+            for (id, route) in host.routes() {
+                println!("{} {}", id.fmt_short(), route);
+            }
         }
     }
 }

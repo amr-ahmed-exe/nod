@@ -2,7 +2,7 @@ use crate::{
     CONNECT_PATIENCE, EndpointAddr, LinkError, PROTOCOL, PairingCode, REFUSED,
     host::Hello,
     http::{self, Head},
-    random_secret, same_secret,
+    random_secret, route, same_secret,
 };
 use iroh::{
     Endpoint,
@@ -159,15 +159,7 @@ impl Device {
     }
 
     pub async fn route(&self) -> Option<String> {
-        let current = self.current.lock().await.clone()?;
-        current
-            .paths()
-            .iter()
-            .find(|path| path.is_selected())
-            .map(|path| {
-                let kind = if path.is_relay() { "relay" } else { "direct" };
-                format!("{kind}, {} ms", path.rtt().as_millis())
-            })
+        route(self.current.lock().await.as_ref()?)
     }
 
     async fn connection(&self) -> Result<Connection, LinkError> {

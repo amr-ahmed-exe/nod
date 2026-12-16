@@ -1,5 +1,6 @@
 use crate::{
-    EndpointId, LinkError, PROTOCOL, PairingCode, REFUSED, http, random_secret, same_secret, save,
+    EndpointId, LinkError, PROTOCOL, PairingCode, REFUSED, http, random_secret, route, same_secret,
+    save,
 };
 use iroh::{
     Endpoint,
@@ -106,6 +107,13 @@ impl Host {
 
     pub fn devices(&self) -> Vec<PairedDevice> {
         locked(&self.shared.devices).clone()
+    }
+
+    pub fn routes(&self) -> Vec<(EndpointId, String)> {
+        locked(&self.shared.connections)
+            .values()
+            .filter_map(|connection| Some((connection.remote_id(), route(connection)?)))
+            .collect()
     }
 
     pub fn forget(&self, id: &EndpointId) -> Result<(), LinkError> {
