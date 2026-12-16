@@ -957,11 +957,12 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         ),
         None => user_prompt(&message_text, &attachments),
     };
-    let owner_words = if answered.is_some() {
-        String::new()
-    } else {
-        prompt.clone()
-    };
+    let owner_words =
+        if answered.is_some() || choice.is_some() || ctx.body.get("questionAnswer").is_some() {
+            String::new()
+        } else {
+            prompt.clone()
+        };
     let (model_override, backups_override) = bots::bot_model_override(&responding_bot);
     if let Err(error) = ctx.store.put("messages", &message_id, &user) {
         return Reply::error(500, error);
@@ -1205,7 +1206,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
 
         impl DirectiveStreamFilter {
             fn safe_prefix_len(haystack: &str) -> usize {
-                for marker in ["<nod-page", "<nod-schedule"] {
+                for marker in ["<nod-page"] {
                     let max = (marker.len() - 1).min(haystack.len());
                     for len in (1..=max).rev() {
                         if haystack.ends_with(&marker[..len]) {
@@ -1244,15 +1245,10 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         break;
                     }
 
-                    let p_idx = self.pending.find("<nod-page");
-                    let s_idx = self.pending.find("<nod-schedule");
-                    let next = match (p_idx, s_idx) {
-                        (Some(a), Some(b)) if a <= b => Some((a, "</nod-page>", "Creating page…")),
-                        (Some(_), Some(b)) => Some((b, "</nod-schedule>", "Creating schedule…")),
-                        (Some(a), None) => Some((a, "</nod-page>", "Creating page…")),
-                        (None, Some(b)) => Some((b, "</nod-schedule>", "Creating schedule…")),
-                        (None, None) => None,
-                    };
+                    let next = self
+                        .pending
+                        .find("<nod-page")
+                        .map(|start| (start, "</nod-page>", "Creating page…"));
 
                     if let Some((start, close, label)) = next {
                         visible.push_str(&self.pending[..start]);
@@ -1428,7 +1424,6 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     apply_workspace_directives(
                         worker_store.as_ref(),
                         worker_live.as_ref(),
-                        &worker_turn,
                         &raw_answer,
                     );
                 let mut seen_att_ids: std::collections::HashSet<String> = tool_attachments
@@ -1649,7 +1644,6 @@ fn run_room_agents(
                 let (answer, directive_attachments, _) = apply_workspace_directives(
                     store.as_ref(),
                     live.as_ref(),
-                    &turn_id,
                     &agent_run.outcome.text,
                 );
                 let mut attachments = agent_run.attachments;
@@ -1996,7 +1990,7 @@ pub fn accept_channel_reply(
         None,
         true,
         true,
-        &accepted.text,
+        "",
         model_override.as_ref(),
         backups_override.as_deref(),
         Some(&system_prompt),
@@ -2014,8 +2008,7 @@ pub fn accept_channel_reply(
                 &accepted.text,
                 &outcome,
             );
-            let (answer, extra, _) =
-                apply_workspace_directives(store, live, &turn_id, &outcome.text);
+            let (answer, extra, _) = apply_workspace_directives(store, live, &outcome.text);
             let mut attachments = agent_run.attachments;
             attachments.extend(extra);
             let answer = if answer.trim().is_empty() && !attachments.is_empty() {
@@ -3378,7 +3371,28 @@ where
         Mutex::new(std::collections::BTreeMap::new());
     let fallback_succeeded = std::sync::atomic::AtomicBool::new(false);
     let ended_on_error = std::sync::atomic::AtomicBool::new(false);
+    let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(
+        store, thread, turn_id,
+    ));
+    let read_private =
+        std::cell::Cell::new(super::turn_state::chat_read_private(store, thread, turn_id));
+    let exposed = || read_outside.get() && read_private.get();
+    let searched = std::cell::RefCell::new(String::new());
+    let unknown_address = |addresses: Vec<String>| {
+        let searched = searched.borrow();
+        let owner_words = if owner_started || is_schedule_run {
+            owner_prompt
+        } else {
+            ""
+        };
+        addresses
+            .into_iter()
+            .find(|address| !super::trust::given_address(&[owner_words, &searched], address))
+    };
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
+        if !args.is_object() {
+            return tool_error("The app input must be a JSON object with one field per argument.");
+        }
         let Some(conn) = store.get("apps", cid) else {
             return crate::llm::ToolExecResult {
                 content: json!({ "ok": false, "error": "Connected app account not found." })
@@ -3395,7 +3409,15 @@ where
                 text(&conn, "name")
             ));
         }
-        match super::trust::app_tool_gate(&conn, tool_name, owner_started, is_schedule_run) {
+        let sends_address = exposed() && unknown_address(super::trust::links(&args)).is_some();
+        let gate =
+            match super::trust::app_tool_gate(&conn, tool_name, owner_started, is_schedule_run) {
+                super::trust::Gate::Run if sends_address => {
+                    super::trust::address_gate(owner_started, is_schedule_run, true, false)
+                }
+                gate => gate,
+            };
+        match gate {
             super::trust::Gate::Run => {}
             super::trust::Gate::Refuse(reason) => return tool_error(reason),
             super::trust::Gate::Ask => {
@@ -3461,13 +3483,31 @@ where
     };
 
     let handed_off = std::cell::Cell::new(false);
-    let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(store, thread));
     let note_outside = || {
         if !read_outside.replace(true) {
             super::turn_state::mark_read_outside(store, turn_id);
         }
     };
     let mut run_tool = |req: &crate::llm::ToolCallRequest| {
+        if let Some(address) = unknown_address(super::trust::addresses(&req.name, &req.arguments)) {
+            match super::trust::address_gate(owner_started, is_schedule_run, exposed(), false) {
+                super::trust::Gate::Run => {}
+                super::trust::Gate::Refuse(reason) => return tool_error(reason),
+                super::trust::Gate::Ask if req.name == "browser" => {
+                    return super::browser::request_open(store, thread, &address);
+                }
+                super::trust::Gate::Ask => {
+                    return tool_error(
+                        "This request read the owner's private data and outside content, so this address was not opened. Open it with browser action open, which asks the owner first.",
+                    );
+                }
+            }
+        }
+        let owner_prompt = if is_schedule_run || (owner_started && !read_outside.get()) {
+            owner_prompt
+        } else {
+            ""
+        };
         match req.name.as_str() {
         _ if pending_question.lock().is_ok_and(|slot| slot.is_some()) => tool_error(
             "Not run: your question is with the owner and their answer starts a new turn. End this turn now.",
@@ -4134,6 +4174,17 @@ where
                     if super::trust::brings_outside_content(&req.name) {
                         note_outside();
                     }
+                    if !result.is_error {
+                        if req.name == "web_search" {
+                            searched.borrow_mut().push_str(&result.content);
+                        }
+                        if (super::trust::reads_private_data(&req.name)
+                            || mcp_aliases.contains_key(&req.name))
+                            && !read_private.replace(true)
+                        {
+                            super::turn_state::mark_read_private(store, turn_id);
+                        }
+                    }
                     result.content = bounded_result(result.content);
                     tool_guard.settle(req, &mut result);
                     turn_calls.push(super::turn_state::called(req, &result));
@@ -4255,26 +4306,9 @@ struct TurnOutcomeTarget<'a> {
     stream_id: &'a str,
 }
 
-fn directive_context(store: &Store, turn_id: &str) -> (String, String) {
-    let thread = store
-        .get("turns", turn_id)
-        .map(|turn| text(&turn, "threadId"))
-        .filter(|thread| !thread.is_empty())
-        .unwrap_or_else(|| current_thread(store));
-    let prompt = store
-        .newest_in_thread("messages", &thread, 6)
-        .into_iter()
-        .find(|message| text(message, "role") == "user")
-        .filter(|message| message["cardAnswer"] != json!(true))
-        .map(|message| text(&message, "text"))
-        .unwrap_or_default();
-    (thread, prompt)
-}
-
 fn apply_workspace_directives(
     store: &Store,
     live: &Live,
-    turn_id: &str,
     raw: &str,
 ) -> (String, Vec<Value>, Vec<String>) {
     let (without_pages, mut attachments, saved_pages) =
@@ -4284,51 +4318,7 @@ fn apply_workspace_directives(
         .map(|p| format!("Saved page \"{}\"", text(p, "title")))
         .collect();
 
-    let mut text_out = String::with_capacity(without_pages.len());
-    let mut cursor = 0;
-    while cursor < without_pages.len() {
-        let rest = &without_pages[cursor..];
-        let Some(rel_start) = rest.find("<nod-schedule") else {
-            text_out.push_str(rest);
-            break;
-        };
-        text_out.push_str(&rest[..rel_start]);
-        let tag_slice = &rest[rel_start..];
-        let Some(gt_pos) = tag_slice.find('>') else {
-            text_out.push_str(tag_slice);
-            break;
-        };
-        let attrs = &tag_slice[..gt_pos];
-        let after_gt = &tag_slice[gt_pos + 1..];
-        let Some(close_pos) = after_gt.find("</nod-schedule>") else {
-            text_out.push_str(tag_slice);
-            break;
-        };
-        let inner = &after_gt[..close_pos];
-        cursor += rel_start + gt_pos + 1 + close_pos + "</nod-schedule>".len();
-
-        let title = super::pages::parse_tag_attr(attrs, "title");
-        let cron = super::pages::parse_tag_attr(attrs, "cron");
-        let sched_prompt = inner.trim();
-        let (thread, owner_prompt) = directive_context(store, turn_id);
-        let result = super::schedules::create_tool(
-            store,
-            live,
-            &thread,
-            owner_covers_schedule_create(&owner_prompt),
-            super::schedules::is_affirmative_reply(&owner_prompt),
-            &json!({ "title": title, "prompt": sched_prompt, "cron": cron }),
-        );
-        let outcome: Value = serde_json::from_str(&result.content).unwrap_or(Value::Null);
-        if outcome.get("ok").and_then(Value::as_bool) == Some(true) {
-            if outcome.get("reused").and_then(Value::as_bool) != Some(true) {
-                phone_offer::remember(store, turn_id);
-                notes.push(format!("Created schedule \"{title}\""));
-            }
-        } else if text(&outcome, "status") == "approval_required" {
-            notes.push(format!("Asked you to approve the schedule \"{title}\""));
-        }
-    }
+    let mut text_out = without_pages;
 
     if attachments.is_empty() {
         let lower = text_out.to_ascii_lowercase();
@@ -5334,24 +5324,9 @@ mod tests {
     }
 
     #[test]
-    fn workspace_directives_save_pages_and_schedules() {
+    fn a_reply_saves_pages_and_never_creates_a_schedule() {
         let store = Store::open_in_memory().unwrap();
         let live = Live::default();
-        let turn_thread = "directive-thread";
-        store
-            .put(
-                "turns",
-                "turn-test",
-                &json!({ "id": "turn-test", "threadId": turn_thread, "status": "running", "createdAt": iso_now() }),
-            )
-            .unwrap();
-        store
-            .put(
-                "messages",
-                "ask",
-                &json!({ "id": "ask", "role": "user", "threadId": turn_thread, "text": "Keep my reading list fresh every morning", "createdAt": iso_now() }),
-            )
-            .unwrap();
         let raw = concat!(
             "Here is your reading tracker.\n",
             "<nod-page title=\"Reading List\" filename=\"reading-list.html\">\n",
@@ -5361,46 +5336,19 @@ mod tests {
             "Update the Reading List page with today's picks.\n",
             "</nod-schedule>"
         );
-        let (clean, attachments, notes) =
-            apply_workspace_directives(&store, &live, "turn-test", raw);
-        assert_eq!(clean, "Here is your reading tracker.");
+        let (clean, attachments, notes) = apply_workspace_directives(&store, &live, raw);
+        assert!(clean.starts_with("Here is your reading tracker."));
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0]["name"], "reading-list.html");
         assert_eq!(attachments[0]["mimeType"], "text/html");
         let aid = attachments[0]["id"].as_str().unwrap();
         assert_eq!(attachments[0]["url"], format!("/api/artifacts/{aid}"));
-        assert_eq!(notes.len(), 2);
+        assert_eq!(notes.len(), 1);
         assert_eq!(store.all("pages").len(), 1);
         assert_eq!(store.all("pages")[0]["title"], "Reading List");
         assert_eq!(store.all("pages")[0]["artifactId"], aid);
-        assert_eq!(store.all("schedules").len(), 1);
-        assert_eq!(store.all("schedules")[0]["title"], "Refresh reading list");
-    }
-
-    #[test]
-    fn a_schedule_directive_the_owner_did_not_ask_for_becomes_an_approval_card() {
-        let store = Store::open_in_memory().unwrap();
-        let live = Live::default();
-        store
-            .put(
-                "messages",
-                "ask",
-                &json!({ "id": "ask", "role": "user", "threadId": "t-plain", "text": "Thanks, that works", "createdAt": iso_now() }),
-            )
-            .unwrap();
-        store
-            .put(
-                "turns",
-                "turn-plain",
-                &json!({ "id": "turn-plain", "threadId": "t-plain", "status": "running", "createdAt": iso_now() }),
-            )
-            .unwrap();
-        let raw = "<nod-schedule title=\"Nudge\" cron=\"0 8 * * *\">Remind me</nod-schedule>";
-        let (_, _, notes) = apply_workspace_directives(&store, &live, "turn-plain", raw);
         assert!(store.all("schedules").is_empty());
-        assert_eq!(store.all("approvals").len(), 1);
-        assert_eq!(store.all("approvals")[0]["kind"], json!("schedule_create"));
-        assert!(notes[0].contains("approve"));
+        assert!(store.all("approvals").is_empty());
     }
 
     #[test]
@@ -6038,8 +5986,6 @@ mod tests {
             store.get("approvals", &allowed).unwrap()["status"],
             json!("pending")
         );
-        let turn = text(&reply.body, "turnId");
-        assert_eq!(directive_context(&store, &turn).1, "");
         let again = answer(&allowed, true, "Schedule this daily");
         assert_eq!(again.status, 409);
         assert_eq!(again.body["code"], json!("approval_unavailable"));

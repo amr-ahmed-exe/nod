@@ -1011,6 +1011,7 @@ fn sensitive_selector(selector: &str) -> bool {
 
 fn approval_title(action: &str) -> &'static str {
     match action {
+        "open" => "Open a web address",
         "click" => "Click a page control",
         "fill" => "Fill a page field",
         "type" => "Type on the page",
@@ -1038,6 +1039,7 @@ fn approval_preview(action: &str, input: &Value) -> String {
     }
     lines.push(format!("Action: {action}"));
     for (label, key) in [
+        ("Address", "url"),
         ("Control", "selector"),
         ("Target", "targetSelector"),
         ("Text", "text"),
@@ -1092,6 +1094,13 @@ fn bind_mutation_to_page(
         }
     }
     Ok(input)
+}
+
+pub fn request_open(store: &Store, thread: &str, url: &str) -> ToolExecResult {
+    match browser_input(&json!({ "url": url }), "open") {
+        Ok(input) => request_browser_approval(store, thread, "open", input),
+        Err(error) => tool_failure(error),
+    }
 }
 
 fn request_browser_approval(

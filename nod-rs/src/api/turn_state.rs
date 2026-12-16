@@ -13,6 +13,7 @@ const MOST_TOOLS: usize = 20;
 const EARLIER_TURNS: i64 = 6;
 const ABOUT_CHARS: usize = 120;
 const REQUEST_ROWS: i64 = 100;
+const PARENT_STEPS: usize = 6;
 
 pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> String {
     if !system.contains(crate::llm::CURRENT_CONTEXT) {
@@ -152,7 +153,42 @@ pub fn mark_read_outside(store: &Store, turn_id: &str) {
     }
 }
 
-pub fn request_read_outside(store: &Store, thread: &str) -> bool {
+pub fn mark_read_private(store: &Store, turn_id: &str) {
+    if let Err(error) = store.patch("turns", turn_id, &json!({ "readPrivate": true })) {
+        eprintln!("Could not record the private data of turn {turn_id}: {error}");
+    }
+}
+
+pub fn chat_read_private(store: &Store, thread: &str, turn_id: &str) -> bool {
+    let since = text(&chat::thread_meta(store, thread), "chatRestartedAt");
+    store
+        .newest_in_thread("turns", thread, REQUEST_ROWS)
+        .iter()
+        .any(|turn| text(turn, "createdAt") >= since && turn["readPrivate"] == json!(true))
+        || started_by(store, turn_id, "readPrivate")
+}
+
+fn started_by(store: &Store, turn_id: &str, flag: &str) -> bool {
+    let mut id = turn_id.to_string();
+    for _ in 0..PARENT_STEPS {
+        let Some(turn) = store.get("turns", &id) else {
+            return false;
+        };
+        if turn[flag] == json!(true) {
+            return true;
+        }
+        id = text(&turn, "parentTurnId");
+        if id.is_empty() {
+            return false;
+        }
+    }
+    false
+}
+
+pub fn request_read_outside(store: &Store, thread: &str, turn_id: &str) -> bool {
+    if started_by(store, turn_id, "readOutside") {
+        return true;
+    }
     let since = super::approvals::newest_request(store, thread);
     let in_request = |row: &Value| text(row, "createdAt") >= since;
     store

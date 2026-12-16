@@ -269,19 +269,98 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
             "Scheduled runs cannot use the shell. Ask the owner to run it in chat.".to_string(),
         );
     }
-    if request.covered {
-        return Gate::Run;
-    }
     if !request.owner_started {
         return Gate::Refuse(
             "Only work the owner started in chat can ask to run a command. Do this without the shell, or say what needs a command.".to_string(),
         );
+    }
+    if request.covered {
+        return Gate::Run;
     }
     if request.without_asking && !request.read_outside && !request.asks_owner {
         Gate::Run
     } else {
         Gate::Ask
     }
+}
+
+pub fn address_gate(owner_started: bool, scheduled: bool, exposed: bool, given: bool) -> Gate {
+    if !exposed || given {
+        return Gate::Run;
+    }
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "This work read the owner's private data and outside content, so it only opens addresses the owner gave or a search returned.".to_string(),
+        );
+    }
+    Gate::Ask
+}
+
+pub fn links(arguments: &serde_json::Value) -> Vec<String> {
+    match arguments {
+        serde_json::Value::String(text) => {
+            let lower = text.to_ascii_lowercase();
+            (lower.contains("http://") || lower.contains("https://"))
+                .then(|| text.trim().to_string())
+                .into_iter()
+                .collect()
+        }
+        serde_json::Value::Array(items) => items.iter().flat_map(links).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(links).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn addresses(tool: &str, arguments: &serde_json::Value) -> Vec<String> {
+    fn collect(value: &serde_json::Value, key: &str, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => {
+                let lower = text.to_ascii_lowercase();
+                let named = key.to_ascii_lowercase().contains("url") && !text.trim().is_empty();
+                if named || lower.contains("http://") || lower.contains("https://") {
+                    found.push(text.trim().to_string());
+                }
+            }
+            serde_json::Value::Array(items) => {
+                items.iter().for_each(|item| collect(item, key, found));
+            }
+            serde_json::Value::Object(fields) => {
+                fields
+                    .iter()
+                    .for_each(|(name, item)| collect(item, name, found));
+            }
+            _ => {}
+        }
+    }
+    let fetches = match tool {
+        "web_fetch" | "jobs" | "skills" => true,
+        "browser" => arguments["action"] == serde_json::json!("open"),
+        _ => false,
+    };
+    let mut found = Vec::new();
+    if fetches {
+        collect(arguments, "", &mut found);
+    }
+    found
+}
+
+pub fn given_address(sources: &[&str], address: &str) -> bool {
+    sources.iter().any(|source| {
+        source
+            .split(|character: char| character.is_whitespace() || "<>\"'()[]{}".contains(character))
+            .any(|token| token.trim_end_matches(['.', ',', ';', ':', '!', '?']) == address)
+    })
+}
+
+pub fn reads_private_data(tool: &str) -> bool {
+    matches!(
+        tool,
+        "CONNECTED_MCP_CALL"
+            | "history_search"
+            | "agent_read"
+            | "local_files_read"
+            | "local_files_import"
+    )
 }
 
 pub fn brings_outside_content(tool: &str) -> bool {
