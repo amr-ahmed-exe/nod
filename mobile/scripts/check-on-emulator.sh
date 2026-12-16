@@ -55,6 +55,11 @@ no_crash() {
 adb shell settings put global hide_error_dialogs 1
 adb install -r "$work/nod.apk"
 adb logcat -b all -c
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell input swipe 540 1900 540 400 200
+sleep 4
+shot 0-icon
 adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
 shot 1-pairing
@@ -96,11 +101,11 @@ echo "Nod answered $((SECONDS - started)) seconds after a minute in the backgrou
 shot 6-after-background
 no_crash
 
-for _ in $(seq 1 12); do
-  adb shell input swipe 540 1900 540 500 200
+for _ in 1 2 3 4 5 6; do
+  adb shell input swipe 540 1900 540 400 150
   sleep 1
-  case "$(screen)" in *'Nod GitHub issues'*) break ;; esac
 done
+wait_for 'Nod GitHub issues' 5
 tap 'Nod GitHub issues'
 sleep 6
 shot 7-link
@@ -112,6 +117,9 @@ case "$front" in
     exit 1
     ;;
 esac
+no_crash
+adb shell am start -W -n "$app/.MainActivity"
+wait_for 'Nod GitHub issues' 10
 
 adb shell pm clear "$app"
 adb shell am start -W -n "$app/.MainActivity"

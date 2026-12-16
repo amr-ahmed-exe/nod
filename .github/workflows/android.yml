@@ -75,7 +75,6 @@ jobs:
           (cd src-tauri && cargo fmt --check)
           npm ci
           npm run tauri -- android init --ci
-          npm run tauri -- icon src-tauri/icons/icon.png
           node scripts/prepare-android.mjs
       - name: Build the app
         working-directory: mobile

@@ -127,7 +127,11 @@ fn may_open(app: &AppHandle, url: &Url) -> bool {
         return true;
     }
     if matches!(url.scheme(), "https" | "http" | "mailto" | "tel") {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        let app = app.clone();
+        let url = url.to_string();
+        std::thread::spawn(move || {
+            let _ = app.opener().open_url(url, None::<&str>);
+        });
     }
     false
 }
