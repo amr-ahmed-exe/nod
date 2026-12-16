@@ -266,12 +266,23 @@ impl Device {
         head: &Head,
         rest: &[u8],
     ) -> Result<(), LinkError> {
-        let (mut send, mut recv) = match self.connection().await?.open_bi().await {
+        let mut connection = self.connection().await?;
+        let (mut send, mut recv) = match connection.open_bi().await {
             Ok(streams) => streams,
-            Err(_) => self.connection().await?.open_bi().await.map_err(explain)?,
+            Err(_) => {
+                connection = self.connection().await?;
+                connection.open_bi().await.map_err(explain)?
+            }
         };
-        let lost = |error: &dyn std::fmt::Display| {
-            LinkError::new("The connection to your computer was lost", error)
+        let lost = |error: &dyn std::fmt::Display| match connection.close_reason() {
+            Some(reason) => {
+                let reason = explain(reason);
+                if reason.is_refused() {
+                    self.refused.store(true, Ordering::Relaxed);
+                }
+                reason
+            }
+            None => LinkError::new("The connection to your computer was lost", error),
         };
         let length = head.body.to_string();
         let set = if head.body > 0 {
@@ -339,15 +350,13 @@ async fn connect(
         if greeting.await.as_deref() == Some(b"ok") {
             return Ok(connection);
         }
-        Err(match connection.closed().await {
-            ConnectionError::ApplicationClosed(closed) if closed.error_code == REFUSED.into() => {
-                LinkError::refused(if pairing {
-                    "Your computer didn't accept this code. It may be used or expired. Make a new one."
-                } else {
-                    "This device isn't paired with your computer anymore. Pair it again."
-                })
-            }
-            other => explain(other),
+        let reason = explain(connection.closed().await);
+        Err(if pairing && reason.is_refused() {
+            LinkError::refused(
+                "Your computer didn't accept this code. It may be used or expired. Make a new one.",
+            )
+        } else {
+            reason
         })
     };
     tokio::time::timeout(CONNECT_PATIENCE, attempt)
@@ -370,7 +379,14 @@ fn wants_page(head: &Head) -> bool {
 }
 
 fn explain(error: ConnectionError) -> LinkError {
-    LinkError::new("The connection to your computer was lost", error)
+    match error {
+        ConnectionError::ApplicationClosed(closed) if closed.error_code == REFUSED.into() => {
+            LinkError::refused(
+                "This device isn't paired with your computer anymore. Pair it again.",
+            )
+        }
+        other => LinkError::new("The connection to your computer was lost", other),
+    }
 }
 
 fn escaped(text: &str) -> String {
