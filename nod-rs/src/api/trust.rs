@@ -289,6 +289,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
         tool,
         "ask_user"
             | "create_page"
+            | "history_search"
             | "memory_find"
             | "memory_read"
             | "pass_to_bot"
@@ -300,6 +301,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
             | "schedule_resume"
             | "schedule_update"
             | "share_file"
+            | "skills"
             | "task"
             | "workspace_bash"
             | "workspace_edit"
@@ -623,7 +625,8 @@ mod tests {
             "CONNECTED_MCP_CALL",
             "gmail_read_message",
             "local_files_read",
-            "skills",
+            "agent_read",
+            "a_tool_added_later",
         ] {
             assert!(brings_outside_content(tool), "{tool}");
         }
