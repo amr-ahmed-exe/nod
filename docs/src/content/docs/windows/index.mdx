@@ -41,7 +41,7 @@ flowchart TD
 1. **The profile and database open first.** Nod starts its bundled PostgreSQL 17.12 in `%APPDATA%\Nod\database`, where chats, settings, schedules, traces and Vault values live. Windows DPAPI encrypts saved secrets for the current Windows user.
 2. **The loopback server starts.** The window receives a token created at each launch, after the server reports its port. A website in your normal browser can't use that token.
 3. **The private computer gets ready at the same time.** Nod checks WSL 2, then imports the runtime pack on first setup or after a runtime update. Later starts reuse it. Docker starts the workspace and browser containers.
-4. **Without WSL, chat still works.** Models, memory and schedules run in the Rust process. Commands, files and the browser wait until the private computer is ready. The setup screen offers **Install WSL**.
+4. **Without WSL, chat still works.** Models, memory and schedules run in the Rust process. Commands, files and the browser wait until the private computer is ready. The setup screen offers **Install WSL**. After the first setup, Nod opens straight into chat and starts the private computer behind it. A command, file or browser step you ask for during that time waits up to a minute for it. If the private computer can’t start, Nod switches to the setup screen with the reason.
 
 Nod doesn't change your default WSL distribution or global WSL settings. Closing the window keeps Nod in the notification area. **Turn Off Nod** in the tray menu stops only its own distribution.
 

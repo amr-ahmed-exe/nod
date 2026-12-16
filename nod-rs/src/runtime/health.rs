@@ -386,28 +386,20 @@ pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
             false
         }
     };
-    let workspace_ready = if docker_ready {
-        match check_workspace(docker, identity) {
-            Ok(()) => true,
-            Err(err) => {
-                details.push(err);
-                false
-            }
-        }
-    } else {
-        false
-    };
-    let browser_ready = if docker_ready {
-        match check_browser(docker, identity) {
-            Ok(()) => true,
-            Err(err) => {
-                details.push(err);
-                false
-            }
-        }
-    } else {
-        false
-    };
+    let (mut workspace_ready, mut browser_ready) = (false, false);
+    if docker_ready {
+        let (workspace, browser) = thread::scope(|scope| {
+            let workspace = scope.spawn(|| check_workspace(docker, identity));
+            let browser = check_browser(docker, identity);
+            let workspace = workspace
+                .join()
+                .unwrap_or_else(|_| Err("The workspace check stopped unexpectedly.".to_string()));
+            (workspace, browser)
+        });
+        workspace_ready = workspace.is_ok();
+        browser_ready = browser.is_ok();
+        details.extend([workspace.err(), browser.err()].into_iter().flatten());
+    }
     ServiceHealth {
         docker_ready,
         workspace_ready,

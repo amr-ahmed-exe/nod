@@ -1240,7 +1240,7 @@ pub fn tool(
     let Some(runtime) = live.runtime() else {
         return tool_failure("The private computer is not ready yet.");
     };
-    if !runtime.browser_ready() {
+    if !runtime.wait_until_started(crate::runtime::START_PATIENCE) || !runtime.browser_ready() {
         return tool_failure("The private browser is not ready yet.");
     }
     let title = prompt_title(owner_prompt);

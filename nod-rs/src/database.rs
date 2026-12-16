@@ -36,6 +36,7 @@ pub fn start() -> Result<String, String> {
     let saved = read_state(&state_path)?;
     let data = native_path(&root.join("data"));
     if let Some(state) = &saved
+        && data.join("postmaster.pid").is_file()
         && let Some(url) = resumed(state)
     {
         if let Ok(bin) = postgres_bin() {
