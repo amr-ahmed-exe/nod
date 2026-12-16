@@ -405,9 +405,44 @@ impl AddressBook {
         );
     }
 
+    fn add_bare_hosts(&mut self, text: &str) {
+        for host in bare_hosts(text) {
+            let other = match host.strip_prefix("www.") {
+                Some(bare) => bare.to_string(),
+                None => format!("www.{host}"),
+            };
+            for name in [host, other] {
+                for scheme in ["https", "http"] {
+                    self.0.extend(normal_address(&format!("{scheme}://{name}")));
+                }
+            }
+        }
+    }
+
     fn has(&self, address: &str) -> bool {
         normal_address(address).is_some_and(|address| self.0.contains(&address))
     }
+}
+
+fn bare_hosts(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || "()<>\"'[]{},;!?".contains(c))
+        .map(|word| word.trim_matches(['.', ':']).to_ascii_lowercase())
+        .filter(|word| {
+            let labels: Vec<&str> = word.split('.').collect();
+            labels.len() >= 2
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                && labels.iter().all(|label| {
+                    (1..=63).contains(&label.len())
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                })
+                && labels.last().is_some_and(|tld| {
+                    (2..=24).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_lowercase())
+                })
+        })
+        .collect()
 }
 
 pub struct AddressRules {
@@ -420,6 +455,7 @@ impl AddressRules {
     pub fn new(owner_words: &str) -> Self {
         let mut owner = AddressBook::default();
         owner.add(owner_words);
+        owner.add_bare_hosts(owner_words);
         Self {
             owner,
             searched: Default::default(),
@@ -504,68 +540,143 @@ pub fn local_files_gate(owner_started: bool) -> Result<(), String> {
     }
 }
 
-const READ_VERBS: [&str; 13] = [
-    "list", "get", "search", "find", "fetch", "read", "query", "view", "show", "check", "describe",
-    "lookup", "inspect",
-];
-const CHANGE_VERBS: [&str; 31] = [
-    "replace", "run", "drop", "cancel", "revoke", "approve", "reject", "reply", "forward", "mark",
-    "reset", "clear", "upload", "share", "pay", "buy", "purchase", "checkout", "enable", "disable",
-    "restore", "rename", "start", "stop", "book", "schedule", "sync", "import", "empty", "spam",
-    "label",
-];
+const READ_VERBS: &str =
+    "list get search find fetch read query view show check describe lookup inspect";
+const READ_VERBS_WITH_SLUG: &str = "retrieve count download head is";
+const READ_SUFFIXES: &str = "get list lookup search query find fetch read count retrieve inspect";
+const DIRECT_CHANGE_VERBS: &str = "create delete remove replace save insert patch destroy purge expunge wipe unshare \
+    unsubscribe modify submit write rename drop revoke reject cancel enable disable \
+    restore move resend upsert append put assign abort unsend retract withdraw toggle swap \
+    watch";
+const CHANGE_VERBS: &str = "update send add edit upload run execute pay buy purchase checkout forward reply answer \
+    publish post share label merge trigger invite archive trash schedule import book set \
+    start stop mark sync spam reset clear empty close reopen approve commit change follow \
+    unfollow pin unpin rerun retry refresh rotate regenerate rerequest subscribe like \
+    react vote notify deploy redeploy rollback revert apply accept decline confirm \
+    complete block unblock mute unmute lock unlock copy clone duplicate convert transfer \
+    refund charge capture void attach detach link unlink connect disconnect tag untag \
+    pause resume skip dismiss claim release activate deactivate register enroll grant deny \
+    terminate restart kill initiate generate perform call invoke exchange mint rebuild \
+    expire acknowledge resolve reschedule rate star unstar unlike pick select";
+const JOINERS: &str = "and or then also";
+const LEGACY_CHANGE_SUBSTRINGS: &str = "create update delete remove post send submit add edit patch archive invite publish \
+    execute trigger write set_ assign close reopen merge move trash unsubscribe modify \
+    purge expunge destroy wipe unshare insert";
 
-pub fn name_says_read_only(tool_name: &str) -> bool {
-    let lower = tool_name.to_ascii_lowercase();
-    let mutating_terms = [
-        "create",
-        "update",
-        "delete",
-        "remove",
-        "post",
-        "send",
-        "submit",
-        "add",
-        "edit",
-        "patch",
-        "archive",
-        "invite",
-        "publish",
-        "execute",
-        "trigger",
-        "write",
-        "set_",
-        "assign",
-        "close",
-        "reopen",
-        "merge",
-        "move",
-        "trash",
-        "unsubscribe",
-        "modify",
-        "purge",
-        "expunge",
-        "destroy",
-        "wipe",
-        "unshare",
-        "insert",
-    ];
-    if mutating_terms.iter().any(|term| lower.contains(term)) {
+fn listed(list: &str, word: &str) -> bool {
+    list.split_whitespace().any(|item| item == word)
+}
+
+fn is_change_verb(token: &str) -> bool {
+    listed(DIRECT_CHANGE_VERBS, token) || listed(CHANGE_VERBS, token)
+}
+
+fn base_token(token: &str) -> String {
+    let digits = token.trim_end_matches(|c: char| c.is_ascii_digit());
+    if digits.len() == token.len() {
+        return token.to_string();
+    }
+    let base = digits.strip_suffix('v').unwrap_or(digits);
+    if base.is_empty() {
+        token.to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+fn plural_noun(token: &str) -> bool {
+    let mut letters = token.chars().rev();
+    letters.next() == Some('s') && letters.next().is_some_and(|c| c != 's')
+}
+
+fn changes_by_name_anywhere(tokens: &[String]) -> bool {
+    let has = |word: &str| tokens.iter().any(|token| token == word);
+    has("mutation")
+        || has("graphql")
+        || (has("access") && has("token"))
+        || (has("upload") && (has("url") || has("link")))
+        || tokens.windows(2).any(|pair| {
+            (pair[0] == "graph" && pair[1] == "ql")
+                || (pair[0] == "check" && matches!(pair[1].as_str(), "out" | "in"))
+        })
+}
+
+fn name_says_read_only(tool_name: &str, slug: Option<&str>) -> bool {
+    let all = name_tokens(tool_name);
+    let prefix = slug
+        .map(|slug| name_tokens(&slug.to_uppercase()))
+        .unwrap_or_default();
+    let known = !prefix.is_empty() && all.starts_with(&prefix);
+    if !known {
+        let lower = tool_name.to_lowercase();
+        if LEGACY_CHANGE_SUBSTRINGS
+            .split_whitespace()
+            .any(|term| lower.contains(term))
+        {
+            return false;
+        }
+    }
+    let mut tokens: Vec<String> = all[if known { prefix.len() } else { 0 }..]
+        .iter()
+        .map(|token| base_token(token))
+        .collect();
+    if tokens.first().is_some_and(|token| token == "batch") {
+        tokens.remove(0);
+    }
+    if tokens.is_empty() {
         return false;
     }
-    let verbs = name_tokens(tool_name);
-    !verbs.windows(2).any(|pair| pair == ["check", "out"])
-        && verbs
+    if tokens[..tokens.len().min(3)] == ["who", "am", "i"] {
+        return true;
+    }
+    if changes_by_name_anywhere(&tokens) {
+        return false;
+    }
+    let is_read =
+        |token: &str| listed(READ_VERBS, token) || (known && listed(READ_VERBS_WITH_SLUG, token));
+    let lead = if known {
+        let mut lead = 0;
+        while lead < 2
+            && lead < tokens.len()
+            && !is_read(&tokens[lead])
+            && !is_change_verb(&tokens[lead])
+            && plural_noun(&tokens[lead])
+        {
+            lead += 1;
+        }
+        if tokens.get(lead).is_some_and(|token| is_read(token)) {
+            lead
+        } else {
+            0
+        }
+    } else {
+        match tokens
             .iter()
-            .enumerate()
-            .find(|(_, token)| {
-                READ_VERBS.contains(&token.as_str()) || CHANGE_VERBS.contains(&token.as_str())
-            })
-            .is_some_and(|(_, token)| READ_VERBS.contains(&token.as_str()))
-        && !verbs.windows(2).any(|pair| {
-            matches!(pair[0].as_str(), "and" | "or" | "then")
-                && CHANGE_VERBS.contains(&pair[1].as_str())
-        })
+            .position(|token| is_read(token) || is_change_verb(token))
+        {
+            Some(position) => position,
+            None => return false,
+        }
+    };
+    let noun_first = lead > 0;
+    let tokens = &tokens[lead..];
+    if tokens.first().is_some_and(|token| is_read(token)) {
+        return tokens.iter().enumerate().skip(1).all(|(index, token)| {
+            let after_joiner = listed(JOINERS, &tokens[index - 1]);
+            let beside_verb = index == 1 || index == tokens.len() - 1;
+            !((noun_first || after_joiner) && is_change_verb(token))
+                && !(beside_verb && listed(DIRECT_CHANGE_VERBS, token))
+        });
+    }
+    let Some(last) = tokens.last() else {
+        return false;
+    };
+    (2..=4).contains(&tokens.len())
+        && listed(READ_SUFFIXES, last)
+        && (known || listed(READ_VERBS, last))
+        && !tokens[..tokens.len() - 1]
+            .iter()
+            .any(|token| is_change_verb(token))
 }
 
 fn name_tokens(name: &str) -> Vec<String> {
@@ -587,17 +698,26 @@ fn name_tokens(name: &str) -> Vec<String> {
 }
 
 pub fn app_tool_read_only(connection: &Value, tool_name: &str) -> bool {
-    let hint = connection
+    let tool = connection
         .get("toolSchemas")
         .and_then(Value::as_array)
         .and_then(|tools| {
             tools
                 .iter()
                 .find(|tool| tool.get("name").and_then(Value::as_str) == Some(tool_name))
-        })
-        .and_then(|tool| tool.get("readOnlyHint"))
-        .and_then(Value::as_bool);
-    hint != Some(false) && name_says_read_only(tool_name)
+        });
+    let hint = |name: &str| {
+        tool.and_then(|tool| tool.get(name))
+            .and_then(Value::as_bool)
+    };
+    if hint("readOnlyHint") == Some(false) || hint("destructiveHint") == Some(true) {
+        return false;
+    }
+    let slug = connection
+        .get("slug")
+        .and_then(Value::as_str)
+        .filter(|_| connection.get("kind").and_then(Value::as_str) == Some("composio_proxy"));
+    name_says_read_only(tool_name, slug)
 }
 
 pub fn bot_change_gate(owner_started: bool, scheduled: bool, covered: bool) -> Gate {
@@ -1111,6 +1231,90 @@ mod tests {
     }
 
     #[test]
+    fn app_tool_names_are_read_only_by_their_verbs_after_the_service_prefix() {
+        let hosted = |slug: &str| json!({ "kind": "composio_proxy", "slug": slug });
+        for (slug, name) in [
+            ("gmail", "GMAIL_FETCH_EMAILS"),
+            ("gmail", "GMAIL_LIST_LABELS"),
+            ("googlecalendar", "GOOGLECALENDAR_EVENTS_LIST"),
+            ("googlecalendar", "GOOGLECALENDAR_LIST_SETTINGS"),
+            ("github", "GITHUB_GET_AN_ADDRESS"),
+            ("linkedin", "LINKEDIN_LIST_POSTS"),
+            ("hubspot", "HUBSPOT_LIST_BLOG_POSTS"),
+            ("jira", "JIRA_GET_ISSUE_EDIT_METADATA"),
+            ("slack", "SLACK_SEARCH_MESSAGES"),
+            ("slack", "SLACK_WHO_AM_I"),
+            ("salesforce", "SALESFORCE_QUERY"),
+            ("googlesheets", "GOOGLESHEETS_BATCH_GET"),
+            ("dropbox", "DROPBOX_DOWNLOAD_FILE"),
+            ("stripe", "STRIPE_RETRIEVE_CHECKOUT_SESSION"),
+        ] {
+            assert!(app_tool_read_only(&hosted(slug), name), "{name}");
+        }
+        for (slug, name) in [
+            ("gmail", "GMAIL_SEND_EMAIL"),
+            ("gmail", "GMAIL_MODIFY_THREAD_LABELS"),
+            ("googlecalendar", "GOOGLECALENDAR_CALENDAR_LIST_WATCH"),
+            ("twitter", "TWITTER_FOLLOW_LIST"),
+            ("twitter", "TWITTER_UNPIN_LIST"),
+            ("github", "GITHUB_REREQUEST_A_CHECK_RUN"),
+            ("github", "GITHUB_FIND_AND_REPLACE_TEXT"),
+            ("github", "GITHUB_GET_GRAPHQL_NODE"),
+            ("shopify", "SHOPIFY_GRAPH_QL_QUERY"),
+            ("monday", "MONDAY_GET_MUTATION_COMPLEXITY"),
+            ("clickup", "CLICKUP_GET_ACCESS_TOKEN"),
+            ("clay", "CLAY_GET_ROUTINE_BATCH_UPLOAD_URL"),
+            ("dropbox", "DROPBOX_GET_TEMPORARY_UPLOAD_LINK"),
+            ("calendly", "CALENDLY_INVITEE_NO_SHOW"),
+            ("stripe", "STRIPE_DELETEV1_SUBSCRIPTIONS_LIST_SUBSCRIPTIONS"),
+            ("box", "BOX_CHECK_OUT_FILE"),
+            ("dropbox", "DROPBOX_CHECK_DELETE_BATCH"),
+            ("adgence_mcp", "ADGENCE_MCP_VIEW_SAVE"),
+            ("attio", "ATTIO_PUT_V2_LISTS_LIST_ENTRIES"),
+            ("notion", "NOTION_FETCH_DATA_OR_CREATE"),
+            ("telegram", "TELEGRAM_ANSWER_CALLBACK_QUERY"),
+            ("googlesheets", "GOOGLESHEETS_BATCH_UPDATE"),
+        ] {
+            assert!(!app_tool_read_only(&hosted(slug), name), "{name}");
+        }
+    }
+
+    #[test]
+    fn app_tools_without_a_known_prefix_keep_the_stricter_legacy_rule() {
+        let direct = json!({ "slug": "linear", "toolSchemas": [] });
+        let unslugged = json!({ "kind": "composio_proxy", "slug": "" });
+        for name in ["getUser", "notion-search", "list_issues", "who_am_i"] {
+            assert!(app_tool_read_only(&direct, name), "{name}");
+        }
+        for name in [
+            "list_posts",
+            "listUserPosts",
+            "download_file",
+            "get_upload_url",
+            "get_access_token",
+            "get_graphql_schema",
+            "list_items_and_delete",
+        ] {
+            assert!(!app_tool_read_only(&direct, name), "{name}");
+        }
+        assert!(app_tool_read_only(&unslugged, "GMAIL_FETCH_EMAILS"));
+        assert!(!app_tool_read_only(&unslugged, "LINKEDIN_LIST_POSTS"));
+        assert!(!app_tool_read_only(&direct, "DROPBOX_DOWNLOAD_FILE"));
+    }
+
+    #[test]
+    fn a_server_hint_can_only_tighten_the_name_rule() {
+        let conn = json!({ "toolSchemas": [
+            { "name": "list_users", "destructiveHint": true },
+            { "name": "get_secret", "readOnlyHint": true, "destructiveHint": false },
+            { "name": "save_note", "readOnlyHint": true }
+        ] });
+        assert!(!app_tool_read_only(&conn, "list_users"));
+        assert!(app_tool_read_only(&conn, "get_secret"));
+        assert!(!app_tool_read_only(&conn, "save_note"));
+    }
+
+    #[test]
     fn every_surface_refuses_background_work_and_asks_the_owner_otherwise() {
         let conn = json!({ "toolSchemas": [] });
         assert_eq!(app_tool_gate(&conn, "list_items", false, true), Gate::Run);
@@ -1234,6 +1438,33 @@ mod tests {
             ask("https://news.test/report/chapter-2").as_deref(),
             Some("https://news.test/report/chapter-2")
         );
+    }
+
+    #[test]
+    fn a_bare_host_the_owner_wrote_covers_only_its_root_page() {
+        let rules = AddressRules::new(
+            "Open Example.com and read it. Mail bob@mail.test, then see www.docs.test.",
+        );
+        let ask = |link: &str| rules.unknown(true, vec![link.to_string()]);
+        for link in [
+            "https://example.com/",
+            "http://example.com",
+            "https://www.example.com/",
+            "http://www.example.com/",
+            "https://docs.test/",
+            "http://www.docs.test",
+        ] {
+            assert_eq!(ask(link), None, "{link}");
+        }
+        for link in [
+            "https://example.com/pricing",
+            "https://example.com/?d=secret",
+            "https://sub.example.com/",
+            "https://mail.test/",
+            "https://example.com:8443/",
+        ] {
+            assert_eq!(ask(link), Some(link.to_string()), "{link}");
+        }
     }
 
     #[test]

@@ -3248,11 +3248,13 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
                 "description": text(&t, "description"),
                 "inputSchema": t.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
             });
-            if let Some(hint) = t
-                .pointer("/annotations/readOnlyHint")
-                .and_then(Value::as_bool)
-            {
-                tool["readOnlyHint"] = json!(hint);
+            for hint in ["readOnlyHint", "destructiveHint"] {
+                if let Some(value) = t
+                    .pointer(&format!("/annotations/{hint}"))
+                    .and_then(Value::as_bool)
+                {
+                    tool[hint] = json!(value);
+                }
             }
             tool
         })
