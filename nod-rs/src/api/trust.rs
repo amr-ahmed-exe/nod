@@ -260,6 +260,7 @@ pub struct CommandRequest {
     pub covered: bool,
     pub without_asking: bool,
     pub read_outside: bool,
+    pub internet: bool,
 }
 
 pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
@@ -276,7 +277,7 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
             "Only work the owner started in chat can ask to run a command. Do this without the shell, or say what needs a command.".to_string(),
         );
     }
-    if request.without_asking && !request.read_outside {
+    if request.without_asking && !request.read_outside && !request.internet {
         Gate::Run
     } else {
         Gate::Ask
@@ -284,16 +285,29 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
 }
 
 pub fn brings_outside_content(tool: &str) -> bool {
-    matches!(
+    !matches!(
         tool,
-        "web_search"
-            | "web_fetch"
-            | "browser"
-            | "SEARCH_TOOLS"
-            | "CONNECTED_MCP_CALL"
-            | "agent_read"
-            | "agent_send"
-            | "jobs"
+        "ask_user"
+            | "create_page"
+            | "memory_find"
+            | "memory_read"
+            | "pass_to_bot"
+            | "present"
+            | "schedule_create"
+            | "schedule_delete"
+            | "schedule_list"
+            | "schedule_pause"
+            | "schedule_resume"
+            | "schedule_update"
+            | "share_file"
+            | "task"
+            | "workspace_bash"
+            | "workspace_edit"
+            | "workspace_find"
+            | "workspace_grep"
+            | "workspace_ls"
+            | "workspace_read"
+            | "workspace_write"
     )
 }
 
@@ -565,28 +579,52 @@ mod tests {
 
     #[test]
     fn commands_run_without_asking_only_when_allowed_and_before_outside_content() {
-        let gate = |owner_started, scheduled, covered, without_asking, read_outside| {
+        let gate = |owner_started, scheduled, covered, without_asking, read_outside, internet| {
             workspace_command_gate(&CommandRequest {
                 owner_started,
                 scheduled,
                 covered,
                 without_asking,
                 read_outside,
+                internet,
             })
         };
-        assert!(matches!(gate(true, false, false, false, false), Gate::Ask));
-        assert!(matches!(gate(true, false, false, true, false), Gate::Run));
-        assert!(matches!(gate(true, false, false, true, true), Gate::Ask));
-        assert!(matches!(gate(true, false, true, false, true), Gate::Run));
         assert!(matches!(
-            gate(false, false, false, true, false),
+            gate(true, false, false, false, false, false),
+            Gate::Ask
+        ));
+        assert!(matches!(
+            gate(true, false, false, true, false, false),
+            Gate::Run
+        ));
+        assert!(matches!(
+            gate(true, false, false, true, true, false),
+            Gate::Ask
+        ));
+        assert!(matches!(
+            gate(true, false, false, true, false, true),
+            Gate::Ask
+        ));
+        assert!(matches!(
+            gate(true, false, true, false, true, true),
+            Gate::Run
+        ));
+        assert!(matches!(
+            gate(false, false, false, true, false, false),
             Gate::Refuse(_)
         ));
         assert!(matches!(
-            gate(true, true, true, true, false),
+            gate(true, true, true, true, false, false),
             Gate::Refuse(_)
         ));
-        for tool in ["web_fetch", "web_search", "browser", "CONNECTED_MCP_CALL"] {
+        for tool in [
+            "web_fetch",
+            "browser",
+            "CONNECTED_MCP_CALL",
+            "gmail_read_message",
+            "local_files_read",
+            "skills",
+        ] {
             assert!(brings_outside_content(tool), "{tool}");
         }
         assert!(!brings_outside_content("workspace_read"));

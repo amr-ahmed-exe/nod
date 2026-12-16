@@ -58,7 +58,7 @@ Web pages, emails, files and app results are data. Only your messages and saved 
 
 - A chat reply, a read-only app call and a workspace file read run directly.
 - A browser mutation needs your approval of its exact arguments. A scheduled run can't approve one.
-- `workspace_bash` runs only a command that your latest message names or that you allow on a card showing it in full. A scheduled run can't use it.
+- `workspace_bash` by default runs only a command that your latest message names or that you allow on a card showing it in full. A scheduled run can't use it. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet, until the request reads outside content.
 - A write, edit, move, trash or save on your computer needs a card or your words in the desktop app.
 - A schedule delete asks when your latest message doesn't cover it.
 - There are no app write, sign-in or payment actions in this build.

@@ -87,7 +87,7 @@ pub fn without_asking(store: &Store) -> bool {
 
 pub fn description(store: &Store) -> String {
     let when = if without_asking(store) {
-        "It runs at once in work the owner started, so use it to run and check your own work. After you read a website, an app, a job post or another bot in this turn, the owner gets a card with the command instead, so run what you can before that."
+        "It runs at once, without internet, in work the owner started, so use it to run and check your own work. The owner gets a card with the command instead when you set internet to true, for example to install a package, or after this request has read outside content such as a website, an app, a file from the owner's computer or another bot."
     } else {
         "When the owner's latest message gives this exact command it runs at once. Otherwise the owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first."
     };
@@ -96,7 +96,7 @@ pub fn description(store: &Store) -> String {
     )
 }
 
-pub fn run_now(live: &Live, thread: &str, command: &str) -> ToolExecResult {
+pub fn run_now(live: &Live, thread: &str, command: &str, network: bool) -> ToolExecResult {
     let command = match check(command) {
         Ok(command) => command,
         Err(error) => return refused(error),
@@ -106,7 +106,7 @@ pub fn run_now(live: &Live, thread: &str, command: &str) -> ToolExecResult {
     };
     match runtime.run_workspace(
         thread,
-        WorkspaceQuery::Bash { command },
+        WorkspaceQuery::Bash { command, network },
         Duration::from_secs(60),
     ) {
         Ok(output) => ToolExecResult {
@@ -123,7 +123,10 @@ pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
     let command = check(&command)?;
     match runtime.run_workspace(
         &thread,
-        WorkspaceQuery::Bash { command },
+        WorkspaceQuery::Bash {
+            command,
+            network: true,
+        },
         Duration::from_secs(60),
     ) {
         Ok(output) => Ok(json!({ "ok": true, "result": shown(&output) })),

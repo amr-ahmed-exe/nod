@@ -47,7 +47,7 @@ The workspace tools (`workspace_ls`, `workspace_read`, `workspace_find`, `worksp
 - Commands run as the unprivileged `node` user, without sudo.
 - Bash gets no host environment.
 - No workspace file is loaded as instructions.
-- `workspace_bash` runs a command the owner's latest message gives exactly, or one the owner allows on a card, and never in a scheduled run. It stops a command after 55 seconds. A failed command returns its exit code and output.
+- `workspace_bash` runs a command the owner's latest message gives exactly, or one the owner allows on a card, and never in a scheduled run. It stops a command after 55 seconds. A failed command returns its exit code and output. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet, until the request reads outside content.
 - `workspace_read` numbers the lines and says when a file goes on. `workspace_find` and `workspace_grep` say how many results they left out.
 - File and folder names can use any letters and symbols except a slash, a backslash and control characters. A name can't start with a dash, and `..` is refused.
 

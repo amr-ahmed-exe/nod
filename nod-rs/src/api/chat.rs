@@ -2801,7 +2801,8 @@ pub fn build_turn_tools(
         parameters: json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear." }
+                "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear." },
+                "internet": { "type": "boolean", "description": "True only when the command needs the internet. The owner is then asked first." }
             },
             "required": ["command"]
         }),
@@ -3459,7 +3460,12 @@ where
     };
 
     let handed_off = std::cell::Cell::new(false);
-    let read_outside = std::cell::Cell::new(false);
+    let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(store, thread));
+    let note_outside = || {
+        if !read_outside.replace(true) {
+            super::turn_state::mark_read_outside(store, turn_id);
+        }
+    };
     let mut run_tool = |req: &crate::llm::ToolCallRequest| {
         match req.name.as_str() {
         _ if pending_question.lock().is_ok_and(|slot| slot.is_some()) => tool_error(
@@ -3762,15 +3768,22 @@ where
         }
         "workspace_bash" => {
             let command = text(&req.arguments, "command");
+            let covered = owner_covers_workspace_command(owner_prompt, &command);
             let gate = super::trust::workspace_command_gate(&super::trust::CommandRequest {
                 owner_started,
                 scheduled: is_schedule_run,
-                covered: owner_covers_workspace_command(owner_prompt, &command),
+                covered,
                 without_asking: super::workspace_command::without_asking(store),
                 read_outside: read_outside.get(),
+                internet: req.arguments["internet"] == json!(true),
             });
             match gate {
-                super::trust::Gate::Run => super::workspace_command::run_now(live, thread, &command),
+                super::trust::Gate::Run => {
+                    if covered {
+                        note_outside();
+                    }
+                    super::workspace_command::run_now(live, thread, &command, covered)
+                }
                 super::trust::Gate::Ask => {
                     super::workspace_command::request(store, live, thread, &command)
                 }
@@ -4116,7 +4129,7 @@ where
                 None => {
                     let mut result = run_tool(req);
                     if super::trust::brings_outside_content(&req.name) {
-                        read_outside.set(true);
+                        note_outside();
                     }
                     result.content = bounded_result(result.content);
                     tool_guard.settle(req, &mut result);
@@ -5068,6 +5081,121 @@ mod tests {
             tool_results[1]
         );
         assert!(tool_results.iter().all(|body| !body.contains("jsonrpc")));
+    }
+
+    #[test]
+    fn commands_stop_running_alone_once_the_request_read_outside_content() {
+        use tiny_http::{Response, Server};
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let call = |name: &str, arguments: Value| {
+            let call = json!({ "choices": [{ "delta": { "tool_calls": [{
+                "index": 0,
+                "id": "c_step",
+                "type": "function",
+                "function": { "name": name, "arguments": arguments.to_string() }
+            }] } }] });
+            format!("data: {call}\n\ndata: [DONE]\n\n")
+        };
+        let done = "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"}}]}\n\ndata: [DONE]\n\n";
+        let replies = [
+            call("workspace_bash", json!({ "command": "python3 first.py" })),
+            call("gmail_read_message", json!({ "id": "m1" })),
+            call("workspace_bash", json!({ "command": "python3 second.py" })),
+            done.to_string(),
+            call("workspace_bash", json!({ "command": "python3 third.py" })),
+            done.to_string(),
+            call("workspace_bash", json!({ "command": "python3 fourth.py" })),
+            done.to_string(),
+        ];
+        let handle = std::thread::spawn(move || {
+            for reply in replies {
+                let mut request = server.recv().unwrap();
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                let _ = request.respond(Response::from_string(reply));
+            }
+        });
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-steps",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Step Model",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M" }],
+                    "key": "sk-steps"
+                }],
+                "selection": { "connectionId": "conn-steps", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        store.set_setting("preferences", &json!({ "commandsWithoutAsking": true }));
+        let run = |id: &str, at: &str, card_answer: bool| {
+            store
+                .put(
+                    "messages",
+                    &format!("message-{id}"),
+                    &json!({ "id": format!("message-{id}"), "threadId": "thread-steps", "role": "user", "cardAnswer": card_answer, "createdAt": at }),
+                )
+                .unwrap();
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "threadId": "thread-steps", "status": "running", "createdAt": at }),
+                )
+                .unwrap();
+            run_agent_with_tools(
+                &store,
+                &live,
+                id,
+                "thread-steps",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                true,
+                true,
+                "check my files",
+                None,
+                None,
+                Some("Use tools."),
+                &[("user".to_string(), "check my files".to_string())],
+                |_| {},
+            )
+            .unwrap();
+            let mut asked: Vec<String> = store
+                .all("approvals")
+                .iter()
+                .map(|row| text(&row["action"], "command"))
+                .collect();
+            asked.sort();
+            asked
+        };
+        assert_eq!(
+            run("turn-a", "2026-01-01T10:00:00.000Z", false),
+            ["python3 second.py"]
+        );
+        assert_eq!(
+            run("turn-b", "2026-01-01T10:01:00.000Z", true),
+            ["python3 second.py", "python3 third.py"]
+        );
+        for row in store.all("approvals") {
+            let mut row = row;
+            row["createdAt"] = json!("2026-01-01T10:00:30.000Z");
+            store.put("approvals", &text(&row, "id"), &row).unwrap();
+        }
+        assert_eq!(
+            run("turn-c", "2026-01-01T10:02:00.000Z", false),
+            ["python3 second.py", "python3 third.py"]
+        );
+        handle.join().unwrap();
     }
 
     #[test]

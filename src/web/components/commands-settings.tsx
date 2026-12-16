@@ -31,7 +31,7 @@ export function CommandsSettings() {
     <section className="account-region">
       <SettingRow
         label={label}
-        description="Let Nod run commands in its private computer, not on yours, in work you start. It can then test and fix what it makes. It still asks after it reads a website, an email or another app for the same request."
+        description="Let Nod run commands in its private computer, not on yours, in work you start, so it can test and fix what it makes. These commands have no internet. Nod still asks when a command needs the internet, or after it reads a website, an email or another app for the same request."
       >
         <Switch
           checked={preferences?.commandsWithoutAsking ?? false}

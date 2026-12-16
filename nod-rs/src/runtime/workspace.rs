@@ -11,6 +11,7 @@ const FAILURE_CHARS: usize = 4_000;
 const FIND_DEPTH: usize = 4;
 const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
+const DOCKER_FAILED: i32 = 125;
 pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
@@ -217,6 +218,7 @@ pub enum WorkspaceQuery<'a> {
     },
     Bash {
         command: &'a str,
+        network: bool,
     },
     Export {
         path: &'a str,
@@ -294,19 +296,15 @@ impl RuntimeManager {
             args,
             input,
         } = render(&query, &root)?;
-        let mut command: Vec<String> = vec![
-            "exec".to_string(),
-            "-i".to_string(),
-            "-u".to_string(),
-            "node".to_string(),
-            "-w".to_string(),
-            root,
-            container,
-            "sh".to_string(),
-            "-c".to_string(),
-            script,
-            "nod".to_string(),
-        ];
+        let offline = matches!(query, WorkspaceQuery::Bash { network: false, .. });
+        let mut command = if offline {
+            offline_container(&docker, &container, &root)?
+        } else {
+            ["exec", "-i", "-u", "node", "-w", &root, &container, "sh"]
+                .map(String::from)
+                .to_vec()
+        };
+        command.extend(["-c".to_string(), script, "nod".to_string()]);
         command.extend(args);
         let refs: Vec<&str> = command.iter().map(String::as_str).collect();
         let timeout = match &query {
@@ -316,7 +314,10 @@ impl RuntimeManager {
             }
             _ => timeout.min(Duration::from_secs(20)),
         };
-        let output = docker.run_with_input(&refs, input.as_deref(), timeout, false)?;
+        let mut output = docker.run_with_input(&refs, input.as_deref(), timeout, false)?;
+        if offline && output.code != Some(DOCKER_FAILED) {
+            output.stderr.clear();
+        }
         if output.timed_out {
             return Err(format!(
                 "{NO_ANSWER} within {} seconds. The step may still be running, so check its result before repeating it.",
@@ -461,7 +462,7 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
             vec![format!("{root}/{}", file_path(path)?)],
             None,
         ),
-        WorkspaceQuery::Bash { command } => {
+        WorkspaceQuery::Bash { command, .. } => {
             let command = command.trim();
             if command.is_empty() {
                 return Err("Give the shell command to run.".to_string());
@@ -487,6 +488,84 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
         args: std::iter::once(root.to_string()).chain(args).collect(),
         input,
     })
+}
+
+fn offline_container(
+    docker: &super::DockerTransport,
+    container: &str,
+    root: &str,
+) -> Result<Vec<String>, String> {
+    let output = docker.run(
+        &[
+            "inspect",
+            "-f",
+            "{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}",
+            container,
+        ],
+        Duration::from_secs(8),
+        false,
+    )?;
+    if !output.success() {
+        return Err(clip(
+            &format!(
+                "Could not prepare a command without internet: {}",
+                output.combined()
+            ),
+            1_000,
+        ));
+    }
+    offline_arguments(&output.stdout, container, root)
+}
+
+fn offline_arguments(limits: &str, container: &str, root: &str) -> Result<Vec<String>, String> {
+    let fields: Vec<&str> = limits.split_whitespace().collect();
+    let [image, memory, nano_cpus] = fields[..] else {
+        return Err(
+            "Could not prepare a command without internet: the workspace limits are missing."
+                .to_string(),
+        );
+    };
+    let (Ok(memory), Ok(nano_cpus)) = (memory.parse::<u64>(), nano_cpus.parse::<u64>()) else {
+        return Err(
+            "Could not prepare a command without internet: the workspace limits are not numbers."
+                .to_string(),
+        );
+    };
+    let cpus = format!("{:.2}", nano_cpus as f64 / 1e9);
+    let memory = memory.to_string();
+    Ok([
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--label",
+        super::LABEL_MANAGED_BY,
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        "512",
+        "--memory",
+        &memory,
+        "--memory-swap",
+        &memory,
+        "--cpus",
+        &cpus,
+        "--volumes-from",
+        container,
+        "-u",
+        "node",
+        "-w",
+        root,
+        "--entrypoint",
+        "sh",
+        image,
+    ]
+    .map(String::from)
+    .to_vec())
 }
 
 fn relative_results(stdout: &str, thread: &str) -> String {
@@ -722,6 +801,27 @@ mod tests {
     }
 
     #[test]
+    fn a_command_without_internet_keeps_the_workspace_limits() {
+        let made = offline_arguments("sha256:abc 1073741824 1500000000\n", "ws", "/workspace/t1")
+            .expect("arguments");
+        let shown = made.join(" ");
+        for kept in [
+            "--network none",
+            "--cap-drop ALL",
+            "no-new-privileges:true",
+            "--memory 1073741824",
+            "--cpus 1.50",
+            "-u node",
+        ] {
+            assert!(shown.contains(kept), "{kept}: {shown}");
+        }
+        assert_eq!(made.last().unwrap(), "sha256:abc");
+        for broken in ["", "sha256:abc", "sha256:abc many 1"] {
+            assert!(offline_arguments(broken, "ws", "/workspace/t1").is_err());
+        }
+    }
+
+    #[test]
     fn a_failed_command_reports_its_exit_code_and_output() {
         let ended = |code: i32, stdout: &str| super::super::wsl::CommandOutput {
             code: Some(code),
@@ -729,7 +829,10 @@ mod tests {
             stderr: String::new(),
             timed_out: false,
         };
-        let command = WorkspaceQuery::Bash { command: "test" };
+        let command = WorkspaceQuery::Bash {
+            command: "test",
+            network: true,
+        };
         assert_eq!(
             failure_message(&command, &ended(1, "")),
             "The command ended with exit code 1. It printed nothing."

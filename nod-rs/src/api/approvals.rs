@@ -183,7 +183,7 @@ pub fn request_with_preview(
     Ok(public_view(&approval))
 }
 
-fn newest_request(store: &Store, thread: &str) -> String {
+pub fn newest_request(store: &Store, thread: &str) -> String {
     store
         .newest_in_thread("messages", thread, CARD_LOOKBACK)
         .iter()

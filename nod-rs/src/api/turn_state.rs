@@ -12,6 +12,7 @@ const ERROR_CHARS: usize = 300;
 const MOST_TOOLS: usize = 20;
 const EARLIER_TURNS: i64 = 6;
 const ABOUT_CHARS: usize = 120;
+const REQUEST_ROWS: i64 = 100;
 
 pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> String {
     if !system.contains(crate::llm::CURRENT_CONTEXT) {
@@ -143,6 +144,25 @@ pub fn save_calls(store: &Store, turn_id: &str, calls: &[Value]) {
     if let Err(error) = store.patch("turns", turn_id, &json!({ "toolCalls": calls })) {
         eprintln!("Could not record the tools of turn {turn_id}: {error}");
     }
+}
+
+pub fn mark_read_outside(store: &Store, turn_id: &str) {
+    if let Err(error) = store.patch("turns", turn_id, &json!({ "readOutside": true })) {
+        eprintln!("Could not record the outside content of turn {turn_id}: {error}");
+    }
+}
+
+pub fn request_read_outside(store: &Store, thread: &str) -> bool {
+    let since = super::approvals::newest_request(store, thread);
+    let in_request = |row: &Value| text(row, "createdAt") >= since;
+    store
+        .newest_in_thread("turns", thread, REQUEST_ROWS)
+        .iter()
+        .any(|turn| in_request(turn) && turn["readOutside"] == json!(true))
+        || store
+            .newest_in_thread("approvals", thread, REQUEST_ROWS)
+            .iter()
+            .any(|row| in_request(row) && !outcome(row).is_empty())
 }
 
 fn earlier_turns(store: &Store, thread: &str, turn_id: &str, since: &str) -> Vec<String> {

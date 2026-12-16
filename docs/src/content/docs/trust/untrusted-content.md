@@ -43,7 +43,7 @@ Nod doesn't scan outside text for injection phrases. A pattern list misses new w
 
 - A browser mutation needs the owner's approval for its exact arguments, and a scheduled or background run can't approve one.
 - A connected app tool that reads runs directly. One that changes data needs a card bound to its exact arguments, and scheduled or background work can't request one.
-- `workspace_bash` runs only when the owner's latest message names that exact command or the owner allows it on a card, and never in a schedule.
+- `workspace_bash` by default runs only when the owner's latest message names that exact command or the owner allows it on a card, and never in a schedule. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet, until the request reads outside content.
 - A write, edit, move, trash or save on the owner's computer needs a card or the owner's words.
 - Provider keys and the owner access token stay in the server process, not the workspace.
 - Memory notes are written from the Memory screen, not by the model.
