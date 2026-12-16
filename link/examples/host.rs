@@ -1,6 +1,10 @@
 use nod_link::{Host, HostConfig};
 use qrcode::{QrCode, render::svg};
-use std::{env, fs, path::PathBuf, time::Duration};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,13 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             devices: folder.join("devices.json"),
         },
     )?;
-    let code = host.invite(Duration::from_secs(12 * 60 * 60)).to_string();
-    let image = QrCode::new(&code)?
-        .render::<svg::Color>()
-        .min_dimensions(360, 360)
-        .build();
-    fs::write(folder.join("code.svg"), image)?;
-    fs::write(folder.join("code.txt"), &code)?;
+    invite(&host, &folder)?;
     println!("The pairing code is in {}", folder.display());
     let mut known = host.devices().len();
     let mut seconds = 0;
@@ -36,6 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if now != known {
             println!("paired devices: {now}");
             known = now;
+            invite(&host, &folder)?;
         }
         seconds += 1;
         if seconds % 5 == 0 {
@@ -44,4 +43,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+}
+
+fn invite(host: &Host, folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let code = host.invite(Duration::from_secs(12 * 60 * 60)).to_string();
+    let image = QrCode::new(&code)?
+        .render::<svg::Color>()
+        .min_dimensions(360, 360)
+        .build();
+    fs::write(folder.join("code.svg"), image)?;
+    fs::write(folder.join("code.txt"), &code)?;
+    Ok(())
 }

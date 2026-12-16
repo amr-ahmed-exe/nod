@@ -25,7 +25,7 @@ function say(text, problem = false) {
 }
 
 async function run(message, action) {
-  const buttons = [...document.querySelectorAll('button')];
+  const buttons = [...document.querySelectorAll('main button')];
   for (const button of buttons) button.disabled = true;
   say(message);
   try {
@@ -45,14 +45,45 @@ async function openNod() {
   window.location.replace(await invoke('open'));
 }
 
+let cancelled = false;
+
+function scanning(active) {
+  if (active) cancelled = false;
+  document.documentElement.classList.toggle('scanning', active);
+  element('scanning').hidden = !active;
+}
+
+async function cancelScan() {
+  cancelled = true;
+  try {
+    await scanner.cancel();
+  } catch (error) {
+    say(String(error), true);
+  }
+  scanning(false);
+}
+
 async function scan() {
   let permission = await scanner.checkPermissions();
   if (permission !== 'granted') permission = await scanner.requestPermissions();
   if (permission !== 'granted')
     throw new Error('Nod can’t use the camera. Allow it in Android settings, or paste the code.');
-  const { content } = await scanner.scan({ formats: ['QR_CODE'] });
-  element('code').value = content;
-  await pair(content);
+  scanning(true);
+  let code;
+  try {
+    ({ content: code } = await scanner.scan({ formats: ['QR_CODE'], windowed: true }));
+  } catch (error) {
+    if (!cancelled) throw error;
+  } finally {
+    scanning(false);
+  }
+  if (cancelled) {
+    say(pages.pairing.detail);
+    return;
+  }
+  say('Connecting to your computer…');
+  element('code').value = code;
+  await pair(code);
 }
 
 element('pairing').addEventListener('submit', (event) => {
@@ -61,6 +92,7 @@ element('pairing').addEventListener('submit', (event) => {
 });
 element('scan').hidden = !scanner;
 element('scan').addEventListener('click', () => void run('Point the camera at the code.', scan));
+element('cancel').addEventListener('click', () => void cancelScan());
 element('open').addEventListener('click', () => void run('Opening Nod…', openNod));
 element('forget').addEventListener(
   'click',

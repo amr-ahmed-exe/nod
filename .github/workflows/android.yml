@@ -57,6 +57,13 @@ jobs:
         with:
           targets: aarch64-linux-android, x86_64-linux-android
           components: rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/src-tauri/Cargo.lock', 'mobile/scripts/prepare-android.mjs') }}
+          restore-keys: gradle-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/src-tauri
@@ -156,6 +163,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Show the pairing code to a virtual camera
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg qrencode v4l2loopback-dkms "linux-modules-extra-$(uname -r)"
+          sudo modprobe v4l2loopback video_nr=0 card_label=code exclusive_caps=1
+          sudo chmod 666 /dev/video0
+          qrencode -s 8 -m 4 -o "$RUNNER_TEMP/code.png" "$(cat "$RUNNER_TEMP/work/link/code.txt")"
+          nohup ffmpeg -loglevel error -re -loop 1 -i "$RUNNER_TEMP/code.png" \
+            -vf 'scale=460:460:flags=neighbor,pad=640:480:(ow-iw)/2:(oh-ih)/2:white,fps=15' \
+            -pix_fmt yuyv422 -f v4l2 /dev/video0 > "$RUNNER_TEMP/camera.log" 2>&1 &
+          sleep 3
+          cat "$RUNNER_TEMP/camera.log"
+          test ! -s "$RUNNER_TEMP/camera.log"
       - name: Pair and open Nod on a phone
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -166,7 +186,7 @@ jobs:
           arch: x86_64
           profile: pixel_7
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back webcam0
           script: bash mobile/scripts/check-on-emulator.sh
       - uses: actions/upload-artifact@v4
         if: always()

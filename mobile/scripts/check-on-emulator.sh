@@ -54,24 +54,21 @@ adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
 shot 1-pairing
 adb shell pm grant "$app" android.permission.CAMERA
+
 tap 'text="Scan the code"'
-sleep 12
-shot 1-scanning
+wait_for 'text="Cancel"' 10
 no_crash
-adb shell am force-stop "$app"
-adb shell am start -W -n "$app/.MainActivity"
-wait_for 'Connect to your computer' 45
-tap 'class="android.widget.EditText"'
-sleep 2
-adb shell "input text '$(cat "$work/link/code.txt")'"
-sleep 2
-shot 2-keyboard
-adb shell input keyevent KEYCODE_BACK
-sleep 2
-tap 'text="Connect"'
+tap 'text="Cancel"'
+wait_for 'text="Scan the code"' 10
+no_crash
+
+tap 'text="Scan the code"'
+sleep 3
+shot 2-scanning
 wait_for 'Message Nod' 45
 sleep 5
-shot 3-chat
+shot 3-chat-after-scan
+no_crash
 grep -q 'paired devices: 1' "$work/link/log.txt"
 
 adb shell am force-stop "$app"
@@ -79,6 +76,20 @@ adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Message Nod' 45
 sleep 3
 shot 4-reopened
-
 no_crash
-echo "The camera opened. The app paired, opened Nod and opened it again by itself."
+
+adb shell pm clear "$app"
+adb shell am start -W -n "$app/.MainActivity"
+wait_for 'Connect to your computer' 45
+tap 'class="android.widget.EditText"'
+sleep 2
+adb shell "input text '$(cat "$work/link/code.txt")'"
+sleep 2
+shot 5-keyboard
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap 'text="Connect"'
+wait_for 'Message Nod' 45
+no_crash
+grep -q 'paired devices: 2' "$work/link/log.txt"
+echo "The app paired by camera and by text, opened Nod, and opened it again by itself."
