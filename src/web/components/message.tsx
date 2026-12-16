@@ -20,7 +20,8 @@ import { CalendarClock, Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from '.
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
+import { messageSchema } from '../lib/message-schema';
 import { choiceAnswerText, splitQuestion } from '../../shared/answer-text';
 import type { Activity, Message, Schedule } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
@@ -187,11 +188,6 @@ const analyticsReactions: Record<string, ReactionAnalytics['reaction']> = {
   '👎': 'thumbs_down',
 };
 type ReactionAnalytics = AnalyticsProperties<'message_reaction_changed'>;
-const messageSchema = {
-  ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'u'],
-};
-
 function QuoteBlock({ children }: { children?: React.ReactNode }) {
   return <span> {children} </span>;
 }
@@ -477,7 +473,7 @@ function FormattedMessage({
                 );
               },
               img: ({ src, alt }) =>
-                typeof src === 'string' && /^\/api\/artifacts\/[a-f0-9-]+$/.test(src) ? (
+                src ? (
                   <img src={src} alt={alt ?? ''} loading="lazy" />
                 ) : (
                   <span>{alt || 'Image'}</span>
