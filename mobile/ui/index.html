@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Nod</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 21 21" aria-hidden="true">
+        <circle cx="9" cy="12" r="7.375" fill="none" stroke="currentColor" stroke-width="3.25" />
+        <circle cx="17" cy="4" r="3.45" fill="#ff91ac" />
+      </svg>
+      <h1 id="title">Connect to your computer</h1>
+      <p id="detail" role="status">
+        On your computer, make a Nod pairing code. Then scan it, or paste it here.
+      </p>
+      <form id="pairing">
+        <button id="scan" type="button" hidden>Scan the code</button>
+        <label for="code">Pairing code</label>
+        <textarea
+          id="code"
+          rows="3"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="nod://pair"
+          required
+        ></textarea>
+        <button id="connect" type="submit">Connect</button>
+      </form>
+      <div id="paired" hidden>
+        <button id="open" type="button">Open Nod</button>
+        <button id="forget" type="button">Disconnect this device</button>
+      </div>
+    </main>
+  </body>
+</html>
