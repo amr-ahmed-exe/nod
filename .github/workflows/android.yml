@@ -165,6 +165,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Show the pairing code to a virtual camera
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg qrencode v4l2loopback-dkms "linux-modules-extra-$(uname -r)"
           sudo modprobe v4l2loopback video_nr=0 card_label=code exclusive_caps=1
