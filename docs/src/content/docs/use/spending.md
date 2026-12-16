@@ -39,7 +39,7 @@ Model and schedule forecasts reuse the cost of the main model requests when the 
 
 A schedule forecast cannot use a run if a successful model request has no known cost and no token counts. A cancelled request with no usage does not prevent the forecast.
 
-Older cache writes without a saved duration use the standard cache-write rate. The usage record combines text and audio tokens, which have different input rates. Native audio forecasts therefore need matching recorded rates. The original amounts are available in Usage and schedule history.
+Older cache writes without a saved duration use the standard cache-write rate. The original amounts are available in Usage and schedule history.
 
 To spend less on work you don't watch, choose a lighter model for schedules or for work Nod starts on its own. See [Models for each kind of work](/connect/models/#models-for-each-kind-of-work).
 
@@ -54,9 +54,13 @@ How Nod counts usage depends on how you pay for the model.
 | An [OpenAI-compatible model with a custom price](/connect/local-models/#set-a-models-price)                        | Estimate using your rates                    | Counts        | Counts               |
 | A model with no price, such as an [OpenAI-compatible server](/connect/local-models/), a free model or a token plan | **No price**                                 | Doesn't count | Doesn't count        |
 
-If Nod cannot save usage for a completed model request, voice reply, or transcription, it keeps the result and holds the unsaved usage in memory. Nod tries to save it before another model request, voice reply, or transcription. If that save fails, the new request stops. Saving usage again does not repeat completed work or an app action. If Nod restarts before it saves the usage, that usage can be lost from Usage and monthly-limit accounting.
+If Nod cannot save usage for a completed model request, it keeps the result. That usage is then missing from Usage and from the monthly limit.
 
-Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too, as does a voice reply or transcription without a known price.
+Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too.
+
+:::caution[Speech isn't counted]
+Spoken replies, voice samples and transcription have no usage records. They don't count toward the monthly limit and don't stop when you reach it, so check your speech provider's bill.
+:::
 
 ## Set a monthly limit
 
@@ -85,7 +89,7 @@ flowchart LR
 When the month's spending reaches your limit:
 
 - Schedules, tasks and background work stop before Nod calls the model. Work you started gets one message that names the limit and asks whether to raise or remove it, in Nod and in the chat app you used.
-- Your messages still reach Nod, in Nod, Telegram and WhatsApp, voice messages included. Nod tells you the limit is reached and asks whether to raise or remove it. Reply with what you want, for example "Raise it to $300" or "Remove the limit", and Nod changes it. Until then, it only replies, reads usage and changes limits. These replies use your model and are counted like any other request.
+- Your messages still reach Nod, in Nod, Telegram and WhatsApp, including recordings you send in Nod chat. Nod tells you the limit is reached and asks whether to raise or remove it. Reply with what you want, for example "Raise it to $300" or "Remove the limit", and Nod changes it. Until then, it only replies, reads usage and changes limits. These replies use your model and are counted like any other request.
 - Work that's already running can finish.
 - An action you already approved still runs once.
 
@@ -103,7 +107,7 @@ In **Usage**, select the preparation allowance to change it. You can also say "S
 
 The allowance covers email privacy checks, source reviews, the observer, and tasks Nod starts from those changes. Plan usage counts toward preparation only at a known positive API-price estimate. A plan request without a known price does not start. Plan usage does not count toward the normal monthly spending limit. Your chat requests, schedules, and tasks keep their normal limits.
 
-Nod reserves an estimated maximum before each model request. Parallel requests share the same allowance. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks automatic preparation. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, preparation doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Automatic preparation cannot generate speech. Request audio in chat.
+Nod reserves an estimated maximum before each model request. Parallel requests share the same allowance. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks automatic preparation. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, preparation doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Automatic preparation cannot generate speech.
 
 Conservative bounds can pause preparation before its recorded spending reaches the allowance. Preparation can continue next month, or after you raise the allowance. Your normal monthly limit and task check-ins still apply.
 
@@ -136,7 +140,7 @@ Nod finishes an action that has already started before it checks in. If the mode
 
 ## Check usage from Telegram or WhatsApp
 
-Send `/usage` for a summary written by your selected model. That model call counts toward usage. Telegram and the WhatsApp QR connection also receive this month's statement as a PDF. With the WhatsApp Cloud API, open Nod to get it.
+Send `/usage` for a summary written by your selected model. That model call counts toward usage. Telegram and WhatsApp receive text only, so open Nod to get a statement as a file.
 
 ## Ask Nod
 

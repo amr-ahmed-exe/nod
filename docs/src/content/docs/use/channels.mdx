@@ -25,21 +25,21 @@ On Telegram, an approval that waits for you and a question with choices come wit
 
 On WhatsApp you can send your first request right after the pairing code. Nod checks the code before it reads that request. A paired owner's request in the same delivery is then handled normally, and a wrong code never unlocks anything.
 
-Nod uses your conversation language for pairing notices and approval guidance. Its model writes the message; the server adds permitted file links. If an attachment cannot be read, its caption still helps set the recovery message’s language; the failed attachment does not start a task.
+Nod answers in your conversation language. Pairing notices, approval guidance and the reply to a file Nod can't read are always in English.
 
 ## Before you start
 
-|                     | Telegram                            | WhatsApp Cloud API                                   |
-| ------------------- | ----------------------------------- | ---------------------------------------------------- |
-| You need            | A Telegram bot, made with BotFather | A Meta app with WhatsApp and a sender number         |
-| Works on a laptop   | Yes, Nod polls Telegram             | Only through a public HTTPS callback                 |
-| Who can message Nod | Only the Telegram account you pair  | Only the number you enter                            |
-| Files from Nod      | Images, documents, video and audio  | Text only; open Nod to get files                     |
-| When Nod can write  | While Nod runs                      | While Nod runs, within 24 hours of your last message |
+|                     | Telegram                                 | WhatsApp Cloud API                                   |
+| ------------------- | ---------------------------------------- | ---------------------------------------------------- |
+| You need            | A Telegram bot, made with BotFather      | A Meta app with WhatsApp and a sender number         |
+| Works on a laptop   | Yes, Nod polls Telegram                  | Only through a public HTTPS callback                 |
+| Who can message Nod | Only the Telegram account you pair       | Only the number you enter                            |
+| Files               | Text only; open Nod to send or get files | Text only; open Nod to send or get files             |
+| When Nod can write  | While Nod runs                           | While Nod runs, within 24 hours of your last message |
 
 This build supports WhatsApp through Meta's Cloud API only. A WhatsApp QR or linked-device connection is not available. Nod only messages you. Check the WhatsApp terms before you connect.
 
-Replies keep their bold text, lists, links, quotes, and code. A table arrives as one short labelled list per row. On Telegram, names of `.md`, `.py`, `.sh`, `.java`, `.zip` and `.mov` files show as code, so they don't open as web links. On WhatsApp, a literal `*`, `_` or `~` pair shows as code, so it doesn't turn into formatting. A long reply arrives as several messages. If a file doesn't arrive, open Nod to get it. When the model can't write a required notice, even on a second try, that channel message stays blocked and isn't retried later.
+Replies keep their bold text, lists, links, quotes, and code. A table arrives as one short labelled list per row. On Telegram, names of `.md`, `.py`, `.sh`, `.java`, `.zip` and `.mov` files show as code, so they don't open as web links. On WhatsApp, a literal `*`, `_` or `~` pair shows as code, so it doesn't turn into formatting. Open Nod to get files. When the model can't write a required notice, even on a second try, that channel message stays blocked and isn't retried later.
 
 ## Set up a channel
 
@@ -81,11 +81,11 @@ This setup works without a public callback URL. Nod receives Telegram messages b
 
 </Steps>
 
-Nod ignores groups, status updates, other senders, media and message history. It answers text only, and shortens a reply longer than 4,096 characters. Your other chats stay outside the Nod conversation.
+Nod ignores groups, status updates, other senders and message history. It answers text only, and shortens a reply longer than 4,096 characters. Your other chats stay outside the Nod conversation.
 
 Closing an unfinished setup cancels that setup. Select **Disconnect** to remove the saved credentials.
 
-The Cloud API replies only within 24 hours of your last message. Its file support is limited: open Nod to get files.
+The Cloud API replies only within 24 hours of your last message. It sends text only: open Nod to get files.
 
 :::caution[Use a protected server]
 Cloud API mode needs a [self-hosted server](/deploy/self-host/) with public HTTPS, or a proxy exposing only `/api/webhooks/whatsapp` from a local install. It accepts text only.
@@ -96,39 +96,25 @@ Cloud API mode needs a [self-hosted server](/deploy/self-host/) with public HTTP
 
 ## Files and voice messages
 
-In Nod chat, audio has an inline player with a waveform, play and pause, seek, elapsed time and playback speed. The waveform is processed locally for Ogg Opus voice notes. Before decoding, Nod checks the stream, packet duration and page checksums. Long or unsupported audio can still play without a waveform.
+Telegram and WhatsApp carry text only in this build, in both directions. To give Nod a file or a recording, use [Nod chat](/use/chat/#send-an-audio-message).
 
-A sticker is a conversation message, not a request to review a file. Static and animated WebP stickers, Telegram TGS animations and WebM video stickers play inline. Animations pause outside the visible chat or when the app is hidden. The reduced-motion setting stops automatic playback. TGS playback uses a local canvas in a sandbox with no network access. Invalid or oversized animations keep their original download. Telegram's thumbnail can still help the model read a sticker; it does not appear as a second message card. A sticker sent as a reply stays linked to that message.
+| You send                                                                     | What Nod does                                                         |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| A photo, file, voice message, sticker, location or contact without a caption | Replies that it can't read the file here yet, and to attach it in Nod |
+| A file without a caption that the service lists as larger than 50 MB         | Replies that the file is too large for the channel                    |
+| A photo, file or voice message with a caption                                | Answers the caption only                                              |
 
-A file message sent before model setup gets a setup notice without a media download or transcription. If a chat model is connected but speech is not set up, Nod directs you to **Settings → Voice & audio** to connect a voice service or download free voices.
+:::caution[Nod skips a captioned file without saying so]
+When a file has a caption, Nod doesn't tell you that it ignored the file. Attach the file in Nod when the answer depends on it.
+:::
 
-With Telegram, send an image, document, video or audio file with your message. Captions stay with the file. Reply directly to a task message or its file to continue that task. A reply to a pending question goes to the session that asked it.
+Nod never downloads, transcribes or opens what you send in these apps. It saves only the file's name, type and listed size with your message. For a shared location or contact, it saves only that you sent one.
 
-You can send a photo or file without a caption. Nod uses its content and the conversation to respond, and can ask what you want when that is unclear. It does not add a request to review the file. PNG, JPEG and WebP images reach the selected model directly when it accepts images, within the runtime's [image limits](/how-it-works/agent-runtime/). If that model cannot read images, Nod looks for an image model in its connected service, then in your other connected services. That model receives the images and your current request. It sends a description to the selected chat model. The chat selection stays the same. If no image model is available, the files stay in the workspace and Nod can explain the missing capability. Other files remain in the workspace for file tools.
-
-Shared locations show their coordinates and place details in a map card. Select **View map** to load the map from [OpenStreetMap](https://www.openstreetmap.org). No map request runs before that click. A live-location share is a snapshot; Nod does not track later movements.
-
-Shared contacts show a contact card with the name, organization, title, phone numbers, email addresses, postal addresses and website text when present. The preview reads vCard 2.1, 3.0 and 4.0. It supports folded fields, quoted parameters, and quoted-printable names. Website fields do not open automatically. The original vCard stays available to download, including extra contacts and fields that the card preview does not show. A shared location or contact is data, not permission to contact a person or change an app.
-
-A `.vcf` reply can arrive as a native contact. Telegram supports one native card with a vCard of at most 2048 bytes; larger or grouped cards arrive as a file. A valid `location.json` reply can arrive as a native location. The [Telegram API](https://core.telegram.org/bots/api#sendcontact) defines its native contact limit.
-
-A message usually has one file. An animated Telegram sticker can include its original file and a model-only image preview. Album files arrive as separate messages and are not combined. The shared intake has a safety cap of ten files and 50 MB, and current adapters attach at most an original sticker and its preview. TGS previews accept Telegram's 64 KiB compressed limit, at most 4 MB after decompression, and a bounded vector structure. Telegram's hosted file API limits each incoming file to 20 MB. A voice message has a 25 MB limit. Nod checks the sender before it downloads a file. Files belong to your shared conversation workspace.
-
-Nod prepares at most four file messages at a time. If the channel is busy, send the message again after the current files finish. A caption and its transcript must fit within 100,000 characters. A failed save removes files that have no saved record.
-
-Recordings you make in Nod chat are transcribed by the first connected service in this order: OpenAI, ElevenLabs, OpenRouter, then the on-device model. The voice you choose for replies doesn't change this order. A connection marked as needing attention is not used. A ChatGPT or Claude subscription alone does not include cloud speech. Nod selects one service before sending audio; a failed request does not send the recording to another service.
-
-Nod uses `gpt-transcribe` on OpenAI, `openai/gpt-transcribe` on OpenRouter and `scribe_v2` on ElevenLabs. You can't change the transcription model, and your chat model doesn't affect it. Each recording can be up to 25 MB.
-
-Use text to approve an action. A file or voice attachment does not approve it.
+Use text to approve an action. A file or voice message doesn't approve it, but its caption counts as text.
 
 When Nod drafts a bug report, reply "send" to share its summary. A diagnostic report can only be added from the card in Nod on your computer. See [Report a bug](/use/chat/#report-a-bug).
 
-Ask Nod for a voice reply to get the answer as audio. On WhatsApp, open Nod to hear the reply. Choose a voice in **Settings → Voice & audio**, using a connected OpenAI, OpenRouter or ElevenLabs account, or downloaded free voices. Speech calls have usage records. Voice replies stop at the monthly spending limit; transcribing your own voice message doesn't, so you can still ask Nod to change the limit by voice. OpenRouter reports the transcription cost. Where OpenAI returns supported usage, Nod calculates an API-price estimate. A speech response without a known price shows **No price** in Usage.
-
-Nod sends files up to 50 MB each. Large, unavailable or refused files stay available in Nod, and the reply text still arrives. When Telegram refuses a file, the notice includes Telegram's reason. A reply too long for one message is shortened and ends with **Open Nod for the rest.** An approval question or numbered choices after it always stay. Nod shows typing status while work runs.
-
-For a short reply with one image, video or document, the text is its caption. Longer replies, voice replies and replies with several files send the text in a separate message.
+Replies are text too. Nod sends no files, images or spoken replies to Telegram or WhatsApp. Files it makes stay in Nod. A reply too long for one message is shortened and ends with **Open Nod for the rest.** An approval question or numbered choices after it always stay.
 
 ## Connection and delivery
 
@@ -171,7 +157,7 @@ sequenceDiagram
 
 Nod does not sign in to websites or fill Vault values for you. Use your own browser when a site asks for a password. See [Vault](/trust/vault/).
 
-A browser screenshot from Nod arrives as a chat attachment. The live page stays in Nod.
+Browser screenshots and the live page stay in Nod.
 
 ## While Nod works
 
@@ -205,7 +191,7 @@ These commands prepare a report without starting a task. Your selected model wri
 | `/usage`  | This month's spending and app actions, with a PDF statement |
 | `/memory` | A short summary of what Nod remembers, with the full export |
 
-Telegram receives the PDF and export as documents. With the WhatsApp Cloud API, open Nod to get them.
+Both channels receive text only, so open Nod to get the PDF or the export.
 
 Both channels have task controls. `/tasks` lists open tasks, with one message per task. Reply to a task message with `/status` to see its goal, steps and state, or `/stop` to stop only that task. `/stop` without a reply stops all active work and closes open tasks. Progress, questions and results stay linked to the same task. See [Track tasks](/use/schedules/).
 
