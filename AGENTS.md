@@ -17,9 +17,9 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.
 - Desktop releases follow [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx), including its video and highlights steps. Preparing a release does not authorize a merge or publication.
 
-## Subagents
+## Model
 
-- Delegated workers (subagents, forks of the task, review or search agents) run on Sonnet 5.5 at high effort, to keep token use down. Use another model or effort only when the owner asks for it.
+- All work on this repository runs on Sonnet 5.5, to keep token use down: the main session and every delegated worker (subagents, forks of the task, review or search agents). Workers run at high effort. A main session on a costlier model hands the work to Sonnet workers and only plans, checks and reports. Use another model or effort only when the owner asks for it.
 
 ## Code
 
