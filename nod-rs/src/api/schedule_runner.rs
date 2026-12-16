@@ -681,10 +681,21 @@ fn finish_run(
     release_active_run(store, &schedule_id, &turn_id);
     if status == "failed"
         && let Some(reason) = error_text.as_deref()
+        && !limit_already_told(store, &run, reason)
     {
         post_failure_notice(store, details.agent, &run, reason, None);
     }
     live.broadcast(&json!({ "type": "refresh" }));
+}
+
+fn limit_already_told(store: &Store, run: &Value, reason: &str) -> bool {
+    usage::is_limit_stop(reason)
+        && store
+            .matching_field("schedule-runs", "scheduleId", &[text(run, "scheduleId")])
+            .into_iter()
+            .filter(|earlier| text(earlier, "id") != text(run, "id"))
+            .max_by_key(|earlier| text(earlier, "createdAt"))
+            .is_some_and(|earlier| text(&earlier, "error") == reason)
 }
 
 fn release_active_run(store: &Store, schedule_id: &str, turn_id: &str) {
@@ -1910,5 +1921,57 @@ mod tests {
         ready_app(&upgraded, "app-1", "x");
         assert!(plan_first_brief(&upgraded, Utc::now()).is_none());
         assert!(upgraded.all("schedules").is_empty());
+    }
+
+    #[test]
+    fn at_the_monthly_limit_a_schedule_fails_before_the_model_and_tells_the_owner_once() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        crate::api::seed(&store);
+        let requests = usage::test_support::priced_model(&store);
+        usage::test_support::reach_limit(&store);
+        let id = "00000000-0000-4000-8000-0000000000a1";
+        let mut due = schedule(id, "2026-01-01T08:00:00Z");
+        due["title"] = json!("Digest");
+        store.put("schedules", id, &due).unwrap();
+        for expected in 1..=2 {
+            begin_now(
+                Arc::clone(&store),
+                Arc::clone(&live),
+                id,
+                store.get("schedules", id).unwrap(),
+                RunInput {
+                    scheduled_for: None,
+                    note: "",
+                    job_id: None,
+                    skipped: &[],
+                },
+            )
+            .expect("run");
+            let finished = || {
+                let runs = store.all("schedule-runs");
+                runs.len() == expected
+                    && runs.iter().all(|run| text(run, "status") != "running")
+                    && !claimed(id)
+            };
+            for _ in 0..500 {
+                if finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(finished());
+        }
+        assert!(requests.lock().unwrap().is_empty());
+        for run in store.all("schedule-runs") {
+            assert_eq!(text(&run, "status"), "failed");
+            assert!(text(&run, "error").contains("$25"), "{run}");
+        }
+        let notices = store
+            .all("messages")
+            .iter()
+            .filter(|message| !text(message, "scheduleRunId").is_empty())
+            .count();
+        assert_eq!(notices, 1);
     }
 }

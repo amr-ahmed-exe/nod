@@ -2,7 +2,6 @@ use super::memory::{learning, skills};
 use super::onboarding_offer::{Card, compose_cards, fixed_cards};
 use super::{apps, preferences_state, text, traces, trust};
 use crate::db::Store;
-use crate::llm;
 use crate::server::Live;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -306,15 +305,13 @@ pub(crate) fn mine(
 }
 
 fn complete(store: &Store, live: &Live, instructions: &str, input: &str) -> Result<String, String> {
-    let outcome = llm::complete_with_selection(
+    super::usage::background_call(
         store,
-        None,
-        None,
-        Some(instructions),
-        &[("user".to_string(), input.to_string())],
-    )?;
-    super::usage::record_llm_usage(store, live, None, "memory", "Find first ideas", &outcome);
-    Ok(outcome.text)
+        live,
+        &super::usage::ModelCall::new("memory", "Find first ideas"),
+        instructions,
+        input,
+    )
 }
 
 pub(crate) fn mine_connected(store: &Store, live: &Live) -> Option<(String, String, Vec<Value>)> {

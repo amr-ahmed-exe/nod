@@ -282,7 +282,7 @@ Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **
 
 This build has no public page for links to Nod screens, so a screen link in Telegram or WhatsApp doesn't open Nod. Open the named screen in Nod on your computer. Copied card text names the screen, such as `Nod > Usage`, instead of a link.
 
-You can also ask Nod to change supported settings from any channel. For example, ask it to use a connected model, for chat, schedules, one schedule, one task or its own work, set quiet hours, change the time zone or clock format, or set a spending limit. Nod uses its tools and reports the saved result. It asks when your request does not identify the target or value. Device settings, such as launch at login, still need the app.
+You can also ask Nod to change supported settings from any channel. For example, ask it to use a connected model, for chat, schedules, one schedule, one task or its own work, set quiet hours, or change the time zone or clock format. Nod uses its tools and reports the saved result. It asks when your request does not identify the target or value. Device settings, such as launch at login, still need the app.
 
 Links stay inline in the reply. Hover over a link, or focus it with the keyboard, to see its full address. Select a link, or press Enter while it is focused, to open its page. In the desktop app, right-click a link and choose **Copy link address** to copy its destination. Nod sends Telegram and WhatsApp replies with link previews turned off.
 

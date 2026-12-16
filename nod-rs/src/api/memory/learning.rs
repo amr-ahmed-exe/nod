@@ -1,5 +1,4 @@
 use super::*;
-use crate::llm;
 use crate::server::Live;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -662,22 +661,13 @@ fn ask_model(
     instructions: &str,
     input: &str,
 ) -> Result<String, String> {
-    let outcome = llm::complete_with_selection(
-        store,
-        None,
-        None,
-        Some(instructions),
-        &[("user".to_string(), input.to_string())],
-    )?;
-    super::super::usage::record_llm_usage(
+    super::super::usage::background_call(
         store,
         live,
-        None,
-        "memory",
-        "Learn from your messages",
-        &outcome,
-    );
-    Ok(outcome.text)
+        &super::super::usage::ModelCall::new("memory", "Learn from your messages"),
+        instructions,
+        input,
+    )
 }
 
 pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {

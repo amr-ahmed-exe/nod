@@ -3275,6 +3275,12 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
+    let limit_note = if owner_started {
+        super::usage::chat_limit_note(store)?
+    } else {
+        super::usage::stop_at_limit(store)?;
+        None
+    };
     let _lease = if holds_turn(thread) {
         None
     } else {
@@ -3288,6 +3294,12 @@ where
     if task_session {
         tools.push(super::task_handoff::session_spec());
     }
+    let limited_prompt =
+        limit_note.map(|note| format!("{}{note}", system_prompt.unwrap_or_default()));
+    if limited_prompt.is_some() {
+        tools.clear();
+    }
+    let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
     let mut tool_notes: Vec<String> = Vec::new();
     let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
@@ -4350,7 +4362,7 @@ pub fn model_alternative(models: &Value) -> Option<String> {
 }
 
 fn with_model_alternative(store: &Store, error: String) -> String {
-    if error.contains("connection is also set up") {
+    if error.contains("connection is also set up") || super::usage::is_limit_stop(&error) {
         return error;
     }
     match model_alternative(&super::models_state(store)) {
@@ -5856,5 +5868,44 @@ mod tests {
         assert_eq!(cancel_thread_turns(&store, "main-chat"), 2);
         assert!(store.exists("stopped-turns", "child"));
         assert!(!store.exists("stopped-turns", "unrelated"));
+    }
+
+    #[test]
+    fn at_the_monthly_limit_background_work_makes_no_model_call_and_chat_only_replies() {
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        let requests = super::super::usage::test_support::priced_model(&store);
+        let run = |turn: &str, owner_started: bool| {
+            run_agent_with_tools(
+                &store,
+                &Live::default(),
+                turn,
+                "limit-thread",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                owner_started,
+                false,
+                "Plan the week",
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), "Plan the week".to_string())],
+                |_| {},
+            )
+        };
+        assert!(run("before", false).is_ok());
+        assert!(requests.lock().unwrap()[0].contains("\"tools\""));
+        super::super::usage::test_support::reach_limit(&store);
+
+        let refused = run("background", false).err().expect("refused");
+        assert!(refused.contains("$25"), "{refused}");
+        assert_eq!(requests.lock().unwrap().len(), 1);
+
+        assert!(run("chat", true).is_ok());
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(!seen[1].contains("\"tools\""));
+        assert!(seen[1].contains("$25"));
     }
 }

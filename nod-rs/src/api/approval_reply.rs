@@ -164,24 +164,13 @@ fn model_classifier(store: &Arc<Store>, live: &Arc<Live>) -> impl Fn(&str) -> Op
         let live = Arc::clone(&live);
         let message = json!({ "reply": reply }).to_string();
         std::thread::spawn(move || {
-            let outcome = crate::llm::complete_with_selection(
+            let _ = sender.send(super::usage::recorded_call(
                 &store,
-                None,
-                None,
-                Some(INSTRUCTIONS),
-                &[("user".to_string(), message)],
-            );
-            if let Ok(done) = &outcome {
-                super::usage::record_llm_usage(
-                    &store,
-                    &live,
-                    None,
-                    "approval",
-                    "Read an approval reply",
-                    done,
-                );
-            }
-            let _ = sender.send(outcome.map(|done| done.text));
+                &live,
+                &super::usage::ModelCall::new("approval", "Read an approval reply"),
+                INSTRUCTIONS,
+                &message,
+            ));
         });
         match receiver.recv_timeout(CLASSIFY_DEADLINE) {
             Ok(Ok(answer)) => parse_classification(&answer),

@@ -1,5 +1,4 @@
 use super::*;
-use crate::llm;
 use crate::server::Live;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -337,24 +336,13 @@ fn ask_in_time(
     let instructions = instructions.to_string();
     let input = input.to_string();
     std::thread::spawn(move || {
-        let outcome = llm::complete_with_selection(
+        let outcome = super::super::usage::background_call(
             &store,
-            None,
-            None,
-            Some(&instructions),
-            &[("user".to_string(), input)],
-        )
-        .map(|outcome| {
-            super::super::usage::record_llm_usage(
-                &store,
-                &live,
-                None,
-                "memory",
-                "Recall memory for a message",
-                &outcome,
-            );
-            outcome.text
-        });
+            &live,
+            &super::super::usage::ModelCall::new("memory", "Recall memory for a message"),
+            &instructions,
+            &input,
+        );
         let _ = send.send(outcome);
     });
     receive
@@ -378,13 +366,6 @@ pub(crate) fn for_turn(
         return None;
     }
     let deadline = Instant::now() + Duration::from_secs(DEADLINE_SECONDS);
-    let limited = super::super::usage::monthly_limit_reached(store).unwrap_or_else(|error| {
-        eprintln!("Memory brief could not read the usage limit, so it skips the model: {error}");
-        true
-    });
-    if limited {
-        return build(store, bot_id, thread, current, request, None);
-    }
     build(
         store,
         bot_id,

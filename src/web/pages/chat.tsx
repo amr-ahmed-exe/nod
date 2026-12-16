@@ -3471,8 +3471,8 @@ export function Chat({
             })()}
           {spendingPaused && trust?.limit && (
             <Notice kind="info">
-              You reached your {money(trust.limit.monthlyUsd)} monthly spending limit. Raise or
-              remove it in <a href="/usage">Usage</a>, or ask Nod here.
+              You reached your {money(trust.limit.monthlyUsd)} monthly spending limit. Nod can reply
+              but can't do any work. Raise or remove it in <a href="/usage">Usage</a>.
             </Notice>
           )}
           <div

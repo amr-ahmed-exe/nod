@@ -1,6 +1,6 @@
 use super::{Ctx, Reply, text};
 use crate::db::Store;
-use crate::llm::CompletionOutcome;
+use crate::llm::{CompletionOutcome, StreamEvent};
 use crate::server::Live;
 use crate::util::{days_in_month, iso, iso_now, now, parse_iso, uuid, zone};
 use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
@@ -76,7 +76,11 @@ pub fn record_llm_usage(
     title: &str,
     outcome: &CompletionOutcome,
 ) {
-    record_usage(store, live, turn_id, source, title, outcome, None);
+    let call = ModelCall {
+        turn_id,
+        ..ModelCall::new(source, title)
+    };
+    record_usage(store, live, &call, outcome, None);
 }
 
 pub fn record_unfinished_usage(
@@ -88,26 +92,79 @@ pub fn record_unfinished_usage(
     outcome: &CompletionOutcome,
     error: &str,
 ) {
-    record_usage(
+    let call = ModelCall {
+        turn_id: Some(turn_id),
+        ..ModelCall::new(source, title)
+    };
+    record_usage(store, live, &call, outcome, Some(error));
+}
+
+#[derive(Clone, Copy)]
+pub struct ModelCall<'a> {
+    pub turn_id: Option<&'a str>,
+    pub source: &'a str,
+    pub title: &'a str,
+    pub channel: &'a str,
+}
+
+impl<'a> ModelCall<'a> {
+    pub fn new(source: &'a str, title: &'a str) -> Self {
+        Self {
+            turn_id: None,
+            source,
+            title,
+            channel: "desktop",
+        }
+    }
+}
+
+pub fn recorded_call(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+) -> Result<String, String> {
+    let outcome = crate::llm::complete_with_selection_stream(
         store,
-        live,
-        Some(turn_id),
-        source,
-        title,
-        outcome,
-        Some(error),
-    );
+        None,
+        None,
+        Some(system),
+        &[("user".to_string(), input.to_string())],
+        |event| {
+            if let StreamEvent::Unfinished { outcome, error } = event {
+                record_usage(store, live, call, outcome, Some(error));
+            }
+        },
+    )?;
+    record_usage(store, live, call, &outcome, None);
+    Ok(outcome.text)
+}
+
+pub fn background_call(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+) -> Result<String, String> {
+    stop_at_limit(store)?;
+    recorded_call(store, live, call, system, input)
 }
 
 fn record_usage(
     store: &Store,
     live: &Live,
-    turn_id: Option<&str>,
-    source: &str,
-    title: &str,
+    call: &ModelCall<'_>,
     outcome: &CompletionOutcome,
     error: Option<&str>,
 ) {
+    let ModelCall {
+        turn_id,
+        source,
+        title,
+        channel,
+    } = *call;
     let CompletionOutcome {
         provider,
         model_id,
@@ -138,7 +195,7 @@ fn record_usage(
     doc.insert("at".to_string(), json!(at));
     doc.insert("title".to_string(), json!(clean_title));
     doc.insert("source".to_string(), json!(source));
-    doc.insert("channel".to_string(), json!("desktop"));
+    doc.insert("channel".to_string(), json!(channel));
     doc.insert("provider".to_string(), json!(provider));
     doc.insert("model".to_string(), json!(model_id));
     doc.insert(
@@ -211,13 +268,94 @@ fn turn_origin(store: &Store, turn_id: &str) -> (Option<String>, Option<String>)
     (schedule.clone(), schedule)
 }
 
+const LIMIT_STOP: &str = "You reached your monthly spending limit of ";
+
+pub fn is_limit_stop(error: &str) -> bool {
+    error.starts_with(LIMIT_STOP)
+}
+
+pub fn stop_at_limit(store: &Store) -> Result<(), String> {
+    match reached_limit(store) {
+        Ok(None) => Ok(()),
+        Ok(Some(monthly)) => Err(format!(
+            "{LIMIT_STOP}{}. Raise or remove it in [Usage](/usage), then try again.",
+            dollars(monthly)
+        )),
+        Err(error) => Err(format!(
+            "The monthly spending limit could not be read, so the model was not called: {error}"
+        )),
+    }
+}
+
+pub fn chat_limit_note(store: &Store) -> Result<Option<String>, String> {
+    Ok(reached_limit(store)?.map(|monthly| {
+        format!(
+            "\n\n[MONTHLY SPENDING LIMIT REACHED]\nThe owner's monthly spending limit of {} is reached, so you have no tools and can do no work in this reply. Do not claim or promise any work, and output no <nod-page> or schedule directive. Reply briefly: say that the limit is reached and that the owner can raise or remove it in Settings > Usage in the Nod app, then send the request again. You cannot change the limit.",
+            dollars(monthly)
+        )
+    }))
+}
+
+pub fn task_check_in(store: &Store, turns: &[Value]) -> Result<Option<String>, String> {
+    let limit = match store
+        .try_setting(LIMIT_SETTING)?
+        .as_ref()
+        .and_then(|setting| setting.get("taskUsd"))
+    {
+        Some(Value::Null) => return Ok(None),
+        Some(value) => value.as_f64().unwrap_or(DEFAULT_TASK_USD),
+        None => DEFAULT_TASK_USD,
+    };
+    let Some(since) = turns
+        .iter()
+        .filter(|turn| !flag_of(turn, "planned"))
+        .map(|turn| text(turn, "createdAt"))
+        .max()
+    else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = turns
+        .iter()
+        .filter(|turn| text(turn, "createdAt") >= since)
+        .map(|turn| text(turn, "id"))
+        .collect();
+    let usage = store.try_matching_field(USAGE, "turnId", &ids)?;
+    let spent: f64 = usage.iter().map(billed_cost).sum();
+    if spent < limit {
+        return Ok(None);
+    }
+    let plan: f64 = usage.iter().filter(|doc| is_plan(doc)).map(estimate).sum();
+    let plan = if plan > 0.0 {
+        format!(", {} of it covered by your plan", dollars(plan))
+    } else {
+        String::new()
+    };
+    Ok(Some(format!(
+        "used {} since your last message{plan}, past its {} check-in",
+        dollars(spent),
+        dollars(limit)
+    )))
+}
+
+fn dollars(usd: f64) -> String {
+    if usd.fract() == 0.0 {
+        format!("${usd:.0}")
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
 pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
+    Ok(reached_limit(store)?.is_some())
+}
+
+fn reached_limit(store: &Store) -> Result<Option<f64>, String> {
     let Some(monthly) = store
         .try_setting(LIMIT_SETTING)?
         .filter(Value::is_object)
         .and_then(|value| number_of(&value, "monthlyUsd"))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let start = month_start(store);
     let day = (start - chrono::Duration::days(2))
@@ -227,9 +365,9 @@ pub fn monthly_limit_reached(store: &Store) -> Result<bool, String> {
         .on_or_after_day(USAGE, &["at", "createdAt", "startedAt"], &day)?
         .iter()
         .filter(|doc| time_of(doc).is_some_and(|at| at >= start))
-        .map(billed_cost)
+        .map(spent_cost)
         .sum();
-    Ok(spent >= monthly)
+    Ok((spent >= monthly).then_some(monthly))
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -2692,6 +2830,64 @@ fn csv_cell(value: &str) -> String {
 }
 
 #[cfg(test)]
+pub(super) mod test_support {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    pub fn priced_model(store: &Store) -> Arc<Mutex<Vec<String>>> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Mock",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{
+                        "id": "m", "name": "M",
+                        "pricing": { "input": 1.0, "output": 2.0 }
+                    }],
+                    "key": "sk-mock"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        std::thread::spawn(move || {
+            while let Ok(mut request) = server.recv() {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                seen.lock().unwrap().push(body);
+                let chunk = json!({
+                    "choices": [{ "delta": { "content": "A short answer." } }],
+                    "usage": { "prompt_tokens": 1000, "completion_tokens": 100 }
+                });
+                let mut response =
+                    tiny_http::Response::from_string(format!("data: {chunk}\n\ndata: [DONE]\n\n"));
+                response.add_header(
+                    tiny_http::Header::from_bytes("Content-Type", "text/event-stream").unwrap(),
+                );
+                let _ = request.respond(response);
+            }
+        });
+        requests
+    }
+
+    pub fn reach_limit(store: &Store) {
+        store.set_setting(LIMIT_SETTING, &json!({ "monthlyUsd": 25 }));
+        store
+            .put(
+                USAGE,
+                "spent",
+                &json!({ "id": "spent", "at": iso_now(), "source": "chat", "costUsd": 30.0 }),
+            )
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::runtime::RuntimeManager;
@@ -3501,5 +3697,21 @@ mod tests {
         ))
         .expect("handled");
         assert_eq!(rejected.status, 400);
+    }
+
+    #[test]
+    fn plan_usage_never_reaches_the_monthly_limit_and_paid_usage_does() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(LIMIT_SETTING, &json!({ "monthlyUsd": 25 }));
+        store
+            .put(
+                USAGE,
+                "plan",
+                &json!({ "id": "plan", "at": iso_now(), "costUsd": null, "estimateUsd": 90.0 }),
+            )
+            .unwrap();
+        assert_eq!(monthly_limit_reached(&store), Ok(false));
+        test_support::reach_limit(&store);
+        assert_eq!(monthly_limit_reached(&store), Ok(true));
     }
 }

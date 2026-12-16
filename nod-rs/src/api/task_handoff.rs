@@ -892,7 +892,28 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             .and_then(Value::as_u64)
             .unwrap_or(0);
         let capped = wakes >= MAX_PLANNED_WAKES;
-        let queued = !capped
+        let check_in = match store
+            .try_matching_field("turns", "taskId", std::slice::from_ref(&id))
+            .and_then(|turns| usage::task_check_in(store, &turns))
+        {
+            Ok(check_in) => check_in,
+            Err(error) => {
+                eprintln!("Could not read what task {id} spent, so its check waits: {error}");
+                continue;
+            }
+        };
+        let stopped = if capped {
+            Some(format!(
+                "is still open. It stopped planning checks after {MAX_PLANNED_WAKES} in a row; reply to continue."
+            ))
+        } else {
+            check_in.map(|spent| {
+                format!(
+                    "{spent}. It paused before its next step. Reply to keep going, or tell me to stop it."
+                )
+            })
+        };
+        let queued = stopped.is_none()
             && queue_turn(store, &id, true, &turn_id).unwrap_or_else(|error| {
                 eprintln!("Could not queue the planned check of task {id}: {error}");
                 false
@@ -909,14 +930,11 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
                 Ok(Some(next))
             })
             .is_ok();
-        if capped && cleared {
+        if let Some(reason) = stopped.filter(|_| cleared) {
             post_task_message(
                 store,
                 &task,
-                &format!(
-                    "\u{201c}{}\u{201d} is still open. It stopped planning checks after {MAX_PLANNED_WAKES} in a row; reply to continue.",
-                    text(&task, "title")
-                ),
+                &format!("\u{201c}{}\u{201d} {reason}", text(&task, "title")),
             );
             woke = true;
         }
@@ -1581,5 +1599,87 @@ mod tests {
         let closed = call_with(&store, finish);
         assert!(!closed.is_error, "{}", closed.content);
         assert_eq!(store.get("tasks", &id).unwrap()["state"], json!("done"));
+    }
+
+    fn started_task(store: &Store) -> String {
+        let started = call_with(
+            store,
+            json!({ "action": "start", "title": "Flights", "doneWhen": "Options listed", "message": "On it." }),
+        );
+        assert!(!started.is_error, "{}", started.content);
+        text(&store.all("tasks")[0], "id")
+    }
+
+    #[test]
+    fn at_the_monthly_limit_a_task_makes_no_model_call_and_stays_open() {
+        let store = Store::open_in_memory().unwrap();
+        let requests = usage::test_support::priced_model(&store);
+        usage::test_support::reach_limit(&store);
+        let id = started_task(&store);
+        let turn = store.all("turns")[0].clone();
+        run_turn(&store, &Live::default(), &turn);
+        assert!(requests.lock().unwrap().is_empty());
+        let turn = store.get("turns", &text(&turn, "id")).unwrap();
+        assert_eq!(text(&turn, "status"), "failed");
+        assert!(text(&turn, "error").contains("$25"), "{turn}");
+        assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "open");
+    }
+
+    #[test]
+    fn a_task_past_its_check_in_asks_once_and_a_reply_starts_the_count_again() {
+        let store = Store::open_in_memory().unwrap();
+        let id = started_task(&store);
+        let spend = |turn: &str, cost: Value, estimate: f64| {
+            let entry = uuid();
+            store
+                .put(
+                    "usage_entries",
+                    &entry,
+                    &json!({ "id": entry, "at": iso_now(), "turnId": turn, "costUsd": cost, "estimateUsd": estimate }),
+                )
+                .unwrap();
+        };
+        let day = std::cell::Cell::new(0);
+        let plan_check = || {
+            settle_all(&store);
+            day.set(day.get() + 1);
+            call_with(
+                &store,
+                json!({ "action": "update", "id": id, "nextCheck": format!("2020-01-0{}T00:00:00.000Z", day.get()) }),
+            );
+            assert!(resume_due(&store, crate::util::now()));
+        };
+        let counts = || (store.all("turns").len(), store.all("messages").len());
+        let first = text(&store.all("turns")[0], "id");
+        spend(&first, json!(3.0), 0.0);
+        spend("another-turn", json!(50.0), 0.0);
+        let (turns, messages) = counts();
+        plan_check();
+        assert_eq!(counts(), (turns + 1, messages));
+
+        spend(&first, Value::Null, 2.5);
+        plan_check();
+        assert_eq!(counts(), (turns + 1, messages + 1));
+        assert!(store.get("tasks", &id).unwrap()["nextCheck"].is_null());
+        assert!(!resume_due(&store, crate::util::now()));
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        call_with(
+            &store,
+            json!({ "action": "reply", "ids": [id], "request": "Keep going" }),
+        );
+        assert_eq!(counts().0, turns + 2);
+        plan_check();
+        assert_eq!(counts(), (turns + 3, messages + 1));
+
+        let latest = store
+            .all("turns")
+            .into_iter()
+            .max_by_key(|turn| text(turn, "createdAt"))
+            .unwrap();
+        spend(&text(&latest, "id"), json!(50.0), 0.0);
+        store.set_setting("trust_limit", &json!({ "taskUsd": null }));
+        plan_check();
+        assert_eq!(counts(), (turns + 4, messages + 1));
     }
 }
