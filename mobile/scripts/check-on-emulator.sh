@@ -20,7 +20,7 @@ wait_for() {
   echo "The screen never showed: $1"
   screen | grep -oE '(text|content-desc)="[^"]+"' || true
   cat "$work/link/log.txt"
-  adb logcat -d | grep -iE 'nod|tauri|rust|chromium|AndroidRuntime' | tail -60 || true
+  adb logcat -d | grep -iE 'nod\.preview|tauri|RustStdout|chromium|camera' | tail -40 || true
   return 1
 }
 tap() {
@@ -38,16 +38,21 @@ tap() {
 }
 
 no_crash() {
-  local crashes
-  crashes=$(adb logcat -b crash -d; adb logcat -d | grep 'panicked at' || true)
-  if [ -n "$crashes" ] && ! [[ "$crashes" =~ ^-+\ beginning\ of\ crash$ ]]; then
-    echo "$crashes"
+  local log
+  log=$(adb logcat -b main,crash -d)
+  if [[ "$log" == *"Process: $app,"* || "$log" == *"panicked at"* ]]; then
+    grep -A 25 -E "Process: $app,|panicked at" <<< "$log" || true
     shot "crashed"
     return 1
   fi
-  adb shell pidof "$app" > /dev/null || { echo "The app closed."; shot "closed"; return 1; }
+  if ! adb shell pidof "$app" > /dev/null; then
+    echo "The app closed."
+    shot "closed"
+    return 1
+  fi
 }
 
+adb shell settings put global hide_error_dialogs 1
 adb install -r "$work/nod.apk"
 adb logcat -b all -c
 adb shell am start -W -n "$app/.MainActivity"
