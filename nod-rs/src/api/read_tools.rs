@@ -41,6 +41,19 @@ pub fn overlap(calls: &[ToolCallRequest]) -> Vec<bool> {
         .collect()
 }
 
+fn same_call_runs(calls: &[&ToolCallRequest]) -> Vec<usize> {
+    (0..calls.len())
+        .map(|index| {
+            (0..index)
+                .find(|earlier| {
+                    calls[*earlier].name == calls[index].name
+                        && calls[*earlier].arguments == calls[index].arguments
+                })
+                .unwrap_or(index)
+        })
+        .collect()
+}
+
 pub struct Reads<'a> {
     pub store: &'a Store,
     pub live: &'a Live,
@@ -137,10 +150,14 @@ impl Reads<'_> {
     }
 
     pub fn run_all(&self, calls: &[&ToolCallRequest]) -> Vec<ToolExecResult> {
-        std::thread::scope(|scope| {
-            let started: Vec<_> = calls
+        let served = same_call_runs(calls);
+        let first: Vec<usize> = (0..calls.len())
+            .filter(|index| served[*index] == *index)
+            .collect();
+        let finished: Vec<ToolExecResult> = std::thread::scope(|scope| {
+            let started: Vec<_> = first
                 .iter()
-                .map(|call| scope.spawn(|| self.run(call)))
+                .map(|index| scope.spawn(|| self.run(calls[*index])))
                 .collect();
             started
                 .into_iter()
@@ -150,6 +167,39 @@ impl Reads<'_> {
                         .unwrap_or_else(|_| tool_error("The tool stopped before it finished."))
                 })
                 .collect()
-        })
+        });
+        served
+            .iter()
+            .map(|run| {
+                let at = first
+                    .iter()
+                    .position(|index| index == run)
+                    .unwrap_or_default();
+                finished[at].clone()
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_calls_of_one_batch_share_one_run() {
+        let call = |name: &str, path: &str| ToolCallRequest {
+            id: "c".to_string(),
+            name: name.to_string(),
+            arguments: json!({ "path": path }),
+        };
+        let calls = [
+            call("workspace_read", "a.md"),
+            call("workspace_read", "b.md"),
+            call("workspace_read", "a.md"),
+            call("workspace_ls", "a.md"),
+            call("workspace_read", "a.md"),
+        ];
+        let refs: Vec<&ToolCallRequest> = calls.iter().collect();
+        assert_eq!(same_call_runs(&refs), vec![0, 1, 0, 3, 0]);
     }
 }

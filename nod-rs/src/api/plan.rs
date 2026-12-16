@@ -99,11 +99,18 @@ pub fn current(turn_id: &str) -> Vec<Value> {
 }
 
 pub fn take(turn_id: &str) -> Vec<Value> {
-    plans()
+    let mut items = plans()
         .lock()
         .ok()
         .and_then(|mut held| held.remove(turn_id))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for item in items
+        .iter_mut()
+        .filter(|item| item["status"] == json!("doing"))
+    {
+        item["status"] = json!("open");
+    }
+    items
 }
 
 pub fn reminder(turn_id: &str) -> Option<String> {
@@ -159,6 +166,18 @@ mod tests {
         .unwrap();
         assert_eq!(current("turn-plan").len(), 1);
         assert_eq!(take("turn-plan")[0]["text"], json!("Write it"));
+        set(
+            "turn-plan",
+            &plan(json!([
+                { "text": "Read", "status": "done" },
+                { "text": "Write", "status": "doing" }
+            ])),
+        )
+        .unwrap();
+        assert_eq!(current("turn-plan")[1]["status"], json!("doing"));
+        let settled = take("turn-plan");
+        assert_eq!(settled[0]["status"], json!("done"));
+        assert_eq!(settled[1]["status"], json!("open"));
         assert!(current("turn-plan").is_empty());
     }
 

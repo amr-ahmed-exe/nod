@@ -18,7 +18,15 @@ export function PlanList({ items }: { items: PlanItem[] }) {
         {items.map((item, index) => (
           <li key={index} data-status={item.status}>
             {item.status === 'open' ? (
-              <span className="plan-open" aria-hidden="true" />
+              <svg
+                className="task-mark"
+                viewBox="0 0 32 32"
+                width={18}
+                height={18}
+                aria-hidden="true"
+              >
+                <circle className="task-mark-ring task-mark-open" cx="16" cy="16" r="10" />
+              </svg>
             ) : (
               <TaskMark
                 size={18}

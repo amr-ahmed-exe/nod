@@ -561,6 +561,7 @@ type MessageRowActions = {
   stopTask(taskId: string): Promise<void>;
   retry(message: Message): void;
   recover(useAlternative: boolean): void;
+  continueWork(): void;
   choose(message: Message, value: string): Promise<boolean>;
   answer(message: Message, value: string, answer: QuestionAnswer): Promise<boolean | 'unavailable'>;
   dismiss(message: Message): Promise<boolean>;
@@ -617,7 +618,12 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   taskStopped: boolean;
   answersDisabled: boolean;
   canRetry: boolean;
-  recovery?: { tryAgain: boolean; alternative?: string; disabled: boolean };
+  recovery?: {
+    tryAgain: boolean;
+    continueWork: boolean;
+    alternative?: string;
+    disabled: boolean;
+  };
   chosenText?: string;
   canChoose: boolean;
   canPass: boolean;
@@ -668,6 +674,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
         recovery
           ? {
               ...(recovery.tryAgain ? { tryAgain: () => actionsRef.current.recover(false) } : {}),
+              ...(recovery.continueWork
+                ? { continueWork: () => actionsRef.current.continueWork() }
+                : {}),
               ...(recovery.alternative
                 ? {
                     alternative: {
@@ -1233,18 +1242,25 @@ export function Chat({
     !beforeLast.cardAnswer
       ? beforeLast.text
       : undefined;
+  const continueText =
+    connected && !working ? state.turns.find((turn) => turn.resume)?.resume : undefined;
   const cardRecovery =
     modelFailed && !state.configuration.modelIssue && describeModelFailure(lastMessage.text)
       ? {
           tryAgain: Boolean(failedRequest),
+          continueWork: Boolean(continueText),
           ...(modelAdvice && state.configuration.modelAlternative
             ? { alternative: state.configuration.modelAlternative.label }
             : {}),
           disabled: recovering || working || sending,
         }
       : undefined;
-  const continueText =
-    connected && !working ? state.turns.find((turn) => turn.resume)?.resume : undefined;
+  const recoveryNotice =
+    state.configuration.llmReady &&
+    !state.chatRecovery &&
+    !cardRecovery &&
+    (state.configuration.modelIssue ||
+      (modelFailed && (failedRequest || (modelAdvice && state.configuration.modelAlternative))));
   const chatWork = connected
     ? live.find((item) => !item.background && !item.taskId && !item.runId)
     : undefined;
@@ -2702,6 +2718,9 @@ export function Chat({
     recover(useAlternative) {
       void recover(useAlternative ? state.configuration.modelAlternative : undefined);
     },
+    continueWork() {
+      if (continueText) void send(continueText, [], null);
+    },
     retry(message) {
       void send(
         'Continue',
@@ -3433,7 +3452,7 @@ export function Chat({
                 Checking your model connection…
               </div>
             )}
-          {continueText && (
+          {continueText && !cardRecovery && !recoveryNotice && (
             <div className="chat-continue">
               <Button
                 type="button"
@@ -3447,12 +3466,7 @@ export function Chat({
               </Button>
             </div>
           )}
-          {state.configuration.llmReady &&
-            !state.chatRecovery &&
-            !cardRecovery &&
-            (state.configuration.modelIssue ||
-              (modelFailed &&
-                (failedRequest || (modelAdvice && state.configuration.modelAlternative)))) &&
+          {recoveryNotice &&
             (() => {
               const issueSummary = state.configuration.modelIssue
                 ? describeModelFailure(state.configuration.modelIssue.reason)
@@ -3465,6 +3479,28 @@ export function Chat({
                       : `Your model connection needs attention: ${state.configuration.modelIssue.reason.replace(/(?<![.!?])$/, '.')}`
                     : 'Your model’s last request failed.'}
                   <span className="notice-actions">
+                    {continueText && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={recovering || working || sending}
+                        onClick={() => void send(continueText, [], null)}
+                      >
+                        <Play size={14} aria-hidden="true" />
+                        Continue
+                      </Button>
+                    )}
+                    {failedRequest && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={recovering || working || sending}
+                        onClick={() => void recover()}
+                      >
+                        Try again
+                      </Button>
+                    )}
                     {modelAdvice && state.configuration.modelAlternative && (
                       <Button
                         type="button"
@@ -3474,17 +3510,6 @@ export function Chat({
                         onClick={() => void recover(state.configuration.modelAlternative)}
                       >
                         Use {state.configuration.modelAlternative.label}
-                      </Button>
-                    )}
-                    {failedRequest && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={recovering || working || sending}
-                        onClick={() => void recover()}
-                      >
-                        Try again
                       </Button>
                     )}
                     {modelAdvice && <a href="/settings/models">{appPages['/settings/models']}</a>}

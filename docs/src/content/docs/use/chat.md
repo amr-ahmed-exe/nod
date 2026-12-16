@@ -166,7 +166,7 @@ Routine activity stays in the live line. Time passing alone does not trigger ano
 
 ### The plan
 
-For work with three or more real steps, Nod can show a short checklist under its reply while it works. Each step is **Not started**, **In progress**, **Done** or **Blocked**, and the list updates as Nod goes. It stays with the finished reply. The list is for you to follow along: it changes nothing and gives Nod no permission to act. If Nod ends its reply while steps are still open and none is blocked, the server asks it once to finish them or mark them blocked. It doesn't ask when Nod is waiting on your answer or a card, or after you press **Stop**.
+For work with three or more real steps, Nod can show a short checklist under its reply while it works. Each step is **Not started**, **In progress**, **Done** or **Blocked**, and the list updates as Nod goes. It stays with the finished reply, and a step that was in progress when the reply ended is saved as **Not started**. The list is for you to follow along: it changes nothing and gives Nod no permission to act. If Nod ends its reply while steps are still open and none is blocked, the server asks it once to finish them or mark them blocked. It doesn't ask when Nod is waiting on your answer or a card, or after you press **Stop**.
 
 ### What Nod did
 
@@ -178,7 +178,7 @@ Work ends with an answer, a question, or a short message saying what stopped it.
 
 In the web and desktop apps, if Nod cannot recover from a context error, a small banner offers **Restart chat**. Select it, then send your request again. Nod starts with fresh model context. Your messages, files, saved memory, connections and independent tasks stay. Earlier messages remain available through chat search. Restart does not repeat the failed request or any action it started.
 
-After a request fails or you stop it, a **Continue** button appears above the message box when Nod did some work first, or when you stopped it. Select it to send a normal message that asks Nod to carry on from what is left without repeating the steps that finished. It names any action that failed partway or whose result is uncertain as something to check first. Nothing continues by itself. The message names no address or command, so it doesn't approve any action; Nod still asks as usual.
+After a request fails or you stop it, a **Continue** button appears when Nod did some work first, or when you stopped it. After a model failure it is the first button in the notice about the failed request, before **Try again**; after a stop it sits above the message box. Select it to send a normal message that asks Nod to carry on from what is left without repeating the steps that finished. It names any action that failed partway or whose result is uncertain as something to check first. Nothing continues by itself. The message names no address or command, so it doesn't approve any action; Nod still asks as usual.
 
 The banner appears only after automatic recovery fails and the chat has stopped. It is hidden when you start another chat request. Connection, access and quota errors keep their specific error and recovery steps.
 

@@ -50,6 +50,7 @@ export function NoticeDetails({ children }: { children: string }) {
 }
 
 export type ModelRecovery = {
+  continueWork?: () => void;
   tryAgain?: () => void;
   alternative?: { label: string; use: () => void };
   disabled: boolean;
@@ -59,12 +60,14 @@ export function ModelFailureCard({
   failure,
   alternative,
   onRetry,
+  onContinue,
   useAlternative,
   retryDisabled,
 }: {
   failure: ModelFailureSummary;
   alternative?: string;
   onRetry?: () => void;
+  onContinue?: () => void;
   useAlternative?: ModelRecovery['alternative'];
   retryDisabled?: boolean;
 }) {
@@ -81,15 +84,9 @@ export function ModelFailureCard({
       </p>
       <div className="chat-notice-actions">
         <ModelFailureFix failure={failure} />
-        {useAlternative && (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={retryDisabled}
-            onClick={useAlternative.use}
-          >
-            Use {useAlternative.label}
+        {onContinue && !blocked && (
+          <Button type="button" size="sm" disabled={retryDisabled} onClick={onContinue}>
+            Continue
           </Button>
         )}
         {onRetry && !blocked && (
@@ -101,6 +98,17 @@ export function ModelFailureCard({
             onClick={onRetry}
           >
             Try again
+          </Button>
+        )}
+        {useAlternative && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={retryDisabled}
+            onClick={useAlternative.use}
+          >
+            Use {useAlternative.label}
           </Button>
         )}
         {!blocked && (

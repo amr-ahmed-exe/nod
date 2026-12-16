@@ -5525,13 +5525,17 @@ mod tests {
 
     #[test]
     fn a_finished_or_blocked_plan_gets_no_reminder_and_stays_with_the_reply() {
-        for statuses in [["done", "done", "done"], ["done", "blocked", "open"]] {
+        for (statuses, saved) in [
+            (["done", "done", "done"], "done"),
+            (["done", "blocked", "open"], "blocked"),
+            (["done", "doing", "blocked"], "open"),
+        ] {
             let (store, live, handle) =
                 scripted_model(vec![plan_of(&statuses), MODEL_DONE.to_string()]);
             let reply = persisted_reply(&store, &live, "Do the three steps", false);
             assert_eq!(handle.join().unwrap().len(), 2);
             assert_eq!(reply["plan"].as_array().unwrap().len(), 3);
-            assert_eq!(reply["plan"][1]["status"], json!(statuses[1]));
+            assert_eq!(reply["plan"][1]["status"], json!(saved));
         }
     }
 

@@ -1147,6 +1147,7 @@ export const MessageBubble = memo(function MessageBubble({
               modelRecovery?.alternative ? undefined : modelFailureAlternative(message.text)
             }
             onRetry={modelRecovery?.tryAgain ?? (onRetry && !streaming ? onRetry : undefined)}
+            onContinue={modelRecovery?.continueWork}
             useAlternative={modelRecovery?.alternative}
             retryDisabled={answersDisabled || modelRecovery?.disabled}
           />

@@ -19,19 +19,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.plan-list li > :is(svg, .plan-open) {
+.plan-list li > svg {
   flex: none;
-  margin-block-start: 0;
-}
-.plan-list .plan-open {
-  box-sizing: border-box;
   width: 18px;
   height: 18px;
-  border: 1.5px solid var(--color-border);
-  border-radius: 50%;
 }
-.plan-list li > span:not(.plan-open, .sr-only) {
-  padding-block-start: 0;
+.plan-list .task-mark-open {
+  stroke: var(--color-border);
 }
 .plan-list li[data-status='doing'] {
   color: var(--color-text);
