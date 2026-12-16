@@ -366,6 +366,7 @@ fn proxy_request_once(
     method: &str,
     path_and_query: &str,
     body_bytes: &[u8],
+    read_secs: u64,
 ) -> Result<ProxyResponse, String> {
     let offset = proxy_clock_offset().lock().map(|g| *g).unwrap_or(0);
     let now_secs = SystemTime::now()
@@ -437,9 +438,23 @@ fn proxy_request_once(
                 body,
             })
         }
-        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
-            &format!("Could not reach app connection service: {t}"),
-        )),
+        Err(ureq::Error::Transport(t)) => {
+            let timed_out = std::error::Error::source(&t)
+                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+                .is_some_and(|cause| {
+                    matches!(
+                        cause.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    )
+                });
+            Err(if timed_out {
+                format!("The app connection service did not answer within {read_secs} seconds.")
+            } else {
+                crate::runtime::errors::redact_url_queries(&format!(
+                    "Could not reach app connection service: {t}"
+                ))
+            })
+        }
     }
 }
 
@@ -512,13 +527,27 @@ pub fn service_refusal(error: &str) -> Option<bool> {
 enum ProxyTimeouts {
     Quick,
     Status,
+    Execute,
 }
 
 impl ProxyTimeouts {
+    fn for_path(path_and_query: &str) -> Self {
+        let path = path_and_query.split('?').next().unwrap_or_default();
+        if ["/execute", "/execute_meta", "/search"]
+            .iter()
+            .any(|suffix| path.starts_with(SESSION_PATH) && path.ends_with(suffix))
+        {
+            Self::Execute
+        } else {
+            Self::Quick
+        }
+    }
+
     fn limits(self) -> (Duration, Duration) {
         match self {
             Self::Quick => (Duration::from_secs(8), Duration::from_secs(20)),
             Self::Status => (Duration::from_secs(3), Duration::from_secs(5)),
+            Self::Execute => (Duration::from_secs(8), Duration::from_secs(60)),
         }
     }
 }
@@ -546,7 +575,7 @@ fn proxy_signed_request(
         method,
         path_and_query,
         body,
-        ProxyTimeouts::Quick,
+        ProxyTimeouts::for_path(path_and_query),
     )
 }
 
@@ -607,6 +636,7 @@ fn proxy_signed_request_timed(
         method,
         path_and_query,
         &payload_bytes,
+        read.as_secs(),
     )?;
     if resp.status == 429 || resp.status == 503 {
         let retry_after = resp
@@ -638,6 +668,7 @@ fn proxy_signed_request_timed(
             method,
             path_and_query,
             &payload_bytes,
+            read.as_secs(),
         )?;
     }
 
@@ -658,9 +689,10 @@ fn proxy_signed_request_timed(
                 v.get("message")
                     .or_else(|| v.get("error"))
                     .and_then(Value::as_str)
+                    .or_else(|| v.pointer("/error/message").and_then(Value::as_str))
                     .map(str::to_string)
             })
-            .unwrap_or_else(|| resp.body.chars().take(240).collect());
+            .unwrap_or_else(|| resp.body.chars().take(800).collect());
         let code = serde_json::from_str::<Value>(&resp.body)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
@@ -3532,23 +3564,36 @@ fn start_mcp_oauth(
     }))
 }
 
-fn parse_mcp_json_rpc_response(body: &str) -> Result<Value, String> {
+fn parse_mcp_json_rpc_response(body: &str, id: Option<u64>) -> Result<Value, String> {
     let trimmed = body.trim();
     if trimmed.starts_with('{') {
         return serde_json::from_str(trimmed)
             .map_err(|e| format!("Invalid MCP JSON response: {e}"));
     }
-    let mut last_json: Option<Value> = None;
-    for line in trimmed.lines() {
-        let line = line.trim();
-        if let Some(data) = line.strip_prefix("data:") {
-            let payload = data.trim();
-            if let Ok(val) = serde_json::from_str::<Value>(payload) {
-                last_json = Some(val);
-            }
-        }
+    let events: Vec<Value> = trimmed
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("data:"))
+        .filter_map(|payload| serde_json::from_str::<Value>(payload.trim()).ok())
+        .filter(Value::is_object)
+        .collect();
+    let answered = |event: &Value| {
+        event.get("id").is_some_and(|found| !found.is_null())
+            && (event.get("result").is_some() || event.get("error").is_some())
+    };
+    let wanted = id.map(|id| json!(id));
+    if let Some(event) = events
+        .iter()
+        .find(|event| answered(event) && Some(&event["id"]) == wanted.as_ref())
+    {
+        return Ok(event.clone());
     }
-    last_json.ok_or_else(|| "Server did not return a valid MCP JSON-RPC response.".to_string())
+    if id.is_some() && events.iter().any(answered) {
+        return Err("The MCP server answered other requests but not this one.".to_string());
+    }
+    events
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| "Server did not return a valid MCP JSON-RPC response.".to_string())
 }
 
 pub(super) fn mcp_post(
@@ -3586,7 +3631,8 @@ pub(super) fn mcp_post(
             if text_body.trim().is_empty() {
                 return Ok((next_sid, json!({})));
             }
-            let val = parse_mcp_json_rpc_response(&text_body)?;
+            let val =
+                parse_mcp_json_rpc_response(&text_body, payload.get("id").and_then(Value::as_u64))?;
             if let Some(err) = val.get("error") {
                 return Err(format!("MCP error: {err}"));
             }
@@ -3603,7 +3649,7 @@ pub(super) fn mcp_post(
     }
 }
 
-const MOST_LISTED_TOOLS: usize = 200;
+const MOST_LISTED_TOOLS: usize = 500;
 const MOST_TOOL_NAME_CHARS: usize = 64;
 const TOOL_NAME_RULE: &str =
     "A tool name may use letters, digits, underscore, dash and dot, up to 64 characters.";
@@ -3636,6 +3682,82 @@ fn accepted_tool_name(name: &str) -> bool {
     false
 }
 
+const MCP_PROTOCOL: &str = "2025-03-26";
+const MOST_LIST_PAGES: usize = 10;
+
+struct McpSession<'a> {
+    agent: ureq::Agent,
+    endpoint: &'a str,
+    auth: &'a str,
+    token: &'a str,
+    session: Option<String>,
+}
+
+impl<'a> McpSession<'a> {
+    fn open(
+        agent: ureq::Agent,
+        endpoint: &'a str,
+        auth: &'a str,
+        token: &'a str,
+    ) -> Result<Self, String> {
+        let init = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": { "name": "nod", "version": "0.1.0" }
+            }
+        });
+        let (session, _) = mcp_post(&agent, endpoint, auth, token, None, &init)?;
+        let _ = mcp_post(
+            &agent,
+            endpoint,
+            auth,
+            token,
+            session.as_deref(),
+            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        );
+        Ok(Self {
+            agent,
+            endpoint,
+            auth,
+            token,
+            session,
+        })
+    }
+
+    fn request(&self, id: u64, method: &str, params: Value) -> Result<Value, String> {
+        mcp_post(
+            &self.agent,
+            self.endpoint,
+            self.auth,
+            self.token,
+            self.session.as_deref(),
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        )
+        .map(|(_, answer)| answer)
+    }
+
+    fn close(self) {
+        if let Some(session) = &self.session {
+            let mut request = self
+                .agent
+                .delete(self.endpoint)
+                .set("mcp-session-id", session);
+            if !self.token.is_empty() {
+                request = if self.auth == "x-api-key" {
+                    request.set("x-api-key", self.token)
+                } else {
+                    request.set("Authorization", &format!("Bearer {}", self.token))
+                };
+            }
+            let _ = request.call();
+        }
+    }
+}
+
 fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<Value>, String> {
     let agent = pinned_app_agent(
         endpoint,
@@ -3645,50 +3767,43 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
         Duration::from_secs(6),
         Duration::from_secs(15),
     )?;
-    let init_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "nod", "version": "0.1.0" }
+    let session = McpSession::open(agent, endpoint, auth, token)?;
+    let mut tools: Vec<Value> = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut failure = None;
+    for page in 0..MOST_LIST_PAGES {
+        let params = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        let answer = match session.request(2 + page as u64, "tools/list", params) {
+            Ok(answer) => answer,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        };
+        tools.extend(
+            answer
+                .pointer("/result/tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        cursor = answer
+            .pointer("/result/nextCursor")
+            .and_then(Value::as_str)
+            .filter(|next| !next.is_empty())
+            .map(str::to_string);
+        if cursor.is_none() || tools.len() >= MOST_LISTED_TOOLS {
+            break;
         }
-    });
-    let (session_id, _) = mcp_post(&agent, endpoint, auth, token, None, &init_req)?;
-
-    let notify_init = json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/initialized"
-    });
-    let _ = mcp_post(
-        &agent,
-        endpoint,
-        auth,
-        token,
-        session_id.as_deref(),
-        &notify_init,
-    );
-
-    let list_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/list",
-        "params": {}
-    });
-    let (_, list_resp) = mcp_post(
-        &agent,
-        endpoint,
-        auth,
-        token,
-        session_id.as_deref(),
-        &list_req,
-    )?;
-    let tools = list_resp
-        .pointer("/result/tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    }
+    session.close();
+    if let Some(error) = failure
+        && tools.is_empty()
+    {
+        return Err(error);
+    }
     if tools.is_empty() {
         return Err("The MCP server returned no tools.".to_string());
     }
@@ -4923,7 +5038,82 @@ pub fn failure_of(tool: &str, result: &Value) -> Option<CallError> {
     Some(CallError::Failed(message))
 }
 
-fn execute_failure(tool: &str, error: String) -> CallError {
+const SCHEMA_TTL: Duration = Duration::from_secs(15 * 60);
+const ADVERTISED_LIMIT: usize = 500;
+
+fn advertised_schemas() -> &'static Mutex<HashMap<String, (Value, Instant)>> {
+    static ADVERTISED: OnceLock<Mutex<HashMap<String, (Value, Instant)>>> = OnceLock::new();
+    ADVERTISED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_schema(tool: &str, schema: &Value) {
+    if let Ok(mut known) = advertised_schemas().lock() {
+        known.retain(|_, (_, at)| at.elapsed() < SCHEMA_TTL);
+        if known.len() >= ADVERTISED_LIMIT
+            && let Some(oldest) = known
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(name, _)| name.clone())
+        {
+            known.remove(&oldest);
+        }
+        known.insert(tool.to_string(), (schema.clone(), Instant::now()));
+    }
+}
+
+fn advertised_schema(tool: &str) -> Option<Value> {
+    let known = advertised_schemas().lock().ok()?;
+    known
+        .get(tool)
+        .filter(|(_, at)| at.elapsed() < SCHEMA_TTL)
+        .map(|(schema, _)| schema.clone())
+}
+
+fn missing_required(schema: &Value, input: &Value) -> Vec<String> {
+    let Some(args) = input.as_object() else {
+        return Vec::new();
+    };
+    let mut problems: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| args.get(*key).is_none_or(Value::is_null))
+        .map(str::to_string)
+        .collect();
+    for (key, property) in schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let allowed: Vec<&str> = property
+            .get("enum")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if property.get("type").and_then(Value::as_str) == Some("string")
+            && !allowed.is_empty()
+            && let Some(given) = args.get(key).and_then(Value::as_str)
+            && !allowed.contains(&given)
+        {
+            problems.push(format!("{key} (must be one of: {})", allowed.join(", ")));
+        }
+    }
+    problems
+}
+
+fn execute_failure(tool: &str, error: String, read_only: bool) -> CallError {
+    if error.starts_with("The app connection service did not answer within") {
+        return if read_only {
+            CallError::Failed(error)
+        } else {
+            CallError::Unknown(format!("{} The action may have run.", error))
+        };
+    }
     let status = error
         .strip_prefix("App connection service returned HTTP ")
         .and_then(|rest| rest.get(..3))
@@ -4999,6 +5189,15 @@ fn run_connected_call(
         if account_inactive(&conn) {
             return Err(CallError::NotRun(INACTIVE_REFUSAL.to_string()));
         }
+        if let Some(schema) = advertised_schema(tool_name) {
+            let problems = missing_required(&schema, &input);
+            if !problems.is_empty() {
+                return Err(CallError::NotRun(format!(
+                    "Missing or invalid argument(s): {}. No request was sent. Read the tool's schema with SEARCH_TOOLS.",
+                    problems.join(", ")
+                )));
+            }
+        }
         let account_id = text(&conn, "connectionId");
         let (proxy_origin, sid) =
             ensure_composio_proxy_session(store, Some(connection_id)).map_err(CallError::NotRun)?;
@@ -5014,7 +5213,13 @@ fn run_connected_call(
                 "account": account_id,
             })),
         )
-        .map_err(|error| execute_failure(tool_name, error))?;
+        .map_err(|error| {
+            execute_failure(
+                tool_name,
+                error,
+                super::trust::app_tool_read_only(&conn, tool_name),
+            )
+        })?;
         return match failure_of(tool_name, &res) {
             Some(error) => Err(error),
             None => Ok(res),
@@ -5025,6 +5230,20 @@ fn run_connected_call(
         .and_then(Value::as_str)
         .ok_or_else(|| CallError::NotRun("Missing MCP endpoint.".to_string()))?
         .to_string();
+    if let Some(schema) = conn
+        .get("toolSchemas")
+        .and_then(Value::as_array)
+        .and_then(|tools| tools.iter().find(|tool| text(tool, "name") == tool_name))
+        .and_then(|tool| tool.get("inputSchema"))
+    {
+        let problems = missing_required(schema, &input);
+        if !problems.is_empty() {
+            return Err(CallError::NotRun(format!(
+                "Missing or invalid argument(s): {}. No request was sent. Read the tool's schema with SEARCH_TOOLS.",
+                problems.join(", ")
+            )));
+        }
+    }
     let allow_local = conn
         .pointer("/accessPaths/0/local")
         .and_then(Value::as_bool)
@@ -5039,36 +5258,15 @@ fn run_connected_call(
         Duration::from_secs(30),
     )
     .map_err(CallError::NotRun)?;
-    let init_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "nod", "version": "0.1.0" }
-        }
-    });
-    let (session_id, _) = mcp_post(&agent, &endpoint, &auth, &token, None, &init_req)
+    let session = McpSession::open(agent, &endpoint, &auth, &token)
         .map_err(|e| CallError::NotRun(redact_secret(&e, &token)))?;
-    let call_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": tool_name,
-            "arguments": input
-        }
-    });
-    let (_, resp) = mcp_post(
-        &agent,
-        &endpoint,
-        &auth,
-        &token,
-        session_id.as_deref(),
-        &call_req,
-    )
-    .map_err(|e| mcp_call_failure(redact_secret(&e, &token)))?;
+    let answered = session.request(
+        2,
+        "tools/call",
+        json!({ "name": tool_name, "arguments": input }),
+    );
+    session.close();
+    let resp = answered.map_err(|e| mcp_call_failure(redact_secret(&e, &token)))?;
     let result = resp.get("result").cloned().unwrap_or(resp);
     let safe_str = redact_secret(&result.to_string(), &token);
     let value = match serde_json::from_str::<Value>(&safe_str) {
@@ -5123,12 +5321,7 @@ pub fn execute_approved_tool(
         Ok(result) => {
             let source = format!("{} {tool_name}", text(&connection, "slug"));
             let result = super::mail_screen::screen_from(store, live, "", &source, &result);
-            let shown = result.to_string();
-            let result = if shown.chars().count() > APPROVED_RESULT_CHARS {
-                Value::String(shown.chars().take(APPROVED_RESULT_CHARS).collect())
-            } else {
-                result
-            };
+            let result = super::result_bounds::bounded_json(&result, APPROVED_RESULT_CHARS);
             Ok(json!({ "ok": true, "result": result }))
         }
         Err(CallError::Unknown(error)) => {
@@ -5448,6 +5641,7 @@ fn hosted_tool_search(
         match schema {
             Some(schema) if schema.to_string().len() <= budget => {
                 budget -= schema.to_string().len();
+                remember_schema(&tool.slug, &schema);
                 entry["inputSchema"] = schema;
             }
             _ => entry["hasFullSchema"] = json!(false),
@@ -6401,7 +6595,7 @@ mod tests {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("mock mcp");
         let port = server.server_addr().to_ip().unwrap().port();
         let srv_handle = thread::spawn(move || {
-            for mut req in server.incoming_requests().take(6) {
+            for mut req in server.incoming_requests().take(12) {
                 let mut buf = String::new();
                 let _ = req.as_reader().read_to_string(&mut buf);
                 let parsed: Value = serde_json::from_str(&buf).unwrap_or(Value::Null);
@@ -9237,6 +9431,199 @@ mod tests {
             second.body
         );
         assert_eq!(second.body[0]["reconnectRequired"], json!(true));
+    }
+
+    #[test]
+    fn long_waits_apply_only_to_the_calls_that_do_the_work() {
+        let session = |tail: &str| format!("{SESSION_PATH}/sess-1/{tail}");
+        for tail in ["execute", "execute_meta", "search"] {
+            assert!(matches!(
+                ProxyTimeouts::for_path(&session(tail)),
+                ProxyTimeouts::Execute
+            ));
+        }
+        for path in [
+            SESSION_PATH,
+            "/v2/api/v3.1/toolkits?limit=1000",
+            "/v2/connect/complete",
+        ] {
+            assert!(
+                matches!(ProxyTimeouts::for_path(path), ProxyTimeouts::Quick),
+                "{path}"
+            );
+        }
+        let silent = "The app connection service did not answer within 60 seconds.".to_string();
+        assert_eq!(
+            execute_failure("GMAIL_SEND_EMAIL", silent.clone(), false),
+            CallError::Unknown(format!("{silent} The action may have run."))
+        );
+        assert_eq!(
+            execute_failure("GMAIL_FETCH_EMAILS", silent.clone(), true),
+            CallError::Failed(silent)
+        );
+    }
+
+    #[test]
+    fn a_streamed_mcp_answer_is_matched_to_its_request() {
+        let progress =
+            r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}"#;
+        let other = r#"{"jsonrpc":"2.0","id":9,"result":{"other":true}}"#;
+        let wanted = r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#;
+        let stream = format!(
+            "event: message\ndata: {progress}\n\nevent: message\ndata: {other}\n\nevent: message\ndata: {wanted}\n\ndata: {progress}\n\n"
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(&stream, Some(2)).unwrap()["result"]["ok"],
+            json!(true)
+        );
+        assert!(parse_mcp_json_rpc_response(&stream, Some(3)).is_err());
+        let anonymous = format!(
+            "data: {progress}\n\ndata: {}\n\n",
+            r#"{"result":{"last":true}}"#
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(&anonymous, Some(2)).unwrap()["result"]["last"],
+            json!(true)
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(wanted, Some(2)).unwrap()["result"]["ok"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn an_mcp_server_is_greeted_in_order_listed_page_by_page_and_closed() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::<(String, String, Option<String>)>::new()));
+        let log = Arc::clone(&seen);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let halt = Arc::clone(&stop);
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let session = request
+                    .headers()
+                    .iter()
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("mcp-session-id")
+                    })
+                    .map(|h| h.value.as_str().to_string());
+                let method = if request.method() == &tiny_http::Method::Delete {
+                    "DELETE".to_string()
+                } else {
+                    call["method"].as_str().unwrap_or_default().to_string()
+                };
+                log.lock().unwrap().push((
+                    method.clone(),
+                    call["params"]["cursor"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    session,
+                ));
+                let result = match (method.as_str(), call["params"]["cursor"].as_str()) {
+                    ("tools/list", None) => json!({ "tools": [
+                        { "name": "list_a", "description": "A", "inputSchema": { "type": "object" } },
+                        { "name": "list_b", "description": "B", "inputSchema": { "type": "object" } }
+                    ], "nextCursor": "page-2" }),
+                    ("tools/list", Some(_)) => json!({ "tools": [
+                        { "name": "list_c", "description": "C", "inputSchema": { "type": "object" } }
+                    ] }),
+                    _ => json!({}),
+                };
+                let body =
+                    json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }).to_string();
+                let reply = if method == "tools/list" {
+                    format!(
+                        "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\n\nevent: message\ndata: {body}\n\n"
+                    )
+                } else {
+                    body
+                };
+                let mut response = tiny_http::Response::from_string(reply);
+                response.add_header(tiny_http::Header::from_bytes("mcp-session-id", "s1").unwrap());
+                let _ = request.respond(response);
+            }
+        });
+        let tools = verify_mcp_connection(&format!("http://127.0.0.1:{port}/mcp"), "bearer", "tok")
+            .unwrap();
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = worker.join();
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["list_a", "list_b", "list_c"]);
+        let order: Vec<(String, String)> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(method, cursor, _)| (method.clone(), cursor.clone()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("initialize".to_string(), String::new()),
+                ("notifications/initialized".to_string(), String::new()),
+                ("tools/list".to_string(), String::new()),
+                ("tools/list".to_string(), "page-2".to_string()),
+                ("DELETE".to_string(), String::new()),
+            ]
+        );
+        assert_eq!(
+            seen.lock().unwrap().last().unwrap().2.as_deref(),
+            Some("s1")
+        );
+    }
+
+    #[test]
+    fn a_call_missing_a_required_argument_is_refused_before_anything_is_sent() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |_, _| None::<(u16, Value)>);
+        remember_schema(
+            "GMAIL_SCHEMA_CHECKED_TOOL",
+            &json!({
+                "type": "object",
+                "required": ["to", "subject"],
+                "properties": { "to": { "type": "string" }, "mode": { "type": "string", "enum": ["draft", "send"] } }
+            }),
+        );
+        let refused = call_connected_mcp_tool_detailed(
+            &store,
+            "app-gmail",
+            "GMAIL_SCHEMA_CHECKED_TOOL",
+            json!({ "to": "ada@example.com", "mode": "fax" }),
+        );
+        let Err(CallError::NotRun(text)) = refused else {
+            panic!("expected a refusal before sending")
+        };
+        assert!(
+            text.contains("subject") && text.contains("mode (must be one of: draft, send)"),
+            "{text}"
+        );
+        assert!(text.contains("No request was sent"));
+        assert!(
+            service
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(path, _, _)| path == "/v2/access/enroll")
+        );
+        assert!(missing_required(&json!({ "required": ["id"] }), &json!({ "id": 1 })).is_empty());
+        assert!(
+            missing_required(&json!({ "required": ["id"] }), &json!({ "id": null })).len() == 1
+        );
     }
 
     #[test]

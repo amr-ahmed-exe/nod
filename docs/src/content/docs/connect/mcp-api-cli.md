@@ -57,9 +57,9 @@ To rename a server you added with **Connect MCP**, open **Apps**, open **Manage 
 
 The URL can be a public HTTPS address or, when you type it yourself, an address on your own computer or network, such as `http://127.0.0.1:8080/mcp` or a Tailscale name. Without `http://` or `https://`, Nod uses HTTPS. A public HTTPS address you type can also use a port other than 443. In the desktop app, `localhost` is your computer. Inside Docker, it is Nod's container. A private address stays bound to the origin you entered, also when you reconnect. HTTP is allowed only for private addresses. With browser sign-in, the server's sign-in service can be at another address only when that address is public and uses HTTPS on the standard port. Connections that Nod proposes in chat must use a public HTTPS address.
 
-Nod connects to MCP servers over Streamable HTTP. When a server refuses it with a client error other than 401 or 403, Nod tries the older HTTP+SSE transport at the same address, with the same checks. If that also fails, the error shows the Streamable HTTP reason.
+Nod connects to MCP servers over Streamable HTTP. Each request opens a session: Nod sends `initialize`, then the `initialized` notification, then the request, and closes the session afterwards. It matches an answer to its request by id, so progress messages that arrive first on an event stream are skipped. A server's tool list is read page by page, up to 10 pages and 500 tools.
 
-A failed tool request keeps the server's status and reason. Nod does not retry it. If the SSE stream closes, the next request opens a new connection.
+A failed tool request keeps the server's status and reason. Nod does not retry it. A request that is refused before it is sent shows that nothing ran, and one whose answer was lost shows that it may have run.
 
 Ask Nod to connect a service it can't find in the app catalog. Nod proposes a way in, called an access path, and sends you a link to a private setup page. There, you paste a token or sign in. The model never sees the token.
 
@@ -73,7 +73,7 @@ Some services give each region or workspace its own MCP address, such as a separ
 
 Nod keeps the token encrypted in Vault, and the server adds it to each call. Results and errors remove plaintext, JSON-escaped and URL- or form-encoded representations of the token. A returned file containing any of those representations is withheld.
 
-Nod doesn't execute regular-expression constraints from an external MCP input schema. It removes `pattern` and `patternProperties` before local structural validation. When `patternProperties` is removed, local validation allows all dynamic property names. Nod also relaxes rules that depend on the removed patterns. These include exclusive alternatives, negation, conditional rules, and upper limits on matching array items. This includes rules that refer to shared definitions. Unrelated rules keep their checks. Literal values, defaults, and examples stay unchanged. The MCP server remains responsible for enforcing its complete input contract.
+Before Nod sends a call, it checks the input against the tool's saved schema for the arguments marked required and for text arguments that must be one of a fixed list. A miss is refused, nothing is sent, and the message names the arguments. The MCP server remains responsible for enforcing the rest of its input contract.
 
 ## How connected CLIs keep the token safe
 

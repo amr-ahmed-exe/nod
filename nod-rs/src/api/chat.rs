@@ -2068,7 +2068,49 @@ fn sanitize_tool_ident(raw: &str) -> String {
             out.push('_');
         }
     }
-    out.trim_matches('_').chars().take(64).collect()
+    out.trim_matches('_').to_string()
+}
+
+const MOST_TOOL_NAME_CHARS: usize = 64;
+
+fn fitted_tool_name(full: &str, seed: &str, always_hash: bool) -> String {
+    if !always_hash && full.chars().count() <= MOST_TOOL_NAME_CHARS {
+        return full.to_string();
+    }
+    let hash = crate::util::sha256_hex(seed.as_bytes());
+    let head: String = full.chars().take(MOST_TOOL_NAME_CHARS - 7).collect();
+    format!("{}_{}", head.trim_end_matches('_'), &hash[..6])
+}
+
+fn spread_across_apps(
+    tools: Vec<super::apps::ConnectedMcpToolSpec>,
+    limit: usize,
+) -> Vec<super::apps::ConnectedMcpToolSpec> {
+    let mut by_app: Vec<std::collections::VecDeque<super::apps::ConnectedMcpToolSpec>> = Vec::new();
+    for tool in tools {
+        match by_app.iter_mut().find(|app| {
+            app.front()
+                .is_some_and(|first| first.connection_id == tool.connection_id)
+        }) {
+            Some(app) => app.push_back(tool),
+            None => by_app.push(std::collections::VecDeque::from([tool])),
+        }
+    }
+    for app in &mut by_app {
+        app.make_contiguous()
+            .sort_by(|a, b| a.tool_name.cmp(&b.tool_name));
+    }
+    let mut picked = Vec::new();
+    while picked.len() < limit && by_app.iter().any(|app| !app.is_empty()) {
+        for app in &mut by_app {
+            if let Some(tool) = app.pop_front()
+                && picked.len() < limit
+            {
+                picked.push(tool);
+            }
+        }
+    }
+    picked
 }
 
 fn owner_covers_schedule_toggle(owner_prompt: &str) -> bool {
@@ -3108,13 +3150,22 @@ pub fn build_turn_tools(
             }),
         });
         let mcp_tools = super::apps::connected_mcp_tools(store);
-        for spec in mcp_tools.into_iter().take(12) {
-            let exposed =
-                sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
-            if exposed.is_empty()
-                || alias_map.contains_key(&exposed)
-                || specs.iter().any(|s| s.name == exposed)
-            {
+        for spec in spread_across_apps(mcp_tools, 12) {
+            let full = sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
+            if full.is_empty() {
+                continue;
+            }
+            let taken =
+                |name: &str| alias_map.contains_key(name) || specs.iter().any(|s| s.name == name);
+            let mut exposed = fitted_tool_name(&full, &full, false);
+            if taken(&exposed) {
+                exposed = fitted_tool_name(
+                    &full,
+                    &format!("{}|{}", spec.connection_id, spec.tool_name),
+                    true,
+                );
+            }
+            if taken(&exposed) {
                 continue;
             }
             alias_map.insert(
@@ -3329,6 +3380,19 @@ fn bounded_result(content: String) -> String {
     let total = content.chars().count();
     if total <= TOOL_RESULT_CHARS {
         return content;
+    }
+    let (label, body) = match content.split_once('\n') {
+        Some((first, rest)) if first.starts_with("[UNTRUSTED CONTENT FROM ") => (first, rest),
+        _ => ("", content.as_str()),
+    };
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        let room = TOOL_RESULT_CHARS.saturating_sub(label.chars().count() + 1);
+        let cut = super::result_bounds::bounded_json(&parsed, room);
+        return if label.is_empty() {
+            cut.to_string()
+        } else {
+            format!("{label}\n{cut}")
+        };
     }
     let kept: String = content.chars().take(TOOL_RESULT_CHARS).collect();
     format!(
@@ -5615,6 +5679,59 @@ mod tests {
             "{last}"
         );
         assert!(last.contains("failed 5 times in a row"), "{last}");
+    }
+
+    #[test]
+    fn a_long_app_result_is_cut_into_valid_json_and_keeps_its_label() {
+        let rows: Vec<Value> = (0..2_000)
+            .map(|n| json!({ "n": n, "text": "z".repeat(100) }))
+            .collect();
+        let content = format!(
+            "[UNTRUSTED CONTENT FROM list_rows]\n{}",
+            json!({ "rows": rows })
+        );
+        let cut = bounded_result(content);
+        let (label, body) = cut.split_once('\n').unwrap();
+        assert_eq!(label, "[UNTRUSTED CONTENT FROM list_rows]");
+        assert!(cut.chars().count() <= TOOL_RESULT_CHARS);
+        assert!(serde_json::from_str::<Value>(body).is_ok());
+        let plain = bounded_result("p".repeat(TOOL_RESULT_CHARS + 5));
+        assert!(plain.ends_with(
+            "[5 more characters were left out. Ask for a narrower part if you need them.]"
+        ));
+    }
+
+    #[test]
+    fn exposed_app_tools_are_spread_over_apps_and_long_names_stay_distinct() {
+        let spec = |app: &str, n: usize| super::super::apps::ConnectedMcpToolSpec {
+            connection_id: app.to_string(),
+            service: app.to_string(),
+            app_name: app.to_string(),
+            tool_name: format!("tool_{n:02}"),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        };
+        let tools: Vec<_> = (0..20)
+            .map(|n| spec("first", n))
+            .chain((0..20).map(|n| spec("second", n)))
+            .collect();
+        let picked = spread_across_apps(tools, 12);
+        assert_eq!(
+            picked
+                .iter()
+                .filter(|tool| tool.connection_id == "second")
+                .count(),
+            6
+        );
+        assert_eq!(picked[0].tool_name, "tool_00");
+        let long = format!("mcp__service__{}", "x".repeat(80));
+        let one = fitted_tool_name(&format!("{long}a"), "a", false);
+        let two = fitted_tool_name(&format!("{long}b"), "b", false);
+        assert!(one.chars().count() <= 64 && two.chars().count() <= 64);
+        assert_ne!(one, two);
+        assert_eq!(one, fitted_tool_name(&format!("{long}a"), "a", false));
+        assert_eq!(fitted_tool_name("mcp__a__b", "c", false), "mcp__a__b");
+        assert_ne!(fitted_tool_name("mcp__a__b", "c", true), "mcp__a__b");
     }
 
     #[test]
