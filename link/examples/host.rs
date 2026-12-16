@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             devices: folder.join("devices.json"),
         },
     )?;
-    let code = host.invite(Duration::from_secs(60 * 60)).to_string();
+    let code = host.invite(Duration::from_secs(12 * 60 * 60)).to_string();
     let image = QrCode::new(&code)?
         .render::<svg::Color>()
         .min_dimensions(360, 360)
