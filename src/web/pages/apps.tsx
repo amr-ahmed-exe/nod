@@ -462,6 +462,15 @@ export function Apps({
       if (actionRequest.current === request) actionRequest.current = null;
     }
   }
+  async function check(connection: Connection) {
+    if (!connection.connectionId) return '';
+    const result = await api<{ message: string }>(
+      `/api/apps/${encodeURIComponent(connection.slug)}/accounts/${encodeURIComponent(connection.connectionId)}/check`,
+      { method: 'POST', body: '{}', signal: AbortSignal.timeout(30000) },
+    );
+    void refresh();
+    return result.message;
+  }
   async function disconnect(connection: Connection) {
     if (!connection.connectionId || actionRequest.current || busy) return;
     setConnectedApp('');
@@ -913,6 +922,7 @@ export function Apps({
         onDismissError={() => setError('')}
         onClose={() => setManageService(null)}
         onConnect={(account, addAccount) => void connect(account, 'manage', addAccount)}
+        onCheck={check}
         onDisconnect={disconnect}
         onRename={managed?.service.canRename ? rename : undefined}
         onRestoreFocus={restoreAppFocus}

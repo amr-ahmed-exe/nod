@@ -1,4 +1,5 @@
 import {
+  Activity as LucideActivity,
   CreditCard as LucideCreditCard,
   Gamepad2 as LucideGamepad2,
   Hand as LucideHand,
@@ -406,6 +407,7 @@ export const Zap = n8nIcon({
   solid16:
     'M7.063.89C8.08-.269 9.971.674 9.66 2.182L8.92 5.75h4.922c1.29 0 1.978 1.52 1.127 2.49l-6.034 6.872c-1.016 1.156-2.907.214-2.596-1.294l.739-3.568H2.156c-1.29 0-1.977-1.52-1.127-2.489z',
 });
+export const Activity = lucideIcon(LucideActivity);
 export const CreditCard = lucideIcon(LucideCreditCard);
 export const Gamepad2 = lucideIcon(LucideGamepad2);
 export const Hand = lucideIcon(LucideHand);

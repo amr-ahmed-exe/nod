@@ -9,7 +9,7 @@ use chrono::Duration as ChronoDuration;
 use ed25519_compact::{KeyPair, Seed};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LINEAR_PLUGIN_JSON: &str = include_str!("../../../src/apps/linear/plugin.json");
@@ -89,6 +89,7 @@ struct ProxyConnectAttempt {
     expires_at: Instant,
     bootstrapped: bool,
     starting: bool,
+    pair_url: Option<String>,
     reconnect_account_id: Option<String>,
 }
 
@@ -323,6 +324,13 @@ fn blocked_cloudflare_error(
     Some(format!(
         "The {subject} received HTTP 403 at {now}{ray_suffix}."
     ))
+}
+
+fn sign_in_failure(reason: &str) -> String {
+    super::schedules::redact_failure(reason)
+        .chars()
+        .take(500)
+        .collect()
 }
 
 fn setup_failure_text(reason: &str) -> String {
@@ -1238,6 +1246,7 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
         ("POST", [slug, "accounts", conn_id, "disconnect"]) => {
             Some(disconnect_account(ctx, slug, conn_id))
         }
+        ("POST", [slug, "accounts", conn_id, "check"]) => Some(check_account(ctx, slug, conn_id)),
         ("PUT", [slug, "triggers"]) | ("PATCH", [slug, "triggers"]) => {
             Some(toggle_triggers(ctx, slug))
         }
@@ -1599,10 +1608,14 @@ fn refresh_due_accounts(store: &Store, apps: &[Value], force: bool) -> bool {
     if due.is_empty() {
         return false;
     }
-    let before: Vec<Option<bool>> = due
-        .iter()
-        .map(|app| app.get("accountActive").and_then(Value::as_bool))
-        .collect();
+    let shown = |app: &Value| {
+        (
+            app.get("accountActive").and_then(Value::as_bool),
+            text(app, "accountName"),
+            text(app, "accountEmail"),
+        )
+    };
+    let before: Vec<_> = due.iter().map(|app| shown(app)).collect();
     std::thread::scope(|scope| {
         for app in &due {
             scope.spawn(|| refresh_account(store, app));
@@ -1611,8 +1624,7 @@ fn refresh_due_accounts(store: &Store, apps: &[Value], force: bool) -> bool {
     due.iter().zip(before).any(|(app, was)| {
         store
             .get("apps", &text(app, "id"))
-            .and_then(|record| record.get("accountActive").and_then(Value::as_bool))
-            != was
+            .is_some_and(|record| shown(&record) != was)
     })
 }
 
@@ -1629,6 +1641,21 @@ fn public_connection(doc: &Value) -> Value {
     if !remote.is_empty() {
         view["accountId"] = json!(remote);
     }
+    if let Some(checked) = doc
+        .get("accountCheckedAt")
+        .filter(|checked| !checked.is_null())
+    {
+        view["checkedAt"] = checked.clone();
+    }
+    if let Some(error) = doc.get("lastError").filter(|error| !error.is_null()) {
+        view["lastError"] = error.clone();
+    }
+    if text(doc, "kind") != "composio_proxy"
+        && doc.get("reconnectRequired").and_then(Value::as_bool) == Some(true)
+    {
+        view["status"] = json!("disconnected");
+        view["description"] = json!(INACTIVE_DESCRIPTION);
+    }
     if is_proxy_account(doc) {
         let inactive = account_inactive(doc);
         view["canReconnect"] = json!(!remote.is_empty());
@@ -1641,16 +1668,36 @@ fn public_connection(doc: &Value) -> Value {
     view
 }
 
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn refresh_in_background(store: &Arc<Store>, live: &Arc<crate::server::Live>, apps: &[Value]) {
+    let due: Vec<Value> = apps
+        .iter()
+        .filter(|app| is_proxy_account(app) && account_check_due(app))
+        .take(4)
+        .cloned()
+        .collect();
+    if due.is_empty() || REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let (store, live) = (Arc::clone(store), Arc::clone(live));
+    std::thread::spawn(move || {
+        let changed = refresh_due_accounts(&store, &due, false);
+        REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+        if changed {
+            live.notify("apps");
+        }
+    });
+}
+
 fn list_connected(ctx: &Ctx) -> Reply {
     let owned = |apps: Vec<Value>| -> Vec<Value> {
         apps.into_iter()
             .filter(|doc| owned_doc(doc, ctx.owner))
             .collect()
     };
-    let mut apps = owned(ctx.store.all("apps"));
-    if refresh_due_accounts(ctx.store, &apps, false) {
-        apps = owned(ctx.store.all("apps"));
-    }
+    let apps = owned(ctx.store.all("apps"));
+    refresh_in_background(ctx.store, ctx.live, &apps);
     let list: Vec<Value> = apps
         .into_iter()
         .filter(|doc| {
@@ -1872,6 +1919,55 @@ fn catalog(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(entries))
 }
 
+fn pair_status(store: &Store, pair_url: &str) -> Result<(bool, bool), String> {
+    let origin = composio_proxy_origin()
+        .ok_or_else(|| "Composio proxy is not enabled in this environment.".to_string())?;
+    let url =
+        url::Url::parse(pair_url).map_err(|_| "The pairing address is not valid.".to_string())?;
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let ticket = match pairs.as_slice() {
+        [(key, value)] if key == "ticket" && !value.is_empty() && value.len() <= 16_000 => value,
+        _ => return Err("The pairing address is not valid.".to_string()),
+    };
+    if url.origin().ascii_serialization() != origin
+        || url.path() != "/v2/connect/pair"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("The pairing address is not valid.".to_string());
+    }
+    let answer = proxy_signed_request_timed(
+        store,
+        &origin,
+        "POST",
+        "/v2/connect/status",
+        Some(&json!({ "ticket": ticket })),
+        ProxyTimeouts::Status,
+    )?;
+    let fields = answer
+        .as_object()
+        .filter(|fields| {
+            fields
+                .keys()
+                .all(|key| key == "pairingConfirmed" || key == "failed")
+        })
+        .ok_or_else(|| "The sign-in status answer was not understood.".to_string())?;
+    let confirmed = fields
+        .get("pairingConfirmed")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "The sign-in status answer was not understood.".to_string())?;
+    let failed = match fields.get("failed") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("The sign-in status answer was not understood.".to_string()),
+    };
+    Ok((confirmed, failed))
+}
+
 fn setup_status(ctx: &Ctx) -> Reply {
     if !only_keys(&ctx.body, &["hashes", "connectionIds", "pairingUrl"]) {
         return Reply::error(400, "Check the connection request.");
@@ -1940,12 +2036,40 @@ fn setup_status(ctx: &Ctx) -> Reply {
             let expired = parse_iso(&text(&disc, "expiresAt"))
                 .map(|exp| exp <= crate::util::now())
                 .unwrap_or(false);
+            let mut available = !expired && status != "failed" && status != "cancelled";
+            let mut pairing_confirmed = false;
+            if available
+                && status == "pending"
+                && let Some(pairing) = ctx.body.get("pairingUrl").and_then(Value::as_str)
+                && sha256_hex(pairing.as_bytes()) == text(&disc, "linkHash")
+                && let Some(pair_url) = pairing.rsplit('/').next().and_then(|capability| {
+                    proxy_attempts().lock().ok().and_then(|attempts| {
+                        attempts
+                            .get(capability)
+                            .filter(|attempt| attempt.discovery_id == id)
+                            .and_then(|attempt| attempt.pair_url.clone())
+                    })
+                })
+                && let Ok((confirmed, failed)) = pair_status(ctx.store, &pair_url)
+            {
+                pairing_confirmed = confirmed && !failed;
+                if failed {
+                    available = false;
+                    let mut cancelled = disc.clone();
+                    cancelled["oauthStatus"] = json!("cancelled");
+                    cancelled["oauthStateHash"] = Value::Null;
+                    let _ = ctx.store.put("app_discoveries", &id, &cancelled);
+                }
+            }
             let mut row = json!({
                 "hash": hash,
                 "slug": slug,
                 "name": name,
-                "available": !expired && status != "failed" && status != "cancelled",
+                "available": available,
             });
+            if pairing_confirmed {
+                row["pairingConfirmed"] = json!(true);
+            }
             if let Some(err) = disc.get("oauthError").and_then(Value::as_str) {
                 row["error"] = json!(err);
             }
@@ -2274,6 +2398,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
                 expires_at: Instant::now() + Duration::from_secs(600),
                 bootstrapped: false,
                 starting: false,
+                pair_url: None,
                 reconnect_account_id,
             },
         );
@@ -2559,6 +2684,11 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         return Reply::error(400, "The app sign-in address could not be verified.");
     }
 
+    if let Ok(mut guard) = proxy_attempts().lock()
+        && let Some(attempt) = guard.get_mut(&attempt_info.capability)
+    {
+        attempt.pair_url = Some(redirect_url.clone());
+    }
     let remaining_ms = attempt_info
         .expires_at
         .saturating_duration_since(Instant::now())
@@ -3909,13 +4039,24 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                     url_encode_component(&state),
                 ))
             }
-            Ok(_) | Err(_) => {
+            other => {
+                let reason = match other {
+                    Err(error) => sign_in_failure(&error),
+                    Ok(done) if text(&done, "status") != "ACTIVE" => format!(
+                        "Sign-in did not finish: the account is {}.",
+                        sign_in_failure(&text(&done, "status"))
+                    ),
+                    Ok(done) if text(&done, "toolkit") != slug => format!(
+                        "The connected app is {}, not {slug}.",
+                        sign_in_failure(&text(&done, "toolkit"))
+                    ),
+                    Ok(_) => {
+                        "The connection service did not return the connected account.".to_string()
+                    }
+                };
                 if let Some(obj) = disc.as_object_mut() {
                     obj.insert("oauthStatus".to_string(), json!("failed"));
-                    obj.insert(
-                        "oauthError".to_string(),
-                        json!("The connected app could not be verified."),
-                    );
+                    obj.insert("oauthError".to_string(), json!(reason));
                     obj.insert("oauthStateHash".to_string(), Value::Null);
                 }
                 let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
@@ -4161,6 +4302,136 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
     Reply::ok(json!({ "name": next_name }))
 }
 
+const CHECK_SPACING: Duration = Duration::from_secs(10);
+
+fn recent_checks() -> &'static Mutex<HashMap<String, Instant>> {
+    static CHECKS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    CHECKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn needs_sign_in(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    [
+        "http 401",
+        "http 403",
+        "invalid_grant",
+        "token expired",
+        "token is expired",
+        "expired_token",
+        "unauthorized",
+        "unauthorised",
+        "reconnect this account",
+        "token refresh failed",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn check_reply(status: &str, message: &str, record: &Value) -> Reply {
+    Reply::ok(json!({
+        "status": status,
+        "checkedAt": record.get("accountCheckedAt").cloned().unwrap_or_else(|| json!(iso_now())),
+        "accountName": text(record, "accountName"),
+        "accountEmail": text(record, "accountEmail"),
+        "message": message,
+    }))
+}
+
+fn check_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
+    if !is_valid_slug(slug) || !is_uuid(conn_id) {
+        return Reply::error(400, "Check the connection request.");
+    }
+    let Some(app) = ctx
+        .store
+        .get("apps", conn_id)
+        .filter(|app| owned_doc(app, ctx.owner) && text(app, "slug") == slug)
+    else {
+        return Reply::error(404, "This connected account is unavailable.");
+    };
+    if let Ok(mut checks) = recent_checks().lock() {
+        checks.retain(|_, at| at.elapsed() < CHECK_SPACING);
+        if checks.contains_key(conn_id) {
+            return Reply::error(429, "Checked a moment ago.");
+        }
+        checks.insert(conn_id.to_string(), Instant::now());
+    }
+    let reload = || {
+        ctx.store
+            .get("apps", conn_id)
+            .unwrap_or_else(|| app.clone())
+    };
+    if is_proxy_account(&app) {
+        let checked = refresh_account(ctx.store, &app);
+        let record = reload();
+        if checked.is_ok() && !account_inactive(&record) {
+            let mut fresh = record.clone();
+            fresh["identityCheckedAt"] = Value::Null;
+            let _ = ctx.store.put("apps", conn_id, &fresh);
+            let _ = read_identity(ctx.store, conn_id);
+        }
+        let record = reload();
+        notify_apps(ctx);
+        return match checked {
+            Err(error) => check_reply("unreachable", &sign_in_failure(&error), &record),
+            Ok(()) if account_inactive(&record) => {
+                check_reply("inactive", INACTIVE_DESCRIPTION, &record)
+            }
+            Ok(()) => check_reply(
+                "active",
+                "The connection service reports this account as active.",
+                &record,
+            ),
+        };
+    }
+    let outcome = access_token_for_connection(ctx.store, &app).and_then(|(auth, token)| {
+        verify_mcp_connection(&text_at(&app, "/accessPaths/0/endpoint"), &auth, &token)
+            .map_err(|error| redact_secret(&error, &token))
+    });
+    let mut record = reload();
+    record["accountCheckedAt"] = json!(iso_now());
+    let reply = match outcome {
+        Ok(tools) => {
+            record["tools"] = json!(
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+            );
+            record["toolSchemas"] = json!(tools);
+            record["reconnectRequired"] = json!(false);
+            if let Some(fields) = record.as_object_mut() {
+                fields.remove("lastError");
+            }
+            check_reply(
+                "active",
+                "The server answered and its tools were read again.",
+                &record,
+            )
+        }
+        Err(error) => {
+            let reason: String = sign_in_failure(&error).chars().take(400).collect();
+            record["lastError"] = json!(reason);
+            if needs_sign_in(&error) {
+                record["reconnectRequired"] = json!(true);
+                check_reply("reconnect_required", &reason, &record)
+            } else {
+                check_reply("unreachable", &reason, &record)
+            }
+        }
+    };
+    let _ = ctx.store.put("apps", conn_id, &record);
+    notify_apps(ctx);
+    reply
+}
+
+fn text_at(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn disconnect_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
     if !is_valid_slug(slug) {
         return Reply::error(404, "This connected account is unavailable.");
@@ -4291,7 +4562,9 @@ fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, S
 pub fn connected_mcp_tools(store: &Store) -> Vec<ConnectedMcpToolSpec> {
     let mut out = Vec::new();
     for app in store.all("apps") {
-        if text(&app, "status") != "connected" {
+        if text(&app, "status") != "connected"
+            || app.get("reconnectRequired").and_then(Value::as_bool) == Some(true)
+        {
             continue;
         }
         if app.pointer("/accessPaths/0/kind").and_then(Value::as_str) != Some("mcp") {
@@ -4697,6 +4970,23 @@ pub fn call_connected_mcp_tool(
 }
 
 pub fn call_connected_mcp_tool_detailed(
+    store: &Store,
+    connection_id: &str,
+    tool_name: &str,
+    input: Value,
+) -> Result<Value, CallError> {
+    let outcome = run_connected_call(store, connection_id, tool_name, input);
+    if let Err(CallError::Failed(error) | CallError::NotRun(error)) = &outcome
+        && needs_sign_in(error)
+        && let Some(mut record) = store.get("apps", connection_id)
+    {
+        record["accountCheckedAt"] = json!(iso(crate::util::now() - ChronoDuration::hours(1)));
+        let _ = store.put("apps", connection_id, &record);
+    }
+    outcome
+}
+
+fn run_connected_call(
     store: &Store,
     connection_id: &str,
     tool_name: &str,
@@ -8533,6 +8823,7 @@ mod tests {
                 expires_at: Instant::now() + Duration::from_secs(60),
                 bootstrapped: true,
                 starting: true,
+                pair_url: None,
                 reconnect_account_id: None,
             },
         );
@@ -8579,6 +8870,373 @@ mod tests {
         let revoked = execute_approved_tool(&store, &live, &action).unwrap();
         assert!(text(&revoked, "error").contains("changed after this action was approved"));
         assert_eq!(service.requests_to("/execute").len(), 1);
+    }
+
+    const CAPABILITY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn pending_sign_in(store: &Store, pair_url: &str) -> (String, String) {
+        let pairing = format!("http://127.0.0.1:4555/api/apps/connect/{CAPABILITY}");
+        let hash = sha256_hex(pairing.as_bytes());
+        store
+            .put(
+                "app_discoveries",
+                "disc-pair",
+                &json!({
+                    "id": "disc-pair",
+                    "service": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "oauthStatus": "pending",
+                    "linkHash": hash,
+                    "expiresAt": iso(crate::util::now() + ChronoDuration::minutes(10)),
+                }),
+            )
+            .unwrap();
+        proxy_attempts().lock().unwrap().insert(
+            CAPABILITY.to_string(),
+            ProxyConnectAttempt {
+                capability: CAPABILITY.to_string(),
+                transaction_id: "t".to_string(),
+                discovery_id: "disc-pair".to_string(),
+                slug: "gmail".to_string(),
+                challenge: "c".to_string(),
+                bridge_key: "b".to_string(),
+                origin: "http://127.0.0.1:4555".to_string(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+                bootstrapped: true,
+                starting: true,
+                pair_url: Some(pair_url.to_string()),
+                reconnect_account_id: None,
+            },
+        );
+        (pairing, hash)
+    }
+
+    #[test]
+    fn the_pairing_status_tells_a_cancelled_sign_in_from_a_confirmed_one() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let answer = Arc::new(Mutex::new(json!({ "pairingConfirmed": true })));
+        let served = Arc::clone(&answer);
+        let service = fake_service(&store, move |path, _| {
+            (path == "/v2/connect/status").then(|| (200, served.lock().unwrap().clone()))
+        });
+        let ask = |pairing: &str, hash: &str| {
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-status",
+                json!({ "hashes": [hash], "pairingUrl": pairing }),
+            )
+        };
+        let (pairing, hash) = pending_sign_in(
+            &store,
+            &format!("{}/v2/connect/pair?ticket=tkt-1", service.origin),
+        );
+        let confirmed = ask(&pairing, &hash);
+        assert_eq!(
+            confirmed.body["apps"][0]["pairingConfirmed"],
+            json!(true),
+            "{:?}",
+            confirmed.body
+        );
+        assert_eq!(confirmed.body["apps"][0]["available"], json!(true));
+        assert_eq!(
+            service.requests_to("/connect/status")[0],
+            json!({ "ticket": "tkt-1" })
+        );
+
+        *answer.lock().unwrap() = json!({ "pairingConfirmed": false, "failed": true });
+        let failed = ask(&pairing, &hash);
+        assert_eq!(failed.body["apps"][0]["available"], json!(false));
+        assert!(failed.body["apps"][0].get("pairingConfirmed").is_none());
+        assert_eq!(
+            store.get("app_discoveries", "disc-pair").unwrap()["oauthStatus"],
+            json!("cancelled")
+        );
+
+        let (pairing, hash) =
+            pending_sign_in(&store, "http://other.test/v2/connect/pair?ticket=tkt-2");
+        let before = service.requests_to("/connect/status").len();
+        let refused = ask(&pairing, &hash);
+        assert_eq!(refused.body["apps"][0]["available"], json!(true));
+        assert_eq!(service.requests_to("/connect/status").len(), before);
+    }
+
+    #[test]
+    fn a_sign_in_that_cannot_complete_says_why() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let answer = Arc::new(Mutex::new((
+            409u16,
+            json!({ "error": "request_already_used", "message": "This sign-in was used." }),
+        )));
+        let served = Arc::clone(&answer);
+        let service = fake_service(&store, move |path, _| {
+            (path == "/v2/connect/complete").then(|| served.lock().unwrap().clone())
+        });
+        let reason = |status: u16, body: Value| {
+            *answer.lock().unwrap() = (status, body);
+            start_reconnect(&store, &service.origin, None, "ca-old");
+            let reply = finish_sign_in(&store);
+            assert!(
+                reply
+                    .location
+                    .clone()
+                    .unwrap_or_default()
+                    .contains("connection=failed")
+            );
+            text(
+                &store.get("app_discoveries", "disc-1").unwrap(),
+                "oauthError",
+            )
+        };
+        let coded = reason(
+            409,
+            json!({ "error": "request_already_used", "message": "This sign-in was used." }),
+        );
+        assert!(
+            coded.contains("HTTP 409")
+                && coded.contains("request_already_used")
+                && coded.contains("This sign-in was used."),
+            "{coded}"
+        );
+        let pending = reason(
+            200,
+            json!({ "toolkit": "gmail", "status": "FAILED", "connectedAccountId": "ca-1" }),
+        );
+        assert_eq!(pending, "Sign-in did not finish: the account is FAILED.");
+        let other = reason(
+            200,
+            json!({ "toolkit": "slack", "status": "ACTIVE", "connectedAccountId": "ca-1" }),
+        );
+        assert_eq!(other, "The connected app is slack, not gmail.");
+    }
+
+    #[test]
+    fn checking_an_account_reads_its_status_without_calling_a_tool() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let ids = [
+            ("30000000-0000-4000-8000-000000000001", "ca-live"),
+            ("30000000-0000-4000-8000-000000000002", "ca-expired"),
+            ("30000000-0000-4000-8000-000000000003", "ca-down"),
+        ];
+        for (id, remote) in ids {
+            proxy_app(&store, id, "slack");
+            let mut app = store.get("apps", id).unwrap();
+            app["connectionId"] = json!(remote);
+            app["accountActive"] = json!(true);
+            store.put("apps", id, &app).unwrap();
+        }
+        let service = fake_service(&store, |path, _| {
+            if path.ends_with("/ca-live") {
+                return Some((
+                    200,
+                    json!({ "status": "ACTIVE", "toolkit": { "slug": "SLACK" } }),
+                ));
+            }
+            if path.ends_with("/ca-expired") {
+                return Some((
+                    200,
+                    json!({ "status": "EXPIRED", "toolkit": { "slug": "SLACK" } }),
+                ));
+            }
+            path.ends_with("/ca-down").then(|| {
+                (
+                    503,
+                    json!({ "error": "service_unavailable", "message": "Try later" }),
+                )
+            })
+        });
+        let check = |id: &str| {
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                &format!("/api/apps/slack/accounts/{id}/check"),
+                json!({}),
+            )
+        };
+        let live_one = check(ids[0].0);
+        assert_eq!(
+            live_one.body["status"],
+            json!("active"),
+            "{:?}",
+            live_one.body
+        );
+        assert!(live_one.body["checkedAt"].is_string());
+        assert_eq!(check(ids[0].0).status, 429);
+        let expired = check(ids[1].0);
+        assert_eq!(expired.body["status"], json!("inactive"));
+        assert_eq!(
+            store.get("apps", ids[1].0).unwrap()["accountActive"],
+            json!(false)
+        );
+        let down = check(ids[2].0);
+        assert_eq!(down.body["status"], json!("unreachable"));
+        assert!(
+            text(&down.body, "message").contains("service_unavailable"),
+            "{:?}",
+            down.body
+        );
+        assert_eq!(
+            store.get("apps", ids[2].0).unwrap()["accountActive"],
+            json!(true)
+        );
+        assert!(service.requests_to("/execute").is_empty());
+        assert_eq!(check("30000000-0000-4000-8000-0000000000ff").status, 404);
+    }
+
+    #[test]
+    fn checking_an_mcp_server_flags_a_sign_in_that_no_longer_works() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let signed_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (open, halt) = (Arc::clone(&signed_in), Arc::clone(&stop));
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                if !open.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = request
+                        .respond(tiny_http::Response::from_string("{}").with_status_code(401));
+                    continue;
+                }
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let result = if call["method"] == json!("tools/list") {
+                    json!({ "tools": [{ "name": "list_docs", "description": "List", "inputSchema": { "type": "object" } }] })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(
+                        json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }).to_string(),
+                    )
+                    .with_header(header),
+                );
+            }
+        });
+        let id = "30000000-0000-4000-8000-000000000009";
+        store
+            .put(
+                "apps",
+                id,
+                &json!({
+                    "id": id,
+                    "name": "Docs",
+                    "slug": "docs",
+                    "status": "connected",
+                    "tokenEnc": vault::encrypt_secret("synthetic-token").unwrap(),
+                    "toolSchemas": [{ "name": "old_tool" }],
+                    "accessPaths": [{ "kind": "mcp", "auth": "bearer", "local": true, "endpoint": format!("http://127.0.0.1:{port}/mcp") }],
+                }),
+            )
+            .unwrap();
+        let path = format!("/api/apps/docs/accounts/{id}/check");
+        let flagged = route(&store, &live, &runtime, "owner", "POST", &path, json!({}));
+        assert_eq!(
+            flagged.body["status"],
+            json!("reconnect_required"),
+            "{:?}",
+            flagged.body
+        );
+        let record = store.get("apps", id).unwrap();
+        assert_eq!(record["reconnectRequired"], json!(true));
+        assert!(text(&record, "lastError").contains("HTTP 401"));
+        assert_eq!(public_connection(&record)["status"], json!("disconnected"));
+        assert!(connected_mcp_tools(&store).is_empty());
+
+        signed_in.store(true, std::sync::atomic::Ordering::SeqCst);
+        recent_checks().lock().unwrap().clear();
+        let back = route(&store, &live, &runtime, "owner", "POST", &path, json!({}));
+        assert_eq!(back.body["status"], json!("active"), "{:?}", back.body);
+        let record = store.get("apps", id).unwrap();
+        assert_eq!(record["reconnectRequired"], json!(false));
+        assert_eq!(record["toolSchemas"][0]["name"], json!("list_docs"));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn listing_accounts_never_waits_for_the_connection_service() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        proxy_app(&store, "app-gmail", "gmail");
+        let mut app = store.get("apps", "app-gmail").unwrap();
+        app["accountActive"] = json!(true);
+        store.put("apps", "app-gmail", &app).unwrap();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gate = Arc::clone(&open);
+        let _service = fake_service(&store, move |path, _| {
+            if !path.contains("/connected_accounts/") {
+                return None;
+            }
+            for _ in 0..100 {
+                if gate.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Some((
+                200,
+                json!({ "status": "EXPIRED", "toolkit": { "slug": "GMAIL" } }),
+            ))
+        });
+        let first = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps",
+            Value::Null,
+        );
+        assert_eq!(
+            first.body[0]["status"],
+            json!("connected"),
+            "{:?}",
+            first.body
+        );
+        open.store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..100 {
+            if !REFRESHING.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let second = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps",
+            Value::Null,
+        );
+        assert_eq!(
+            second.body[0]["status"],
+            json!("disconnected"),
+            "{:?}",
+            second.body
+        );
+        assert_eq!(second.body[0]["reconnectRequired"], json!(true));
     }
 
     #[test]
