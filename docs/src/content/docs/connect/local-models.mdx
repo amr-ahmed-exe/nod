@@ -43,7 +43,7 @@ You need two things from the model server:
 
 </Steps>
 
-Nod reads each Ollama model's details. When the server reports model capabilities, Nod lists only models that support tools. Models with missing capability data also appear. Nod sends images to vision models and offers the model's thinking levels.
+Nod reads each Ollama model's details. When the server reports model capabilities, Nod lists only models that support tools. Models with missing capability data also appear. Nod offers the model's thinking levels.
 
 If a loaded model's name exactly matches its entry in Nod's model list, Nod uses the smaller of its loaded context and the limit in its model details. After you load a model or change its context, refresh the connection's model list. If Ollama does not return a loaded context, Nod uses the model details. These can state the training limit rather than the server's active limit. Set the server context before you load the model.
 
@@ -59,7 +59,7 @@ If a loaded model's name exactly matches its entry in Nod's model list, Nod uses
 
 </Steps>
 
-With LM Studio 0.4 or later, Nod reads each model's details. It skips embedding models and models not trained for tool use, sends images to vision models and uses the context length the model is loaded with, so the model list shows when that's too small. On a server with both APIs, Nod uses LM Studio details for the models that its model API lists. It uses Ollama details for the other models.
+With LM Studio 0.4 or later, Nod reads each model's details. It skips embedding models and models not trained for tool use and uses the context length the model is loaded with, so the model list shows when that's too small. On a server with both APIs, Nod uses LM Studio details for the models that its model API lists. It uses Ollama details for the other models.
 
 </TabItem>
 <TabItem label="vLLM">
@@ -142,7 +142,7 @@ If the server offers Ollama model details, Nod uses its capability list to filte
 | Area                | With a local or OpenAI-compatible model                                                                                                                                                                                                                                                         |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Spending            | Nod doesn't know the server's prices, so **Usage** shows its requests as **No price**. That usage doesn't count toward the [monthly limit or task check-ins](/use/spending/#how-each-model-is-priced). A paid service still bills you. You can [set a model's price](#set-a-models-price).      |
-| Images              | Ollama and LM Studio models that support vision get screenshots and images. Models on other servers get text only.                                                                                                                                                                              |
+| Images              | Models get text only, even ones that support vision. See [Images](/connect/models/#images).                                                                                                                                                                                                     |
 | Thinking levels     | Only Ollama models offer them. Other servers use the model's own default.                                                                                                                                                                                                                       |
 | Decision checks     | The trust check is fixed server rules. A model call, on the model you selected, screens mail read through a connected app. See [Decision checks](/connect/models/#decision-checks).                                                                                                             |
 | Background work     | Memory upkeep and other background work use your selected model. [Automatic preparation](/use/spending/#automatic-preparation-allowance) needs a known price, so it doesn't run on a local or otherwise unpriced model.                                                                         |

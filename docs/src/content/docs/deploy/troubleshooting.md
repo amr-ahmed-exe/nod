@@ -200,11 +200,11 @@ Start a fresh connection from **Apps**. Keep its first page open and select **Co
 
 Meta's WhatsApp Cloud API delivers messages to a public HTTPS address. A local desktop assistant has no public callback, and the desktop app doesn't relay webhooks. Expose only the `/api/webhooks/whatsapp` route if you need that mode.
 
-Telegram doesn't need one. Leave **Public HTTPS callback** blank and Nod receives Telegram messages locally.
+Telegram doesn't need one. Nod polls Telegram for messages.
 
 ### This Telegram bot already uses a webhook
 
-The bot was set up with a webhook elsewhere. Remove that webhook to use local polling, or enter a public URL in **Public HTTPS callback** to have Nod use a webhook.
+The bot was set up with a webhook elsewhere. Remove that webhook, or make a new bot, then connect again. Telegram setup in Nod always uses polling.
 
 ## Tasks and actions
 
@@ -233,7 +233,7 @@ Ask Nod to check the result in the app or website before you try again. See [One
 
 ### Report a bug with a diagnostic report
 
-Feedback has no default recipient in this build. **Report bug** sends a report only when the operator has set `NOD_FEEDBACK_URL` and `NOD_FEEDBACK_RECEIPT_URL_PREFIX`; otherwise the dialog says feedback isn't configured and nothing leaves your computer. To report a problem to the maintainers, open a GitHub issue. When a collector is configured, select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**, or by replying "send" in Telegram or WhatsApp. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the tray menu. The dialog names the recipient before you send.
+Feedback has no default recipient in this build. **Report bug** sends a report only when the operator has set `NOD_FEEDBACK_URL` and `NOD_FEEDBACK_RECEIPT_URL_PREFIX`; otherwise the dialog says feedback isn't configured and nothing leaves your computer. To report a problem to the maintainers, open a GitHub issue. When a collector is configured, select **Report bug** in the chat. When something in Nod itself fails, Nod also drafts a bug report in chat that you send with **Send report**. See [Report a bug](/use/chat/#report-a-bug). In the desktop app, **Report bug…** is also in the tray menu. The dialog names the recipient before you send.
 
 If the workspace crashes, use **Report bug** on the error screen before **Reload Nod** to include the captured error.
 
@@ -280,7 +280,7 @@ Database activity covers the latest 24 hours for your account across its convers
 
 The runtime journal uses three rotating files of at most 1 MiB each in Nod's private data folder. Data is redacted before it is written and again when it is exported. Failures have their own journal with the same limits, so tool activity can't push them out. Reports include up to 200 runtime log entries from the latest 24 hours. Identical failures are merged into one entry with a count and the age of the first one, and a report includes up to 150 merged failures. A failure that repeats within 10 minutes is counted and written with the next one, so its count can lag by that long. A tool result longer than 6,000 characters keeps its start and end. An entry larger than 64 KiB is replaced with an omission marker. Expired records are removed on startup, report preparation, subsequent journal writes, and a one-minute cleanup timer. Files can remain while Nod is stopped. Dropped entries and unavailable journal data are identified in the report.
 
-The separate app activity buffer holds up to 100 recent entries for 30 minutes in the current runtime and app window. The app window also keeps up to 10 recent error messages and stacks for 30 minutes. These buffers don't depend on usage analytics being enabled. Closing the app window or restarting the runtime clears that source's buffer. Dropped or expired activity entries aren't marked. A bug report sent by replying in Telegram or WhatsApp carries only its summary, without a diagnostic report. Activity categories contain no raw request URLs or response bodies. App error messages and stacks reach the runtime for redaction when a report is prepared and aren't written to its journal. After an account change, error capture pauses until the app window reloads, and the report marks that source unavailable.
+The separate app activity buffer holds up to 100 recent entries for 30 minutes in the current runtime and app window. The app window also keeps up to 10 recent error messages and stacks for 30 minutes. These buffers don't depend on usage analytics being enabled. Closing the app window or restarting the runtime clears that source's buffer. Dropped or expired activity entries aren't marked. Activity categories contain no raw request URLs or response bodies. App error messages and stacks reach the runtime for redaction when a report is prepared and aren't written to its journal. After an account change, error capture pauses until the app window reloads, and the report marks that source unavailable.
 
 The redactor omits individual strings longer than 32,000 characters before scanning them. Database reads separately omit message and error text larger than 64 KiB. When content is included, absent message text and turn errors have no field; a content-limit marker means a stored value exceeded that read limit. App error messages and stacks each have an 8,192-character capture limit. Structured values also have depth, entry-count, and size limits. These limits can remove details from long messages and tool results.
 

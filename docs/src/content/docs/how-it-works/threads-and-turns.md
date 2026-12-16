@@ -11,7 +11,7 @@ The short version: one thread holds the chat for one bot or room. Sending a mess
 
 ## One thread per bot
 
-The active thread ID is a setting in PostgreSQL. Each bot, and each group room, has its own ID. Web, Telegram and WhatsApp use the same bot record, so they reach the same thread.
+The active thread ID is a setting in PostgreSQL. Each bot, and each group room, has its own ID. The web client and the desktop app use the same bot record, so they reach the same thread.
 
 A thread holds:
 
@@ -26,12 +26,14 @@ The thread ID is also the workspace folder: `/workspace/<thread ID>`. The browse
 
 A turn is one run of the Rust agent loop. The server creates a `turns` row with status `queued` and a source of `user`, then starts a worker thread.
 
-| Source     | Created by                              | What the turn does                                                                    |
-| ---------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
-| `user`     | A message in chat, Telegram or WhatsApp | Builds the system prompt from the bot and its memory, then runs the model and tools.  |
-| `schedule` | A due schedule                          | Uses the schedule's saved prompt as the question, with the schedule's chat and model. |
+| Source     | Created by                                                      | What the turn does                                                                    |
+| ---------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `user`     | A message in chat, or a choice answered in Telegram or WhatsApp | Builds the system prompt from the bot and its memory, then runs the model and tools.  |
+| `schedule` | A due schedule                                                  | Uses the schedule's saved prompt as the question, with the schedule's chat and model. |
 
 There is no separate task, observer or event turn in this build.
+
+A plain Telegram or WhatsApp message isn't a turn. `answer_channel` in [`nod-rs/src/api/channels.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/channels.rs) first checks whether the text answers a waiting approval or an open choice. If it doesn't, the server makes one model request with the main bot's system prompt and that message, without history or tools, and records no turn or usage. The incoming text stays in the channel inbox, and only Nod's reply is saved to the main thread.
 
 Before it loads the history or calls the model, every turn takes its thread's lease: a chat message, a Telegram or WhatsApp card answer, a brief from another bot, a scheduled run and a task turn alike. While another turn holds the lease, the new turn stays `queued` for up to 30 minutes, then fails with that cause. At most 8 turns can wait on one thread, and one more fails at once. A turn can't start a second turn on its own thread. A turn refused by the lease is never run again.
 

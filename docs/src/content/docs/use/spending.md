@@ -25,8 +25,6 @@ With a Claude plan selected, Usage hides cost amounts, forecasts and monthly lim
 
 Scroll down to load earlier activity automatically. Select **Export** to download the full log as a CSV file: one row for every step of every request, with the time to the second in your time zone, the request, where it came from and the cost of each model call. The CSV also has **Command**, **Exit code**, **State** and **Output** columns for recorded workspace commands. Output is limited to the saved tail and can include private file content. Known secrets are removed before the command record is saved. Plan-covered and unpriced model calls leave the cost empty. When Usage shows one task or run, Export downloads only its log.
 
-You can also ask Nod in any chat, including Telegram and WhatsApp, for example "What did you do today?" or "Did you change any files this week?". It answers from the same records. To get this every evening, ask for it as a [schedule](/use/schedules/).
-
 A workspace command opens its saved output when it is still available. Select **Show in chat** on any step to open the message that started it.
 
 To review or change [standing instructions](/trust/approvals/), [rules](/trust/approvals/) or task check-ins, ask Nod in chat.
@@ -58,8 +56,8 @@ If Nod cannot save usage for a completed model request, it keeps the result. Tha
 
 Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too.
 
-:::caution[Speech isn't counted]
-Spoken replies, voice samples and transcription have no usage records. They don't count toward the monthly limit and don't stop when you reach it, so check your speech provider's bill.
+:::caution[Some requests aren't counted]
+Spoken replies, voice samples and transcription have no usage records. Neither do Nod's answers to plain [Telegram and WhatsApp](/use/channels/) messages. They don't count toward the monthly limit and don't stop when you reach it, so check your provider's bill.
 :::
 
 ## Set a monthly limit
@@ -138,15 +136,11 @@ Tell Nod in chat, for example "Check in when a task passes $20" or "Stop checkin
 Nod finishes an action that has already started before it checks in. If the model keeps trying to work after the check-in, Nod pauses and waits for you with a notice such as **Paused at the $5 check-in. Reply to keep going.** The task shows **Needs you**, and your reply continues it. The background observer works the same way: its checks resume once you reply.
 :::
 
-## Check usage from Telegram or WhatsApp
-
-Send `/usage` for a summary written by your selected model. That model call counts toward usage. Telegram and WhatsApp receive text only, so open Nod to get a statement as a file.
-
 ## Ask Nod
 
-You can ask Nod about its own spending and app actions, for example "How much have you spent this month?" Nod reads the same view.
+Nod can't read **Usage** from a chat message, in Nod, Telegram or WhatsApp, and there is no `/usage` command. Open **Usage** to see spending and app actions.
 
-You can also tell Nod to change a limit, for example "Raise my monthly limit to $40" or "Stop checking in on tasks". The same check that guards app actions decides: Nod changes a limit when your own words ask for it, and asks you first otherwise. A web page or email can't change your limits.
+You can tell Nod to change a limit, for example "Raise my monthly limit to $40" or "Stop checking in on tasks". The same check that guards app actions decides: Nod changes a limit when your own words ask for it, and asks you first otherwise. A web page or email can't change your limits.
 
 ## Related resources
 
