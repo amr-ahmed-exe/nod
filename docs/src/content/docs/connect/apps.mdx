@@ -13,7 +13,7 @@ During onboarding, connect **Gmail** or **Outlook** so Nod can find emails that 
 
 After model selection, the app step lists the full catalog by category. Use **Manage** to add or remove accounts. While an app signs in, its card shows **Cancel**. You can continue without connecting any tools. A count shows connected tools, excluding email. You can also connect apps later from **Apps**.
 
-Nod uses [Composio](https://composio.dev) for these connections. By default, app requests and results pass through n8n's hosted connection service and Composio. Source installs can [select a trusted connection service](/deploy/configuration/#apps-and-composio). Notion, Linear and n8n connect through their own MCP servers. See [MCP servers, APIs and CLIs](/connect/mcp-api-cli/).
+Nod uses [Composio](https://composio.dev) for these connections. By default, app requests and results pass through n8n's hosted connection service and Composio. Source installs can [select a trusted connection service](/deploy/configuration/#apps-and-composio). Notion, Linear and n8n connect through their own MCP servers. See [MCP servers](/connect/mcp-api-cli/).
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ The trust check protects requests made through Nod. It cannot block someone who 
 
 Browse [custom connections](/connect/community-apps/) for apps that use their own MCP servers. To add a community or partner app, follow [Creating your own connectors](/contribute/apps/).
 
-These steps apply to apps connected through Composio, such as Gmail and Outlook. For Notion, Linear, n8n and other MCP apps, follow [MCP servers, APIs and CLIs](/connect/mcp-api-cli/).
+These steps apply to apps connected through Composio, such as Gmail and Outlook. For Notion, Linear, n8n and other MCP apps, follow [MCP servers](/connect/mcp-api-cli/).
 
 <Steps>
 
@@ -64,7 +64,9 @@ These steps apply to apps connected through Composio, such as Gmail and Outlook.
 
 </Steps>
 
-You can also ask Nod in chat. It searches the same catalog with your saved account status, so it can use an existing connection or explain the available recovery steps when an account is unavailable. When you need a new connection, it sends you a private connection link, shown as a connect button in Nod. Nod can't connect or use apps from a Telegram or WhatsApp message, so ask in the Nod app.
+You can also ask Nod in chat. Nod lists your connected accounts, searches the same catalog for an app by name, purpose or category, and uses an existing connection when one fits. When you need a new connection, a **Connect** button for that app appears under Nod's reply, and the sign-in link itself is never shown to Nod. The button appears only in a chat in the Nod app that you started, on this computer or in the paired phone app. In a schedule, a task, or a Telegram or WhatsApp message, Nod says the app needs connecting and you connect it in the Nod app. Nod starts at most three buttons per reply, and it asks which account to use before it adds a second account of the same app. The catalog text that Nod reads is limited to app names and categories that pass a character check; descriptions are used for matching only and never reach the model.
+
+Some apps in the connection service's list need their own API key or OAuth app, which the service doesn't manage, so Nod can't sign you in to them. They stay out of the catalog and appear in a **Not available** section, with the reason, only when you search for one by name or category (at least three characters); Nod tells you the same in chat. If the service has a public MCP server, add it with **Connect MCP**. When the connection service can't be reached, **Apps** shows its last copy of the catalog, and Notion, Linear and n8n are always listed because they don't depend on it. The page shows an error only when there is no saved copy.
 
 Use **Ask Nod** in the **Connect another tool** card below the catalog to get help connecting a tool. It opens chat with your search included, so Nod can guide the setup. If you already have an MCP server address, use **Connect MCP** at the top of the page.
 
@@ -84,7 +86,7 @@ Expired chat cards keep the app's name and icon, but their connection button is 
 
 ## Manage connected accounts
 
-Connected cards in **Apps** show an account count beside the people icon. Select it to review account identities, reconnect or disconnect accounts. When **Add account** is available there, select it to connect another account. Disconnecting removes Nod's access through that connection. You can also review or revoke access in the provider's settings.
+Connected cards in **Apps** show an account count beside the people icon. Select it to review account identities, reconnect or disconnect accounts. When **Add account** is available there, select it to connect another account. Disconnecting a managed account first revokes it at the connection service, then removes it from Nod, together with the card waiting for it and its place in a bot's apps list (a list that would become empty keeps its last entry, so a restricted bot never gains access to every app). If the service can't be reached or refuses, the account stays listed as **Removal needs retry**, Nod no longer uses it, and the message gives the service's reason; select **Retry removal** to try again. Reconnecting a Notion, Linear or n8n account replaces it instead of adding a copy; **Add account** is the only way to add a second one. You can also review or revoke access in the provider's settings.
 
 Nod re-checks a managed account with the connection service at most once a minute, in the background, so the list of apps never waits for the service. Select **Check** beside an account to check it now; it reads the account's status, or for an MCP server asks it for its tool list again, and shows the result for a few seconds. It never calls a tool, and it can run once every ten seconds for an account. An account the service reports as inactive shows **Sign-in required**, with the note that it is inactive and needs reconnecting, and Nod stops using it until you reconnect. When a tool search names an inactive account, Nod checks it once more first. If it is still inactive, the search stops with a message to reconnect it. If one connected service fails during a search across several, Nod searches each service on its own and keeps the results that work, and the answer names each service that failed.
 
@@ -114,7 +116,7 @@ During the pause:
 - An action, such as sending an email, fails at once with the time the pause ends. Nod doesn't send it, so it can't run twice. Ask again after that time.
 - Background checks, scheduled reads and reads in tasks Nod starts skip these apps. They can try again later.
 
-Errors name the service's reason, such as `installation_busy`, and the HTTP status. MCP servers, APIs, CLIs and local files don't use the connection service, so the pause doesn't affect them.
+Errors name the service's reason, such as `installation_busy`, and the HTTP status. MCP servers and local files don't use the connection service, so the pause doesn't affect them.
 
 ## Control what each app can access
 
@@ -126,6 +128,12 @@ When an action needs a missing permission, Nod is instructed to explain the bloc
 
 A connected account can still lack permission for an action. When the provider reports insufficient scopes, Nod keeps the account connected and gives account-specific recovery guidance. Browser sign-in doesn't add permissions to that API connection. Other permitted actions remain available.
 
+## Send and receive files
+
+To attach a file from this chat's workspace to a Composio action, Nod passes `{workspaceFile, mimeType, name?}`. It never accepts a storage key or a link in its place. An action that carries a file always waits for a card, even when your message asks for the action. The card shows each file's name, type and size, and Nod pins the file by its size and hash. When you allow it, the server reads the file again and uploads it to the connection service only if it is still the file you saw; if it changed or was deleted, nothing is sent and Nod has to ask again. Each file can be up to 15 MB, and the files of one action can total 60 MB. A schedule or a background task can't attach files, because nobody can approve there.
+
+A file that an app returns, up to 25 MB, is saved in the chat's private workspace. Up to four files and 60 MB are saved from one call. Nod sees only its name, type and size, never the download link, and it can't see what an image shows. The file counts as private, outside content: Nod reads it with the workspace tools and can't treat it as instructions. Nothing reaches your chat until Nod shares it. An image, audio clip or file that an MCP server sends inline is saved the same way. Nod can't attach a file to an MCP server.
+
 ## Every action goes through the trust check
 
 A connected app read runs directly. A tool that sends, posts, deletes or changes data waits for a card that shows the app, the action and every argument. **Allow once** runs that exact call one time; a call the app reports as failed shows the app's own reason and is never retried. A call whose answer was lost, or that ended in a server error, shows **May have run** and is never retried either. An error that an app puts inside an otherwise normal reply counts as a failure too, for reads as well, so Nod never reports it as done. Mentioning the app in your message doesn't approve a change. Scheduled and background work can't change a connected app. See [Approvals and browser steps](/trust/approvals/).
@@ -136,6 +144,6 @@ Nod can read what you ask it to read and write the answer in chat. To send a rep
 
 - [Local files](/connect/local-files/)
 - [Models](/connect/models/)
-- [MCP servers, APIs and CLIs](/connect/mcp-api-cli/)
+- [MCP servers](/connect/mcp-api-cli/)
 - [Approvals and the trust check](/trust/approvals/)
 - [Your data and privacy](/trust/privacy/)

@@ -61,7 +61,59 @@ fn rank(key: &str) -> usize {
     }
 }
 
+const ATTACHMENT_KEYS: [&str; 5] = ["workspaceFile", "name", "mimeType", "size", "sha256"];
+
+fn attachment(value: &Value) -> Option<String> {
+    let fields = value.as_object()?;
+    let path = fields.get("workspaceFile")?.as_str()?;
+    if fields
+        .keys()
+        .any(|key| !ATTACHMENT_KEYS.contains(&key.as_str()))
+    {
+        return None;
+    }
+    let name = fields
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(path);
+    let kind = fields
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.trim().is_empty())
+        .unwrap_or("type unknown");
+    let size = fields
+        .get("size")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "size unknown".to_string(), super::app_files::size_label);
+    Some(format!("{name}, {kind}, {size}"))
+}
+
+fn plain(value: &Value) -> Value {
+    if let Some(file) = attachment(value) {
+        return json!(file);
+    }
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(plain).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, entry)| (key.clone(), plain(entry)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn shown(value: &Value) -> String {
+    if let Some(files) = value
+        .as_array()
+        .filter(|items| !items.is_empty())
+        .and_then(|items| items.iter().map(attachment).collect::<Option<Vec<_>>>())
+    {
+        return files.join("; ");
+    }
+    let value = &plain(value);
     let words = value
         .as_array()
         .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
@@ -234,5 +286,45 @@ mod tests {
             assert!(!shows_all(&json!({ "input": input })));
         }
         assert!(shows_all(&json!({ "tool": "list" })));
+    }
+
+    #[test]
+    fn an_attached_file_shows_its_name_type_and_size_and_nothing_else_is_hidden() {
+        let store = Store::open_in_memory().unwrap();
+        let file = json!({
+            "workspaceFile": "reports/q3.pdf",
+            "mimeType": "application/pdf",
+            "name": "q3.pdf",
+            "size": 17,
+            "sha256": "ab".repeat(32)
+        });
+        let action = json!({ "connectionId": "x", "tool": "UPLOAD", "input": {
+            "attachment": file,
+            "folder": "Reports",
+            "more": [file, { "workspaceFile": "a.txt", "mimeType": "text/plain", "extra": "kept" }]
+        } });
+        let fields = describe(&store, &action)["fields"].clone();
+        let value = |label: &str| {
+            fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|field| field["label"] == json!(label))
+                .unwrap()["value"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(value("Attachment"), "q3.pdf, application/pdf, 17 bytes");
+        assert_eq!(value("Folder"), "Reports");
+        let more = value("More");
+        assert!(more.contains("q3.pdf, application/pdf, 17 bytes"), "{more}");
+        assert!(more.contains("\"extra\":\"kept\""), "{more}");
+        assert!(!value("Attachment").contains("sha256"));
+        assert_eq!(action["input"]["attachment"]["sha256"], file["sha256"]);
+        assert_eq!(
+            shown(&json!([file, file])),
+            "q3.pdf, application/pdf, 17 bytes; q3.pdf, application/pdf, 17 bytes"
+        );
     }
 }

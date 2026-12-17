@@ -15,7 +15,7 @@ In an agent that discovers repository Agent Skills, ask:
 
 ```text
 Use $create-nod-app to add an app for <service>.
-Use the provider's official documentation. Choose its MCP server, HTTP API, or CLI.
+Use the provider's official documentation. Choose its MCP server.
 Scaffold the app, add synthetic contract data, and run the required checks.
 Report provider checks separately from offline test results.
 ```
@@ -30,7 +30,7 @@ It also checks the generated public page and social preview. It reports missing 
 
 ## Review the result
 
-Check the interface, authentication, required account plan, read operation, and example requests. For CLI apps, check the exact package or download source and credential labels. Confirm the public page does not promise unsupported work.
+Check the interface, authentication, required account plan, read operation, and example requests. Confirm the public page does not promise unsupported work.
 
 For MCP apps, check the server address, OAuth scopes, and exact tool names against the provider's official documentation.
 

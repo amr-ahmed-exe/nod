@@ -75,14 +75,13 @@ You connect models in **Models**, not through environment variables. Nod saves e
 
 ## Apps and Composio
 
-Nod routes Composio connections through n8n's connection service by default, because managed app sign-in needs a service that holds the Composio project. Set `NOD_COMPOSIO_PROXY_URL` to use your own, or set `COMPOSIO_API_KEY` to call Composio directly. Users connect each app directly from onboarding or **Apps**.
+Nod routes Composio connections through n8n's connection service by default, because managed app sign-in needs a service that holds the Composio project. Set `NOD_COMPOSIO_PROXY_URL` to use your own. Users connect each app directly from onboarding or **Apps**.
 
 | Variable                 | What it does                                                                                      | Default                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------- |
 | `NOD_COMPOSIO_PROXY_URL` | Selects a trusted connection service for source/server installs and isolated desktop development. | `https://composio.n8n.cloud` |
-| `COMPOSIO_API_KEY`       | Calls Composio directly with your own project key, without a connection service.                  | Unset                        |
 
-Use an HTTPS origin without a path, query, fragment or user credentials. HTTP is allowed only for `localhost`, `127.0.0.1` or `[::1]` during local development. `composio.n8n.cloud` is a service hosted by n8n and is the only n8n-hosted service this build contacts by default, and only when you connect or use a managed app. Set `COMPOSIO_API_KEY` to call Composio with your own project instead.
+Use an HTTPS origin without a path, query, fragment or user credentials. HTTP is allowed only for `localhost`, `127.0.0.1` or `[::1]` during local development. `composio.n8n.cloud` is a service hosted by n8n and is the only n8n-hosted service this build contacts by default, and only when you connect or use a managed app.
 
 The service operator configures the Composio project and app authorization settings. Those credentials never enter Nod's client configuration. Notion, Linear and n8n connect through their own MCP servers. See [Apps](/connect/apps/).
 

@@ -1,5 +1,6 @@
 pub mod account;
 mod app_card;
+pub mod app_files;
 mod approval_reply;
 pub mod approvals;
 pub mod apps;
@@ -31,6 +32,7 @@ pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
 pub mod mail_screen;
+pub mod manage_apps;
 pub mod memory;
 pub mod misc;
 mod model_check;
@@ -614,6 +616,7 @@ fn migrate_model_keys(store: &Store) {
 }
 
 pub fn seed(store: &Store) {
+    store.delete_setting("composio_key");
     migrate_model_keys(store);
     migrate_model_routes(store);
     if store.setting("session").is_none() {

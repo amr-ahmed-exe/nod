@@ -1,6 +1,6 @@
 ---
 title: Build your first app
-description: Scaffold an MCP, API, or CLI app and complete its required files.
+description: Scaffold an MCP app and complete its required files.
 sidebar:
   order: 4
 ---
@@ -17,25 +17,7 @@ Select a method and run the matching command from the repository root. Replace e
 pnpm create:app my-app --type mcp --name "My App" --url https://mcp.example.com/mcp --auth oauth2
 ```
 
-MCP is the default when `--type` is omitted. Select `oauth2`, `bearer`, or `x-api-key` authentication.
-
-### HTTP API
-
-```sh
-pnpm create:app my-app --type http --name "My App" --url https://api.example.com/v1 --auth bearer
-```
-
-Select `oauth2`, `bearer`, or `x-api-key`. Use the [API examples](/contribute/apps/api-and-cli/) for custom key headers, OAuth metadata, and GraphQL read checks.
-
-### Command-line tool
-
-```sh
-pnpm create:app my-app --type cli --name "My App" --command mycli --npm @provider/cli@1.2.3 --env PROVIDER_TOKEN --auth env
-```
-
-Select one pinned source: `--npm <package@version>`, `--pypi <package==version>`, or `--download <binary-url> --sha256 <digest>`. Repeat `--env` for each required credential. Give each field a clear label in the generated app file.
-
-The command rejects invalid options, unsafe addresses, and unpinned CLI sources. It writes files only. It does not contact providers or install commands. The example addresses are reserved and must be replaced before running the command.
+MCP is the only connection type the Nod server runs. Select `oauth2`, `bearer`, or `x-api-key` authentication.
 
 All methods use this layout. Only fixed MCP apps include `mcp.json`:
 
@@ -70,13 +52,13 @@ Do not put tokens, passwords, private server addresses, or customer data in thes
 
 ## Complete the required fixture
 
-Edit `io.n8n.nod/contract.json`. Set `source` to the provider documentation. Complete the read tool, HTTP request, or CLI argument array. Use synthetic response data.
+Edit `io.n8n.nod/contract.json`. Set `source` to the provider documentation. Complete the read tool. Use synthetic response data.
 
-API and CLI apps use this same read operation to verify access during setup. The offline framework uses synthetic responses or a controlled child process. It never calls the real provider. See [Test the app](/contribute/apps/test/).
+The offline framework uses synthetic responses. It never calls the real provider. See [Test the app](/contribute/apps/test/).
 
 ## Add a guide when needed
 
-Use `skills/<app-id>/SKILL.md` for procedures the model cannot infer from the interface. API and CLI apps should describe supported operations and link to provider references. Keep required `name` and `description` frontmatter. Put detailed procedures in Markdown reference files.
+Use `skills/<app-id>/SKILL.md` for procedures the model cannot infer from the interface. Describe supported operations and link to provider references. Keep required `name` and `description` frontmatter. Put detailed procedures in Markdown reference files.
 
 App skills load with Nod's other guides. Skill names must be unique across the complete library. Credentials and permissions stay in the runtime.
 
@@ -108,6 +90,5 @@ Only n8n currently uses private or local instance addresses. A new app cannot en
 ## Related resources
 
 - [Build an app for Nod](/contribute/apps/)
-- [API and CLI examples](/contribute/apps/api-and-cli/)
 - [Format reference](/contribute/apps/format/)
 - [Test the app](/contribute/apps/test/)

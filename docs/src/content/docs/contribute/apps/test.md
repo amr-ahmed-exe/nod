@@ -39,7 +39,6 @@ Never use a live account, a real recipient or a production key. If the provider 
 
 ## Provider acceptance is separate
 
-- It doesn't run the provider's CLI.
 - It doesn't test an OAuth callback against a real service.
 - It doesn't compare the app with an upstream TypeScript implementation.
 - It doesn't check the app page at mobile width, because that is UI copy.

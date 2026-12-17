@@ -106,6 +106,7 @@ export function Apps({
       captureAnalytics('ui_error', { area: 'apps', action: 'load' });
   }, [loadError, catalogError, catalogStatus]);
   const [query, setQuery] = useState('');
+  const [unavailable, setUnavailable] = useState<Connection[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(24);
   const [error, setError] = useState('');
@@ -175,8 +176,11 @@ export function Apps({
   const available = filtered.filter((group) => !hasCurrentAccount(group));
   const connectedCount = groups.filter(hasCurrentAccount).length;
   const hasFilters = Boolean(search || selectedCategories.length);
+  const lookup = view === 'all' && !filtered.length && search.length >= 3 ? search : '';
   const empty =
-    view === 'connected' ? !connected.length : !filtered.length && !catalogLoading && !catalogError;
+    view === 'connected'
+      ? !connected.length
+      : !filtered.length && !unavailable.length && !catalogLoading && !catalogError;
   function toggleCategory(category: string) {
     setSelectedCategories((current) =>
       current.includes(category)
@@ -229,6 +233,26 @@ export function Apps({
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
   useEffect(() => () => actionRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!lookup) {
+      setUnavailable([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api<Connection[]>(`/api/apps/catalog?q=${encodeURIComponent(lookup)}`, {
+        signal: controller.signal,
+      })
+        .then((found) => setUnavailable(found.filter((app) => app.status === 'unsupported')))
+        .catch(() => {
+          if (!controller.signal.aborted) setUnavailable([]);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [lookup]);
   useEffect(() => {
     if (!signIn?.url || signIn.outcome) return;
     const url = signIn.url;
@@ -775,6 +799,39 @@ export function Apps({
             )}
             {view === 'all' && catalogLoading && !available.length && (
               <Loading label="Loading more apps…" />
+            )}
+            {view === 'all' && !filtered.length && unavailable.length > 0 && (
+              <section className="apps-group" aria-labelledby="apps-unavailable">
+                <h2 id="apps-unavailable">Not available</h2>
+                <div className="app-grid app-catalog-grid">
+                  {unavailable.map((app) => (
+                    <IntegrationCard
+                      key={app.slug}
+                      id={`app-${app.slug}`}
+                      className="app-card app-card-unavailable"
+                      name={app.name}
+                      logo={<ServiceLogo {...app} />}
+                      description={app.description}
+                      detail={app.unsupportedReason}
+                      actions={
+                        <Tooltip content={app.unsupportedReason}>
+                          <span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="app-connect"
+                              aria-label={`${app.name} is not available`}
+                              disabled
+                            >
+                              Not available
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      }
+                    />
+                  ))}
+                </div>
+              </section>
             )}
             {empty && (
               <div className="apps-empty">

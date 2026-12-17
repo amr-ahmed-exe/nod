@@ -23,9 +23,7 @@ Passing a schema check does not make a connection approved. An AI-generated fold
 | Public page       | Correct name, icon rights, requirements, examples, limits, links, and social preview               |
 | Maintenance       | A named maintainer and a way to report a provider change                                           |
 
-For CLI apps, also check the official source, exact version or download hash, Linux support, private credential fields, and read command. The setup must refuse a failed read. Verify that the command cannot be replaced by ordinary workspace code.
 
-For API apps, check the base address, authentication header or OAuth metadata, read request, and prefix limits. Review any GraphQL read body.
 
 When the contributor supplies the MCP server, include its source or supported service documentation and its own test results. A Nod protocol fixture cannot prove that server's internal behavior.
 

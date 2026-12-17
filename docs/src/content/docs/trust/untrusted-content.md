@@ -18,6 +18,7 @@ Results from these tools reach the model inside a labelled block:
 - `browser`: `[UNTRUSTED BROWSER CONTENT]`
 - workspace tools: `[UNTRUSTED WORKSPACE CONTENT]`
 - `SEARCH_TOOLS`: `[UNTRUSTED CONTENT FROM SEARCH_TOOLS]`
+- `manage_apps`: no label. It returns only app names and categories that pass a character check, the owner's own accounts and counts, never the catalog's descriptions, so it doesn't count as outside content. A catalog that fails to load is returned as outside text.
 - a connected MCP tool: `[UNTRUSTED CONTENT FROM <tool>]`
 - another bot: `[UNTRUSTED CONTENT FROM BOT <name>]` or `[UNTRUSTED MESSAGES FROM BOT <name>]`
 

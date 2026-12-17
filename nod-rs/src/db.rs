@@ -1049,6 +1049,13 @@ impl Store {
         report("write", self.try_set_setting(key, value));
     }
 
+    pub fn delete_setting(&self, key: &str) {
+        report(
+            "delete",
+            self.execute("DELETE FROM settings WHERE key=$1", &[&key]),
+        );
+    }
+
     pub fn compact(&self) {
         if let Ok(mut client) = self.connect() {
             let _ = client.batch_execute("VACUUM (ANALYZE)");

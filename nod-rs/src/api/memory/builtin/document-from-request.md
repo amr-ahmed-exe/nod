@@ -8,10 +8,10 @@ Steps
 1. Settle the content first. Gather facts from the request, memory (memory_find) and attached files. Missing details: use clearly marked placeholders, state the assumption, and ask at most one question. All numbers come from the owner's data or a source you opened.
 2. Write the content in the private computer, not in chat. Pick the route that needs no download:
    - Word: write a clean HTML file with workspace_write, then convert with LibreOffice: soffice --headless --convert-to docx file.html
-   - Excel: write a CSV with one header row and plain numbers, then soffice --headless --convert-to xlsx file.csv. For formulas or formatting you control, pip install openpyxl; that command needs internet and shows the owner an approval card.
+   - Excel: write a CSV with one header row and plain numbers, then soffice --headless --convert-to xlsx file.csv. For formulas or formatting you control, pip install openpyxl; set internet to true on that command, which shows the owner an approval card.
    - PDF: convert the HTML with soffice --headless --convert-to pdf file.html
-3. Shell commands go through the normal approval. Do not claim a file exists until the command succeeded.
-4. Read it back from the file itself: pdftotext -layout file.pdf - for PDFs; soffice --headless --convert-to txt for Word; soffice --headless --convert-to csv for Excel.
+3. Shell commands go through the normal approval and run without internet unless you set internet to true. Do not claim a file exists until the command succeeded.
+4. Read it back from the file itself with workspace_read, which reads .pdf, .docx, .xlsx and .pptx files directly; it needs no command and no card.
 5. Recheck every number against its source: recompute totals, percentages and dates with python3, and compare to what the file shows.
 6. Publish with share_file. Name the file for what it is, in the owner's language.
 

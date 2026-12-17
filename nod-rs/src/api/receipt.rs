@@ -183,6 +183,7 @@ fn grouped(tool: &str, about: &str, read: Option<bool>) -> Option<&'static str> 
         "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
         "jobs" | "agent_send" => "helper",
         "CONNECTED_MCP_CALL" => app(),
+        "manage_apps" => "app_read",
         other if other.starts_with("mcp__") => app(),
         _ => return None,
     })

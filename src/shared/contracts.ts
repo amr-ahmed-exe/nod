@@ -248,7 +248,9 @@ export interface Connection {
   name: string;
   logoUrl?: string;
   categories?: string[];
-  status: 'not_configured' | 'disconnected' | 'connected';
+  status: 'not_configured' | 'disconnected' | 'connected' | 'unsupported';
+  unsupportedReason?: string;
+  stale?: boolean;
   accountId?: string;
   connectionId?: string;
   direct?: boolean;

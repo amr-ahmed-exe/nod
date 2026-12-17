@@ -61,8 +61,8 @@ export function connectionGroups(connections: Connection[], catalog: Connection[
 }
 
 export function connectionIssue(connection: Connection) {
-  if (connection.slug === 'notion_mcp')
-    return connection.disconnectPending ? 'Removal needs retry' : 'Connect Notion again';
+  if (connection.disconnectPending) return 'Removal needs retry';
+  if (connection.slug === 'notion_mcp') return 'Connect Notion again';
   if (connection.status !== 'connected' || connection.reconnectRequired) return 'Sign-in required';
   return null;
 }

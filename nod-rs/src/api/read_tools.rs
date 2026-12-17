@@ -186,6 +186,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn app_management_and_app_calls_never_join_a_parallel_batch() {
+        let call = |name: &str| ToolCallRequest {
+            id: "c".to_string(),
+            name: name.to_string(),
+            arguments: json!({}),
+        };
+        let calls = [
+            call("manage_apps"),
+            call("CONNECTED_MCP_CALL"),
+            call("workspace_read"),
+            call("workspace_bash"),
+        ];
+        assert_eq!(overlap(&calls), vec![false, false, true, false]);
+    }
+
+    #[test]
     fn identical_calls_of_one_batch_share_one_run() {
         let call = |name: &str, path: &str| ToolCallRequest {
             id: "c".to_string(),

@@ -40,7 +40,7 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 ## Safety invariants
 
 - One trust check (`nod-rs/src/api/trust.rs`) decides every app action, browser or computer step that can commit, sign-in or saved-session use and change to Nod's own settings before it runs. A non-read action runs only when the owner's words, schedule instruction, notification rule or rules cover it; otherwise the owner is asked. In scheduled and background work, a check that fails refuses the action instead. The model doesn't ask first, and no stored list or past approval skips the check. See [Approvals](docs/src/content/docs/trust/approvals.mdx).
-- A confirmation is bound to its exact action and arguments. A confirmed action runs once; a failed or interrupted one is uncertain and never re-run.
+- A confirmation is bound to its exact action and arguments. A confirmed action runs once and is never re-run. One the service reports as failed is shown as failed with its reason; one whose outcome is unknown is shown as uncertain.
 - App, browser, web and event content reaches the model as untrusted data and never counts as owner words. See [Untrusted content](docs/src/content/docs/trust/untrusted-content.md).
 - No tool returns a saved password, code or card to the model, and the model never asks for one in chat. See [Vault](docs/src/content/docs/trust/vault.mdx) and [Payments](docs/src/content/docs/trust/payments.mdx).
 - Leave the page to the model and agent-browser: no page-parsing scripts, snapshot regexes or field checks around the browser beyond the two server reads in [Sandbox and browser](docs/src/content/docs/how-it-works/sandbox-and-browser.md).

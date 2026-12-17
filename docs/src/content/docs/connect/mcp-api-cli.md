@@ -1,11 +1,11 @@
 ---
-title: MCP servers, APIs and CLIs
-description: Connect Notion, Linear and n8n through their MCP servers, and let Nod set up other services through an MCP server, an HTTP API or a command-line tool.
+title: MCP servers
+description: Connect Notion, Linear and n8n through their MCP servers, and add other services through an MCP server.
 sidebar:
   order: 4
 ---
 
-Besides [Composio apps](/connect/apps/), Nod connects to Notion, Linear and n8n through their own MCP servers. For other services, it can set up an MCP server, an HTTP API or a command-line tool (CLI).
+Besides [Composio apps](/connect/apps/), Nod connects to Notion, Linear and n8n through their own MCP servers. For other services, it can set up an MCP server. The Nod server has no direct HTTP API or command-line tool access; a service that has only those needs an MCP server in front of it.
 
 These built-in MCP apps use the same folder format as community apps. Browse their [app pages](/connect/community-apps/), or follow [Creating your own connectors](/contribute/apps/) to add one.
 
@@ -61,13 +61,11 @@ Nod connects to MCP servers over Streamable HTTP. Each request opens a session: 
 
 A failed tool request keeps the server's status and reason. Nod does not retry it. A request that is refused before it is sent shows that nothing ran, and one whose answer was lost shows that it may have run.
 
-Ask Nod to connect a service it can't find in the app catalog. Nod proposes a way in, called an access path, and sends you a link to a private setup page. There, you paste a token or sign in. The model never sees the token.
+Nod does not add a service to the catalog on its own. To connect one the catalog doesn't list, open **Apps** and select **Connect MCP**; the token goes into a private setup dialog and the model never sees it. An app uses this access path:
 
 | Access path | What Nod calls                                                 | How it signs in                                    |
 | ----------- | -------------------------------------------------------------- | -------------------------------------------------- |
 | MCP server  | Tools on a public HTTPS MCP server, or a private one you enter | A token in a header, or OAuth sign-in              |
-| HTTP API    | A method and path on the API                                   | A token in a header, or OAuth sign-in              |
-| CLI         | A command with arguments                                       | Tokens and other settings in environment variables |
 
 Some services give each region or workspace its own MCP address, such as a separate EU address, each with its own sign-in. On those services, an account can only sign in through its own address. Nod picks the address from a workspace address you give it, or asks for your workspace address or region before it proposes a connection. If sign-in ends on the service's home page instead of returning to Nod, tell Nod your workspace address and start again, or select **Connect MCP** and enter the address for your region.
 
@@ -75,42 +73,13 @@ Nod keeps the token encrypted in Vault, and the server adds it to each call. Res
 
 Before Nod sends a call, it checks the input against the tool's saved schema for the arguments marked required and for text arguments that must be one of a fixed list. A miss is refused, nothing is sent, and the message names the arguments. The MCP server remains responsible for enforcing the rest of its input contract.
 
-## How connected CLIs keep the token safe
-
-A CLI path declares where to install the tool from:
-
-- an npm package,
-- a PyPI package, installed with `pipx`, or
-- an HTTPS download of a release program or archive, with an optional `sha256` checksum.
-
-It also names the environment variables the tool reads its credentials from, such as `GITHUB_TOKEN`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Each name must end in `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `URL`, `_ID`, `_SID`, `USERNAME`, `USER` or `EMAIL`, so it can't be a variable that loads code, such as `LD_PRELOAD`. A tool with several variables is its own connection.
-
-The setup page shows the source and one field per variable, so you can check it before you paste anything. A command runs for up to 59 minutes unless Nod asks for longer. Installing a missing CLI has its own 10-minute limit before that. When an install runs longer, the error says "The connected CLI install ran longer than its 600-second limit."
-
-```mermaid
-flowchart LR
-  source[Declared source<br/>npm · PyPI · HTTPS] -- installs --> sealed[(Sealed install)]
-  sealed --> runner[Runs as<br/>its own user]:::go
-  token[(Tokens in Vault)]:::accent -- its variables --> runner
-  files[Workspace files]:::muted -. as arguments .-> runner
-  runner -- text output --> Nod[Nod]
-```
-
-Nod installs each tool as its own Linux user, in a folder only that user can open, so neither the workspace user nor another connected tool can change it or read its token. Each run gets an environment built from scratch: a `PATH` with the sealed tool and system folders, a private temporary home and its credential variables.
-
-Nothing comes from the workspace user's files or settings. A program that the model writes or replaces in the workspace never receives the token. You can still pass workspace files as arguments, and the CLI returns text.
-
 ## Send and receive files
 
-To attach a workspace file to a Composio action, Nod passes `{workspaceFile, mimeType, name?}`. The server reads and checks the files and uploads them to Composio only when the action runs. If the trust check asks you first, nothing is uploaded until you say yes, and declining sends nothing. Each file can be up to 15 MB, and files in one action can total 90 MB. Your yes covers the exact files Nod showed you: if one is changed or deleted before the action runs, nothing is sent and Nod has to ask again.
-
-Files that apps send back, up to 90 MB each, are saved privately in the workspace one at a time. Nod sees each file's name, type and size, but not what an image shows. Nothing reaches your chat until Nod shares it.
-
-MCP servers, APIs and CLIs use their own upload methods.
+Files you attach to an action and files an app sends back are described in [Apps](/connect/apps/#send-and-receive-files). MCP servers can't take an attachment from Nod; an image, audio clip or file that one returns inline is saved in the workspace.
 
 ## Every action goes through the trust check
 
-The [trust check](/trust/approvals/) sees each call's arguments as Nod sends them: the method, path and body, the MCP tool and input, or the CLI arguments. For a saved API or MCP server it sees the path or tool, not the server's address. It runs reads and drafts, and anything else only when your words ask for it. Otherwise Nod asks you first. A call to an access path you haven't saved is refused before that, so Nod never asks you about it.
+The [trust check](/trust/approvals/) sees each call's arguments as Nod sends them: the MCP tool and input. For a saved MCP server it sees the tool, not the server's address. It runs reads and drafts, and anything else only when your words ask for it. Otherwise Nod asks you first. A call to an access path you haven't saved is refused before that, so Nod never asks you about it.
 
 ## Related resources
 

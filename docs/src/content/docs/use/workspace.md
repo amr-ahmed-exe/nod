@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 - **Your files.** The workspace doesn't see your home folder. It only gets the files you attach or that Nod fetches.
-- **Keys.** Model provider keys and Nod's access key never enter the workspace. If you connect a command-line tool, its token reaches only that tool, never code Nod writes.
+- **Keys.** Model provider keys and Nod's access key never enter the workspace.
 - **The browser.** Nod's browser runs in its own container. The workspace can't read its saved sign-ins.
 
 :::caution

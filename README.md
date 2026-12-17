@@ -327,7 +327,7 @@ No. It is a community fork of Nod published by `amr-ahmed-exe`. Upstream Nod is 
 <summary><strong>Does it send data to n8n?</strong></summary>
 <br />
 
-Not by default, except one thing. Managed app sign-in (Gmail, Outlook and other Composio apps) goes through a connection service that n8n hosts, and through Composio. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use your own. Nod sends no usage analytics, feedback and traces have no default destination, and update checks go to this repository's GitHub releases. See [Your data and privacy](docs/src/content/docs/trust/privacy.md).
+Not by default, except one thing. Managed app sign-in (Gmail, Outlook and other Composio apps) goes through a connection service that n8n hosts, and through Composio. Set `NOD_COMPOSIO_PROXY_URL` to use your own. Nod sends no usage analytics, feedback and traces have no default destination, and update checks go to this repository's GitHub releases. See [Your data and privacy](docs/src/content/docs/trust/privacy.md).
 
 </details>
 
