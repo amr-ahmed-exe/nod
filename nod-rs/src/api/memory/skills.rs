@@ -13,7 +13,8 @@ const OWNER_EDITED: &str =
     "The owner edited this skill, so you cannot change it. Ask the owner before changing it.";
 const CHECK: &str = "Check the supplied values.";
 const TAKEN: &str = "A skill with this name already exists. Pick another name.";
-const IN_USE: &str = "A skill with this name is in use. Forget it first, then bring this one back.";
+const IN_USE: &str = "A skill with this name is in use. Forget it first, or bring this one back under a new name.";
+const BUILTIN_IN_USE: &str = "A built-in skill has this name. Turn that built-in skill off in Skills, or bring this one back under a new name.";
 const ARCHIVED_MISSING: &str = "This skill is no longer in the archive.";
 const NO_NAME: &str = "Give the skill a name with letters or numbers.";
 
@@ -686,7 +687,9 @@ pub(super) fn create(ctx: &Ctx) -> Reply {
 }
 
 fn archived_target(ctx: &Ctx) -> Option<(String, String)> {
-    let map = ctx.body.as_object().filter(|map| map.len() == 2)?;
+    let map = ctx.body.as_object().filter(|map| {
+        map.len() == 2 || (map.len() == 3 && map.contains_key("as"))
+    })?;
     let name = map.get("name")?.as_str()?;
     let archived = map.get("archived")?.as_str()?;
     (valid_name(name) && valid_timestamp(archived))
@@ -696,6 +699,13 @@ fn archived_target(ctx: &Ctx) -> Option<(String, String)> {
 pub(super) fn bring_back(ctx: &Ctx) -> Reply {
     let Some((name, archived)) = archived_target(ctx) else {
         return invalid();
+    };
+    let renamed = match ctx.body.get("as") {
+        None => None,
+        Some(title) => match title.as_str().map(slug).filter(|name| valid_name(name)) {
+            Some(name) => Some(name),
+            None => return Reply::error(400, NO_NAME),
+        },
     };
     let owner = owner_of(ctx);
     let _guard = write_lock();
@@ -707,18 +717,25 @@ pub(super) fn bring_back(ctx: &Ctx) -> Reply {
     else {
         return Reply::error(404, ARCHIVED_MISSING);
     };
-    if builtin::find(&name).is_some()
-        || added::names(ctx.store, owner).contains(&name)
+    let target = renamed.clone().unwrap_or_else(|| name.clone());
+    if renamed.is_some() && builtin::find(&target).is_some() {
+        return Reply::error(409, TAKEN);
+    }
+    if renamed.is_none() && builtin::is_on(ctx.store, &target) {
+        return Reply::error(409, BUILTIN_IN_USE);
+    }
+    if added::names(ctx.store, owner).contains(&target)
         || read_skills(ctx.store, owner, None)
             .iter()
-            .any(|skill| skill.name == name)
+            .any(|skill| skill.name == target)
     {
-        return Reply::error(409, IN_USE);
+        return Reply::error(409, if renamed.is_some() { TAKEN } else { IN_USE });
     }
     let mut skill = item.skill;
+    skill.name = target.clone();
     skill.used = Some(iso_now());
     match store_skill(ctx.store, owner, skill, Some(&key)) {
-        Ok(_) => changed(ctx, None, Some(name)),
+        Ok(_) => changed(ctx, None, Some(target)),
         Err(error) => store_failure(error),
     }
 }
@@ -1117,7 +1134,13 @@ pub(crate) fn index(store: &Store) -> Vec<Value> {
             json!({ "name": skill.name, "description": description })
         })
         .chain(added)
-        .chain(builtin::index(store))
+        .chain(builtin::index(
+            store,
+            &read_skills(store, owner, None)
+                .into_iter()
+                .map(|skill| skill.name)
+                .collect::<Vec<_>>(),
+        ))
         .collect();
     rows.sort_by_key(|row| text(row, "name"));
     rows

@@ -677,7 +677,7 @@ function ArchivedDetail({
   detailsOpen,
 }: {
   item: MemoryArchived | ArchivedLearnedSkill;
-  onRestore(): Promise<void>;
+  onRestore(newName?: string): Promise<void>;
   onForget(): Promise<void>;
   onBack?: () => void;
   onOpenSource(messageId: string, botId?: string): void;
@@ -687,7 +687,9 @@ function ArchivedDetail({
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState('');
+  const [newName, setNewName] = useState('');
   const busyRef = useRef(false);
+  const clash = 'name' in item && item.builtInName === true;
   async function run(action: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -762,6 +764,31 @@ function ArchivedDetail({
         </>
       )}
       {error && <Notice>{error}</Notice>}
+      {clash && !forgetting && (
+        <form
+          className="memory-actions"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (newName.trim()) void run(() => onRestore(newName.trim()));
+          }}
+        >
+          <p className="memory-meta">
+            A built-in skill has this name. Turn it off in Skills to bring this one back as it is,
+            or bring it back under a new name.
+          </p>
+          <Field label="New name">
+            <input
+              className="input"
+              value={newName}
+              maxLength={60}
+              onChange={(event) => setNewName(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" size="sm" disabled={busy || !newName.trim()}>
+            Bring back under this name
+          </Button>
+        </form>
+      )}
       {forgetting ? (
         <div className="memory-confirm">
           <p>Forget this archived {noun}?</p>
@@ -2261,10 +2288,11 @@ export function Memory({
       item={archivedSkill}
       onOpenSource={openSource}
       onBack={back}
-      onRestore={async () => {
+      onRestore={async (newName) => {
         const next = await send('/api/memory/skill-archive/restore', 'POST', {
           name: archivedSkill.name,
           archived: archivedSkill.archived,
+          ...(newName ? { as: newName } : {}),
         });
         setStage('skills');
         setChosen(next.path ? { skill: next.path } : undefined);

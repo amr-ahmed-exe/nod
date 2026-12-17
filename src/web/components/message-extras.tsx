@@ -9,11 +9,18 @@ const statusWords: Record<PlanItem['status'], string> = {
   blocked: 'Blocked',
 };
 
-export function PlanList({ items }: { items: PlanItem[] }) {
+export function PlanList({ items, live }: { items: PlanItem[]; live?: boolean }) {
   if (!items.length) return null;
   const done = items.filter((item) => item.status === 'done').length;
+  const current = items.find((item) => item.status === 'doing');
+  const summary = `${done} of ${items.length} steps done${current ? `. Now: ${current.text}` : ''}`;
   return (
     <section className="plan-list" aria-label={`Plan, ${done} of ${items.length} done`}>
+      {live && (
+        <p className="sr-only" role="status" aria-live="polite" dir="auto">
+          {summary}
+        </p>
+      )}
       <ol>
         {items.map((item, index) => (
           <li key={index} data-status={item.status}>

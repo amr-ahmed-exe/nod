@@ -41,7 +41,14 @@ const CONTENT_FIELDS: [&str; 24] = [
 ];
 const ENCODED_FIELDS: [&str; 3] = ["data", "contentbytes", "blob"];
 const MIME_FIELDS: [&str; 5] = ["payload", "parts", "body", "uniquebody", "headers"];
-const MAIL_SOURCES: [&str; 5] = ["gmail", "outlook", "mail", "inbox", "imap"];
+const MAIL_WORDS: [&str; 8] = [
+    "gmail", "outlook", "mail", "mails", "email", "emails", "inbox", "imap",
+];
+const CHANGE_WORDS: [&str; 17] = [
+    "send", "create", "delete", "remove", "update", "reply", "forward", "move", "trash",
+    "untrash", "archive", "modify", "patch", "mark", "insert", "import", "add",
+];
+const STATUS_FIELDS: [&str; 3] = ["ok", "successful", "error"];
 const METADATA_FIELDS: [&str; 15] = [
     "type",
     "id",
@@ -76,6 +83,27 @@ pub enum Verdict {
 
 fn field(name: &str) -> String {
     name.replace('_', "").to_lowercase()
+}
+
+fn name_words(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut before_lower = false;
+    for character in name.chars() {
+        let boundary = !character.is_alphanumeric()
+            || (character.is_uppercase() && before_lower);
+        if boundary && !word.is_empty() {
+            words.push(std::mem::take(&mut word).to_lowercase());
+        }
+        if character.is_alphanumeric() {
+            word.push(character);
+        }
+        before_lower = character.is_lowercase();
+    }
+    if !word.is_empty() {
+        words.push(word.to_lowercase());
+    }
+    words
 }
 
 fn has_address(value: &str) -> bool {
@@ -332,12 +360,14 @@ fn hidden(record: &Map<String, Value>, verdict: &Verdict) -> Value {
     let mut safe: Map<String, Value> = record
         .iter()
         .filter(|(key, value)| {
-            METADATA_FIELDS.contains(&field(key).as_str())
+            (METADATA_FIELDS.contains(&field(key).as_str())
                 && (value.is_string()
                     || value.is_number()
                     || value
                         .as_array()
-                        .is_some_and(|items| items.iter().all(Value::is_string)))
+                        .is_some_and(|items| items.iter().all(Value::is_string))))
+                || (STATUS_FIELDS.contains(&field(key).as_str())
+                    && (value.is_boolean() || value.is_null() || value.is_string()))
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
@@ -431,8 +461,11 @@ pub fn screen_with(
     value: &Value,
     check: &(dyn Fn(&[Email]) -> Vec<Verdict> + Sync),
 ) -> Value {
-    let source = source.to_lowercase();
-    let mailbox = MAIL_SOURCES.iter().any(|name| source.contains(name))
+    let words = name_words(source);
+    if words.iter().any(|word| CHANGE_WORDS.contains(&word.as_str())) {
+        return value.clone();
+    }
+    let mailbox = words.iter().any(|word| MAIL_WORDS.contains(&word.as_str()))
         && value.get("isError") != Some(&Value::Bool(true));
     let original = value;
     let wrapped;
@@ -826,5 +859,45 @@ mod tests {
             screen_with("gmail FETCH", &note, &|_| vec![Verdict::Plain]),
             note
         );
+    }
+
+    #[test]
+    fn a_tool_that_sends_or_changes_is_not_checked_and_only_whole_words_name_a_mailbox() {
+        let sent = json!({ "id": "m9", "to": "a@example.com", "snippet": "Code 123456 sent" });
+        for source in ["gmail GMAIL_SEND_EMAIL", "outlook-mail deleteMessage", "gmail MARK_AS_READ"] {
+            assert_eq!(
+                screen_with(source, &sent, &|_| panic!("a change is not checked")),
+                sent,
+                "{source}"
+            );
+        }
+        let plain = json!({ "result": "Your invoice code is 4471" });
+        for source in ["mailchimp CAMPAIGNS_LIST", "notion PAGES_GET", "calendar sendmail"] {
+            assert_eq!(
+                screen_with(source, &plain, &|_| panic!("not a mailbox")),
+                plain,
+                "{source}"
+            );
+        }
+        for source in ["gmail GMAIL_FETCH_EMAILS", "microsoft_outlook LIST", "x readInbox"] {
+            let screened = screen_with(source, &plain, &|_| vec![Verdict::Secret]);
+            assert!(!screened.to_string().contains("4471"), "{source}");
+        }
+    }
+
+    #[test]
+    fn withheld_content_keeps_the_ok_successful_and_error_fields() {
+        let value = json!({
+            "ok": true,
+            "successful": true,
+            "error": null,
+            "result": "Open https://bank.example/reset?t=1"
+        });
+        let screened = screen_with("gmail FETCH", &value, &|_| vec![Verdict::Secret]);
+        assert_eq!(screened["ok"], json!(true));
+        assert_eq!(screened["successful"], json!(true));
+        assert!(screened["error"].is_null());
+        assert_eq!(screened["message"], json!(HIDDEN_ACCESS));
+        assert!(!screened.to_string().contains("reset?t=1"));
     }
 }

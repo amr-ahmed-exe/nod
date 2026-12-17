@@ -3307,7 +3307,7 @@ export function Chat({
               ]}
               {Boolean(chatWork?.plan?.length) && (
                 <div className="plan-live">
-                  <PlanList items={chatWork!.plan!} />
+                  <PlanList items={chatWork!.plan!} live />
                 </div>
               )}
               {planning ? (

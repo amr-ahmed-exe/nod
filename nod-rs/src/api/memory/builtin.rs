@@ -58,9 +58,14 @@ fn enabled(store: &Store, name: &str) -> bool {
     store.get(OFF, name).is_none()
 }
 
-pub(crate) fn list(store: &Store) -> Vec<Value> {
+pub(crate) fn is_on(store: &Store, name: &str) -> bool {
+    find(name).is_some() && enabled(store, name)
+}
+
+pub(crate) fn list(store: &Store, shadowed: &[String]) -> Vec<Value> {
     all()
         .iter()
+        .filter(|skill| !shadowed.contains(&skill.name))
         .map(|skill| {
             json!({
                 "name": skill.name,
@@ -72,10 +77,10 @@ pub(crate) fn list(store: &Store) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) fn index(store: &Store) -> Vec<Value> {
+pub(crate) fn index(store: &Store, shadowed: &[String]) -> Vec<Value> {
     all()
         .iter()
-        .filter(|skill| enabled(store, &skill.name))
+        .filter(|skill| enabled(store, &skill.name) && !shadowed.contains(&skill.name))
         .map(|skill| {
             json!({
                 "name": skill.name,
@@ -162,16 +167,16 @@ mod tests {
     #[test]
     fn a_turned_off_skill_leaves_the_index_and_cannot_be_read_and_never_a_learned_one() {
         let store = Store::open_in_memory().unwrap();
-        assert_eq!(index(&store).len(), all().len());
+        assert_eq!(index(&store, &[]).len(), all().len());
         assert!(
-            index(&store)
+            index(&store, &[])
                 .iter()
                 .all(|row| text(row, "description").ends_with("(built-in skill)"))
         );
         store
             .put(OFF, "weekly-review", &json!({ "name": "weekly-review" }))
             .unwrap();
-        assert_eq!(index(&store).len(), all().len() - 1);
+        assert_eq!(index(&store, &[]).len(), all().len() - 1);
         assert!(read(&store, "weekly-review").unwrap().is_err());
         assert_eq!(
             read(&store, "morning-brief").unwrap().unwrap()["builtIn"],
@@ -188,7 +193,7 @@ mod tests {
                 .iter()
                 .any(|row| text(row, "name") == "weekly-review")
         );
-        assert!(!list(&store)[all().len() - 1]["enabled"].as_bool().unwrap());
+        assert!(!list(&store, &[])[all().len() - 1]["enabled"].as_bool().unwrap());
     }
 
     #[test]

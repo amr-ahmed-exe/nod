@@ -137,7 +137,7 @@ Ask "change the meeting time in plan.md to 10:00", naming the file and the exact
 
 An edit changes at most 4,000 characters in total and at most 20 pieces. If any old text is missing or appears more than once, Nod stops before writing. Spaces, line endings and punctuation must match exactly. If the file changes after the card was made, the edit stops rather than overwriting it.
 
-There is no approval card for a read, a copy, a move, a trash or a save your message already covers. Naming the file and, for a move or a save, the destination is the check, together with the folder limit, hidden and secret names, keep-out, Nod's own data, links and size. A move, a trash or a save your message doesn't cover asks with a card instead. If you want a stronger check, turn **Local file access** off; Nod says so and stops. You can still restore or delete a file in the trash while it is off.
+There is no approval card for a read, a copy, or a move or a save your message already covers. Naming the file and, for a move or a save, the destination is the check, together with the folder limit, hidden and secret names, keep-out, Nod's own data, links and size. A move or a save your message doesn't cover asks with a card instead, and a trash always asks with a card, even when your message names the file. If you want a stronger check, turn **Local file access** off; Nod says so and stops. You can still restore or delete a file in the trash while it is off.
 
 ## Limits
 

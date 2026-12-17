@@ -93,6 +93,7 @@ export interface ArchivedLearnedSkill {
   description: string;
   body: string;
   archived: string;
+  builtInName?: boolean;
 }
 
 export interface AddedSkill {
