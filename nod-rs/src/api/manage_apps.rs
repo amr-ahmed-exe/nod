@@ -7,13 +7,11 @@ use serde_json::{Value, json};
 
 const MOST_CONNECTS: usize = 3;
 const MOST_FOUND: usize = 30;
-const MOST_WORDS: usize = 8;
 const NAME_CHARS: usize = 60;
 const CATEGORY_CHARS: usize = 30;
 const MOST_CATEGORIES: usize = 3;
 const NOT_IN_NOD: &str = "Open Nod to connect an app. The sign-in button appears only in a chat inside the Nod app, so tell the owner the app needs connecting there.";
-const NONE_FOUND: &str =
-    "No app in the catalog matches. Apps that need their own API key are not offered yet.";
+const NONE_FOUND: &str = "No app in the catalog matches. Nod can connect an app only through the connection service or a public MCP server.";
 
 pub struct Turn<'a> {
     pub store: &'a Store,
@@ -138,21 +136,12 @@ fn list(store: &Store) -> Call {
     done(found)
 }
 
-fn words(query: &str) -> Vec<String> {
-    query
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .take(MOST_WORDS)
-        .map(|word| word.chars().take(40).collect::<String>().to_lowercase())
-        .collect()
-}
-
 fn discover(store: &Store, query: &str) -> Call {
-    let words = words(query);
+    let words = apps::catalog_words(query);
     if words.is_empty() {
         return failed("Say what to look for: the app's name, what it does or its category.");
     }
-    let entries = match apps::catalog_entries(store, super::OWNER) {
+    let entries = match apps::catalog_entries(store, super::OWNER, Some(query)) {
         Ok(entries) => entries,
         Err(error) => {
             let mut call = failed(format!("The app catalog could not be loaded: {error}"));
@@ -163,21 +152,7 @@ fn discover(store: &Store, query: &str) -> Call {
     let accounts = apps::owned_accounts(store, super::OWNER);
     let mut matched: Vec<(u8, Value)> = entries
         .iter()
-        .filter(|entry| {
-            let categories = entry["categories"]
-                .as_array()
-                .map(|all| all.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-                .unwrap_or_default()
-                .join(" ");
-            let haystack = format!(
-                "{} {} {} {categories}",
-                text(entry, "slug"),
-                text(entry, "name"),
-                text(entry, "description")
-            )
-            .to_lowercase();
-            words.iter().all(|word| haystack.contains(word))
-        })
+        .filter(|entry| apps::catalog_matches(entry, &words))
         .map(|entry| {
             let slug = text(entry, "slug");
             let name = plain(&text(entry, "name"), NAME_CHARS).unwrap_or_else(|| slug.clone());
@@ -201,15 +176,16 @@ fn discover(store: &Store, query: &str) -> Call {
                 .filter(|app| text(app, "slug") == slug)
                 .map(apps::account_summary)
                 .collect();
-            (
-                rank,
-                json!({
-                    "service": slug,
-                    "name": name,
-                    "categories": categories,
-                    "accounts": mine,
-                }),
-            )
+            let mut found = json!({
+                "service": slug,
+                "name": name,
+                "categories": categories,
+                "accounts": mine,
+            });
+            if text(entry, "status") == "unsupported" {
+                found["unavailable"] = json!(text(entry, "unsupportedReason"));
+            }
+            (rank, found)
         })
         .collect();
     matched.sort_by_key(|(rank, _)| *rank);
@@ -256,13 +232,21 @@ fn connect(turn: &Turn, args: &Value, cards: &mut Vec<Card>) -> Call {
             "Three sign-in buttons are already waiting in this reply. Finish with them before starting another.",
         );
     }
-    match apps::catalog_entries(turn.store, super::OWNER) {
-        Ok(entries) if entries.iter().any(|entry| text(entry, "slug") == service) => {}
-        Ok(_) => {
-            return failed(format!(
-                "{service} is not in the catalog. Use discover to find the exact service name."
-            ));
-        }
+    match apps::catalog_entries(turn.store, super::OWNER, Some(&service)) {
+        Ok(entries) => match entries.iter().find(|entry| text(entry, "slug") == service) {
+            Some(entry) if text(entry, "status") == "unsupported" => {
+                return failed(format!(
+                    "{service} is not available for sign-in yet. {}",
+                    text(entry, "unsupportedReason")
+                ));
+            }
+            Some(_) => {}
+            None => {
+                return failed(format!(
+                    "{service} is not in the catalog. Use discover to find the exact service name."
+                ));
+            }
+        },
         Err(error) => return failed(format!("The app catalog could not be loaded: {error}")),
     }
     let mine: Vec<Value> = apps::owned_accounts(turn.store, super::OWNER)

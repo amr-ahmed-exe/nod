@@ -75,7 +75,18 @@ struct ParsedUrl {
 struct ComposioCatalogCache {
     fetched_at: Instant,
     items: Vec<Value>,
+    unsupported: Vec<Value>,
 }
+
+#[derive(Clone, Debug)]
+struct Catalog {
+    items: Vec<Value>,
+    unsupported: Vec<Value>,
+    stale: bool,
+}
+
+const UNSUPPORTED_REASON: &str = "This app needs its own API key or OAuth app, which the connection service does not manage yet. Connect it through a public MCP server if it has one.";
+const UNSUPPORTED_SHOWN: usize = 20;
 
 #[derive(Clone, Debug)]
 struct ProxyConnectAttempt {
@@ -1052,7 +1063,11 @@ fn is_valid_composio_logo(url: &str) -> bool {
             || url.starts_with("https://assets.composio.dev/logos/"))
 }
 
-fn parse_composio_toolkit_items(items: &[Value], out: &mut Vec<Value>) {
+fn parse_composio_toolkit_items(
+    items: &[Value],
+    out: &mut Vec<Value>,
+    unsupported: &mut Vec<Value>,
+) {
     for entry in items {
         let slug = entry
             .get("slug")
@@ -1083,9 +1098,6 @@ fn parse_composio_toolkit_items(items: &[Value], out: &mut Vec<Value>) {
             .and_then(Value::as_array)
             .map(|a| !a.is_empty())
             .unwrap_or(false);
-        if !managed && !auth_schemes.iter().any(|s| s == "DCR_OAUTH") {
-            continue;
-        }
         let Some(name) = entry
             .get("name")
             .and_then(Value::as_str)
@@ -1134,22 +1146,43 @@ fn parse_composio_toolkit_items(items: &[Value], out: &mut Vec<Value>) {
         if let Some(logo_url) = logo {
             item["logoUrl"] = json!(logo_url);
         }
-        out.push(item);
+        if !managed && !auth_schemes.iter().any(|s| s == "DCR_OAUTH") {
+            item["status"] = json!("unsupported");
+            item["unsupportedReason"] = json!(UNSUPPORTED_REASON);
+            unsupported.push(item);
+        } else {
+            out.push(item);
+        }
     }
 }
 
-fn fetch_composio_pages<F>(fetch_page: F) -> Result<Vec<Value>, String>
+fn cached_catalog(fresh_only: bool) -> Option<Catalog> {
+    let guard = composio_cache().lock().ok()?;
+    let cached = guard.as_ref()?;
+    let fresh = cached.fetched_at.elapsed() < Duration::from_secs(15 * 60);
+    (fresh || !fresh_only).then(|| Catalog {
+        items: cached.items.clone(),
+        unsupported: cached.unsupported.clone(),
+        stale: !fresh,
+    })
+}
+
+fn fetch_composio_pages<F>(fetch_page: F) -> Result<Catalog, String>
 where
     F: Fn(&str) -> Result<Value, String>,
 {
-    if let Ok(guard) = composio_cache().lock()
-        && let Some(cached) = guard.as_ref()
-        && cached.fetched_at.elapsed() < Duration::from_secs(15 * 60)
-    {
-        return Ok(cached.items.clone());
+    if let Some(cached) = cached_catalog(true) {
+        return Ok(cached);
     }
+    load_composio_pages(fetch_page).or_else(|error| cached_catalog(false).ok_or(error))
+}
 
+fn load_composio_pages<F>(fetch_page: F) -> Result<Catalog, String>
+where
+    F: Fn(&str) -> Result<Value, String>,
+{
     let mut result = Vec::new();
+    let mut unsupported = Vec::new();
     let mut seen_cursors = HashSet::new();
     let mut cursor: Option<String> = None;
 
@@ -1163,7 +1196,7 @@ where
         let Some(items) = parsed.get("items").and_then(Value::as_array) else {
             return Err("The app catalog response did not include a toolkit list.".to_string());
         };
-        parse_composio_toolkit_items(items, &mut result);
+        parse_composio_toolkit_items(items, &mut result, &mut unsupported);
         cursor = parsed
             .get("next_cursor")
             .and_then(Value::as_str)
@@ -1187,12 +1220,17 @@ where
         *guard = Some(ComposioCatalogCache {
             fetched_at: Instant::now(),
             items: result.clone(),
+            unsupported: unsupported.clone(),
         });
     }
-    Ok(result)
+    Ok(Catalog {
+        items: result,
+        unsupported,
+        stale: false,
+    })
 }
 
-fn fetch_composio_catalog(api_key: &str) -> Result<Vec<Value>, String> {
+fn fetch_composio_catalog(api_key: &str) -> Result<Catalog, String> {
     let agent = pinned_app_agent(
         COMPOSIO_API_BASE,
         RequestClass::AppCatalog,
@@ -1217,7 +1255,7 @@ fn fetch_composio_catalog(api_key: &str) -> Result<Vec<Value>, String> {
     })
 }
 
-fn fetch_composio_proxy_catalog(store: &Store, proxy_origin: &str) -> Result<Vec<Value>, String> {
+fn fetch_composio_proxy_catalog(store: &Store, proxy_origin: &str) -> Result<Catalog, String> {
     fetch_composio_pages(|query| {
         let path_and_query = format!("/v2/api/v3.1/toolkits?{query}");
         proxy_signed_request(store, proxy_origin, "GET", &path_and_query, None)
@@ -1778,7 +1816,8 @@ fn list_connected(ctx: &Ctx) -> Reply {
     };
     let apps = owned(ctx.store.all("apps"));
     refresh_in_background(ctx.store, ctx.live, &apps);
-    let list: Vec<Value> = apps
+    let known: HashSet<String> = apps.iter().map(|doc| text(doc, "slug")).collect();
+    let mut list: Vec<Value> = apps
         .into_iter()
         .filter(|doc| {
             !doc.get("accessPaths")
@@ -1788,6 +1827,12 @@ fn list_connected(ctx: &Ctx) -> Reply {
         })
         .map(|d| public_connection(&d))
         .collect();
+    list.extend(
+        bundled_apps()
+            .iter()
+            .filter(|def| !known.contains(&def.slug))
+            .map(|def| bundled_entry(def, "disconnected")),
+    );
     Reply::ok(Value::Array(list))
 }
 
@@ -1935,13 +1980,61 @@ fn save_composio_key(ctx: &Ctx) -> Reply {
 }
 
 fn catalog(ctx: &Ctx) -> Reply {
-    match catalog_entries(ctx.store, ctx.owner) {
+    let find = ctx
+        .query
+        .get("q")
+        .map(|query| query.trim())
+        .filter(|query| query.chars().count() >= 3);
+    match catalog_entries(ctx.store, ctx.owner, find) {
         Ok(entries) => Reply::ok(Value::Array(entries)),
         Err(err) => Reply::error(502, err),
     }
 }
 
-pub(super) fn catalog_entries(store: &Store, owner: &str) -> Result<Vec<Value>, String> {
+fn bundled_entry(def: &BundledAppDef, status: &str) -> Value {
+    json!({
+        "slug": def.slug,
+        "name": def.name,
+        "description": def.description,
+        "logoUrl": format!("/api/apps/catalog/{}/icon", def.slug),
+        "categories": def.categories,
+        "status": status,
+        "direct": true,
+        "triggersEnabled": false,
+        "supportsTriggers": false,
+    })
+}
+
+pub(super) fn catalog_words(query: &str) -> Vec<String> {
+    query
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(8)
+        .map(|word| word.chars().take(40).collect::<String>().to_lowercase())
+        .collect()
+}
+
+pub(super) fn catalog_matches(entry: &Value, words: &[String]) -> bool {
+    let categories = entry["categories"]
+        .as_array()
+        .map(|all| all.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .join(" ");
+    let haystack = format!(
+        "{} {} {} {categories}",
+        text(entry, "slug"),
+        text(entry, "name"),
+        text(entry, "description")
+    )
+    .to_lowercase();
+    words.iter().all(|word| haystack.contains(word))
+}
+
+pub(super) fn catalog_entries(
+    store: &Store,
+    owner: &str,
+    find: Option<&str>,
+) -> Result<Vec<Value>, String> {
     let connected_slugs: HashSet<String> = store
         .all("apps")
         .into_iter()
@@ -1950,19 +2043,30 @@ pub(super) fn catalog_entries(store: &Store, owner: &str) -> Result<Vec<Value>, 
         .collect();
 
     let mut by_slug: HashMap<String, Value> = HashMap::new();
-    let items = if let Some(api_key) = composio_api_key(store) {
+    let catalog = if let Some(api_key) = composio_api_key(store) {
         Some(fetch_composio_catalog(&api_key)?)
     } else if let Some(proxy_origin) = composio_proxy_origin() {
         Some(fetch_composio_proxy_catalog(store, &proxy_origin)?)
     } else {
         None
     };
-    for mut item in items.into_iter().flatten() {
-        let slug = text(&item, "slug");
-        if connected_slugs.contains(&slug) {
-            item["status"] = json!("connected");
+    if let Some(catalog) = catalog {
+        let words = find.map(catalog_words).unwrap_or_default();
+        let unsupported = catalog
+            .unsupported
+            .into_iter()
+            .filter(|item| !words.is_empty() && catalog_matches(item, &words))
+            .take(UNSUPPORTED_SHOWN);
+        for mut item in catalog.items.into_iter().chain(unsupported) {
+            let slug = text(&item, "slug");
+            if connected_slugs.contains(&slug) {
+                item["status"] = json!("connected");
+            }
+            if catalog.stale {
+                item["stale"] = json!(true);
+            }
+            by_slug.insert(slug, item);
         }
-        by_slug.insert(slug, item);
     }
 
     for def in bundled_apps() {
@@ -1971,20 +2075,7 @@ pub(super) fn catalog_entries(store: &Store, owner: &str) -> Result<Vec<Value>, 
         } else {
             "disconnected"
         };
-        by_slug.insert(
-            def.slug.clone(),
-            json!({
-                "slug": def.slug,
-                "name": def.name,
-                "description": def.description,
-                "logoUrl": format!("/api/apps/catalog/{}/icon", def.slug),
-                "categories": def.categories,
-                "status": status,
-                "direct": true,
-                "triggersEnabled": false,
-                "supportsTriggers": false,
-            }),
-        );
+        by_slug.insert(def.slug.clone(), bundled_entry(def, status));
     }
 
     let mut entries: Vec<Value> = by_slug.into_values().collect();
@@ -2391,6 +2482,17 @@ pub(super) fn start_connect(
             attempt: None,
             name: def.name.clone(),
         });
+    }
+    if cached_catalog(false).is_some_and(|catalog| {
+        catalog
+            .unsupported
+            .iter()
+            .any(|item| text(item, "slug") == slug)
+    }) {
+        return Err((
+            409,
+            "This app is not available for sign-in yet.".to_string(),
+        ));
     }
     if managed_address(&format!("{origin}/api/apps/callback")).is_none() {
         return Err((422, MANAGED_ADDRESS_ERROR.to_string()));
@@ -6662,6 +6764,11 @@ pub(super) mod tests {
 
     #[test]
     fn catalog_pagination_reports_remote_failures_instead_of_empty_results() {
+        let _env_guard = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *composio_cache().lock().unwrap() = None;
         let missing_items = fetch_composio_pages(|_| Ok(json!({ "unexpected": true })));
         assert!(missing_items.is_err());
         assert!(missing_items.unwrap_err().contains("toolkit list"));
@@ -10228,7 +10335,12 @@ pub(super) mod tests {
             false,
         );
         assert_eq!(nothing["total"], json!(0));
-        assert!(nothing["note"].as_str().unwrap().contains("API key"));
+        assert!(
+            nothing["note"]
+                .as_str()
+                .unwrap()
+                .contains("public MCP server")
+        );
         let (blank, _, _) = app_call(
             &store,
             json!({ "action": "discover", "query": " ?! " }),
@@ -10678,5 +10790,198 @@ pub(super) mod tests {
             json!("attachments/saved-0-chart.png")
         );
         assert_eq!(files.saved.borrow()[0].1, b"png bytes");
+    }
+
+    fn get(store: &Arc<Store>, path: &str, query: &[(&str, &str)]) -> Reply {
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
+        let query: HashMap<String, String> = query
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        let ctx = Ctx {
+            method: "GET",
+            path,
+            query: &query,
+            body: Value::Null,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner",
+        };
+        handle(&ctx).expect("handled")
+    }
+
+    fn slugs(entries: &Value) -> Vec<String> {
+        entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| text(entry, "slug"))
+            .collect()
+    }
+
+    #[test]
+    fn apps_the_service_cannot_sign_in_show_only_for_a_matching_search_and_never_start() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let own_key = json!({
+            "slug": "acme", "name": "Acme CRM", "no_auth": false,
+            "auth_schemes": ["API_KEY"], "composio_managed_auth_schemes": [],
+            "meta": { "description": "Customer records", "categories": [{ "name": "CRM" }] }
+        });
+        let open = json!({
+            "slug": "openfeed", "name": "Open Feed", "no_auth": true,
+            "auth_schemes": ["NO_AUTH"], "composio_managed_auth_schemes": [],
+            "meta": { "description": "No sign-in", "categories": [] }
+        });
+        let _service = fake_service(
+            &store,
+            catalog_routes(vec![
+                toolkit("gmail", "Gmail", "Mail", "Email"),
+                own_key,
+                open,
+            ]),
+        );
+        let plain = get(&store, "/api/apps/catalog", &[]);
+        assert_eq!(plain.status, 200);
+        let listed = slugs(&plain.body);
+        assert!(listed.contains(&"gmail".to_string()) && listed.contains(&"linear".to_string()));
+        assert!(!listed.contains(&"acme".to_string()) && !listed.contains(&"openfeed".to_string()));
+        let short = get(&store, "/api/apps/catalog", &[("q", "ac")]);
+        assert!(!slugs(&short.body).contains(&"acme".to_string()));
+        let found = get(&store, "/api/apps/catalog", &[("q", "crm")]);
+        let acme = found
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| text(entry, "slug") == "acme")
+            .expect("matching search lists it");
+        assert_eq!(acme["status"], json!("unsupported"));
+        assert!(text(acme, "unsupportedReason").contains("its own API key"));
+        assert!(!slugs(&found.body).contains(&"openfeed".to_string()));
+
+        let (discovered, _, _) = app_call(
+            &store,
+            json!({ "action": "discover", "query": "acme" }),
+            false,
+        );
+        assert_eq!(discovered["apps"][0]["service"], json!("acme"));
+        assert!(
+            discovered["apps"][0]["unavailable"]
+                .as_str()
+                .unwrap()
+                .contains("API key")
+        );
+        let (refused, _, cards) = app_call(
+            &store,
+            json!({ "action": "connect", "service": "acme" }),
+            false,
+        );
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("not available for sign-in yet"),
+            "{refused}"
+        );
+        assert!(cards.is_empty());
+        let direct = start_connect(
+            &store,
+            "http://127.0.0.1:3000",
+            "owner",
+            "acme",
+            &StartRequest {
+                return_to: "apps",
+                connection_id: None,
+                new_account: false,
+                restarting: false,
+            },
+        );
+        assert_eq!(direct.err().map(|error| error.0), Some(409));
+        assert!(store.all("app_discoveries").is_empty());
+    }
+
+    #[test]
+    fn a_catalog_that_fails_is_served_from_the_last_copy_and_bundled_apps_stay_listed() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let broken = Arc::clone(&failing);
+        let items = vec![toolkit("gmail", "Gmail", "Mail", "Email")];
+        let _service = fake_service(&store, move |path: &str, _: &Value| {
+            path.starts_with("/v2/api/v3.1/toolkits?").then(|| {
+                if broken.load(std::sync::atomic::Ordering::SeqCst) {
+                    (
+                        503,
+                        json!({ "error": "service_unavailable", "message": "Catalog is down" }),
+                    )
+                } else {
+                    (200, json!({ "items": items, "next_cursor": null }))
+                }
+            })
+        });
+        let fresh = get(&store, "/api/apps/catalog", &[]);
+        assert_eq!(fresh.status, 200);
+        assert!(
+            fresh
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.get("stale").is_none())
+        );
+        failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        composio_cache()
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .fetched_at = Instant::now()
+            .checked_sub(Duration::from_secs(16 * 60))
+            .unwrap();
+        let stale = get(&store, "/api/apps/catalog", &[]);
+        assert_eq!(stale.status, 200);
+        let gmail = stale
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| text(entry, "slug") == "gmail")
+            .unwrap();
+        assert_eq!(gmail["stale"], json!(true));
+
+        *composio_cache().lock().unwrap() = None;
+        let lost = get(&store, "/api/apps/catalog", &[]);
+        assert_eq!(lost.status, 502);
+        assert!(
+            text(&lost.body, "error").contains("Catalog is down"),
+            "{:?}",
+            lost.body
+        );
+        store
+            .put("apps", "app-linear", &json!({ "id": "app-linear", "slug": "linear", "name": "Linear", "status": "connected", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mcp.linear.test/mcp" }] }))
+            .unwrap();
+        let listed = get(&store, "/api/apps", &[]);
+        let entries = listed.body.as_array().unwrap();
+        let placeholders: Vec<&Value> = entries
+            .iter()
+            .filter(|entry| entry.get("connectionId").is_none())
+            .collect();
+        assert_eq!(
+            slugs(&json!(placeholders)),
+            vec!["n8n".to_string(), "notion".to_string()]
+        );
+        assert!(placeholders.iter().all(
+            |entry| entry["direct"] == json!(true) && entry["status"] == json!("disconnected")
+        ));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| text(entry, "slug") == "linear")
+                .count(),
+            1
+        );
     }
 }
