@@ -877,6 +877,7 @@ fn tool_step(name: &str) -> &'static str {
         "skills" => "Checking skills\u{2026}",
         "task" => "Updating tasks\u{2026}",
         "ask_user" => "Asking you\u{2026}",
+        "manage_apps" => "Checking your apps\u{2026}",
         "SEARCH_TOOLS" => "Looking for an app tool\u{2026}",
         "CONNECTED_MCP_CALL" => "Using a connected app\u{2026}",
         _ if name.starts_with("mcp__") => "Using a connected app\u{2026}",

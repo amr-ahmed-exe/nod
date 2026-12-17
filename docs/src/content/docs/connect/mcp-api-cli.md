@@ -61,7 +61,7 @@ Nod connects to MCP servers over Streamable HTTP. Each request opens a session: 
 
 A failed tool request keeps the server's status and reason. Nod does not retry it. A request that is refused before it is sent shows that nothing ran, and one whose answer was lost shows that it may have run.
 
-Ask Nod to connect a service it can't find in the app catalog. Nod proposes a way in, called an access path, and sends you a link to a private setup page. There, you paste a token or sign in. The model never sees the token.
+Nod does not add a service to the catalog on its own. To connect one the catalog doesn't list, open **Apps** and select **Connect MCP**; the token goes into a private setup dialog and the model never sees it. An app declares one of these access paths:
 
 | Access path | What Nod calls                                                 | How it signs in                                    |
 | ----------- | -------------------------------------------------------------- | -------------------------------------------------- |

@@ -486,6 +486,7 @@ pub fn reads_private_data(tool: &str) -> bool {
         tool,
         "CONNECTED_MCP_CALL"
             | "history_search"
+            | "manage_apps"
             | "agent_read"
             | "local_files_read"
             | "local_files_import"
@@ -509,6 +510,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
         "ask_user"
             | "create_page"
             | "history_search"
+            | "manage_apps"
             | "memory_find"
             | "memory_read"
             | "pass_to_bot"

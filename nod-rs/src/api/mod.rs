@@ -31,6 +31,7 @@ pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
 pub mod mail_screen;
+pub mod manage_apps;
 pub mod memory;
 pub mod misc;
 mod model_check;

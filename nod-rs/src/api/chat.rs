@@ -3118,6 +3118,8 @@ pub fn build_turn_tools(
         });
     }
 
+    specs.push(super::manage_apps::spec());
+
     let mut alias_map = std::collections::HashMap::new();
     let has_connected_apps = store
         .all("apps")
@@ -3451,6 +3453,7 @@ where
     }
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
+    let mut connect_cards: Vec<super::manage_apps::Card> = Vec::new();
     let mut tool_notes: Vec<String> = Vec::new();
     let pending_question: Arc<Mutex<Option<PendingQuestion>>> = Arc::new(Mutex::new(None));
     let mut imported_files = 0usize;
@@ -4169,6 +4172,23 @@ where
             &mut tool_attachments,
             &mut tool_notes,
         ),
+        "manage_apps" => {
+            let call = super::manage_apps::run(
+                &super::manage_apps::Turn {
+                    store,
+                    live,
+                    turn_id,
+                    owner_started,
+                    scheduled: is_schedule_run,
+                },
+                &req.arguments,
+                &mut connect_cards,
+            );
+            if call.outside {
+                note_outside();
+            }
+            call.result
+        }
         "SEARCH_TOOLS" => {
             let q = text(&req.arguments, "query");
             let cid = text(&req.arguments, "connectionId");
@@ -4373,6 +4393,10 @@ where
         }
     };
 
+    let outcome = crate::llm::CompletionOutcome {
+        text: super::manage_apps::attach(&outcome.text, &connect_cards),
+        ..outcome
+    };
     let question = pending_question
         .lock()
         .ok()
@@ -5350,11 +5374,17 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Starter {
         Owner,
+        Channel,
         Schedule,
         Task,
     }
 
-    fn run_scripted_turn(store: &Store, live: &Live, starter: Starter, prompt: &str) {
+    fn run_scripted_turn(
+        store: &Store,
+        live: &Live,
+        starter: Starter,
+        prompt: &str,
+    ) -> (String, AgentRunResult) {
         let thread = "thread-script";
         let turn = format!("turn-{}", uuid());
         store
@@ -5368,15 +5398,15 @@ mod tests {
             .put(
                 "turns",
                 &turn,
-                &json!({ "id": turn, "threadId": thread, "status": "running", "createdAt": iso_now() }),
+                &json!({ "id": turn, "threadId": thread, "status": "running", "createdAt": iso_now(), "channel": if matches!(starter, Starter::Channel) { "telegram:42" } else { "" } }),
             )
             .unwrap();
         let (scheduled, owner_started) = match starter {
-            Starter::Owner => (false, true),
+            Starter::Owner | Starter::Channel => (false, true),
             Starter::Schedule => (true, false),
             Starter::Task => (false, false),
         };
-        run_agent_with_tools(
+        let run = run_agent_with_tools(
             store,
             live,
             &turn,
@@ -5394,10 +5424,68 @@ mod tests {
             |_| {},
         )
         .unwrap();
+        (turn, run)
     }
 
     fn last_request(handle: std::thread::JoinHandle<Vec<String>>) -> String {
         handle.join().unwrap().pop().unwrap_or_default()
+    }
+
+    fn without_a_connection_service() -> std::sync::MutexGuard<'static, ()> {
+        crate::api::apps::tests::PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn a_sign_in_button_always_reaches_the_owner_and_finding_an_app_asks_for_nothing_later() {
+        let _env = without_a_connection_service();
+        let (store, live, handle) = scripted_model(vec![
+            model_call(
+                "manage_apps",
+                json!({ "action": "discover", "query": "notion" }),
+            ),
+            model_call(
+                "manage_apps",
+                json!({ "action": "connect", "service": "notion" }),
+            ),
+            MODEL_DONE.to_string(),
+        ]);
+        let (turn, run) = run_scripted_turn(&store, &live, Starter::Owner, "Connect Notion");
+        let last = last_request(handle);
+        assert!(last.contains("waiting_for_sign_in"), "{last}");
+        assert!(!last.contains("apps?connect"), "{last}");
+        let discoveries = store.all("app_discoveries");
+        assert_eq!(discoveries.len(), 1);
+        let link = format!(
+            "[Connect Notion](</apps?connect={}>)",
+            text(&discoveries[0], "id")
+        );
+        assert_eq!(run.outcome.text, format!("Done.\n\n{link}"));
+        assert_ne!(
+            store.get("turns", &turn).unwrap()["readOutside"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn a_turn_the_owner_did_not_start_in_nod_cannot_start_a_sign_in() {
+        let _env = without_a_connection_service();
+        for starter in [Starter::Channel, Starter::Schedule, Starter::Task] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call(
+                    "manage_apps",
+                    json!({ "action": "connect", "service": "notion" }),
+                ),
+                MODEL_DONE.to_string(),
+            ]);
+            let (_, run) = run_scripted_turn(&store, &live, starter, "Connect Notion");
+            let last = last_request(handle);
+            assert!(last.contains("Open Nod to connect an app"), "{last}");
+            assert_eq!(run.outcome.text, "Done.");
+            assert!(store.all("app_discoveries").is_empty());
+        }
     }
 
     #[test]
