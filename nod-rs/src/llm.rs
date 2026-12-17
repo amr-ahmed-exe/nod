@@ -137,6 +137,51 @@ struct RoundLimits<'a> {
     window: u64,
     patience: Option<Duration>,
     pause: &'a dyn Fn(&[RoundUsage]) -> Option<Pause>,
+    followup: &'a dyn Fn(&str) -> Option<String>,
+}
+
+struct Followup<'a> {
+    ask: &'a dyn Fn(&str) -> Option<String>,
+    asked: bool,
+    carried: String,
+}
+
+impl<'a> Followup<'a> {
+    fn new(limits: &RoundLimits<'a>) -> Self {
+        Self {
+            ask: limits.followup,
+            asked: false,
+            carried: String::new(),
+        }
+    }
+
+    fn note<E: FnMut(StreamEvent<'_>)>(
+        &mut self,
+        answer: &str,
+        more_rounds: bool,
+        on_event: &mut E,
+    ) -> Option<String> {
+        if self.asked || !more_rounds {
+            return None;
+        }
+        let note = (self.ask)(answer)?;
+        self.asked = true;
+        self.carried = answer.trim().to_string();
+        on_event(StreamEvent::Delta("\n\n"));
+        Some(note)
+    }
+
+    fn whole(&self, answer: String) -> String {
+        let answer = answer.trim();
+        if self.carried.is_empty() || answer.is_empty() || answer == self.carried {
+            return if answer.is_empty() {
+                self.carried.clone()
+            } else {
+                answer.to_string()
+            };
+        }
+        format!("{}\n\n{answer}", self.carried)
+    }
 }
 
 fn backup_patience() -> Duration {
@@ -609,34 +654,6 @@ pub struct CompletionOutcome {
     pub output_tokens: u64,
     pub cost_usd: f64,
     pub usage: UsageNote,
-}
-
-impl CompletionOutcome {
-    pub fn then(self, next: CompletionOutcome) -> CompletionOutcome {
-        let thinking = [self.thinking, next.thinking]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        CompletionOutcome {
-            text: if next.text.trim().is_empty() {
-                self.text
-            } else {
-                next.text
-            },
-            thinking,
-            switched_from: self.switched_from.or(next.switched_from),
-            input_tokens: self.input_tokens + next.input_tokens,
-            output_tokens: self.output_tokens + next.output_tokens,
-            cost_usd: self.cost_usd + next.cost_usd,
-            usage: UsageNote {
-                cache_read: self.usage.cache_read + next.usage.cache_read,
-                cache_write: self.usage.cache_write + next.usage.cache_write,
-                pricing: next.usage.pricing,
-            },
-            ..next
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1998,10 +2015,47 @@ pub fn complete_with_tools_stream<E, H, S, P>(
     history: &[(String, String)],
     tools: &[ToolSpec],
     max_rounds: usize,
+    on_event: E,
+    on_tool: H,
+    stopped: S,
+    pause: P,
+) -> Result<CompletionOutcome, String>
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
+    S: Fn() -> bool,
+    P: Fn(&CompletionOutcome) -> Option<Pause>,
+{
+    complete_with_followup(
+        store,
+        primary_override,
+        backups_override,
+        system_prompt,
+        history,
+        tools,
+        max_rounds,
+        on_event,
+        on_tool,
+        stopped,
+        pause,
+        &|_| None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn complete_with_followup<E, H, S, P>(
+    store: &Store,
+    primary_override: Option<&Value>,
+    backups_override: Option<&[Value]>,
+    system_prompt: Option<&str>,
+    history: &[(String, String)],
+    tools: &[ToolSpec],
+    max_rounds: usize,
     mut on_event: E,
     mut on_tool: H,
     stopped: S,
     pause: P,
+    followup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
@@ -2064,6 +2118,7 @@ where
             window: candidate.context_window,
             patience: (index + 1 < chain.len()).then(backup_patience),
             pause: &pause_after,
+            followup,
         };
         let attempt = run_candidate_with_tools(
             candidate,
@@ -2563,6 +2618,7 @@ where
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
     let mut ran_tool = false;
+    let mut follow = Followup::new(&limits);
 
     for round in 0..rounds {
         if let Some(paused) = limits.pause(spent) {
@@ -2619,7 +2675,7 @@ where
         }
         if out.tool_calls.is_empty() || choice == "none" {
             let final_text = if out.text.is_empty() && ran_tool {
-                last_answer
+                last_answer.clone()
             } else if out.cut {
                 format!("{}\n\n{CUT_REPLY}", out.text.trim_end())
             } else {
@@ -2632,8 +2688,16 @@ where
                     emitted_any,
                 });
             }
+            if !out.cut
+                && let Some(note) =
+                    follow.note(&final_text, round + 1 < rounds && choice == "auto", on_event)
+            {
+                messages.push(json!({ "role": "assistant", "content": final_text }));
+                messages.push(json!({ "role": "user", "content": note }));
+                continue;
+            }
             return Ok(CandidateOutput {
-                text: final_text,
+                text: follow.whole(final_text),
                 thinking: all_thinking,
                 paused: None,
             });
@@ -2690,7 +2754,7 @@ where
     }
 
     Ok(CandidateOutput {
-        text: last_answer,
+        text: follow.whole(last_answer),
         thinking: all_thinking,
         paused: None,
     })
@@ -3161,6 +3225,7 @@ where
     let mut emitted_any = false;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
+    let mut follow = Followup::new(&limits);
 
     for round in 0..rounds {
         if let Some(paused) = limits.pause(spent) {
@@ -3281,7 +3346,7 @@ where
                 (false, _) => clean_text,
                 (true, Some("refusal")) => String::new(),
                 (true, _) if cut => String::new(),
-                (true, _) => last_answer,
+                (true, _) => last_answer.clone(),
             };
             if final_text.trim().is_empty() {
                 let message = match reason {
@@ -3303,8 +3368,16 @@ where
                     emitted_any,
                 });
             }
+            if !cut
+                && reason != Some("refusal")
+                && let Some(note) = follow.note(&final_text, round + 1 < rounds, on_event)
+            {
+                messages.push(json!({ "role": "assistant", "content": final_text.trim() }));
+                messages.push(json!({ "role": "user", "content": note }));
+                continue;
+            }
             return Ok(CandidateOutput {
-                text: final_text.trim().to_string(),
+                text: follow.whole(final_text),
                 thinking: all_thinking.trim().to_string(),
                 paused: None,
             });
@@ -3339,7 +3412,7 @@ where
     }
 
     Ok(CandidateOutput {
-        text: last_answer.trim().to_string(),
+        text: follow.whole(last_answer),
         thinking: all_thinking.trim().to_string(),
         paused: None,
     })
@@ -3395,6 +3468,7 @@ where
     let mut emitted_any = false;
     let mut all_thinking = String::new();
     let mut last_answer = String::new();
+    let mut follow = Followup::new(&limits);
     let url =
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
@@ -3471,7 +3545,7 @@ where
 
         if fn_calls.is_empty() {
             let final_text = if clean_text.is_empty() {
-                last_answer
+                last_answer.clone()
             } else {
                 clean_text
             };
@@ -3482,8 +3556,13 @@ where
                     emitted_any,
                 });
             }
+            if let Some(note) = follow.note(&final_text, round + 1 < rounds, on_event) {
+                contents.push(json!({ "role": "model", "parts": [{ "text": final_text.trim() }] }));
+                contents.push(json!({ "role": "user", "parts": [{ "text": note }] }));
+                continue;
+            }
             return Ok(CandidateOutput {
-                text: final_text.trim().to_string(),
+                text: follow.whole(final_text),
                 thinking: all_thinking.trim().to_string(),
                 paused: None,
             });
@@ -3508,7 +3587,7 @@ where
     }
 
     Ok(CandidateOutput {
-        text: last_answer.trim().to_string(),
+        text: follow.whole(last_answer),
         thinking: all_thinking.trim().to_string(),
         paused: None,
     })
@@ -4657,6 +4736,7 @@ mod tests {
                 effort: "medium",
                 window: 0,
                 patience: None,
+                followup: &|_| None,
                 pause: &|_| None,
             },
             &mut spent,
@@ -4841,6 +4921,7 @@ mod tests {
                 effort: "medium",
                 window: 0,
                 patience: None,
+                followup: &|_| None,
                 pause: &|spent| {
                     (spent.len() == 2).then(|| Pause {
                         reason: "Limit".to_string(),
@@ -4912,6 +4993,7 @@ mod tests {
                 effort: "medium",
                 window: 0,
                 patience: None,
+                followup: &|_| None,
                 pause: &|_| None,
             },
             &mut spent,

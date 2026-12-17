@@ -2264,7 +2264,7 @@ fn request_app_approval(
                     "status": "approval_required",
                     "approvalId": text(&view, "id"),
                     "title": text(&view, "title"),
-                    "note": "The owner decides on this exact call. Do not call it again; tell the owner it is waiting for their approval."
+                    "note": "The owner decides on this exact call. Do not call it again. Tell the owner the card is waiting: they press Allow once on the card, or on a phone reply to the card message."
                 })
                 .to_string(),
                 is_error: false,
@@ -2883,7 +2883,7 @@ pub fn build_turn_tools(
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear." },
-                "internet": { "type": "boolean", "description": "True only when the command needs the internet. The owner is then asked first." },
+                "internet": { "type": "boolean", "description": "True only when the command needs the internet, such as installing a package or downloading a file. The owner is then asked first. Without it the command has no internet, even after the owner allows it." },
                 "removesFiles": { "type": "boolean", "description": "True only when the owner asked for files to be deleted, moved or renamed. The owner is then asked first; without it Nod puts removed files back." }
             },
             "required": ["command"]
@@ -3887,15 +3887,17 @@ where
         "workspace_bash" => {
             let command = text(&req.arguments, "command");
             let covered = owner_covers_workspace_command(owner_prompt, &command);
+            let reach = super::workspace_command::Reach {
+                internet: req.arguments["internet"] == json!(true),
+                removes_files: req.arguments["removesFiles"] == json!(true),
+            };
             let gate = super::trust::workspace_command_gate(&super::trust::CommandRequest {
                 owner_started,
                 scheduled: is_schedule_run,
                 covered,
                 without_asking: super::workspace_command::without_asking(store),
                 read_outside: read_outside.get(),
-                asks_owner: ["internet", "removesFiles"]
-                    .iter()
-                    .any(|key| req.arguments[*key] == json!(true)),
+                asks_owner: reach.internet || reach.removes_files,
             });
             match gate {
                 super::trust::Gate::Run => {
@@ -3905,7 +3907,7 @@ where
                     super::workspace_command::run_now(live, thread, &command, covered)
                 }
                 super::trust::Gate::Ask => {
-                    super::workspace_command::request(store, live, thread, &command)
+                    super::workspace_command::request(store, live, thread, &command, &reach)
                 }
                 super::trust::Gate::Refuse(reason) => tool_error(reason),
             }
@@ -4197,6 +4199,7 @@ where
         event => on_event(event),
     };
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
+        tool_guard.begin_batch();
         let many = calls.len() > 1;
         let mut outside = read_outside.get();
         let mut guarded = Vec::with_capacity(calls.len());
@@ -4296,49 +4299,36 @@ where
         }
         finished
     };
-    let mut converse = |history: &[(String, String)]| {
-        crate::llm::complete_with_tools_stream(
-            store,
-            primary_override,
-            backups_override,
-            system_prompt,
-            history,
-            &tools,
-            MOST_ROUNDS,
-            &mut on_stream,
-            &mut on_calls,
-            || store.exists("stopped-turns", turn_id),
-            |run| {
-                if owner_started {
-                    return None;
-                }
-                super::usage::run_pause(store, task_session.then_some(thread), run)
-            },
-        )
-    };
-    let outcome = converse(history);
-    let outcome = match outcome {
-        Ok(first)
-            if first.paused.is_none()
-                && pending_question.lock().is_ok_and(|slot| slot.is_none())
-                && !super::bot_pass::has_card(turn_id)
-                && !store.exists("stopped-turns", turn_id) =>
-        {
-            match super::plan::reminder(turn_id) {
-                Some(note) => {
-                    let mut longer = history.to_vec();
-                    longer.push(("assistant".to_string(), first.text.clone()));
-                    longer.push(("user".to_string(), note));
-                    Ok(match converse(&longer) {
-                        Ok(second) => first.then(second),
-                        Err(_) => first,
-                    })
-                }
-                None => Ok(first),
-            }
+    let remind = |_answer: &str| {
+        let waiting = pending_question.lock().is_ok_and(|slot| slot.is_some())
+            || super::bot_pass::has_card(turn_id)
+            || super::approvals::waiting_in_turn(store, thread, turn_id)
+            || store.exists("stopped-turns", turn_id);
+        if waiting {
+            None
+        } else {
+            super::plan::reminder(turn_id)
         }
-        other => other,
     };
+    let outcome = crate::llm::complete_with_followup(
+        store,
+        primary_override,
+        backups_override,
+        system_prompt,
+        history,
+        &tools,
+        MOST_ROUNDS,
+        &mut on_stream,
+        &mut on_calls,
+        || store.exists("stopped-turns", turn_id),
+        |run| {
+            if owner_started {
+                return None;
+            }
+            super::usage::run_pause(store, task_session.then_some(thread), run)
+        },
+        &remind,
+    );
     let outcome = match outcome {
         Ok(outcome) => {
             super::procedure::settle_turn(
@@ -5588,21 +5578,46 @@ mod tests {
         model_call("plan", json!({ "items": items }))
     }
 
+    fn model_text(words: &str) -> String {
+        let delta = json!({ "choices": [{ "delta": { "content": words } }] });
+        format!("data: {delta}\n\ndata: [DONE]\n\n")
+    }
+
     #[test]
-    fn a_plan_with_open_steps_earns_one_reminder_round_and_no_more() {
+    fn a_plan_with_open_steps_earns_one_reminder_round_that_keeps_every_result_and_both_answers() {
         let (store, live, handle) = scripted_model(vec![
             plan_of(&["done", "doing", "open"]),
-            MODEL_DONE.to_string(),
-            MODEL_DONE.to_string(),
+            model_text("First answer."),
+            model_text("Second answer."),
             MODEL_DONE.to_string(),
         ]);
-        run_scripted_turn(&store, &live, Starter::Owner, "Do the three steps");
+        let reply = persisted_reply(&store, &live, "Do the three steps", false);
         let bodies = handle.join().unwrap();
         assert_eq!(bodies.len(), 3, "{bodies:?}");
         assert!(
             bodies[2].contains("Your plan still lists these steps as not done: Step 1; Step 2")
         );
+        assert!(bodies[2].contains("\"role\":\"tool\"") && bodies[2].contains("First answer."));
         assert!(!bodies[1].contains("Your plan still lists"));
+        assert_eq!(reply["text"], json!("First answer.\n\nSecond answer."));
+    }
+
+    #[test]
+    fn a_plan_is_not_reminded_while_a_card_of_the_turn_waits_for_the_owner() {
+        let (store, live, handle) = scripted_model(vec![
+            model_round(vec![
+                (
+                    "plan",
+                    json!({ "items": [{ "text": "Run it", "status": "open" }] }),
+                ),
+                ("workspace_bash", json!({ "command": "python3 build.py" })),
+            ]),
+            model_text("It waits on your card."),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Owner, "Build it");
+        assert_eq!(handle.join().unwrap().len(), 2);
+        assert_eq!(store.all("approvals").len(), 1);
     }
 
     #[test]
@@ -5645,7 +5660,10 @@ mod tests {
                     "plan",
                     json!({ "items": [{ "text": "Ask", "status": "open" }] }),
                 ),
-                ("ask_user", json!({ "question": "Which day?" })),
+                (
+                    "ask_user",
+                    json!({ "question": "Which day?", "choices": [{ "label": "Monday" }, { "label": "Tuesday" }] }),
+                ),
             ]),
             MODEL_DONE.to_string(),
         ]);
