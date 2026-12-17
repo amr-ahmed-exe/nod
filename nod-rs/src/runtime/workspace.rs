@@ -21,6 +21,8 @@ const KEEP_FOLDER: &str = "/var/tmp/nod-keep";
 const SUBPATH_API: (u32, u32) = (1, 45);
 const DOCUMENT_SECONDS: u64 = 45;
 const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
+const MAKE: &str = include_str!("../../assets/workspace-make.py");
+const MAKE_SECONDS: u64 = 100;
 const KEEP: &str = r#"set -e
 base=/var/tmp/nod-keep
 mkdir -p -- "$base"
@@ -308,6 +310,7 @@ impl RuntimeManager {
             WorkspaceQuery::Read { path, .. } => {
                 document_kind(path).is_some() && !docker.is_server()
             }
+            WorkspaceQuery::Write { path, .. } => made_kind(path) && !docker.is_server(),
             _ => false,
         };
         if docker.is_server() && matches!(query, WorkspaceQuery::Bash { network: false, .. }) {
@@ -350,7 +353,10 @@ impl RuntimeManager {
         let script = format!("{PREPARE}\n{script}");
         let mut guarded = None;
         let mut command = if offline {
-            let writable = matches!(query, WorkspaceQuery::Bash { .. });
+            let writable = matches!(
+                query,
+                WorkspaceQuery::Bash { .. } | WorkspaceQuery::Write { .. }
+            );
             let (arguments, scoped) =
                 offline_container(&docker, &container, &root, thread, writable)?;
             if matches!(query, WorkspaceQuery::Bash { keep: true, .. }) {
@@ -385,6 +391,9 @@ impl RuntimeManager {
             WorkspaceQuery::Bash { .. } => Duration::from_secs(BASH_SECONDS + 5),
             WorkspaceQuery::Read { path, .. } if document_kind(path).is_some() => {
                 Duration::from_secs(DOCUMENT_SECONDS)
+            }
+            WorkspaceQuery::Write { path, .. } if made_kind(path) => {
+                Duration::from_secs(MAKE_SECONDS)
             }
             WorkspaceQuery::Copy { .. } | WorkspaceQuery::Export { .. } => {
                 timeout.min(Duration::from_secs(60))
@@ -507,7 +516,11 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
                 ));
             }
             (
-                WRITE.to_string(),
+                if made_kind(path) {
+                    make_script()
+                } else {
+                    WRITE.to_string()
+                },
                 vec![file_path(path)?],
                 Some(content.as_bytes().to_vec()),
             )
@@ -590,6 +603,22 @@ fn document_kind(path: &str) -> Option<&'static str> {
     ["pdf", "docx", "xlsx", "pptx"]
         .into_iter()
         .find(|kind| extension.eq_ignore_ascii_case(kind))
+}
+
+fn made_kind(path: &str) -> bool {
+    let name = path.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["pdf", "docx", "xlsx"]
+            .into_iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+    })
+}
+
+fn make_script() -> String {
+    format!(
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c '{MAKE}' \"$2\" \"$out\" \"$info\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
+        MAKE_SECONDS - 5
+    )
 }
 
 fn document_script() -> String {
@@ -1117,6 +1146,43 @@ mod tests {
         assert!(
             !EXTRACT.contains('\''),
             "the extraction program must fit inside single quotes"
+        );
+    }
+
+    #[test]
+    fn word_pdf_and_sheet_files_are_made_by_the_fixed_converter_not_a_model_command() {
+        for (path, made) in [
+            ("report.docx", true),
+            ("out/Report.PDF", true),
+            ("sheet.xlsx", true),
+            ("notes.md", false),
+            ("docx", false),
+        ] {
+            assert_eq!(made_kind(path), made, "{path}");
+        }
+        let invocation = render(
+            &WorkspaceQuery::Write {
+                path: "report.docx",
+                content: "# Title",
+            },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert_eq!(invocation.args, vec!["/workspace/t1", "report.docx"]);
+        assert!(invocation.script.contains("timeout 95 python3 -I -c"));
+        assert_eq!(invocation.input.as_deref(), Some(b"# Title".as_slice()));
+        let plain = render(
+            &WorkspaceQuery::Write {
+                path: "notes.md",
+                content: "x",
+            },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert!(!plain.script.contains("timeout"));
+        assert!(
+            !MAKE.contains('\''),
+            "the converter must fit inside single quotes"
         );
     }
 

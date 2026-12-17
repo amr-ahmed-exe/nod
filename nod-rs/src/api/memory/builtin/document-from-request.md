@@ -6,12 +6,9 @@ Use when the owner asks for a document, report, letter, invoice, budget or sheet
 
 Steps
 1. Settle the content first. Gather facts from the request, memory (memory_find) and attached files. Missing details: use clearly marked placeholders, state the assumption, and ask at most one question. All numbers come from the owner's data or a source you opened.
-2. Write the content in the private computer, not in chat. Pick the route that needs no download:
-   - Word: write a clean HTML file with workspace_write, then convert with LibreOffice: soffice --headless --convert-to docx file.html
-   - Excel: write a CSV with one header row and plain numbers, then soffice --headless --convert-to xlsx file.csv. For formulas or formatting you control, pip install openpyxl; set internet to true on that command, which shows the owner an approval card.
-   - PDF: convert the HTML with soffice --headless --convert-to pdf file.html
-3. Shell commands go through the normal approval and run without internet unless you set internet to true. Do not claim a file exists until the command succeeded.
-4. Read it back from the file itself with workspace_read, which reads .pdf, .docx, .xlsx and .pptx files directly; it needs no command and no card.
+2. Make the file with workspace_write alone; it needs no command and no card. A path ending .docx or .pdf takes Markdown: headings with #, paragraphs, lists, **bold**, [links](https://...) and pipe tables. A path ending .xlsx takes CSV with one header row and plain numbers, or several sheets each started by a line like # sheet: Name. A cell that starts with = is a formula. Right-to-left text is set right-to-left by itself. A .pdf is made through Word, so text in Arabic or Hebrew needs a .docx when the private computer has no font for it, and the tool says so.
+3. The tool result says what was made: pages, rows or sections, and the size. Do not claim a file exists unless that result says it was made.
+4. Read it back with workspace_read, which reads .pdf, .docx, .xlsx and .pptx files directly; it needs no command and no card.
 5. Recheck every number against its source: recompute totals, percentages and dates with python3, and compare to what the file shows.
 6. Publish with share_file. Name the file for what it is, in the owner's language.
 

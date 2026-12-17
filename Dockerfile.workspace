@@ -10,7 +10,7 @@ ARG NOD_RUNTIME_REFRESH
 RUN apk add --no-cache \
     nodejs npm iptables ip6tables python3 py3-pip py3-requests py3-beautifulsoup4 \
     ffmpeg poppler-utils jq tesseract-ocr ca-certificates curl git unzip ripgrep \
-    libreoffice qpdf ghostscript zip xz file sqlite font-noto \
+    libreoffice qpdf ghostscript zip xz file sqlite font-noto font-noto-arabic font-noto-hebrew \
     && mkdir -p /usr/bin \
     && ln -sf /bin/sleep /usr/bin/sleep
 RUN apk add --no-cache yt-dlp
