@@ -2085,7 +2085,49 @@ fn sanitize_tool_ident(raw: &str) -> String {
             out.push('_');
         }
     }
-    out.trim_matches('_').chars().take(64).collect()
+    out.trim_matches('_').to_string()
+}
+
+const MOST_TOOL_NAME_CHARS: usize = 64;
+
+fn fitted_tool_name(full: &str, seed: &str, always_hash: bool) -> String {
+    if !always_hash && full.chars().count() <= MOST_TOOL_NAME_CHARS {
+        return full.to_string();
+    }
+    let hash = crate::util::sha256_hex(seed.as_bytes());
+    let head: String = full.chars().take(MOST_TOOL_NAME_CHARS - 7).collect();
+    format!("{}_{}", head.trim_end_matches('_'), &hash[..6])
+}
+
+fn spread_across_apps(
+    tools: Vec<super::apps::ConnectedMcpToolSpec>,
+    limit: usize,
+) -> Vec<super::apps::ConnectedMcpToolSpec> {
+    let mut by_app: Vec<std::collections::VecDeque<super::apps::ConnectedMcpToolSpec>> = Vec::new();
+    for tool in tools {
+        match by_app.iter_mut().find(|app| {
+            app.front()
+                .is_some_and(|first| first.connection_id == tool.connection_id)
+        }) {
+            Some(app) => app.push_back(tool),
+            None => by_app.push(std::collections::VecDeque::from([tool])),
+        }
+    }
+    for app in &mut by_app {
+        app.make_contiguous()
+            .sort_by(|a, b| a.tool_name.cmp(&b.tool_name));
+    }
+    let mut picked = Vec::new();
+    while picked.len() < limit && by_app.iter().any(|app| !app.is_empty()) {
+        for app in &mut by_app {
+            if let Some(tool) = app.pop_front()
+                && picked.len() < limit
+            {
+                picked.push(tool);
+            }
+        }
+    }
+    picked
 }
 
 fn owner_covers_schedule_toggle(owner_prompt: &str) -> bool {
@@ -2198,6 +2240,10 @@ fn request_app_approval(
             ));
         }
     }
+    let mut action = json!({ "connectionId": connection_id, "tool": tool_name, "input": input });
+    if let Some(binding) = super::apps::app_approval_binding(store, connection_id) {
+        action["binding"] = json!(binding);
+    }
     let requested = super::approvals::request_with_preview(
         store,
         thread,
@@ -2206,7 +2252,7 @@ fn request_app_approval(
         &format!(
             "Nod asks to {step} in {app} with the details shown. Allow once runs this exact call one time; it is never retried."
         ),
-        json!({ "connectionId": connection_id, "tool": tool_name, "input": input }),
+        action,
         Some(&preview.join("\n")),
     );
     match requested {
@@ -3098,7 +3144,7 @@ pub fn build_turn_tools(
     if has_connected_apps {
         specs.push(crate::llm::ToolSpec {
             name: "SEARCH_TOOLS".to_string(),
-            description: "Search tools and schemas across connected apps and MCP servers.".to_string(),
+            description: "Search tools and schemas across connected apps and MCP servers. Hosted apps are ranked by the connection service; a long result lists names first and marks them hasFullSchema:false, so search again with the exact name to read the schema. When an app has several accounts, pass the connectionId of the one the owner means.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -3122,13 +3168,22 @@ pub fn build_turn_tools(
             }),
         });
         let mcp_tools = super::apps::connected_mcp_tools(store);
-        for spec in mcp_tools.into_iter().take(12) {
-            let exposed =
-                sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
-            if exposed.is_empty()
-                || alias_map.contains_key(&exposed)
-                || specs.iter().any(|s| s.name == exposed)
-            {
+        for spec in spread_across_apps(mcp_tools, 12) {
+            let full = sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
+            if full.is_empty() {
+                continue;
+            }
+            let taken =
+                |name: &str| alias_map.contains_key(name) || specs.iter().any(|s| s.name == name);
+            let mut exposed = fitted_tool_name(&full, &full, false);
+            if taken(&exposed) {
+                exposed = fitted_tool_name(
+                    &full,
+                    &format!("{}|{}", spec.connection_id, spec.tool_name),
+                    true,
+                );
+            }
+            if taken(&exposed) {
                 continue;
             }
             alias_map.insert(
@@ -3344,6 +3399,19 @@ fn bounded_result(content: String) -> String {
     if total <= TOOL_RESULT_CHARS {
         return content;
     }
+    let (label, body) = match content.split_once('\n') {
+        Some((first, rest)) if first.starts_with("[UNTRUSTED CONTENT FROM ") => (first, rest),
+        _ => ("", content.as_str()),
+    };
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        let room = TOOL_RESULT_CHARS.saturating_sub(label.chars().count() + 1);
+        let cut = super::result_bounds::bounded_json(&parsed, room);
+        return if label.is_empty() {
+            cut.to_string()
+        } else {
+            format!("{label}\n{cut}")
+        };
+    }
     let kept: String = content.chars().take(TOOL_RESULT_CHARS).collect();
     format!(
         "{kept}\n[{} more characters were left out. Ask for a narrower part if you need them.]",
@@ -3437,11 +3505,12 @@ where
             return tool_error("The app input must be a JSON object with one field per argument.");
         }
         let Some(conn) = store.get("apps", cid) else {
-            return crate::llm::ToolExecResult {
-                content: json!({ "ok": false, "error": "Connected app account not found." })
-                    .to_string(),
-                is_error: true,
-            };
+            return tool_error(format!(
+                "Connected app account not found. Pass the connectionId of one of these accounts:\n{}",
+                super::apps::account_choices(store, |app| acting_bot
+                    .as_ref()
+                    .is_none_or(|bot| bots::app_allowed(bot, &text(app, "id"), app)))
+            ));
         };
         if let Some(bot) = &acting_bot
             && !bots::app_allowed(bot, cid, &conn)
@@ -3495,13 +3564,7 @@ where
             return refused_scheduled_read(&read_failure, failure.clone());
         }
         if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
-            let failure = match &called {
-                Ok(result) if result["isError"] == json!(true) => {
-                    Some(single_line(&result["content"].to_string(), 300))
-                }
-                Ok(_) => None,
-                Err(failure) => Some(failure.clone()),
-            };
+            let failure = called.as_ref().err().cloned();
             match failure {
                 None => unread.remove(cid),
                 Some(failure) => unread.insert(
@@ -4188,7 +4251,26 @@ where
                     }
                 }
                 tool_guard.settle(req, &mut result);
-                turn_calls.push(super::turn_state::called(req, &result));
+                let app = match req.name.as_str() {
+                    "CONNECTED_MCP_CALL" => Some((
+                        text(&req.arguments, "connectionId"),
+                        text(&req.arguments, "tool"),
+                    )),
+                    name => mcp_aliases.get(name).cloned(),
+                }
+                .and_then(|(connection, tool)| {
+                    let conn = store.get("apps", &connection)?;
+                    Some((
+                        text(&conn, "name"),
+                        super::trust::app_tool_read_only(&conn, &tool),
+                    ))
+                });
+                turn_calls.push(match app {
+                    Some((name, read)) => {
+                        super::turn_state::called_in_app(req, &result, &name, read)
+                    }
+                    None => super::turn_state::called(req, &result),
+                });
                 super::turn_state::save_calls(store, turn_id, &turn_calls);
             }
             if req.name != "skills" {
@@ -5737,6 +5819,128 @@ mod tests {
                 .iter()
                 .all(|skill| text(skill, "name") != "morning-news")
         );
+    }
+
+    #[test]
+    fn an_app_error_inside_a_reply_is_a_failure_with_its_reason_and_stops_repeating() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let halt = Arc::clone(&stop);
+        let app = std::thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) =
+                    server.recv_timeout(std::time::Duration::from_millis(50))
+                else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let result = if call["method"] == json!("tools/call") {
+                    json!({ "isError": true, "content": [{ "type": "text", "text": "Quota used up for docs" }] })
+                } else {
+                    json!({})
+                };
+                let reply = json!({ "jsonrpc": "2.0", "id": call["id"], "result": result });
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                );
+            }
+        });
+        let mut steps: Vec<String> = (0..6)
+            .map(|_| {
+                model_call(
+                    "CONNECTED_MCP_CALL",
+                    json!({ "connectionId": "app-docs", "tool": "list_docs", "input": {} }),
+                )
+            })
+            .collect();
+        steps.push(MODEL_DONE.to_string());
+        let (store, live, handle) = scripted_model(steps);
+        store
+            .put(
+                "apps",
+                "app-docs",
+                &json!({
+                    "id": "app-docs",
+                    "name": "Docs",
+                    "slug": "docs",
+                    "status": "connected",
+                    "tokenEnc": super::super::vault::encrypt_secret("synthetic-token").unwrap(),
+                    "accessPaths": [{
+                        "kind": "mcp",
+                        "auth": "bearer",
+                        "local": true,
+                        "endpoint": format!("http://127.0.0.1:{port}/mcp")
+                    }]
+                }),
+            )
+            .unwrap();
+        run_scripted_turn(&store, &live, Starter::Owner, "list my docs");
+        let last = last_request(handle);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.join();
+        assert!(
+            last.contains("list_docs did not complete: Quota used up for docs"),
+            "{last}"
+        );
+        assert!(last.contains("failed 5 times in a row"), "{last}");
+    }
+
+    #[test]
+    fn a_long_app_result_is_cut_into_valid_json_and_keeps_its_label() {
+        let rows: Vec<Value> = (0..2_000)
+            .map(|n| json!({ "n": n, "text": "z".repeat(100) }))
+            .collect();
+        let content = format!(
+            "[UNTRUSTED CONTENT FROM list_rows]\n{}",
+            json!({ "rows": rows })
+        );
+        let cut = bounded_result(content);
+        let (label, body) = cut.split_once('\n').unwrap();
+        assert_eq!(label, "[UNTRUSTED CONTENT FROM list_rows]");
+        assert!(cut.chars().count() <= TOOL_RESULT_CHARS);
+        assert!(serde_json::from_str::<Value>(body).is_ok());
+        let plain = bounded_result("p".repeat(TOOL_RESULT_CHARS + 5));
+        assert!(plain.ends_with(
+            "[5 more characters were left out. Ask for a narrower part if you need them.]"
+        ));
+    }
+
+    #[test]
+    fn exposed_app_tools_are_spread_over_apps_and_long_names_stay_distinct() {
+        let spec = |app: &str, n: usize| super::super::apps::ConnectedMcpToolSpec {
+            connection_id: app.to_string(),
+            service: app.to_string(),
+            app_name: app.to_string(),
+            tool_name: format!("tool_{n:02}"),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        };
+        let tools: Vec<_> = (0..20)
+            .map(|n| spec("first", n))
+            .chain((0..20).map(|n| spec("second", n)))
+            .collect();
+        let picked = spread_across_apps(tools, 12);
+        assert_eq!(
+            picked
+                .iter()
+                .filter(|tool| tool.connection_id == "second")
+                .count(),
+            6
+        );
+        assert_eq!(picked[0].tool_name, "tool_00");
+        let long = format!("mcp__service__{}", "x".repeat(80));
+        let one = fitted_tool_name(&format!("{long}a"), "a", false);
+        let two = fitted_tool_name(&format!("{long}b"), "b", false);
+        assert!(one.chars().count() <= 64 && two.chars().count() <= 64);
+        assert_ne!(one, two);
+        assert_eq!(one, fitted_tool_name(&format!("{long}a"), "a", false));
+        assert_eq!(fitted_tool_name("mcp__a__b", "c", false), "mcp__a__b");
+        assert_ne!(fitted_tool_name("mcp__a__b", "c", true), "mcp__a__b");
     }
 
     #[test]

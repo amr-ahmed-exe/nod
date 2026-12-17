@@ -170,7 +170,7 @@ For work with three or more real steps, Nod can show a short checklist under its
 
 ### What Nod did
 
-Under a reply that used tools, one quiet line sums up the work in plain words, such as **Searched the web, read 2 web pages, changed a file. 1 step failed.** A failure and anything that waits for your approval show in the line itself. Select the line to see each step, with the page, file or search it was about. The server writes it from its own record of the tools, so it can't claim work that didn't happen. It shows no tool names, commands or the content of messages. It describes the turn as it ended: an approval you give later doesn't change it.
+Under a reply that used tools, one quiet line sums up the work in plain words, such as **Searched the web, read 2 web pages, changed a file. 1 step failed.** A failure and anything that waits for your approval show in the line itself. Select the line to see each step, with the page, file or search it was about. The server writes it from its own record of the tools, so it can't claim work that didn't happen. It names a connected app, such as LinkedIn, when the step used one, and never an account name or address. It shows no tool names, commands or the content of messages. A failure an app reports in its reply counts as a failed step. It describes the turn as it ended: an approval you give later doesn't change it.
 
 ### When Nod stops
 
@@ -178,7 +178,7 @@ Work ends with an answer, a question, or a short message saying what stopped it.
 
 In the web and desktop apps, if Nod cannot recover from a context error, a small banner offers **Restart chat**. Select it, then send your request again. Nod starts with fresh model context. Your messages, files, saved memory, connections and independent tasks stay. Earlier messages remain available through chat search. Restart does not repeat the failed request or any action it started.
 
-After a request fails or you stop it, a **Continue** button appears when Nod did some work first, or when you stopped it. After a model failure it is the first button in the notice about the failed request, before **Try again**; after a stop it sits above the message box. Select it to send a normal message that asks Nod to carry on from what is left without repeating the steps that finished. It names any action that failed partway or whose result is uncertain as something to check first. Nothing continues by itself. The message names no address or command, so it doesn't approve any action; Nod still asks as usual.
+After a request fails or you stop it, a **Continue** button appears when Nod did some work first, or when you stopped it. After a model failure it is the first button in the notice about the failed request, before **Try again**; after a stop it sits above the message box. Select it to send a normal message that asks Nod to carry on from what is left without repeating the steps that finished. It names any action that failed partway or whose result is uncertain as something to check first, including an app action whose answer was lost and so may have run. Nothing continues by itself. The message names no address or command, so it doesn't approve any action; Nod still asks as usual.
 
 The banner appears only after automatic recovery fails and the chat has stopped. It is hidden when you start another chat request. Connection, access and quota errors keep their specific error and recovery steps.
 

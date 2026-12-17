@@ -9,7 +9,7 @@ use chrono::Duration as ChronoDuration;
 use ed25519_compact::{KeyPair, Seed};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LINEAR_PLUGIN_JSON: &str = include_str!("../../../src/apps/linear/plugin.json");
@@ -89,6 +89,7 @@ struct ProxyConnectAttempt {
     expires_at: Instant,
     bootstrapped: bool,
     starting: bool,
+    pair_url: Option<String>,
     reconnect_account_id: Option<String>,
 }
 
@@ -111,6 +112,7 @@ fn proxy_clock_offset() -> &'static Mutex<i64> {
     PROXY_CLOCK_OFFSET.get_or_init(|| Mutex::new(0))
 }
 
+const SESSION_PATH: &str = "/v2/api/v3.1/tool_router/session";
 const PAUSE_START: Duration = Duration::from_secs(60);
 const PAUSE_RETRY_AFTER_MAX: Duration = Duration::from_secs(15 * 60);
 const PAUSE_MAX: Duration = Duration::from_secs(30 * 60);
@@ -324,6 +326,13 @@ fn blocked_cloudflare_error(
     ))
 }
 
+fn sign_in_failure(reason: &str) -> String {
+    super::schedules::redact_failure(reason)
+        .chars()
+        .take(500)
+        .collect()
+}
+
 fn setup_failure_text(reason: &str) -> String {
     let detail: String = super::schedules::redact_failure(reason)
         .chars()
@@ -357,6 +366,7 @@ fn proxy_request_once(
     method: &str,
     path_and_query: &str,
     body_bytes: &[u8],
+    read_secs: u64,
 ) -> Result<ProxyResponse, String> {
     let offset = proxy_clock_offset().lock().map(|g| *g).unwrap_or(0);
     let now_secs = SystemTime::now()
@@ -428,9 +438,23 @@ fn proxy_request_once(
                 body,
             })
         }
-        Err(ureq::Error::Transport(t)) => Err(crate::runtime::errors::redact_url_queries(
-            &format!("Could not reach app connection service: {t}"),
-        )),
+        Err(ureq::Error::Transport(t)) => {
+            let timed_out = std::error::Error::source(&t)
+                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+                .is_some_and(|cause| {
+                    matches!(
+                        cause.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    )
+                });
+            Err(if timed_out {
+                format!("The app connection service did not answer within {read_secs} seconds.")
+            } else {
+                crate::runtime::errors::redact_url_queries(&format!(
+                    "Could not reach app connection service: {t}"
+                ))
+            })
+        }
     }
 }
 
@@ -499,6 +523,45 @@ pub fn service_refusal(error: &str) -> Option<bool> {
     Some(rest[3..].starts_with(" (code "))
 }
 
+#[derive(Clone, Copy)]
+enum ProxyTimeouts {
+    Quick,
+    Status,
+    Execute,
+}
+
+impl ProxyTimeouts {
+    fn for_path(path_and_query: &str) -> Self {
+        let path = path_and_query.split('?').next().unwrap_or_default();
+        if ["/execute", "/execute_meta", "/search"]
+            .iter()
+            .any(|suffix| path.starts_with(SESSION_PATH) && path.ends_with(suffix))
+        {
+            Self::Execute
+        } else {
+            Self::Quick
+        }
+    }
+
+    fn limits(self) -> (Duration, Duration) {
+        match self {
+            Self::Quick => (Duration::from_secs(8), Duration::from_secs(20)),
+            Self::Status => (Duration::from_secs(3), Duration::from_secs(5)),
+            Self::Execute => (Duration::from_secs(8), Duration::from_secs(60)),
+        }
+    }
+}
+
+fn clears_pause(path_and_query: &str) -> bool {
+    let path = path_and_query.split('?').next().unwrap_or_default();
+    match path.strip_prefix(SESSION_PATH) {
+        None => true,
+        Some(rest) => {
+            !(rest.is_empty() || rest.strip_prefix('/').is_some_and(|id| !id.contains('/')))
+        }
+    }
+}
+
 fn proxy_signed_request(
     store: &Store,
     origin: &str,
@@ -506,15 +569,34 @@ fn proxy_signed_request(
     path_and_query: &str,
     body: Option<&Value>,
 ) -> Result<Value, String> {
+    proxy_signed_request_timed(
+        store,
+        origin,
+        method,
+        path_and_query,
+        body,
+        ProxyTimeouts::for_path(path_and_query),
+    )
+}
+
+fn proxy_signed_request_timed(
+    store: &Store,
+    origin: &str,
+    method: &str,
+    path_and_query: &str,
+    body: Option<&Value>,
+    timeouts: ProxyTimeouts,
+) -> Result<Value, String> {
     let origin = validated_proxy_origin(origin)?;
     let identity = load_or_create_proxy_identity(store)?;
+    let (connect, read) = timeouts.limits();
     let agent = pinned_app_agent(
         &origin,
         RequestClass::AppCatalog,
         true,
         false,
-        Duration::from_secs(8),
-        Duration::from_secs(20),
+        connect,
+        read,
     )?;
     let payload_bytes = match body {
         Some(v) => v.to_string().into_bytes(),
@@ -554,6 +636,7 @@ fn proxy_signed_request(
         method,
         path_and_query,
         &payload_bytes,
+        read.as_secs(),
     )?;
     if resp.status == 429 || resp.status == 503 {
         let retry_after = resp
@@ -562,7 +645,7 @@ fn proxy_signed_request(
             .and_then(|value| value.trim().parse::<u64>().ok())
             .map(Duration::from_secs);
         service_pause().observe_refusal(sent_at, Instant::now(), retry_after);
-    } else if (200..300).contains(&resp.status) {
+    } else if (200..300).contains(&resp.status) && clears_pause(path_and_query) {
         service_pause().observe_success(sent_at);
     }
     if resp.status == 401
@@ -585,6 +668,7 @@ fn proxy_signed_request(
             method,
             path_and_query,
             &payload_bytes,
+            read.as_secs(),
         )?;
     }
 
@@ -605,9 +689,10 @@ fn proxy_signed_request(
                 v.get("message")
                     .or_else(|| v.get("error"))
                     .and_then(Value::as_str)
+                    .or_else(|| v.pointer("/error/message").and_then(Value::as_str))
                     .map(str::to_string)
             })
-            .unwrap_or_else(|| resp.body.chars().take(240).collect());
+            .unwrap_or_else(|| resp.body.chars().take(800).collect());
         let code = serde_json::from_str::<Value>(&resp.body)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
@@ -1193,6 +1278,7 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
         ("POST", [slug, "accounts", conn_id, "disconnect"]) => {
             Some(disconnect_account(ctx, slug, conn_id))
         }
+        ("POST", [slug, "accounts", conn_id, "check"]) => Some(check_account(ctx, slug, conn_id)),
         ("PUT", [slug, "triggers"]) | ("PATCH", [slug, "triggers"]) => {
             Some(toggle_triggers(ctx, slug))
         }
@@ -1205,15 +1291,275 @@ fn notify_apps(ctx: &Ctx) {
     ctx.refresh();
 }
 
-const RECONNECTABLE_SLUGS: &[&str] = &[
-    "gmail",
-    "googlecalendar",
-    "googledrive",
-    "googledocs",
-    "googlesheets",
-    "outlook",
-    "sentry",
+const IDENTITY_TTL: ChronoDuration = ChronoDuration::minutes(15);
+const IDENTITY_TOOLS: &[(&str, &str, &str)] = &[
+    ("gmail", "GMAIL_GET_PROFILE", r#"{"user_id":"me"}"#),
+    ("slack", "SLACK_WHO_AM_I", "{}"),
+    ("sentry", "SENTRY_VALIDATE_CREDENTIAL", "{}"),
+    ("googlecalendar", "GOOGLECALENDAR_GET_CURRENT_USER", "{}"),
+    (
+        "googledrive",
+        "GOOGLEDRIVE_GET_ABOUT",
+        r#"{"fields":"user(displayName,emailAddress)"}"#,
+    ),
 ];
+
+fn valid_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    text.len() <= 320
+        && (1..=64).contains(&local.len())
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+/=?^_`{|}~.-".contains(c))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+fn display_name(value: Option<&Value>) -> Option<String> {
+    let name = value?.as_str()?.trim();
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    };
+    let lower = name.to_lowercase();
+    let masked = matches!(lower.as_str(), "redacted" | "[redacted]" | "<redacted>")
+        || (name.len() >= 3 && name.chars().all(|c| c == '*'));
+    ((1..=200).contains(&name.chars().count()) && !name.chars().any(hidden) && !masked)
+        .then(|| name.to_string())
+}
+
+fn identity_fields(value: &Value, slug: &str) -> Option<(Option<String>, Option<String>)> {
+    let mut data = value.as_object()?.clone();
+    for _ in 0..4 {
+        if data.get("error").is_some_and(|error| !error.is_null())
+            || data.get("successful").and_then(Value::as_bool) == Some(false)
+        {
+            return None;
+        }
+        let slack = ["user", "team"]
+            .iter()
+            .filter_map(|key| data.get(*key).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        if slug == "slack" && !slack.is_empty() {
+            data = serde_json::Map::from_iter([("name".to_string(), json!(slack.join(" · ")))]);
+            break;
+        }
+        if let Some(user) = data.get("user").and_then(Value::as_object) {
+            data = user.clone();
+            break;
+        }
+        match data.get("data").and_then(Value::as_object) {
+            Some(inner) => data = inner.clone(),
+            None => break,
+        }
+    }
+    if data.get("error").is_some_and(|error| !error.is_null())
+        || data.get("successful").and_then(Value::as_bool) == Some(false)
+    {
+        return None;
+    }
+    let email_keys: &[&str] = if slug == "outlook" {
+        &["mail", "userPrincipalName"]
+    } else {
+        &["email", "emailAddress", "id"]
+    };
+    let email = email_keys
+        .iter()
+        .find_map(|key| data.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|candidate| valid_email(candidate))
+        .map(str::to_string);
+    let name = ["name", "displayName", "display_name"]
+        .iter()
+        .find_map(|key| data.get(*key))
+        .and_then(|value| display_name(Some(value)));
+    (email.is_some() || name.is_some()).then_some((name, email))
+}
+
+fn same_text(left: &str, right: &str) -> bool {
+    !left.is_empty() && left.trim().to_lowercase() == right.trim().to_lowercase()
+}
+
+fn account_label(app: &Value) -> String {
+    let email = text(app, "accountEmail");
+    let identity = text(app, "identityName");
+    let kept = [
+        email,
+        if identity.eq_ignore_ascii_case(&text(app, "name")) {
+            String::new()
+        } else {
+            identity
+        },
+        text(app, "accountAlias"),
+        text(app, "accountWordId"),
+        text(app, "accountOrdinal"),
+    ];
+    kept.into_iter()
+        .find(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| text(app, "name"))
+}
+
+fn merge_identity(record: &mut Value, name: Option<String>, email: Option<String>) {
+    if let Some(email) = email {
+        record["accountEmail"] = json!(email);
+    }
+    if let Some(name) = name {
+        record["identityName"] = json!(name);
+    }
+    record["accountName"] = json!(account_label(record));
+}
+
+fn learn_remote_identity(record: &mut Value, remote: &Value) {
+    for (field, key) in [("accountAlias", "alias"), ("accountWordId", "word_id")] {
+        if let Some(value) = display_name(remote.get(key)) {
+            record[field] = json!(value);
+        }
+    }
+    let shown = display_name(remote.pointer("/state/val/displayName"));
+    merge_identity(record, shown, None);
+}
+
+fn next_ordinal(store: &Store, owner: &str, slug: &str, name: &str, except: &str) -> String {
+    let taken = store
+        .all("apps")
+        .iter()
+        .filter(|app| {
+            owned_doc(app, owner)
+                && text(app, "slug") == slug
+                && is_proxy_account(app)
+                && text(app, "id") != except
+        })
+        .count();
+    if taken == 0 {
+        String::new()
+    } else {
+        format!("{name} account {}", taken + 1)
+    }
+}
+
+fn read_identity(store: &Store, id: &str) -> Result<(), String> {
+    let Some(app) = store.get("apps", id) else {
+        return Ok(());
+    };
+    let slug = text(&app, "slug");
+    let Some((_, tool, arguments)) = IDENTITY_TOOLS.iter().find(|(known, _, _)| *known == slug)
+    else {
+        return Ok(());
+    };
+    let input: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+    let answer = call_connected_mcp_tool_detailed(store, id, tool, input).map_err(String::from);
+    let Some(mut record) = store.get("apps", id) else {
+        return Ok(());
+    };
+    record["identityCheckedAt"] = json!(iso_now());
+    let outcome = match answer {
+        Ok(result) => {
+            let value = result.get("data").unwrap_or(&result);
+            if let Some((name, email)) = identity_fields(value, &slug) {
+                merge_identity(&mut record, name, email);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    store.put("apps", id, &record)?;
+    outcome
+}
+
+fn identity_due(app: &Value) -> bool {
+    text(app, "accountEmail").is_empty()
+        && IDENTITY_TOOLS
+            .iter()
+            .any(|(slug, _, _)| *slug == text(app, "slug"))
+        && parse_iso(&text(app, "identityCheckedAt"))
+            .is_none_or(|checked| crate::util::now() - checked > IDENTITY_TTL)
+}
+
+fn learn_search_identity(store: &Store, statuses: &[Value]) {
+    for status in statuses {
+        let slug = status
+            .get("toolkit")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_lowercase();
+        let accounts = status.get("accounts").and_then(Value::as_array);
+        let single = accounts.is_some_and(|list| list.len() == 1);
+        for remote in accounts.into_iter().flatten() {
+            let id = remote.get("id").and_then(Value::as_str).unwrap_or_default();
+            let info = remote
+                .get("user_info")
+                .or_else(|| single.then(|| status.get("current_user_info")).flatten());
+            let found = match info {
+                Some(Value::Object(_)) => info.and_then(|info| identity_fields(info, &slug)),
+                Some(Value::String(line)) if valid_email(line.trim()) => {
+                    Some((None, Some(line.trim().to_string())))
+                }
+                Some(Value::String(_)) => display_name(info).map(|name| (Some(name), None)),
+                _ => None,
+            };
+            let Some((name, email)) = found else {
+                continue;
+            };
+            for mut app in store.all("apps") {
+                if is_proxy_account(&app)
+                    && text(&app, "slug") == slug
+                    && text(&app, "connectionId") == id
+                {
+                    merge_identity(&mut app, name.clone(), email.clone());
+                    let _ = store.put("apps", &text(&app, "id"), &app);
+                }
+            }
+        }
+    }
+}
+
+fn same_account(old: &Value, new: &Value) -> Result<(), &'static str> {
+    let (old_email, new_email) = (text(old, "accountEmail"), text(new, "accountEmail"));
+    if !old_email.is_empty() && !new_email.is_empty() {
+        return if same_text(&old_email, &new_email) {
+            Ok(())
+        } else {
+            Err(
+                "Sign in with the original account to reconnect it. The account that signed in is a different one, so the saved account was kept.",
+            )
+        };
+    }
+    let (old_name, new_name) = (text(old, "identityName"), text(new, "identityName"));
+    if !old_name.is_empty() && !new_name.is_empty() {
+        return if same_text(&old_name, &new_name) {
+            Ok(())
+        } else {
+            Err(
+                "Sign in with the original account to reconnect it. The account that signed in is a different one, so the saved account was kept.",
+            )
+        };
+    }
+    Err(
+        "Nod could not confirm that this is the same account, so the saved account was kept. Sign in with the original account, or remove it and connect again.",
+    )
+}
+
+fn approval_binding(app: &Value) -> Option<String> {
+    (text(app, "kind") == "composio_proxy").then(|| {
+        sha256_hex(format!("{}|{}", text(app, "slug"), text(app, "connectionId")).as_bytes())
+    })
+}
+
+pub fn app_approval_binding(store: &Store, connection_id: &str) -> Option<String> {
+    store
+        .get("apps", connection_id)
+        .and_then(|app| approval_binding(&app))
+}
+
 const ACCOUNT_RECHECK: ChronoDuration = ChronoDuration::seconds(60);
 const INACTIVE_DESCRIPTION: &str = "This account is inactive. Reconnect it to use it again.";
 const INACTIVE_REFUSAL: &str =
@@ -1270,11 +1616,18 @@ fn refresh_account(store: &Store, app: &Value) -> Result<(), String> {
                 && remote.get("is_disabled").and_then(Value::as_bool) != Some(true)
                 && slug_matches;
             record["accountActive"] = json!(active);
+            learn_remote_identity(&mut record, &remote);
             Ok(())
         }
         Err(error) => Err(error),
     };
     store.put("apps", &id, &record)?;
+    if outcome.is_ok()
+        && record.get("accountActive").and_then(Value::as_bool) == Some(true)
+        && identity_due(&record)
+    {
+        let _ = read_identity(store, &id);
+    }
     outcome
 }
 
@@ -1287,10 +1640,14 @@ fn refresh_due_accounts(store: &Store, apps: &[Value], force: bool) -> bool {
     if due.is_empty() {
         return false;
     }
-    let before: Vec<Option<bool>> = due
-        .iter()
-        .map(|app| app.get("accountActive").and_then(Value::as_bool))
-        .collect();
+    let shown = |app: &Value| {
+        (
+            app.get("accountActive").and_then(Value::as_bool),
+            text(app, "accountName"),
+            text(app, "accountEmail"),
+        )
+    };
+    let before: Vec<_> = due.iter().map(|app| shown(app)).collect();
     std::thread::scope(|scope| {
         for app in &due {
             scope.spawn(|| refresh_account(store, app));
@@ -1299,8 +1656,7 @@ fn refresh_due_accounts(store: &Store, apps: &[Value], force: bool) -> bool {
     due.iter().zip(before).any(|(app, was)| {
         store
             .get("apps", &text(app, "id"))
-            .and_then(|record| record.get("accountActive").and_then(Value::as_bool))
-            != was
+            .is_some_and(|record| shown(&record) != was)
     })
 }
 
@@ -1317,11 +1673,24 @@ fn public_connection(doc: &Value) -> Value {
     if !remote.is_empty() {
         view["accountId"] = json!(remote);
     }
+    if let Some(checked) = doc
+        .get("accountCheckedAt")
+        .filter(|checked| !checked.is_null())
+    {
+        view["checkedAt"] = checked.clone();
+    }
+    if let Some(error) = doc.get("lastError").filter(|error| !error.is_null()) {
+        view["lastError"] = error.clone();
+    }
+    if text(doc, "kind") != "composio_proxy"
+        && doc.get("reconnectRequired").and_then(Value::as_bool) == Some(true)
+    {
+        view["status"] = json!("disconnected");
+        view["description"] = json!(INACTIVE_DESCRIPTION);
+    }
     if is_proxy_account(doc) {
         let inactive = account_inactive(doc);
-        let reconnectable = !text(doc, "accountEmail").trim().is_empty()
-            || RECONNECTABLE_SLUGS.contains(&text(doc, "slug").as_str());
-        view["canReconnect"] = json!(reconnectable);
+        view["canReconnect"] = json!(!remote.is_empty());
         view["reconnectRequired"] = json!(inactive);
         if inactive {
             view["status"] = json!("disconnected");
@@ -1331,16 +1700,36 @@ fn public_connection(doc: &Value) -> Value {
     view
 }
 
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn refresh_in_background(store: &Arc<Store>, live: &Arc<crate::server::Live>, apps: &[Value]) {
+    let due: Vec<Value> = apps
+        .iter()
+        .filter(|app| is_proxy_account(app) && account_check_due(app))
+        .take(4)
+        .cloned()
+        .collect();
+    if due.is_empty() || REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let (store, live) = (Arc::clone(store), Arc::clone(live));
+    std::thread::spawn(move || {
+        let changed = refresh_due_accounts(&store, &due, false);
+        REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+        if changed {
+            live.notify("apps");
+        }
+    });
+}
+
 fn list_connected(ctx: &Ctx) -> Reply {
     let owned = |apps: Vec<Value>| -> Vec<Value> {
         apps.into_iter()
             .filter(|doc| owned_doc(doc, ctx.owner))
             .collect()
     };
-    let mut apps = owned(ctx.store.all("apps"));
-    if refresh_due_accounts(ctx.store, &apps, false) {
-        apps = owned(ctx.store.all("apps"));
-    }
+    let apps = owned(ctx.store.all("apps"));
+    refresh_in_background(ctx.store, ctx.live, &apps);
     let list: Vec<Value> = apps
         .into_iter()
         .filter(|doc| {
@@ -1562,6 +1951,55 @@ fn catalog(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(entries))
 }
 
+fn pair_status(store: &Store, pair_url: &str) -> Result<(bool, bool), String> {
+    let origin = composio_proxy_origin()
+        .ok_or_else(|| "Composio proxy is not enabled in this environment.".to_string())?;
+    let url =
+        url::Url::parse(pair_url).map_err(|_| "The pairing address is not valid.".to_string())?;
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let ticket = match pairs.as_slice() {
+        [(key, value)] if key == "ticket" && !value.is_empty() && value.len() <= 16_000 => value,
+        _ => return Err("The pairing address is not valid.".to_string()),
+    };
+    if url.origin().ascii_serialization() != origin
+        || url.path() != "/v2/connect/pair"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("The pairing address is not valid.".to_string());
+    }
+    let answer = proxy_signed_request_timed(
+        store,
+        &origin,
+        "POST",
+        "/v2/connect/status",
+        Some(&json!({ "ticket": ticket })),
+        ProxyTimeouts::Status,
+    )?;
+    let fields = answer
+        .as_object()
+        .filter(|fields| {
+            fields
+                .keys()
+                .all(|key| key == "pairingConfirmed" || key == "failed")
+        })
+        .ok_or_else(|| "The sign-in status answer was not understood.".to_string())?;
+    let confirmed = fields
+        .get("pairingConfirmed")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "The sign-in status answer was not understood.".to_string())?;
+    let failed = match fields.get("failed") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("The sign-in status answer was not understood.".to_string()),
+    };
+    Ok((confirmed, failed))
+}
+
 fn setup_status(ctx: &Ctx) -> Reply {
     if !only_keys(&ctx.body, &["hashes", "connectionIds", "pairingUrl"]) {
         return Reply::error(400, "Check the connection request.");
@@ -1630,12 +2068,40 @@ fn setup_status(ctx: &Ctx) -> Reply {
             let expired = parse_iso(&text(&disc, "expiresAt"))
                 .map(|exp| exp <= crate::util::now())
                 .unwrap_or(false);
+            let mut available = !expired && status != "failed" && status != "cancelled";
+            let mut pairing_confirmed = false;
+            if available
+                && status == "pending"
+                && let Some(pairing) = ctx.body.get("pairingUrl").and_then(Value::as_str)
+                && sha256_hex(pairing.as_bytes()) == text(&disc, "linkHash")
+                && let Some(pair_url) = pairing.rsplit('/').next().and_then(|capability| {
+                    proxy_attempts().lock().ok().and_then(|attempts| {
+                        attempts
+                            .get(capability)
+                            .filter(|attempt| attempt.discovery_id == id)
+                            .and_then(|attempt| attempt.pair_url.clone())
+                    })
+                })
+                && let Ok((confirmed, failed)) = pair_status(ctx.store, &pair_url)
+            {
+                pairing_confirmed = confirmed && !failed;
+                if failed {
+                    available = false;
+                    let mut cancelled = disc.clone();
+                    cancelled["oauthStatus"] = json!("cancelled");
+                    cancelled["oauthStateHash"] = Value::Null;
+                    let _ = ctx.store.put("app_discoveries", &id, &cancelled);
+                }
+            }
             let mut row = json!({
                 "hash": hash,
                 "slug": slug,
                 "name": name,
-                "available": !expired && status != "failed" && status != "cancelled",
+                "available": available,
             });
+            if pairing_confirmed {
+                row["pairingConfirmed"] = json!(true);
+            }
             if let Some(err) = disc.get("oauthError").and_then(Value::as_str) {
                 row["error"] = json!(err);
             }
@@ -1886,6 +2352,29 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
         );
     };
 
+    if connection_id.is_none()
+        && ctx
+            .store
+            .all("apps")
+            .iter()
+            .filter(|app| {
+                owned_doc(app, ctx.owner) && text(app, "slug") == slug && usable_proxy_account(app)
+            })
+            .count()
+            >= ACCOUNT_LIMIT
+    {
+        return Reply::error(409, "This service supports up to ten connected accounts.");
+    }
+    if proxy_attempts().lock().is_ok_and(|attempts| {
+        attempts.values().any(|attempt| {
+            attempt.slug == slug && attempt.starting && attempt.expires_at > Instant::now()
+        })
+    }) {
+        return Reply::error(
+            409,
+            "This sign-in is finishing. Wait for its result before starting again.",
+        );
+    }
     let (display_name, _, _) = catalog_metadata_for_slug(slug);
     let capability = match try_random_base64url(32) {
         Ok(value) => value,
@@ -1941,6 +2430,7 @@ fn connect_catalog_app(ctx: &Ctx, slug: &str) -> Reply {
                 expires_at: Instant::now() + Duration::from_secs(600),
                 bootstrapped: false,
                 starting: false,
+                pair_url: None,
                 reconnect_account_id,
             },
         );
@@ -2226,6 +2716,11 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         return Reply::error(400, "The app sign-in address could not be verified.");
     }
 
+    if let Ok(mut guard) = proxy_attempts().lock()
+        && let Some(attempt) = guard.get_mut(&attempt_info.capability)
+    {
+        attempt.pair_url = Some(redirect_url.clone());
+    }
     let remaining_ms = attempt_info
         .expires_at
         .saturating_duration_since(Instant::now())
@@ -3069,23 +3564,36 @@ fn start_mcp_oauth(
     }))
 }
 
-fn parse_mcp_json_rpc_response(body: &str) -> Result<Value, String> {
+fn parse_mcp_json_rpc_response(body: &str, id: Option<u64>) -> Result<Value, String> {
     let trimmed = body.trim();
     if trimmed.starts_with('{') {
         return serde_json::from_str(trimmed)
             .map_err(|e| format!("Invalid MCP JSON response: {e}"));
     }
-    let mut last_json: Option<Value> = None;
-    for line in trimmed.lines() {
-        let line = line.trim();
-        if let Some(data) = line.strip_prefix("data:") {
-            let payload = data.trim();
-            if let Ok(val) = serde_json::from_str::<Value>(payload) {
-                last_json = Some(val);
-            }
-        }
+    let events: Vec<Value> = trimmed
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("data:"))
+        .filter_map(|payload| serde_json::from_str::<Value>(payload.trim()).ok())
+        .filter(Value::is_object)
+        .collect();
+    let answered = |event: &Value| {
+        event.get("id").is_some_and(|found| !found.is_null())
+            && (event.get("result").is_some() || event.get("error").is_some())
+    };
+    let wanted = id.map(|id| json!(id));
+    if let Some(event) = events
+        .iter()
+        .find(|event| answered(event) && Some(&event["id"]) == wanted.as_ref())
+    {
+        return Ok(event.clone());
     }
-    last_json.ok_or_else(|| "Server did not return a valid MCP JSON-RPC response.".to_string())
+    if id.is_some() && events.iter().any(answered) {
+        return Err("The MCP server answered other requests but not this one.".to_string());
+    }
+    events
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| "Server did not return a valid MCP JSON-RPC response.".to_string())
 }
 
 pub(super) fn mcp_post(
@@ -3123,7 +3631,8 @@ pub(super) fn mcp_post(
             if text_body.trim().is_empty() {
                 return Ok((next_sid, json!({})));
             }
-            let val = parse_mcp_json_rpc_response(&text_body)?;
+            let val =
+                parse_mcp_json_rpc_response(&text_body, payload.get("id").and_then(Value::as_u64))?;
             if let Some(err) = val.get("error") {
                 return Err(format!("MCP error: {err}"));
             }
@@ -3140,7 +3649,7 @@ pub(super) fn mcp_post(
     }
 }
 
-const MOST_LISTED_TOOLS: usize = 200;
+const MOST_LISTED_TOOLS: usize = 500;
 const MOST_TOOL_NAME_CHARS: usize = 64;
 const TOOL_NAME_RULE: &str =
     "A tool name may use letters, digits, underscore, dash and dot, up to 64 characters.";
@@ -3173,6 +3682,82 @@ fn accepted_tool_name(name: &str) -> bool {
     false
 }
 
+const MCP_PROTOCOL: &str = "2025-03-26";
+const MOST_LIST_PAGES: usize = 10;
+
+struct McpSession<'a> {
+    agent: ureq::Agent,
+    endpoint: &'a str,
+    auth: &'a str,
+    token: &'a str,
+    session: Option<String>,
+}
+
+impl<'a> McpSession<'a> {
+    fn open(
+        agent: ureq::Agent,
+        endpoint: &'a str,
+        auth: &'a str,
+        token: &'a str,
+    ) -> Result<Self, String> {
+        let init = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": { "name": "nod", "version": "0.1.0" }
+            }
+        });
+        let (session, _) = mcp_post(&agent, endpoint, auth, token, None, &init)?;
+        let _ = mcp_post(
+            &agent,
+            endpoint,
+            auth,
+            token,
+            session.as_deref(),
+            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        );
+        Ok(Self {
+            agent,
+            endpoint,
+            auth,
+            token,
+            session,
+        })
+    }
+
+    fn request(&self, id: u64, method: &str, params: Value) -> Result<Value, String> {
+        mcp_post(
+            &self.agent,
+            self.endpoint,
+            self.auth,
+            self.token,
+            self.session.as_deref(),
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        )
+        .map(|(_, answer)| answer)
+    }
+
+    fn close(self) {
+        if let Some(session) = &self.session {
+            let mut request = self
+                .agent
+                .delete(self.endpoint)
+                .set("mcp-session-id", session);
+            if !self.token.is_empty() {
+                request = if self.auth == "x-api-key" {
+                    request.set("x-api-key", self.token)
+                } else {
+                    request.set("Authorization", &format!("Bearer {}", self.token))
+                };
+            }
+            let _ = request.call();
+        }
+    }
+}
+
 fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<Value>, String> {
     let agent = pinned_app_agent(
         endpoint,
@@ -3182,50 +3767,43 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
         Duration::from_secs(6),
         Duration::from_secs(15),
     )?;
-    let init_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "nod", "version": "0.1.0" }
+    let session = McpSession::open(agent, endpoint, auth, token)?;
+    let mut tools: Vec<Value> = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut failure = None;
+    for page in 0..MOST_LIST_PAGES {
+        let params = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        let answer = match session.request(2 + page as u64, "tools/list", params) {
+            Ok(answer) => answer,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        };
+        tools.extend(
+            answer
+                .pointer("/result/tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        cursor = answer
+            .pointer("/result/nextCursor")
+            .and_then(Value::as_str)
+            .filter(|next| !next.is_empty())
+            .map(str::to_string);
+        if cursor.is_none() || tools.len() >= MOST_LISTED_TOOLS {
+            break;
         }
-    });
-    let (session_id, _) = mcp_post(&agent, endpoint, auth, token, None, &init_req)?;
-
-    let notify_init = json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/initialized"
-    });
-    let _ = mcp_post(
-        &agent,
-        endpoint,
-        auth,
-        token,
-        session_id.as_deref(),
-        &notify_init,
-    );
-
-    let list_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/list",
-        "params": {}
-    });
-    let (_, list_resp) = mcp_post(
-        &agent,
-        endpoint,
-        auth,
-        token,
-        session_id.as_deref(),
-        &list_req,
-    )?;
-    let tools = list_resp
-        .pointer("/result/tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    }
+    session.close();
+    if let Some(error) = failure
+        && tools.is_empty()
+    {
+        return Err(error);
+    }
     if tools.is_empty() {
         return Err("The MCP server returned no tools.".to_string());
     }
@@ -3248,11 +3826,13 @@ fn verify_mcp_connection(endpoint: &str, auth: &str, token: &str) -> Result<Vec<
                 "description": text(&t, "description"),
                 "inputSchema": t.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
             });
-            if let Some(hint) = t
-                .pointer("/annotations/readOnlyHint")
-                .and_then(Value::as_bool)
-            {
-                tool["readOnlyHint"] = json!(hint);
+            for hint in ["readOnlyHint", "destructiveHint"] {
+                if let Some(value) = t
+                    .pointer(&format!("/annotations/{hint}"))
+                    .and_then(Value::as_bool)
+                {
+                    tool[hint] = json!(value);
+                }
             }
             tool
         })
@@ -3479,20 +4059,25 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                 let (cat_name, logo_opt, categories) = catalog_metadata_for_slug(&slug);
                 let final_name = if name.is_empty() { cat_name } else { name };
                 let replaced = text(&disc, "reconnectId");
-                let kept = ctx.store.get("apps", &replaced).filter(|old| {
+                let old = ctx.store.get("apps", &replaced).filter(|old| {
                     !replaced.is_empty()
                         && owned_doc(old, ctx.owner)
                         && text(old, "slug") == slug
                         && text(old, "kind") == "composio_proxy"
-                        && text(old, "connectionId") == conn_id
                 });
-                let mut record = match kept {
+                let same_remote = old
+                    .as_ref()
+                    .is_some_and(|old| text(old, "connectionId") == conn_id);
+                let mut record = match old.clone().filter(|_| same_remote) {
                     Some(mut old) => {
                         if let Some(obj) = old.as_object_mut() {
                             obj.insert("status".to_string(), json!("connected"));
                             obj.insert("proxyOrigin".to_string(), json!(proxy_origin));
                             obj.insert("connectedAt".to_string(), json!(iso_now()));
-                            obj.remove("accountActive");
+                            for stale in ["accountActive", "accountCheckedAt", "identityCheckedAt"]
+                            {
+                                obj.remove(stale);
+                            }
                         }
                         old
                     }
@@ -3509,22 +4094,48 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                         "triggersEnabled": false,
                         "supportsTriggers": false,
                         "accountName": final_name,
+                        "accountOrdinal": next_ordinal(ctx.store, ctx.owner, &slug, &final_name, &replaced),
                         "connectedAt": iso_now(),
                     }),
                 };
                 if let Some(logo) = logo_opt {
                     record["logoUrl"] = json!(logo);
                 }
+                merge_identity(&mut record, None, None);
                 let stored = ctx.store.put("apps", &text(&record, "id"), &record);
                 if stored.is_ok()
-                    && !replaced.is_empty()
-                    && replaced != text(&record, "id")
-                    && ctx.store.get("apps", &replaced).is_some_and(|old| {
-                        owned_doc(&old, ctx.owner)
-                            && text(&old, "slug") == slug
-                            && text(&old, "kind") == "composio_proxy"
-                    })
+                    && let Some(old) = old.filter(|_| !same_remote)
                 {
+                    let fresh = text(&record, "id");
+                    let _ = refresh_account(ctx.store, &record);
+                    let _ = read_identity(ctx.store, &fresh);
+                    let learned = ctx.store.get("apps", &fresh).unwrap_or(record.clone());
+                    if let Err(why) = same_account(&old, &learned) {
+                        ctx.store.delete("apps", &fresh);
+                        let _ = proxy_signed_request_timed(
+                            ctx.store,
+                            &proxy_origin,
+                            "DELETE",
+                            &format!(
+                                "/v2/api/v3.1/connected_accounts/{}",
+                                url_encode_component(&conn_id)
+                            ),
+                            None,
+                            ProxyTimeouts::Status,
+                        );
+                        if let Some(obj) = disc.as_object_mut() {
+                            obj.insert("oauthStatus".to_string(), json!("failed"));
+                            obj.insert("oauthError".to_string(), json!(why));
+                            obj.insert("oauthStateHash".to_string(), Value::Null);
+                        }
+                        let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
+                        return Reply::redirect(format!(
+                            "/connected.html?connection=failed&service={}&serviceName={}&attempt={}{desktop_q}",
+                            url_encode_component(&slug),
+                            url_encode_component(&final_name),
+                            url_encode_component(&state),
+                        ));
+                    }
                     ctx.store.delete("apps", &replaced);
                 }
                 if let Some(obj) = disc.as_object_mut() {
@@ -3543,13 +4154,24 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
                     url_encode_component(&state),
                 ))
             }
-            Ok(_) | Err(_) => {
+            other => {
+                let reason = match other {
+                    Err(error) => sign_in_failure(&error),
+                    Ok(done) if text(&done, "status") != "ACTIVE" => format!(
+                        "Sign-in did not finish: the account is {}.",
+                        sign_in_failure(&text(&done, "status"))
+                    ),
+                    Ok(done) if text(&done, "toolkit") != slug => format!(
+                        "The connected app is {}, not {slug}.",
+                        sign_in_failure(&text(&done, "toolkit"))
+                    ),
+                    Ok(_) => {
+                        "The connection service did not return the connected account.".to_string()
+                    }
+                };
                 if let Some(obj) = disc.as_object_mut() {
                     obj.insert("oauthStatus".to_string(), json!("failed"));
-                    obj.insert(
-                        "oauthError".to_string(),
-                        json!("The connected app could not be verified."),
-                    );
+                    obj.insert("oauthError".to_string(), json!(reason));
                     obj.insert("oauthStateHash".to_string(), Value::Null);
                 }
                 let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
@@ -3795,6 +4417,136 @@ fn rename_mcp(ctx: &Ctx, service: &str) -> Reply {
     Reply::ok(json!({ "name": next_name }))
 }
 
+const CHECK_SPACING: Duration = Duration::from_secs(10);
+
+fn recent_checks() -> &'static Mutex<HashMap<String, Instant>> {
+    static CHECKS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    CHECKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn needs_sign_in(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    [
+        "http 401",
+        "http 403",
+        "invalid_grant",
+        "token expired",
+        "token is expired",
+        "expired_token",
+        "unauthorized",
+        "unauthorised",
+        "reconnect this account",
+        "token refresh failed",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn check_reply(status: &str, message: &str, record: &Value) -> Reply {
+    Reply::ok(json!({
+        "status": status,
+        "checkedAt": record.get("accountCheckedAt").cloned().unwrap_or_else(|| json!(iso_now())),
+        "accountName": text(record, "accountName"),
+        "accountEmail": text(record, "accountEmail"),
+        "message": message,
+    }))
+}
+
+fn check_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
+    if !is_valid_slug(slug) || !is_uuid(conn_id) {
+        return Reply::error(400, "Check the connection request.");
+    }
+    let Some(app) = ctx
+        .store
+        .get("apps", conn_id)
+        .filter(|app| owned_doc(app, ctx.owner) && text(app, "slug") == slug)
+    else {
+        return Reply::error(404, "This connected account is unavailable.");
+    };
+    if let Ok(mut checks) = recent_checks().lock() {
+        checks.retain(|_, at| at.elapsed() < CHECK_SPACING);
+        if checks.contains_key(conn_id) {
+            return Reply::error(429, "Checked a moment ago.");
+        }
+        checks.insert(conn_id.to_string(), Instant::now());
+    }
+    let reload = || {
+        ctx.store
+            .get("apps", conn_id)
+            .unwrap_or_else(|| app.clone())
+    };
+    if is_proxy_account(&app) {
+        let checked = refresh_account(ctx.store, &app);
+        let record = reload();
+        if checked.is_ok() && !account_inactive(&record) {
+            let mut fresh = record.clone();
+            fresh["identityCheckedAt"] = Value::Null;
+            let _ = ctx.store.put("apps", conn_id, &fresh);
+            let _ = read_identity(ctx.store, conn_id);
+        }
+        let record = reload();
+        notify_apps(ctx);
+        return match checked {
+            Err(error) => check_reply("unreachable", &sign_in_failure(&error), &record),
+            Ok(()) if account_inactive(&record) => {
+                check_reply("inactive", INACTIVE_DESCRIPTION, &record)
+            }
+            Ok(()) => check_reply(
+                "active",
+                "The connection service reports this account as active.",
+                &record,
+            ),
+        };
+    }
+    let outcome = access_token_for_connection(ctx.store, &app).and_then(|(auth, token)| {
+        verify_mcp_connection(&text_at(&app, "/accessPaths/0/endpoint"), &auth, &token)
+            .map_err(|error| redact_secret(&error, &token))
+    });
+    let mut record = reload();
+    record["accountCheckedAt"] = json!(iso_now());
+    let reply = match outcome {
+        Ok(tools) => {
+            record["tools"] = json!(
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+            );
+            record["toolSchemas"] = json!(tools);
+            record["reconnectRequired"] = json!(false);
+            if let Some(fields) = record.as_object_mut() {
+                fields.remove("lastError");
+            }
+            check_reply(
+                "active",
+                "The server answered and its tools were read again.",
+                &record,
+            )
+        }
+        Err(error) => {
+            let reason: String = sign_in_failure(&error).chars().take(400).collect();
+            record["lastError"] = json!(reason);
+            if needs_sign_in(&error) {
+                record["reconnectRequired"] = json!(true);
+                check_reply("reconnect_required", &reason, &record)
+            } else {
+                check_reply("unreachable", &reason, &record)
+            }
+        }
+    };
+    let _ = ctx.store.put("apps", conn_id, &record);
+    notify_apps(ctx);
+    reply
+}
+
+fn text_at(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn disconnect_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
     if !is_valid_slug(slug) {
         return Reply::error(404, "This connected account is unavailable.");
@@ -3925,7 +4677,9 @@ fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, S
 pub fn connected_mcp_tools(store: &Store) -> Vec<ConnectedMcpToolSpec> {
     let mut out = Vec::new();
     for app in store.all("apps") {
-        if text(&app, "status") != "connected" {
+        if text(&app, "status") != "connected"
+            || app.get("reconnectRequired").and_then(Value::as_bool) == Some(true)
+        {
             continue;
         }
         if app.pointer("/accessPaths/0/kind").and_then(Value::as_str) != Some("mcp") {
@@ -3957,6 +4711,20 @@ pub fn connected_mcp_tools(store: &Store) -> Vec<ConnectedMcpToolSpec> {
     out
 }
 
+const SESSION_TTL: Duration = Duration::from_secs(10 * 60);
+const ACCOUNT_LIMIT: usize = 10;
+
+fn delete_proxy_session(store: &Store, origin: &str, session: &str) {
+    let _ = proxy_signed_request_timed(
+        store,
+        origin,
+        "DELETE",
+        &format!("{SESSION_PATH}/{session}"),
+        None,
+        ProxyTimeouts::Status,
+    );
+}
+
 fn ensure_composio_proxy_session(
     store: &Store,
     connection_filter: Option<&str>,
@@ -3984,43 +4752,61 @@ fn ensure_composio_proxy_session(
         });
     }
     let identity = load_or_create_proxy_identity(store)?;
-    let mut toolkits = Vec::new();
-    let mut connected_accounts = serde_json::Map::new();
+    let mut by_toolkit: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for app in &proxy_apps {
         let slug = text(app, "slug");
-        let cid = text(app, "connectionId");
-        if !slug.is_empty() && !cid.is_empty() {
-            if !toolkits.contains(&slug) {
-                toolkits.push(slug.clone());
-            }
-            connected_accounts
-                .entry(slug)
-                .or_insert_with(|| json!([cid]));
+        let account = text(app, "connectionId");
+        if !slug.is_empty() && !account.is_empty() {
+            by_toolkit.entry(slug).or_default().push(account);
         }
     }
+    for accounts in by_toolkit.values_mut() {
+        accounts.sort();
+        accounts.dedup();
+    }
+    let toolkits: Vec<&String> = by_toolkit.keys().collect();
     let cache_key = format!(
         "{}|{}|{}",
         proxy_origin,
         identity.user_id,
-        Value::Object(connected_accounts.clone())
+        json!(by_toolkit)
     );
-    if let Ok(guard) = proxy_sessions().lock()
-        && let Some((sid, created)) = guard.get(&cache_key)
-        && created.elapsed() < Duration::from_secs(10 * 60)
-    {
-        return Ok((proxy_origin, sid.clone()));
+    let mut expired = Vec::new();
+    if let Ok(mut guard) = proxy_sessions().lock() {
+        if let Some((sid, created)) = guard.get(&cache_key)
+            && created.elapsed() < SESSION_TTL
+        {
+            return Ok((proxy_origin, sid.clone()));
+        }
+        let old: Vec<String> = guard
+            .iter()
+            .filter(|(_, (_, created))| created.elapsed() >= SESSION_TTL)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in old {
+            if let Some((sid, _)) = guard.remove(&key) {
+                expired.push(sid);
+            }
+        }
     }
 
     let created = proxy_signed_request(
         store,
         &proxy_origin,
         "POST",
-        "/v2/api/v3.1/tool_router/session",
+        SESSION_PATH,
         Some(&json!({
             "user_id": identity.user_id,
             "toolkits": { "enable": toolkits },
-            "connected_accounts": connected_accounts,
-            "manage_connections": { "enabled": false },
+            "connected_accounts": by_toolkit,
+            "manage_connections": { "enable": false },
+            "workbench": { "enable": false },
+            "multi_account": {
+                "enable": true,
+                "max_accounts_per_toolkit": ACCOUNT_LIMIT,
+                "require_explicit_selection": true
+            },
         })),
     )?;
     let sid = created
@@ -4033,7 +4819,335 @@ fn ensure_composio_proxy_session(
     if let Ok(mut guard) = proxy_sessions().lock() {
         guard.insert(cache_key, (sid.clone(), Instant::now()));
     }
+    for old in expired {
+        delete_proxy_session(store, &proxy_origin, &old);
+    }
     Ok((proxy_origin, sid))
+}
+
+const FAILURE_DETAIL_CHARS: usize = 4_000;
+const MCP_FAILURE_CHARS: usize = 40_000;
+const SCOPE_FAILURE_NOTE: &str = "The account stays connected; its sign-in lacks a permission this action needs. Do not retry until permissions change; the connection service's operator may need to update the app's scopes before reconnecting helps.";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallError {
+    NotRun(String),
+    Failed(String),
+    Unknown(String),
+}
+
+impl CallError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotRun(message) | Self::Failed(message) | Self::Unknown(message) => message,
+        }
+    }
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> String {
+        match error {
+            CallError::NotRun(message)
+            | CallError::Failed(message)
+            | CallError::Unknown(message) => message,
+        }
+    }
+}
+
+fn hide_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = ["https://", "http://"]
+            .iter()
+            .filter_map(|scheme| lower.find(scheme))
+            .min()
+        else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str("[link]");
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn failure_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+        other => Some(other.to_string()),
+    }
+}
+
+fn status_code(value: &Value) -> Option<u16> {
+    match value {
+        Value::Number(number) => number.as_u64().and_then(|code| u16::try_from(code).ok()),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn limited_status(result: &Value) -> Option<u16> {
+    let data = result.get("data");
+    let nested = data.and_then(|data| data.get("error"));
+    let by_field = [data, nested]
+        .into_iter()
+        .flatten()
+        .flat_map(|object| ["status", "status_code", "code"].map(|key| object.get(key)))
+        .flatten()
+        .filter_map(status_code)
+        .find(|code| matches!(code, 429 | 503));
+    let by_line = || {
+        [result.get("error"), nested]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|line| {
+                let lower = line.trim().to_ascii_lowercase();
+                let code = lower
+                    .strip_prefix("http ")
+                    .or_else(|| lower.strip_prefix("status "))?;
+                [429, 503]
+                    .into_iter()
+                    .find(|limit| code.starts_with(&limit.to_string()))
+            })
+    };
+    let slack_limited = nested.and_then(Value::as_str) == Some("ratelimited");
+    by_field.or_else(by_line).or(slack_limited.then_some(429))
+}
+
+fn failure_detail(result: &Value) -> String {
+    let data = result.get("data");
+    let mut parts: Vec<String> = Vec::new();
+    let mut add = |value: Option<&Value>| {
+        if let Some(text) = value.and_then(failure_text)
+            && !parts.contains(&text)
+        {
+            parts.push(text);
+        }
+    };
+    add(result.get("error"));
+    add(data.and_then(|data| data.get("error")));
+    add(data.and_then(|data| data.get("message")));
+    add(result.get("message"));
+    add(result.get("reason"));
+    for key in ["needed", "provided"] {
+        let found = [data.and_then(|data| data.get("error")), data]
+            .into_iter()
+            .flatten()
+            .find_map(|object| object.get(key))
+            .and_then(failure_text);
+        if let Some(found) = found {
+            parts.push(format!("{key}: {found}"));
+        }
+    }
+    if parts.is_empty() {
+        "the service gave no reason".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
+fn clean_detail(detail: &str, limit: usize) -> String {
+    crate::runtime::errors::Redactor::default().redact(&hide_links(detail), limit)
+}
+
+pub fn failure_of(tool: &str, result: &Value) -> Option<CallError> {
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let detail = result
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|block| block.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|detail| !detail.trim().is_empty())
+            .unwrap_or_else(|| "the server gave no reason".to_string());
+        return Some(CallError::Failed(format!(
+            "{tool} did not complete: {}",
+            clean_detail(&detail, MCP_FAILURE_CHARS)
+        )));
+    }
+    let result_type = result.get("result_type").and_then(Value::as_str);
+    match result_type {
+        Some("blocked") => {
+            return Some(CallError::NotRun(format!(
+                "{tool} was blocked by the connection service and did not run: {}",
+                clean_detail(&failure_detail(result), FAILURE_DETAIL_CHARS)
+            )));
+        }
+        Some("input_required") => {
+            return Some(CallError::NotRun(format!(
+                "{tool} needs the owner's input before it can run, so nothing was done."
+            )));
+        }
+        _ => {}
+    }
+    let data = result.get("data");
+    let slack = tool.starts_with("SLACK_") || tool.starts_with("SLACKBOT_");
+    let failed = result_type.is_some_and(|kind| kind != "completed")
+        || result.get("error").and_then(failure_text).is_some()
+        || result.get("successful").and_then(Value::as_bool) == Some(false)
+        || data
+            .and_then(|data| data.get("successful"))
+            .and_then(Value::as_bool)
+            == Some(false)
+        || (slack
+            && data
+                .and_then(|data| data.get("ok"))
+                .and_then(Value::as_bool)
+                == Some(false));
+    if !failed {
+        return None;
+    }
+    let detail = clean_detail(&failure_detail(result), FAILURE_DETAIL_CHARS);
+    let mut message = format!("{tool} did not complete: {detail}");
+    if let Some(log) = result.get("log_id").and_then(Value::as_str) {
+        message.push_str(&format!(" (Composio log {})", clean_detail(log, 200)));
+    }
+    let lower = detail.to_ascii_lowercase();
+    if [
+        "missing_scope",
+        "insufficient_scope",
+        "access_token_scope_insufficient",
+        "insufficient scopes",
+        "insufficient authentication scopes",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        message.push(' ');
+        message.push_str(SCOPE_FAILURE_NOTE);
+    }
+    if let Some(status) = limited_status(result) {
+        message = format!("App request was rate limited (HTTP {status}). {message}");
+    }
+    Some(CallError::Failed(message))
+}
+
+const SCHEMA_TTL: Duration = Duration::from_secs(15 * 60);
+const ADVERTISED_LIMIT: usize = 500;
+
+fn advertised_schemas() -> &'static Mutex<HashMap<String, (Value, Instant)>> {
+    static ADVERTISED: OnceLock<Mutex<HashMap<String, (Value, Instant)>>> = OnceLock::new();
+    ADVERTISED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_schema(tool: &str, schema: &Value) {
+    if let Ok(mut known) = advertised_schemas().lock() {
+        known.retain(|_, (_, at)| at.elapsed() < SCHEMA_TTL);
+        if known.len() >= ADVERTISED_LIMIT
+            && let Some(oldest) = known
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(name, _)| name.clone())
+        {
+            known.remove(&oldest);
+        }
+        known.insert(tool.to_string(), (schema.clone(), Instant::now()));
+    }
+}
+
+fn advertised_schema(tool: &str) -> Option<Value> {
+    let known = advertised_schemas().lock().ok()?;
+    known
+        .get(tool)
+        .filter(|(_, at)| at.elapsed() < SCHEMA_TTL)
+        .map(|(schema, _)| schema.clone())
+}
+
+fn missing_required(schema: &Value, input: &Value) -> Vec<String> {
+    let Some(args) = input.as_object() else {
+        return Vec::new();
+    };
+    let mut problems: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| args.get(*key).is_none_or(Value::is_null))
+        .map(str::to_string)
+        .collect();
+    for (key, property) in schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let allowed: Vec<&str> = property
+            .get("enum")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if property.get("type").and_then(Value::as_str) == Some("string")
+            && !allowed.is_empty()
+            && let Some(given) = args.get(key).and_then(Value::as_str)
+            && !allowed.contains(&given)
+        {
+            problems.push(format!("{key} (must be one of: {})", allowed.join(", ")));
+        }
+    }
+    problems
+}
+
+fn execute_failure(tool: &str, error: String, read_only: bool) -> CallError {
+    if error.starts_with("The app connection service did not answer within") {
+        return if read_only {
+            CallError::Failed(error)
+        } else {
+            CallError::Unknown(format!("{} The action may have run.", error))
+        };
+    }
+    let status = error
+        .strip_prefix("App connection service returned HTTP ")
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse::<u16>().ok());
+    match status {
+        Some(404) => CallError::NotRun(format!(
+            "{error} The connection service did not know {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
+        )),
+        Some(code) if code >= 500 => CallError::Unknown(error),
+        Some(_) => CallError::NotRun(error),
+        None if error.starts_with("Could not reach app connection service")
+            || error.starts_with("Could not read proxy response")
+            || error == "App connection service returned invalid JSON." =>
+        {
+            CallError::Unknown(error)
+        }
+        None => CallError::NotRun(error),
+    }
+}
+
+fn mcp_call_failure(error: String) -> CallError {
+    if error.starts_with("MCP error:") {
+        return CallError::Failed(error);
+    }
+    let rejected = error
+        .strip_prefix("MCP server answered HTTP ")
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse::<u16>().ok())
+        .is_some_and(|code| code < 500);
+    if rejected {
+        CallError::NotRun(error)
+    } else {
+        CallError::Unknown(error)
+    }
 }
 
 pub fn call_connected_mcp_tool(
@@ -4042,15 +5156,51 @@ pub fn call_connected_mcp_tool(
     tool_name: &str,
     input: Value,
 ) -> Result<Value, String> {
+    call_connected_mcp_tool_detailed(store, connection_id, tool_name, input).map_err(String::from)
+}
+
+pub fn call_connected_mcp_tool_detailed(
+    store: &Store,
+    connection_id: &str,
+    tool_name: &str,
+    input: Value,
+) -> Result<Value, CallError> {
+    let outcome = run_connected_call(store, connection_id, tool_name, input);
+    if let Err(CallError::Failed(error) | CallError::NotRun(error)) = &outcome
+        && needs_sign_in(error)
+        && let Some(mut record) = store.get("apps", connection_id)
+    {
+        record["accountCheckedAt"] = json!(iso(crate::util::now() - ChronoDuration::hours(1)));
+        let _ = store.put("apps", connection_id, &record);
+    }
+    outcome
+}
+
+fn run_connected_call(
+    store: &Store,
+    connection_id: &str,
+    tool_name: &str,
+    input: Value,
+) -> Result<Value, CallError> {
     let conn = store
         .get("apps", connection_id)
-        .ok_or_else(|| "Connected app account not found.".to_string())?;
+        .ok_or_else(|| CallError::NotRun("Connected app account not found.".to_string()))?;
     if text(&conn, "kind") == "composio_proxy" {
         if account_inactive(&conn) {
-            return Err(INACTIVE_REFUSAL.to_string());
+            return Err(CallError::NotRun(INACTIVE_REFUSAL.to_string()));
+        }
+        if let Some(schema) = advertised_schema(tool_name) {
+            let problems = missing_required(&schema, &input);
+            if !problems.is_empty() {
+                return Err(CallError::NotRun(format!(
+                    "Missing or invalid argument(s): {}. No request was sent. Read the tool's schema with SEARCH_TOOLS.",
+                    problems.join(", ")
+                )));
+            }
         }
         let account_id = text(&conn, "connectionId");
-        let (proxy_origin, sid) = ensure_composio_proxy_session(store, Some(connection_id))?;
+        let (proxy_origin, sid) =
+            ensure_composio_proxy_session(store, Some(connection_id)).map_err(CallError::NotRun)?;
         let path = format!("/v2/api/v3.1/tool_router/session/{sid}/execute");
         let res = proxy_signed_request(
             store,
@@ -4062,19 +5212,43 @@ pub fn call_connected_mcp_tool(
                 "arguments": input,
                 "account": account_id,
             })),
-        )?;
-        return Ok(res);
+        )
+        .map_err(|error| {
+            execute_failure(
+                tool_name,
+                error,
+                super::trust::app_tool_read_only(&conn, tool_name),
+            )
+        })?;
+        return match failure_of(tool_name, &res) {
+            Some(error) => Err(error),
+            None => Ok(res),
+        };
     }
     let endpoint = conn
         .pointer("/accessPaths/0/endpoint")
         .and_then(Value::as_str)
-        .ok_or_else(|| "Missing MCP endpoint.".to_string())?
+        .ok_or_else(|| CallError::NotRun("Missing MCP endpoint.".to_string()))?
         .to_string();
+    if let Some(schema) = conn
+        .get("toolSchemas")
+        .and_then(Value::as_array)
+        .and_then(|tools| tools.iter().find(|tool| text(tool, "name") == tool_name))
+        .and_then(|tool| tool.get("inputSchema"))
+    {
+        let problems = missing_required(schema, &input);
+        if !problems.is_empty() {
+            return Err(CallError::NotRun(format!(
+                "Missing or invalid argument(s): {}. No request was sent. Read the tool's schema with SEARCH_TOOLS.",
+                problems.join(", ")
+            )));
+        }
+    }
     let allow_local = conn
         .pointer("/accessPaths/0/local")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let (auth, token) = access_token_for_connection(store, &conn)?;
+    let (auth, token) = access_token_for_connection(store, &conn).map_err(CallError::NotRun)?;
     let agent = pinned_app_agent(
         &endpoint,
         RequestClass::AppCatalog,
@@ -4082,43 +5256,27 @@ pub fn call_connected_mcp_tool(
         false,
         Duration::from_secs(6),
         Duration::from_secs(30),
-    )?;
-    let init_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "nod", "version": "0.1.0" }
-        }
-    });
-    let (session_id, _) = mcp_post(&agent, &endpoint, &auth, &token, None, &init_req)
-        .map_err(|e| redact_secret(&e, &token))?;
-    let call_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": tool_name,
-            "arguments": input
-        }
-    });
-    let (_, resp) = mcp_post(
-        &agent,
-        &endpoint,
-        &auth,
-        &token,
-        session_id.as_deref(),
-        &call_req,
     )
-    .map_err(|e| redact_secret(&e, &token))?;
+    .map_err(CallError::NotRun)?;
+    let session = McpSession::open(agent, &endpoint, &auth, &token)
+        .map_err(|e| CallError::NotRun(redact_secret(&e, &token)))?;
+    let answered = session.request(
+        2,
+        "tools/call",
+        json!({ "name": tool_name, "arguments": input }),
+    );
+    session.close();
+    let resp = answered.map_err(|e| mcp_call_failure(redact_secret(&e, &token)))?;
     let result = resp.get("result").cloned().unwrap_or(resp);
     let safe_str = redact_secret(&result.to_string(), &token);
-    Ok(match serde_json::from_str::<Value>(&safe_str) {
+    let value = match serde_json::from_str::<Value>(&safe_str) {
         Ok(v) => v,
         Err(_) => Value::String(safe_str),
-    })
+    };
+    match failure_of(tool_name, &value) {
+        Some(error) => Err(error),
+        None => Ok(value),
+    }
 }
 
 pub const APPROVED_TOOL_KIND: &str = "app_tool";
@@ -4147,81 +5305,446 @@ pub fn execute_approved_tool(
     {
         return Ok(json!({ "ok": false, "error": notice }));
     }
+    let changed = (text(&connection, "kind") == "composio_proxy" && !is_proxy_account(&connection))
+        || action
+            .get("binding")
+            .and_then(Value::as_str)
+            .is_some_and(|bound| approval_binding(&connection).as_deref() != Some(bound));
+    if changed {
+        return Ok(json!({
+            "ok": false,
+            "error": "The selected account changed after this action was approved, so nothing was sent."
+        }));
+    }
     let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
-    match call_connected_mcp_tool(store, connection_id, tool_name, input) {
+    match call_connected_mcp_tool_detailed(store, connection_id, tool_name, input) {
         Ok(result) => {
-            let failed = result
-                .get("isError")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             let source = format!("{} {tool_name}", text(&connection, "slug"));
             let result = super::mail_screen::screen_from(store, live, "", &source, &result);
-            let shown = result.to_string();
-            let result = if shown.chars().count() > APPROVED_RESULT_CHARS {
-                Value::String(shown.chars().take(APPROVED_RESULT_CHARS).collect())
-            } else {
-                result
-            };
-            Ok(json!({ "ok": !failed, "result": result }))
+            let result = super::result_bounds::bounded_json(&result, APPROVED_RESULT_CHARS);
+            Ok(json!({ "ok": true, "result": result }))
         }
-        Err(error) => Ok(json!({ "ok": false, "uncertain": true, "error": error })),
+        Err(CallError::Unknown(error)) => {
+            Ok(json!({ "ok": false, "uncertain": true, "error": error }))
+        }
+        Err(error) => Ok(json!({ "ok": false, "error": error.message() })),
     }
 }
 
-fn proxy_tool_search(
+const SEARCH_QUERY_CHARS: usize = 1_000;
+const SCHEMA_BATCH: usize = 20;
+const SCHEMA_BUDGET_CHARS: usize = 24_000;
+const SCHEMAS_PER_SEARCH: usize = 3;
+const MOST_EXACT_NAMES: usize = 12;
+const MOST_HOSTED_RESULTS: usize = 15;
+const MOST_APP_RESULTS: usize = 10;
+const MOST_RESULTS: usize = 25;
+const SEARCH_STOP_WORDS: &str = "the and for with from that this you your are";
+const SCHEMA_LOOKUP: &str = "For a tool marked hasFullSchema:false, call SEARCH_TOOLS with its exact name as query to read its full schema. Several exact names can be separated by commas.";
+const CHOOSE_ACCOUNT: &str = "Choose the account the owner means and pass its connectionId.";
+
+struct HostedSearch {
+    tools: Vec<Value>,
+    suggestions: Vec<Value>,
+    statuses: Vec<Value>,
+    time_info: Option<Value>,
+    schema_error: Option<String>,
+    several_accounts: bool,
+}
+
+fn search_failure(answer: &Value) -> Option<String> {
+    let reason = |value: &Value| {
+        value
+            .get("error")
+            .and_then(failure_text)
+            .map(|text| clean_detail(&text, FAILURE_DETAIL_CHARS))
+    };
+    if answer.get("success").and_then(Value::as_bool) == Some(false)
+        || answer.get("error").is_some_and(|error| !error.is_null())
+    {
+        return Some(format!(
+            "The app tool search failed: {}",
+            clean_detail(&failure_detail(answer), FAILURE_DETAIL_CHARS)
+        ));
+    }
+    let results = answer.get("results").and_then(Value::as_array)?;
+    let reasons: Vec<String> = results.iter().filter_map(reason).collect();
+    (!results.is_empty() && reasons.len() == results.len())
+        .then(|| format!("The app tool search failed: {}", reasons.join("; ")))
+}
+
+fn ranked_slugs(answer: &Value, schemas: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut ordered: Vec<String> = Vec::new();
+    for field in ["primary_tool_slugs", "related_tool_slugs"] {
+        for result in answer
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for slug in result
+                .get(field)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if schemas.contains_key(slug) && !ordered.iter().any(|seen| seen == slug) {
+                    ordered.push(slug.to_string());
+                }
+            }
+        }
+    }
+    for slug in schemas.keys() {
+        if !ordered.contains(slug) {
+            ordered.push(slug.clone());
+        }
+    }
+    ordered
+}
+
+fn full_schema(tool: &Value) -> Option<Value> {
+    let schema = tool
+        .get("input_schema")
+        .or_else(|| tool.get("inputSchema"))?;
+    (schema.is_object() && tool.get("hasFullSchema").and_then(Value::as_bool) != Some(false))
+        .then(|| schema.clone())
+}
+
+fn hydrate_schemas(
     store: &Store,
+    origin: &str,
+    session: &str,
+    wanted: &[(String, String)],
+) -> Result<HashMap<String, Value>, String> {
+    let mut loaded = HashMap::new();
+    for batch in wanted.chunks(SCHEMA_BATCH) {
+        let slugs: Vec<&String> = batch.iter().map(|(slug, _)| slug).collect();
+        let answer = proxy_signed_request(
+            store,
+            origin,
+            "POST",
+            &format!("{SESSION_PATH}/{session}/execute_meta"),
+            Some(&json!({
+                "slug": "COMPOSIO_GET_TOOL_SCHEMAS",
+                "arguments": { "tool_slugs": slugs, "include": ["input_schema"] },
+            })),
+        )
+        .map_err(|error| format!("The app tool schemas could not be loaded: {error}"))?;
+        if let Some(error) = answer.get("error").filter(|error| !error.is_null()) {
+            return Err(format!(
+                "The app tool schemas could not be loaded: {}",
+                clean_detail(
+                    &failure_text(error).unwrap_or_default(),
+                    FAILURE_DETAIL_CHARS
+                )
+            ));
+        }
+        let mut data = answer.get("data").unwrap_or(&answer);
+        if data.get("tool_schemas").is_none()
+            && let Some(inner) = data.get("data")
+        {
+            data = inner;
+        }
+        if data.get("success").and_then(Value::as_bool) == Some(false) {
+            return Err(format!(
+                "The app tool schemas could not be loaded: {}",
+                clean_detail(&failure_detail(data), FAILURE_DETAIL_CHARS)
+            ));
+        }
+        let schemas = data
+            .get("tool_schemas")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                "The app tool schemas could not be loaded: the service answered without schemas."
+                    .to_string()
+            })?;
+        if schemas.len() != batch.len() {
+            let missing: Vec<&str> = batch
+                .iter()
+                .map(|(slug, _)| slug.as_str())
+                .filter(|slug| !schemas.contains_key(*slug))
+                .collect();
+            return Err(format!(
+                "The app tool schemas could not be loaded: the service answered {} of {} tools{}.",
+                schemas.len(),
+                batch.len(),
+                if missing.is_empty() {
+                    String::new()
+                } else {
+                    format!(", missing {}", missing.join(", "))
+                }
+            ));
+        }
+        for (slug, toolkit) in batch {
+            let tool = schemas.get(slug).ok_or_else(|| {
+                format!("The app tool schemas could not be loaded: {slug} was not answered.")
+            })?;
+            let same_tool = tool
+                .get("tool_slug")
+                .and_then(Value::as_str)
+                .is_none_or(|name| name == slug)
+                && tool
+                    .get("toolkit")
+                    .and_then(Value::as_str)
+                    .is_none_or(|name| name.eq_ignore_ascii_case(toolkit));
+            let schema = tool
+                .get("input_schema")
+                .filter(|schema| schema.is_object())
+                .filter(|_| same_tool)
+                .ok_or_else(|| {
+                    format!("The app tool schemas could not be loaded: {slug} came back without its schema.")
+                })?;
+            loaded.insert(slug.clone(), schema.clone());
+        }
+    }
+    Ok(loaded)
+}
+
+fn looks_like_tool_slug(text: &str) -> bool {
+    let mut chars = text.chars();
+    text.len() > 1
+        && chars.next().is_some_and(|c| c.is_ascii_uppercase())
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn hosted_tool_search(
+    store: &Store,
+    owner: &str,
     query: &str,
     connection_filter: Option<&str>,
-) -> Result<Vec<Value>, String> {
+) -> Result<HostedSearch, String> {
     let (proxy_origin, sid) = ensure_composio_proxy_session(store, connection_filter)?;
     let accounts: Vec<Value> = store
         .all("apps")
         .into_iter()
-        .filter(usable_proxy_account)
+        .filter(|a| owned_doc(a, owner) && usable_proxy_account(a))
         .filter(|a| {
             connection_filter
                 .map(|cid| text(a, "id") == cid)
                 .unwrap_or(true)
         })
         .collect();
-    let search_res = proxy_signed_request(
+    let mut enabled: Vec<String> = accounts.iter().map(|a| text(a, "slug")).collect();
+    enabled.sort();
+    enabled.dedup();
+    let query: String = query.trim().chars().take(SEARCH_QUERY_CHARS).collect();
+    let answer = proxy_signed_request(
         store,
         &proxy_origin,
         "POST",
-        &format!("/v2/api/v3.1/tool_router/session/{sid}/search"),
-        Some(&json!({ "queries": [{ "use_case": query }] })),
+        &format!("{SESSION_PATH}/{sid}/search"),
+        Some(&json!({ "queries": [{ "use_case": query }], "toolkits": enabled })),
     )?;
-    let schemas = search_res
+    if let Some(failure) = search_failure(&answer) {
+        return Err(failure);
+    }
+    let schemas = answer
         .get("tool_schemas")
-        .or_else(|| search_res.get("toolSchemas"))
+        .or_else(|| answer.get("toolSchemas"))
         .and_then(Value::as_object)
         .ok_or_else(|| "The app tool search returned an unexpected response.".to_string())?;
-    let mut tools = Vec::new();
-    for (slug, tool) in schemas {
-        if !accepted_tool_name(slug) {
+    struct Found {
+        slug: String,
+        toolkit: String,
+        description: String,
+        schema: Option<Value>,
+    }
+    let mut found: Vec<Found> = Vec::new();
+    for slug in ranked_slugs(&answer, schemas) {
+        let Some(tool) = schemas.get(&slug) else {
             continue;
-        }
+        };
         let toolkit = tool
             .get("toolkit")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let Some(account) = accounts.iter().find(|a| text(a, "slug") == toolkit) else {
+        let named_here = tool
+            .get("tool_slug")
+            .and_then(Value::as_str)
+            .is_none_or(|name| name == slug);
+        if !accepted_tool_name(&slug)
+            || !named_here
+            || !enabled.contains(&toolkit)
+            || !slug
+                .to_ascii_lowercase()
+                .starts_with(&format!("{toolkit}_"))
+        {
             continue;
-        };
-        tools.push(json!({
-            "connectionId": text(account, "id"),
-            "service": toolkit,
-            "appName": toolkit,
-            "tool": slug,
-            "description": tool.get("description").and_then(Value::as_str).unwrap_or_default(),
-            "inputSchema": tool.get("input_schema").or_else(|| tool.get("inputSchema")).cloned().unwrap_or_else(|| json!({})),
-        }));
-        if tools.len() >= 25 {
-            break;
         }
+        found.push(Found {
+            description: tool
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            schema: full_schema(tool),
+            slug,
+            toolkit,
+        });
     }
-    Ok(tools)
+    let names: Vec<String> = query
+        .to_ascii_lowercase()
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    let exact = !names.is_empty()
+        && names.iter().all(|name| {
+            found
+                .iter()
+                .any(|tool| tool.slug.to_ascii_lowercase() == *name)
+        });
+    let mut schema_error = None;
+    let (limit, cap) = if exact {
+        found.retain(|tool| names.contains(&tool.slug.to_ascii_lowercase()));
+        (MOST_EXACT_NAMES, MOST_EXACT_NAMES)
+    } else {
+        if looks_like_tool_slug(&query) {
+            schema_error = Some(format!(
+                "No tool named {query} was returned. Choose a returned tool name and read its schema."
+            ));
+        }
+        (SCHEMAS_PER_SEARCH, MOST_HOSTED_RESULTS)
+    };
+    found.truncate(cap);
+    let wanted: Vec<(String, String)> = found
+        .iter()
+        .filter(|tool| tool.schema.is_none())
+        .take(limit)
+        .map(|tool| (tool.slug.clone(), tool.toolkit.clone()))
+        .collect();
+    let mut loaded = hydrate_schemas(store, &proxy_origin, &sid, &wanted)?;
+    let mut budget = SCHEMA_BUDGET_CHARS;
+    let mut several_accounts = false;
+    let mut tools = Vec::new();
+    for tool in found {
+        let schema = tool.schema.or_else(|| loaded.remove(&tool.slug));
+        let owners: Vec<String> = accounts
+            .iter()
+            .filter(|a| text(a, "slug") == tool.toolkit)
+            .map(|a| text(a, "id"))
+            .collect();
+        let mut entry = json!({
+            "service": tool.toolkit,
+            "appName": tool.toolkit,
+            "tool": tool.slug,
+            "description": tool.description,
+        });
+        if owners.len() == 1 {
+            entry["connectionId"] = json!(owners[0]);
+        } else {
+            several_accounts = true;
+            entry["connectionIds"] = json!(owners);
+        }
+        match schema {
+            Some(schema) if schema.to_string().len() <= budget => {
+                budget -= schema.to_string().len();
+                remember_schema(&tool.slug, &schema);
+                entry["inputSchema"] = schema;
+            }
+            _ => entry["hasFullSchema"] = json!(false),
+        }
+        tools.push(entry);
+    }
+    let suggestions = answer
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|result| {
+            json!({
+                "useCase": result.get("use_case").cloned().unwrap_or(Value::Null),
+                "primaryToolSlugs": result.get("primary_tool_slugs").cloned().unwrap_or_else(|| json!([])),
+            })
+        })
+        .collect();
+    let statuses = answer
+        .get("toolkit_connection_statuses")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok(HostedSearch {
+        tools,
+        suggestions,
+        statuses,
+        time_info: answer
+            .get("time_info")
+            .filter(|info| info.is_object())
+            .cloned(),
+        schema_error,
+        several_accounts,
+    })
+}
+
+fn search_terms(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .filter(|term| {
+            term.chars().count() >= 3 && !SEARCH_STOP_WORDS.split(' ').any(|stop| stop == *term)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn app_tool_matches(
+    store: &Store,
+    owned_ids: &HashSet<String>,
+    connection_filter: Option<&str>,
+    terms: &[String],
+) -> Vec<Value> {
+    let mut ranked: Vec<(u8, Value)> = Vec::new();
+    let mut per_app: HashMap<String, usize> = HashMap::new();
+    for spec in connected_mcp_tools(store) {
+        if !owned_ids.contains(&spec.connection_id)
+            || connection_filter.is_some_and(|cid| spec.connection_id != cid)
+        {
+            continue;
+        }
+        let name = spec.tool_name.to_lowercase();
+        let rank = if terms.is_empty() {
+            let listed = per_app.entry(spec.connection_id.clone()).or_default();
+            *listed += 1;
+            if *listed > MOST_APP_RESULTS {
+                continue;
+            }
+            0
+        } else {
+            let hay = format!(
+                "{} {} {name} {}",
+                spec.service, spec.app_name, spec.description
+            )
+            .to_lowercase();
+            if !terms.iter().all(|term| hay.contains(term.as_str())) {
+                continue;
+            }
+            if terms.len() == 1 && name == terms[0] {
+                0
+            } else if terms.iter().all(|term| name.contains(term.as_str())) {
+                1
+            } else {
+                2
+            }
+        };
+        ranked.push((
+            rank,
+            json!({
+                "connectionId": spec.connection_id,
+                "service": spec.service,
+                "appName": spec.app_name,
+                "tool": spec.tool_name,
+                "description": spec.description,
+                "inputSchema": spec.input_schema,
+            }),
+        ));
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    if !terms.is_empty() {
+        ranked.truncate(MOST_APP_RESULTS);
+    }
+    ranked.into_iter().map(|(_, tool)| tool).collect()
 }
 
 pub fn search_connected_tools(
@@ -4237,11 +5760,7 @@ pub fn search_connected_tools(
         None
     };
     let skip_proxy = pause_notice.is_some();
-    let q = query.trim().to_ascii_lowercase();
-    let terms: Vec<&str> = q
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .collect();
+    let terms = search_terms(query);
     let owned_apps = || -> Vec<Value> {
         store
             .all("apps")
@@ -4307,41 +5826,12 @@ pub fn search_connected_tools(
                 "service": text(a, "slug"),
                 "appName": text(a, "name"),
                 "accountName": text(a, "accountName"),
+                "accountEmail": text(a, "accountEmail"),
             })
         })
         .collect();
 
-    let all_tools = connected_mcp_tools(store);
-    let mut matched = Vec::new();
-    for spec in all_tools {
-        if !owned_ids.contains(&spec.connection_id) {
-            continue;
-        }
-        if let Some(cid) = connection_filter
-            && spec.connection_id != cid
-        {
-            continue;
-        }
-        let hay = format!(
-            "{} {} {} {}",
-            spec.service, spec.app_name, spec.tool_name, spec.description
-        )
-        .to_ascii_lowercase();
-        let ok = terms.is_empty() || terms.iter().any(|t| hay.contains(t));
-        if ok {
-            matched.push(json!({
-                "connectionId": spec.connection_id,
-                "service": spec.service,
-                "appName": spec.app_name,
-                "tool": spec.tool_name,
-                "description": spec.description,
-                "inputSchema": spec.input_schema,
-            }));
-        }
-        if matched.len() >= 25 {
-            break;
-        }
-    }
+    let app_tools = app_tool_matches(store, &owned_ids, connection_filter, &terms);
 
     let mut search_error: Option<String> = None;
     let proxy_accounts: Vec<Value> = if skip_proxy {
@@ -4358,53 +5848,126 @@ pub fn search_connected_tools(
             .cloned()
             .collect()
     };
-    if matched.len() < 25 && !query.trim().is_empty() && !proxy_accounts.is_empty() {
-        let mut found: Vec<Value> = Vec::new();
-        match proxy_tool_search(store, query, connection_filter) {
-            Ok(tools) => found = tools,
+    let mut hosted: Vec<HostedSearch> = Vec::new();
+    let mut incomplete: Vec<String> = Vec::new();
+    if !query.trim().is_empty() && !proxy_accounts.is_empty() {
+        match hosted_tool_search(store, owner, query, connection_filter) {
+            Ok(search) => hosted.push(search),
             Err(first) => {
-                search_error = Some(first);
                 if connection_filter.is_none() && proxy_accounts.len() > 1 {
                     for account in &proxy_accounts {
-                        if let Ok(tools) =
-                            proxy_tool_search(store, query, Some(&text(account, "id")))
-                        {
-                            found.extend(tools);
+                        match hosted_tool_search(store, owner, query, Some(&text(account, "id"))) {
+                            Ok(search) => hosted.push(search),
+                            Err(error) => incomplete.push(format!(
+                                "{} could not be searched: {error}",
+                                text(account, "name")
+                            )),
                         }
                     }
                 }
-            }
-        }
-        for tool in found {
-            if matched.len() >= 25 {
-                break;
-            }
-            if owned_ids.contains(&text(&tool, "connectionId")) {
-                matched.push(tool);
+                if hosted.is_empty() {
+                    incomplete.clear();
+                    search_error = Some(first);
+                }
             }
         }
     }
-    if !matched.is_empty()
-        && search_error
-            .as_deref()
-            .is_some_and(|error| service_refusal(error).is_none())
-    {
-        search_error = None;
+    let mut tools: Vec<Value> = Vec::new();
+    let mut suggestions: Vec<Value> = Vec::new();
+    let mut statuses: Vec<Value> = Vec::new();
+    let mut time_info = None;
+    let mut schema_error = None;
+    let mut several_accounts = false;
+    for search in hosted {
+        learn_search_identity(store, &search.statuses);
+        tools.extend(search.tools);
+        suggestions.extend(search.suggestions);
+        statuses.extend(search.statuses);
+        time_info = time_info.or(search.time_info);
+        schema_error = schema_error.or(search.schema_error);
+        several_accounts |= search.several_accounts;
     }
+    tools.truncate(MOST_HOSTED_RESULTS);
+    tools.extend(app_tools);
+    tools.truncate(MOST_RESULTS);
 
     let mut result = json!({
         "accounts": accounts,
-        "tools": matched,
+        "tools": tools,
     });
+    if tools_lack_schemas(&result["tools"]) {
+        result["schemaLookup"] = json!(SCHEMA_LOOKUP);
+    }
+    if several_accounts {
+        result["note"] = json!(CHOOSE_ACCOUNT);
+    }
+    if !suggestions.is_empty() {
+        result["suggestions"] = json!(suggestions);
+    }
+    if let Some(error) = schema_error {
+        result["schemaError"] = json!(error);
+    }
+    if let Some(info) = time_info {
+        result["timeInfo"] = info;
+    }
+    let inactive: Vec<Value> = statuses
+        .iter()
+        .filter(|status| {
+            status.get("has_active_connection").and_then(Value::as_bool) == Some(false)
+        })
+        .map(|status| {
+            json!({
+                "service": status.get("toolkit").cloned().unwrap_or(Value::Null),
+                "message": status.get("status_message").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    if !inactive.is_empty() {
+        result["connectionStatuses"] = json!(inactive);
+    }
     if let Some(err) = search_error {
         result["error"] = json!(err);
     }
+    let mut notes = incomplete;
     if let Some(notice) = pause_notice {
-        result["incomplete"] = json!(format!(
+        notes.push(format!(
             "Connected apps through the service were skipped. {notice}"
         ));
     }
+    if !notes.is_empty() {
+        result["incomplete"] = json!(notes.join(" "));
+    }
     result
+}
+
+fn tools_lack_schemas(tools: &Value) -> bool {
+    tools.as_array().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|tool| tool.get("hasFullSchema").and_then(Value::as_bool) == Some(false))
+    })
+}
+
+pub fn account_choices(store: &Store, allowed: impl Fn(&Value) -> bool) -> String {
+    let lines: Vec<String> = store
+        .all("apps")
+        .iter()
+        .filter(|app| text(app, "status") == "connected" && allowed(app))
+        .map(|app| {
+            let label = text(app, "accountName");
+            format!(
+                "- {}{}: connectionId {}",
+                text(app, "name"),
+                if label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({label})")
+                },
+                text(app, "id")
+            )
+        })
+        .collect();
+    lines.join("\n")
 }
 
 fn starts_with_ascii_ci(haystack: &[u8], prefix: &[u8]) -> bool {
@@ -4768,7 +6331,12 @@ pub fn connected_apps_summary(store: &Store) -> String {
         .zip(&tools)
         .zip(&listed)
         .map(|((app, names), listed)| {
-            let line = format!("- {} ({})", text(app, "name"), text(app, "accountName"));
+            let line = format!(
+                "- {} · {} · id {}",
+                text(app, "name"),
+                text(app, "accountName"),
+                text(app, "id")
+            );
             match (names.len(), listed) {
                 (0, _) => line,
                 (_, true) => format!("{line} [MCP tools: {}]", names.join(", ")),
@@ -4806,8 +6374,8 @@ mod tests {
                 .unwrap();
         }
         let summary = connected_apps_summary(&store);
-        assert!(summary.contains("- Small (demo) [MCP tools: b_tool_0, b_tool_1]"));
-        assert!(summary.contains("- Big (demo) [400 MCP tools; find"));
+        assert!(summary.contains("- Small · demo · id b [MCP tools: b_tool_0, b_tool_1]"));
+        assert!(summary.contains("- Big · demo · id a [400 MCP tools; find"));
         assert!(!summary.contains("a_tool_0"));
     }
 
@@ -5027,7 +6595,7 @@ mod tests {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("mock mcp");
         let port = server.server_addr().to_ip().unwrap().port();
         let srv_handle = thread::spawn(move || {
-            for mut req in server.incoming_requests().take(6) {
+            for mut req in server.incoming_requests().take(12) {
                 let mut buf = String::new();
                 let _ = req.as_reader().read_to_string(&mut buf);
                 let parsed: Value = serde_json::from_str(&buf).unwrap_or(Value::Null);
@@ -5229,7 +6797,16 @@ mod tests {
                 } else if path == "/v2/api/v3.1/tool_router/session" {
                     assert_eq!(parsed["toolkits"]["enable"], json!(["gmail"]));
                     assert_eq!(parsed["connected_accounts"]["gmail"], json!(["ca-gmail-1"]));
-                    assert_eq!(parsed["manage_connections"]["enabled"], json!(false));
+                    assert_eq!(parsed["manage_connections"]["enable"], json!(false));
+                    assert_eq!(parsed["workbench"]["enable"], json!(false));
+                    assert_eq!(
+                        parsed["multi_account"]["max_accounts_per_toolkit"],
+                        json!(10)
+                    );
+                    assert_eq!(
+                        parsed["multi_account"]["require_explicit_selection"],
+                        json!(true)
+                    );
                     json!({ "session_id": "sess-1" })
                 } else if path == "/v2/api/v3.1/tool_router/session/sess-1/search" {
                     assert_eq!(parsed["queries"][0]["use_case"], json!("emails"));
@@ -5363,6 +6940,672 @@ mod tests {
         assert_eq!(executed["successful"], json!(true));
 
         let _ = srv_handle.join();
+    }
+
+    enum Answer {
+        Json(u16, Value),
+        Truncated,
+    }
+
+    impl From<(u16, Value)> for Answer {
+        fn from((status, body): (u16, Value)) -> Self {
+            Answer::Json(status, body)
+        }
+    }
+
+    struct FakeService {
+        origin: String,
+        requests: Arc<Mutex<Vec<(String, Value, String)>>>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+        previous: Option<String>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl FakeService {
+        fn requests_to(&self, suffix: &str) -> Vec<Value> {
+            self.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(path, _, _)| path.ends_with(suffix))
+                .map(|(_, body, _)| body.clone())
+                .collect()
+        }
+    }
+
+    impl Drop for FakeService {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+            unsafe {
+                match &self.previous {
+                    Some(value) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", value),
+                    None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+                }
+            }
+        }
+    }
+
+    fn fake_service<A: Into<Answer>>(
+        store: &Store,
+        routes: impl Fn(&str, &Value) -> Option<A> + Send + 'static,
+    ) -> FakeService {
+        let lock = PROXY_TEST_ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Ok(mut cache) = composio_cache().lock() {
+            *cache = None;
+        }
+        proxy_enrolled().lock().unwrap().clear();
+        proxy_sessions().lock().unwrap().clear();
+        proxy_attempts().lock().unwrap().clear();
+        *service_pause().0.lock().unwrap() = PauseState::default();
+        let user_id = load_or_create_proxy_identity(store)
+            .expect("identity")
+            .user_id;
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("fake service");
+        let port = server.server_addr().to_ip().unwrap().port();
+        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        unsafe {
+            std::env::set_var("NOD_COMPOSIO_PROXY_URL", format!("http://127.0.0.1:{port}"));
+        }
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&requests);
+        let halt = Arc::clone(&stop);
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let body: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let path = request.url().to_string();
+                seen.lock().unwrap().push((
+                    path.clone(),
+                    body.clone(),
+                    request.method().to_string(),
+                ));
+                let answer = if path == "/v2/access/enroll" {
+                    Answer::Json(200, json!({ "state": "enabled", "userId": user_id }))
+                } else {
+                    routes(&path, &body).map_or(Answer::Json(404, json!({})), Into::into)
+                };
+                let json_header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                match answer {
+                    Answer::Json(status, body) => {
+                        let _ = request.respond(
+                            tiny_http::Response::from_string(body.to_string())
+                                .with_status_code(status)
+                                .with_header(json_header),
+                        );
+                    }
+                    Answer::Truncated => {
+                        let close = tiny_http::Header::from_bytes("Connection", "close").unwrap();
+                        let _ = request.respond(tiny_http::Response::new(
+                            tiny_http::StatusCode(200),
+                            vec![json_header, close],
+                            std::io::Cursor::new(b"{\"da".to_vec()),
+                            Some(100),
+                            None,
+                        ));
+                    }
+                }
+            }
+        });
+        FakeService {
+            origin: format!("http://127.0.0.1:{port}"),
+            requests,
+            stop,
+            worker: Some(worker),
+            previous,
+            _lock: lock,
+        }
+    }
+
+    fn proxy_app(store: &Store, id: &str, slug: &str) {
+        store
+            .put(
+                "apps",
+                id,
+                &json!({
+                    "id": id,
+                    "connectionId": format!("ca-{slug}"),
+                    "slug": slug,
+                    "name": slug,
+                    "kind": "composio_proxy",
+                    "status": "connected"
+                }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_failure_inside_a_response_keeps_the_service_reason() {
+        let kind = |result: &Value, tool: &str| failure_of(tool, result).expect("failure");
+        let failed = kind(
+            &json!({ "result_type": "failed", "error": "Mailbox is full", "log_id": "log_9" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert_eq!(
+            failed,
+            CallError::Failed(
+                "GMAIL_SEND_EMAIL did not complete: Mailbox is full (Composio log log_9)"
+                    .to_string()
+            )
+        );
+        let nested = kind(
+            &json!({ "result_type": "failed", "error": null, "data": { "error": { "message": "Bad range" }, "needed": "read" } }),
+            "GOOGLESHEETS_GET",
+        );
+        assert!(
+            matches!(&nested, CallError::Failed(text) if text.contains("Bad range") && text.contains("needed: read")),
+            "{nested:?}"
+        );
+        let limited = kind(
+            &json!({ "result_type": "completed", "data": { "successful": false, "status": 429, "error": "Too many requests" } }),
+            "GITHUB_LIST_ISSUES",
+        );
+        let CallError::Failed(limited) = limited else {
+            panic!("rate limits are failures")
+        };
+        assert!(limited.starts_with("App request was rate limited (HTTP 429)."));
+        assert!(limited.contains("Too many requests"));
+        assert_eq!(service_refusal(&limited), None);
+        let slack = kind(
+            &json!({ "result_type": "completed", "data": { "ok": false, "error": "channel_not_found" } }),
+            "SLACK_SEND_MESSAGE",
+        );
+        assert!(matches!(&slack, CallError::Failed(text) if text.contains("channel_not_found")));
+        assert!(
+            failure_of(
+                "GMAIL_SEND_EMAIL",
+                &json!({ "result_type": "completed", "data": { "ok": false } })
+            )
+            .is_none()
+        );
+        let scope = kind(
+            &json!({ "result_type": "failed", "error": "Insufficient_Scope for gmail.send" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert!(
+            matches!(&scope, CallError::Failed(text) if text.contains("Do not retry until permissions change"))
+        );
+        let blocked = kind(
+            &json!({ "result_type": "blocked", "message": "Policy says no", "reason": "policy" }),
+            "GMAIL_SEND_EMAIL",
+        );
+        assert!(
+            matches!(&blocked, CallError::NotRun(text) if text.contains("Policy says no") && text.contains("did not run"))
+        );
+        assert!(matches!(
+            kind(
+                &json!({ "result_type": "input_required", "input_requests": [] }),
+                "GMAIL_SEND_EMAIL"
+            ),
+            CallError::NotRun(_)
+        ));
+        let mcp = kind(
+            &json!({ "isError": true, "content": [{ "type": "text", "text": "Quota used up" }] }),
+            "list_docs",
+        );
+        assert_eq!(
+            mcp,
+            CallError::Failed("list_docs did not complete: Quota used up".to_string())
+        );
+        let linked = kind(
+            &json!({ "result_type": "failed", "error": "Upload to https://files.example.test/a?sig=abc123 failed" }),
+            "DROPBOX_UPLOAD",
+        );
+        let CallError::Failed(linked) = linked else {
+            panic!("failure")
+        };
+        assert!(linked.contains("Upload to [link] failed"), "{linked}");
+        for fine in [
+            json!({ "result_type": "completed", "data": { "messages": [] }, "error": null }),
+            json!({ "data": { "successful": true }, "successful": true }),
+            json!({ "content": [{ "type": "text", "text": "ok" }] }),
+        ] {
+            assert!(failure_of("GMAIL_FETCH_EMAILS", &fine).is_none(), "{fine}");
+        }
+    }
+
+    #[test]
+    fn only_a_lost_answer_or_a_server_error_may_have_run() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |path, body| {
+            if path == "/v2/api/v3.1/tool_router/session" {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_OK" => Some((200, json!({ "result_type": "completed", "data": {} }))),
+                "GMAIL_FAILED" => Some((
+                    200,
+                    json!({ "result_type": "failed", "error": "Mailbox is full", "log_id": "log_1" }),
+                )),
+                "GMAIL_UNKNOWN_TOOL" => Some((
+                    404,
+                    json!({ "error": "not_found", "message": "No such action" }),
+                )),
+                "GMAIL_BAD_ARGS" => Some((
+                    422,
+                    json!({ "error": "invalid_request", "message": "to is required" }),
+                )),
+                "GMAIL_CRASH" => Some((500, json!({ "message": "upstream exploded" }))),
+                _ => None,
+            }
+        });
+        let run =
+            |tool: &str| call_connected_mcp_tool_detailed(&store, "app-gmail", tool, json!({}));
+        assert!(run("GMAIL_OK").is_ok());
+        assert_eq!(
+            run("GMAIL_FAILED"),
+            Err(CallError::Failed(
+                "GMAIL_FAILED did not complete: Mailbox is full (Composio log log_1)".to_string()
+            ))
+        );
+        let missing = run("GMAIL_UNKNOWN_TOOL").unwrap_err();
+        assert!(
+            matches!(&missing, CallError::NotRun(text) if text.contains("No such action") && text.contains("SEARCH_TOOLS")),
+            "{missing:?}"
+        );
+        let invalid = run("GMAIL_BAD_ARGS").unwrap_err();
+        assert!(
+            matches!(&invalid, CallError::NotRun(text) if text.contains("to is required")),
+            "{invalid:?}"
+        );
+        let crashed = run("GMAIL_CRASH").unwrap_err();
+        assert!(
+            matches!(&crashed, CallError::Unknown(text) if text.contains("upstream exploded")),
+            "{crashed:?}"
+        );
+        assert_eq!(service.requests_to("/execute").len(), 5);
+    }
+
+    #[test]
+    fn an_approved_app_call_is_uncertain_only_when_the_answer_was_lost() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let _service = fake_service(&store, |path, body| {
+            if path == "/v2/api/v3.1/tool_router/session" {
+                return Some(Answer::Json(200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_OK" => Some(Answer::Json(
+                    200,
+                    json!({ "result_type": "completed", "data": { "id": "m1" } }),
+                )),
+                "GMAIL_FAILED" => Some(Answer::Json(
+                    200,
+                    json!({ "result_type": "failed", "error": "Mailbox is full" }),
+                )),
+                "GMAIL_DROPPED" => Some(Answer::Truncated),
+                _ => None,
+            }
+        });
+        let live = Live::default();
+        let run = |tool: &str| {
+            execute_approved_tool(
+                &store,
+                &live,
+                &json!({ "connectionId": "app-gmail", "tool": tool, "input": {} }),
+            )
+            .unwrap()
+        };
+        assert_eq!(run("GMAIL_OK")["ok"], json!(true));
+        let failed = run("GMAIL_FAILED");
+        assert_eq!(failed["ok"], json!(false));
+        assert!(failed.get("uncertain").is_none(), "{failed}");
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .contains("Mailbox is full")
+        );
+        let dropped = run("GMAIL_DROPPED");
+        assert_eq!(dropped["ok"], json!(false));
+        assert_eq!(dropped["uncertain"], json!(true), "{dropped}");
+    }
+
+    fn search_answer(toolkit: &str, primary: &[String], light: bool) -> Value {
+        let mut schemas = serde_json::Map::new();
+        for slug in primary {
+            let mut tool = json!({
+                "toolkit": toolkit,
+                "tool_slug": slug,
+                "description": format!("Synthetic tool {slug}"),
+            });
+            if light {
+                tool["hasFullSchema"] = json!(false);
+            } else {
+                tool["input_schema"] =
+                    json!({ "type": "object", "properties": { "id": { "type": "string" } } });
+            }
+            schemas.insert(slug.clone(), tool);
+        }
+        json!({
+            "success": true,
+            "error": null,
+            "results": [{ "use_case": "q", "primary_tool_slugs": primary, "related_tool_slugs": [] }],
+            "toolkit_connection_statuses": [],
+            "tool_schemas": schemas,
+            "time_info": { "current_time_utc": "2026-01-02T03:04:05Z" },
+        })
+    }
+
+    fn hosted_routes(
+        toolkit: &'static str,
+        primary: Vec<String>,
+        light: bool,
+    ) -> impl Fn(&str, &Value) -> Option<(u16, Value)> + Send + 'static {
+        move |path, body| {
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if path.ends_with("/search") {
+                return Some((200, search_answer(toolkit, &primary, light)));
+            }
+            if path.ends_with("/execute_meta") {
+                let wanted = body["arguments"]["tool_slugs"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let schemas: serde_json::Map<String, Value> = wanted
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|slug| {
+                        (
+                            slug.to_string(),
+                            json!({
+                                "tool_slug": slug,
+                                "toolkit": toolkit,
+                                "input_schema": { "type": "object", "properties": { "loaded": { "type": "string" } } },
+                            }),
+                        )
+                    })
+                    .collect();
+                return Some((
+                    200,
+                    json!({ "error": null, "data": { "success": true, "tool_schemas": schemas } }),
+                ));
+            }
+            None
+        }
+    }
+
+    #[test]
+    fn a_large_hosted_search_lists_names_and_loads_only_the_first_schemas() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let slugs: Vec<String> = (0..25).map(|n| format!("GMAIL_SYNTHETIC_{n:02}")).collect();
+        let service = fake_service(&store, hosted_routes("gmail", slugs.clone(), true));
+        let found = search_connected_tools(&store, "owner", "synthetic mail", None, false);
+        let tools = found["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 15, "{found}");
+        assert!(
+            tools[..3]
+                .iter()
+                .all(|tool| tool["inputSchema"]["properties"]["loaded"].is_object())
+        );
+        assert!(
+            tools[3..]
+                .iter()
+                .all(|tool| tool["hasFullSchema"] == json!(false)
+                    && tool.get("inputSchema").is_none())
+        );
+        assert_eq!(tools[0]["connectionId"], json!("app-gmail"));
+        assert!(
+            found["schemaLookup"]
+                .as_str()
+                .unwrap()
+                .contains("exact name")
+        );
+        assert_eq!(
+            found["timeInfo"]["current_time_utc"],
+            json!("2026-01-02T03:04:05Z")
+        );
+        let loads = service.requests_to("/execute_meta");
+        assert_eq!(loads.len(), 1);
+        assert_eq!(loads[0]["slug"], json!("COMPOSIO_GET_TOOL_SCHEMAS"));
+        assert_eq!(
+            loads[0]["arguments"]["tool_slugs"],
+            json!([
+                "GMAIL_SYNTHETIC_00",
+                "GMAIL_SYNTHETIC_01",
+                "GMAIL_SYNTHETIC_02"
+            ])
+        );
+        let session = &service.requests_to("/tool_router/session")[0];
+        assert_eq!(session["workbench"]["enable"], json!(false));
+        assert_eq!(session["manage_connections"]["enable"], json!(false));
+        assert_eq!(
+            session["multi_account"]["require_explicit_selection"],
+            json!(true)
+        );
+
+        let one = search_connected_tools(&store, "owner", "GMAIL_SYNTHETIC_07", None, false);
+        let only = one["tools"].as_array().unwrap();
+        assert_eq!(only.len(), 1, "{one}");
+        assert_eq!(only[0]["tool"], json!("GMAIL_SYNTHETIC_07"));
+        assert!(only[0]["inputSchema"]["properties"]["loaded"].is_object());
+        let two = search_connected_tools(
+            &store,
+            "owner",
+            "GMAIL_SYNTHETIC_07, gmail_synthetic_09",
+            None,
+            false,
+        );
+        assert_eq!(two["tools"].as_array().unwrap().len(), 2, "{two}");
+        let loads = service.requests_to("/execute_meta");
+        assert_eq!(
+            loads[1]["arguments"]["tool_slugs"],
+            json!(["GMAIL_SYNTHETIC_07"])
+        );
+        assert_eq!(
+            loads[2]["arguments"]["tool_slugs"],
+            json!(["GMAIL_SYNTHETIC_07", "GMAIL_SYNTHETIC_09"])
+        );
+
+        let missing = search_connected_tools(&store, "owner", "GMAIL_NO_SUCH_TOOL", None, false);
+        assert!(
+            missing["schemaError"]
+                .as_str()
+                .unwrap()
+                .contains("No tool named GMAIL_NO_SUCH_TOOL")
+        );
+    }
+
+    #[test]
+    fn hosted_results_follow_the_service_ranking_and_a_failed_search_keeps_its_reason() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let ranked = vec![
+            "GMAIL_ZED".to_string(),
+            "GMAIL_ALPHA".to_string(),
+            "GMAIL_MIDDLE".to_string(),
+        ];
+        let service = fake_service(&store, hosted_routes("gmail", ranked, false));
+        let found = search_connected_tools(&store, "owner", "write mail", None, false);
+        let order: Vec<&str> = found["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["tool"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, ["GMAIL_ZED", "GMAIL_ALPHA", "GMAIL_MIDDLE"]);
+        assert!(service.requests_to("/execute_meta").is_empty());
+        assert_eq!(
+            found["suggestions"][0]["primaryToolSlugs"][0],
+            json!("GMAIL_ZED")
+        );
+        drop(service);
+
+        let failing = fake_service(&store, |path, _| {
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-2" })));
+            }
+            path.ends_with("/search").then(|| {
+                (200, json!({ "success": false, "error": "Search index is rebuilding", "results": [] }))
+            })
+        });
+        let failed = search_connected_tools(&store, "owner", "write mail", None, false);
+        assert!(failed["tools"].as_array().unwrap().is_empty());
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .contains("Search index is rebuilding"),
+            "{failed}"
+        );
+        drop(failing);
+
+        let unloadable = fake_service(&store, |path, _| {
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-3" })));
+            }
+            if path.ends_with("/search") {
+                return Some((
+                    200,
+                    search_answer("gmail", &["GMAIL_ONE".to_string()], true),
+                ));
+            }
+            path.ends_with("/execute_meta").then(|| {
+                (
+                    200,
+                    json!({ "error": "Schema store is down", "data": null }),
+                )
+            })
+        });
+        let failed = search_connected_tools(&store, "owner", "write mail", None, false);
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .contains("The app tool schemas could not be loaded: Schema store is down"),
+            "{failed}"
+        );
+        drop(unloadable);
+    }
+
+    #[test]
+    fn a_hosted_app_beats_a_flood_of_matching_app_tools_and_two_accounts_need_a_choice() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-linkedin-a", "linkedin");
+        proxy_app(&store, "app-linkedin-b", "linkedin");
+        let mut second = store.get("apps", "app-linkedin-b").unwrap();
+        second["connectionId"] = json!("ca-linkedin-2");
+        store.put("apps", "app-linkedin-b", &second).unwrap();
+        let tools: Vec<Value> = (0..30)
+            .map(|n| {
+                json!({ "name": format!("issue_tool_{n}"), "description": "Create a post, video or LinkedIn-style update", "inputSchema": { "type": "object" } })
+            })
+            .collect();
+        store
+            .put(
+                "apps",
+                "app-linear",
+                &json!({
+                    "id": "app-linear",
+                    "name": "Linear",
+                    "slug": "linear",
+                    "status": "connected",
+                    "accessPaths": [{ "kind": "mcp", "endpoint": "https://mcp.linear.test/mcp" }],
+                    "toolSchemas": tools
+                }),
+            )
+            .unwrap();
+        let service = fake_service(
+            &store,
+            hosted_routes("linkedin", vec!["LINKEDIN_CREATE_POST".to_string()], false),
+        );
+        let found =
+            search_connected_tools(&store, "owner", "post a video on LinkedIn", None, false);
+        let listed = found["tools"].as_array().unwrap();
+        let hosted = listed
+            .iter()
+            .find(|tool| tool["tool"] == json!("LINKEDIN_CREATE_POST"))
+            .expect("hosted tool");
+        assert_eq!(
+            hosted["connectionIds"],
+            json!(["app-linkedin-a", "app-linkedin-b"])
+        );
+        assert!(hosted.get("connectionId").is_none());
+        assert!(found["note"].as_str().unwrap().contains("connectionId"));
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|tool| tool["service"] == json!("linear"))
+                .count(),
+            10
+        );
+        let session = &service.requests_to("/tool_router/session")[0];
+        assert_eq!(
+            session["connected_accounts"]["linkedin"],
+            json!(["ca-linkedin", "ca-linkedin-2"])
+        );
+        let choices = account_choices(&store, |_| true);
+        assert!(
+            choices.contains("connectionId app-linkedin-a")
+                && choices.contains("connectionId app-linkedin-b")
+        );
+        assert_eq!(
+            search_terms("Post a video on LinkedIn"),
+            ["post", "video", "linkedin"]
+        );
+    }
+
+    #[test]
+    fn only_a_stale_session_is_deleted_and_session_calls_never_clear_a_pause() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |path, _| {
+            path.starts_with(SESSION_PATH)
+                .then(|| (200, json!({ "session_id": "sess-new" })))
+        });
+        let stale = Instant::now()
+            .checked_sub(SESSION_TTL + Duration::from_secs(1))
+            .unwrap();
+        proxy_sessions()
+            .lock()
+            .unwrap()
+            .insert("old-key".to_string(), ("sess-old".to_string(), stale));
+        let (_, session) = ensure_composio_proxy_session(&store, None).unwrap();
+        assert_eq!(session, "sess-new");
+        assert!(
+            proxy_sessions()
+                .lock()
+                .unwrap()
+                .values()
+                .all(|(id, _)| id == "sess-new")
+        );
+        let paths: Vec<String> = service
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, _, _)| path.clone())
+            .collect();
+        assert!(
+            paths.contains(&format!("{SESSION_PATH}/sess-old")),
+            "{paths:?}"
+        );
+        assert!(!clears_pause(SESSION_PATH));
+        assert!(!clears_pause(&format!("{SESSION_PATH}/sess-1")));
+        assert!(clears_pause(&format!("{SESSION_PATH}/sess-1/execute")));
+        assert!(clears_pause("/v2/api/v3.1/toolkits?limit=1000"));
     }
 
     fn route(
@@ -6407,7 +8650,7 @@ mod tests {
                 } else if path.ends_with("/search") {
                     (
                         200,
-                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail", "description": "Fetch" } } }),
+                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail", "description": "Fetch", "input_schema": { "type": "object" } } } }),
                     )
                 } else {
                     (404, json!({}))
@@ -6434,57 +8677,53 @@ mod tests {
         drop(handle);
     }
 
-    #[test]
-    fn reconnecting_replaces_the_inactive_record_with_the_new_account() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
-        let store = Arc::new(Store::open_in_memory().expect("store"));
-        let identity = load_or_create_proxy_identity(&store).expect("identity");
-        let user_id = identity.user_id;
-        if let Ok(mut g) = proxy_enrolled().lock() {
-            g.clear();
-        }
-        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock proxy");
-        let port = server.server_addr().to_ip().unwrap().port();
-        let origin = format!("http://127.0.0.1:{port}");
-        unsafe {
-            std::env::set_var("NOD_COMPOSIO_PROXY_URL", &origin);
-        }
-        thread::spawn(move || {
-            for req in server.incoming_requests().take(4) {
-                let path = req.url().to_string();
-                let reply = if path == "/v2/access/enroll" {
-                    json!({ "state": "enabled", "userId": user_id })
-                } else if path == "/v2/connect/complete" {
-                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": "ca-new" })
-                } else {
-                    json!({})
-                };
-                let header =
-                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-                let _ = req.respond(
-                    tiny_http::Response::from_string(reply.to_string()).with_header(header),
-                );
+    fn profile_routes(
+        email: Arc<Mutex<String>>,
+        remote_id: &'static str,
+    ) -> impl Fn(&str, &Value) -> Option<(u16, Value)> + Send + 'static {
+        move |path, body| {
+            if path == "/v2/connect/complete" {
+                return Some((
+                    200,
+                    json!({ "toolkit": "gmail", "status": "ACTIVE", "connectedAccountId": remote_id }),
+                ));
             }
+            if path.starts_with("/v2/api/v3.1/connected_accounts/") {
+                return Some((
+                    200,
+                    json!({ "status": "ACTIVE", "toolkit": { "slug": "GMAIL" }, "alias": "alias-new", "word_id": "word-new" }),
+                ));
+            }
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if path.ends_with("/execute") && body["tool_slug"] == json!("GMAIL_GET_PROFILE") {
+                return Some((
+                    200,
+                    json!({ "result_type": "completed", "data": { "emailAddress": email.lock().unwrap().clone() } }),
+                ));
+            }
+            None
+        }
+    }
+
+    fn start_reconnect(store: &Store, origin: &str, old_email: Option<&str>, old_remote: &str) {
+        for app in store.all("apps") {
+            store.delete("apps", &text(&app, "id"));
+        }
+        let mut old = json!({
+            "id": "app-old",
+            "connectionId": old_remote,
+            "slug": "gmail",
+            "name": "Gmail",
+            "kind": "composio_proxy",
+            "status": "connected",
+            "accountActive": false
         });
-        store
-            .put(
-                "apps",
-                "app-old",
-                &json!({
-                    "id": "app-old",
-                    "connectionId": "ca-old",
-                    "slug": "gmail",
-                    "name": "Gmail",
-                    "kind": "composio_proxy",
-                    "status": "connected",
-                    "accountActive": false
-                }),
-            )
-            .unwrap();
+        if let Some(email) = old_email {
+            old["accountEmail"] = json!(email);
+        }
+        store.put("apps", "app-old", &old).unwrap();
         store
             .put(
                 "app_discoveries",
@@ -6503,6 +8742,9 @@ mod tests {
                 }),
             )
             .unwrap();
+    }
+
+    fn finish_sign_in(store: &Arc<Store>) -> Reply {
         let live = Arc::new(Live::default());
         let runtime = RuntimeManager::new(Arc::clone(&live));
         let mut query = HashMap::new();
@@ -6515,23 +8757,873 @@ mod tests {
             body: Value::Null,
             body_bytes: &[],
             content_type: "application/json",
-            store: &store,
+            store,
             live: &live,
             runtime: &runtime,
             owner: "owner",
         };
-        let reply = handle(&ctx).expect("callback");
-        unsafe {
-            match previous {
-                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-            }
-        }
-        assert_eq!(reply.status, 302);
+        handle(&ctx).expect("callback")
+    }
+
+    #[test]
+    fn reconnecting_as_another_remote_account_needs_the_same_identity() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let email = Arc::new(Mutex::new("ada@example.com".to_string()));
+        let service = fake_service(&store, profile_routes(Arc::clone(&email), "ca-new"));
+
+        start_reconnect(&store, &service.origin, Some("Ada@Example.com"), "ca-old");
+        let same = finish_sign_in(&store);
+        assert!(
+            same.location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=connected"),
+            "{:?}",
+            same.location
+        );
         assert!(store.get("apps", "app-old").is_none());
         let remaining = store.all("apps");
         assert_eq!(remaining.len(), 1);
         assert_eq!(text(&remaining[0], "connectionId"), "ca-new");
+        assert_eq!(text(&remaining[0], "accountEmail"), "ada@example.com");
+        assert_eq!(text(&remaining[0], "accountName"), "ada@example.com");
+
+        *email.lock().unwrap() = "bob@example.com".to_string();
+        start_reconnect(&store, &service.origin, Some("ada@example.com"), "ca-old");
+        let other = finish_sign_in(&store);
+        assert!(
+            other
+                .location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=failed")
+        );
+        assert!(store.get("apps", "app-old").is_some());
+        assert_eq!(store.all("apps").len(), 1);
+        let disc = store.get("app_discoveries", "disc-1").unwrap();
+        assert!(
+            text(&disc, "oauthError")
+                .starts_with("Sign in with the original account to reconnect it.")
+        );
+        assert!(
+            service
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(path, _, method)| method == "DELETE"
+                    && path == "/v2/api/v3.1/connected_accounts/ca-new")
+        );
+
+        start_reconnect(&store, &service.origin, None, "ca-old");
+        let unknown = finish_sign_in(&store);
+        assert!(
+            unknown
+                .location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=failed")
+        );
+        assert!(store.get("apps", "app-old").is_some());
+        let disc = store.get("app_discoveries", "disc-1").unwrap();
+        assert!(
+            text(&disc, "oauthError").contains("could not confirm that this is the same account")
+        );
+    }
+
+    #[test]
+    fn reconnecting_the_same_remote_account_keeps_the_local_record() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let email = Arc::new(Mutex::new("ada@example.com".to_string()));
+        let service = fake_service(&store, profile_routes(email, "ca-old"));
+        start_reconnect(&store, &service.origin, None, "ca-old");
+        let done = finish_sign_in(&store);
+        assert!(
+            done.location
+                .clone()
+                .unwrap_or_default()
+                .contains("connection=connected")
+        );
+        let kept = store.get("apps", "app-old").expect("same local record");
+        assert!(kept.get("accountActive").is_none());
+        assert_eq!(store.all("apps").len(), 1);
+        assert!(public_connection(&kept)["canReconnect"] == json!(true));
+    }
+
+    #[test]
+    fn accounts_are_named_from_what_the_service_knows_about_them() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        for (id, slug, remote) in [
+            ("app-gmail", "gmail", "ca-gmail"),
+            ("app-slack", "slack", "ca-slack"),
+            ("app-cal", "googlecalendar", "ca-cal"),
+            ("app-drive", "googledrive", "ca-drive"),
+            ("app-li-1", "linkedin", "ca-li-1"),
+            ("app-li-2", "linkedin", "ca-li-2"),
+        ] {
+            proxy_app(&store, id, slug);
+            let mut app = store.get("apps", id).unwrap();
+            app["connectionId"] = json!(remote);
+            store.put("apps", id, &app).unwrap();
+        }
+        let _service = fake_service(&store, |path, body| {
+            if let Some(remote) = path.strip_prefix("/v2/api/v3.1/connected_accounts/") {
+                let extra = match remote {
+                    "ca-li-1" => json!({ "alias": "sunny-otter", "word_id": "word-1" }),
+                    "ca-li-2" => json!({ "word_id": "calm-river" }),
+                    _ => json!({}),
+                };
+                let mut answer = json!({ "status": "ACTIVE", "toolkit": { "slug": remote.replace("ca-", "").split('-').next().unwrap_or_default() } });
+                let toolkit = match remote {
+                    "ca-gmail" => "gmail",
+                    "ca-slack" => "slack",
+                    "ca-cal" => "googlecalendar",
+                    "ca-drive" => "googledrive",
+                    _ => "linkedin",
+                };
+                answer["toolkit"]["slug"] = json!(toolkit);
+                if let (Some(target), Some(fields)) = (answer.as_object_mut(), extra.as_object()) {
+                    target.extend(fields.clone());
+                }
+                return Some((200, answer));
+            }
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            if !path.ends_with("/execute") {
+                return None;
+            }
+            let data = match body["tool_slug"].as_str().unwrap_or_default() {
+                "GMAIL_GET_PROFILE" => json!({ "emailAddress": "ada@example.com" }),
+                "SLACK_WHO_AM_I" => json!({ "ok": true, "user": "ada", "team": "Acme" }),
+                "GOOGLECALENDAR_GET_CURRENT_USER" => {
+                    json!({ "data": { "email": "cal@example.com" } })
+                }
+                "GOOGLEDRIVE_GET_ABOUT" => {
+                    json!({ "user": { "displayName": "Dana", "emailAddress": "dana@example.com" } })
+                }
+                _ => return None,
+            };
+            Some((200, json!({ "result_type": "completed", "data": data })))
+        });
+        for app in store.all("apps") {
+            refresh_account(&store, &app).unwrap();
+        }
+        let label = |id: &str| text(&store.get("apps", id).unwrap(), "accountName");
+        assert_eq!(label("app-gmail"), "ada@example.com");
+        assert_eq!(label("app-slack"), "ada · Acme");
+        assert_eq!(label("app-cal"), "cal@example.com");
+        assert_eq!(label("app-drive"), "dana@example.com");
+        assert_eq!(
+            text(&store.get("apps", "app-drive").unwrap(), "identityName"),
+            "Dana"
+        );
+        assert_eq!(label("app-li-1"), "sunny-otter");
+        assert_eq!(label("app-li-2"), "calm-river");
+        let gmail = store.get("apps", "app-gmail").unwrap();
+        assert!(!identity_due(&gmail));
+        let summary = connected_apps_summary(&store);
+        assert!(summary.contains("sunny-otter · id app-li-1"), "{summary}");
+        assert!(summary.contains("calm-river · id app-li-2"), "{summary}");
+    }
+
+    #[test]
+    fn identity_fields_take_a_name_and_an_email_from_the_shapes_services_use() {
+        let read = |value: Value, slug: &str| identity_fields(&value, slug);
+        assert_eq!(
+            read(
+                json!({ "data": { "user": { "displayName": "Dana", "emailAddress": "d@example.com" } } }),
+                "googledrive"
+            ),
+            Some((Some("Dana".to_string()), Some("d@example.com".to_string())))
+        );
+        assert_eq!(
+            read(
+                json!({ "ok": true, "user": "ada", "team": "Acme" }),
+                "slack"
+            ),
+            Some((Some("ada · Acme".to_string()), None))
+        );
+        assert_eq!(
+            read(
+                json!({ "mail": "o@example.com", "userPrincipalName": "x" }),
+                "outlook"
+            ),
+            Some((None, Some("o@example.com".to_string())))
+        );
+        assert_eq!(
+            read(
+                json!({ "successful": false, "email": "a@example.com" }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({ "data": { "error": "denied", "email": "a@example.com" } }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({ "name": "[redacted]", "email": "not an address" }),
+                "gmail"
+            ),
+            None
+        );
+        assert_eq!(read(json!({ "name": "***" }), "gmail"), None);
+        assert_eq!(read(json!({ "name": "A\u{202e}B" }), "gmail"), None);
+        assert_eq!(
+            read(json!({ "id": "me@example.com", "name": "  Me  " }), "gmail"),
+            Some((Some("Me".to_string()), Some("me@example.com".to_string())))
+        );
+    }
+
+    #[test]
+    fn an_eleventh_account_and_a_second_sign_in_in_progress_are_refused() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        for n in 0..ACCOUNT_LIMIT {
+            proxy_app(&store, &format!("app-gmail-{n}"), "gmail");
+        }
+        let _service = fake_service(&store, |_, _| None::<(u16, Value)>);
+        let refused = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "returnTo": "apps" }),
+        );
+        assert_eq!(refused.status, 409, "{:?}", refused.body);
+        assert_eq!(
+            refused.body["error"],
+            json!("This service supports up to ten connected accounts.")
+        );
+        store.delete("apps", "app-gmail-0");
+        proxy_attempts().lock().unwrap().insert(
+            "cap".to_string(),
+            ProxyConnectAttempt {
+                capability: "cap".to_string(),
+                transaction_id: "t".to_string(),
+                discovery_id: "d".to_string(),
+                slug: "gmail".to_string(),
+                challenge: "c".to_string(),
+                bridge_key: "b".to_string(),
+                origin: live.origin().to_string(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+                bootstrapped: true,
+                starting: true,
+                pair_url: None,
+                reconnect_account_id: None,
+            },
+        );
+        let busy = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "POST",
+            "/api/apps/gmail/connect",
+            json!({ "returnTo": "apps" }),
+        );
+        assert_eq!(busy.status, 409, "{:?}", busy.body);
+        assert!(text(&busy.body, "error").starts_with("This sign-in is finishing."));
+    }
+
+    #[test]
+    fn an_approved_call_runs_only_against_the_account_it_was_approved_for() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |path, _| {
+            if path == SESSION_PATH {
+                return Some((200, json!({ "session_id": "sess-1" })));
+            }
+            path.ends_with("/execute")
+                .then(|| (200, json!({ "result_type": "completed", "data": {} })))
+        });
+        let binding = app_approval_binding(&store, "app-gmail").expect("binding");
+        let live = Live::default();
+        let action = json!({ "connectionId": "app-gmail", "tool": "GMAIL_SEND_EMAIL", "input": {}, "binding": binding });
+        assert_eq!(
+            execute_approved_tool(&store, &live, &action).unwrap()["ok"],
+            json!(true)
+        );
+        let mut swapped = store.get("apps", "app-gmail").unwrap();
+        swapped["connectionId"] = json!("ca-someone-else");
+        store.put("apps", "app-gmail", &swapped).unwrap();
+        let refused = execute_approved_tool(&store, &live, &action).unwrap();
+        assert_eq!(refused["ok"], json!(false));
+        assert!(text(&refused, "error").contains("changed after this action was approved"));
+        swapped["connectionId"] = json!("ca-gmail");
+        swapped["revoked"] = json!(true);
+        store.put("apps", "app-gmail", &swapped).unwrap();
+        let revoked = execute_approved_tool(&store, &live, &action).unwrap();
+        assert!(text(&revoked, "error").contains("changed after this action was approved"));
+        assert_eq!(service.requests_to("/execute").len(), 1);
+    }
+
+    const CAPABILITY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn pending_sign_in(store: &Store, pair_url: &str) -> (String, String) {
+        let pairing = format!("http://127.0.0.1:4555/api/apps/connect/{CAPABILITY}");
+        let hash = sha256_hex(pairing.as_bytes());
+        store
+            .put(
+                "app_discoveries",
+                "disc-pair",
+                &json!({
+                    "id": "disc-pair",
+                    "service": "gmail",
+                    "name": "Gmail",
+                    "kind": "composio_proxy",
+                    "oauthStatus": "pending",
+                    "linkHash": hash,
+                    "expiresAt": iso(crate::util::now() + ChronoDuration::minutes(10)),
+                }),
+            )
+            .unwrap();
+        proxy_attempts().lock().unwrap().insert(
+            CAPABILITY.to_string(),
+            ProxyConnectAttempt {
+                capability: CAPABILITY.to_string(),
+                transaction_id: "t".to_string(),
+                discovery_id: "disc-pair".to_string(),
+                slug: "gmail".to_string(),
+                challenge: "c".to_string(),
+                bridge_key: "b".to_string(),
+                origin: "http://127.0.0.1:4555".to_string(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+                bootstrapped: true,
+                starting: true,
+                pair_url: Some(pair_url.to_string()),
+                reconnect_account_id: None,
+            },
+        );
+        (pairing, hash)
+    }
+
+    #[test]
+    fn the_pairing_status_tells_a_cancelled_sign_in_from_a_confirmed_one() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let answer = Arc::new(Mutex::new(json!({ "pairingConfirmed": true })));
+        let served = Arc::clone(&answer);
+        let service = fake_service(&store, move |path, _| {
+            (path == "/v2/connect/status").then(|| (200, served.lock().unwrap().clone()))
+        });
+        let ask = |pairing: &str, hash: &str| {
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                "/api/apps/setup-status",
+                json!({ "hashes": [hash], "pairingUrl": pairing }),
+            )
+        };
+        let (pairing, hash) = pending_sign_in(
+            &store,
+            &format!("{}/v2/connect/pair?ticket=tkt-1", service.origin),
+        );
+        let confirmed = ask(&pairing, &hash);
+        assert_eq!(
+            confirmed.body["apps"][0]["pairingConfirmed"],
+            json!(true),
+            "{:?}",
+            confirmed.body
+        );
+        assert_eq!(confirmed.body["apps"][0]["available"], json!(true));
+        assert_eq!(
+            service.requests_to("/connect/status")[0],
+            json!({ "ticket": "tkt-1" })
+        );
+
+        *answer.lock().unwrap() = json!({ "pairingConfirmed": false, "failed": true });
+        let failed = ask(&pairing, &hash);
+        assert_eq!(failed.body["apps"][0]["available"], json!(false));
+        assert!(failed.body["apps"][0].get("pairingConfirmed").is_none());
+        assert_eq!(
+            store.get("app_discoveries", "disc-pair").unwrap()["oauthStatus"],
+            json!("cancelled")
+        );
+
+        let (pairing, hash) =
+            pending_sign_in(&store, "http://other.test/v2/connect/pair?ticket=tkt-2");
+        let before = service.requests_to("/connect/status").len();
+        let refused = ask(&pairing, &hash);
+        assert_eq!(refused.body["apps"][0]["available"], json!(true));
+        assert_eq!(service.requests_to("/connect/status").len(), before);
+    }
+
+    #[test]
+    fn a_sign_in_that_cannot_complete_says_why() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let answer = Arc::new(Mutex::new((
+            409u16,
+            json!({ "error": "request_already_used", "message": "This sign-in was used." }),
+        )));
+        let served = Arc::clone(&answer);
+        let service = fake_service(&store, move |path, _| {
+            (path == "/v2/connect/complete").then(|| served.lock().unwrap().clone())
+        });
+        let reason = |status: u16, body: Value| {
+            *answer.lock().unwrap() = (status, body);
+            start_reconnect(&store, &service.origin, None, "ca-old");
+            let reply = finish_sign_in(&store);
+            assert!(
+                reply
+                    .location
+                    .clone()
+                    .unwrap_or_default()
+                    .contains("connection=failed")
+            );
+            text(
+                &store.get("app_discoveries", "disc-1").unwrap(),
+                "oauthError",
+            )
+        };
+        let coded = reason(
+            409,
+            json!({ "error": "request_already_used", "message": "This sign-in was used." }),
+        );
+        assert!(
+            coded.contains("HTTP 409")
+                && coded.contains("request_already_used")
+                && coded.contains("This sign-in was used."),
+            "{coded}"
+        );
+        let pending = reason(
+            200,
+            json!({ "toolkit": "gmail", "status": "FAILED", "connectedAccountId": "ca-1" }),
+        );
+        assert_eq!(pending, "Sign-in did not finish: the account is FAILED.");
+        let other = reason(
+            200,
+            json!({ "toolkit": "slack", "status": "ACTIVE", "connectedAccountId": "ca-1" }),
+        );
+        assert_eq!(other, "The connected app is slack, not gmail.");
+    }
+
+    #[test]
+    fn checking_an_account_reads_its_status_without_calling_a_tool() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let ids = [
+            ("30000000-0000-4000-8000-000000000001", "ca-live"),
+            ("30000000-0000-4000-8000-000000000002", "ca-expired"),
+            ("30000000-0000-4000-8000-000000000003", "ca-down"),
+        ];
+        for (id, remote) in ids {
+            proxy_app(&store, id, "slack");
+            let mut app = store.get("apps", id).unwrap();
+            app["connectionId"] = json!(remote);
+            app["accountActive"] = json!(true);
+            store.put("apps", id, &app).unwrap();
+        }
+        let service = fake_service(&store, |path, _| {
+            if path.ends_with("/ca-live") {
+                return Some((
+                    200,
+                    json!({ "status": "ACTIVE", "toolkit": { "slug": "SLACK" } }),
+                ));
+            }
+            if path.ends_with("/ca-expired") {
+                return Some((
+                    200,
+                    json!({ "status": "EXPIRED", "toolkit": { "slug": "SLACK" } }),
+                ));
+            }
+            path.ends_with("/ca-down").then(|| {
+                (
+                    503,
+                    json!({ "error": "service_unavailable", "message": "Try later" }),
+                )
+            })
+        });
+        let check = |id: &str| {
+            route(
+                &store,
+                &live,
+                &runtime,
+                "owner",
+                "POST",
+                &format!("/api/apps/slack/accounts/{id}/check"),
+                json!({}),
+            )
+        };
+        let live_one = check(ids[0].0);
+        assert_eq!(
+            live_one.body["status"],
+            json!("active"),
+            "{:?}",
+            live_one.body
+        );
+        assert!(live_one.body["checkedAt"].is_string());
+        assert_eq!(check(ids[0].0).status, 429);
+        let expired = check(ids[1].0);
+        assert_eq!(expired.body["status"], json!("inactive"));
+        assert_eq!(
+            store.get("apps", ids[1].0).unwrap()["accountActive"],
+            json!(false)
+        );
+        let down = check(ids[2].0);
+        assert_eq!(down.body["status"], json!("unreachable"));
+        assert!(
+            text(&down.body, "message").contains("service_unavailable"),
+            "{:?}",
+            down.body
+        );
+        assert_eq!(
+            store.get("apps", ids[2].0).unwrap()["accountActive"],
+            json!(true)
+        );
+        assert!(service.requests_to("/execute").is_empty());
+        assert_eq!(check("30000000-0000-4000-8000-0000000000ff").status, 404);
+    }
+
+    #[test]
+    fn checking_an_mcp_server_flags_a_sign_in_that_no_longer_works() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        let signed_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (open, halt) = (Arc::clone(&signed_in), Arc::clone(&stop));
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                if !open.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = request
+                        .respond(tiny_http::Response::from_string("{}").with_status_code(401));
+                    continue;
+                }
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let result = if call["method"] == json!("tools/list") {
+                    json!({ "tools": [{ "name": "list_docs", "description": "List", "inputSchema": { "type": "object" } }] })
+                } else {
+                    json!({})
+                };
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(
+                        json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }).to_string(),
+                    )
+                    .with_header(header),
+                );
+            }
+        });
+        let id = "30000000-0000-4000-8000-000000000009";
+        store
+            .put(
+                "apps",
+                id,
+                &json!({
+                    "id": id,
+                    "name": "Docs",
+                    "slug": "docs",
+                    "status": "connected",
+                    "tokenEnc": vault::encrypt_secret("synthetic-token").unwrap(),
+                    "toolSchemas": [{ "name": "old_tool" }],
+                    "accessPaths": [{ "kind": "mcp", "auth": "bearer", "local": true, "endpoint": format!("http://127.0.0.1:{port}/mcp") }],
+                }),
+            )
+            .unwrap();
+        let path = format!("/api/apps/docs/accounts/{id}/check");
+        let flagged = route(&store, &live, &runtime, "owner", "POST", &path, json!({}));
+        assert_eq!(
+            flagged.body["status"],
+            json!("reconnect_required"),
+            "{:?}",
+            flagged.body
+        );
+        let record = store.get("apps", id).unwrap();
+        assert_eq!(record["reconnectRequired"], json!(true));
+        assert!(text(&record, "lastError").contains("HTTP 401"));
+        assert_eq!(public_connection(&record)["status"], json!("disconnected"));
+        assert!(connected_mcp_tools(&store).is_empty());
+
+        signed_in.store(true, std::sync::atomic::Ordering::SeqCst);
+        recent_checks().lock().unwrap().clear();
+        let back = route(&store, &live, &runtime, "owner", "POST", &path, json!({}));
+        assert_eq!(back.body["status"], json!("active"), "{:?}", back.body);
+        let record = store.get("apps", id).unwrap();
+        assert_eq!(record["reconnectRequired"], json!(false));
+        assert_eq!(record["toolSchemas"][0]["name"], json!("list_docs"));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn listing_accounts_never_waits_for_the_connection_service() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(Arc::clone(&live));
+        proxy_app(&store, "app-gmail", "gmail");
+        let mut app = store.get("apps", "app-gmail").unwrap();
+        app["accountActive"] = json!(true);
+        store.put("apps", "app-gmail", &app).unwrap();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gate = Arc::clone(&open);
+        let _service = fake_service(&store, move |path, _| {
+            if !path.contains("/connected_accounts/") {
+                return None;
+            }
+            for _ in 0..100 {
+                if gate.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Some((
+                200,
+                json!({ "status": "EXPIRED", "toolkit": { "slug": "GMAIL" } }),
+            ))
+        });
+        let first = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps",
+            Value::Null,
+        );
+        assert_eq!(
+            first.body[0]["status"],
+            json!("connected"),
+            "{:?}",
+            first.body
+        );
+        open.store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..100 {
+            if !REFRESHING.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let second = route(
+            &store,
+            &live,
+            &runtime,
+            "owner",
+            "GET",
+            "/api/apps",
+            Value::Null,
+        );
+        assert_eq!(
+            second.body[0]["status"],
+            json!("disconnected"),
+            "{:?}",
+            second.body
+        );
+        assert_eq!(second.body[0]["reconnectRequired"], json!(true));
+    }
+
+    #[test]
+    fn long_waits_apply_only_to_the_calls_that_do_the_work() {
+        let session = |tail: &str| format!("{SESSION_PATH}/sess-1/{tail}");
+        for tail in ["execute", "execute_meta", "search"] {
+            assert!(matches!(
+                ProxyTimeouts::for_path(&session(tail)),
+                ProxyTimeouts::Execute
+            ));
+        }
+        for path in [
+            SESSION_PATH,
+            "/v2/api/v3.1/toolkits?limit=1000",
+            "/v2/connect/complete",
+        ] {
+            assert!(
+                matches!(ProxyTimeouts::for_path(path), ProxyTimeouts::Quick),
+                "{path}"
+            );
+        }
+        let silent = "The app connection service did not answer within 60 seconds.".to_string();
+        assert_eq!(
+            execute_failure("GMAIL_SEND_EMAIL", silent.clone(), false),
+            CallError::Unknown(format!("{silent} The action may have run."))
+        );
+        assert_eq!(
+            execute_failure("GMAIL_FETCH_EMAILS", silent.clone(), true),
+            CallError::Failed(silent)
+        );
+    }
+
+    #[test]
+    fn a_streamed_mcp_answer_is_matched_to_its_request() {
+        let progress =
+            r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}"#;
+        let other = r#"{"jsonrpc":"2.0","id":9,"result":{"other":true}}"#;
+        let wanted = r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#;
+        let stream = format!(
+            "event: message\ndata: {progress}\n\nevent: message\ndata: {other}\n\nevent: message\ndata: {wanted}\n\ndata: {progress}\n\n"
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(&stream, Some(2)).unwrap()["result"]["ok"],
+            json!(true)
+        );
+        assert!(parse_mcp_json_rpc_response(&stream, Some(3)).is_err());
+        let anonymous = format!(
+            "data: {progress}\n\ndata: {}\n\n",
+            r#"{"result":{"last":true}}"#
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(&anonymous, Some(2)).unwrap()["result"]["last"],
+            json!(true)
+        );
+        assert_eq!(
+            parse_mcp_json_rpc_response(wanted, Some(2)).unwrap()["result"]["ok"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn an_mcp_server_is_greeted_in_order_listed_page_by_page_and_closed() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::<(String, String, Option<String>)>::new()));
+        let log = Arc::clone(&seen);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let halt = Arc::clone(&stop);
+        let worker = thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(Some(mut request)) = server.recv_timeout(Duration::from_millis(50)) else {
+                    continue;
+                };
+                let mut raw = String::new();
+                let _ = request.as_reader().read_to_string(&mut raw);
+                let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let session = request
+                    .headers()
+                    .iter()
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("mcp-session-id")
+                    })
+                    .map(|h| h.value.as_str().to_string());
+                let method = if request.method() == &tiny_http::Method::Delete {
+                    "DELETE".to_string()
+                } else {
+                    call["method"].as_str().unwrap_or_default().to_string()
+                };
+                log.lock().unwrap().push((
+                    method.clone(),
+                    call["params"]["cursor"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    session,
+                ));
+                let result = match (method.as_str(), call["params"]["cursor"].as_str()) {
+                    ("tools/list", None) => json!({ "tools": [
+                        { "name": "list_a", "description": "A", "inputSchema": { "type": "object" } },
+                        { "name": "list_b", "description": "B", "inputSchema": { "type": "object" } }
+                    ], "nextCursor": "page-2" }),
+                    ("tools/list", Some(_)) => json!({ "tools": [
+                        { "name": "list_c", "description": "C", "inputSchema": { "type": "object" } }
+                    ] }),
+                    _ => json!({}),
+                };
+                let body =
+                    json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }).to_string();
+                let reply = if method == "tools/list" {
+                    format!(
+                        "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\n\nevent: message\ndata: {body}\n\n"
+                    )
+                } else {
+                    body
+                };
+                let mut response = tiny_http::Response::from_string(reply);
+                response.add_header(tiny_http::Header::from_bytes("mcp-session-id", "s1").unwrap());
+                let _ = request.respond(response);
+            }
+        });
+        let tools = verify_mcp_connection(&format!("http://127.0.0.1:{port}/mcp"), "bearer", "tok")
+            .unwrap();
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = worker.join();
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["list_a", "list_b", "list_c"]);
+        let order: Vec<(String, String)> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(method, cursor, _)| (method.clone(), cursor.clone()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("initialize".to_string(), String::new()),
+                ("notifications/initialized".to_string(), String::new()),
+                ("tools/list".to_string(), String::new()),
+                ("tools/list".to_string(), "page-2".to_string()),
+                ("DELETE".to_string(), String::new()),
+            ]
+        );
+        assert_eq!(
+            seen.lock().unwrap().last().unwrap().2.as_deref(),
+            Some("s1")
+        );
+    }
+
+    #[test]
+    fn a_call_missing_a_required_argument_is_refused_before_anything_is_sent() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-gmail", "gmail");
+        let service = fake_service(&store, |_, _| None::<(u16, Value)>);
+        remember_schema(
+            "GMAIL_SCHEMA_CHECKED_TOOL",
+            &json!({
+                "type": "object",
+                "required": ["to", "subject"],
+                "properties": { "to": { "type": "string" }, "mode": { "type": "string", "enum": ["draft", "send"] } }
+            }),
+        );
+        let refused = call_connected_mcp_tool_detailed(
+            &store,
+            "app-gmail",
+            "GMAIL_SCHEMA_CHECKED_TOOL",
+            json!({ "to": "ada@example.com", "mode": "fax" }),
+        );
+        let Err(CallError::NotRun(text)) = refused else {
+            panic!("expected a refusal before sending")
+        };
+        assert!(
+            text.contains("subject") && text.contains("mode (must be one of: draft, send)"),
+            "{text}"
+        );
+        assert!(text.contains("No request was sent"));
+        assert!(
+            service
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(path, _, _)| path == "/v2/access/enroll")
+        );
+        assert!(missing_required(&json!({ "required": ["id"] }), &json!({ "id": 1 })).is_empty());
+        assert!(
+            missing_required(&json!({ "required": ["id"] }), &json!({ "id": null })).len() == 1
+        );
     }
 
     #[test]
@@ -6600,7 +9692,7 @@ mod tests {
                 } else if path.ends_with("/search") {
                     (
                         200,
-                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail" } } }),
+                        json!({ "tool_schemas": { "GMAIL_FETCH_EMAILS": { "toolkit": "gmail", "input_schema": { "type": "object" } } } }),
                     )
                 } else {
                     (404, json!({}))

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { Connection } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
+import { formatTime } from '../lib/date-format';
 import { connectionIdentity, connectionIssue } from '../lib/secondary-pages';
 import {
+  Activity,
   CircleAlert,
   CircleCheck,
   LoaderCircle,
@@ -41,6 +43,7 @@ export function AppAccountManager({
   onDismissError,
   onClose,
   onConnect,
+  onCheck,
   onDisconnect,
   onRename,
   onRestoreFocus,
@@ -54,6 +57,7 @@ export function AppAccountManager({
   onDismissError(): void;
   onClose(): void;
   onConnect(account: Connection, addAccount: boolean): void;
+  onCheck?(account: Connection): Promise<string>;
   onDisconnect(account: Connection): Promise<void>;
   onRename?(service: string, name: string): Promise<void>;
   onRestoreFocus(): void;
@@ -73,6 +77,9 @@ export function AppAccountManager({
   const [nameDraft, setNameDraft] = useState<string>();
   const [savingName, setSavingName] = useState(false);
   const [renameError, setRenameError] = useState('');
+  const [checking, setChecking] = useState('');
+  const [checkNote, setCheckNote] = useState<{ id: string; message: string }>();
+  const noteTimer = useRef<number>(undefined);
   const editingName = nameDraft !== undefined;
   const name = nameDraft?.trim();
   const addAccount =
@@ -102,6 +109,24 @@ export function AppAccountManager({
   useEffect(() => {
     if (renameError && !savingName) renameInput.current?.focus({ preventScroll: true });
   }, [renameError, savingName]);
+
+  useEffect(() => () => window.clearTimeout(noteTimer.current), []);
+
+  async function check(account: Connection) {
+    const id = account.connectionId;
+    if (!id || !onCheck || checking) return;
+    setChecking(id);
+    window.clearTimeout(noteTimer.current);
+    let message: string;
+    try {
+      message = await onCheck(account);
+    } catch (cause) {
+      message = errorMessage(cause);
+    }
+    setChecking('');
+    setCheckNote({ id, message });
+    noteTimer.current = window.setTimeout(() => setCheckNote(undefined), 5000);
+  }
 
   function finishRenaming() {
     restoreRenameFocus.current = true;
@@ -197,6 +222,8 @@ export function AppAccountManager({
               const identity = connectionIdentity(account);
               const issue = connectionIssue(account);
               const label = accountLabel(account);
+              const note =
+                checkNote && checkNote.id === account.connectionId ? checkNote.message : undefined;
               return (
                 <div className="compact-account" key={account.connectionId} role="listitem">
                   <span className="app-account-avatar" aria-hidden="true">
@@ -218,8 +245,30 @@ export function AppAccountManager({
                       )}
                       {issue ?? 'Connected'}
                     </span>
+                    {(note || account.checkedAt) && (
+                      <span className="compact-account-email" role="status">
+                        {note ?? `Checked ${formatTime(account.checkedAt!)}`}
+                      </span>
+                    )}
                   </div>
                   <div className="app-account-actions">
+                    {onCheck && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="account-check"
+                        aria-label={`Check ${label}`}
+                        title={`Check ${label}`}
+                        disabled={busy || editingName || Boolean(checking)}
+                        onClick={() => void check(account)}
+                      >
+                        {checking === account.connectionId ? (
+                          <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                        ) : (
+                          <Activity size={16} aria-hidden="true" />
+                        )}
+                      </Button>
+                    )}
                     {account.canReconnect && (
                       <Button
                         variant="ghost"

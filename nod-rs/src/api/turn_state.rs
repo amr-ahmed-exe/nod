@@ -14,6 +14,8 @@ const EARLIER_TURNS: i64 = 6;
 const ABOUT_CHARS: usize = 120;
 const REQUEST_ROWS: i64 = 100;
 const PARENT_STEPS: usize = 6;
+const MAY_HAVE_RUN: &str = "The action may have run.";
+const APP_NAME_CHARS: usize = 40;
 
 pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> String {
     if !system.contains(crate::llm::CURRENT_CONTEXT) {
@@ -119,6 +121,7 @@ pub fn called(request: &ToolCallRequest, result: &ToolExecResult) -> Value {
     let waits = serde_json::from_str::<Value>(&result.content)
         .is_ok_and(|body| body["status"] == json!("approval_required"));
     let outcome = match (result.is_error, waits) {
+        (true, _) if result.content.contains(MAY_HAVE_RUN) => "failed, and it may have run",
         (true, _) => "failed",
         (false, true) => "not run yet, the owner was asked",
         (false, false) => "",
@@ -141,6 +144,25 @@ pub fn called(request: &ToolCallRequest, result: &ToolExecResult) -> Value {
         "about": one_line(&about.join(" "), ABOUT_CHARS),
         "outcome": outcome
     })
+}
+
+pub fn called_in_app(
+    request: &ToolCallRequest,
+    result: &ToolExecResult,
+    app_name: &str,
+    read: bool,
+) -> Value {
+    let mut record = called(request, result);
+    let name: String = app_name
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(APP_NAME_CHARS)
+        .collect();
+    if !name.trim().is_empty() && !name.contains('@') {
+        record["app"] = json!(name.trim());
+    }
+    record["read"] = json!(read);
+    record
 }
 
 pub fn save_calls(store: &Store, turn_id: &str, calls: &[Value]) {
@@ -326,6 +348,25 @@ mod tests {
             )
             .unwrap();
         assert!(!with_state(&store, "chat-a", "turn-now", SYSTEM).contains("Step sent"));
+    }
+
+    #[test]
+    fn an_app_call_record_names_the_app_but_never_an_account_and_marks_a_lost_answer() {
+        let request = ToolCallRequest {
+            id: "c".to_string(),
+            name: "CONNECTED_MCP_CALL".to_string(),
+            arguments: json!({ "connectionId": "x", "tool": "send" }),
+        };
+        let lost = ToolExecResult {
+            content: "{\"ok\":false,\"error\":\"No answer. The action may have run.\"}".to_string(),
+            is_error: true,
+        };
+        let record = called_in_app(&request, &lost, "LinkedIn", false);
+        assert_eq!(record["app"], json!("LinkedIn"));
+        assert_eq!(record["read"], json!(false));
+        assert_eq!(record["outcome"], json!("failed, and it may have run"));
+        let account = called_in_app(&request, &lost, "me@example.test", true);
+        assert!(account.get("app").is_none());
     }
 
     #[test]

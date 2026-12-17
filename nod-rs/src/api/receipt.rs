@@ -1,4 +1,4 @@
-use super::{text, trust};
+use super::text;
 use crate::db::Store;
 use serde_json::{Value, json};
 
@@ -150,9 +150,9 @@ const GROUPS: [Group; 15] = [
     ),
 ];
 
-fn grouped(tool: &str, about: &str) -> Option<&'static str> {
-    let app = |real: &str| {
-        if trust::name_says_read_only(real) {
+fn grouped(tool: &str, about: &str, read: Option<bool>) -> Option<&'static str> {
+    let app = || {
+        if read == Some(true) {
             "app_read"
         } else {
             "app_change"
@@ -182,8 +182,8 @@ fn grouped(tool: &str, about: &str) -> Option<&'static str> {
         "bots" | "task" => "setting",
         "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
         "jobs" | "agent_send" => "helper",
-        "CONNECTED_MCP_CALL" => app(about.split_whitespace().next().unwrap_or_default()),
-        other if other.starts_with("mcp__") => app(other.rsplit("__").next().unwrap_or(other)),
+        "CONNECTED_MCP_CALL" => app(),
+        other if other.starts_with("mcp__") => app(),
         _ => return None,
     })
 }
@@ -192,11 +192,12 @@ fn find(id: &str) -> Option<&'static Group> {
     GROUPS.iter().find(|group| group.id == id)
 }
 
-fn count_noun(group: &Group, count: usize) -> String {
-    if count == 1 {
-        group.one.to_string()
-    } else {
-        group.many.replace("{n}", &count.to_string())
+fn count_noun(group: &Group, count: usize, app: Option<&str>) -> String {
+    match (count, app) {
+        (1, Some(app)) => app.to_string(),
+        (_, Some(app)) => format!("{app} {count} times"),
+        (1, None) => group.one.to_string(),
+        (_, None) => group.many.replace("{n}", &count.to_string()),
     }
 }
 
@@ -225,6 +226,8 @@ struct Entry {
     group: &'static Group,
     state: &'static str,
     about: String,
+    app: String,
+    may_run: bool,
 }
 
 fn entries(calls: &[Value]) -> Vec<Entry> {
@@ -232,15 +235,22 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
         .iter()
         .filter_map(|call| {
             let about = text(call, "about");
-            let group = find(grouped(&text(call, "tool"), &about)?)?;
-            let state = match text(call, "outcome").as_str() {
-                "failed" => "failed",
+            let group = find(grouped(
+                &text(call, "tool"),
+                &about,
+                call["read"].as_bool(),
+            )?)?;
+            let outcome = text(call, "outcome");
+            let state = match outcome.as_str() {
+                outcome if outcome.starts_with("failed") => "failed",
                 WAITING => "waiting",
                 _ => "done",
             };
             Some(Entry {
                 group,
                 state,
+                app: text(call, "app"),
+                may_run: outcome.contains("may have run"),
                 about: if group.shows_about {
                     shown_about(&about)
                 } else {
@@ -252,13 +262,22 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
 }
 
 fn describe(entry: &Entry) -> String {
+    let noun = if entry.app.is_empty() {
+        entry.group.one
+    } else {
+        &entry.app
+    };
     let what = match entry.state {
-        "failed" => format!("Could not {} {}", entry.group.infinitive, entry.group.one),
-        "waiting" => format!(
-            "Waiting for your approval to {} {}",
-            entry.group.infinitive, entry.group.one
+        "failed" if entry.may_run => format!(
+            "Could not {} {noun}, and it may have run",
+            entry.group.infinitive
         ),
-        _ => capitalized(&format!("{} {}", entry.group.past, entry.group.one)),
+        "failed" => format!("Could not {} {noun}", entry.group.infinitive),
+        "waiting" => format!(
+            "Waiting for your approval to {} {noun}",
+            entry.group.infinitive
+        ),
+        _ => capitalized(&format!("{} {noun}", entry.group.past)),
     };
     if entry.about.is_empty() {
         what
@@ -277,12 +296,20 @@ pub fn from_calls(calls: &[Value]) -> Option<Value> {
     let mut phrases = Vec::new();
     for kind in [Kind::Read, Kind::Changed, Kind::Ran] {
         for group in GROUPS.iter().filter(|group| group.kind == kind) {
-            let done = entries
+            let done: Vec<&Entry> = entries
                 .iter()
                 .filter(|entry| entry.state == "done" && entry.group.id == group.id)
-                .count();
-            if done > 0 {
-                phrases.push(format!("{} {}", group.past, count_noun(group, done)));
+                .collect();
+            let named = done
+                .first()
+                .map(|entry| entry.app.as_str())
+                .filter(|app| !app.is_empty() && done.iter().all(|entry| entry.app == *app));
+            if !done.is_empty() {
+                phrases.push(format!(
+                    "{} {}",
+                    group.past,
+                    count_noun(group, done.len(), named)
+                ));
             }
         }
     }
@@ -336,7 +363,11 @@ pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
     }
     let mut checks: Vec<String> = entries(&calls)
         .iter()
-        .filter(|entry| entry.state == "failed" && entry.group.kind != Kind::Read)
+        .filter(|entry| {
+            entry.state == "failed"
+                && entry.group.kind != Kind::Read
+                && (entry.may_run || entry.group.id != "app_change")
+        })
         .map(|entry| format!("{} (it may or may not have happened)", describe(entry)))
         .collect();
     checks.extend(
@@ -364,6 +395,10 @@ mod tests {
         json!({ "tool": tool, "about": about, "outcome": outcome })
     }
 
+    fn app_call(tool: &str, outcome: &str, app: &str, read: bool) -> Value {
+        json!({ "tool": tool, "about": "", "outcome": outcome, "app": app, "read": read })
+    }
+
     #[test]
     fn the_line_says_what_was_read_changed_run_failed_and_waits_in_plain_words() {
         let receipt = from_calls(&[
@@ -373,15 +408,15 @@ mod tests {
             call("web_fetch", "https://shop.test/third", ""),
             call("workspace_write", "notes.md", ""),
             call("workspace_bash", "rm -rf secret-folder", "failed"),
-            call("CONNECTED_MCP_CALL", "GMAIL_SEND_EMAIL", WAITING),
-            call("mcp__gmail__GMAIL_FETCH_EMAILS", "", ""),
+            app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false),
+            app_call("mcp__linkedin__LINKEDIN_GET_PROFILE", "", "LinkedIn", true),
             call("present", "", ""),
         ])
         .unwrap();
         assert_eq!(
             receipt["line"],
             json!(
-                "Searched the web, read 2 web pages, looked something up in a connected app, changed a file. 2 steps failed, 1 waits for your approval."
+                "Searched the web, read 2 web pages, looked something up in LinkedIn, changed a file. 2 steps failed, 1 waits for your approval."
             )
         );
         assert_eq!(
@@ -399,8 +434,48 @@ mod tests {
             assert!(!shown.contains(private), "{private} in {shown}");
         }
         assert!(shown.contains("Could not read a web page: shop.test/other"));
-        assert!(shown.contains("Waiting for your approval to change something in a connected app"));
+        assert!(shown.contains("Waiting for your approval to change something in LinkedIn"));
         assert!(from_calls(&[call("present", "", ""), call("ask_user", "", "")]).is_none());
+    }
+
+    #[test]
+    fn a_failed_app_call_shows_as_failed_and_only_a_lost_answer_is_named_under_check_first() {
+        let receipt = from_calls(&[
+            app_call(
+                "mcp__linkedin__LINKEDIN_GET_PROFILE",
+                "failed",
+                "LinkedIn",
+                true,
+            ),
+            app_call(
+                "mcp__linkedin__LINKEDIN_CREATE_POST",
+                "failed",
+                "LinkedIn",
+                false,
+            ),
+            app_call(
+                "mcp__linkedin__LINKEDIN_SEND_MESSAGE",
+                "failed, and it may have run",
+                "LinkedIn",
+                false,
+            ),
+        ])
+        .unwrap();
+        assert_eq!(receipt["line"], json!("3 steps failed."));
+        assert!(
+            receipt["items"][2]["text"]
+                .as_str()
+                .unwrap()
+                .contains("and it may have run")
+        );
+        let store = Store::open_in_memory().unwrap();
+        let turn = json!({ "id": "t", "status": "failed", "toolCalls": [
+            app_call("mcp__linkedin__LINKEDIN_CREATE_POST", "failed", "LinkedIn", false),
+            app_call("mcp__linkedin__LINKEDIN_SEND_MESSAGE", "failed, and it may have run", "LinkedIn", false),
+        ] });
+        let resume = resume(&store, "t1", &turn).unwrap();
+        assert!(resume.contains("Could not change something in LinkedIn, and it may have run"));
+        assert_eq!(resume.matches("LinkedIn").count(), 1, "{resume}");
     }
 
     #[test]
