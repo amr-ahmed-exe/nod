@@ -2315,7 +2315,15 @@ fn setup_cancel(ctx: &Ctx) -> Reply {
     Reply::ok(json!({ "ok": true }))
 }
 
-fn build_bundled_discovery(def: &BundledAppDef, return_to: &str) -> Value {
+fn reconnect_target(disc: &Value) -> Option<String> {
+    Some(text(disc, "reconnectId")).filter(|id| !id.is_empty())
+}
+
+fn build_bundled_discovery(
+    def: &BundledAppDef,
+    return_to: &str,
+    reconnect_id: Option<&str>,
+) -> Value {
     let id = uuid();
     let expires_at = iso(crate::util::now() + ChronoDuration::minutes(15));
     let paths = if let Some(ref endpoint) = def.endpoint {
@@ -2336,6 +2344,7 @@ fn build_bundled_discovery(def: &BundledAppDef, return_to: &str) -> Value {
         "service": def.slug,
         "name": def.name,
         "catalogApp": true,
+        "reconnectId": reconnect_id,
         "needsAddress": def.instance_path.is_some(),
         "instancePath": def.instance_path,
         "localAddress": Value::Null,
@@ -2471,8 +2480,29 @@ pub(super) fn start_connect(
             });
         }
     }
+    prune_discoveries(store, None);
     if let Some(def) = bundled_app(slug) {
-        let discovery = build_bundled_discovery(def, return_to);
+        if connection_id.is_none() {
+            let mine = store
+                .all("apps")
+                .iter()
+                .filter(|app| owned_doc(app, owner) && text(app, "slug") == slug)
+                .count();
+            if mine >= ACCOUNT_LIMIT {
+                return Err((
+                    409,
+                    "This service supports up to ten connected accounts.".to_string(),
+                ));
+            }
+            if mine > 0 && !new_account {
+                return Err((
+                    409,
+                    "This app is already connected. Reconnect it, or add another account."
+                        .to_string(),
+                ));
+            }
+        }
+        let discovery = build_bundled_discovery(def, return_to, connection_id);
         let id = text(&discovery, "id");
         store
             .put("app_discoveries", &id, &discovery)
@@ -3274,6 +3304,7 @@ fn set_discovery_instance(ctx: &Ctx, id: &str) -> Reply {
             &token,
             &tools,
             false,
+            reconnect_target(&disc).as_deref(),
         ) {
             Ok(saved) => {
                 ctx.store.delete("app_discoveries", id);
@@ -4040,9 +4071,18 @@ fn save_mcp_connection(
     secret_payload: &str,
     tools: &[Value],
     is_manual_mcp: bool,
+    replace: Option<&str>,
 ) -> Result<Value, String> {
     let enc_token = vault::encrypt_secret(secret_payload)?;
-    let connection_id = uuid();
+    let connection_id = replace
+        .and_then(|id| ctx.store.get("apps", id))
+        .filter(|old| {
+            owned_doc(old, ctx.owner)
+                && text(old, "slug") == slug
+                && text(old, "kind") != "composio_proxy"
+        })
+        .map(|old| text(&old, "id"))
+        .unwrap_or_else(uuid);
     let logo_url = if is_manual_mcp {
         "/logos/server.svg".to_string()
     } else if let Some(b) = bundled_app(slug) {
@@ -4154,6 +4194,7 @@ fn complete_discovery(ctx: &Ctx, id: &str) -> Reply {
         &token_raw,
         &tools,
         is_manual_mcp,
+        reconnect_target(&disc).as_deref(),
     ) {
         Ok(saved) => {
             ctx.store.delete("app_discoveries", id);
@@ -4514,6 +4555,7 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
             &secret_json,
             &tools,
             is_manual,
+            reconnect_target(&disc).as_deref(),
         )?;
         Ok(())
     })();
@@ -4647,6 +4689,12 @@ fn check_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
     else {
         return Reply::error(404, "This connected account is unavailable.");
     };
+    if app.get("disconnectPending").and_then(Value::as_bool) == Some(true) {
+        return Reply::error(
+            409,
+            "This account is being removed. Retry its removal before checking it.",
+        );
+    }
     if let Ok(mut checks) = recent_checks().lock() {
         checks.retain(|_, at| at.elapsed() < CHECK_SPACING);
         if checks.contains_key(conn_id) {
@@ -4731,6 +4779,145 @@ fn text_at(value: &Value, pointer: &str) -> String {
         .to_string()
 }
 
+fn account_path(remote: &str) -> String {
+    format!(
+        "/v2/api/v3.1/connected_accounts/{}",
+        url_encode_component(remote)
+    )
+}
+
+fn is_missing(error: &str) -> bool {
+    error.contains("returned HTTP 404")
+}
+
+fn remote_account(store: &Store, origin: &str, remote: &str) -> Result<Option<Value>, String> {
+    match proxy_signed_request_timed(
+        store,
+        origin,
+        "GET",
+        &account_path(remote),
+        None,
+        ProxyTimeouts::Quick,
+    ) {
+        Ok(account) => Ok(Some(account)),
+        Err(error) if is_missing(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn revoke_remote(store: &Store, doc: &Value) -> Result<(), String> {
+    let remote = text(doc, "connectionId");
+    if remote.is_empty() {
+        return Ok(());
+    }
+    let origin = Some(text(doc, "proxyOrigin"))
+        .filter(|origin| !origin.is_empty())
+        .or_else(composio_proxy_origin)
+        .ok_or_else(|| "Composio proxy is not enabled in this environment.".to_string())?;
+    let user_id = load_or_create_proxy_identity(store)?.user_id;
+    let found = match remote_account(store, &origin, &remote)? {
+        Some(account) => account,
+        None => match remote_account(store, &origin, &remote)? {
+            Some(account) => account,
+            None => return Ok(()),
+        },
+    };
+    if text(&found, "id") != remote || text(&found, "user_id") != user_id {
+        return Err(
+            "The connection service reports this account as belonging to another installation, so Nod did not remove it."
+                .to_string(),
+        );
+    }
+    match proxy_signed_request_timed(
+        store,
+        &origin,
+        "DELETE",
+        &account_path(&remote),
+        None,
+        ProxyTimeouts::Quick,
+    ) {
+        Ok(_) => Ok(()),
+        Err(error) if is_missing(&error) => match remote_account(store, &origin, &remote) {
+            Ok(None) => Ok(()),
+            _ => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+fn forget_sessions(store: &Store, doc: &Value) {
+    let remote = text(doc, "connectionId");
+    if remote.is_empty() {
+        return;
+    }
+    let quoted = json!(remote).to_string();
+    let stale: Vec<(String, String)> = proxy_sessions()
+        .lock()
+        .map(|mut sessions| {
+            let keys: Vec<String> = sessions
+                .keys()
+                .filter(|key| key.contains(&quoted))
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| {
+                    let origin = key.split('|').next().unwrap_or_default().to_string();
+                    sessions.remove(&key).map(|(session, _)| (origin, session))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (origin, session) in stale {
+        delete_proxy_session(store, &origin, &session);
+    }
+}
+
+fn prune_discoveries(store: &Store, slug: Option<&str>) {
+    let stale: Vec<String> = store
+        .all("app_discoveries")
+        .into_iter()
+        .filter(|disc| {
+            slug.is_none_or(|slug| text(disc, "service") == slug)
+                && text(disc, "oauthStatus") != "connected"
+                && parse_iso(&text(disc, "expiresAt"))
+                    .is_some_and(|expires| expires <= crate::util::now())
+        })
+        .map(|disc| text(&disc, "id"))
+        .collect();
+    for id in &stale {
+        store.delete("app_discoveries", id);
+        store.delete("app_discovery_grants", id);
+    }
+    if !stale.is_empty()
+        && let Ok(mut attempts) = proxy_attempts().lock()
+    {
+        attempts.retain(|_, attempt| !stale.contains(&attempt.discovery_id));
+    }
+}
+
+fn clear_connection_references(store: &Store, connection_id: &str, slug: &str) {
+    let slug_remains = store
+        .all("apps")
+        .iter()
+        .any(|app| text(app, "slug") == slug && text(app, "id") != connection_id);
+    super::bots::forget_app(store, connection_id, slug, slug_remains);
+    for approval in store.matching_field("approvals", "status", &["pending".to_string()]) {
+        if text(&approval, "kind") == APPROVED_TOOL_KIND
+            && approval
+                .pointer("/action/connectionId")
+                .and_then(Value::as_str)
+                == Some(connection_id)
+        {
+            let _ = store.deny_approval_tx(
+                &text(&approval, "id"),
+                super::OWNER,
+                Some("The connected account was removed before this was approved."),
+            );
+        }
+    }
+    prune_discoveries(store, Some(slug));
+}
+
 fn disconnect_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
     if !is_valid_slug(slug) {
         return Reply::error(404, "This connected account is unavailable.");
@@ -4738,13 +4925,35 @@ fn disconnect_account(ctx: &Ctx, slug: &str, conn_id: &str) -> Reply {
     if !is_uuid(conn_id) {
         return Reply::error(400, "Check the connection request.");
     }
-    let Some(doc) = ctx.store.get("apps", conn_id) else {
+    let Some(mut doc) = ctx.store.get("apps", conn_id) else {
         return Reply::error(404, "This connected account is unavailable.");
     };
     if text(&doc, "slug") != slug || !owned_doc(&doc, ctx.owner) {
         return Reply::error(404, "This connected account is unavailable.");
     }
+    if text(&doc, "kind") == "composio_proxy" {
+        doc["revoked"] = json!(true);
+        doc["disconnectPending"] = json!(true);
+        doc["status"] = json!("disconnected");
+        if let Err(error) = ctx.store.put("apps", conn_id, &doc) {
+            return Reply::error(500, error);
+        }
+        if let Err(error) = revoke_remote(ctx.store, &doc) {
+            let reason = sign_in_failure(&error);
+            doc["lastError"] = json!(reason);
+            let _ = ctx.store.put("apps", conn_id, &doc);
+            notify_apps(ctx);
+            return Reply::error(
+                502,
+                format!(
+                    "The connection service did not remove this account, so it stays listed to try again: {reason}"
+                ),
+            );
+        }
+    }
+    forget_sessions(ctx.store, &doc);
     ctx.store.delete("apps", conn_id);
+    clear_connection_references(ctx.store, conn_id, slug);
     notify_apps(ctx);
     Reply::ok(json!({ "ok": true }))
 }
@@ -5380,9 +5589,12 @@ fn run_connected_call(
     input: Value,
     context: &CallContext,
 ) -> Result<Value, CallError> {
-    let conn = store
-        .get("apps", connection_id)
-        .ok_or_else(|| CallError::NotRun("Connected app account not found.".to_string()))?;
+    let conn = store.get("apps", connection_id).ok_or_else(|| {
+        CallError::NotRun(
+            "This connected account was disconnected. Ask the owner to connect it again."
+                .to_string(),
+        )
+    })?;
     if text(&conn, "kind") == "composio_proxy" {
         if account_inactive(&conn) {
             return Err(CallError::NotRun(INACTIVE_REFUSAL.to_string()));
@@ -10982,6 +11194,317 @@ pub(super) mod tests {
                 .filter(|entry| text(entry, "slug") == "linear")
                 .count(),
             1
+        );
+    }
+
+    const SLACK: &str = "6d2f1f55-1b7c-4f0a-8d54-5a0c8a2f9e01";
+
+    fn slack_account(store: &Store) {
+        store
+            .put(
+                "apps",
+                SLACK,
+                &json!({
+                    "id": SLACK,
+                    "connectionId": "ca-slack",
+                    "slug": "slack",
+                    "name": "Slack",
+                    "kind": "composio_proxy",
+                    "status": "connected"
+                }),
+            )
+            .unwrap();
+    }
+
+    fn disconnect(store: &Arc<Store>) -> Reply {
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
+        call(
+            store,
+            &live,
+            &runtime,
+            "POST",
+            &format!("/api/apps/slack/accounts/{SLACK}/disconnect"),
+            json!({}),
+        )
+    }
+
+    fn account_script(
+        owner: String,
+        script: Vec<(u16, Value)>,
+    ) -> impl Fn(&str, &Value) -> Option<(u16, Value)> + Send + 'static {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        move |path, _| {
+            path.ends_with("/connected_accounts/ca-slack").then(|| {
+                let at = step.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (status, body) = script
+                    .get(at)
+                    .cloned()
+                    .unwrap_or((500, json!({ "message": "Unexpected request" })));
+                (
+                    status,
+                    if body == json!("own") {
+                        json!({ "id": "ca-slack", "user_id": owner })
+                    } else {
+                        body
+                    },
+                )
+            })
+        }
+    }
+
+    fn methods(service: &FakeService) -> Vec<String> {
+        service
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _, _)| path.ends_with("/connected_accounts/ca-slack"))
+            .map(|(_, _, method)| method.clone())
+            .collect()
+    }
+
+    #[test]
+    fn removing_a_hosted_account_revokes_it_first_and_a_failed_removal_can_be_retried() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        slack_account(&store);
+        let owner = load_or_create_proxy_identity(&store).unwrap().user_id;
+        let approval = crate::api::approvals::request(
+            &store,
+            "thread-1",
+            APPROVED_TOOL_KIND,
+            "Slack: post message",
+            "Posts a message",
+            json!({ "connectionId": SLACK, "tool": "SLACK_SEND_MESSAGE", "input": { "text": "hi" } }),
+        )
+        .unwrap();
+        for (id, apps) in [
+            ("bot-a", json!([SLACK, "other"])),
+            ("bot-b", json!([SLACK])),
+        ] {
+            store
+                .put(
+                    "bots",
+                    id,
+                    &json!({ "id": id, "apps": apps, "revision": 1 }),
+                )
+                .unwrap();
+        }
+        let service = fake_service(
+            &store,
+            account_script(
+                owner,
+                vec![
+                    (200, json!("own")),
+                    (
+                        500,
+                        json!({ "error": "provider_unavailable", "message": "Upstream is down" }),
+                    ),
+                    (200, json!("own")),
+                    (200, json!({})),
+                ],
+            ),
+        );
+        let failed = disconnect(&store);
+        assert_eq!(failed.status, 502);
+        assert!(
+            text(&failed.body, "error").contains("Upstream is down"),
+            "{:?}",
+            failed.body
+        );
+        let kept = store.get("apps", SLACK).unwrap();
+        assert_eq!(kept["disconnectPending"], json!(true));
+        assert_eq!(kept["status"], json!("disconnected"));
+        assert!(text(&kept, "lastError").contains("Upstream is down"));
+        assert!(!usable_proxy_account(&kept) && !is_proxy_account(&kept));
+        assert_eq!(public_connection(&kept)["disconnectPending"], json!(true));
+        assert_eq!(
+            store.get("approvals", &text(&approval, "id")).unwrap()["status"],
+            json!("pending")
+        );
+
+        let retried = disconnect(&store);
+        assert_eq!(retried.status, 200, "{:?}", retried.body);
+        assert!(store.get("apps", SLACK).is_none());
+        assert_eq!(methods(&service), vec!["GET", "DELETE", "GET", "DELETE"]);
+        assert_eq!(
+            store.get("approvals", &text(&approval, "id")).unwrap()["status"],
+            json!("denied")
+        );
+        assert_eq!(
+            store.get("bots", "bot-a").unwrap()["apps"],
+            json!(["other"])
+        );
+        assert_eq!(store.get("bots", "bot-b").unwrap()["apps"], json!([SLACK]));
+    }
+
+    #[test]
+    fn an_account_that_is_not_this_installations_is_never_deleted_and_a_missing_one_needs_two_misses()
+     {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        slack_account(&store);
+        let owner = load_or_create_proxy_identity(&store).unwrap().user_id;
+        let foreign = fake_service(
+            &store,
+            account_script(
+                owner.clone(),
+                vec![(200, json!({ "id": "ca-slack", "user_id": "someone-else" }))],
+            ),
+        );
+        let refused = disconnect(&store);
+        assert_eq!(refused.status, 502);
+        assert!(text(&refused.body, "error").contains("another installation"));
+        assert_eq!(methods(&foreign), vec!["GET"]);
+        assert!(store.get("apps", SLACK).is_some());
+        drop(foreign);
+
+        let missing = || {
+            (
+                404,
+                json!({ "error": "not_found", "message": "No such account" }),
+            )
+        };
+        let gone = fake_service(
+            &store,
+            account_script(owner.clone(), vec![missing(), missing()]),
+        );
+        assert_eq!(disconnect(&store).status, 200);
+        assert_eq!(methods(&gone), vec!["GET", "GET"]);
+        assert!(store.get("apps", SLACK).is_none());
+        drop(gone);
+
+        slack_account(&store);
+        let raced = fake_service(
+            &store,
+            account_script(owner, vec![(200, json!("own")), missing(), missing()]),
+        );
+        assert_eq!(disconnect(&store).status, 200);
+        assert_eq!(methods(&raced), vec!["GET", "DELETE", "GET"]);
+        assert!(store.get("apps", SLACK).is_none());
+    }
+
+    fn test_ctx<'a>(
+        store: &'a Arc<Store>,
+        live: &'a Arc<Live>,
+        runtime: &'a Arc<RuntimeManager>,
+        query: &'a HashMap<String, String>,
+    ) -> Ctx<'a> {
+        Ctx {
+            method: "POST",
+            path: "/",
+            query,
+            body: json!({}),
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live,
+            runtime,
+            owner: "owner",
+        }
+    }
+
+    #[test]
+    fn reconnecting_a_bundled_app_replaces_its_account_and_a_second_one_needs_a_new_account() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
+        let query = HashMap::new();
+        let ctx = test_ctx(&store, &live, &runtime, &query);
+        let old = "0b7b5a54-5c43-4a33-9f2a-6d8b1d8a1f10";
+        store
+            .put("apps", old, &json!({
+                "id": old, "connectionId": old, "slug": "linear", "name": "Linear", "status": "connected",
+                "reconnectRequired": true, "lastError": "HTTP 401", "tools": ["old_tool"],
+                "accessPaths": [{ "kind": "mcp", "endpoint": "https://mcp.linear.test/mcp" }]
+            }))
+            .unwrap();
+        let start = |connection_id: Option<&str>, new_account: bool| {
+            start_connect(
+                &store,
+                "http://127.0.0.1:3000",
+                "owner",
+                "linear",
+                &StartRequest {
+                    return_to: "apps",
+                    connection_id,
+                    new_account,
+                    restarting: false,
+                },
+            )
+        };
+        assert_eq!(start(None, false).err().map(|error| error.0), Some(409));
+        let reconnect = start(Some(old), false).unwrap();
+        let discovery = store
+            .all("app_discoveries")
+            .into_iter()
+            .find(|disc| format!("/apps?connect={}", text(disc, "id")) == reconnect.url)
+            .unwrap();
+        assert_eq!(text(&discovery, "reconnectId"), old);
+        let path = json!({ "id": "p", "kind": "mcp", "endpoint": "https://mcp.linear.test/mcp", "auth": "oauth" });
+        let tools = vec![json!({ "name": "new_tool" })];
+        save_mcp_connection(
+            &ctx,
+            "linear",
+            "Linear",
+            "Linear",
+            &path,
+            "token-2",
+            &tools,
+            false,
+            reconnect_target(&discovery).as_deref(),
+        )
+        .unwrap();
+        let accounts = store.all("apps");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0]["id"], json!(old));
+        assert_eq!(accounts[0]["tools"], json!(["new_tool"]));
+        assert!(
+            accounts[0].get("reconnectRequired").is_none()
+                && accounts[0].get("lastError").is_none()
+        );
+        assert!(start(None, true).is_ok());
+        save_mcp_connection(
+            &ctx, "linear", "Linear", "Linear", &path, "token-3", &tools, false, None,
+        )
+        .unwrap();
+        assert_eq!(store.all("apps").len(), 2);
+    }
+
+    #[test]
+    fn an_old_unfinished_sign_in_is_swept_when_a_new_one_starts() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let past = iso(crate::util::now() - ChronoDuration::minutes(30));
+        let future = iso(crate::util::now() + ChronoDuration::minutes(5));
+        for (id, expires, status) in [
+            ("old", &past, "pending"),
+            ("done", &past, "connected"),
+            ("live", &future, "pending"),
+        ] {
+            store.put("app_discoveries", id, &json!({ "id": id, "service": "n8n", "oauthStatus": status, "expiresAt": expires })).unwrap();
+            store
+                .put("app_discovery_grants", id, &json!({ "id": id }))
+                .unwrap();
+        }
+        start_connect(
+            &store,
+            "http://127.0.0.1:3000",
+            "owner",
+            "linear",
+            &StartRequest {
+                return_to: "apps",
+                connection_id: None,
+                new_account: false,
+                restarting: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            store.get("app_discoveries", "old").is_none()
+                && store.get("app_discovery_grants", "old").is_none()
+        );
+        assert!(
+            store.get("app_discoveries", "done").is_some()
+                && store.get("app_discoveries", "live").is_some()
         );
     }
 }

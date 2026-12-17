@@ -252,7 +252,7 @@ export function AppAccountManager({
                     )}
                   </div>
                   <div className="app-account-actions">
-                    {onCheck && (
+                    {onCheck && !account.disconnectPending && (
                       <Button
                         variant="ghost"
                         size="icon"
@@ -396,7 +396,11 @@ export function AppAccountManager({
           </DialogTitle>
           <DialogDescription data-analytics-private>
             {selected && accountLabel(selected)}
-            <span>Nod will lose access to this account. You can connect it again later.</span>
+            <span>
+              {selected?.disconnectPending
+                ? 'This account is already cut off in Nod. Removing it at the connection service did not finish, so try again.'
+                : 'Nod will lose access to this account. You can connect it again later.'}
+            </span>
           </DialogDescription>
           {disconnectError && (
             <div data-analytics-private>
@@ -418,7 +422,11 @@ export function AppAccountManager({
               disabled={disconnecting}
               onClick={() => void disconnect()}
             >
-              {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+              {disconnecting
+                ? 'Disconnecting…'
+                : selected?.disconnectPending
+                  ? 'Retry removal'
+                  : 'Disconnect'}
             </Button>
           </div>
         </DialogContent>

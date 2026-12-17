@@ -175,6 +175,26 @@ pub fn tool_allowed(bot: &Value, tool: &str) -> bool {
     }
 }
 
+pub fn forget_app(store: &Store, connection_id: &str, slug: &str, slug_remains: bool) {
+    for mut bot in store.all("bots") {
+        let apps = allowlist_of(&bot, "apps");
+        let kept: Vec<&String> = apps
+            .iter()
+            .filter(|entry| *entry != connection_id && (slug_remains || *entry != slug))
+            .collect();
+        if kept.is_empty() || kept.len() == apps.len() {
+            continue;
+        }
+        bot["apps"] = json!(kept);
+        bot["revision"] = json!(bot["revision"].as_u64().unwrap_or(0) + 1);
+        bot["updatedAt"] = json!(iso_now());
+        let id = text(&bot, "id");
+        if let Err(error) = store.put("bots", &id, &bot) {
+            eprintln!("Could not drop a removed app from a bot's apps list: {error}");
+        }
+    }
+}
+
 pub fn app_allowed(bot: &Value, connection_id: &str, connection: &Value) -> bool {
     if text(bot, "role") == "main" {
         return true;
