@@ -1327,8 +1327,7 @@ pub fn tool(
     let action = args
         .get("action")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
+        .unwrap_or_default();
     if !TOOL_ACTIONS.contains(&action) {
         return tool_failure(format!(
             "The private browser does not support that action. Use one of: {}.",

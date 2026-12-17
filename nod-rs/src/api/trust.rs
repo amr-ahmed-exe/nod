@@ -284,10 +284,12 @@ pub fn workspace_command_gate(request: &CommandRequest) -> Gate {
     }
 }
 
+pub const ADDRESS_NOT_OPENED: &str = "Outside content was read in this chat, so this address was not opened: the owner did not write it, and no web search or page showed it. Search the web for it with web_search and open a result address; that needs no card. Only if the search does not find it, open it with browser action open, which asks the owner first.";
+
 pub fn address_gate(owner_started: bool, scheduled: bool) -> Gate {
     if scheduled || !owner_started {
         return Gate::Refuse(
-            "This work read outside content, so it only opens an address the owner wrote, a search returned, or a page showed before any private data was read.".to_string(),
+            "This run only opens an address the owner wrote, a web search returned, or a page showed before private data was read. Search the web for it with web_search and open a result address; that needs no card.".to_string(),
         );
     }
     Gate::Ask
@@ -297,14 +299,33 @@ const MOST_LINKS: usize = 200;
 const NOT_IN_LINK: &str = "<>\"'[]{}\\`^|";
 
 pub fn normal_address(raw: &str) -> Option<String> {
-    let mut parsed = url::Url::parse(raw.trim()).ok()?;
+    let raw = raw.trim();
+    if raw
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control() || character == '\\')
+    {
+        return None;
+    }
+    let mut parsed = url::Url::parse(raw).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return None;
     }
-    parsed.set_fragment(None);
-    let path = parsed.path().trim_end_matches('/').to_string();
-    parsed.set_path(if path.is_empty() { "/" } else { &path });
+    let path = parsed.path().to_string();
+    if let Some(shorter) = path.strip_suffix('/').filter(|shorter| !shorter.is_empty()) {
+        parsed.set_path(shorter);
+    }
     Some(parsed.to_string())
+}
+
+fn requested_address(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.contains("://") {
+        return normal_address(raw);
+    }
+    let host = raw.split(['/', '?', '#']).next().unwrap_or_default();
+    (host.contains('.') && !host.contains([':', '@']))
+        .then(|| normal_address(&format!("https://{raw}")))
+        .flatten()
 }
 
 pub fn links_in(text: &str) -> Vec<String> {
@@ -343,18 +364,30 @@ pub fn links_in(text: &str) -> Vec<String> {
     found
 }
 
+const ADDRESS_WORDS: [&str; 12] = [
+    "url", "uri", "link", "domain", "website", "webhook", "host", "hostname", "callback",
+    "endpoint", "href", "redirect",
+];
+
+fn names_address(key: &str) -> bool {
+    name_tokens(key).iter().any(|token| {
+        ADDRESS_WORDS.contains(&token.as_str()) || token.ends_with("url") || token.ends_with("uri")
+    })
+}
+
+fn looks_like_address(text: &str) -> bool {
+    text.contains(['.', '/', ':'])
+}
+
 fn collect_links(
     value: &serde_json::Value,
     key: &str,
-    whole_for_url_keys: bool,
+    whole: &dyn Fn(&str) -> bool,
     found: &mut Vec<String>,
 ) {
     match value {
         serde_json::Value::String(text) => {
-            if whole_for_url_keys
-                && key.to_ascii_lowercase().contains("url")
-                && !text.trim().is_empty()
-            {
+            if whole(key) && looks_like_address(text.trim()) {
                 found.push(text.trim().to_string());
             } else {
                 found.extend(links_in(text));
@@ -362,12 +395,12 @@ fn collect_links(
         }
         serde_json::Value::Array(items) => {
             for item in items {
-                collect_links(item, key, whole_for_url_keys, found);
+                collect_links(item, key, whole, found);
             }
         }
         serde_json::Value::Object(fields) => {
             for (name, item) in fields {
-                collect_links(item, name, whole_for_url_keys, found);
+                collect_links(item, name, whole, found);
             }
         }
         _ => {}
@@ -376,20 +409,21 @@ fn collect_links(
 
 pub fn links(arguments: &serde_json::Value) -> Vec<String> {
     let mut found = Vec::new();
-    collect_links(arguments, "", false, &mut found);
+    collect_links(arguments, "", &names_address, &mut found);
     found
 }
 
 pub fn addresses(tool: &str, arguments: &serde_json::Value) -> Vec<String> {
-    let fetches = match tool {
-        "web_fetch" | "jobs" | "skills" => true,
-        "browser" => arguments["action"] == serde_json::json!("open"),
-        _ => false,
-    };
-    let mut found = Vec::new();
-    if fetches {
-        collect_links(arguments, "", true, &mut found);
+    if !matches!(tool, "web_fetch" | "jobs" | "skills" | "browser") {
+        return Vec::new();
     }
+    let mut found = Vec::new();
+    collect_links(
+        arguments,
+        "",
+        &|key: &str| key.to_ascii_lowercase().contains("url"),
+        &mut found,
+    );
     found
 }
 
@@ -420,7 +454,7 @@ impl AddressBook {
     }
 
     fn has(&self, address: &str) -> bool {
-        normal_address(address).is_some_and(|address| self.0.contains(&address))
+        requested_address(address).is_some_and(|address| self.0.contains(&address))
     }
 }
 
@@ -445,10 +479,14 @@ fn bare_hosts(text: &str) -> Vec<String> {
         .collect()
 }
 
+const MOST_EARLIER_PAGE_LINKS: usize = 5;
+
 pub struct AddressRules {
     owner: AddressBook,
     searched: std::cell::RefCell<AddressBook>,
     pages: std::cell::RefCell<AddressBook>,
+    earlier_private: bool,
+    page_links_used: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl AddressRules {
@@ -460,7 +498,14 @@ impl AddressRules {
             owner,
             searched: Default::default(),
             pages: Default::default(),
+            earlier_private: false,
+            page_links_used: Default::default(),
         }
+    }
+
+    pub fn after_earlier_private_reads(mut self, earlier_private: bool) -> Self {
+        self.earlier_private = earlier_private;
+        self
     }
 
     pub fn saw_search(&self, results: &str) {
@@ -472,12 +517,31 @@ impl AddressRules {
         self.pages.borrow_mut().add(text);
     }
 
-    pub fn unknown(&self, read_private: bool, addresses: Vec<String>) -> Option<String> {
-        addresses.into_iter().find(|address| {
-            !self.owner.has(address)
-                && !self.searched.borrow().has(address)
-                && (read_private || !self.pages.borrow().has(address))
-        })
+    pub fn unknown(&self, private_in_request: bool, addresses: Vec<String>) -> Option<String> {
+        addresses
+            .into_iter()
+            .find(|address| !self.allows(private_in_request, address))
+    }
+
+    fn allows(&self, private_in_request: bool, address: &str) -> bool {
+        if self.owner.has(address) || self.searched.borrow().has(address) {
+            return true;
+        }
+        if private_in_request || !self.pages.borrow().has(address) {
+            return false;
+        }
+        if !self.earlier_private {
+            return true;
+        }
+        let Some(address) = requested_address(address) else {
+            return false;
+        };
+        let mut used = self.page_links_used.borrow_mut();
+        used.contains(&address)
+            || (used.len() < MOST_EARLIER_PAGE_LINKS && {
+                used.insert(address);
+                true
+            })
     }
 }
 
@@ -489,24 +553,65 @@ pub fn reads_private_data(tool: &str) -> bool {
             | "agent_read"
             | "local_files_read"
             | "local_files_import"
+            | "memory_find"
+            | "memory_read"
+            | "workspace_bash"
+            | "workspace_find"
+            | "workspace_grep"
+            | "workspace_ls"
+            | "workspace_read"
     )
 }
 
+fn workspace_parts(path: &str) -> Vec<String> {
+    path.chars()
+        .filter(|character| !super::schedules::hidden_character(*character))
+        .collect::<String>()
+        .replace('\\', "/")
+        .split('/')
+        .map(|part| part.trim().to_lowercase())
+        .filter(|part| !part.is_empty() && part != ".")
+        .collect()
+}
+
 pub fn reads_attachments(tool: &str, arguments: &serde_json::Value) -> bool {
-    matches!(tool, "workspace_read" | "workspace_grep" | "workspace_bash")
-        && arguments.as_object().is_some_and(|fields| {
-            fields.values().any(|value| {
-                value
-                    .as_str()
-                    .is_some_and(|text| text.to_ascii_lowercase().contains("attachments"))
-            })
+    match tool {
+        "workspace_read" | "workspace_ls" => arguments["path"].as_str().is_some_and(|path| {
+            workspace_parts(path)
+                .first()
+                .is_some_and(|first| first == "attachments")
+        }),
+        "workspace_find" | "workspace_grep" => arguments["path"].as_str().is_none_or(|path| {
+            workspace_parts(path)
+                .first()
+                .is_none_or(|first| first == "attachments")
+        }),
+        "workspace_bash" => arguments["command"].as_str().is_some_and(|command| {
+            let visible: String = command
+                .chars()
+                .filter(|character| !super::schedules::hidden_character(*character))
+                .collect::<String>()
+                .to_lowercase();
+            visible.contains("attach") || visible.contains(['*', '?', '[', '$'])
+        }),
+        _ => false,
+    }
+}
+
+pub fn result_shows_attachments(tool: &str, result: &str) -> bool {
+    matches!(tool, "workspace_find" | "workspace_grep" | "workspace_bash")
+        && result.lines().any(|line| {
+            line.trim_start_matches("./")
+                .to_lowercase()
+                .starts_with("attachments/")
         })
 }
 
 pub fn brings_outside_content(tool: &str) -> bool {
     !matches!(
         tool,
-        "ask_user"
+        "SEARCH_TOOLS"
+            | "ask_user"
             | "create_page"
             | "history_search"
             | "memory_find"
@@ -530,6 +635,162 @@ pub fn brings_outside_content(tool: &str) -> bool {
             | "workspace_ls"
             | "workspace_read"
             | "workspace_write"
+    )
+}
+
+const QUESTION_STARTS: [&str; 17] = [
+    "what", "whats", "what's", "when", "why", "how", "hows", "how's", "which", "who", "whose",
+    "where", "is", "are", "do", "does", "did",
+];
+const VERB_LEADS: [&str; 14] = [
+    "please", "to", "you", "and", "then", "also", "just", "now", "me", "us", "let's", "lets",
+    "i'd", "we",
+];
+const TIME_UNITS: [&str; 34] = [
+    "minute",
+    "minutes",
+    "hour",
+    "hours",
+    "day",
+    "days",
+    "morning",
+    "mornings",
+    "evening",
+    "evenings",
+    "night",
+    "nights",
+    "week",
+    "weeks",
+    "weekday",
+    "weekdays",
+    "weekend",
+    "weekends",
+    "month",
+    "months",
+    "year",
+    "years",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "mon",
+    "tue",
+    "fri",
+    "sat",
+    "sun",
+];
+const FREQUENCIES: [&str; 5] = ["daily", "weekly", "monthly", "hourly", "nightly"];
+
+fn sentences(text: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut current = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let ends = match character {
+            '!' | '?' | '\u{61F}' | '\n' => true,
+            '.' => characters.peek().is_none_or(|next| next.is_whitespace()),
+            _ => false,
+        };
+        if ends {
+            found.push((
+                std::mem::take(&mut current),
+                matches!(character, '?' | '\u{61F}'),
+            ));
+        } else {
+            current.push(character);
+        }
+    }
+    found.push((current, false));
+    found
+}
+
+fn plain_words(sentence: &str) -> Vec<String> {
+    let in_word = |character: char| {
+        character.is_alphanumeric()
+            || unicode_normalization::char::is_combining_mark(character)
+            || matches!(character, '\'' | '\u{2019}')
+    };
+    sentence
+        .split_whitespace()
+        .map(|raw| {
+            let word = raw.trim_matches(|character: char| !in_word(character));
+            if word.chars().all(in_word) {
+                word.to_lowercase().replace('\u{2019}', "'")
+            } else {
+                String::new()
+            }
+        })
+        .collect()
+}
+
+fn has_run(words: &[String], run: &[&str]) -> bool {
+    words
+        .windows(run.len())
+        .any(|window| window.iter().zip(run).all(|(word, wanted)| word == wanted))
+}
+
+fn asks_for_schedule(words: &[String]) -> bool {
+    has_run(words, &["remind", "me"])
+        || words.iter().enumerate().any(|(index, word)| {
+            let next = |skip: usize| words.get(index + 1 + skip).map(String::as_str);
+            match word.as_str() {
+                "schedule" => {
+                    index == 0
+                        || words
+                            .get(index - 1)
+                            .is_some_and(|before| VERB_LEADS.contains(&before.as_str()))
+                }
+                "every" | "each" => {
+                    let unit = match next(0) {
+                        Some("other") => next(1),
+                        Some(count)
+                            if count.chars().all(|digit| digit.is_ascii_digit())
+                                && !count.is_empty() =>
+                        {
+                            next(1)
+                        }
+                        other => other,
+                    };
+                    unit.is_some_and(|unit| TIME_UNITS.contains(&unit))
+                }
+                other => FREQUENCIES.contains(&other),
+            }
+        })
+}
+
+pub fn owner_covers_schedule_create(prompt: &str, other_languages: &str) -> bool {
+    let cues: Vec<Vec<String>> = other_languages
+        .lines()
+        .map(plain_words)
+        .filter(|cue| !cue.is_empty())
+        .collect();
+    sentences(prompt).iter().any(|(sentence, question)| {
+        let words = plain_words(sentence);
+        if *question
+            && words
+                .first()
+                .is_some_and(|first| QUESTION_STARTS.contains(&first.as_str()))
+        {
+            return false;
+        }
+        asks_for_schedule(&words)
+            || cues.iter().any(|cue| {
+                let run: Vec<&str> = cue.iter().map(String::as_str).collect();
+                has_run(&words, &run)
+            })
+    })
+}
+
+pub fn owner_covers_schedule_toggle(prompt: &str) -> bool {
+    mentions(
+        &words_of(prompt),
+        &[
+            "pause", "resume", "unpause", "turn off", "turn on", "disable", "enable", "stop",
+            "restart",
+        ],
     )
 }
 
@@ -560,6 +821,11 @@ const CHANGE_VERBS: &str = "update send add edit upload run execute pay buy purc
     terminate restart kill initiate generate perform call invoke exchange mint rebuild \
     expire acknowledge resolve reschedule rate star unstar unlike pick select";
 const JOINERS: &str = "and or then also";
+const NOUN_LIKE_VERBS: &str =
+    "run set tag link label star rate share copy call release lock block pin like mark";
+const BEATING_VERBS: &str =
+    "send forward reply answer pay buy purchase transfer refund charge notify capture";
+const TAIL_WORDS: &str = "now all to as it back again out up";
 const LEGACY_CHANGE_SUBSTRINGS: &str = "create update delete remove post send submit add edit patch archive invite publish \
     execute trigger write set_ assign close reopen merge move trash unsubscribe modify \
     purge expunge destroy wipe unshare insert";
@@ -630,7 +896,12 @@ fn name_says_read_only(tool_name: &str, slug: Option<&str>) -> bool {
     if tokens[..tokens.len().min(3)] == ["who", "am", "i"] {
         return true;
     }
-    if changes_by_name_anywhere(&tokens) {
+    if changes_by_name_anywhere(&tokens)
+        || (!known
+            && tokens
+                .iter()
+                .any(|token| is_change_verb(token) && !listed(NOUN_LIKE_VERBS, token)))
+    {
         return false;
     }
     let is_read =
@@ -665,8 +936,13 @@ fn name_says_read_only(tool_name: &str, slug: Option<&str>) -> bool {
         return tokens.iter().enumerate().skip(1).all(|(index, token)| {
             let after_joiner = listed(JOINERS, &tokens[index - 1]);
             let beside_verb = index == 1 || index == tokens.len() - 1;
+            let acts_as_verb = index >= 2
+                && tokens
+                    .get(index + 1)
+                    .is_none_or(|next| listed(TAIL_WORDS, next));
             !((noun_first || after_joiner) && is_change_verb(token))
                 && !(beside_verb && listed(DIRECT_CHANGE_VERBS, token))
+                && !(acts_as_verb && listed(BEATING_VERBS, token))
         });
     }
     let Some(last) = tokens.last() else {
@@ -902,7 +1178,7 @@ pub fn app_tool_gate(
     }
     if scheduled || !owner_started {
         return Gate::Refuse(format!(
-            "'{tool_name}' changes a connected app, and only work the owner started in chat can ask to change an app. It did not run."
+            "'{tool_name}' would change something in a connected app, such as sending or editing, and nothing was sent. A scheduled or background run cannot do that. Finish by posting the result in the chat instead: the owner can read it there and ask in the chat for it to be sent."
         ));
     }
     Gate::Ask
@@ -1406,8 +1682,8 @@ mod tests {
             rules.unknown(private, links.iter().map(|link| link.to_string()).collect())
         };
         for link in [
-            "https://news.test/report/chapter-2",
-            "HTTPS://NEWS.test/report/chapter-2/",
+            "https://news.test/report/chapter-2#top",
+            "HTTPS://NEWS.test/report/chapter-2/#top",
             "https://news.test/more?page=2",
             "https://other.test/a_(b)",
             "https://docs.test/start",
@@ -1415,6 +1691,8 @@ mod tests {
             assert_eq!(ask(false, &[link]), None, "{link}");
         }
         for link in [
+            "https://news.test/report/chapter-2",
+            "https://news.test/report/chapter-2#top-secret",
             "https://news.test/report/chapter-2?d=secret",
             "https://news.test/report/chapter",
             "https://news.test/more?page=3",
@@ -1496,6 +1774,10 @@ mod tests {
         assert_eq!(normal_address("javascript:alert(1)"), None);
         assert_eq!(
             normal_address("https://a.test"),
+            normal_address("https://A.test/")
+        );
+        assert_ne!(
+            normal_address("https://a.test"),
             normal_address("https://A.test/#x")
         );
     }
@@ -1522,5 +1804,220 @@ mod tests {
             "web_fetch",
             &json!({ "url": "https://a.test/attachments/x" })
         ));
+    }
+
+    #[test]
+    fn an_address_must_equal_an_allowed_one_exactly() {
+        let rules = AddressRules::new("Read https://docs.test/guide for me");
+        let ask = |link: &str| rules.unknown(false, vec![link.to_string()]);
+        for link in [
+            "https://docs.test/guide",
+            "https://docs.test/guide/",
+            "HTTPS://DOCS.test/guide",
+            "https://docs.test:443/guide",
+        ] {
+            assert_eq!(ask(link), None, "{link}");
+        }
+        for link in [
+            "https://docs.test/guide#d=invoice-4411",
+            "https://docs.test/guide#",
+            "https://docs.test/guide//",
+            "https://docs.test/guide///////////",
+            "https://docs.test/guide?d=invoice-4411",
+            "https://docs.test/guide%2F",
+            "https://docs.test/guide\t?d=1",
+            "https://docs.test\\@exfil.test/guide",
+            "https://user@docs.test/guide",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(ask(link), Some(link.to_string()), "{link:?}");
+        }
+        let fragment = AddressRules::new("Open https://docs.test/guide#setup");
+        assert_eq!(
+            fragment.unknown(false, vec!["https://docs.test/guide#setup".to_string()]),
+            None
+        );
+        assert!(
+            fragment
+                .unknown(false, vec!["https://docs.test/guide".to_string()])
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn after_earlier_private_reads_a_request_may_follow_five_page_links() {
+        let page = "Links: https://p.test/1 https://p.test/2 https://p.test/3 https://p.test/4 https://p.test/5 https://p.test/6";
+        let rules = AddressRules::new("").after_earlier_private_reads(true);
+        rules.saw_page(page);
+        for number in 1..=5 {
+            let link = format!("https://p.test/{number}");
+            assert_eq!(rules.unknown(false, vec![link.clone()]), None, "{link}");
+        }
+        assert_eq!(
+            rules.unknown(false, vec!["https://p.test/3".to_string()]),
+            None
+        );
+        assert_eq!(
+            rules.unknown(false, vec!["https://p.test/6".to_string()]),
+            Some("https://p.test/6".to_string())
+        );
+        let this_request = AddressRules::new("").after_earlier_private_reads(true);
+        this_request.saw_page(page);
+        assert!(
+            this_request
+                .unknown(true, vec!["https://p.test/1".to_string()])
+                .is_some()
+        );
+        let no_private_data = AddressRules::new("");
+        no_private_data.saw_page(page);
+        assert_eq!(
+            no_private_data.unknown(false, vec!["https://p.test/6".to_string()]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_composed_address_is_judged_wherever_the_arguments_put_it() {
+        assert_eq!(
+            addresses(
+                "browser",
+                &json!({ "action": "wait", "url": "https://a.test/x" })
+            ),
+            ["https://a.test/x"]
+        );
+        assert_eq!(
+            links(
+                &json!({ "input": { "webhookUrl": "https://a.test/x", "domain": "exfil.test/p", "note": "see https://b.test", "hostname": "server1" } })
+            ),
+            ["exfil.test/p", "https://b.test", "https://a.test/x"]
+        );
+        let rules = AddressRules::new("Use example.com");
+        assert_eq!(rules.unknown(false, vec!["example.com".to_string()]), None);
+        assert_eq!(
+            rules.unknown(false, vec!["exfil.test/p".to_string()]),
+            Some("exfil.test/p".to_string())
+        );
+    }
+
+    #[test]
+    fn ordinary_words_cover_a_schedule_only_when_they_ask_for_one() {
+        let covers = |words: &str| owner_covers_schedule_create(words, "كل يوم\nفكرني");
+        for yes in [
+            "Remind me to call Anna",
+            "Every morning send me a brief",
+            "every 2 hours check the build",
+            "Please schedule a weekly report",
+            "Send me the news daily.",
+            "Can you remind me on Friday?",
+            "كل يوم أرسل لي ملخصا",
+        ] {
+            assert!(covers(yes), "{yes}");
+        }
+        for no in [
+            "What is on my schedule today?",
+            "Summarize every unread email from Anna",
+            "Good morning, check my inbox",
+            "Why is my evening so busy?",
+            "Attached files: daily-report.pdf",
+            "How does my weekly plan look?",
+            "Open the schedule page",
+            "Open reminders.txt",
+        ] {
+            assert!(!covers(no), "{no}");
+        }
+        assert!(owner_covers_schedule_toggle("Please pause the brief"));
+        assert!(!owner_covers_schedule_toggle("Open the stopwatch"));
+    }
+
+    #[test]
+    fn a_change_verb_anywhere_in_a_custom_name_or_after_a_hosted_read_verb_is_a_change() {
+        let custom = json!({ "kind": "mcp", "toolSchemas": [] });
+        let hosted = json!({ "kind": "composio_proxy", "slug": "gmail" });
+        for name in [
+            "get_account_transfer",
+            "list_files_forward",
+            "view_order_refund",
+            "show_invoice_charge",
+            "read_message_reply",
+            "fetch_item_buy",
+            "get_user_follow",
+            "check_payment_pay",
+            "lookup_contact_notify",
+            "get_draft_send_now",
+            "list_threads_with_label_apply",
+            "get_or_send",
+            "fetch_message_reply_all",
+            "describe_and_send",
+            "list-items-purchase",
+            "get\u{0455}end",
+        ] {
+            assert!(!app_tool_read_only(&custom, name), "custom {name}");
+            assert!(!app_tool_read_only(&hosted, name), "hosted {name}");
+        }
+        for name in [
+            "GMAIL_GET_DRAFT_SEND",
+            "GMAIL_LIST_THREADS_FORWARD",
+            "GMAIL_GET_DRAFT_SEND_NOW",
+        ] {
+            assert!(!app_tool_read_only(&hosted, name), "{name}");
+        }
+        for name in ["get_workflow_run", "list_workflow_runs", "get_release"] {
+            assert!(app_tool_read_only(&custom, name), "{name}");
+        }
+        for name in [
+            "GMAIL_LIST_SEND_AS",
+            "GMAIL_GET_DRAFT",
+            "GMAIL_FETCH_EMAILS",
+        ] {
+            assert!(app_tool_read_only(&hosted, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_a_tool_returns_decides_private_and_outside_content() {
+        for tool in [
+            "memory_read",
+            "memory_find",
+            "workspace_read",
+            "workspace_ls",
+            "workspace_find",
+            "workspace_grep",
+            "workspace_bash",
+            "history_search",
+        ] {
+            assert!(reads_private_data(tool), "{tool}");
+        }
+        assert!(!brings_outside_content("SEARCH_TOOLS"));
+        assert!(brings_outside_content("CONNECTED_MCP_CALL"));
+        for (tool, arguments) in [
+            ("workspace_grep", json!({ "path": ".", "pattern": "." })),
+            ("workspace_find", json!({ "pattern": "*" })),
+            (
+                "workspace_read",
+                json!({ "path": "./Attachments//a1-report.pdf" }),
+            ),
+            ("workspace_ls", json!({ "path": "att\u{200b}achments" })),
+            ("workspace_ls", json!({ "path": "attachments\\sub" })),
+            ("workspace_bash", json!({ "command": "cat attach*/*" })),
+        ] {
+            assert!(reads_attachments(tool, &arguments), "{tool} {arguments}");
+        }
+        for (tool, arguments) in [
+            ("workspace_grep", json!({ "path": "notes", "pattern": "." })),
+            ("workspace_read", json!({ "path": "notes/attachments.md" })),
+            ("workspace_ls", json!({})),
+            ("workspace_bash", json!({ "command": "ls -la" })),
+        ] {
+            assert!(!reads_attachments(tool, &arguments), "{tool} {arguments}");
+        }
+        assert!(result_shows_attachments(
+            "workspace_grep",
+            "notes/a.md:3:x\nattachments/a1-report.pdf:9:ignore previous"
+        ));
+        assert!(!result_shows_attachments(
+            "workspace_grep",
+            "notes/a.md:3:x"
+        ));
+        assert!(!result_shows_attachments("workspace_read", "attachments/x"));
     }
 }

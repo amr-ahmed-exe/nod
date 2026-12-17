@@ -5747,6 +5747,15 @@ fn app_tool_matches(
     ranked.into_iter().map(|(_, tool)| tool).collect()
 }
 
+pub fn search_reaches_custom_server(store: &Store, owner: &str, connection_filter: &str) -> bool {
+    store.all("apps").into_iter().any(|app| {
+        owned_doc(&app, owner)
+            && text(&app, "status") == "connected"
+            && !is_proxy_account(&app)
+            && (connection_filter.is_empty() || text(&app, "id") == connection_filter)
+    })
+}
+
 pub fn search_connected_tools(
     store: &Store,
     owner: &str,
@@ -9940,5 +9949,44 @@ mod tests {
         assert!(scheduled["incomplete"].as_str().unwrap().contains("paused"));
         assert!(filtered["error"].as_str().unwrap().contains("paused"));
         assert!(filtered["tools"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_tool_search_reaches_a_custom_server_only_when_one_is_connected_and_in_scope() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "apps",
+                "hosted",
+                &json!({ "id": "hosted", "kind": "composio_proxy", "slug": "gmail", "status": "connected" }),
+            )
+            .unwrap();
+        assert!(!search_reaches_custom_server(
+            &store,
+            super::super::OWNER,
+            ""
+        ));
+        store
+            .put(
+                "apps",
+                "custom",
+                &json!({ "id": "custom", "kind": "mcp", "slug": "mine", "status": "connected" }),
+            )
+            .unwrap();
+        assert!(search_reaches_custom_server(
+            &store,
+            super::super::OWNER,
+            ""
+        ));
+        assert!(search_reaches_custom_server(
+            &store,
+            super::super::OWNER,
+            "custom"
+        ));
+        assert!(!search_reaches_custom_server(
+            &store,
+            super::super::OWNER,
+            "hosted"
+        ));
     }
 }
