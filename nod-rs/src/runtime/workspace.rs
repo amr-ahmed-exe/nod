@@ -13,32 +13,40 @@ const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
 const DOCKER_FAILED: i32 = 125;
 const SYSTEM_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const OFFLINE_PATH: &str =
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/node/.local/bin";
+const OFFLINE_HOME: &str = "/tmp/nod-home";
 const KEEP_KIB: u64 = 262_144;
+const KEEP_FOLDER: &str = "/var/tmp/nod-keep";
+const SUBPATH_API: (u32, u32) = (1, 45);
+const DOCUMENT_SECONDS: u64 = 45;
+const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
 const KEEP: &str = r#"set -e
-copy=/var/tmp/nod-keep
-rm -rf -- "$copy"
-size=$(du -sk -- /workspace | cut -f1)
-if [ "$size" -gt "$1" ]; then echo "The workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
-mkdir -p -- "$copy"
-cp -a -- /workspace/. "$copy/""#;
-const RESTORE: &str = r#"copy=/var/tmp/nod-keep
-cd -- "$copy" || exit 8
+base=/var/tmp/nod-keep
+mkdir -p -- "$base"
+find "$base" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf -- {} + 2>/dev/null || true
+size=$(du -sk -- "$2" | cut -f1)
+if [ "$size" -gt "$1" ]; then echo "This chat's workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
+mkdir -p -- "$3"
+cp -a -- "$2/." "$3/""#;
+const RESTORE: &str = r#"cd -- "$2" || exit 8
 status=0
 find . \( -type f -o -type l \) | while IFS= read -r file; do
   name=${file#./}
-  walk=/workspace
+  walk=$1
   rest=$name
   while [ "${rest#*/}" != "$rest" ]; do
     walk=$walk/${rest%%/*}
     rest=${rest#*/}
     if [ -L "$walk" ] || { [ -e "$walk" ] && [ ! -d "$walk" ]; }; then rm -f -- "$walk"; fi
   done
-  if [ ! -e "/workspace/$name" ] && [ ! -L "/workspace/$name" ]; then
-    mkdir -p -- "$walk" && cp -a -- "$file" "/workspace/$name" && printf '%s\n' "$name" || exit 9
+  if [ ! -e "$1/$name" ] && [ ! -L "$1/$name" ]; then
+    mkdir -p -- "$walk" && cp -a -- "$file" "$1/$name" && printf '%s\n' "$name" || exit 9
   fi
 done || status=$?
-cd / && rm -rf -- "$copy"
+cd / && rm -rf -- "$2"
 exit $status"#;
+const PREPARE: &str = r#"mkdir -p -- "$1" || { echo "Could not prepare the workspace folder." >&2; exit 5; }"#;
 pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
@@ -54,12 +62,12 @@ const FILE: &str = r#"[ -e "$target" ] || { echo "No file exists at $target." >&
 const PATTERN: &str = r#"printf '\n' | grep -e "$3" >/dev/null 2>&1
 [ $? -le 1 ] || { echo "The pattern is not a valid regular expression. Escape its special characters to find them as text." >&2; exit 4; }"#;
 
-const READ: &str = r#"awk -v first="$3" -v last="$4" '
+const READ_AWK: &str = r#"awk -v first="$3" -v last="$4" '
 NR >= first && NR <= last { printf "%d\t%s\n", NR, $0 }
 END {
     if (NR < first) printf "[The file has %d lines, so there is nothing from line %d.]\n", NR, first
     else if (NR > last) printf "[Lines %d to %d of %d. Read from start %d for more.]\n", first, last, NR, last + 1
-}' "$target""#;
+}'"#;
 
 const LIMITED: &str = r#"awk -v most="$4" '
 NR <= most { print }
@@ -246,6 +254,7 @@ pub enum WorkspaceQuery<'a> {
     Bash {
         command: &'a str,
         network: bool,
+        keep: bool,
     },
     Export {
         path: &'a str,
@@ -293,29 +302,41 @@ impl RuntimeManager {
         let container = docker.workspace_name(&identity);
         let root = format!("/workspace/{thread}");
 
-        let mkdir = docker.run(
-            &[
-                "exec",
-                "-u",
-                "node",
-                "-w",
-                "/var/tmp",
-                container.as_str(),
-                "/bin/mkdir",
-                "-p",
-                root.as_str(),
-            ],
-            Duration::from_secs(8),
-            false,
-        )?;
-        if !mkdir.success() {
-            return Err(clip(
-                &format!(
-                    "Could not prepare the workspace folder: {}",
-                    mkdir.combined()
-                ),
-                1_000,
-            ));
+        let offline = match &query {
+            WorkspaceQuery::Bash { network: false, .. } => true,
+            WorkspaceQuery::Read { path, .. } => document_kind(path).is_some() && !docker.is_server(),
+            _ => false,
+        };
+        if docker.is_server() && matches!(query, WorkspaceQuery::Bash { network: false, .. }) {
+            return Err(
+                "A command without internet needs the desktop app's private computer. On a self-hosted server every command can use the internet and needs a card.".to_string(),
+            );
+        }
+        if offline {
+            let mkdir = docker.run(
+                &[
+                    "exec",
+                    "-u",
+                    "node",
+                    "-w",
+                    "/var/tmp",
+                    container.as_str(),
+                    "/bin/mkdir",
+                    "-p",
+                    root.as_str(),
+                ],
+                Duration::from_secs(8),
+                false,
+            )?;
+            if !mkdir.success() {
+                return Err(clip(
+                    &format!(
+                        "Could not prepare the workspace folder: {}",
+                        mkdir.combined()
+                    ),
+                    1_000,
+                ));
+            }
         }
 
         let WorkspaceInvocation {
@@ -323,51 +344,62 @@ impl RuntimeManager {
             args,
             input,
         } = render(&query, &root)?;
-        let offline = matches!(query, WorkspaceQuery::Bash { network: false, .. });
-        let container_name = container.clone();
+        let script = format!("{PREPARE}\n{script}");
+        let mut guarded = None;
         let mut command = if offline {
-            offline_container(&docker, &container, &root)?
+            let writable = matches!(query, WorkspaceQuery::Bash { .. });
+            let (arguments, scoped) = offline_container(&docker, &container, &root, thread, writable)?;
+            if matches!(query, WorkspaceQuery::Bash { keep: true, .. }) {
+                let folder = if scoped { root.clone() } else { "/workspace".to_string() };
+                guarded = Some((folder, format!("{KEEP_FOLDER}/{}", crate::util::uuid())));
+            }
+            arguments
         } else {
             [
-                "exec", "-i", "-u", "node", "-w", &root, &container, "/bin/sh",
+                "exec", "-i", "-u", "node", "-w", "/var/tmp", &container, "/bin/sh",
             ]
             .map(String::from)
             .to_vec()
         };
         command.extend(["-c".to_string(), script, "nod".to_string()]);
         command.extend(args);
-        if offline {
+        if let Some((folder, copy)) = &guarded {
             guard_files(
                 &docker,
-                &container_name,
+                &container,
                 KEEP,
-                &[&KEEP_KIB.to_string()],
+                &[&KEEP_KIB.to_string(), folder, copy],
                 "Could not protect the workspace files, so the command did not run",
             )?;
         }
         let refs: Vec<&str> = command.iter().map(String::as_str).collect();
         let timeout = match &query {
             WorkspaceQuery::Bash { .. } => Duration::from_secs(BASH_SECONDS + 5),
+            WorkspaceQuery::Read { path, .. } if document_kind(path).is_some() => {
+                Duration::from_secs(DOCUMENT_SECONDS)
+            }
             WorkspaceQuery::Copy { .. } | WorkspaceQuery::Export { .. } => {
                 timeout.min(Duration::from_secs(60))
             }
             _ => timeout.min(Duration::from_secs(20)),
         };
-        let mut output = docker.run_with_input(&refs, input.as_deref(), timeout, false)?;
-        if offline && output.code != Some(DOCKER_FAILED) {
+        let ran = docker.run_with_input(&refs, input.as_deref(), timeout, false);
+        let restored = match &guarded {
+            Some((folder, copy)) => guard_files(
+                &docker,
+                &container,
+                RESTORE,
+                &[folder, copy],
+                "The command ran, but Nod could not put back files it may have removed",
+            )?,
+            None => String::new(),
+        };
+        let mut output = ran?;
+        if matches!(query, WorkspaceQuery::Bash { network: false, .. })
+            && output.code != Some(DOCKER_FAILED)
+        {
             output.stderr.clear();
         }
-        let restored = if offline {
-            guard_files(
-                &docker,
-                &container_name,
-                RESTORE,
-                &[],
-                "The command ran, but Nod could not put back files it may have removed",
-            )?
-        } else {
-            String::new()
-        };
         if output.timed_out {
             return Err(format!(
                 "{NO_ANSWER} within {} seconds. The step may still be running, so check its result before repeating it.",
@@ -423,11 +455,15 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
         WorkspaceQuery::Read { path, start, end } => {
             let start = (*start).max(1);
             let end = (*end).max(start).min(start.saturating_add(999));
-            (
-                format!("{GUARD}\n{FILE}\n{READ}"),
-                vec![target(root, path)?, start.to_string(), end.to_string()],
-                None,
-            )
+            let mut args = vec![target(root, path)?, start.to_string(), end.to_string()];
+            let script = match document_kind(path) {
+                Some(kind) => {
+                    args.push(kind.to_string());
+                    format!("{GUARD}\n{FILE}\n{}", document_script())
+                }
+                None => format!("{GUARD}\n{FILE}\n{READ_AWK} \"$target\""),
+            };
+            (script, args, None)
         }
         WorkspaceQuery::Find { path, pattern } => (
             format!(
@@ -540,6 +576,20 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
     })
 }
 
+fn document_kind(path: &str) -> Option<&'static str> {
+    let name = path.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+    let (_, extension) = name.rsplit_once('.')?;
+    ["pdf", "docx", "xlsx", "pptx"]
+        .into_iter()
+        .find(|kind| extension.eq_ignore_ascii_case(kind))
+}
+
+fn document_script() -> String {
+    format!(
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\"' EXIT\ntimeout 40 python3 -I -c '{EXTRACT}' \"$5\" \"$target\" >\"$out\" || exit $?\n{READ_AWK} \"$out\""
+    )
+}
+
 fn guard_files(
     docker: &super::DockerTransport,
     container: &str,
@@ -585,7 +635,9 @@ fn offline_container(
     docker: &super::DockerTransport,
     container: &str,
     root: &str,
-) -> Result<Vec<String>, String> {
+    thread: &str,
+    writable: bool,
+) -> Result<(Vec<String>, bool), String> {
     let output = docker.run(
         &[
             "inspect",
@@ -605,10 +657,33 @@ fn offline_container(
             1_000,
         ));
     }
-    offline_arguments(&output.stdout, root)
+    let subpaths = docker
+        .run(
+            &["version", "--format", "{{.Server.APIVersion}}"],
+            Duration::from_secs(8),
+            false,
+        )
+        .ok()
+        .filter(|version| version.success())
+        .is_some_and(|version| volume_subpaths(version.stdout.trim()));
+    offline_arguments(&output.stdout, root, thread, subpaths, writable)
 }
 
-fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
+fn volume_subpaths(api_version: &str) -> bool {
+    let mut parts = api_version.split('.').map(|part| part.parse::<u32>());
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= SUBPATH_API,
+        _ => false,
+    }
+}
+
+fn offline_arguments(
+    limits: &str,
+    root: &str,
+    thread: &str,
+    subpaths: bool,
+    writable: bool,
+) -> Result<(Vec<String>, bool), String> {
     let fields: Vec<&str> = limits.split_whitespace().collect();
     let [image, memory, nano_cpus, ref mounts @ ..] = fields[..] else {
         return Err(
@@ -624,7 +699,10 @@ fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
     };
     let cpus = format!("{:.2}", nano_cpus as f64 / 1e9);
     let memory = memory.to_string();
+    let read_only = if writable { "" } else { ":ro" };
     let mut volumes = Vec::new();
+    let mut workspace = false;
+    let mut scoped = false;
     for mount in mounts {
         let [kind, name, source, destination] = mount.split('|').collect::<Vec<_>>()[..] else {
             return Err(
@@ -632,16 +710,30 @@ fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
                     .to_string(),
             );
         };
+        if destination == "/workspace" {
+            workspace = true;
+            if kind == "volume" && subpaths && !name.contains(',') {
+                scoped = true;
+                volumes.push("--mount".to_string());
+                volumes.push(format!(
+                    "type=volume,src={name},dst={root},volume-subpath={thread}{}",
+                    if writable { "" } else { ",readonly" }
+                ));
+            } else if kind != "volume" {
+                scoped = true;
+                volumes.push("--volume".to_string());
+                volumes.push(format!("{source}/{thread}:{root}{read_only}"));
+            } else {
+                volumes.push("--volume".to_string());
+                volumes.push(format!("{name}:{destination}{read_only}"));
+            }
+            continue;
+        }
         let from = if kind == "volume" { name } else { source };
-        let mode = if destination == "/workspace" {
-            ""
-        } else {
-            ":ro"
-        };
         volumes.push("--volume".to_string());
-        volumes.push(format!("{from}:{destination}{mode}"));
+        volumes.push(format!("{from}:{destination}:ro"));
     }
-    if !volumes.iter().any(|volume| volume.ends_with(":/workspace")) {
+    if !workspace {
         return Err(
             "Could not prepare a command without internet: the workspace folder is missing."
                 .to_string(),
@@ -673,7 +765,11 @@ fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
         "-w",
         root,
         "-e",
-        SYSTEM_PATH,
+        OFFLINE_PATH,
+        "-e",
+        &format!("HOME={OFFLINE_HOME}"),
+        "--tmpfs",
+        &format!("{OFFLINE_HOME}:uid=1000,gid=1000,mode=700,size=256m"),
         "--entrypoint",
         "/bin/sh",
     ]
@@ -681,7 +777,7 @@ fn offline_arguments(limits: &str, root: &str) -> Result<Vec<String>, String> {
     .to_vec();
     arguments.extend(volumes);
     arguments.push(image.to_string());
-    Ok(arguments)
+    Ok((arguments, scoped))
 }
 
 fn relative_results(stdout: &str, thread: &str) -> String {
@@ -916,10 +1012,12 @@ mod tests {
         assert_eq!(shown, "notes/a.txt:3:/workspace/t1/b\n[Nothing matched.]");
     }
 
+    const LIMITS: &str = "sha256:abc 1073741824 1500000000 volume|ws-files|/var/lib/x|/workspace volume|ws-tools|/var/lib/y|/home/node";
+
     #[test]
-    fn a_command_without_internet_keeps_the_workspace_limits() {
-        let limits = "sha256:abc 1073741824 1500000000 volume|ws-files|/var/lib/x|/workspace volume|ws-tools|/var/lib/y|/home/node";
-        let made = offline_arguments(limits, "/workspace/t1").expect("arguments");
+    fn a_command_without_internet_keeps_the_workspace_limits_and_a_private_home() {
+        let (made, scoped) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, true).expect("arguments");
+        assert!(scoped);
         let shown = made.join(" ");
         for kept in [
             "--network none",
@@ -928,14 +1026,64 @@ mod tests {
             "--memory 1073741824",
             "--cpus 1.50",
             "-u node",
-            "--volume ws-files:/workspace --volume ws-tools:/home/node:ro",
+            "--mount type=volume,src=ws-files,dst=/workspace/t1,volume-subpath=t1",
+            "--volume ws-tools:/home/node:ro",
+            "-e HOME=/tmp/nod-home",
+            "--tmpfs /tmp/nod-home:uid=1000,gid=1000,mode=700,size=256m",
         ] {
             assert!(shown.contains(kept), "{kept}: {shown}");
         }
+        assert!(shown.contains(":/home/node/.local/bin "), "{shown}");
+        assert!(!shown.contains("ws-files:/workspace"), "{shown}");
         assert_eq!(made.last().unwrap(), "sha256:abc");
         for broken in ["", "sha256:abc", "sha256:abc many 1", "sha256:abc 1 1"] {
-            assert!(offline_arguments(broken, "/workspace/t1").is_err());
+            assert!(offline_arguments(broken, "/workspace/t1", "t1", true, true).is_err());
         }
+    }
+
+    #[test]
+    fn a_command_mounts_only_its_own_folder_when_the_engine_can_and_the_whole_workspace_otherwise() {
+        let (older, scoped) = offline_arguments(LIMITS, "/workspace/t1", "t1", false, true).expect("arguments");
+        assert!(!scoped);
+        assert!(older.join(" ").contains("--volume ws-files:/workspace --volume ws-tools"));
+        let (reading, _) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, false).expect("arguments");
+        assert!(reading.join(" ").contains("volume-subpath=t1,readonly"));
+        let bound = "sha256:abc 1 1 bind||/srv/ws|/workspace volume|ws-tools|/var/lib/y|/home/node";
+        let (made, scoped) = offline_arguments(bound, "/workspace/t1", "t1", false, true).expect("arguments");
+        assert!(scoped);
+        assert!(made.join(" ").contains("--volume /srv/ws/t1:/workspace/t1 "));
+        assert!(volume_subpaths("1.45") && volume_subpaths("1.51") && volume_subpaths("2.0"));
+        assert!(!volume_subpaths("1.44") && !volume_subpaths("") && !volume_subpaths("new"));
+    }
+
+    #[test]
+    fn only_pdf_and_office_files_are_read_through_the_fixed_extraction() {
+        for (path, kind) in [
+            ("attachments/a1-Report.PDF", Some("pdf")),
+            ("notes\\memo.docx", Some("docx")),
+            ("sheet.xlsx", Some("xlsx")),
+            ("deck.pptx", Some("pptx")),
+            ("notes.md", None),
+            ("pdf", None),
+            ("old.doc", None),
+        ] {
+            assert_eq!(document_kind(path), kind, "{path}");
+        }
+        let plain = render(
+            &WorkspaceQuery::Read { path: "notes.md", start: 1, end: 400 },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert_eq!(plain.args.len(), 4);
+        assert!(!plain.script.contains("python3"));
+        let pdf = render(
+            &WorkspaceQuery::Read { path: "a.pdf", start: 1, end: 400 },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert_eq!(pdf.args, vec!["/workspace/t1", "/workspace/t1/a.pdf", "1", "400", "pdf"]);
+        assert!(pdf.script.contains("python3 -I -c") && pdf.script.contains("timeout 40"));
+        assert!(!EXTRACT.contains('\''), "the extraction program must fit inside single quotes");
     }
 
     #[test]
@@ -958,6 +1106,7 @@ mod tests {
         let command = WorkspaceQuery::Bash {
             command: "test",
             network: true,
+            keep: false,
         };
         assert_eq!(
             failure_message(&command, &ended(1, "")),

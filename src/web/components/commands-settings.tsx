@@ -27,6 +27,8 @@ export function CommandsSettings() {
     }
   }
 
+  if (preferences?.commandsAvailable === false) return null;
+
   return (
     <section className="account-region">
       <SettingRow

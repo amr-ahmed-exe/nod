@@ -138,11 +138,10 @@ pub fn request_with_preview(
         {
             continue;
         }
-        let settled = matches!(
-            text(approval, "status").as_str(),
-            "done" | "denied" | "expired" | "failed"
-        );
-        if settled && text(approval, "createdAt") <= asked_at {
+        let status = text(approval, "status");
+        let settled = matches!(status.as_str(), "done" | "denied" | "expired" | "failed");
+        let run_again = kind == super::workspace_command::KIND && matches!(status.as_str(), "done" | "failed");
+        if run_again || (settled && text(approval, "createdAt") <= asked_at) {
             continue;
         }
         return Ok(public_view(approval));
@@ -324,6 +323,17 @@ pub(super) fn waiting(store: &Store, thread: &str) -> bool {
         .newest_in_thread(COLLECTION, thread, LIST_LIMIT as i64)
         .iter()
         .any(|approval| text(approval, "status") == "pending" && !is_expired(approval))
+}
+
+pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> bool {
+    store
+        .newest_in_thread("messages", thread, CARD_LOOKBACK)
+        .iter()
+        .filter(|message| text(message, "turnId") == turn_id)
+        .map(|message| text(message, "approvalId"))
+        .filter(|id| !id.is_empty())
+        .filter_map(|id| store.get(COLLECTION, &id))
+        .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
 }
 
 pub(super) fn title_of(store: &Store, id: &str) -> String {

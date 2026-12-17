@@ -1,6 +1,7 @@
 use super::{
     Ctx, Reply, configuration, models_view, preferences_state, session_state, session_view,
 };
+use crate::db::Store;
 use crate::runtime::state::Phase;
 use crate::util::{local_zone, uuid};
 use serde_json::{Map, Value, json};
@@ -83,7 +84,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(Reply::ok(json!({ "ok": true })));
     }
     if method == "GET" && path == "/api/preferences" {
-        return Some(Reply::ok(preferences_state(ctx.store)));
+        return Some(Reply::ok(preferences_view(ctx.store)));
     }
     if method == "PATCH" && path == "/api/preferences" {
         return Some(preferences_update(ctx));
@@ -439,7 +440,22 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
             return Err(format!("{key} must be true or false."));
         }
     }
+    if patch.get("commandsWithoutAsking") == Some(&Value::Bool(true))
+        && !super::workspace_command::available()
+    {
+        return Err("Run commands without asking is not available on a self-hosted server, because a command there can use the internet and always needs a card.".to_string());
+    }
     Ok(())
+}
+
+fn preferences_view(store: &Store) -> Value {
+    let mut view = preferences_state(store);
+    let available = super::workspace_command::available();
+    view["commandsAvailable"] = Value::Bool(available);
+    if !available {
+        view["commandsWithoutAsking"] = Value::Bool(false);
+    }
+    view
 }
 
 fn preferences_update(ctx: &Ctx) -> Reply {
@@ -457,7 +473,7 @@ fn preferences_update(ctx: &Ctx) -> Reply {
     }
     ctx.store.set_setting("preferences", &current);
     ctx.refresh();
-    Reply::ok(current)
+    Reply::ok(preferences_view(ctx.store))
 }
 
 fn save_models(ctx: &Ctx, state: &Value) -> Reply {

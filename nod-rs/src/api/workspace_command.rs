@@ -40,18 +40,56 @@ fn check(command: &str) -> Result<&str, String> {
     Ok(command)
 }
 
-pub fn request(store: &Store, live: &Live, thread: &str, command: &str) -> ToolExecResult {
+pub struct Reach {
+    pub internet: bool,
+    pub removes_files: bool,
+}
+
+fn on_server() -> bool {
+    crate::runtime::mode::server_runtime().is_some()
+}
+
+fn card_summary(reach: &Reach, server: bool) -> String {
+    let internet = if server || reach.internet {
+        "It can use the internet."
+    } else {
+        "It runs without internet."
+    };
+    let files = if server || reach.removes_files {
+        "It may delete, move or rename files."
+    } else {
+        "It is not meant to remove files; Nod puts back any it removes."
+    };
+    format!(
+        "Nod asks to run this command in its private computer, not on yours. It runs once, exactly as shown. {internet} {files}"
+    )
+}
+
+pub fn request(
+    store: &Store,
+    live: &Live,
+    thread: &str,
+    command: &str,
+    reach: &Reach,
+) -> ToolExecResult {
     let command = match check(command) {
         Ok(command) => command,
         Err(error) => return refused(error),
     };
+    let server = on_server();
+    let internet = reach.internet || server;
     let asked = approvals::request_with_preview(
         store,
         thread,
         KIND,
         "Run command",
-        "Nod asks to run this command in its private computer, not on yours. It runs once, exactly as shown.",
-        json!({ "threadId": thread, "command": command }),
+        &card_summary(reach, server),
+        json!({
+            "threadId": thread,
+            "command": command,
+            "internet": internet,
+            "removesFiles": reach.removes_files
+        }),
         Some(command),
     );
     let view = match asked {
@@ -82,14 +120,20 @@ pub fn request(store: &Store, live: &Live, thread: &str, command: &str) -> ToolE
 }
 
 pub fn without_asking(store: &Store) -> bool {
-    super::preferences_state(store)["commandsWithoutAsking"] == json!(true)
+    !on_server() && super::preferences_state(store)["commandsWithoutAsking"] == json!(true)
+}
+
+pub fn available() -> bool {
+    !on_server()
 }
 
 pub fn description(store: &Store) -> String {
-    let when = if without_asking(store) {
-        "It runs at once, without internet, in work the owner started, so use it to run and check your own work. Files it removes are put back. The owner gets a card with the command instead when you set internet or removesFiles to true, or after this request has read outside content such as a website, an app, a file from the owner's computer or another bot."
+    let when = if on_server() {
+        "The owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first. On this server a command can use the internet."
+    } else if without_asking(store) {
+        "It runs at once, without internet, in work the owner started, so use it to run and check your own work. Files it removes are put back. The owner gets a card with the command instead when you set internet or removesFiles to true, or after this request has read outside content such as a website, an app, a file from the owner's computer or another bot. A command the owner allows on a card also runs without internet unless internet is true."
     } else {
-        "When the owner's latest message gives this exact command it runs at once. Otherwise the owner gets a card with the command and it runs when they allow it, so call it directly and never ask in text first."
+        "When the owner's latest message gives this exact command it runs at once, with internet. Otherwise the owner gets a card with the command and it runs when they allow it, without internet unless you set internet to true, so call it directly and never ask in text first."
     };
     format!(
         "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds. {when} Prefer the workspace file tools for reading and writing files. Not available to scheduled runs."
@@ -106,7 +150,11 @@ pub fn run_now(live: &Live, thread: &str, command: &str, network: bool) -> ToolE
     };
     match runtime.run_workspace(
         thread,
-        WorkspaceQuery::Bash { command, network },
+        WorkspaceQuery::Bash {
+            command,
+            network,
+            keep: !network,
+        },
         Duration::from_secs(60),
     ) {
         Ok(output) => ToolExecResult {
@@ -121,11 +169,13 @@ pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
     let thread = text(action, "threadId");
     let command = text(action, "command");
     let command = check(&command)?;
+    let network = on_server() || action["internet"] == json!(true);
     match runtime.run_workspace(
         &thread,
         WorkspaceQuery::Bash {
             command,
-            network: true,
+            network,
+            keep: action["removesFiles"] != json!(true),
         },
         Duration::from_secs(60),
     ) {
@@ -154,15 +204,23 @@ fn shown(output: &str) -> String {
 mod tests {
     use super::*;
 
+    const OFFLINE: Reach = Reach {
+        internet: false,
+        removes_files: false,
+    };
+
     #[test]
-    fn a_command_card_shows_the_exact_command_once_per_request() {
+    fn a_command_card_shows_the_exact_command_and_what_it_can_reach() {
         let store = Store::open_in_memory().unwrap();
         let live = Live::default();
-        let ask = |command: &str| request(&store, &live, "chat-a", command);
+        let ask = |command: &str| request(&store, &live, "chat-a", command, &OFFLINE);
         assert!(ask("ls -la").content.contains("approval_required"));
         let saved = store.all("approvals");
         assert_eq!(saved[0]["preview"], json!("ls -la"));
         assert_eq!(saved[0]["action"]["command"], json!("ls -la"));
+        assert_eq!(saved[0]["action"]["internet"], json!(false));
+        assert!(text(&saved[0], "summary").contains("It runs without internet."));
+        assert!(text(&saved[0], "summary").contains("Nod puts back any it removes"));
         assert_eq!(store.all("messages").len(), 1);
 
         ask("ls -la");
@@ -172,10 +230,51 @@ mod tests {
         }
         assert!(ask(&"a".repeat(COMMAND_BYTES + 1)).is_error);
 
-        let mut done = saved[0].clone();
-        done["status"] = json!("done");
-        store.put("approvals", &text(&done, "id"), &done).unwrap();
-        assert!(ask("ls -la").content.contains("already decided"));
+        let wide = request(
+            &store,
+            &live,
+            "chat-a",
+            "npm install left-pad",
+            &Reach {
+                internet: true,
+                removes_files: true,
+            },
+        );
+        assert!(wide.content.contains("approval_required"));
+        let card = store
+            .all("approvals")
+            .into_iter()
+            .find(|card| text(&card["action"], "command") == "npm install left-pad")
+            .unwrap();
+        assert_eq!(card["action"]["internet"], json!(true));
+        assert_eq!(card["action"]["removesFiles"], json!(true));
+        assert!(text(&card, "summary").contains("It can use the internet."));
+        assert!(text(&card, "summary").contains("It may delete, move or rename files."));
+    }
+
+    #[test]
+    fn a_command_that_finished_or_failed_can_be_asked_again_and_a_refused_one_cannot() {
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        let ask = || request(&store, &live, "chat-a", "python3 build.py", &OFFLINE);
+        let settle = |status: &str| {
+            let mut card = store
+                .all("approvals")
+                .into_iter()
+                .find(|card| text(card, "status") == "pending")
+                .unwrap();
+            card["status"] = json!(status);
+            store.put("approvals", &text(&card, "id"), &card).unwrap();
+        };
+        assert!(ask().content.contains("approval_required"));
+        settle("done");
+        assert!(ask().content.contains("approval_required"));
+        settle("failed");
+        assert!(ask().content.contains("approval_required"));
+        settle("denied");
+        assert!(ask().content.contains("already decided"));
+        let cards = store.all("approvals");
+        assert_eq!(cards.len(), 3);
         store
             .put(
                 "messages",
@@ -183,6 +282,6 @@ mod tests {
                 &json!({ "id": "again", "threadId": "chat-a", "role": "user", "text": "run it again", "createdAt": "2999-01-01T00:00:00.000Z" }),
             )
             .unwrap();
-        assert!(ask("ls -la").content.contains("approval_required"));
+        assert!(ask().content.contains("approval_required"));
     }
 }
