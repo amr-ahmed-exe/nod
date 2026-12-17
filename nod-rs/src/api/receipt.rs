@@ -277,7 +277,7 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
         let before_change = entry.group.kind == Kind::Read
             && entry.group.id == "file"
             && changed.contains(&entry.about.as_str());
-        if listing || before_change {
+        if (listing && entry.state == "done") || before_change {
             continue;
         }
         let key = (entry.group.id, entry.state, entry.about.as_str());

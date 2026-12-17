@@ -1155,7 +1155,13 @@ fn bind_mutation_to_page(
 const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control or use accept_dialog.";
 
 fn older_browser_hint(mut error: BridgeError, applies: bool) -> BridgeError {
-    if applies && !error.uncertain {
+    if applies
+        && !error.uncertain
+        && error
+            .code
+            .as_deref()
+            .is_none_or(|code| code == "browser_target_changed")
+    {
         error.message.push_str(OLDER_BROWSER);
     }
     error
@@ -1317,6 +1323,10 @@ pub fn execute_approved(
         })),
         Err(error) => {
             live.set_browser_state(thread, None);
+            let error = older_browser_hint(
+                error,
+                matches!(action_name.as_str(), "press" | "dismiss_dialog"),
+            );
             Err(match error.detail {
                 Some(detail) if !detail.is_empty() => format!("{} {}", error.message, detail),
                 _ => error.message,
