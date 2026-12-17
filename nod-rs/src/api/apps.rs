@@ -113,6 +113,7 @@ fn proxy_clock_offset() -> &'static Mutex<i64> {
 }
 
 const SESSION_PATH: &str = "/v2/api/v3.1/tool_router/session";
+const UPLOAD_PATH: &str = "/v2/files/upload";
 const PAUSE_START: Duration = Duration::from_secs(60);
 const PAUSE_RETRY_AFTER_MAX: Duration = Duration::from_secs(15 * 60);
 const PAUSE_MAX: Duration = Duration::from_secs(30 * 60);
@@ -394,6 +395,9 @@ fn proxy_request_once(
     if !body_bytes.is_empty() {
         req = req.set("Content-Type", "application/json");
     }
+    if path_and_query == UPLOAD_PATH {
+        req = req.set("x-nod-content-sha256", &body_hash);
+    }
 
     let resp = if body_bytes.is_empty() {
         req.call()
@@ -528,12 +532,15 @@ enum ProxyTimeouts {
     Quick,
     Status,
     Execute,
+    Upload,
 }
 
 impl ProxyTimeouts {
     fn for_path(path_and_query: &str) -> Self {
         let path = path_and_query.split('?').next().unwrap_or_default();
-        if ["/execute", "/execute_meta", "/search"]
+        if path == UPLOAD_PATH {
+            Self::Upload
+        } else if ["/execute", "/execute_meta", "/search"]
             .iter()
             .any(|suffix| path.starts_with(SESSION_PATH) && path.ends_with(suffix))
         {
@@ -548,6 +555,7 @@ impl ProxyTimeouts {
             Self::Quick => (Duration::from_secs(8), Duration::from_secs(20)),
             Self::Status => (Duration::from_secs(3), Duration::from_secs(5)),
             Self::Execute => (Duration::from_secs(8), Duration::from_secs(60)),
+            Self::Upload => (Duration::from_secs(8), Duration::from_secs(210)),
         }
     }
 }
@@ -602,6 +610,11 @@ fn proxy_signed_request_timed(
         Some(v) => v.to_string().into_bytes(),
         None => Vec::new(),
     };
+    if path_and_query == UPLOAD_PATH && payload_bytes.len() > super::app_files::UPLOAD_BODY_BYTES {
+        return Err(
+            "The file upload is larger than the 21 MB the connection service accepts.".to_string(),
+        );
+    }
 
     if !path_and_query.starts_with("/v2/access/") {
         let enrollment_key = format!("{origin}|{}", identity.public_key);
@@ -1456,7 +1469,8 @@ fn read_identity(store: &Store, id: &str) -> Result<(), String> {
         return Ok(());
     };
     let input: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
-    let answer = call_connected_mcp_tool_detailed(store, id, tool, input).map_err(String::from);
+    let answer = call_connected_mcp_tool_detailed(store, id, tool, input, &CallContext::default())
+        .map_err(String::from);
     let Some(mut record) = store.get("apps", id) else {
         return Ok(());
     };
@@ -4922,7 +4936,7 @@ impl From<CallError> for String {
     }
 }
 
-fn hide_links(text: &str) -> String {
+pub(super) fn hide_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     loop {
@@ -5218,13 +5232,25 @@ fn mcp_call_failure(error: String) -> CallError {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct CallContext<'a> {
+    pub files: Option<&'a dyn super::app_files::Workspace>,
+}
+
 pub fn call_connected_mcp_tool(
     store: &Store,
     connection_id: &str,
     tool_name: &str,
     input: Value,
 ) -> Result<Value, String> {
-    call_connected_mcp_tool_detailed(store, connection_id, tool_name, input).map_err(String::from)
+    call_connected_mcp_tool_detailed(
+        store,
+        connection_id,
+        tool_name,
+        input,
+        &CallContext::default(),
+    )
+    .map_err(String::from)
 }
 
 pub fn call_connected_mcp_tool_detailed(
@@ -5232,8 +5258,9 @@ pub fn call_connected_mcp_tool_detailed(
     connection_id: &str,
     tool_name: &str,
     input: Value,
+    context: &CallContext,
 ) -> Result<Value, CallError> {
-    let outcome = run_connected_call(store, connection_id, tool_name, input);
+    let outcome = run_connected_call(store, connection_id, tool_name, input, context);
     if let Err(CallError::Failed(error) | CallError::NotRun(error)) = &outcome
         && needs_sign_in(error)
         && let Some(mut record) = store.get("apps", connection_id)
@@ -5249,6 +5276,7 @@ fn run_connected_call(
     connection_id: &str,
     tool_name: &str,
     input: Value,
+    context: &CallContext,
 ) -> Result<Value, CallError> {
     let conn = store
         .get("apps", connection_id)
@@ -5256,6 +5284,12 @@ fn run_connected_call(
     if text(&conn, "kind") == "composio_proxy" {
         if account_inactive(&conn) {
             return Err(CallError::NotRun(INACTIVE_REFUSAL.to_string()));
+        }
+        if super::app_files::holds_storage_key(&input) {
+            return Err(CallError::NotRun(
+                "Use {workspaceFile, mimeType} for files, never a storage key or a link."
+                    .to_string(),
+            ));
         }
         if let Some(schema) = advertised_schema(tool_name) {
             let problems = missing_required(&schema, &input);
@@ -5269,6 +5303,23 @@ fn run_connected_call(
         let account_id = text(&conn, "connectionId");
         let (proxy_origin, sid) =
             ensure_composio_proxy_session(store, Some(connection_id)).map_err(CallError::NotRun)?;
+        let input = if super::app_files::has_references(&input) {
+            let files = context.files.ok_or_else(|| {
+                CallError::NotRun("Files can be attached only from a chat's workspace.".to_string())
+            })?;
+            upload_files(
+                store,
+                &proxy_origin,
+                &sid,
+                &account_id,
+                tool_name,
+                files,
+                input,
+            )
+            .map_err(CallError::NotRun)?
+        } else {
+            input
+        };
         let path = format!("/v2/api/v3.1/tool_router/session/{sid}/execute");
         let res = proxy_signed_request(
             store,
@@ -5290,8 +5341,18 @@ fn run_connected_call(
         })?;
         return match failure_of(tool_name, &res) {
             Some(error) => Err(error),
-            None => Ok(res),
+            None => {
+                let mut res = res;
+                super::app_files::save_returned(context.files, &mut res);
+                Ok(res)
+            }
         };
+    }
+    if super::app_files::has_references(&input) {
+        return Err(CallError::NotRun(
+            "Files can be attached only to apps connected through the connection service."
+                .to_string(),
+        ));
     }
     let endpoint = conn
         .pointer("/accessPaths/0/endpoint")
@@ -5343,8 +5404,36 @@ fn run_connected_call(
     };
     match failure_of(tool_name, &value) {
         Some(error) => Err(error),
-        None => Ok(value),
+        None => {
+            let mut value = value;
+            super::app_files::save_inline_files(context.files, &mut value);
+            Ok(value)
+        }
     }
+}
+
+fn upload_files(
+    store: &Store,
+    origin: &str,
+    session: &str,
+    account: &str,
+    tool_name: &str,
+    files: &dyn super::app_files::Workspace,
+    input: Value,
+) -> Result<Value, String> {
+    super::app_files::attach(files, input, &mut |file| {
+        let body = super::app_files::upload_body(session, tool_name, account, &file);
+        let answer = proxy_signed_request_timed(
+            store,
+            origin,
+            "POST",
+            UPLOAD_PATH,
+            Some(&body),
+            ProxyTimeouts::Upload,
+        )
+        .map_err(|error| format!("{} could not be uploaded: {error}", file.name))?;
+        super::app_files::stored(&answer, &file).map_err(|error| format!("{}: {error}", file.name))
+    })
 }
 
 pub const APPROVED_TOOL_KIND: &str = "app_tool";
@@ -5385,7 +5474,17 @@ pub fn execute_approved_tool(
         }));
     }
     let input = action.get("input").cloned().unwrap_or_else(|| json!({}));
-    match call_connected_mcp_tool_detailed(store, connection_id, tool_name, input) {
+    let workspace = action
+        .get("thread")
+        .and_then(Value::as_str)
+        .filter(|thread| !thread.is_empty())
+        .map(|thread| super::app_files::ThreadWorkspace { live, thread });
+    let context = CallContext {
+        files: workspace
+            .as_ref()
+            .map(|files| files as &dyn super::app_files::Workspace),
+    };
+    match call_connected_mcp_tool_detailed(store, connection_id, tool_name, input, &context) {
         Ok(result) => {
             let source = format!("{} {tool_name}", text(&connection, "slug"));
             let result = super::mail_screen::screen_from(store, live, "", &source, &result);
@@ -5706,6 +5805,10 @@ fn hosted_tool_search(
             several_accounts = true;
             entry["connectionIds"] = json!(owners);
         }
+        let schema = schema.map(|mut schema| {
+            super::app_files::offer_workspace_files(&mut schema);
+            schema
+        });
         match schema {
             Some(schema) if schema.to_string().len() <= budget => {
                 budget -= schema.to_string().len();
@@ -7024,6 +7127,7 @@ pub(super) mod tests {
     struct FakeService {
         origin: String,
         requests: Arc<Mutex<Vec<(String, Value, String)>>>,
+        hashes: Arc<Mutex<Vec<String>>>,
         stop: Arc<std::sync::atomic::AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
         previous: Option<String>,
@@ -7084,6 +7188,8 @@ pub(super) mod tests {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let seen = Arc::clone(&requests);
+        let hashes = Arc::new(Mutex::new(Vec::new()));
+        let hashed = Arc::clone(&hashes);
         let halt = Arc::clone(&stop);
         let worker = thread::spawn(move || {
             while !halt.load(std::sync::atomic::Ordering::SeqCst) {
@@ -7094,6 +7200,13 @@ pub(super) mod tests {
                 let _ = request.as_reader().read_to_string(&mut raw);
                 let body: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
                 let path = request.url().to_string();
+                if let Some(header) = request
+                    .headers()
+                    .iter()
+                    .find(|header| header.field.equiv("x-nod-content-sha256"))
+                {
+                    hashed.lock().unwrap().push(header.value.to_string());
+                }
                 seen.lock().unwrap().push((
                     path.clone(),
                     body.clone(),
@@ -7130,6 +7243,7 @@ pub(super) mod tests {
         FakeService {
             origin: format!("http://127.0.0.1:{port}"),
             requests,
+            hashes,
             stop,
             worker: Some(worker),
             previous,
@@ -7273,8 +7387,15 @@ pub(super) mod tests {
                 _ => None,
             }
         });
-        let run =
-            |tool: &str| call_connected_mcp_tool_detailed(&store, "app-gmail", tool, json!({}));
+        let run = |tool: &str| {
+            call_connected_mcp_tool_detailed(
+                &store,
+                "app-gmail",
+                tool,
+                json!({}),
+                &CallContext::default(),
+            )
+        };
         assert!(run("GMAIL_OK").is_ok());
         assert_eq!(
             run("GMAIL_FAILED"),
@@ -9671,6 +9792,7 @@ pub(super) mod tests {
             "app-gmail",
             "GMAIL_SCHEMA_CHECKED_TOOL",
             json!({ "to": "ada@example.com", "mode": "fax" }),
+            &CallContext::default(),
         );
         let Err(CallError::NotRun(text)) = refused else {
             panic!("expected a refusal before sending")
@@ -10306,5 +10428,255 @@ pub(super) mod tests {
                 .is_error
         );
         assert_eq!(cards.len(), 3);
+    }
+
+    fn drive_routes(
+        upload: impl Fn(&Value) -> (u16, Value) + Send + 'static,
+        executed: Value,
+    ) -> impl Fn(&str, &Value) -> Option<(u16, Value)> + Send + 'static {
+        move |path, body| {
+            if path == SESSION_PATH {
+                Some((200, json!({ "session_id": "sess-1" })))
+            } else if path == "/v2/files/upload" {
+                Some(upload(body))
+            } else if path.ends_with("/execute") {
+                Some((200, executed.clone()))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn accepted(body: &Value) -> (u16, Value) {
+        (
+            200,
+            json!({ "name": body["name"], "mimetype": body["mimeType"], "s3key": "nod-file.synthetic-key-0001" }),
+        )
+    }
+
+    fn completed() -> Value {
+        json!({ "result_type": "completed", "error": null, "data": { "successful": true } })
+    }
+
+    fn pinned_input(files: &crate::api::app_files::tests::Files) -> Value {
+        let mut input = json!({
+            "attachment": { "workspaceFile": "reports/q3.pdf", "mimeType": "application/pdf" },
+            "folder": "reports"
+        });
+        crate::api::app_files::pin(files, &mut input).unwrap();
+        input
+    }
+
+    #[test]
+    fn an_approved_file_is_uploaded_with_its_hash_and_the_call_carries_the_service_reference() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-drive", "googledrive");
+        let files =
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+        let input = pinned_input(&files);
+        let service = fake_service(&store, drive_routes(accepted, completed()));
+        let context = CallContext {
+            files: Some(&files),
+        };
+        call_connected_mcp_tool_detailed(
+            &store,
+            "app-drive",
+            "GOOGLEDRIVE_UPLOAD_FILE",
+            input,
+            &context,
+        )
+        .unwrap();
+        let uploads = service.requests_to("/v2/files/upload");
+        assert_eq!(uploads.len(), 1);
+        assert_eq!(uploads[0]["sessionId"], json!("sess-1"));
+        assert_eq!(uploads[0]["action"], json!("GOOGLEDRIVE_UPLOAD_FILE"));
+        assert_eq!(uploads[0]["accountId"], json!("ca-googledrive"));
+        assert_eq!(uploads[0]["name"], json!("q3.pdf"));
+        assert_eq!(
+            uploads[0]["data"],
+            json!(crate::util::base64_encode(b"quarterly numbers"))
+        );
+        assert_eq!(
+            *service.hashes.lock().unwrap(),
+            vec![sha256_hex(uploads[0].to_string().as_bytes())]
+        );
+        let executed = &service.requests_to("/execute")[0];
+        assert_eq!(
+            executed["arguments"]["attachment"],
+            json!({ "name": "q3.pdf", "mimetype": "application/pdf", "s3key": "nod-file.synthetic-key-0001" })
+        );
+        assert!(!executed.to_string().contains("workspaceFile"));
+    }
+
+    #[test]
+    fn nothing_is_uploaded_or_run_when_a_file_is_not_the_one_approved() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-drive", "googledrive");
+        let files =
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+        let approved = pinned_input(&files);
+        let service = fake_service(&store, drive_routes(accepted, completed()));
+        let context = CallContext {
+            files: Some(&files),
+        };
+        let call = |input: Value, context: &CallContext| {
+            call_connected_mcp_tool_detailed(
+                &store,
+                "app-drive",
+                "GOOGLEDRIVE_UPLOAD_FILE",
+                input,
+                context,
+            )
+        };
+        let forged = json!({ "attachment": { "name": "q3.pdf", "mimetype": "application/pdf", "s3key": "nod-file.synthetic-key-0001" } });
+        let refused = call(forged, &context).unwrap_err();
+        assert!(
+            matches!(&refused, CallError::NotRun(text) if text.contains("never a storage key or a link")),
+            "{refused:?}"
+        );
+        assert!(service.requests.lock().unwrap().is_empty());
+        let nowhere = call(approved.clone(), &CallContext::default()).unwrap_err();
+        assert!(
+            matches!(&nowhere, CallError::NotRun(text) if text.contains("chat's workspace")),
+            "{nowhere:?}"
+        );
+        let unpinned = json!({ "attachment": { "workspaceFile": "reports/q3.pdf", "mimeType": "application/pdf" } });
+        let unapproved = call(unpinned, &context).unwrap_err();
+        assert!(
+            matches!(&unapproved, CallError::NotRun(text) if text.contains("was not approved")),
+            "{unapproved:?}"
+        );
+        files.held.borrow_mut().insert(
+            "reports/q3.pdf".to_string(),
+            b"quarterly numbers, edited".to_vec(),
+        );
+        let changed = call(approved, &context).unwrap_err();
+        assert!(
+            matches!(&changed, CallError::NotRun(text) if text.contains("changed after this action was approved, so nothing was sent")),
+            "{changed:?}"
+        );
+        assert!(service.requests_to("/v2/files/upload").is_empty());
+        assert!(service.requests_to("/execute").is_empty());
+    }
+
+    #[test]
+    fn an_upload_the_service_refuses_or_answers_wrongly_stops_the_call_with_its_reason() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-drive", "googledrive");
+        let files =
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+        let input = pinned_input(&files);
+        let context = CallContext {
+            files: Some(&files),
+        };
+        type Upload = Box<dyn Fn(&Value) -> (u16, Value) + Send>;
+        let refusals: [(Upload, &str); 3] = [
+            (
+                Box::new(|_| {
+                    (
+                        413,
+                        json!({ "error": "file_too_large", "message": "Files can be at most 15 MB." }),
+                    )
+                }),
+                "(code file_too_large): Files can be at most 15 MB.",
+            ),
+            (
+                Box::new(|body| {
+                    (
+                        200,
+                        json!({ "name": "other.pdf", "mimetype": body["mimeType"], "s3key": "nod-file.synthetic-key-0001" }),
+                    )
+                }),
+                "different file name or type",
+            ),
+            (
+                Box::new(|body| {
+                    (
+                        200,
+                        json!({ "name": body["name"], "mimetype": body["mimeType"], "s3key": "https://files.test/k" }),
+                    )
+                }),
+                "invalid storage key",
+            ),
+        ];
+        for (answer, expected) in refusals {
+            let service = fake_service(&store, drive_routes(answer, completed()));
+            let error = call_connected_mcp_tool_detailed(
+                &store,
+                "app-drive",
+                "GOOGLEDRIVE_UPLOAD_FILE",
+                input.clone(),
+                &context,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&error, CallError::NotRun(text) if text.contains(expected) && text.contains("q3.pdf")),
+                "{error:?}"
+            );
+            assert!(service.requests_to("/execute").is_empty());
+        }
+    }
+
+    #[test]
+    fn files_cannot_be_attached_to_an_mcp_server_account() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put("apps", "app-mcp", &json!({ "id": "app-mcp", "slug": "n8n", "name": "n8n", "status": "connected", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mcp.n8n.test/mcp" }] }))
+            .unwrap();
+        let files =
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+        let error = call_connected_mcp_tool_detailed(
+            &store,
+            "app-mcp",
+            "upload",
+            pinned_input(&files),
+            &CallContext {
+                files: Some(&files),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&error, CallError::NotRun(text) if text.contains("connection service")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_file_an_app_returns_is_saved_in_the_workspace_and_its_link_never_reaches_the_result() {
+        let store = Store::open_in_memory().unwrap();
+        proxy_app(&store, "app-drive", "googledrive");
+        let host = crate::api::app_files::tests::host_files(vec![(
+            "/chart",
+            200,
+            vec![],
+            b"png bytes".to_vec(),
+        )]);
+        let link = format!("{}/chart?X-Amz-Signature=SECRET", host.origin);
+        let answer = json!({
+            "result_type": "completed",
+            "error": null,
+            "data": { "successful": true, "chart": { "name": "chart.png", "mimetype": "image/png", "s3url": link } }
+        });
+        let _service = fake_service(&store, drive_routes(accepted, answer));
+        let files = crate::api::app_files::tests::Files::default();
+        let result = call_connected_mcp_tool_detailed(
+            &store,
+            "app-drive",
+            "GOOGLEDRIVE_DOWNLOAD_FILE",
+            json!({}),
+            &CallContext {
+                files: Some(&files),
+            },
+        )
+        .unwrap();
+        assert!(
+            !result.to_string().contains("SECRET") && !result.to_string().contains("s3url"),
+            "{result}"
+        );
+        assert_eq!(
+            result["data"]["chart"]["workspaceFile"],
+            json!("attachments/saved-0-chart.png")
+        );
+        assert_eq!(files.saved.borrow()[0].1, b"png bytes");
     }
 }

@@ -102,11 +102,7 @@ Nothing comes from the workspace user's files or settings. A program that the mo
 
 ## Send and receive files
 
-To attach a workspace file to a Composio action, Nod passes `{workspaceFile, mimeType, name?}`. The server reads and checks the files and uploads them to Composio only when the action runs. If the trust check asks you first, nothing is uploaded until you say yes, and declining sends nothing. Each file can be up to 15 MB, and files in one action can total 90 MB. Your yes covers the exact files Nod showed you: if one is changed or deleted before the action runs, nothing is sent and Nod has to ask again.
-
-Files that apps send back, up to 90 MB each, are saved privately in the workspace one at a time. Nod sees each file's name, type and size, but not what an image shows. Nothing reaches your chat until Nod shares it.
-
-MCP servers, APIs and CLIs use their own upload methods.
+Files you attach to an action and files an app sends back are described in [Apps](/connect/apps/#send-and-receive-files). MCP servers can't take an attachment from Nod; an image, audio clip or file that one returns inline is saved in the workspace.
 
 ## Every action goes through the trust check
 
