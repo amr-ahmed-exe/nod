@@ -63,9 +63,9 @@ A failed tool request keeps the server's status and reason. Nod does not retry i
 
 Nod does not add a service to the catalog on its own. To connect one the catalog doesn't list, open **Apps** and select **Connect MCP**; the token goes into a private setup dialog and the model never sees it. An app uses this access path:
 
-| Access path | What Nod calls                                                 | How it signs in                                    |
-| ----------- | -------------------------------------------------------------- | -------------------------------------------------- |
-| MCP server  | Tools on a public HTTPS MCP server, or a private one you enter | A token in a header, or OAuth sign-in              |
+| Access path | What Nod calls                                                 | How it signs in                       |
+| ----------- | -------------------------------------------------------------- | ------------------------------------- |
+| MCP server  | Tools on a public HTTPS MCP server, or a private one you enter | A token in a header, or OAuth sign-in |
 
 Some services give each region or workspace its own MCP address, such as a separate EU address, each with its own sign-in. On those services, an account can only sign in through its own address. Nod picks the address from a workspace address you give it, or asks for your workspace address or region before it proposes a connection. If sign-in ends on the service's home page instead of returning to Nod, tell Nod your workspace address and start again, or select **Connect MCP** and enter the address for your region.
 

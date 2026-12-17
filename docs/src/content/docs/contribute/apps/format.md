@@ -53,7 +53,7 @@ The [app schema](https://nod.n8n.io/docs/schemas/apps/v1/app.schema.json) and [f
 | `prompts`      | Two to four concrete example requests                                |
 | `requirements` | One to eight account, plan, scope, or version requirements           |
 | `limitations`  | One to eight statements of unsupported or restricted behavior        |
-| `connection`   | Required typed MCP connection definition           |
+| `connection`   | Required typed MCP connection definition                             |
 
 Unknown fields and unsupported connection combinations fail validation. Other client extension namespaces keep their own meaning. A profile version change requires an explicit migration.
 
@@ -117,10 +117,10 @@ A connection can add `hints`: one short line, up to 200 characters, shown under 
 
 The keys name the fields that connection asks for. Any other key fails validation.
 
-| Connection                                     | Hint keys                      |
-| ---------------------------------------------- | ------------------------------ |
-| Owner-supplied instance                        | `address`, `token`             |
-| Fixed MCP with `bearer` or `x-api-key` | `token`                        |
+| Connection                             | Hint keys          |
+| -------------------------------------- | ------------------ |
+| Owner-supplied instance                | `address`, `token` |
+| Fixed MCP with `bearer` or `x-api-key` | `token`            |
 
 A hint is fixed text from the app definition. It contains no value, and Nod shows it only for the connection the app defines.
 

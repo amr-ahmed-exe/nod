@@ -38,14 +38,14 @@ See [Plan the app](/contribute/apps/plan/) for connection requirements and the [
 
 ## Build and submit
 
-| Step                                | Guide                                                 |
-| ----------------------------------- | ----------------------------------------------------- |
-| Choose the access method and scope  | [Plan the app](/contribute/apps/plan/)                |
-| Generate and complete an app folder | [Build your first app](/contribute/apps/build/)       |
-| Check every field                   | [Format reference](/contribute/apps/format/)          |
-| Run the required offline checks     | [Test the app](/contribute/apps/test/)                |
-| Meet the review requirements        | [Get an app approved](/contribute/apps/approval/)     |
-| Use an AI coding agent              | [Build with AI](/contribute/apps/build-with-ai/)      |
+| Step                                | Guide                                             |
+| ----------------------------------- | ------------------------------------------------- |
+| Choose the access method and scope  | [Plan the app](/contribute/apps/plan/)            |
+| Generate and complete an app folder | [Build your first app](/contribute/apps/build/)   |
+| Check every field                   | [Format reference](/contribute/apps/format/)      |
+| Run the required offline checks     | [Test the app](/contribute/apps/test/)            |
+| Meet the review requirements        | [Get an app approved](/contribute/apps/approval/) |
+| Use an AI coding agent              | [Build with AI](/contribute/apps/build-with-ai/)  |
 
 ## What a contribution creates
 

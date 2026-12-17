@@ -9,10 +9,10 @@ Choose the provider interface that supports the work your app promises. The Nod 
 
 ## Choose the connection
 
-| Provider interface          | App definition                 | Private setup                                |
-| --------------------------- | ------------------------------ | -------------------------------------------- |
-| Remote MCP server           | `type: "mcp"`, plus `mcp.json` | OAuth, access token, or API key              |
-| User-supplied n8n instance  | MCP owner endpoint             | Instance address, then OAuth or access token |
+| Provider interface         | App definition                 | Private setup                                |
+| -------------------------- | ------------------------------ | -------------------------------------------- |
+| Remote MCP server          | `type: "mcp"`, plus `mcp.json` | OAuth, access token, or API key              |
+| User-supplied n8n instance | MCP owner endpoint             | Instance address, then OAuth or access token |
 
 A provider with only an HTTP API or a command-line tool needs an MCP server in front of it before Nod can connect it.
 
@@ -29,9 +29,6 @@ Use the provider's supported MCP server. A connection should not promise operati
 ## Confirm the provider contract
 
 For MCP, confirm the Streamable HTTP address and read tool schema.
-
-
-
 
 ## Plan account setup and maintenance
 
