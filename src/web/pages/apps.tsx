@@ -808,7 +808,7 @@ export function Apps({
                     <IntegrationCard
                       key={app.slug}
                       id={`app-${app.slug}`}
-                      className="app-card"
+                      className="app-card app-card-unavailable"
                       name={app.name}
                       logo={<ServiceLogo {...app} />}
                       description={app.description}

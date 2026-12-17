@@ -224,6 +224,13 @@ export function AppAccountManager({
               const label = accountLabel(account);
               const note =
                 checkNote && checkNote.id === account.connectionId ? checkNote.message : undefined;
+              const detail =
+                note ??
+                (account.disconnectPending
+                  ? account.lastError
+                  : account.checkedAt
+                    ? `Checked ${formatTime(account.checkedAt)}`
+                    : undefined);
               return (
                 <div className="compact-account" key={account.connectionId} role="listitem">
                   <span className="app-account-avatar" aria-hidden="true">
@@ -245,9 +252,9 @@ export function AppAccountManager({
                       )}
                       {issue ?? 'Connected'}
                     </span>
-                    {(note || account.checkedAt) && (
+                    {detail && (
                       <span className="compact-account-email" role="status">
-                        {note ?? `Checked ${formatTime(account.checkedAt!)}`}
+                        {detail}
                       </span>
                     )}
                   </div>
@@ -391,7 +398,7 @@ export function AppAccountManager({
           finalFocus={false}
         >
           <DialogTitle>
-            Disconnect from{' '}
+            {selected?.disconnectPending ? 'Retry removal from' : 'Disconnect from'}{' '}
             {selected?.canRename ? selected.name : selected?.name.replace(/\s+MCP$/i, '')}?
           </DialogTitle>
           <DialogDescription data-analytics-private>
