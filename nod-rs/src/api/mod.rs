@@ -309,7 +309,7 @@ pub fn session_view(store: &Store) -> Value {
         },
         "capabilities": {
             "developer": std::env::var_os("NOD_DEVTOOLS").is_some(),
-            "traces": flag(&session, "traces", false),
+            "traces": std::env::var_os("NOD_DEVTOOLS").is_some(),
             "updatesEmail": false
         }
     })

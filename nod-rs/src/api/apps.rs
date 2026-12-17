@@ -5865,6 +5865,21 @@ fn hosted_tool_search(
             toolkit,
         });
     }
+    let wanted_words: Vec<String> = query
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| word.len() >= 3 && !SEARCH_STOP_WORDS.split(' ').any(|stop| stop == *word))
+        .map(str::to_string)
+        .collect();
+    let name_matches = |slug: &str| {
+        let lower = slug.to_ascii_lowercase();
+        let words: Vec<&str> = lower.split('_').collect();
+        wanted_words
+            .iter()
+            .filter(|word| words.contains(&word.as_str()))
+            .count()
+    };
+    found.sort_by_key(|tool| std::cmp::Reverse(name_matches(&tool.slug)));
     let names: Vec<String> = query
         .to_ascii_lowercase()
         .split(|c: char| c.is_whitespace() || c == ',')

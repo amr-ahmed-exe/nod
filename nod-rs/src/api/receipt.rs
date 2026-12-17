@@ -224,6 +224,7 @@ fn shown_about(about: &str) -> String {
 }
 
 struct Entry {
+    tool: String,
     group: &'static Group,
     state: &'static str,
     about: String,
@@ -232,7 +233,7 @@ struct Entry {
 }
 
 fn entries(calls: &[Value]) -> Vec<Entry> {
-    calls
+    let all: Vec<Entry> = calls
         .iter()
         .filter_map(|call| {
             let about = text(call, "about");
@@ -248,6 +249,7 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
                 _ => "done",
             };
             Some(Entry {
+                tool: text(call, "tool"),
                 group,
                 state,
                 app: text(call, "app"),
@@ -259,6 +261,38 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
                 },
             })
         })
+        .collect();
+    let changed: Vec<&str> = all
+        .iter()
+        .filter(|entry| entry.group.kind == Kind::Changed && !entry.about.is_empty())
+        .map(|entry| entry.about.as_str())
+        .collect();
+    let mut seen: Vec<(&str, &str, &str)> = Vec::new();
+    let mut kept = Vec::new();
+    for (index, entry) in all.iter().enumerate() {
+        let listing = matches!(
+            entry.tool.as_str(),
+            "workspace_ls" | "workspace_find" | "local_files_list"
+        );
+        let before_change = entry.group.kind == Kind::Read
+            && entry.group.id == "file"
+            && changed.contains(&entry.about.as_str());
+        if listing || before_change {
+            continue;
+        }
+        let key = (entry.group.id, entry.state, entry.about.as_str());
+        if !entry.about.is_empty() && entry.group.shows_about {
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+        }
+        kept.push(index);
+    }
+    all.into_iter()
+        .enumerate()
+        .filter(|(index, _)| kept.contains(index))
+        .map(|(_, entry)| entry)
         .collect()
 }
 
@@ -399,6 +433,20 @@ mod tests {
 
     fn app_call(tool: &str, outcome: &str, app: &str, read: bool) -> Value {
         json!({ "tool": tool, "about": "", "outcome": outcome, "app": app, "read": read })
+    }
+
+    #[test]
+    fn files_count_once_and_a_read_before_a_write_of_the_same_file_does_not_count() {
+        let receipt = from_calls(&[
+            call("workspace_ls", "", ""),
+            call("workspace_read", "a.md", ""),
+            call("workspace_write", "a.md", ""),
+            call("workspace_read", "a.md", ""),
+            call("workspace_write", "b.md", ""),
+            call("workspace_write", "b.md", ""),
+        ])
+        .unwrap();
+        assert_eq!(receipt["line"], json!("Changed 2 files."));
     }
 
     #[test]

@@ -5,12 +5,16 @@ use std::collections::{HashMap, HashSet};
 const MOST_FAILURES: usize = 5;
 const SAME_RESULTS: usize = 3;
 const REASON_CHARS: usize = 300;
+const READS_BEFORE_HINT: usize = 4;
+const MOST_READS: usize = 6;
+const NEXT_STEP: &str = "Use the ids, addresses and fields already in the results you have. For a change that needs an id from a read, call SEARCH_TOOLS with the exact name of the tool that makes the change, read its schema and call it with those ids. If something is really missing, tell the owner what.";
 
 #[derive(Default)]
 pub struct ToolGuard {
     failures: HashMap<String, (usize, String)>,
     repeated: Option<(String, String, usize)>,
     batch: HashSet<String>,
+    reads: HashMap<String, usize>,
 }
 
 fn site(request: &ToolCallRequest) -> Option<String> {
@@ -42,6 +46,10 @@ fn tool_key(request: &ToolCallRequest) -> String {
     .to_string()
 }
 
+fn counts_as_read(request: &ToolCallRequest) -> bool {
+    request.name == "CONNECTED_MCP_CALL" || request.name.starts_with("mcp__")
+}
+
 fn reason(content: &str) -> String {
     let parsed = serde_json::from_str::<Value>(content).ok();
     parsed
@@ -59,7 +67,18 @@ impl ToolGuard {
     }
 
     pub fn refusal(&self, request: &ToolCallRequest) -> Option<String> {
-        let (count, last) = self.failures.get(&tool_key(request))?;
+        let key = tool_key(request);
+        if counts_as_read(request)
+            && self
+                .reads
+                .get(&key)
+                .is_some_and(|count| *count >= MOST_READS)
+        {
+            return Some(format!(
+                "Not run: this read already ran {MOST_READS} times in this turn and each result is above. {NEXT_STEP}"
+            ));
+        }
+        let (count, last) = self.failures.get(&key)?;
         (*count >= MOST_FAILURES).then(|| {
             format!(
                 "Not run: this tool failed {count} times in a row in this turn. The last error was: {last} Do not call it again. Use another way, or tell the owner what failed and why."
@@ -82,6 +101,15 @@ impl ToolGuard {
             return;
         }
         self.failures.remove(&key);
+        if counts_as_read(request) && !result.content.contains("approval_required") {
+            let reads = self.reads.entry(key).or_default();
+            *reads += 1;
+            if *reads >= READS_BEFORE_HINT {
+                result.content.push_str(&format!(
+                    "\n[This read has now run {reads} times in this turn. Reading again rarely adds anything. {NEXT_STEP}]"
+                ));
+            }
+        }
         let call = json!([request.name, request.arguments]).to_string();
         let count = match self.repeated.take() {
             Some((last_call, last_result, count))
@@ -201,6 +229,32 @@ mod tests {
         }
         assert!(guard.refusal(&app("list_items")).is_some());
         assert!(guard.refusal(&app("read_item")).is_none());
+    }
+
+    #[test]
+    fn a_read_repeated_with_new_arguments_gets_a_hint_then_a_refusal() {
+        let mut guard = ToolGuard::default();
+        let fetch = |query: &str| {
+            call(
+                "CONNECTED_MCP_CALL",
+                json!({ "connectionId": "mail", "tool": "FETCH", "input": { "query": query } }),
+            )
+        };
+        for round in 1..=MOST_READS {
+            assert!(guard.refusal(&fetch("x")).is_none());
+            let mut result = outcome(&format!("page {round}"), false);
+            guard.settle(&fetch(&round.to_string()), &mut result);
+            assert_eq!(
+                result.content.contains("times in this turn"),
+                round >= READS_BEFORE_HINT
+            );
+        }
+        assert!(guard.refusal(&fetch("y")).unwrap().contains("SEARCH_TOOLS"));
+        let other = call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "mail", "tool": "REPLY" }),
+        );
+        assert!(guard.refusal(&other).is_none());
     }
 
     #[test]

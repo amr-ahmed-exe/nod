@@ -136,7 +136,7 @@ pub fn description(store: &Store) -> String {
         "When the owner's latest message gives this exact command it runs at once, with internet. Otherwise the owner gets a card with the command and it runs when they allow it, without internet unless you set internet to true, so call it directly and never ask in text first."
     };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds. {when} Prefer the workspace file tools for reading and writing files. Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds. {when} The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Not available to scheduled runs."
     )
 }
 

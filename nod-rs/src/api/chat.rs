@@ -2823,7 +2823,7 @@ pub fn build_turn_tools(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_write".to_string(),
-        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace.".to_string(),
+        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace. A path ending .docx or .pdf takes Markdown (headings, paragraphs, lists, bold, links, pipe tables) and Nod makes the finished file itself; a path ending .xlsx takes CSV, or several sheets each started by a line such as # sheet: Name. Right-to-left text stays right-to-left. The result says how many pages or rows the file has and its size. Never run a command to make these files.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -3071,14 +3071,15 @@ pub fn build_turn_tools(
         });
         specs.push(crate::llm::ToolSpec {
             name: "schedule_create".to_string(),
-            description: "Create a schedule: recurring with cron, or one run with runAt. When the owner's latest message asks for it the schedule is saved; otherwise Nod shows the owner an approval card, and approving saves the schedule only and grants no outside action. A schedule with the same name is reused, not overwritten.".to_string(),
+            description: "Create a schedule: recurring with cron, or one run with runAt. A reminder or task that happens once (such as tomorrow at 5, or on Friday) always uses runAt, never a cron with a fixed day and month. When the owner's latest message asks for it the schedule is saved; otherwise Nod shows the owner an approval card, and approving saves the schedule only and grants no outside action. A schedule with the same name is reused, not overwritten.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short schedule name on one line" },
                     "prompt": { "type": "string", "description": "Instruction to execute on each scheduled run" },
                     "cron": { "type": "string", "description": "Five numeric cron fields for repeating runs: minute, hour, day of month, month, day of week 0 (Sunday) to 6, e.g. 0 8 * * 1-5. No names such as MON. When both day fields are set, a day matching either one runs. Give cron or runAt." },
-                    "runAt": { "type": "string", "description": "One run only, instead of cron: a future ISO 8601 date and time with its UTC offset, e.g. 2026-12-16T09:00:00+02:00" },
+                    "yearly": { "type": "boolean", "description": "True only when the owner asked for a task that repeats every year on a fixed day and month; such a cron is refused without it." },
+                    "runAt": { "type": "string", "description": "One run only, instead of cron, for anything that happens once: a future ISO 8601 date and time with its UTC offset, e.g. 2026-12-16T09:00:00+02:00" },
                     "timeZone": { "type": "string", "description": "Optional IANA time zone; defaults to the owner's" },
                     "paused": { "type": "boolean", "description": "Save the schedule without running it yet" }
                 },

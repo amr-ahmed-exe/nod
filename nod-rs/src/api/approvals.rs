@@ -98,6 +98,16 @@ pub fn request(
     request_with_preview(store, thread, kind, title, summary, action, None)
 }
 
+fn same_request(approval: &Value, kind: &str, action: &Value, hash: &str) -> bool {
+    if text(approval, "hash") == hash {
+        return true;
+    }
+    kind == super::workspace_command::KIND
+        && text(approval, "kind") == kind
+        && text(approval, "status") == "denied"
+        && approval["action"]["command"] == action["command"]
+}
+
 pub fn request_with_preview(
     store: &Store,
     thread: &str,
@@ -134,7 +144,7 @@ pub fn request_with_preview(
     for approval in in_thread.iter() {
         if text(approval, "owner") != crate::api::OWNER
             || text(approval, "threadId") != thread
-            || text(approval, "hash") != hash
+            || !same_request(approval, kind, &action, &hash)
         {
             continue;
         }

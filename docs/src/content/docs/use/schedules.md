@@ -97,3 +97,5 @@ The schedule's model is the one chosen for **Schedules** in **Settings → Model
 - [Threads and turns](/how-it-works/threads-and-turns/)
 - [Approvals and browser steps](/trust/approvals/)
 - [Spending and usage](/use/spending/)
+
+A reminder or task that happens once, such as "tomorrow at 5", is saved as a one-time schedule with its date and time, not as a repeating one. Nod refuses a repeating schedule with a fixed day and month unless you asked for it every year.

@@ -1139,14 +1139,26 @@ fn bind_mutation_to_page(
     input: Value,
 ) -> Result<(Value, Value), BridgeError> {
     let bot = bots::browser_bot(store, thread);
-    let page = runtime.browser_request(
-        &bot,
-        thread,
-        "currentPage",
-        Some(input.clone()),
-        READING_TIMEOUT,
-    )?;
-    bound_to_page(input, &page)
+    let keyboard_or_dialog = matches!(input["action"].as_str(), Some("press" | "dismiss_dialog"));
+    let page = runtime
+        .browser_request(
+            &bot,
+            thread,
+            "currentPage",
+            Some(input.clone()),
+            READING_TIMEOUT,
+        )
+        .map_err(|error| older_browser_hint(error, keyboard_or_dialog))?;
+    bound_to_page(input, &page).map_err(|error| older_browser_hint(error, keyboard_or_dialog))
+}
+
+const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control or use accept_dialog.";
+
+fn older_browser_hint(mut error: BridgeError, applies: bool) -> BridgeError {
+    if applies && !error.uncertain {
+        error.message.push_str(OLDER_BROWSER);
+    }
+    error
 }
 
 fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), BridgeError> {

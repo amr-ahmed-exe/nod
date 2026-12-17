@@ -1890,6 +1890,18 @@ fn is_daily(cron: &str) -> bool {
         if minute.parse::<u32>().is_ok() && hour.parse::<u32>().is_ok())
 }
 
+fn yearly_cron(cron: &str) -> bool {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    let fixed = |field: &str| field.chars().all(|c| c.is_ascii_digit() || c == ',');
+    fields.len() == 5
+        && fixed(fields[2])
+        && fixed(fields[3])
+        && !fields[2].is_empty()
+        && !fields[3].is_empty()
+}
+
+const YEARLY_CRON: &str = "This cron runs once a year on a fixed day and month. For a reminder or task that happens once, send runAt instead of cron: a future ISO 8601 date and time with its UTC offset, such as 2026-12-18T17:00:00+02:00, and no cron. Send cron together with yearly:true only when the owner asked for it every year. Nothing was saved.";
+
 pub fn create_tool(
     store: &Store,
     live: &crate::server::Live,
@@ -1902,6 +1914,12 @@ pub fn create_tool(
         Ok(parsed) => parsed,
         Err(error) => return tool_error(error),
     };
+    if parsed.run_at.is_none()
+        && yearly_cron(&parsed.cron)
+        && args.get("yearly").and_then(Value::as_bool) != Some(true)
+    {
+        return tool_error(YEARLY_CRON);
+    }
     let zone_name = parsed
         .time_zone
         .clone()

@@ -48,7 +48,7 @@ The trace switch is for development. With `NOD_DEVTOOLS` set, it stores a turn's
 
 Nod removes known secret values. It can't remove every name, address or identifying detail, so a trace is pseudonymised, not anonymous. A server operator can turn traces off, and the API is unavailable without `NOD_DEVTOOLS`.
 
-- Setting: **Share conversation traces**
+- Setting: **Keep local traces**
 - Stored in: the local PostgreSQL
 - Kept: 14 days
 - Sent elsewhere: never
