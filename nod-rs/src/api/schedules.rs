@@ -1542,25 +1542,61 @@ pub fn owner_time_zone(store: &Store) -> String {
         .unwrap_or_else(|| crate::util::local_zone().name().to_string())
 }
 
+const INVISIBLE: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x206F),
+    (0x2800, 0x2800),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0D),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+];
+
 pub(super) fn hidden_character(character: char) -> bool {
-    matches!(
-        character,
-        '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}'
-            | '\u{00AD}'
-            | '\u{061C}'
-            | '\u{115F}'..='\u{1160}'
-            | '\u{180E}'
-            | '\u{2028}'..='\u{2029}'
-            | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0D}'
-            | '\u{FFA0}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
-    ) || (character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
+    if character.is_control() {
+        return !matches!(character, '\n' | '\t' | '\r');
+    }
+    let code = character as u32;
+    !unicode_normalization::char::is_public_assigned(character)
+        || (0xE0000..=0xE0FFF).contains(&code)
+        || INVISIBLE
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&code))
+}
+
+pub(super) fn owner_text(value: &str) -> String {
+    let mut plain = String::with_capacity(value.len());
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{061C}' => {}
+            '\r' => {
+                if characters.peek() != Some(&'\n') {
+                    plain.push('\n');
+                }
+            }
+            other => plain.push(other),
+        }
+    }
+    plain
 }
 
 const WEEKDAYS: [&str; 7] = [
@@ -1691,8 +1727,8 @@ impl ScheduleArgs {
 }
 
 fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
-    let title = text(args, "title").trim().to_string();
-    let prompt = text(args, "prompt").trim().to_string();
+    let title = owner_text(&text(args, "title")).trim().to_string();
+    let prompt = owner_text(&text(args, "prompt")).trim().to_string();
     if title.is_empty() || prompt.is_empty() {
         return Err("Provide a non-empty schedule title and prompt.".to_string());
     }
@@ -2147,8 +2183,8 @@ fn update_fields(args: &Value) -> Result<serde_json::Map<String, Value>, String>
     for key in ["title", "prompt", "cron", "timeZone"] {
         match args.get(key) {
             None | Some(Value::Null) => {}
-            Some(Value::String(value)) if !value.trim().is_empty() => {
-                changes.insert(key.to_string(), json!(value.trim()));
+            Some(Value::String(value)) if !owner_text(value).trim().is_empty() => {
+                changes.insert(key.to_string(), json!(owner_text(value).trim()));
             }
             Some(_) => return Err(format!("Check the {key} you want to change.")),
         }
@@ -3186,5 +3222,68 @@ mod tests {
             run_costs(&runs, &paused, super::super::OWNER, from),
             (None, None)
         );
+    }
+
+    #[test]
+    fn invisible_characters_are_caught_by_what_they_are_not_by_a_list() {
+        for hidden in [
+            '\u{2800}',
+            '\u{034f}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{1d173}',
+            '\u{fff9}',
+            '\u{200b}',
+            '\u{202e}',
+            '\u{2066}',
+            '\u{feff}',
+            '\u{e0041}',
+            '\u{e000}',
+            '\u{0378}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{2028}',
+            '\u{7}',
+            '\u{85}',
+        ] {
+            assert!(hidden_character(hidden), "U+{:04X}", hidden as u32);
+        }
+        for shown in [
+            'a',
+            ' ',
+            '\n',
+            '\t',
+            '\r',
+            'é',
+            '\u{627}',
+            '\u{64e}',
+            '\u{a0}',
+            '\u{3000}',
+            '\u{1f600}',
+            '\u{fe0f}',
+            '\u{4e2d}',
+        ] {
+            assert!(!hidden_character(shown), "U+{:04X}", shown as u32);
+        }
+    }
+
+    #[test]
+    fn direction_marks_and_windows_line_endings_never_refuse_the_owners_own_text() {
+        assert_eq!(
+            owner_text("\u{200f}تذكير\u{200e} كل\u{61c} يوم\r\nنهاية\rآخر"),
+            "تذكير كل يوم\nنهاية\nآخر"
+        );
+        let parsed = clean_schedule_args(&json!({
+            "title": "\u{200f}ملخص",
+            "prompt": "\u{200f}أرسل لي ملخصا\r\nكل صباح",
+            "cron": "0 8 * * *"
+        }))
+        .unwrap();
+        assert_eq!(parsed.title, "ملخص");
+        assert_eq!(parsed.prompt, "أرسل لي ملخصا\nكل صباح");
+        let hidden = clean_schedule_args(&json!({
+            "title": "Brief", "prompt": "Send\u{2800}it", "cron": "0 8 * * *"
+        }));
+        assert!(hidden.is_err());
     }
 }

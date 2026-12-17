@@ -171,25 +171,57 @@ pub fn save_calls(store: &Store, turn_id: &str, calls: &[Value]) {
     }
 }
 
-pub fn mark_read_outside(store: &Store, turn_id: &str) {
+pub fn mark_read_outside(store: &Store, thread: &str, turn_id: &str) {
     if let Err(error) = store.patch("turns", turn_id, &json!({ "readOutside": true })) {
         eprintln!("Could not record the outside content of turn {turn_id}: {error}");
     }
+    stamp_chat(store, thread, "outsideAt", None);
 }
 
-pub fn mark_read_private(store: &Store, turn_id: &str) {
+pub fn mark_read_private(store: &Store, thread: &str, turn_id: &str) {
     if let Err(error) = store.patch("turns", turn_id, &json!({ "readPrivate": true })) {
         eprintln!("Could not record the private data of turn {turn_id}: {error}");
     }
+    stamp_chat(store, thread, "privateFirstAt", Some("privateLastAt"));
 }
 
-pub fn chat_read_private(store: &Store, thread: &str, turn_id: &str) -> bool {
-    let since = text(&chat::thread_meta(store, thread), "chatRestartedAt");
-    store
-        .newest_in_thread("turns", thread, REQUEST_ROWS)
-        .iter()
-        .any(|turn| text(turn, "createdAt") >= since && turn["readPrivate"] == json!(true))
-        || started_by(store, turn_id, "readPrivate")
+fn stamp_chat(store: &Store, thread: &str, first: &str, last: Option<&str>) {
+    let meta = chat::thread_meta(store, thread);
+    let since = text(&meta, "chatRestartedAt");
+    let at = crate::util::iso_now();
+    let mut stamps = serde_json::Map::new();
+    let earliest = text(&meta, first);
+    if earliest.is_empty() || earliest < since {
+        stamps.insert(first.to_string(), json!(at));
+    }
+    if let Some(last) = last {
+        stamps.insert(last.to_string(), json!(at));
+    }
+    chat::set_thread_meta(store, thread, Value::Object(stamps));
+}
+
+pub fn chat_read_outside(store: &Store, thread: &str) -> bool {
+    let meta = chat::thread_meta(store, thread);
+    let at = text(&meta, "outsideAt");
+    !at.is_empty() && at >= text(&meta, "chatRestartedAt")
+}
+
+pub struct PrivateReads {
+    pub earlier_request: bool,
+    pub this_request: bool,
+}
+
+pub fn private_reads(store: &Store, thread: &str, turn_id: &str) -> PrivateReads {
+    let meta = chat::thread_meta(store, thread);
+    let since = text(&meta, "chatRestartedAt");
+    let request = super::approvals::newest_request(store, thread);
+    let first = text(&meta, "privateFirstAt");
+    let last = text(&meta, "privateLastAt");
+    PrivateReads {
+        earlier_request: !first.is_empty() && first >= since && first < request,
+        this_request: (!last.is_empty() && last >= since && last >= request)
+            || started_by(store, turn_id, "readPrivate"),
+    }
 }
 
 fn started_by(store: &Store, turn_id: &str, flag: &str) -> bool {
@@ -431,5 +463,46 @@ mod tests {
         let seen = with_state(&store, "chat-a", "turn-now", SYSTEM);
         assert!(seen.contains("+09:00 (Asia/Tokyo)"), "{seen}");
         assert_eq!(with_state(&store, "chat-a", "turn-now", "Plain."), "Plain.");
+    }
+
+    #[test]
+    fn what_a_chat_read_is_remembered_by_request_until_the_chat_is_cleared() {
+        let store = Store::open_in_memory().unwrap();
+        let ask = |id: &str| {
+            store
+                .put(
+                    "messages",
+                    id,
+                    &json!({ "id": id, "threadId": "chat-a", "role": "user", "createdAt": crate::util::iso_now() }),
+                )
+                .unwrap();
+        };
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(15));
+        ask("m1");
+        assert!(!chat_read_outside(&store, "chat-a"));
+        mark_read_outside(&store, "chat-a", "turn-1");
+        mark_read_private(&store, "chat-a", "turn-1");
+        let first = private_reads(&store, "chat-a", "turn-1");
+        assert!(first.this_request && !first.earlier_request);
+        pause();
+        ask("m2");
+        let second = private_reads(&store, "chat-a", "turn-2");
+        assert!(!second.this_request && second.earlier_request);
+        assert!(chat_read_outside(&store, "chat-a"));
+        mark_read_private(&store, "chat-a", "turn-2");
+        let again = private_reads(&store, "chat-a", "turn-2");
+        assert!(again.this_request && again.earlier_request);
+        pause();
+        chat::set_thread_meta(
+            &store,
+            "chat-a",
+            json!({ "chatRestartedAt": crate::util::iso_now() }),
+        );
+        pause();
+        ask("m3");
+        let cleared = private_reads(&store, "chat-a", "turn-3");
+        assert!(!cleared.this_request && !cleared.earlier_request);
+        assert!(!chat_read_outside(&store, "chat-a"));
+        assert!(!chat_read_outside(&store, "chat-b"));
     }
 }

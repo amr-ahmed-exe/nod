@@ -1511,14 +1511,10 @@ pub fn free_bot_name(
 ) -> Result<String, Box<Reply>> {
     let name = collapse(wanted);
     let visible = |c: char| {
-        unicode_normalization::char::is_public_assigned(c)
-            && !c.is_whitespace()
+        !c.is_whitespace()
             && !unicode_normalization::char::is_combining_mark(c)
-            && !matches!(c, '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
-                | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}'
-                | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFF8}'
-                | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+            && !super::schedules::hidden_character(c)
+            && !matches!(c, '\u{FE0E}' | '\u{FE0F}')
     };
     if !name.chars().any(visible)
         || name.chars().count() > NAME_LIMIT
@@ -1562,14 +1558,12 @@ fn one_line_field(
     let Some(value) = raw.as_str() else {
         return Err(invalid(format!("{label} must be text.")));
     };
-    let value = value.trim();
+    let plain = super::schedules::owner_text(value);
+    let value = plain.trim();
     if value.chars().count() > limit {
         return Err(invalid(format!("{label} is at most {limit} characters.")));
     }
-    if value
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
+    if value.chars().any(super::schedules::hidden_character) {
         return Err(invalid(format!("{label} has a hidden character.")));
     }
     Ok(Some(value.to_string()))

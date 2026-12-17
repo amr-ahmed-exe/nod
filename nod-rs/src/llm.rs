@@ -5010,8 +5010,6 @@ mod tests {
     fn reads_of_one_round_run_together_and_everything_else_keeps_its_place() {
         let (batches, returned) = one_round_of(
             &[
-                "web_search",
-                "web_fetch",
                 "workspace_bash",
                 "memory_find",
                 "memory_read",
@@ -5023,15 +5021,27 @@ mod tests {
         assert_eq!(
             batches,
             vec![
-                vec!["web_search", "web_fetch"],
                 vec!["workspace_bash"],
                 vec!["memory_find", "memory_read"],
                 vec!["workspace_write"],
                 vec!["workspace_ls"],
             ]
         );
-        let order: Vec<String> = (0..7).map(|index| format!("result of t{index}")).collect();
+        let order: Vec<String> = (0..5).map(|index| format!("result of t{index}")).collect();
         assert_eq!(returned, order);
+
+        let (batches, _) = one_round_of(
+            &["web_search", "web_fetch", "workspace_write", "web_search"],
+            &|| false,
+        );
+        assert_eq!(
+            batches,
+            vec![
+                vec!["web_search", "web_fetch"],
+                vec!["workspace_write"],
+                vec!["web_search"],
+            ]
+        );
 
         let names = ["memory_find"; 8];
         let (batches, _) = one_round_of(&names, &|| false);
@@ -5046,6 +5056,8 @@ mod tests {
         assert_eq!(batches.len(), 2);
         let (batches, _) = one_round_of(&["history_search", "memory_find"], &|| false);
         assert_eq!(batches.len(), 1);
+        let (batches, _) = one_round_of(&["workspace_read", "web_fetch"], &|| false);
+        assert_eq!(batches.len(), 2);
     }
 
     #[test]

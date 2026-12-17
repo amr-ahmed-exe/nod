@@ -3669,14 +3669,17 @@ mod tests {
 
         let scheduled = run("Please read invoice.txt.", false, true);
         assert!(
-            scheduled.contains("Only work the owner started"),
+            scheduled.contains("not one of the tools offered"),
             "{scheduled}"
         );
 
         store.set_setting("preferences", &json!({ "localFilesEnabled": false }));
         assert!(!names(true).iter().any(|name| name == "local_files_read"));
         let disabled = run("Please read invoice.txt.", true, false);
-        assert!(disabled.contains("off or unavailable"), "{disabled}");
+        assert!(
+            disabled.contains("not one of the tools offered"),
+            "{disabled}"
+        );
 
         drop(restore);
     }

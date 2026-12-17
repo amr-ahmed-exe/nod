@@ -88,6 +88,12 @@ fn fields_covered(words: &[String], args: &Value, create: bool) -> bool {
 }
 
 pub fn owner_covers(prompt: &str, action: &str, bot_name: &str, args: &Value) -> bool {
+    if args
+        .get("instructions")
+        .is_some_and(|value| !value.is_null())
+    {
+        return false;
+    }
     let words = words_of(prompt);
     match action {
         "create" => {
@@ -164,7 +170,11 @@ fn profile_of(args: &Value) -> Value {
     let mut profile = serde_json::Map::new();
     for key in PROFILE_KEYS {
         if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
-            profile.insert(key.to_string(), value.clone());
+            let value = match value.as_str() {
+                Some(text) => json!(super::schedules::owner_text(text)),
+                None => value.clone(),
+            };
+            profile.insert(key.to_string(), value);
         }
     }
     Value::Object(profile)

