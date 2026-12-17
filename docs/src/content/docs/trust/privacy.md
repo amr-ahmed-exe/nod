@@ -57,7 +57,7 @@ See [Conversation traces](/trust/conversation-traces/).
 
 ## Apps and Composio
 
-The default app connection service is Composio, with Zero Data Retention (ZDR) enabled for its project. For covered calls, Composio doesn't write request arguments, response data, or error text to its execution logs. It still stores metadata such as the tool name, time and status, and the access token needed to keep your apps connected. Files, trigger events and tool-search queries have separate retention rules. Nod disables Composio's session sandbox. A custom connection service has its own settings; ask its operator what applies. Nod keeps n8n's hosted connection service as the default because removing it would leave managed apps unable to sign in. Set `NOD_COMPOSIO_PROXY_URL` to use another service, or `COMPOSIO_API_KEY` to skip it and call Composio with your own project.
+The default app connection service is Composio, with Zero Data Retention (ZDR) enabled for its project. For covered calls, Composio doesn't write request arguments, response data, or error text to its execution logs. It still stores metadata such as the tool name, time and status, and the access token needed to keep your apps connected. Files, trigger events and tool-search queries have separate retention rules. Nod disables Composio's session sandbox. A custom connection service has its own settings; ask its operator what applies. Nod keeps n8n's hosted connection service as the default because removing it would leave managed apps unable to sign in. Set `NOD_COMPOSIO_PROXY_URL` to use another service.
 
 ZDR doesn't limit the permissions you grant to an app. Nod calls a connected tool directly only to read; a write runs only after you allow its card.
 

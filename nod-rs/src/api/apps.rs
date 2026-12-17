@@ -31,7 +31,6 @@ const NOTION_CONTRACT_JSON: &str =
 const NOTION_MCP_JSON: &str = include_str!("../../../src/apps/notion/mcp.json");
 const NOTION_ICON_SVG: &str = include_str!("../../../src/apps/notion/io.n8n.nod/icon.svg");
 
-const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3";
 const COMPOSIO_PROXY_ORIGIN: &str = "https://composio.n8n.cloud";
 const COMPOSIO_PRIVACY_NOTICE: &str = "<p>App data that Nod reads or sends passes through this connection service and Composio. This includes email content for Gmail and Outlook. Both services can read this content. By default, n8n runs the connection service.</p><p>Retention depends on the connection service's settings and Composio plan. When Zero Data Retention is on for the project, covered calls keep request arguments, response data and error text out of Composio execution logs. Composio still processes calls and keeps metadata. Calls through Composio Managed OAuth apps need Enterprise for this coverage. Files, triggers and tool searches have separate rules.</p><p><a href=\"https://github.com/amr-ahmed-exe/nod/blob/main/docs/src/content/docs/trust/privacy.md\" target=\"_blank\" rel=\"noopener noreferrer\">Read about data handling and retention</a></p>";
 
@@ -737,21 +736,6 @@ fn proxy_signed_request_timed(
         .map_err(|_| "App connection service returned invalid JSON.".to_string())
 }
 
-fn composio_api_key(store: &Store) -> Option<String> {
-    if let Ok(key) = std::env::var("COMPOSIO_API_KEY") {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    store
-        .setting("composio_key")
-        .and_then(|v| v.get("keyEnc").and_then(Value::as_str).map(str::to_string))
-        .and_then(|enc| vault::decrypt_secret(&enc).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
 fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
@@ -1230,31 +1214,6 @@ where
     })
 }
 
-fn fetch_composio_catalog(api_key: &str) -> Result<Catalog, String> {
-    let agent = pinned_app_agent(
-        COMPOSIO_API_BASE,
-        RequestClass::AppCatalog,
-        false,
-        true,
-        Duration::from_secs(6),
-        Duration::from_secs(10),
-    )?;
-    fetch_composio_pages(|query| {
-        let url = format!("{COMPOSIO_API_BASE}/toolkits?{query}");
-        let resp = agent
-            .get(&url)
-            .set("x-api-key", api_key)
-            .set("Accept", "application/json")
-            .call()
-            .map_err(|e| format!("Could not load Composio catalog: {e}"))?;
-        let text_body = resp
-            .into_string()
-            .map_err(|e| format!("Could not read Composio catalog response: {e}"))?;
-        serde_json::from_str(&text_body)
-            .map_err(|_| "Composio returned invalid JSON for catalog.".to_string())
-    })
-}
-
 fn fetch_composio_proxy_catalog(store: &Store, proxy_origin: &str) -> Result<Catalog, String> {
     fetch_composio_pages(|query| {
         let path_and_query = format!("/v2/api/v3.1/toolkits?{query}");
@@ -1276,7 +1235,6 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         ("POST", "/api/apps/setup-return") => Some(setup_return(ctx)),
         ("POST", "/api/apps/setup-cancel") => Some(setup_cancel(ctx)),
         ("GET", "/api/apps/callback") => Some(oauth_callback(ctx)),
-        ("POST", "/api/apps/provider") => Some(save_composio_key(ctx)),
         _ => dispatch_dynamic(ctx),
     }
 }
@@ -1956,29 +1914,6 @@ fn app_icon(ctx: &Ctx, id: &str) -> Reply {
     Reply::error(404, "The app icon is unavailable.")
 }
 
-fn save_composio_key(ctx: &Ctx) -> Reply {
-    let key = text(&ctx.body, "apiKey").trim().to_string();
-    if key.is_empty() {
-        ctx.store.delete("settings", "composio_key");
-        if let Ok(mut guard) = composio_cache().lock() {
-            *guard = None;
-        }
-        notify_apps(ctx);
-        return Reply::ok(json!({ "configured": composio_api_key(ctx.store).is_some() }));
-    }
-    let enc = match vault::encrypt_secret(&key) {
-        Ok(v) => v,
-        Err(err) => return Reply::error(500, err),
-    };
-    ctx.store
-        .set_setting("composio_key", &json!({ "keyEnc": enc }));
-    if let Ok(mut guard) = composio_cache().lock() {
-        *guard = None;
-    }
-    notify_apps(ctx);
-    Reply::ok(json!({ "configured": true }))
-}
-
 fn catalog(ctx: &Ctx) -> Reply {
     let find = ctx
         .query
@@ -2043,13 +1978,9 @@ pub(super) fn catalog_entries(
         .collect();
 
     let mut by_slug: HashMap<String, Value> = HashMap::new();
-    let catalog = if let Some(api_key) = composio_api_key(store) {
-        Some(fetch_composio_catalog(&api_key)?)
-    } else if let Some(proxy_origin) = composio_proxy_origin() {
-        Some(fetch_composio_proxy_catalog(store, &proxy_origin)?)
-    } else {
-        None
-    };
+    let catalog = composio_proxy_origin()
+        .map(|origin| fetch_composio_proxy_catalog(store, &origin))
+        .transpose()?;
     if let Some(catalog) = catalog {
         let words = find.map(catalog_words).unwrap_or_default();
         let unsupported = catalog
@@ -2528,46 +2459,10 @@ pub(super) fn start_connect(
         return Err((422, MANAGED_ADDRESS_ERROR.to_string()));
     }
 
-    if let Some(api_key) = composio_api_key(store) {
-        let state = try_random_base64url(32)
-            .map_err(|error| (500, format!("Could not start app connection: {error}")))?;
-        let callback_url = format!(
-            "{origin}/api/apps/callback?state={}",
-            url_encode_component(&state)
-        );
-        let (redirect_url, connected_account_id) =
-            start_composio_link(&api_key, slug, &callback_url, owner)
-                .map_err(|err| (422, setup_failure_text(&err)))?;
-        let id = uuid();
-        let state_hash = sha256_hex(state.as_bytes());
-        let link_hash = sha256_hex(redirect_url.as_bytes());
-        let expires_at = iso(crate::util::now() + ChronoDuration::minutes(10));
-        let record = json!({
-            "id": id,
-            "service": slug,
-            "name": slug,
-            "kind": "composio",
-            "composioAccountId": connected_account_id,
-            "oauthStatus": "pending",
-            "oauthStateHash": state_hash,
-            "linkHash": link_hash,
-            "callbackReturnTo": return_to,
-            "expiresAt": expires_at,
-        });
-        store
-            .put("app_discoveries", &id, &record)
-            .map_err(|err| (500, err))?;
-        return Ok(ConnectStart {
-            url: redirect_url,
-            attempt: Some(state),
-            name: slug.to_string(),
-        });
-    }
-
     let Some(proxy_origin) = composio_proxy_origin() else {
         return Err((
             503,
-            "Configure COMPOSIO_API_KEY to connect managed apps, or use bundled apps (Linear, Notion, n8n) and Connect MCP.".to_string(),
+            "Managed app sign-in needs a connection service. Set NOD_COMPOSIO_PROXY_URL, or use Linear, Notion, n8n and Connect MCP.".to_string(),
         ));
     };
 
@@ -2949,72 +2844,6 @@ fn proxy_connect_bridge(ctx: &Ctx, capability: &str) -> Reply {
         "url": redirect_url,
         "expiresAt": now_ms.saturating_add(remaining_ms),
     }))
-}
-
-fn start_composio_link(
-    api_key: &str,
-    slug: &str,
-    callback_url: &str,
-    owner_id: &str,
-) -> Result<(String, String), String> {
-    let agent = pinned_app_agent(
-        COMPOSIO_API_BASE,
-        RequestClass::AppCatalog,
-        false,
-        true,
-        Duration::from_secs(6),
-        Duration::from_secs(12),
-    )?;
-    let auth_cfg_url = format!(
-        "{COMPOSIO_API_BASE}/auth_configs?toolkit_slug={}",
-        url_encode_component(slug)
-    );
-    let cfg_resp = agent
-        .get(&auth_cfg_url)
-        .set("x-api-key", api_key)
-        .set("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("Could not query Composio auth configs for {slug}: {e}"))?;
-    let cfg_json: Value = serde_json::from_str(&cfg_resp.into_string().unwrap_or_default())
-        .map_err(|_| "Invalid Composio auth configs response.".to_string())?;
-    let auth_config_id = cfg_json
-        .get("items")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .find(|c| c.get("is_disabled").and_then(Value::as_bool) != Some(true))
-                .and_then(|c| c.get("id").and_then(Value::as_str))
-        })
-        .ok_or_else(|| format!("No enabled Composio auth configuration exists for {slug}."))?;
-
-    let link_resp = agent
-        .post(&format!("{COMPOSIO_API_BASE}/connected_accounts/link"))
-        .set("x-api-key", api_key)
-        .set("Content-Type", "application/json")
-        .send_string(
-            &json!({
-                "auth_config_id": auth_config_id,
-                "user_id": owner_id,
-                "callback_url": callback_url,
-            })
-            .to_string(),
-        )
-        .map_err(|e| format!("Could not start Composio sign-in link: {e}"))?;
-    let link_json: Value = serde_json::from_str(&link_resp.into_string().unwrap_or_default())
-        .map_err(|_| "Invalid Composio link response.".to_string())?;
-    let redirect_url = link_json
-        .get("redirect_url")
-        .or_else(|| link_json.get("redirectUrl"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Composio did not return a sign-in link.".to_string())?
-        .to_string();
-    let conn_id = link_json
-        .get("connected_account_id")
-        .or_else(|| link_json.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    Ok((redirect_url, conn_id))
 }
 
 fn create_mcp_discovery(ctx: &Ctx) -> Reply {
@@ -4432,35 +4261,6 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
         ctx.store.delete("app_discovery_grants", &disc_id);
         return Reply::redirect(format!(
             "/connected.html?connection={outcome}&service={}&serviceName={}&attempt={}{desktop_q}",
-            url_encode_component(&slug),
-            url_encode_component(&name),
-            url_encode_component(&state),
-        ));
-    }
-
-    if text(&disc, "kind") == "composio" {
-        let record = json!({
-            "id": uuid(),
-            "connectionId": text(&disc, "composioAccountId"),
-            "slug": slug,
-            "name": name,
-            "description": "",
-            "categories": [],
-            "status": "connected",
-            "triggersEnabled": false,
-            "supportsTriggers": false,
-            "accountName": name,
-            "connectedAt": iso_now(),
-        });
-        let _ = ctx.store.put("apps", &text(&record, "id"), &record);
-        if let Some(obj) = disc.as_object_mut() {
-            obj.insert("oauthStatus".to_string(), json!("connected"));
-            obj.insert("oauthStateHash".to_string(), Value::Null);
-        }
-        let _ = ctx.store.put("app_discoveries", &disc_id, &disc);
-        notify_apps(ctx);
-        return Reply::redirect(format!(
-            "/connected.html?connection=connected&service={}&serviceName={}&attempt={}{desktop_q}",
             url_encode_component(&slug),
             url_encode_component(&name),
             url_encode_component(&state),
@@ -11506,5 +11306,56 @@ pub(super) mod tests {
             store.get("app_discoveries", "done").is_some()
                 && store.get("app_discoveries", "live").is_some()
         );
+    }
+
+    #[test]
+    fn a_composio_key_in_the_environment_changes_nothing_and_a_stored_one_is_deleted() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.set_setting("composio_key", &json!({ "keyEnc": "synthetic" }));
+        crate::api::seed(&store);
+        assert!(store.setting("composio_key").is_none());
+        let service = fake_service(
+            &store,
+            catalog_routes(vec![toolkit("gmail", "Gmail", "Mail", "Email")]),
+        );
+        unsafe { std::env::set_var("COMPOSIO_API_KEY", "synthetic-key") };
+        let listed = get(&store, "/api/apps/catalog", &[]);
+        let started = start_connect(
+            &store,
+            "http://127.0.0.1:3000",
+            "owner",
+            "gmail",
+            &StartRequest {
+                return_to: "apps",
+                connection_id: None,
+                new_account: false,
+                restarting: false,
+            },
+        );
+        unsafe { std::env::remove_var("COMPOSIO_API_KEY") };
+        assert!(slugs(&listed.body).contains(&"gmail".to_string()));
+        assert_eq!(
+            service
+                .requests_to(
+                    "/v2/api/v3.1/toolkits?type=native&include_deprecated=false&limit=1000"
+                )
+                .len(),
+            1
+        );
+        assert!(started.is_ok());
+        let kinds: Vec<String> = store
+            .all("app_discoveries")
+            .iter()
+            .map(|disc| text(disc, "kind"))
+            .collect();
+        assert_eq!(kinds, vec!["composio_proxy".to_string()]);
+
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(Arc::clone(&live)));
+        let query = HashMap::new();
+        let mut ctx = test_ctx(&store, &live, &runtime, &query);
+        ctx.path = "/api/apps/provider";
+        ctx.body = json!({ "apiKey": "synthetic-key" });
+        assert!(handle(&ctx).is_none());
     }
 }

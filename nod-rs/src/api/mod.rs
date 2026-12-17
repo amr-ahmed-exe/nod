@@ -613,6 +613,7 @@ fn migrate_model_keys(store: &Store) {
 }
 
 pub fn seed(store: &Store) {
+    store.delete_setting("composio_key");
     migrate_model_keys(store);
     migrate_model_routes(store);
     if store.setting("session").is_none() {

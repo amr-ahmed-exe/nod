@@ -77,7 +77,7 @@ Tests use synthetic data and disposable PostgreSQL databases and schemas. They n
 
 ## Common questions
 
-**Does n8n see our conversations?** Only through the default managed-app connection service, which n8n hosts. Managed app requests and results pass through it and Composio, and can include conversation content used in app actions. Direct MCP connections, model requests, feedback and traces do not go to n8n. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use another service. Feedback goes only to a collector the operator configures, and the dialog names it. A report includes recent messages, tool inputs and results, and logs after best-effort redaction. Known secrets and recognized personal details are masked, but redaction can miss information. See [Feedback](/trust/privacy/#feedback).
+**Does n8n see our conversations?** Only through the default managed-app connection service, which n8n hosts. Managed app requests and results pass through it and Composio, and can include conversation content used in app actions. Direct MCP connections, model requests, feedback and traces do not go to n8n. Set `NOD_COMPOSIO_PROXY_URL` to use another service. Feedback goes only to a collector the operator configures, and the dialog names it. A report includes recent messages, tool inputs and results, and logs after best-effort redaction. Known secrets and recognized personal details are masked, but redaction can miss information. See [Feedback](/trust/privacy/#feedback).
 
 **Does Nod train on our data?** Nod doesn't train models. The model provider you connect processes requests under its own terms.
 
