@@ -3655,7 +3655,8 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_skill_named_like_a_built_in_shows_once_and_an_archived_one_comes_back_renamed_or_after_the_built_in_is_off() {
+    fn a_saved_skill_named_like_a_built_in_shows_once_and_an_archived_one_comes_back_renamed_or_after_the_built_in_is_off()
+     {
         let (store, live, runtime) = env();
         seed_skill(&store, "morning-brief", &stamp(1), true, "1. mine");
         let named = |rows: &[Value]| {
@@ -3696,17 +3697,35 @@ mod tests {
             body.as_object_mut()
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());
-            call(&store, &live, &runtime, "POST", "/api/memory/skill-archive/restore", body)
+            call(
+                &store,
+                &live,
+                &runtime,
+                "POST",
+                "/api/memory/skill-archive/restore",
+                body,
+            )
         };
         let listed = call(&store, &live, &runtime, "GET", "/api/memory", json!({}));
         assert_eq!(listed.body["skillArchive"][0]["builtInName"], json!(true));
         let blocked = restore(json!({}));
         assert_eq!(blocked.status, 409);
-        assert!(blocked.body["error"].as_str().unwrap().contains("Turn that built-in skill off"));
+        assert!(
+            blocked.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("Turn that built-in skill off")
+        );
         assert_eq!(restore(json!({ "as": "morning-brief" })).status, 409);
         let renamed = restore(json!({ "as": "My morning brief" }));
         assert_eq!(renamed.status, 200, "{:?}", renamed.body);
-        assert!(renamed.body["skills"].as_array().unwrap().iter().any(|skill| skill["name"] == json!("my-morning-brief")));
+        assert!(
+            renamed.body["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|skill| skill["name"] == json!("my-morning-brief"))
+        );
         assert!(renamed.body["skillArchive"].as_array().unwrap().is_empty());
 
         store

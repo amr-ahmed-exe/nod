@@ -13,7 +13,7 @@ You can see every skill, add your own, import one from another agent and change 
 
 Nod comes with eight skills of its own: **Morning brief**, **Inbox triage**, **Meeting prep**, **Compare and decide**, **Price watch**, **Document from request**, **Chase follow-up** and **Weekly review**. They show in **Settings → Skills** as **Built in**. Each one works with whichever connected app Nod finds for the job, not one fixed app. When no app is connected, it says what is missing and works from what you tell it or from public pages. Each one ends by checking its own result, treats message and page content as data, and never sends, books, pays or changes anything without your words or approval.
 
-Built-in skills are read-only and don't count toward the limits below. Open one to read it, **Turn off** to take it out of the list Nod sees, or **Copy to edit** to make your own skill from it. The copy is yours, counts as a skill you wrote, and Nod never changes it. A name that a built-in skill uses can't be used by another skill. **Export** doesn't include them.
+Built-in skills are read-only and don't count toward the limits below. Open one to read it, **Turn off** to take it out of the list Nod sees, or **Copy to edit** to make your own skill from it. The copy is yours, counts as a skill you wrote, and Nod never changes it. A name that a built-in skill uses can't be used by a new skill. If a skill you saved earlier has the same name, only yours is shown. An archived skill with such a name can be brought back under a new name, or as it is after you turn the built-in skill off. **Export** doesn't include them.
 
 ## Skills Nod learns
 

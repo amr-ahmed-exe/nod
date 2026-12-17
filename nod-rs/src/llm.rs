@@ -2689,8 +2689,11 @@ where
                 });
             }
             if !out.cut
-                && let Some(note) =
-                    follow.note(&final_text, round + 1 < rounds && choice == "auto", on_event)
+                && let Some(note) = follow.note(
+                    &final_text,
+                    round + 1 < rounds && choice == "auto",
+                    on_event,
+                )
             {
                 messages.push(json!({ "role": "assistant", "content": final_text }));
                 messages.push(json!({ "role": "user", "content": note }));

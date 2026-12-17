@@ -46,7 +46,8 @@ find . \( -type f -o -type l \) | while IFS= read -r file; do
 done || status=$?
 cd / && rm -rf -- "$2"
 exit $status"#;
-const PREPARE: &str = r#"mkdir -p -- "$1" || { echo "Could not prepare the workspace folder." >&2; exit 5; }"#;
+const PREPARE: &str =
+    r#"mkdir -p -- "$1" || { echo "Could not prepare the workspace folder." >&2; exit 5; }"#;
 pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
@@ -304,7 +305,9 @@ impl RuntimeManager {
 
         let offline = match &query {
             WorkspaceQuery::Bash { network: false, .. } => true,
-            WorkspaceQuery::Read { path, .. } => document_kind(path).is_some() && !docker.is_server(),
+            WorkspaceQuery::Read { path, .. } => {
+                document_kind(path).is_some() && !docker.is_server()
+            }
             _ => false,
         };
         if docker.is_server() && matches!(query, WorkspaceQuery::Bash { network: false, .. }) {
@@ -348,9 +351,14 @@ impl RuntimeManager {
         let mut guarded = None;
         let mut command = if offline {
             let writable = matches!(query, WorkspaceQuery::Bash { .. });
-            let (arguments, scoped) = offline_container(&docker, &container, &root, thread, writable)?;
+            let (arguments, scoped) =
+                offline_container(&docker, &container, &root, thread, writable)?;
             if matches!(query, WorkspaceQuery::Bash { keep: true, .. }) {
-                let folder = if scoped { root.clone() } else { "/workspace".to_string() };
+                let folder = if scoped {
+                    root.clone()
+                } else {
+                    "/workspace".to_string()
+                };
                 guarded = Some((folder, format!("{KEEP_FOLDER}/{}", crate::util::uuid())));
             }
             arguments
@@ -1016,7 +1024,8 @@ mod tests {
 
     #[test]
     fn a_command_without_internet_keeps_the_workspace_limits_and_a_private_home() {
-        let (made, scoped) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, true).expect("arguments");
+        let (made, scoped) =
+            offline_arguments(LIMITS, "/workspace/t1", "t1", true, true).expect("arguments");
         assert!(scoped);
         let shown = made.join(" ");
         for kept in [
@@ -1042,16 +1051,27 @@ mod tests {
     }
 
     #[test]
-    fn a_command_mounts_only_its_own_folder_when_the_engine_can_and_the_whole_workspace_otherwise() {
-        let (older, scoped) = offline_arguments(LIMITS, "/workspace/t1", "t1", false, true).expect("arguments");
+    fn a_command_mounts_only_its_own_folder_when_the_engine_can_and_the_whole_workspace_otherwise()
+    {
+        let (older, scoped) =
+            offline_arguments(LIMITS, "/workspace/t1", "t1", false, true).expect("arguments");
         assert!(!scoped);
-        assert!(older.join(" ").contains("--volume ws-files:/workspace --volume ws-tools"));
-        let (reading, _) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, false).expect("arguments");
+        assert!(
+            older
+                .join(" ")
+                .contains("--volume ws-files:/workspace --volume ws-tools")
+        );
+        let (reading, _) =
+            offline_arguments(LIMITS, "/workspace/t1", "t1", true, false).expect("arguments");
         assert!(reading.join(" ").contains("volume-subpath=t1,readonly"));
         let bound = "sha256:abc 1 1 bind||/srv/ws|/workspace volume|ws-tools|/var/lib/y|/home/node";
-        let (made, scoped) = offline_arguments(bound, "/workspace/t1", "t1", false, true).expect("arguments");
+        let (made, scoped) =
+            offline_arguments(bound, "/workspace/t1", "t1", false, true).expect("arguments");
         assert!(scoped);
-        assert!(made.join(" ").contains("--volume /srv/ws/t1:/workspace/t1 "));
+        assert!(
+            made.join(" ")
+                .contains("--volume /srv/ws/t1:/workspace/t1 ")
+        );
         assert!(volume_subpaths("1.45") && volume_subpaths("1.51") && volume_subpaths("2.0"));
         assert!(!volume_subpaths("1.44") && !volume_subpaths("") && !volume_subpaths("new"));
     }
@@ -1070,20 +1090,34 @@ mod tests {
             assert_eq!(document_kind(path), kind, "{path}");
         }
         let plain = render(
-            &WorkspaceQuery::Read { path: "notes.md", start: 1, end: 400 },
+            &WorkspaceQuery::Read {
+                path: "notes.md",
+                start: 1,
+                end: 400,
+            },
             "/workspace/t1",
         )
         .unwrap();
         assert_eq!(plain.args.len(), 4);
         assert!(!plain.script.contains("python3"));
         let pdf = render(
-            &WorkspaceQuery::Read { path: "a.pdf", start: 1, end: 400 },
+            &WorkspaceQuery::Read {
+                path: "a.pdf",
+                start: 1,
+                end: 400,
+            },
             "/workspace/t1",
         )
         .unwrap();
-        assert_eq!(pdf.args, vec!["/workspace/t1", "/workspace/t1/a.pdf", "1", "400", "pdf"]);
+        assert_eq!(
+            pdf.args,
+            vec!["/workspace/t1", "/workspace/t1/a.pdf", "1", "400", "pdf"]
+        );
         assert!(pdf.script.contains("python3 -I -c") && pdf.script.contains("timeout 40"));
-        assert!(!EXTRACT.contains('\''), "the extraction program must fit inside single quotes");
+        assert!(
+            !EXTRACT.contains('\''),
+            "the extraction program must fit inside single quotes"
+        );
     }
 
     #[test]

@@ -45,8 +45,8 @@ const MAIL_WORDS: [&str; 8] = [
     "gmail", "outlook", "mail", "mails", "email", "emails", "inbox", "imap",
 ];
 const CHANGE_WORDS: [&str; 17] = [
-    "send", "create", "delete", "remove", "update", "reply", "forward", "move", "trash",
-    "untrash", "archive", "modify", "patch", "mark", "insert", "import", "add",
+    "send", "create", "delete", "remove", "update", "reply", "forward", "move", "trash", "untrash",
+    "archive", "modify", "patch", "mark", "insert", "import", "add",
 ];
 const STATUS_FIELDS: [&str; 3] = ["ok", "successful", "error"];
 const METADATA_FIELDS: [&str; 15] = [
@@ -90,8 +90,7 @@ fn name_words(name: &str) -> Vec<String> {
     let mut word = String::new();
     let mut before_lower = false;
     for character in name.chars() {
-        let boundary = !character.is_alphanumeric()
-            || (character.is_uppercase() && before_lower);
+        let boundary = !character.is_alphanumeric() || (character.is_uppercase() && before_lower);
         if boundary && !word.is_empty() {
             words.push(std::mem::take(&mut word).to_lowercase());
         }
@@ -462,7 +461,10 @@ pub fn screen_with(
     check: &(dyn Fn(&[Email]) -> Vec<Verdict> + Sync),
 ) -> Value {
     let words = name_words(source);
-    if words.iter().any(|word| CHANGE_WORDS.contains(&word.as_str())) {
+    if words
+        .iter()
+        .any(|word| CHANGE_WORDS.contains(&word.as_str()))
+    {
         return value.clone();
     }
     let mailbox = words.iter().any(|word| MAIL_WORDS.contains(&word.as_str()))
@@ -864,7 +866,11 @@ mod tests {
     #[test]
     fn a_tool_that_sends_or_changes_is_not_checked_and_only_whole_words_name_a_mailbox() {
         let sent = json!({ "id": "m9", "to": "a@example.com", "snippet": "Code 123456 sent" });
-        for source in ["gmail GMAIL_SEND_EMAIL", "outlook-mail deleteMessage", "gmail MARK_AS_READ"] {
+        for source in [
+            "gmail GMAIL_SEND_EMAIL",
+            "outlook-mail deleteMessage",
+            "gmail MARK_AS_READ",
+        ] {
             assert_eq!(
                 screen_with(source, &sent, &|_| panic!("a change is not checked")),
                 sent,
@@ -872,14 +878,22 @@ mod tests {
             );
         }
         let plain = json!({ "result": "Your invoice code is 4471" });
-        for source in ["mailchimp CAMPAIGNS_LIST", "notion PAGES_GET", "calendar sendmail"] {
+        for source in [
+            "mailchimp CAMPAIGNS_LIST",
+            "notion PAGES_GET",
+            "calendar sendmail",
+        ] {
             assert_eq!(
                 screen_with(source, &plain, &|_| panic!("not a mailbox")),
                 plain,
                 "{source}"
             );
         }
-        for source in ["gmail GMAIL_FETCH_EMAILS", "microsoft_outlook LIST", "x readInbox"] {
+        for source in [
+            "gmail GMAIL_FETCH_EMAILS",
+            "microsoft_outlook LIST",
+            "x readInbox",
+        ] {
             let screened = screen_with(source, &plain, &|_| vec![Verdict::Secret]);
             assert!(!screened.to_string().contains("4471"), "{source}");
         }

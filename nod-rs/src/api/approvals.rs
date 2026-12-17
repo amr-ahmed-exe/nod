@@ -140,7 +140,8 @@ pub fn request_with_preview(
         }
         let status = text(approval, "status");
         let settled = matches!(status.as_str(), "done" | "denied" | "expired" | "failed");
-        let run_again = kind == super::workspace_command::KIND && matches!(status.as_str(), "done" | "failed");
+        let run_again =
+            kind == super::workspace_command::KIND && matches!(status.as_str(), "done" | "failed");
         if run_again || (settled && text(approval, "createdAt") <= asked_at) {
             continue;
         }

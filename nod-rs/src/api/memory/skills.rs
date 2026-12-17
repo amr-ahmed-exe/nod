@@ -13,7 +13,8 @@ const OWNER_EDITED: &str =
     "The owner edited this skill, so you cannot change it. Ask the owner before changing it.";
 const CHECK: &str = "Check the supplied values.";
 const TAKEN: &str = "A skill with this name already exists. Pick another name.";
-const IN_USE: &str = "A skill with this name is in use. Forget it first, or bring this one back under a new name.";
+const IN_USE: &str =
+    "A skill with this name is in use. Forget it first, or bring this one back under a new name.";
 const BUILTIN_IN_USE: &str = "A built-in skill has this name. Turn that built-in skill off in Skills, or bring this one back under a new name.";
 const ARCHIVED_MISSING: &str = "This skill is no longer in the archive.";
 const NO_NAME: &str = "Give the skill a name with letters or numbers.";
@@ -687,9 +688,10 @@ pub(super) fn create(ctx: &Ctx) -> Reply {
 }
 
 fn archived_target(ctx: &Ctx) -> Option<(String, String)> {
-    let map = ctx.body.as_object().filter(|map| {
-        map.len() == 2 || (map.len() == 3 && map.contains_key("as"))
-    })?;
+    let map = ctx
+        .body
+        .as_object()
+        .filter(|map| map.len() == 2 || (map.len() == 3 && map.contains_key("as")))?;
     let name = map.get("name")?.as_str()?;
     let archived = map.get("archived")?.as_str()?;
     (valid_name(name) && valid_timestamp(archived))

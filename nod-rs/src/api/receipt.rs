@@ -380,7 +380,8 @@ pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
             .map(|title| format!("{} (the result is uncertain)", shown_about(&title))),
     );
     checks.truncate(MOST_CHECKS);
-    let mut message = "Please continue where you left off, without repeating what already finished.".to_string();
+    let mut message =
+        "Please continue where you left off, without repeating what already finished.".to_string();
     if !checks.is_empty() {
         message.push_str(&format!(" Check first: {}.", checks.join("; ")));
     }

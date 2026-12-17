@@ -193,7 +193,11 @@ mod tests {
                 .iter()
                 .any(|row| text(row, "name") == "weekly-review")
         );
-        assert!(!list(&store, &[])[all().len() - 1]["enabled"].as_bool().unwrap());
+        assert!(
+            !list(&store, &[])[all().len() - 1]["enabled"]
+                .as_bool()
+                .unwrap()
+        );
     }
 
     #[test]

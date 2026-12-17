@@ -125,12 +125,14 @@ mod tests {
         let browser = call("browser", json!({ "action": "click", "selector": "@e1" }));
         let mut failed = outcome(r#"{"ok":false,"error":"The control is covered."}"#, true);
         for _ in 0..MOST_FAILURES - 1 {
+            guard.begin_batch();
             guard.settle(&browser, &mut failed);
         }
         assert!(guard.refusal(&browser).is_none());
         guard.settle(&browser, &mut outcome("page", false));
         for _ in 0..MOST_FAILURES {
             assert!(guard.refusal(&browser).is_none());
+            guard.begin_batch();
             guard.settle(&browser, &mut failed);
         }
         assert!(
@@ -165,9 +167,17 @@ mod tests {
             guard.settle(&same, &mut outcome("down", true));
             assert_eq!(guard.refusal(&same).is_some(), round + 1 >= MOST_FAILURES);
         }
-        assert!(guard.refusal(&fetch("https://www.flaky.test/other")).is_some());
+        assert!(
+            guard
+                .refusal(&fetch("https://www.flaky.test/other"))
+                .is_some()
+        );
         assert!(guard.refusal(&open("https://flaky.test/page")).is_none());
-        assert!(guard.refusal(&call("browser", json!({ "action": "click" }))).is_none());
+        assert!(
+            guard
+                .refusal(&call("browser", json!({ "action": "click" })))
+                .is_none()
+        );
         for _ in 0..MOST_FAILURES {
             guard.begin_batch();
             guard.settle(&open("https://flaky.test/x"), &mut outcome("down", true));
@@ -186,6 +196,7 @@ mod tests {
             )
         };
         for _ in 0..MOST_FAILURES {
+            guard.begin_batch();
             guard.settle(&app("list_items"), &mut outcome("failed", true));
         }
         assert!(guard.refusal(&app("list_items")).is_some());

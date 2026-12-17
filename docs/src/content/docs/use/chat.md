@@ -166,7 +166,7 @@ Routine activity stays in the live line. Time passing alone does not trigger ano
 
 ### The plan
 
-For work with three or more real steps, Nod can show a short checklist under its reply while it works. Each step is **Not started**, **In progress**, **Done** or **Blocked**, and the list updates as Nod goes. It stays with the finished reply, and a step that was in progress when the reply ended is saved as **Not started**. The list is for you to follow along: it changes nothing and gives Nod no permission to act. If Nod ends its reply while steps are still open and none is blocked, the server asks it once to finish them or mark them blocked. It doesn't ask when Nod is waiting on your answer or a card, or after you press **Stop**.
+For work with three or more real steps, Nod can show a short checklist under its reply while it works. Each step is **Not started**, **In progress**, **Done** or **Blocked**, and the list updates as Nod goes. It stays with the finished reply, and a step that was in progress when the reply ended is saved as **Not started**. The list is for you to follow along: it changes nothing and gives Nod no permission to act. If Nod ends its reply while steps are still open and none is blocked, the server asks it once, in the same run with everything it has already read and done kept, to finish them or mark them blocked. Both answers stay in the reply. It doesn't ask when a question or a card of that request is waiting for you, or after you press **Stop**. Screen readers are told politely when a step starts or finishes.
 
 ### What Nod did
 

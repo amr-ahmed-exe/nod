@@ -565,25 +565,27 @@ mod tests {
             *asked.borrow_mut() += 1;
             Ok(json!({ "mode": "none", "paths": [], "queries": [] }).to_string())
         };
-        let brief = |request: &str| {
-            build(
-                &store,
-                bots::MAIN_BOT_ID,
-                "t1",
-                "x",
-                request,
-                Some(&ask),
-            )
-        };
+        let brief =
+            |request: &str| build(&store, bots::MAIN_BOT_ID, "t1", "x", request, Some(&ask));
         let found = brief("What is my dog's name?").unwrap();
         assert!(found.contains("preferences/pet") && !found.contains("gym"));
         assert!(brief("Do I train?").is_none());
-        note(&store, "arabic", "\u{627}\u{633}\u{645} \u{643}\u{644}\u{628}\u{64a} \u{631}\u{64a}\u{643}\u{633}");
-        let arabic = brief("\u{645}\u{627} \u{627}\u{633}\u{645} \u{643}\u{644}\u{628}\u{64a}\u{61f}").unwrap();
+        note(
+            &store,
+            "arabic",
+            "\u{627}\u{633}\u{645} \u{643}\u{644}\u{628}\u{64a} \u{631}\u{64a}\u{643}\u{633}",
+        );
+        let arabic =
+            brief("\u{645}\u{627} \u{627}\u{633}\u{645} \u{643}\u{644}\u{628}\u{64a}\u{61f}")
+                .unwrap();
         assert!(arabic.contains("preferences/arabic"));
         assert_eq!(*asked.borrow(), 0);
         for index in 0..4 {
-            note(&store, &format!("habit-{index}"), &format!("Usually likes item{index}"));
+            note(
+                &store,
+                &format!("habit-{index}"),
+                &format!("Usually likes item{index}"),
+            );
         }
         note(&store, "commute", "Walks to the office");
         assert!(brief("What do I usually do?").is_none());
