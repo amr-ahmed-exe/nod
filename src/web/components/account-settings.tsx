@@ -18,6 +18,7 @@ import { SettingRow } from './setting-row';
 import { CommandsSettings } from './commands-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
+import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { ModelSettings } from './models';
 import { VoiceSettings } from './voice-settings';
 import { Memory, type MemoryNavigationState } from '../pages/memory';
@@ -391,6 +392,7 @@ export function AccountSettings({
                     Computer use
                   </h2>
                   <ComputerUseSettings />
+                  <ChromeBrowserSettings />
                 </section>
                 {pagesVisited && (
                   <Suspense fallback={null}>
