@@ -2,7 +2,9 @@ export function runInPage(kind, data) {
   const registry = (globalThis.nodRefs ??= new Map());
   const sensitiveAutocomplete = /password|cc-|one-time-code/i;
   const sensitiveName =
-    /(^|[^a-z])(password|passwd|otp|totp|2fa|mfa|cvv|cvc|ccnum|card[-_ ]?number|security[-_ ]?code|verification[-_ ]?code|one[-_ ]?time)([^a-z]|$)/i;
+    /(^|[^a-z])(password|passwd|pwd|passcode|otp|totp|hotp|2fa|mfa|cvv|cvc|cc[-_ ]?(num|number|csc|exp)|card[-_ ]?(num|number)|credit[-_ ]?card|security[-_ ]?code|verification[-_ ]?code|confirmation[-_ ]?code|auth(entication)?[-_ ]?code|sign[-_ ]?in[-_ ]?code|login[-_ ]?code|one[-_ ]?time)([^a-z]|$)/i;
+  const sensitiveFieldName = /(^|[^a-z])(pin|token|secret|api[-_ ]?key)([^a-z]|$)/i;
+  const pageTextLimit = 100000;
   const controlSelector =
     'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="menuitem"],[role="tab"]';
 
@@ -23,11 +25,21 @@ export function runInPage(kind, data) {
         el.getAttribute('name') ||
         '',
     ).slice(0, 120);
+  const isField = (el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
   const isSensitive = (el) => {
     if (el instanceof HTMLInputElement && el.type.toLowerCase() === 'password') return true;
     if (sensitiveAutocomplete.test(el.getAttribute('autocomplete') || '')) return true;
-    return [el.getAttribute('name'), el.id, el.getAttribute('aria-label')].some(
-      (text) => typeof text === 'string' && sensitiveName.test(text),
+    const names = [
+      el.getAttribute('name'),
+      el.id,
+      el.getAttribute('aria-label'),
+      el.getAttribute('placeholder'),
+      el.getAttribute('title'),
+      ...Array.from(el.labels ?? [], (label) => label.textContent),
+    ].filter((text) => typeof text === 'string');
+    return (
+      names.some((text) => sensitiveName.test(text)) ||
+      (isField(el) && names.some((text) => sensitiveFieldName.test(text)))
     );
   };
   const isShown = (el) => {
@@ -61,11 +73,13 @@ export function runInPage(kind, data) {
         value: field ? String(el.value || '').slice(0, 120) : undefined,
       });
     }
+    const pageText = clean(visibleText(document.body));
     return {
       title: document.title || '',
       url: location.href,
       origin: location.origin,
-      text: clean(visibleText(document.body)).slice(0, 8000),
+      text: pageText.slice(0, pageTextLimit),
+      textCutOff: pageText.length > pageTextLimit,
       controls,
     };
   }
@@ -75,7 +89,7 @@ export function runInPage(kind, data) {
   const anchor = el.closest('a[href]');
   const form = el.closest('form');
 
-  if (kind === 'inspect') {
+  const targetOf = () => {
     const actionAttribute =
       el.getAttribute('formaction') || (form ? form.getAttribute('action') : null);
     let formTarget = null;
@@ -83,13 +97,27 @@ export function runInPage(kind, data) {
       formTarget = new URL(actionAttribute ?? '', location.href).href;
     } catch {}
     return {
+      href: anchor instanceof HTMLAnchorElement ? anchor.href : null,
+      formTarget: form || el.hasAttribute('formaction') ? formTarget : null,
+      method: form ? (el.getAttribute('formmethod') || form.method || 'get').toLowerCase() : null,
+    };
+  };
+  const canonical = (value) => {
+    if (typeof value !== 'string' || value === '') return null;
+    try {
+      return new URL(value).href;
+    } catch {
+      return value;
+    }
+  };
+
+  if (kind === 'inspect') {
+    return {
       url: location.href,
       role: roleOf(el),
       label: labelOf(el),
       sensitive: isSensitive(el),
-      href: anchor instanceof HTMLAnchorElement ? anchor.href : null,
-      formTarget: form || el.hasAttribute('formaction') ? formTarget : null,
-      method: form ? (el.getAttribute('formmethod') || form.method || 'get').toLowerCase() : null,
+      ...targetOf(),
     };
   }
 
@@ -109,6 +137,14 @@ export function runInPage(kind, data) {
   }
   if (labelOf(el) !== data.expectedLabel) {
     return fail('STALE_REF', 'The control label changed since the approval.');
+  }
+  const target = targetOf();
+  if (
+    canonical(data.expectedHref) !== canonical(target.href) ||
+    canonical(data.expectedForm) !== canonical(target.formTarget) ||
+    (data.expectedMethod || null) !== (target.method || null)
+  ) {
+    return fail('STALE_REF', 'The link or form this control leads to changed since the approval.');
   }
   const done = () => ({ ok: true, url: location.href, title: document.title || '' });
   el.scrollIntoView({ block: 'center', inline: 'nearest' });

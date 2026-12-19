@@ -10,6 +10,7 @@
     "scripting",
     "storage",
     "webNavigation",
+    "webRequest",
     "alarms"
   ],
   "host_permissions": ["https://*/*", "http://*/*"],
