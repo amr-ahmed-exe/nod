@@ -59,7 +59,8 @@ A scheduled run can:
 It can't:
 
 - click, fill, type, press a key, run a page script or answer a dialog;
-- run `workspace_bash`;
+- run `workspace_bash` or start a background command;
+- use your own Chrome;
 - read or change a file on your PC;
 - change a schedule or a setting.
 
