@@ -72,6 +72,14 @@ pub fn bounded_json(value: &Value, max_chars: usize) -> Value {
     }
 }
 
+pub fn bounded_json_with_note(value: &Value, max_chars: usize, note: &str) -> Value {
+    if size(value) <= max_chars {
+        return value.clone();
+    }
+    let room = max_chars.saturating_sub(size(&json!({ "note": note, "result": null })));
+    json!({ "note": note, "result": bounded_json(value, room) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +120,18 @@ mod tests {
         let cut = bounded_json(&Value::Object(flat), 1_000);
         assert!(size(&cut) <= 1_000);
         assert_eq!(cut["_truncated"], json!(true));
+    }
+
+    #[test]
+    fn a_long_app_result_keeps_its_note_and_stays_valid_json() {
+        let small = json!({ "messages": [1, 2] });
+        assert_eq!(bounded_json_with_note(&small, 1_000, "note"), small);
+
+        let long = json!({ "messages": (0..200).map(|n| json!({ "id": n, "body": "z".repeat(900) })).collect::<Vec<_>>() });
+        let cut = bounded_json_with_note(&long, 8_000, "Ask for fewer items.");
+        assert!(size(&cut) <= 8_000);
+        assert_eq!(cut["note"], json!("Ask for fewer items."));
+        assert!(cut["result"]["messages"].as_array().unwrap().len() < 200);
+        assert!(serde_json::from_str::<Value>(&cut.to_string()).is_ok());
     }
 }

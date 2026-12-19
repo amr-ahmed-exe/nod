@@ -5622,6 +5622,7 @@ const MOST_APP_RESULTS: usize = 10;
 const MOST_RESULTS: usize = 25;
 const SEARCH_STOP_WORDS: &str = "the and for with from that this you your are";
 const SCHEMA_LOOKUP: &str = "For a tool marked hasFullSchema:false, call SEARCH_TOOLS with its exact name as query to read its full schema. Several exact names can be separated by commas.";
+const READ_LIGHT: &str = "To read, list or search, use the smallest result the tool's schema documents first: a metadata or no-body format, a field list, or a small maximum count. Then read one item in full by its id only when you need its content. A result larger than the limit is cut.";
 const CHOOSE_ACCOUNT: &str = "Choose the account the owner means and pass its connectionId.";
 
 struct HostedSearch {
@@ -6204,6 +6205,12 @@ pub fn search_connected_tools(
         "accounts": accounts,
         "tools": tools,
     });
+    if result["tools"]
+        .as_array()
+        .is_some_and(|tools| !tools.is_empty())
+    {
+        result["readHint"] = json!(READ_LIGHT);
+    }
     if tools_lack_schemas(&result["tools"]) {
         result["schemaLookup"] = json!(SCHEMA_LOOKUP);
     }
