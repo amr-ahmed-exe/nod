@@ -551,7 +551,7 @@ fn execute(
             Err(NOT_SHOWN_IN_FULL.to_string())
         }
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
-        super::workspace_command::KIND => super::workspace_command::run(runtime, action),
+        super::workspace_command::KIND => super::workspace_command::run(store, runtime, action),
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
         }

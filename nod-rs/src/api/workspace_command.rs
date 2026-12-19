@@ -299,7 +299,7 @@ fn command_words(server: bool, when: &str) -> String {
         ", all with the same internet setting"
     };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading, writing and changing files, such as adding a row or a total to a sheet: read the file, add up the numbers yourself and write or edit the result, and run code for totals only when the data is too long to add up by hand. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
     )
 }
 
@@ -372,6 +372,7 @@ fn started_note(id: &str) -> String {
 }
 
 fn start(
+    store: &Store,
     runtime: &RuntimeManager,
     thread: &str,
     command: &str,
@@ -380,7 +381,12 @@ fn start(
 ) -> Result<String, String> {
     runtime
         .start_background(thread, command, network, keep)
-        .map(|id| started_note(&id))
+        .map(|id| started(store, thread, &id))
+}
+
+fn started(store: &Store, thread: &str, id: &str) -> String {
+    watch_job(store, thread, id);
+    started_note(id)
 }
 
 fn start_now(
@@ -393,14 +399,18 @@ fn start_now(
     let Some(runtime) = live.runtime() else {
         return refused("The private computer is not ready yet.");
     };
-    match runtime.start_background(thread, command, network, network != Network::Full) {
-        Ok(id) => {
-            watch_job(store, thread, &id);
-            ToolExecResult {
-                content: started_note(&id),
-                is_error: false,
-            }
-        }
+    match start(
+        store,
+        &runtime,
+        thread,
+        command,
+        network,
+        network != Network::Full,
+    ) {
+        Ok(content) => ToolExecResult {
+            content,
+            is_error: false,
+        },
         Err(error) => refused(shown(&error)),
     }
 }
@@ -601,7 +611,7 @@ fn stored_commands(action: &Value) -> Result<Vec<String>, String> {
     list.iter().map(|command| check(command)).collect()
 }
 
-pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
+pub fn run(store: &Store, runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
     let thread = text(action, "threadId");
     let commands = stored_commands(action)?;
     let network = Internet::parse(&action["internet"])?
@@ -609,10 +619,12 @@ pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
         .network();
     let keep = action["removesFiles"] != json!(true);
     if action["background"] == json!(true) {
-        return Ok(match start(runtime, &thread, &commands[0], network, keep) {
-            Ok(note) => json!({ "ok": true, "result": note }),
-            Err(error) => json!({ "ok": false, "error": shown(&error) }),
-        });
+        return Ok(
+            match start(store, runtime, &thread, &commands[0], network, keep) {
+                Ok(note) => json!({ "ok": true, "result": note }),
+                Err(error) => json!({ "ok": false, "error": shown(&error) }),
+            },
+        );
     }
     Ok(run_in_order(
         &commands,
@@ -1381,6 +1393,15 @@ mod tests {
             store.get("approvals", &plan_id).unwrap()["status"],
             json!("failed")
         );
+    }
+
+    #[test]
+    fn every_started_background_command_is_watched_so_the_chat_hears_when_it_ends() {
+        let store = Store::open_in_memory().unwrap();
+        let note = started(&store, "chat-one", "0a1b2c3d");
+        assert!(note.contains("0a1b2c3d"));
+        let watch = store.get(WATCHES, "0a1b2c3d").unwrap();
+        assert_eq!(text(&watch, "threadId"), "chat-one");
     }
 
     #[test]

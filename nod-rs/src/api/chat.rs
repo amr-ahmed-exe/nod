@@ -2923,7 +2923,7 @@ pub fn build_turn_tools(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_edit".to_string(),
-        description: "Replace one exact piece of text in a file in this chat's private workspace. The old text must appear exactly once. Read the file first with workspace_read and leave its line numbers out of old and new.".to_string(),
+        description: "Replace one exact piece of text in a file in this chat's private workspace. The old text must appear exactly once. Read the file first with workspace_read and leave its line numbers out of old and new. The owner sees the change only when the file is published again with share_file, so share an edited file that was shared before.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
