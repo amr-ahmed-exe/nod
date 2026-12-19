@@ -97,16 +97,16 @@ Desktop file actions prepare private copies in the system temporary folder, up t
 
 Native opening is limited to supported document and raster image types. Save other formats and open them from your file manager.
 
-| File                                    | How it opens                                                       |
-| --------------------------------------- | ------------------------------------------------------------------ |
-| Images, video and audio                 | At full size. Select an image to zoom; audio shows its waveform    |
-| PDF                                     | Every page, with zoom                                              |
-| Word (`.docx`) and PowerPoint (`.pptx`) | As a page or slides. The layout is close to, not exactly, Office's |
-| Excel, CSV and TSV                      | As a table with its sheets, up to the first 200 rows               |
-| Markdown, HTML and SVG                  | Rendered, with a **Code** view                                     |
-| n8n workflows (`.n8n.json`)             | As a canvas of nodes and connections, with a **Code** view         |
-| Code, JSON and text                     | With syntax highlighting                                           |
-| ZIP                                     | The list of files inside                                           |
+| File                                    | How it opens                                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Images, video and audio                 | At full size. Select an image to zoom; audio shows its waveform                                                                            |
+| PDF                                     | Every page, with zoom                                                                                                                      |
+| Word (`.docx`) and PowerPoint (`.pptx`) | As a page or slides. The layout is close to, not exactly, Office's                                                                         |
+| Excel, CSV and TSV                      | As a table with its sheets, up to the first 200 rows. CSV, TSV and `.xlsx` artifacts can be edited in the panel and saved as a new version |
+| Markdown, HTML and SVG                  | Rendered, with a **Code** view                                                                                                             |
+| n8n workflows (`.n8n.json`)             | As a canvas of nodes and connections, with a **Code** view                                                                                 |
+| Code, JSON and text                     | With syntax highlighting                                                                                                                   |
+| ZIP                                     | The list of files inside                                                                                                                   |
 
 HTML files run in a sandbox, apart from Nod. Their scripts work, but they can't reach Nod or your accounts, load anything from the internet, send forms or open windows. If a page navigates to a website, its preview closes. Other files open without running any code.
 
@@ -115,6 +115,14 @@ Previews have size limits: 4 MB for text, Markdown, HTML and spreadsheets, 25 MB
 When Nod puts a full workspace file path in a link or inline code in a reply, the server checks the file and attaches it. The link opens the attachment. A path the server can't attach, such as a folder, a missing file or a location outside this conversation's workspace, stays as plain text and the rest of the reply still arrives. File paths in code blocks remain examples.
 
 Files Nod saves along the way stay private in the workspace until it shares them. Ask for one by name if you want it. Telegram and WhatsApp receive text only, so open Nod to get files. See [Telegram and WhatsApp](/use/channels/).
+
+## Edit a spreadsheet
+
+Open a CSV, TSV or `.xlsx` file from **Artifacts** or a chat and select a cell to change it. **Enter** moves down, **Tab** moves across and **Escape** cancels the cell. **Row** and **Column** add to the end. **Save version** writes the changes as a new version of the same artifact and keeps the older ones, which open read-only. Saving a file that did not change adds nothing.
+
+Only you can edit a file, and only in the panel: the model has no way to save a version this way. A version saves only from the newest one. If a newer version exists, for example because Nod published one while the panel was open, saving fails with "A newer version of this file exists. Open the latest version before saving." and the file is left as it was.
+
+An `.xlsx` file opens read-only when it has charts, images, drawings, pivot tables, comments, macros, conditional formatting, data validation or links to other workbooks, because saving would lose or change them. A CSV that isn't UTF-8 text opens read-only. A file over 6 MB, with more than 100,000 rows, or with a formula that calls a web address, another workbook or a program is refused with the reason. The new version lives in Artifacts only. The copy in the chat's workspace folder doesn't change.
 
 ## One workspace for all tasks
 
