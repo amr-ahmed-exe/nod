@@ -1164,44 +1164,77 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     let worker_message_id = message_id.clone();
     let room_is_group = room.is_group;
     thread::spawn(move || {
-        let Ok(_lease) = start_turn(
-            &worker_store,
-            &worker_live,
+        set_thread_activity(
+            worker_live.as_ref(),
             &thread_for_worker,
-            &worker_turn,
-        ) else {
+            vec![json!({
+                "turnId": worker_turn,
+                "taskId": Value::Null,
+                "title": worker_bot_name,
+                "step": initial_step,
+                "thinking": Value::Null,
+                "site": active_model,
+                "since": started_at,
+                "doing": "model",
+                "quietSince": iso_now(),
+                "model": active_model,
+                "recent": [],
+                "plan": super::plan::current(&worker_turn)
+            })],
+        );
+        let (hold, built_prompt) = thread::scope(|scope| {
+            let prompt_task = scope.spawn(|| {
+                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group)
+            });
+            let hold = start_turn(
+                &worker_store,
+                &worker_live,
+                &thread_for_worker,
+                &worker_turn,
+            );
+            (hold, prompt_task.join().ok())
+        });
+        let Ok(_lease) = hold else {
+            set_thread_activity(worker_live.as_ref(), &thread_for_worker, Vec::new());
             return;
         };
         worker_live.broadcast(&json!({ "type": "refresh" }));
 
-        let history = if room_is_group {
-            bots::visible_group_history(
-                worker_store.as_ref(),
-                &thread_for_worker,
-                &worker_bot_id,
-                &worker_message_id,
-                &prompt,
-            )
-        } else {
-            conversation(
-                worker_store.as_ref(),
-                &thread_for_worker,
-                &worker_bot_id,
-                &worker_message_id,
-                &prompt,
-            )
-        };
+        let (history, brief) = thread::scope(|scope| {
+            let brief_task = scope.spawn(|| {
+                super::memory::brief::for_turn(
+                    &worker_store,
+                    &worker_live,
+                    &worker_bot_id,
+                    &thread_for_worker,
+                    &worker_message_id,
+                    &prompt,
+                )
+            });
+            let history = if room_is_group {
+                bots::visible_group_history(
+                    worker_store.as_ref(),
+                    &thread_for_worker,
+                    &worker_bot_id,
+                    &worker_message_id,
+                    &prompt,
+                )
+            } else {
+                conversation(
+                    worker_store.as_ref(),
+                    &thread_for_worker,
+                    &worker_bot_id,
+                    &worker_message_id,
+                    &prompt,
+                )
+            };
+            (history, brief_task.join().ok().flatten())
+        });
         let system_prompt = {
-            let base =
-                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group);
-            match super::memory::brief::for_turn(
-                &worker_store,
-                &worker_live,
-                &worker_bot_id,
-                &thread_for_worker,
-                &worker_message_id,
-                &prompt,
-            ) {
+            let base = built_prompt.unwrap_or_else(|| {
+                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group)
+            });
+            match brief {
                 Some(brief) => format!("{base}\n\n{brief}"),
                 None => base,
             }
@@ -2677,6 +2710,70 @@ pub fn build_turn_tools(
     Vec<crate::llm::ToolSpec>,
     std::collections::HashMap<String, (String, String)>,
 ) {
+    build_turn_tools_focused(store, owner_started, allow_question, bot_id, None)
+}
+
+const APP_WORDS: &[(&str, &[&str])] = &[
+    ("gmail", &["mail", "inbox", "بريد", "ايميل", "إيميل", "ميل"]),
+    (
+        "outlook",
+        &[
+            "mail",
+            "inbox",
+            "calendar",
+            "meeting",
+            "بريد",
+            "ايميل",
+            "إيميل",
+            "ميل",
+            "تقويم",
+            "اجتماع",
+        ],
+    ),
+    (
+        "calendar",
+        &["calendar", "meeting", "تقويم", "اجتماع", "موعد"],
+    ),
+    ("drive", &["drive", "document", "spreadsheet", "مستند"]),
+    ("sheets", &["spreadsheet", "sheet"]),
+    ("github", &["repo", "pull request", "commit", "issue"]),
+    ("linear", &["issue", "ticket"]),
+    ("slack", &["channel", "workspace"]),
+];
+
+fn relevant_mcp_tools(
+    tools: Vec<super::apps::ConnectedMcpToolSpec>,
+    focus: Option<&str>,
+) -> Vec<super::apps::ConnectedMcpToolSpec> {
+    let Some(focus) = focus else {
+        return tools;
+    };
+    let focus = focus.to_lowercase();
+    tools
+        .into_iter()
+        .filter(|tool| {
+            let service = tool.service.to_lowercase();
+            let app = tool.app_name.to_lowercase();
+            [&service, &app]
+                .iter()
+                .any(|label| label.chars().count() >= 3 && focus.contains(label.as_str()))
+                || APP_WORDS.iter().any(|(key, words)| {
+                    service.contains(key) && words.iter().any(|word| focus.contains(word))
+                })
+        })
+        .collect()
+}
+
+pub fn build_turn_tools_focused(
+    store: &Store,
+    owner_started: bool,
+    allow_question: bool,
+    bot_id: &str,
+    focus: Option<&str>,
+) -> (
+    Vec<crate::llm::ToolSpec>,
+    std::collections::HashMap<String, (String, String)>,
+) {
     let mut specs = vec![
         crate::llm::ToolSpec {
             name: "create_page".to_string(),
@@ -3270,7 +3367,7 @@ pub fn build_turn_tools(
                 "required": ["connectionId", "tool"]
             }),
         });
-        let mcp_tools = super::apps::connected_mcp_tools(store);
+        let mcp_tools = relevant_mcp_tools(super::apps::connected_mcp_tools(store), focus);
         for spec in spread_across_apps(mcp_tools, 12) {
             let full = sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
             if full.is_empty() {
@@ -3588,7 +3685,16 @@ where
     let trace_started = iso_now();
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
-    let (mut tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    let focus: String = history
+        .iter()
+        .rev()
+        .take(4)
+        .map(|(_, text)| text.chars().take(1500).collect::<String>())
+        .chain(std::iter::once(owner_prompt.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (mut tools, mcp_aliases) =
+        build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
     if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
         tools.push(super::job_tool::spec());
     }
@@ -7726,6 +7832,70 @@ mod tests {
         assert!(
             !last.contains("MAIN_CHAT_PRIVATE"),
             "a secondary bot read the main chat"
+        );
+    }
+
+    #[test]
+    fn app_tools_load_when_the_turn_is_about_them_and_stay_reachable_through_the_loader_otherwise()
+    {
+        let store = Store::open_in_memory().unwrap();
+        for (id, slug, name, tool) in [
+            ("app-gmail", "gmail", "Gmail", "search_threads"),
+            (
+                "app-cal",
+                "googlecalendar",
+                "Google Calendar",
+                "list_events",
+            ),
+        ] {
+            store
+                .put(
+                    "apps",
+                    id,
+                    &json!({ "id": id, "slug": slug, "name": name, "status": "connected",
+                        "accessPaths": [{ "kind": "mcp" }],
+                        "toolSchemas": [{ "name": tool, "description": "Works with the service.", "inputSchema": { "type": "object", "properties": {} } }] }),
+                )
+                .unwrap();
+        }
+        let names = |focus: Option<&str>| -> Vec<String> {
+            build_turn_tools_focused(&store, true, false, bots::MAIN_BOT_ID, focus)
+                .0
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect()
+        };
+        let everything = names(None);
+        assert!(everything.contains(&"mcp__gmail__search_threads".to_string()));
+        assert!(everything.contains(&"mcp__googlecalendar__list_events".to_string()));
+        for focus in [
+            "hello",
+            "thanks, that is all",
+            "check my email inbox",
+            "what is on my calendar",
+        ] {
+            let offered = names(Some(focus));
+            assert!(
+                offered.iter().all(|name| everything.contains(name)),
+                "{focus}"
+            );
+            assert!(offered.contains(&"SEARCH_TOOLS".to_string()), "{focus}");
+            assert!(
+                offered.contains(&"CONNECTED_MCP_CALL".to_string()),
+                "{focus}"
+            );
+        }
+        assert!(
+            !names(Some("hello"))
+                .iter()
+                .any(|name| name.starts_with("mcp__"))
+        );
+        let mail = names(Some("check my email inbox"));
+        assert!(mail.contains(&"mcp__gmail__search_threads".to_string()));
+        assert!(!mail.contains(&"mcp__googlecalendar__list_events".to_string()));
+        assert!(
+            names(Some("add it to the Google Calendar"))
+                .contains(&"mcp__googlecalendar__list_events".to_string())
         );
     }
 

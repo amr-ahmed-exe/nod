@@ -902,18 +902,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   return (
     <div className="model-settings">
       {available && <ModelSentences />}
-      {available && models.data?.selection && (
-        <ModelHealthSection
-          backupPicker={
-            <ModelPicker
-              appearance="statement"
-              manageConnections={false}
-              target={backupTarget(models.data, 0)}
-              label="Choose a backup model"
-            />
-          }
-        />
-      )}
+      {available && <ModelHealthSection />}
       <div className="model-section-heading">
         <h3>{connections.length ? 'Connections' : 'Connect a model'}</h3>
         {!!connections.length && (

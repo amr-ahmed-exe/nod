@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import {
   describeModelHealth,
   modelHealthKey,
@@ -14,7 +14,7 @@ import './model-health.css';
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export function ModelHealthSection({ backupPicker }: { backupPicker: ReactNode }) {
+export function ModelHealthSection() {
   const models = useModels();
   const [checking, setChecking] = useState('');
   const data = models.data;
@@ -90,8 +90,8 @@ export function ModelHealthSection({ backupPicker }: { backupPicker: ReactNode }
       </ul>
       {rows.length === 1 && (
         <p className="model-health-note">
-          No backup model is chosen, so if this one is at capacity Nod can’t move to another.{' '}
-          {backupPicker}
+          No backup model is chosen, so if this one is at capacity Nod can’t move to another. Add one
+          above.
         </p>
       )}
       <p className="model-health-note">Check now sends one tiny request, only when you click it.</p>

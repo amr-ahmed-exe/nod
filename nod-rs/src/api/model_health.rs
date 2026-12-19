@@ -773,7 +773,7 @@ pub fn note(route: &Route, own: Option<Duration>) -> Option<Note> {
         return None;
     }
     let own = own.map_or(String::new(), |own| {
-        format!("; Nod's own part took {:.1} s", own.as_secs_f64())
+        format!("; Nod’s own part took {:.1} s", own.as_secs_f64())
     });
     Some(Note {
         line: format!("{answered_by} took {} s to start{own}.", seconds(waited)),
@@ -1178,7 +1178,7 @@ mod tests {
         };
         assert_eq!(
             note(&slow, Some(Duration::from_millis(400))).unwrap().line,
-            "Kimi took 24 s to start; Nod's own part took 0.4 s."
+            "Kimi took 24 s to start; Nod’s own part took 0.4 s."
         );
         let quick = Route {
             answered_by: "Kimi".to_string(),

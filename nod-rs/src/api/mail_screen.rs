@@ -624,7 +624,7 @@ fn ask_model(
     let input = json!({ "email": { "from": email.from, "subject": email.subject, "text": text } });
     let call = super::usage::ModelCall {
         turn_id: (!turn_id.is_empty()).then_some(turn_id),
-        ..super::usage::ModelCall::new("mail_check", "Mail safety check")
+        ..super::usage::ModelCall::new("mail_check", "Mail safety check").light()
     };
     let reply =
         super::usage::background_call(store, live, &call, INSTRUCTIONS, &input.to_string())?;
