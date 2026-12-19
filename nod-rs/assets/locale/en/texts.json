@@ -227,11 +227,12 @@
   "approval.command.internet_full": "It can use the internet.",
   "approval.command.files_removed": "It may delete, move or rename files.",
   "approval.command.files_kept": "It is not meant to remove files; Nod puts back any it removes.",
-  "job.finished": "Background command {id} finished with exit code {code} after {duration}.",
-  "job.out_of_memory": "Background command {id} ran out of memory and was stopped after {duration} (exit code {code}).",
-  "job.timed_out": "Background command {id} was stopped at its {minutes} minute limit after {duration} (exit code {code}).",
-  "job.stopped": "Background command {id} was stopped after {duration} (exit code {code}).",
-  "job.ended": "Background command {id} ended with exit code {code}.",
+  "job.finished": "Background command {id} finished after {duration}.",
+  "job.failed": "Background command {id} failed with code {code} after {duration}.",
+  "job.out_of_memory": "Background command {id} ran out of memory and was stopped after {duration}.",
+  "job.timed_out": "Background command {id} was stopped at its {minutes} minute limit after {duration}.",
+  "job.stopped": "Background command {id} was stopped after {duration}.",
+  "job.ended": "Background command {id} ended.",
   "job.ask_output": "Ask me for its output.",
   "duration.seconds": {
     "one": "{count} second",
@@ -329,5 +330,6 @@
   "bot.hello": "Hi, I'm {name}. What can I take off your plate?",
   "bot.hello_job": "Hi, I'm {name} - {job}. Want me to run a first check or adjust anything?",
   "connect.label": "Connect {name}",
-  "connect.sign_in": "Sign in with the button below."
+  "connect.sign_in": "Sign in with the button below.",
+  "card.deny": "Deny"
 }

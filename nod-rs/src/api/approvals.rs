@@ -241,7 +241,7 @@ pub fn attach_card(store: &Store, message: &mut Value) {
         return;
     }
     if let Some(approval) = store.get(COLLECTION, &id) {
-        let mut card = card_view(&approval);
+        let mut card = card_view(store, &approval);
         if text(&approval, "kind") == super::apps::APPROVED_TOOL_KIND
             && let Some(object) = card.as_object_mut()
         {
@@ -256,7 +256,7 @@ pub fn attach_card(store: &Store, message: &mut Value) {
     }
 }
 
-fn card_view(approval: &Value) -> Value {
+fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
         "pending" if is_expired(approval) => "expired",
@@ -271,7 +271,7 @@ fn card_view(approval: &Value) -> Value {
         "id": text(approval, "id"),
         "state": state,
         "title": text(approval, "title"),
-        "decline": "Deny",
+        "decline": super::owner_language::of_thread(store, &text(approval, "threadId")).say("card.deny", &[]),
         "app": "",
         "slug": "",
         "fields": [],

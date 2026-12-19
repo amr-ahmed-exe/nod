@@ -37,5 +37,11 @@
   "card.expired": "Expired",
   "card.may_have_run": "May have run",
   "card.no_confirm": "{app} didn’t confirm it, and Nod won’t retry it. Check {app} before trying again.",
-  "card.the_app": "the app"
+  "card.the_app": "the app",
+  "card.cancel": "Cancel",
+  "card.no": "No",
+  "card.skip": "Skip this step",
+  "card.stop_task": "Stop the task",
+  "card.task_stopped": "Task stopped",
+  "card.approve": "Approve"
 }

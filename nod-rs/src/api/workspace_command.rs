@@ -221,6 +221,7 @@ fn ended_note(lang: Lang, ended: &Ended) -> String {
     ];
     let line = lang.say(
         match ended.kind {
+            EndKind::Finished if ended.code != 0 => "job.failed",
             EndKind::Finished => "job.finished",
             EndKind::OutOfMemory => "job.out_of_memory",
             EndKind::TimedOut => "job.timed_out",
