@@ -284,7 +284,9 @@ describe('opening a page while a dialog is open', () => {
     focus.dialog = 'Leave this page?';
     daemon.length = 0;
     await computer.act('thread-a', { action: 'open', url: page });
-    const sent = daemon.map(({ request }) => `${request.action}:${request.response ?? request.url ?? ''}`);
+    const sent = daemon.map(
+      ({ request }) => `${request.action}:${request.response ?? request.url ?? ''}`,
+    );
     const dismissed = sent.indexOf('dialog:dismiss');
     expect(dismissed).toBeGreaterThanOrEqual(0);
     expect(sent.findIndex((entry) => entry.startsWith('navigate:'))).toBeGreaterThan(dismissed);
