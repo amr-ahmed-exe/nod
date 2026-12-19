@@ -62,6 +62,12 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Each mutation asks for one attempt: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
 - The container has its own profile volume. It is not a browser you can take over, and this build has no saved-session, download or upload action.
 
+### Your Chrome
+
+- The Chrome tool is off until you turn on **Use my own Chrome**. It is offered only in work you start in the desktop app, and only while the extension is connected. A schedule, a task or another bot never gets it. See [Your Chrome browser](/connect/personal-chrome/).
+- Every open, navigate, click, typing and key press waits on a card that says it happens in your signed-in Chrome and names the exact page address and control. Sharing a tab you already had open needs a card that names its address. If the page, the control or its name changed, or the page was read again, Nod does nothing and does not retry.
+- Nod uses only tabs it opened or tabs you shared. Reading a tab counts as reading private data and outside content, so later addresses must be ones you wrote or a search showed. Private and local addresses and your Keep Out list are refused.
+
 ### One use
 
 - An approval card is claimed once before its action runs. Two tabs, two replies or a lost response can't run it twice. An interrupted action becomes uncertain. See [One use, one result](/trust/outcomes/).

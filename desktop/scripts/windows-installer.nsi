@@ -187,4 +187,8 @@ Section "Uninstall"
   files_removed:
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nod"
   DeleteRegKey HKCU "Software\nod"
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.nodrs.chrome"
+  DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\com.nodrs.chrome"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.nodrs.chrome"
+  DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nodrs.chrome"
 SectionEnd
