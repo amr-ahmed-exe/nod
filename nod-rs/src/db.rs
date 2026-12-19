@@ -463,6 +463,22 @@ impl Store {
         )
     }
 
+    pub fn trim_collection(
+        &self,
+        collection: &str,
+        owner: &str,
+        before: &str,
+        keep: i64,
+    ) -> Result<u64, String> {
+        self.execute(
+            "DELETE FROM docs WHERE collection=$1 AND body->>'owner'=$2 AND (\
+                body->>'createdAt'<$3 OR id NOT IN (\
+                    SELECT id FROM docs WHERE collection=$1 AND body->>'owner'=$2 \
+                    ORDER BY seq DESC LIMIT $4))",
+            &[&collection, &owner, &before, &keep],
+        )
+    }
+
     pub fn try_clear(&self, collection: &str) -> Result<(), String> {
         self.execute("DELETE FROM docs WHERE collection=$1", &[&collection])
             .map(|_| ())
