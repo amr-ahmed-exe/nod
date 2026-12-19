@@ -43,7 +43,13 @@ import { EditorFormatting } from './formatting';
 import { Button, Notice } from './ui';
 import type { ImagePreview } from './attachment-images';
 import { FileGlyph } from './attachment-glyph';
-import { attachmentKind, fileSize, localPreviewable } from '../lib/attachment-kind';
+import {
+  attachmentKind,
+  fileSize,
+  localPreviewable,
+  pictureAlt,
+  previewableImage,
+} from '../lib/attachment-kind';
 import { readChatDraft, writeChatDraft } from '../lib/chat-draft';
 import { artifactFromPreview, reuseFile } from './attachment-files';
 import { ownedArtifactUrl } from '../lib/attachment-url';
@@ -1162,6 +1168,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           >
             {attachments.map((item) => {
               const preview = images.some((image) => image.id === item.id);
+              const thumbnail = previewableImage(item.mimeType, item.name)
+                ? images.find((image) => image.id === item.id)
+                : undefined;
               const uploading = item.state === 'uploading' || item.state === 'queued';
               const status =
                 item.state === 'checking'
@@ -1198,7 +1207,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         )
                       }
                     >
-                      <FileGlyph name={item.name} mimeType={item.mimeType} />
+                      {thumbnail ? (
+                        <img
+                          className="composer-file-thumbnail"
+                          src={thumbnail.url}
+                          alt={pictureAlt(item.name)}
+                          draggable={false}
+                        />
+                      ) : (
+                        <FileGlyph name={item.name} mimeType={item.mimeType} />
+                      )}
                       <span className="composer-file-name">{item.name}</span>
                       <Tooltip content={item.error}>
                         <span

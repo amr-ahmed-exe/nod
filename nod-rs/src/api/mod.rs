@@ -50,6 +50,7 @@ pub mod onboarding_offer;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod pictures;
 mod plan;
 mod presentation;
 mod presentation_schema;

@@ -127,6 +127,9 @@ impl Reads<'_> {
             Ok(target) => target,
             Err(error) => return tool_error(error),
         };
+        if req.name == "workspace_read" && super::pictures::workspace_picture_path(&path) {
+            return super::pictures::read_workspace_picture(self.live, &target, &path);
+        }
         let pattern = text(args, "pattern");
         let start = argument_u64(args, "start", 1).max(1);
         let query = match req.name.as_str() {

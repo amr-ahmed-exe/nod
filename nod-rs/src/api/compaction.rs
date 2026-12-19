@@ -27,7 +27,7 @@ pub struct Row {
 }
 
 fn tokens(value: &str) -> u64 {
-    (value.len() as u64).div_ceil(3)
+    (value.len() as u64).div_ceil(3) + crate::images::tokens(value)
 }
 
 fn cost(rows: &[Row]) -> u64 {

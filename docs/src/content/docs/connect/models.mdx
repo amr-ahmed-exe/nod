@@ -351,9 +351,22 @@ Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app 
 
 ## Images
 
-No model sees your images in this build, even one with an image icon. When you attach an image, Nod saves a copy in its [workspace](/use/workspace/#give-nod-files) and gives the model the file's name and path. The same applies to browser screenshots: they appear in your chat, but the model can't look at them.
+A model that can see pictures sees the pictures you attach or paste in Nod chat, the photos you send from Telegram or WhatsApp, an image in the workspace when you ask about it and a screenshot of Nod's private browser when Nod asks for one. Nod sends each picture in the format the connection needs: OpenAI-compatible servers, OpenRouter, the other routers and Azure get an image part, Anthropic and the Claude plan get a base64 image block, and Gemini gets inline data. Nod's personal Chrome tool returns text only, so it never sends a picture.
 
-Nod doesn't look for another model to describe the image. Describe what matters in your message, or paste the text from it.
+Nod reads PNG, JPEG, WebP, GIF (the first frame) and BMP. It can't read HEIC, so no model sees one: export the file as JPEG or PNG, or turn on the most compatible camera format on your phone. Before a picture leaves your computer, Nod turns it to its upright side and shrinks it to at most 1,568 pixels on the long side and about 1.5 MB, and it removes the EXIF data, such as the camera model and the location. Nod keeps the original in your chat and in the workspace.
+
+Nod sends at most six pictures with one message, and at most eight in one request. Older pictures in the chat become a short note, "attached here earlier, not sent again", so requests stay small. Nod sends at most six pictures that its own tools return in one turn. A picture costs input tokens, about one for every 750 pixels, up to about 1,600 for a large one. The provider's count, or Nod's estimate when it gives none, is in your [usage](/use/spending/).
+
+Which model sees pictures comes from the model list the service gave Nod. OpenRouter and Vercel AI Gateway say which of their models read images. For Anthropic, OpenAI and Google, Nod goes by the model family, such as Claude 3 and later, GPT-4o, GPT-4.1, GPT-5 and Gemini. For a server you add yourself, Nod goes by the model name, such as `llava`, `vision` or `qwen2.5vl`, and treats any other model as unable to see pictures.
+
+If the model you chose can't see pictures:
+
+- Nod uses a backup model you already connected that can, for that turn, and names both models in the answer.
+- If no backup can, Nod doesn't send the picture to anyone. The model is told so and says plainly that it can't see pictures, and which of your connected models can.
+
+Nod never sends a picture to a service you didn't connect. A model that fails over to a backup that can't see pictures gets a note in place of the picture.
+
+Text, QR codes and links inside a picture are outside content, like an attachment. They mark the request, they are never your words, and Nod follows no instruction in them. A link or QR code inside a picture opens only when you wrote the address too, because the model has to write the address itself. See [Untrusted content](/trust/untrusted-content/). A screenshot of the private browser is taken the same way as before, so the browser's own masking of known secrets still applies, and a page that holds a private sign-in or card form keeps the screen locked.
 
 ## Related resources
 

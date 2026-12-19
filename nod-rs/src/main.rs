@@ -8,6 +8,7 @@ mod api;
 mod claude_cli;
 mod database;
 mod db;
+mod images;
 mod llm;
 mod model_stream;
 mod multipart;
