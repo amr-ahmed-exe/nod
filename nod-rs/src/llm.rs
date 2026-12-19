@@ -670,7 +670,8 @@ pub struct UsageNote {
 
 fn estimate_tokens(text: &str) -> u64 {
     let chars = text.chars().count() as u64;
-    if chars == 0 { 0 } else { (chars / 4).max(1) }
+    let words = if chars == 0 { 0 } else { (chars / 4).max(1) };
+    words + crate::images::tokens(text)
 }
 
 fn catalog_pricing(connections: &[Value], connection_id: &str, model_id: &str) -> Option<Value> {
@@ -1686,6 +1687,7 @@ struct ModelCandidate {
     connection_id: String,
     model_id: String,
     provider: String,
+    sees: bool,
     key: String,
     url: String,
     claude: Option<ClaudePlan>,
@@ -1777,6 +1779,7 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         connection_id: connection_id.to_string(),
         model_id,
         provider,
+        sees: crate::images::selection_sees(std::slice::from_ref(connection), selection),
         key,
         url: text(connection, "url"),
         claude,
@@ -1803,7 +1806,18 @@ where
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
-    let (system, newest_history) = place_current_context(system_prompt, history);
+    let history = crate::images::for_model(history, candidate.sees);
+    let mut screened = |calls: &[ToolCallRequest]| {
+        let mut results = on_tool(calls);
+        if !candidate.sees {
+            for result in &mut results {
+                result.content = crate::images::without_pictures(&result.content);
+            }
+        }
+        results
+    };
+    let on_tool = &mut screened;
+    let (system, newest_history) = place_current_context(system_prompt, &history);
     let system_prompt = system.as_deref();
     let full_history: Vec<(String, String)> = match system_prompt {
         Some(system)
@@ -2601,7 +2615,14 @@ where
         alternating(history)
     }
     .iter()
-    .map(|(role, text)| json!({ "role": role, "content": text }))
+    .map(|(role, text)| {
+        let content = if role == "system" {
+            json!(text)
+        } else {
+            crate::images::openai_content(text)
+        };
+        json!({ "role": role, "content": content })
+    })
     .collect();
     if provider == "openrouter" && model_id.starts_with("anthropic/") {
         for index in [
@@ -2762,13 +2783,17 @@ where
             })
             .collect();
         let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        let mut shown = Vec::new();
         for (tc, res) in out.tool_calls.iter().zip(results) {
+            let (content, pictures) = crate::images::tool_result_text(&res.content);
+            shown.extend(pictures);
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": res.content
+                "content": content
             }));
         }
+        messages.extend(crate::images::openai_followup(&shown));
     }
 
     Ok(CandidateOutput {
@@ -3226,7 +3251,7 @@ where
             } else {
                 "user"
             };
-            json!({ "role": role, "content": text })
+            json!({ "role": role, "content": crate::images::anthropic_content(text) })
         })
         .collect();
     let tools_json: Vec<Value> = tools
@@ -3422,7 +3447,7 @@ where
             result_blocks.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tc.id,
-                "content": res.content,
+                "content": crate::images::anthropic_content(&res.content),
                 "is_error": res.is_error
             }));
         }
@@ -3455,22 +3480,7 @@ where
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
-    let mut contents: Vec<Value> = Vec::new();
-    for (role, text) in history {
-        let role = if role == "assistant" { "model" } else { "user" };
-        if let Some(last) = contents.last_mut()
-            && last.get("role").and_then(Value::as_str) == Some(role)
-        {
-            let existing = last
-                .pointer("/parts/0/text")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            last["parts"] = json!([{ "text": format!("{existing}\n\n{text}") }]);
-            continue;
-        }
-        contents.push(json!({ "role": role, "parts": [{ "text": text }] }));
-    }
+    let mut contents: Vec<Value> = crate::images::google_contents(history);
 
     let decls: Vec<Value> = tools
         .iter()
@@ -3590,17 +3600,21 @@ where
         let calls: Vec<Call> = fn_calls.iter().cloned().map(Call::Run).collect();
         let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
         let mut resp_parts = Vec::new();
+        let mut shown = Vec::new();
         for (fc, res) in fn_calls.iter().zip(results) {
+            let (content, pictures) = crate::images::tool_result_text(&res.content);
+            shown.extend(pictures);
             resp_parts.push(json!({
                 "functionResponse": {
                     "name": fc.name,
                     "response": {
-                        "result": res.content,
+                        "result": content,
                         "isError": res.is_error
                     }
                 }
             }));
         }
+        resp_parts.extend(crate::images::google_followup(&shown));
         contents.push(json!({ "role": "user", "parts": resp_parts }));
     }
 
@@ -5078,5 +5092,176 @@ mod tests {
     fn a_stop_before_a_batch_runs_none_of_it() {
         let (batches, _) = one_round_of(&["web_search", "web_fetch"], &|| true);
         assert!(batches.is_empty());
+    }
+    fn test_marker(name: &str) -> String {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(48, 32, |x, y| {
+            image::Rgb([x as u8, y as u8, (x + y) as u8])
+        }));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let prepared = crate::images::prepare(png.get_ref()).unwrap();
+        crate::images::register(
+            &prepared,
+            name,
+            &format!("Picture \"{name}\" the owner attached"),
+        )
+    }
+
+    fn no_limits<'a>() -> RoundLimits<'a> {
+        RoundLimits {
+            effort: "",
+            window: 0,
+            patience: None,
+            followup: &|_| None,
+            pause: &|_| None,
+        }
+    }
+
+    #[test]
+    fn anthropic_gets_base64_image_blocks_in_history_and_in_tool_results() {
+        let marker = test_marker("chart.png");
+        let tool_marker = test_marker("screen.png");
+        let mut payloads: Vec<Value> = Vec::new();
+        let mut spent = Vec::new();
+        let result = anthropic_rounds(
+            "claude-opus-5-5",
+            None,
+            &[("user".to_string(), format!("What is this? {marker}"))],
+            &[],
+            3,
+            &mut |payload, _, _| {
+                payloads.push(payload.clone());
+                Ok(if payloads.len() == 1 {
+                    json!({
+                        "content": [{ "type": "tool_use", "id": "t1", "name": "look", "input": {} }],
+                        "stop_reason": "tool_use",
+                        "usage": { "input_tokens": 1, "output_tokens": 1 }
+                    })
+                } else {
+                    json!({
+                        "content": [{ "type": "text", "text": "A chart." }],
+                        "stop_reason": "end_turn",
+                        "usage": { "input_tokens": 1, "output_tokens": 1 }
+                    })
+                })
+            },
+            &mut |_| {},
+            &mut each(|_| ToolExecResult {
+                content: format!("{{\"ok\":true}}\n{tool_marker}"),
+                is_error: false,
+            }),
+            &|| false,
+            no_limits(),
+            &mut spent,
+        );
+        assert!(result.is_ok());
+        let first = &payloads[0]["messages"][0]["content"];
+        assert_eq!(first[0]["text"], "What is this? ");
+        assert_eq!(first[2]["type"], "image");
+        assert_eq!(first[2]["source"]["type"], "base64");
+        assert_eq!(first[2]["source"]["media_type"], "image/png");
+        assert!(
+            first[1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("outside content")
+        );
+        let result_block = &payloads[1]["messages"][2]["content"][0];
+        assert_eq!(result_block["type"], "tool_result");
+        assert_eq!(result_block["content"][0]["type"], "text");
+        assert!(result_block["content"].to_string().contains("\"image\""));
+    }
+
+    #[test]
+    fn openai_style_providers_get_image_url_parts_and_tool_pictures_follow_the_tool_message() {
+        let marker = test_marker("chart.png");
+        let tool_marker = test_marker("screen.png");
+        let call = json!({ "choices": [{ "delta": { "tool_calls": [{
+            "index": 0, "id": "c1", "function": { "name": "look", "arguments": "{}" }
+        }] }, "finish_reason": "tool_calls" }] });
+        let done =
+            json!({ "choices": [{ "delta": { "content": "A chart." }, "finish_reason": "stop" }] });
+        let (port, handle) = serve_statuses(vec![
+            (200, format!("data: {call}\n\ndata: [DONE]\n\n")),
+            (200, format!("data: {done}\n\ndata: [DONE]\n\n")),
+        ]);
+        let base = format!("http://127.0.0.1:{port}/v1");
+        let mut spent = Vec::new();
+        let result = run_openai_tool_loop(
+            "openrouter",
+            &base,
+            "anthropic/claude-sonnet-5-5",
+            "sk-test",
+            None,
+            &[("user".to_string(), format!("What is this? {marker}"))],
+            &[ToolSpec {
+                name: "look".to_string(),
+                description: "Looks".to_string(),
+                parameters: json!({ "type": "object", "properties": {} }),
+            }],
+            3,
+            &mut |_| {},
+            &mut each(|_| ToolExecResult {
+                content: format!("{{\"ok\":true}}\n{tool_marker}"),
+                is_error: false,
+            }),
+            &|| false,
+            no_limits(),
+            &mut spent,
+        );
+        assert!(result.is_ok());
+        let sent = handle.join().unwrap();
+        let content = &sent[0]["messages"][0]["content"];
+        assert_eq!(content[2]["type"], "image_url");
+        assert!(
+            content[2]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        assert!(content.to_string().contains("cache_control"));
+        let second = sent[1]["messages"].as_array().unwrap();
+        let tool = second
+            .iter()
+            .find(|message| message["role"] == "tool")
+            .unwrap();
+        assert!(!tool["content"].as_str().unwrap().contains("nod-image"));
+        let after = second.last().unwrap();
+        assert_eq!(after["role"], "user");
+        assert!(after["content"].to_string().contains("image_url"));
+    }
+
+    #[test]
+    fn a_chain_candidate_without_vision_gets_a_note_and_one_with_vision_gets_the_picture() {
+        let marker = test_marker("chart.png");
+        let history = vec![("user".to_string(), format!("What is this? {marker}"))];
+        for (images, expect_image) in [(false, false), (true, true)] {
+            let done =
+                json!({ "choices": [{ "delta": { "content": "ok" }, "finish_reason": "stop" }] });
+            let (port, handle) =
+                serve_statuses(vec![(200, format!("data: {done}\n\ndata: [DONE]\n\n"))]);
+            let store = Store::open_in_memory().unwrap();
+            store.set_setting(
+                "models",
+                &json!({
+                    "connections": [{
+                        "id": "c", "provider": "compatible", "method": "api_key", "label": "M",
+                        "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                        "models": [{ "id": "mystery", "name": "Mystery", "images": images }],
+                        "key": "sk-mock"
+                    }],
+                    "selection": { "connectionId": "c", "modelId": "mystery", "effort": "high" },
+                    "routes": {}
+                }),
+            );
+            complete_with_selection(&store, None, None, None, &history).unwrap();
+            let sent = handle.join().unwrap().remove(0).to_string();
+            assert_eq!(sent.contains("image_url"), expect_image, "{images}");
+            assert_eq!(
+                sent.contains("cannot see pictures"),
+                !expect_image,
+                "{images}"
+            );
+        }
     }
 }
