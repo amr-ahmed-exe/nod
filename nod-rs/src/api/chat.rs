@@ -183,7 +183,8 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
     swept
 }
 
-fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
+pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
+    super::chrome_tool::stop_thread(thread);
     let waiting = ["queued".to_string(), "running".to_string()];
     let mut open = store.matching_field("turns", "status", &waiting);
     let mut stopping: Vec<String> = Vec::new();
@@ -2919,6 +2920,10 @@ pub fn build_turn_tools(
         }),
     });
 
+    if super::chrome_tool::offered_to(store, owner_started) {
+        specs.push(super::chrome_tool::spec());
+    }
+
     if owner_started && super::local_files::tool_available(store) {
         specs.push(crate::llm::ToolSpec {
             name: "local_files_list".to_string(),
@@ -4218,6 +4223,13 @@ where
                 is_error: false,
             }
         }
+        "chrome" => super::chrome_tool::run_in_chat(
+            store,
+            thread,
+            owner_started,
+            is_schedule_run,
+            &req.arguments,
+        ),
         "browser" => super::browser::tool(
             live,
             store,

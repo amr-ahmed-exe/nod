@@ -15,6 +15,9 @@ pub mod bots;
 pub mod browser;
 pub mod channels;
 pub mod chat;
+pub mod chrome_browser;
+mod chrome_redact;
+pub mod chrome_tool;
 pub mod claude_plan;
 mod compaction;
 pub mod computer_use;
@@ -192,6 +195,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))

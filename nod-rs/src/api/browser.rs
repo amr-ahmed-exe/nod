@@ -1028,7 +1028,7 @@ fn approval_title(action: &str) -> &'static str {
     }
 }
 
-fn page_words(value: &str) -> String {
+pub(super) fn page_words(value: &str) -> String {
     value
         .chars()
         .map(|character| {

@@ -332,10 +332,16 @@ export function createController(api) {
   };
 
   const describeTab = async (request) => {
-    const tabId = Number(request.tabId);
-    if (!Number.isInteger(tabId)) throw new StepError('BAD_REQUEST', 'A tab id is required.');
-    const tab = await api.tabs.get(tabId).catch(() => null);
+    let tab = null;
+    if (request.active === true) {
+      [tab = null] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    } else {
+      const tabId = Number(request.tabId);
+      if (!Number.isInteger(tabId)) throw new StepError('BAD_REQUEST', 'A tab id is required.');
+      tab = await api.tabs.get(tabId).catch(() => null);
+    }
     const checked = publicTab(tab);
+    const tabId = tab.id;
     return {
       tabId,
       url: checked.url,

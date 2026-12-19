@@ -16,6 +16,7 @@ Results from these tools reach the model inside a labelled block:
 - `web_fetch`: `[UNTRUSTED WEB CONTENT from <address>]`
 - `web_search`: `[UNTRUSTED WEB SEARCH RESULTS]`
 - `browser`: `[UNTRUSTED BROWSER CONTENT]`
+- `chrome`: `[UNTRUSTED CONTENT FROM chrome]`, with card numbers, passwords and codes removed
 - workspace tools: `[UNTRUSTED WORKSPACE CONTENT]`
 - `SEARCH_TOOLS`: `[UNTRUSTED CONTENT FROM SEARCH_TOOLS]`
 - `manage_apps`: no label. It returns only app names and categories that pass a character check, the owner's own accounts and counts, never the catalog's descriptions, so it doesn't count as outside content. A catalog that fails to load is returned as outside text.

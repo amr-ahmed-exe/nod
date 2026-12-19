@@ -921,6 +921,7 @@ mod desktop_app {
                 runtime
                     .remove_private_computer()
                     .map_err(|err| err.message)?;
+                runtime::chrome::stop()?;
                 updater::run_after_exit(
                     "Remove-Item -LiteralPath $env:NOD_RESET_DATA -Recurse -Force -ErrorAction SilentlyContinue; \
                     Remove-Item -LiteralPath $env:NOD_RESET_WEBVIEW -Recurse -Force -ErrorAction SilentlyContinue; \
