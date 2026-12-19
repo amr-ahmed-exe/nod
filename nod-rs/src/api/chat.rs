@@ -5400,7 +5400,12 @@ mod tests {
             let mut asked: Vec<String> = store
                 .all("approvals")
                 .iter()
-                .map(|row| text(&row["action"], "command"))
+                .map(|row| {
+                    row["action"]["commands"][0]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string()
+                })
                 .collect();
             asked.sort();
             asked
@@ -6033,7 +6038,7 @@ mod tests {
         }
         let cards = store.all("approvals");
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert_eq!(text(&cards[0]["action"], "command"), "echo hello");
+        assert_eq!(cards[0]["action"]["commands"], json!(["echo hello"]));
         assert_eq!(cards[0]["status"], json!("pending"));
         drop(handle);
     }

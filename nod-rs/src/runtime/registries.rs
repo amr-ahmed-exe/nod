@@ -188,6 +188,19 @@ pub fn ensure(docker: &DockerTransport, image: &str, identity: &str) -> Result<(
 }
 
 #[cfg(test)]
+pub(super) fn python_for_tests() -> Option<&'static str> {
+    use std::process::{Command, Stdio};
+    ["python3", "python"].into_iter().find(|name| {
+        Command::new(name)
+            .args(["-c", "import asyncio, ipaddress"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -201,17 +214,6 @@ mod tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
-    }
-
-    fn python() -> Option<&'static str> {
-        ["python3", "python"].into_iter().find(|name| {
-            Command::new(name)
-                .args(["-c", "import asyncio, ipaddress"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        })
     }
 
     fn start(python: &str, hosts: &[&str]) -> Proxy {
@@ -272,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_proxy_refuses_everything_but_https_to_a_listed_registry_that_resolves_publicly() {
-        let Some(python) = python() else {
+        let Some(python) = python_for_tests() else {
             eprintln!("python3 is not available here, so the proxy rule was not run");
             return;
         };

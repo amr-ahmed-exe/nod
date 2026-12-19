@@ -409,4 +409,111 @@ mod tests {
         assert_eq!(serde_json::from_str::<String>(first).unwrap(), KEEP);
         assert!(!source.contains('\r'));
     }
+
+    mod supervised {
+        use super::super::*;
+        use crate::runtime::registries::python_for_tests;
+        use std::process::{Child, Command, Stdio};
+        use std::time::Instant;
+
+        struct Run {
+            child: Child,
+            folder: std::path::PathBuf,
+        }
+
+        impl Drop for Run {
+            fn drop(&mut self) {
+                let _ = self.child.kill();
+                let _ = std::fs::remove_dir_all(&self.folder);
+            }
+        }
+
+        fn start(python: &str, command: &str, seconds: u64, protect: bool) -> Run {
+            let folder = std::env::temp_dir().join(format!("nod-job-test-{}", crate::util::uuid()));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("keep.txt"), "kept").unwrap();
+            let root = folder.to_string_lossy().to_string();
+            let copy = format!("{KEEP_FOLDER}/{}", crate::util::uuid());
+            let child = Command::new(python)
+                .args(["-I", "-c", &supervisor(), &root, command])
+                .args([
+                    seconds.to_string(),
+                    if protect { "1" } else { "0" }.to_string(),
+                    KEEP_KIB.to_string(),
+                    root.clone(),
+                    copy,
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            Run { child, folder }
+        }
+
+        fn finish(mut run: Run) -> (Option<i32>, String, Run) {
+            let mut output = String::new();
+            std::io::Read::read_to_string(run.child.stdout.as_mut().unwrap(), &mut output).unwrap();
+            let status = run.child.wait().unwrap();
+            (status.code(), output, run)
+        }
+
+        #[test]
+        fn a_background_command_finishes_with_its_exit_code_and_output() {
+            let Some(python) = python_for_tests().filter(|_| cfg!(unix)) else {
+                eprintln!("python3 is not available here, so the supervisor was not run");
+                return;
+            };
+            let (code, output, _run) = finish(start(
+                python,
+                "echo built; echo warn >&2; exit 3",
+                30,
+                false,
+            ));
+            assert_eq!(code, Some(3));
+            assert!(
+                output.contains("built") && output.contains("warn"),
+                "{output}"
+            );
+        }
+
+        #[test]
+        fn a_background_command_is_killed_at_its_time_cap() {
+            let Some(python) = python_for_tests().filter(|_| cfg!(unix)) else {
+                return;
+            };
+            let started = Instant::now();
+            let (code, output, _run) = finish(start(python, "echo begun; sleep 60", 2, false));
+            assert_eq!(code, Some(124));
+            assert!(output.contains("begun"));
+            assert!(started.elapsed() < Duration::from_secs(20));
+        }
+
+        #[test]
+        fn stopping_a_background_command_ends_it_and_puts_back_what_it_removed() {
+            let Some(python) = python_for_tests().filter(|_| cfg!(unix)) else {
+                return;
+            };
+            let run = start(python, "rm keep.txt; echo removed; sleep 60", 600, true);
+            let file = run.folder.join("keep.txt");
+            let waited = Instant::now();
+            while file.exists() && waited.elapsed() < Duration::from_secs(15) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert!(!file.exists(), "the command did not start");
+            let stopped = Instant::now();
+            let sent = Command::new("kill")
+                .args(["-TERM", &run.child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+            let (code, output, run) = finish(run);
+            assert_eq!(code, Some(143));
+            assert!(stopped.elapsed() < Duration::from_secs(15));
+            assert!(output.contains("put back 1 file"), "{output}");
+            assert_eq!(
+                std::fs::read_to_string(run.folder.join("keep.txt")).unwrap(),
+                "kept"
+            );
+        }
+    }
 }
