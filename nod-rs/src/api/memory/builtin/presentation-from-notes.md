@@ -10,7 +10,7 @@ Steps
 1. Pin down the audience, the goal (decide, learn, sell), the time in minutes and the language. Assume one slide per 1 to 2 minutes. Ask at most one question.
 2. Read the source notes or files with workspace_read. Pull out the one message, three to five supporting points and the facts and numbers that prove them. Keep each number's source.
 3. Write the outline: a title for each slide that says the point, three bullets at most, one visual idea, and speaker notes of 2 to 4 sentences.
-4. Build the deliverable. Fastest: an HTML slide page with create_page (one section per slide, arrows to move, no outside links). Also write the outline and speaker notes as a Word or PDF file with workspace_write. A PowerPoint file needs a library installed with pip, which needs internet and the owner's approval; offer it only if asked.
+4. Build the deliverable. Fastest: an HTML slide page with create_page (one section per slide, arrows to move, no outside links). Also write the outline and speaker notes as a Word or PDF file with workspace_write. A PowerPoint file needs python-pptx installed with pip using internet registries, which needs a card unless Run commands without asking is on; offer it only if asked.
 5. Charts: draw small inline SVG in the page from numbers you computed; label axes and units.
 6. Share the files with share_file and tell the owner how to export to PDF from the page.
 

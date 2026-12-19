@@ -999,6 +999,7 @@ fn tool_step(name: &str) -> &'static str {
         }
         "workspace_write" | "workspace_edit" => "Writing a file\u{2026}",
         "workspace_bash" => "Running a command\u{2026}",
+        "workspace_job" => "Checking a command\u{2026}",
         "create_page" => "Making a page\u{2026}",
         "present" => "Making a card\u{2026}",
         "share_file" => "Sharing a file\u{2026}",

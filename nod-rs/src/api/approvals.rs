@@ -105,7 +105,7 @@ fn same_request(approval: &Value, kind: &str, action: &Value, hash: &str) -> boo
     kind == super::workspace_command::KIND
         && text(approval, "kind") == kind
         && text(approval, "status") == "denied"
-        && approval["action"]["command"] == action["command"]
+        && approval["action"]["commands"] == action["commands"]
 }
 
 pub fn request_with_preview(

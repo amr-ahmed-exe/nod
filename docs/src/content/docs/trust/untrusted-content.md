@@ -46,7 +46,7 @@ Nod doesn't scan outside text for injection phrases. A pattern list misses new w
 - A connected app tool that reads runs directly. One that changes data needs a card bound to its exact arguments, and scheduled or background work can't request one.
 - After a chat has read outside content, an address opens only when you wrote it, a web search returned it or a page it read showed it, and it must match exactly. Injected text can't send Nod to an address it made up or add your data to one. A fetched page shows each link's full address after its text, so a link on the page matches. See the [security model](/trust/security-model/#isolation).
 - A skill isn't saved or changed after the request read outside content, and a workspace file under `attachments/` counts as outside content.
-- `workspace_bash` by default runs only when the owner's latest message names that exact command or the owner allows it on a card, and never in a schedule. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet, until the request reads outside content.
+- `workspace_bash` by default runs only when the owner's latest message names that exact command or the owner allows it on a card, and never in a schedule. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet or with package registries only, until the request reads outside content.
 - A write, edit or trash on the owner's computer needs a card. A move or save needs a card or the owner's words.
 - Provider keys and the owner access token stay in the server process, not the workspace.
 - Memory notes are written from the Memory screen, not by the model.

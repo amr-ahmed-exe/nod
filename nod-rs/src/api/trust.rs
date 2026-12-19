@@ -568,6 +568,7 @@ pub fn reads_private_data(tool: &str) -> bool {
             | "memory_find"
             | "memory_read"
             | "workspace_bash"
+            | "workspace_job"
             | "workspace_find"
             | "workspace_grep"
             | "workspace_ls"
@@ -586,6 +587,14 @@ fn workspace_parts(path: &str) -> Vec<String> {
         .collect()
 }
 
+fn command_texts(arguments: &serde_json::Value) -> Vec<&str> {
+    let mut texts: Vec<&str> = arguments["command"].as_str().into_iter().collect();
+    if let Some(list) = arguments["commands"].as_array() {
+        texts.extend(list.iter().filter_map(serde_json::Value::as_str));
+    }
+    texts
+}
+
 pub fn reads_attachments(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
         "workspace_read" | "workspace_ls" => arguments["path"].as_str().is_some_and(|path| {
@@ -598,7 +607,7 @@ pub fn reads_attachments(tool: &str, arguments: &serde_json::Value) -> bool {
                 .first()
                 .is_none_or(|first| first == "attachments")
         }),
-        "workspace_bash" => arguments["command"].as_str().is_some_and(|command| {
+        "workspace_bash" => command_texts(arguments).iter().any(|command| {
             let visible: String = command
                 .chars()
                 .filter(|character| !super::schedules::hidden_character(*character))
@@ -611,12 +620,14 @@ pub fn reads_attachments(tool: &str, arguments: &serde_json::Value) -> bool {
 }
 
 pub fn result_shows_attachments(tool: &str, result: &str) -> bool {
-    matches!(tool, "workspace_find" | "workspace_grep" | "workspace_bash")
-        && result.lines().any(|line| {
-            line.trim_start_matches("./")
-                .to_lowercase()
-                .starts_with("attachments/")
-        })
+    matches!(
+        tool,
+        "workspace_find" | "workspace_grep" | "workspace_bash" | "workspace_job"
+    ) && result.lines().any(|line| {
+        line.trim_start_matches("./")
+            .to_lowercase()
+            .starts_with("attachments/")
+    })
 }
 
 pub fn brings_outside_content(tool: &str) -> bool {
@@ -644,6 +655,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
             | "workspace_bash"
             | "workspace_edit"
             | "workspace_find"
+            | "workspace_job"
             | "workspace_grep"
             | "workspace_ls"
             | "workspace_read"

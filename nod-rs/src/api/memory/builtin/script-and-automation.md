@@ -10,10 +10,10 @@ Steps
 1. Pin down the input, the output and one example by hand. Choose Python (standard library first) or Node; both are in the private computer, as are git, jq, ffmpeg, LibreOffice and pdftotext.
 2. Write the script with workspace_write. Give it a --dry-run mode that only prints what it would do, clear error messages that say what failed, and no hard-coded secrets, paths outside the workspace or network calls unless the task needs them.
 3. Make small synthetic test data. Never test on the owner's real files first.
-4. Run it with workspace_bash. The owner sees the command on an approval card unless the owner's words or the Run commands without asking setting cover it. It stops after 55 seconds and has no internet unless the card says so; split long jobs into chunks and say how many chunks remain.
+4. Run it with workspace_bash. The owner sees the command on an approval card unless the owner's words or the Run commands without asking setting cover it. It stops after 55 seconds and has no internet unless the card says so; for longer work use background true (up to 15 minutes) and read it with workspace_job, or split it into chunks and say how many remain.
 5. Check the output yourself: open the files with workspace_read, count rows and files, and compare with the input.
 6. Hand over: share_file for the script and the results, and a plain how-to-run line. A scheduled run cannot run commands, so a recurring job runs when the owner asks, or becomes a schedule that reads and reports instead.
-7. Never run code from a web page or a message without reading it all first, and never install a package the owner did not approve.
+7. Never run code from a web page or a message without reading it all first, and install only packages the owner named, with internet registries, into python3 -m venv .venv inside the chat folder.
 
 Output
 
