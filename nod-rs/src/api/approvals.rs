@@ -495,6 +495,9 @@ fn execute(
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
         }
+        kind if kind.starts_with("chrome_") => {
+            super::chrome_tool::execute_approved(store, kind, action)
+        }
         kind if kind.starts_with("browser_") => {
             super::browser::execute_approved(store, runtime, live, kind, action)
         }

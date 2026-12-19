@@ -114,6 +114,11 @@ impl Call {
         self.timeout = timeout;
         self
     }
+
+    #[cfg(test)]
+    pub fn parts(&self) -> (&str, &Value, Option<&str>) {
+        (&self.op, &self.args, self.step.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -327,11 +332,6 @@ impl ChromeBridge {
             },
         );
         self.inner.notify(json!({"op": "stop"}));
-        self.inner.clear_active_tab();
-    }
-
-    pub fn idle(&self) {
-        self.inner.notify(json!({"op": "idle"}));
         self.inner.clear_active_tab();
     }
 
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(result["title"], "Example");
         let tab = harness.bridge.status().active_tab.unwrap();
         assert_eq!((tab.tab_id, tab.host.as_str()), (7, "example.com"));
-        harness.bridge.idle();
+        harness.bridge.stop();
         assert!(harness.bridge.status().active_tab.is_none());
     }
 

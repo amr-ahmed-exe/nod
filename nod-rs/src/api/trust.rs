@@ -254,6 +254,18 @@ pub fn browser_step_gate(scheduled: bool, action: &str) -> Gate {
     Gate::Ask
 }
 
+pub fn chrome_step_gate(owner_started: bool, scheduled: bool, action: &str) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "Your Chrome browser works only in work the owner started in the desktop app. A schedule, task or message from another bot cannot use it. Ask the owner in chat.".to_string(),
+        );
+    }
+    match action {
+        "open" | "navigate" | "adopt" | "click" | "type" | "press" => Gate::Ask,
+        _ => Gate::Run,
+    }
+}
+
 pub struct CommandRequest {
     pub owner_started: bool,
     pub scheduled: bool,
@@ -414,7 +426,7 @@ pub fn links(arguments: &serde_json::Value) -> Vec<String> {
 }
 
 pub fn addresses(tool: &str, arguments: &serde_json::Value) -> Vec<String> {
-    if !matches!(tool, "web_fetch" | "jobs" | "skills" | "browser") {
+    if !matches!(tool, "web_fetch" | "jobs" | "skills" | "browser" | "chrome") {
         return Vec::new();
     }
     let mut found = Vec::new();
@@ -560,6 +572,7 @@ pub fn reads_private_data(tool: &str) -> bool {
     matches!(
         tool,
         "CONNECTED_MCP_CALL"
+            | "chrome"
             | "history_search"
             | "manage_apps"
             | "agent_read"
