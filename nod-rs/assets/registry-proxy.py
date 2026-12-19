@@ -11,9 +11,11 @@ HEADER_SECONDS = 10
 CONNECT_SECONDS = 15
 IDLE_SECONDS = 120
 MOST_TUNNELS = 64
+MOST_PER_COMMAND = 12
 CHUNK = 65536
 
 tunnels = 0
+open_by_command = {}
 
 
 def reply(status, reason):
@@ -60,12 +62,21 @@ async def pipe(reader, writer):
             pass
 
 
+def source(writer):
+    peer = writer.get_extra_info("peername")
+    return peer[0] if peer else ""
+
+
 async def handle(reader, writer):
     global tunnels
+    command = source(writer)
+    counted = False
     try:
-        if tunnels >= MOST_TUNNELS:
+        if open_by_command.get(command, 0) >= MOST_PER_COMMAND or tunnels >= MOST_TUNNELS:
             writer.write(reply(503, "Too Many Connections"))
             return
+        open_by_command[command] = open_by_command.get(command, 0) + 1
+        counted = True
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEADER_SECONDS)
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
@@ -102,6 +113,10 @@ async def handle(reader, writer):
     except (OSError, ConnectionError):
         pass
     finally:
+        if counted:
+            open_by_command[command] -= 1
+            if open_by_command[command] <= 0:
+                del open_by_command[command]
         try:
             await writer.drain()
         except (OSError, ConnectionError):

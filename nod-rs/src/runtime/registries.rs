@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const HOSTS: [&str; 18] = [
+pub const HOSTS: [&str; 16] = [
     "registry.npmjs.org",
     "registry.yarnpkg.com",
     "pypi.org",
@@ -12,8 +12,6 @@ pub const HOSTS: [&str; 18] = [
     "crates.io",
     "index.crates.io",
     "static.crates.io",
-    "proxy.golang.org",
-    "sum.golang.org",
     "rubygems.org",
     "index.rubygems.org",
     "repo.maven.apache.org",
@@ -270,6 +268,29 @@ mod tests {
         assert!(options.contains("YARN_ENABLE_SCRIPTS=false"));
         assert!(options.contains("PIP_ONLY_BINARY=:all:"));
         assert!(!options.contains("--network none"));
+    }
+
+    #[test]
+    fn go_module_proxies_are_not_registries_because_they_fetch_from_any_host() {
+        for host in HOSTS {
+            assert!(!host.contains("golang"), "{host}");
+        }
+    }
+
+    #[test]
+    fn one_command_cannot_hold_every_connection_of_the_proxy() {
+        let Some(python) = python_for_tests() else {
+            eprintln!("python3 is not available here, so the proxy cap was not run");
+            return;
+        };
+        let proxy = start(python, &["registry.npmjs.org"]);
+        let held: Vec<TcpStream> = (0..12)
+            .map(|_| TcpStream::connect(("127.0.0.1", proxy.1)).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let answer = ask(&proxy, "CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n");
+        assert!(answer.contains("503"), "{answer}");
+        drop(held);
     }
 
     #[test]

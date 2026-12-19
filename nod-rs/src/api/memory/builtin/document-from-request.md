@@ -11,7 +11,7 @@ Steps
 2. Make the file with workspace_write alone; it needs no command and no card. A path ending .docx or .pdf takes Markdown: headings with #, paragraphs, lists, **bold**, links and pipe tables. A path ending .xlsx takes CSV with one header row and plain numbers, or several sheets each started by a line like # sheet: Name. A cell that starts with = is a formula. Right-to-left text is set right-to-left by itself. A .pdf is made through Word, so text in Arabic or Hebrew needs a .docx when the private computer has no font for it, and the tool says so.
 3. The tool result says what was made: pages, rows or sections, and the size. Do not claim a file exists unless that result says it was made.
 4. Read it back with workspace_read, which reads .pdf, .docx, .xlsx and .pptx files directly; it needs no command and no card.
-5. Recheck every number against its source: recompute totals, percentages and dates with python3, and compare to what the file shows.
+5. Recheck every number against its source from the read-back: add up the totals, percentages and dates in your head or by writing them out in your reply, and compare them to what the file shows. Do not run a command for this, because a command shows the owner a card.
 6. Publish with share_file. Name the file for what it is, in the owner's language.
 
 Output
@@ -22,7 +22,7 @@ Output
 Checks before you answer
 
 - The read-back text matches the intended text, and no placeholder is left that the owner did not agree to.
-- Totals and dates were recomputed after the file was built, not before.
+- Totals and dates were rechecked from the read-back after the file was built, not before.
 - Text in other scripts is not garbled and the file opens without errors.
 - Say what you could not check.
 

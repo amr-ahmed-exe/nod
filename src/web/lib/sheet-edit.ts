@@ -5,6 +5,7 @@ import { csvDelimiter } from './convert';
 const plainNumber = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/;
 const percentNumber = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?%$/;
 const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
+const formulaText = /^=[^=\s]/;
 const timeOnly = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap]m))?$/i;
 const unsupportedXlsxEntry =
   /^xl\/(?:charts|drawings|media|pivotTables|pivotCache|slicers|timelines|tables|activeX|embeddings|threadedComments|externalLinks|macrosheets)\/|^xl\/(?:vbaProject\.bin|comments\d*\.xml)$/i;
@@ -86,6 +87,29 @@ export async function hasUnsupportedXlsxParts(buffer: ArrayBuffer): Promise<bool
       if (xml.includes('<conditionalFormatting') || xml.includes('<dataValidations')) return true;
     }
     return false;
+  } catch {
+    return true;
+  }
+}
+
+export async function xlsxHasStyles(buffer: ArrayBuffer): Promise<boolean> {
+  try {
+    const { unzipSync } = await import('fflate');
+    const files = unzipSync(new Uint8Array(buffer), {
+      filter: (file) => file.name.toLowerCase() === 'xl/styles.xml',
+    });
+    const bytes = Object.values(files)[0];
+    if (!bytes) return false;
+    const xml = new TextDecoder().decode(bytes);
+    const count = (tag: string) =>
+      Number(new RegExp(`<${tag}\\b[^>]*\\bcount="(\\d+)"`).exec(xml)?.[1] ?? 0);
+    return (
+      count('cellXfs') > 1 ||
+      count('fonts') > 1 ||
+      count('fills') > 2 ||
+      count('borders') > 1 ||
+      count('dxfs') > 0
+    );
   } catch {
     return true;
   }
@@ -327,6 +351,10 @@ export async function applyWorkbookEdits(
       }
       const style: Record<string, unknown> = {};
       if (previous?.s !== undefined) style.s = previous.s;
+      if (formulaText.test(value)) {
+        sheet[address] = { ...style, t: 'n', f: value.slice(1) };
+        continue;
+      }
       const previousFormat = previous?.z;
       const previousDate = previous?.t === 'd' || isDateNumberFormat(previousFormat);
       const previousPercent = isPercentNumberFormat(previousFormat);

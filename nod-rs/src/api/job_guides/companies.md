@@ -13,7 +13,7 @@ When the owner says they invited, heard from or asked someone, save it with `job
 
 After saving someone in a chat with the owner, read `jobs mail_status`; when its `offer` is true, offer the Job mail schedule as `jobs guide {topic: "mail"}` describes, and when `reportOffer` is true, the Weekly job report as `jobs guide {topic: "weekly"}` describes.
 
-Save only what the owner gave you. Never look for people, profiles or companies on LinkedIn, and never open, fetch or follow a LinkedIn link: the owner opens profiles and messages from the Jobs page.
+Save only what the owner gave you. Never look for people, profiles or companies on LinkedIn, and never open, fetch or follow a LinkedIn link: the owner opens profiles and messages from the Jobs page. The one exception is a page the owner asks you to open in their own Chrome: read only what they asked for there.
 
 ## Read the dashboard
 

@@ -81,7 +81,6 @@ The proxy accepts only `CONNECT <name>:443` for a fixed list of registry names. 
 | npm and Yarn     | `registry.npmjs.org`, `registry.yarnpkg.com`       |
 | PyPI             | `pypi.org`, `files.pythonhosted.org`               |
 | Rust             | `crates.io`, `index.crates.io`, `static.crates.io` |
-| Go               | `proxy.golang.org`, `sum.golang.org`               |
 | Ruby             | `rubygems.org`, `index.rubygems.org`               |
 | Java             | `repo.maven.apache.org`, `repo1.maven.org`         |
 | .NET             | `api.nuget.org`                                    |
@@ -89,7 +88,7 @@ The proxy accepts only `CONNECT <name>:443` for a fixed list of registry names. 
 | Elixir           | `repo.hex.pm`, `hex.pm`                            |
 | Dart and Flutter | `pub.dev`                                          |
 
-The list is in `nod-rs/src/runtime/registries.rs`. It holds no host that serves arbitrary user content, so a package that Composer or Cargo fetches from GitHub, or a toolchain download, needs a command with `internet: full` and a card.
+The list is in `nod-rs/src/runtime/registries.rs`. It holds no host that serves arbitrary user content or fetches a path from any host the caller names, so Go modules (their proxy fetches from any host), a package that Composer or Cargo fetches from GitHub, or a toolchain download needs a command with `internet: full` and a card. The proxy also caps open connections at 12 per command and 64 in all, so one command cannot hold the proxy against another chat.
 
 Install scripts are turned off with `NPM_CONFIG_IGNORE_SCRIPTS`, `YARN_ENABLE_SCRIPTS`, `PIP_ONLY_BINARY` and `UV_NO_BUILD`, so npm runs no `postinstall`, and pip installs wheels only. A command can still pass its own flag to turn this back on; the network limit is what holds then. Other tools run their own build steps, such as a Rust `build.rs`, only when a later command asks them to.
 
@@ -99,7 +98,7 @@ The workspace image carries no compiler or toolchain. When a project needs one, 
 
 `workspace_bash` with `background: true` returns at once with an id. The command runs in its own container, with the same network setting, the same chat folder, the same protective copy and the same memory and process limits as a foreground command. A fixed supervisor, written by the server, runs it for at most 15 minutes, keeps at most 4 MiB of output, and puts back files the command removed when it ends or is stopped. A chat can have two running at once. They need the desktop app's private computer: the self-hosted server refuses them.
 
-`workspace_job` is read-only. With an id it returns whether the command is running or finished, its exit code, how long it ran and the last 8,000 characters of output. Without an id it lists the chat's commands. A chat can read only its own. The container is labelled with its chat, and a status call for another chat's id fails. A **Stop** of the chat, a reset or **Clear** stops the chat's running commands, and a finished one is removed an hour later, when the next background command starts.
+`workspace_job` is read-only. With an id it returns whether the command is running or finished, its exit code, how long it ran and the last 8,000 characters of output. With an id and `wait`, it holds the call for up to 30 seconds until the command ends, so one call replaces a polling loop. The start result tells the model to stop polling and answer; when the command ends after the turn, Nod adds a short note to the chat. Without an id it lists the chat's commands. A chat can read only its own. The container is labelled with its chat, and a status call for another chat's id fails. A **Stop** of the chat, a reset or **Clear** stops the chat's running commands, and a finished one is removed an hour later, when the next background command starts.
 
 ## Command permission
 

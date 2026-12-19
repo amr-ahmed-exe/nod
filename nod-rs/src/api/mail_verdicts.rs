@@ -118,4 +118,10 @@ mod tests {
         assert!(!store.exists(COLLECTION, &key(&old)));
         assert!(store.exists(COLLECTION, &key(&first)));
     }
+
+    #[test]
+    fn the_key_changes_when_any_part_of_a_long_text_changes() {
+        let long = |middle: &str| format!("{}{middle}{}", "a ".repeat(20_000), "b ".repeat(20_000));
+        assert_ne!(key(&email(&long("one"))), key(&email(&long("two"))));
+    }
 }

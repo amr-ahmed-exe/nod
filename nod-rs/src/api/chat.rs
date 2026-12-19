@@ -209,6 +209,13 @@ pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
     cancelled
 }
 
+pub(super) fn stop_work(store: &Store, live: &Live, thread: &str) -> usize {
+    let cancelled = cancel_thread_turns(store, thread);
+    super::workspace_command::forget_jobs(store, thread);
+    super::workspace_command::stop_background(live, thread);
+    cancelled
+}
+
 pub fn try_messages(store: &Store, thread: &str) -> Result<Vec<Value>, String> {
     let cleared = text(&thread_meta(store, thread), "chatClearedAt");
     store.try_thread_messages(thread, &cleared)
@@ -994,8 +1001,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     }
 
     if clear {
-        cancel_thread_turns(ctx.store, &thread);
-        super::workspace_command::stop_background(ctx.live.as_ref(), &thread);
+        stop_work(ctx.store, ctx.live.as_ref(), &thread);
         compaction::forget(ctx.store, &thread);
         set_thread_meta(
             ctx.store,
@@ -2950,22 +2956,34 @@ pub fn build_turn_tools(
             "properties": {
                 "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear. Give command or commands." },
                 "commands": { "type": "array", "items": { "type": "string" }, "description": "A short plan of up to 8 commands, 8,000 bytes in all, run in order and stopped at the first failure. The owner reads every command on one card and allows the plan once. All of them share the same internet and removesFiles." },
-                "internet": { "type": "string", "enum": ["none", "registries", "full"], "description": "none (the default): no internet. registries: only the official package registries (npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off, for installing packages. full: any public address, such as git clone or a download; the owner is asked first." },
+                "internet": { "type": "string", "enum": ["none", "registries", "full"], "description": "none (the default): no internet. registries: only the official package registries (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off, for installing packages. full: any public address, such as git clone or a download; the owner is asked first." },
                 "background": { "type": "boolean", "description": "True for long work such as a build, a test run or an install. The command starts at once, runs up to 15 minutes, at most two at a time in this chat, and workspace_job reads its progress. One command only." },
                 "removesFiles": { "type": "boolean", "description": "True only when the owner asked for files to be deleted, moved or renamed. The owner is then asked first; without it Nod puts removed files back." }
             }
         }),
     });
-    specs.push(crate::llm::ToolSpec {
-        name: "workspace_job".to_string(),
-        description: super::workspace_command::job_description(),
-        parameters: json!({
-            "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." }
-            }
-        }),
-    });
+    if !super::workspace_command::available() {
+        if let Some(properties) = specs
+            .last_mut()
+            .and_then(|spec| spec.parameters.get_mut("properties"))
+            .and_then(Value::as_object_mut)
+        {
+            properties.remove("background");
+            properties.remove("internet");
+        }
+    } else {
+        specs.push(crate::llm::ToolSpec {
+            name: "workspace_job".to_string(),
+            description: super::workspace_command::job_description(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." },
+                    "wait": { "type": "integer", "minimum": 0, "maximum": 30, "description": "With id: seconds to wait for the command to end before answering, at most 30. Use it once instead of checking again and again." }
+                }
+            }),
+        });
+    }
 
     if super::chrome_tool::offered_to(store, owner_started) {
         specs.push(super::chrome_tool::spec());
@@ -3125,7 +3143,6 @@ pub fn build_turn_tools(
     });
 
     if bot_id == bots::MAIN_BOT_ID {
-        specs.push(super::job_tool::spec());
         specs.push(super::bot_tool::spec());
         specs.push(crate::llm::ToolSpec {
             name: "agent_send".to_string(),
@@ -3394,6 +3411,9 @@ fn skills_tool(
         "read" => match super::memory::skills::read(store, &name) {
             Ok(skill) => {
                 super::procedure::record_use(store, turn_id, "read", &name);
+                if name == super::job_tool::SKILL {
+                    super::job_tool::skill_read(store, thread);
+                }
                 skill_result(skill)
             }
             Err(error) => tool_error(error),
@@ -3567,6 +3587,9 @@ where
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
     let (mut tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
+        tools.push(super::job_tool::spec());
+    }
     let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);
     if task_session {
         tools.push(super::task_handoff::session_spec());
@@ -4069,7 +4092,9 @@ where
             result
         }
         "workspace_job" => {
-            super::workspace_command::status(live, thread, &req.arguments)
+            super::workspace_command::status(store, live, thread, &req.arguments, &|| {
+                store.exists("stopped-turns", turn_id)
+            })
         }
         "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume" => {
             if is_schedule_run {
@@ -4906,8 +4931,7 @@ fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) 
 
 fn stop_thread(ctx: &Ctx) -> Reply {
     let thread = room_for_ctx(ctx, false).thread_id;
-    let cancelled = cancel_thread_turns(ctx.store, &thread);
-    super::workspace_command::stop_background(ctx.live.as_ref(), &thread);
+    let cancelled = stop_work(ctx.store, ctx.live.as_ref(), &thread);
     set_thread_activity(ctx.live.as_ref(), &thread, Vec::new());
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "cancelled": cancelled }))
@@ -4916,8 +4940,7 @@ fn stop_thread(ctx: &Ctx) -> Reply {
 fn reset(ctx: &Ctx) -> Reply {
     let room = room_for_ctx(ctx, false);
     let previous = room.thread_id.clone();
-    cancel_thread_turns(ctx.store, &previous);
-    super::workspace_command::stop_background(ctx.live.as_ref(), &previous);
+    stop_work(ctx.store, ctx.live.as_ref(), &previous);
     set_thread_meta(ctx.store, &previous, json!({ "archivedAt": iso_now() }));
     interactions::supersede_thread(ctx.store, ctx.owner, &previous, None);
     let thread = new_thread(ctx.store);

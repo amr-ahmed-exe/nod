@@ -13,7 +13,7 @@ Steps
 2. List direct dependencies with the installed version. Read the registry or advisory page of each important one with web_fetch, or run a command with internet registries (npm outdated, npm audit, pip index versions), which reaches only the package registries. Say which source you used.
 3. For each finding: package, installed version, fixed version, advisory id and severity, whether the vulnerable code path applies here (production or dev only), and whether the fix is a patch, minor or major.
 4. Rank: reachable and severe first. Group patch and minor updates that are safe to batch. List majors with the breaking changes from the release notes you read.
-5. Propose the update as a change on a branch with repo-work: update the manifest and lock file, install without package scripts with internet registries, run the tests, and offer the patch file or a pull request after a card. One concern per pull request.
+5. Propose the update as a change on a branch with repo-work: update the manifest and lock file, install without package scripts with internet registries, run the tests, and offer the patch file or a pull request after a card. One concern per pull request. If an install fails because the package has only source or needs an install script, say so and pick a package that ships a wheel or a built version, or ask for internet full on a card.
 6. Offer a weekly schedule after schedule_list: it reads alerts and new releases of the top dependencies and replies NO_REPLY when nothing new is high severity. It only reads.
 
 Output

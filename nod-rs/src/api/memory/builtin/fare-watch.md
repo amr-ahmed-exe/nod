@@ -10,7 +10,7 @@ Steps
 1. Pin down route, dates or a flexible window, passengers, bags, the highest price the owner would pay, and the currency.
 2. Read two or three public price pages with the browser (open, snapshot) or web_fetch. Many fare pages load prices late: wait for text, then snapshot. If a page hides prices or asks for a sign-in, say so and use another public page.
 3. Record cheapest price per date, the seller, stops, baggage, and the time read. Say which dates are cheapest and by how much.
-4. Offer one schedule with schedule_create after schedule_list: daily, title "Fare: route, dates". The instruction says: read the same pages, compare with the limit and with the last Seen price, reply NO_REPLY unless a price is under the limit or has dropped more than 10 percent, then give price, dates, seller and address; end with a Seen line.
+4. Offer one schedule with schedule_create after schedule_list: daily, title "Fare: route, dates". The instruction says: read the same pages, compare with the limit and with the last checked value Nod gives the run, reply NO_REPLY unless a price is under the limit or has dropped more than 10 percent, then give price, dates, seller and address. A quiet reply is NO_REPLY followed by a Seen line holding the cheapest price, its dates and the time, so the next run can compare; end every alert with the same Seen line.
 5. Stop suggesting the schedule after the travel date. Offer to delete it with schedule_delete.
 6. The alert says that fares change in minutes and cannot be held, and what to check on the seller's page before paying.
 

@@ -5,6 +5,7 @@ use crate::util::{iso, now};
 use serde_json::{Value, json};
 
 const APPROVALS: i64 = 8;
+const OWNER_EDITS: i64 = 5;
 const APPROVAL_DAYS: i64 = 7;
 const OUTCOME_CHARS: usize = 600;
 const NEWEST_OUTCOME_CHARS: usize = 8_000;
@@ -24,6 +25,7 @@ pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> S
     let mut sections = vec![system.to_string(), clock(store)];
     let since = text(&chat::thread_meta(store, thread), "chatRestartedAt");
     sections.extend(approvals(store, thread, &since));
+    sections.extend(owner_edits(store, thread, &since));
     sections.extend(earlier_turns(store, thread, turn_id, &since));
     sections.join("\n\n")
 }
@@ -68,6 +70,39 @@ fn approvals(store: &Store, thread: &str, since: &str) -> Option<String> {
             quoted.join("\n")
         ));
     }
+    Some(lines.join("\n"))
+}
+
+fn owner_edits(store: &Store, thread: &str, since: &str) -> Option<String> {
+    let oldest = iso(now() - chrono::Duration::days(APPROVAL_DAYS));
+    let mut rows = store.newest_in_thread("artifacts", thread, OWNER_EDITS * 4);
+    rows.retain(|row| {
+        let at = text(row, "ownerEditedAt");
+        !at.is_empty() && at >= oldest && at.as_str() >= since
+    });
+    rows.truncate(OWNER_EDITS as usize);
+    if rows.is_empty() {
+        return None;
+    }
+    let mut lines = vec![
+        "[FILES THE OWNER EDITED]\nThe owner changed these files in the editor and saved them. The newest saved version is the owner's own edit and replaces any copy you wrote earlier. Read the workspace file again before you change it."
+            .to_string(),
+    ];
+    lines.extend(rows.iter().rev().map(|row| {
+        let place = if row["wroteBack"] == json!(true) {
+            format!(
+                "the workspace file {} now holds it",
+                one_line(&text(row, "sourcePath"), 160)
+            )
+        } else {
+            "it is not in the workspace, so your copy there is out of date".to_string()
+        };
+        format!(
+            "- {} (version {}): {place}.",
+            one_line(&text(row, "name"), 80),
+            row["version"].as_u64().unwrap_or(0)
+        )
+    }));
     Some(lines.join("\n"))
 }
 
@@ -204,6 +239,24 @@ pub fn chat_read_outside(store: &Store, thread: &str) -> bool {
     let meta = chat::thread_meta(store, thread);
     let at = text(&meta, "outsideAt");
     !at.is_empty() && at >= text(&meta, "chatRestartedAt")
+}
+
+pub fn chat_read_private(store: &Store, thread: &str) -> bool {
+    let meta = chat::thread_meta(store, thread);
+    let at = text(&meta, "privateLastAt");
+    !at.is_empty() && at >= text(&meta, "chatRestartedAt")
+}
+
+pub fn carry_reads(store: &Store, from: &str, to: &str) {
+    if from == to {
+        return;
+    }
+    if chat_read_outside(store, from) {
+        stamp_chat(store, to, "outsideAt", None);
+    }
+    if chat_read_private(store, from) {
+        stamp_chat(store, to, "privateFirstAt", Some("privateLastAt"));
+    }
 }
 
 pub struct PrivateReads {

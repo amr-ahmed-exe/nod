@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface PickerEntry {
@@ -40,6 +40,8 @@ export function EditorPicker<T extends PickerEntry>({
   onPick(entry: T, range: PickerRange): void;
   onOpen?(): void;
 }) {
+  const id = useId();
+  const listId = `${id}-list`;
   const [menu, setMenu] = useState<Open>();
   const list = useRef<HTMLDivElement>(null);
   const dismissed = useRef<string | null>(null);
@@ -59,10 +61,11 @@ export function EditorPicker<T extends PickerEntry>({
       const box = (editor.view.dom.closest('form') ?? editor.view.dom).getBoundingClientRect();
       const viewport = window.visualViewport;
       const width = viewport?.width ?? window.innerWidth;
+      const start = viewport?.offsetLeft ?? 0;
       setMenu((previous) => ({
         ...found,
         index: previous?.query === found.query ? previous.index : 0,
-        left: Math.max(12, Math.min(left, width - Math.min(340, width - 24) - 12)),
+        left: Math.max(start + 12, Math.min(left, start + width - Math.min(340, width - 24) - 12)),
         bottom: window.innerHeight - box.top + 8,
         room: Math.max(72, box.top - (viewport?.offsetTop ?? 0) - 16),
       }));
@@ -70,12 +73,43 @@ export function EditorPicker<T extends PickerEntry>({
     const close = () => setMenu(undefined);
     update();
     editor.on('selectionUpdate', update).on('update', update).on('blur', close);
+    const viewport = window.visualViewport;
     window.addEventListener('resize', close);
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
     return () => {
       editor.off('selectionUpdate', update).off('update', update).off('blur', close);
       window.removeEventListener('resize', close);
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
     };
   }, [editor]);
+  const shown = open && hasItems;
+  const activeId = shown ? `${id}-option-${selected}` : undefined;
+  useEffect(() => {
+    if (!shown) return;
+    const dom = editor.view.dom;
+    const before = dom.getAttribute('role');
+    dom.setAttribute('role', 'combobox');
+    dom.setAttribute('aria-haspopup', 'listbox');
+    dom.setAttribute('aria-controls', listId);
+    dom.setAttribute('aria-expanded', 'true');
+    return () => {
+      if (before === null) dom.removeAttribute('role');
+      else dom.setAttribute('role', before);
+      for (const name of [
+        'aria-haspopup',
+        'aria-controls',
+        'aria-expanded',
+        'aria-activedescendant',
+      ])
+        dom.removeAttribute(name);
+    };
+  }, [editor, shown, listId]);
+  useEffect(() => {
+    if (!shown || !activeId) return;
+    editor.view.dom.setAttribute('aria-activedescendant', activeId);
+  }, [editor, shown, activeId]);
   useEffect(() => {
     if (open) latest.current.onOpen?.();
   }, [open]);
@@ -120,6 +154,7 @@ export function EditorPicker<T extends PickerEntry>({
   return createPortal(
     <div
       ref={list}
+      id={listId}
       role="listbox"
       aria-label={label}
       className="menu editor-picker"
@@ -135,6 +170,7 @@ export function EditorPicker<T extends PickerEntry>({
           <button
             type="button"
             role="option"
+            id={`${id}-option-${index}`}
             className="menu-item"
             aria-selected={selected === index}
             onMouseDown={(event) => event.preventDefault()}

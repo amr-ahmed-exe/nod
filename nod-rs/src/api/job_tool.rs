@@ -63,6 +63,21 @@ fn setup_properties() -> Value {
     })
 }
 
+pub const SKILL: &str = "job-hunt";
+
+pub fn offered(store: &Store, thread: &str) -> bool {
+    if jobs::has_search(store) {
+        return true;
+    }
+    let meta = super::chat::thread_meta(store, thread);
+    let read = text(&meta, "jobSkillReadAt");
+    !read.is_empty() && read >= text(&meta, "chatRestartedAt")
+}
+
+pub fn skill_read(store: &Store, thread: &str) {
+    super::chat::set_thread_meta(store, thread, json!({ "jobSkillReadAt": iso_now() }));
+}
+
 pub fn spec() -> ToolSpec {
     let mut spec = base_spec();
     if let Some(properties) = spec
@@ -2013,5 +2028,28 @@ mod tests {
             "{}",
             page.content
         );
+    }
+
+    #[test]
+    fn the_jobs_tool_is_offered_only_after_a_cv_a_profile_or_the_skill_was_read_in_this_chat() {
+        let store = Store::open_in_memory().expect("store");
+        assert!(!offered(&store, "chat-a"));
+        skill_read(&store, "chat-a");
+        assert!(offered(&store, "chat-a"));
+        assert!(!offered(&store, "chat-b"));
+        super::super::chat::set_thread_meta(
+            &store,
+            "chat-a",
+            json!({ "chatRestartedAt": "2999-01-01T00:00:00.000Z" }),
+        );
+        assert!(!offered(&store, "chat-a"));
+        store
+            .put(
+                "cvs",
+                "cv-1",
+                &json!({ "id": "cv-1", "owner": OWNER, "markdown": "My CV", "isMain": true }),
+            )
+            .unwrap();
+        assert!(offered(&store, "chat-b"));
     }
 }
