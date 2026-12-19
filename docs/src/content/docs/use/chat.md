@@ -46,12 +46,12 @@ The empty message box says what the two menus are for: **Type / for commands, @ 
 
 Type `/` at the start of an empty message to open the commands:
 
-| Command         | What it does                                                                                                                                                                                                                               |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/clear`        | Fills the box with `/clear`. Send it to start a fresh chat. Tasks, files, accounts and memory stay. See [Start a fresh chat](#start-a-fresh-chat).                                                                                         |
-| `/<skill name>` | One entry for each [skill](/use/skills/) that is turned on: Nod's built-in skills, the ones it learned and the ones you added. Choosing one sends "Use my skill “name” now." as your message. The reply follows the language you write in. |
+| Command         | What it does                                                                                                                                                                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/clear`        | Fills the box with `/clear`. Send it to start a fresh chat. Tasks, files, accounts and memory stay. See [Start a fresh chat](#start-a-fresh-chat).                                                                                                                          |
+| `/<skill name>` | One entry for each [skill](/use/skills/) that is turned on. **Your skills**, the ones you added and the ones Nod learned, come first, then **Built-in skills**. Choosing one sends "Use my skill “name” now." as your message. The reply follows the language you write in. |
 
-Skills are listed in the main chat. A bot's chat lists `/clear` only. A skill that is off, or that Nod stopped using until you approve it, is not listed.
+An empty `/` shows `/clear`, all your skills and the first six built-in skills, with a line such as **Type to search 31 more** for the rest. Type a name or a word from a description to search everything, still with your skills before the built-in ones. Skills are listed in the main chat. A bot's chat lists `/clear` only. A skill that is off, or that Nod stopped using until you approve it, is not listed.
 
 Type `@` to open the other menu. It has a **Bots** section in the main chat and a **Files** section with your recent files from Artifacts and the files in this chat. Choosing a bot adds it to your message as a tag. Choosing a file attaches it to the message, the same as the attach button.
 

@@ -4,8 +4,8 @@ import type { MemoryView } from '../../shared/memory';
 import { usePageData } from '../hooks/use-page-data';
 import {
   commandText,
-  filterCommands,
   slashCommands,
+  visibleCommands,
   type SlashCommand,
 } from '../lib/slash-commands';
 import { RotateCcw, Sparkles } from './icons';
@@ -50,9 +50,9 @@ export function SlashPicker({
           return { query: match[1], from: 1, to: 1 + doc.textContent.length };
         }}
         entries={(query): SlashEntry[] =>
-          filterCommands(commands, query).map((command) => ({
+          visibleCommands(commands, query).shown.map((command) => ({
             key: command.name,
-            section: command.kind === 'clear' ? 'Commands' : 'Skills',
+            section: command.section,
             label: `/${command.name}`,
             hint: command.description,
             icon:
@@ -64,6 +64,10 @@ export function SlashPicker({
             command,
           }))
         }
+        footer={(query) => {
+          const { more } = visibleCommands(commands, query);
+          return more > 0 ? `Type to search ${more} more` : undefined;
+        }}
         onPick={(entry) => onRun(commandText(entry.command), entry.command.kind === 'skill')}
       />
     </>

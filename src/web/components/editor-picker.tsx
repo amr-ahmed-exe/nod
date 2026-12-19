@@ -28,6 +28,7 @@ export function EditorPicker<T extends PickerEntry>({
   label,
   find,
   entries,
+  footer,
   onPick,
   onOpen,
 }: {
@@ -35,6 +36,7 @@ export function EditorPicker<T extends PickerEntry>({
   label: string;
   find(editor: Editor): (PickerRange & { query: string }) | null;
   entries(query: string): T[];
+  footer?(query: string): string | undefined;
   onPick(entry: T, range: PickerRange): void;
   onOpen?(): void;
 }) {
@@ -146,6 +148,11 @@ export function EditorPicker<T extends PickerEntry>({
           </button>
         </div>
       ))}
+      {menu && footer?.(menu.query) && (
+        <div className="editor-picker-section" role="presentation" dir="auto">
+          {footer(menu.query)}
+        </div>
+      )}
     </div>,
     document.body,
   );
