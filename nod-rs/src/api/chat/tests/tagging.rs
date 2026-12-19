@@ -408,6 +408,24 @@ fn a_tagged_task_cannot_run_commands_or_change_apps_and_its_result_reaches_the_m
         "{summary}"
     );
 
+    let history = rig.call(
+        "GET",
+        &format!("/api/bots/{}/messages", text(&scout, "id")),
+        &[],
+        Value::Null,
+    );
+    let shown: Vec<String> = history.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| text(message, "text"))
+        .collect();
+    assert!(
+        shown.iter().any(|line| line.starts_with("From Nod: ")),
+        "{shown:?}"
+    );
+    assert!(shown.iter().any(|line| line == "Done."), "{shown:?}");
+
     let spoken = spoken_messages(&rig.store, &thread);
     let said = spoken
         .iter()

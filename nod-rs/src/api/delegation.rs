@@ -243,12 +243,12 @@ pub fn read_tags(
     room: &bots::ActiveRoom,
     in_work: bool,
     clear: bool,
-) -> Result<Option<mentions::Tags>, Reply> {
+) -> Result<Option<mentions::Tags>, Box<Reply>> {
     let raw = text(&ctx.body, "text");
     let tags = match mentions::read(ctx.store, &ctx.body, &raw) {
         Ok(Some(tags)) => tags,
         Ok(None) => return Ok(None),
-        Err(refusal) => return Err(Reply::error(refusal.status, refusal.error)),
+        Err(refusal) => return Err(Box::new(Reply::error(refusal.status, refusal.error))),
     };
     let answers = [
         "questionAnswer",
@@ -261,20 +261,20 @@ pub fn read_tags(
     let new_chat = super::flag(&ctx.body, "newChat", false);
     let main_chat = !room.is_group && room.room_id.is_none() && room.bot_id == bots::MAIN_BOT_ID;
     if !main_chat || in_work || clear || answers || new_chat {
-        return Err(Reply::error(
+        return Err(Box::new(Reply::error(
             400,
             "Tag a bot in a plain message in the main chat. A bot chat, a group, a room, an answer to a card and /clear cannot carry tags.",
-        ));
+        )));
     }
     let open = open_tasks(ctx.store).len();
     if open + tags.bots.len() > OPEN_LIMIT {
-        return Err(Reply::error(
+        return Err(Box::new(Reply::error(
             409,
             format!(
                 "Tagging {} would pass the limit of {OPEN_LIMIT} open tasks, and {open} are open. Finish or stop one first.",
                 tags.bots.len()
             ),
-        ));
+        )));
     }
     Ok(Some(tags))
 }
@@ -301,13 +301,8 @@ pub fn send(ctx: &Ctx, thread: &str, mut user: Value, tags: mentions::Tags) -> R
     }
     interactions::expire_thread(ctx.store, ctx.owner, thread);
     interactions::supersede_thread(ctx.store, ctx.owner, thread, None);
+    let names: Vec<String> = tags.pins.iter().map(|pin| text(pin, "name")).collect();
     for (index, bot) in tags.bots.iter().enumerate() {
-        let names: Vec<String> = tags
-            .pins
-            .iter()
-            .filter(|pin| text(pin, "botId") == text(bot, "id"))
-            .map(|pin| text(pin, "name"))
-            .collect();
         let order = i64::try_from(index).unwrap_or(0) + 1;
         if let Err(failure) = assign(ctx.store, &user, thread, &turn_id, bot, &names, order) {
             let notice = json!({

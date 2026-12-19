@@ -372,10 +372,13 @@ pub fn history_page(
         if let TaskScope::Task(wanted) = scope {
             return task_id == wanted;
         }
-        if matches!(scope, TaskScope::Main) && !task_id.is_empty() {
+        let quiet = message.get("quiet").and_then(Value::as_bool) == Some(true);
+        if matches!(scope, TaskScope::Main) && !task_id.is_empty() && !quiet {
             return false;
         }
-        cleared.is_empty() || !task_id.is_empty() || text(message, "createdAt") >= cleared
+        cleared.is_empty()
+            || (!task_id.is_empty() && !quiet)
+            || text(message, "createdAt") >= cleared
     };
     let mut rows: Vec<Value> = Vec::new();
     let mut cursor: Option<(String, String)> = before.map(|at| {
@@ -709,7 +712,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     );
     let tags = match delegation::read_tags(ctx, &room, work.is_some(), clear) {
         Ok(tags) => tags,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
     let option_ids = match asked_option_ids(&ctx.body) {
         Ok(ids) => ids,
