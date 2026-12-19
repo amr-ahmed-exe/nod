@@ -19,7 +19,7 @@ You can also ask Nod in chat to list, make, change or archive a bot. Changing yo
 
 ## Remove a bot
 
-**Remove** archives the bot. It stops the bot's running turns, expires the approvals waiting in its chat, removes the schedules that run as it, closes its browser and removes its downloads and its own browser profile with its cookies, and takes it out of its rooms. Its chat stays out of sight, and if it was open, the app goes back to Nod. Its workspace files and the memory notes it saved stay. If the private browser isn't ready, Nod finishes the clean-up the next time it is, including after a restart.
+**Remove** archives the bot. It stops the bot's running turns, its Chrome steps, its background commands and its running plans, expires the approvals waiting in its chat, removes the schedules that run as it, closes its browser and removes its downloads and its own browser profile with its cookies, and takes it out of its rooms. Its chat stays out of sight, and if it was open, the app goes back to Nod. Its workspace files and the memory notes it saved stay. If the private browser isn't ready, Nod finishes the clean-up the next time it is, including after a restart.
 
 ## Memory
 

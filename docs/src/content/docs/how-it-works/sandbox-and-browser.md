@@ -81,7 +81,6 @@ The proxy accepts only `CONNECT <name>:443` for a fixed list of registry names. 
 | npm and Yarn     | `registry.npmjs.org`, `registry.yarnpkg.com`       |
 | PyPI             | `pypi.org`, `files.pythonhosted.org`               |
 | Rust             | `crates.io`, `index.crates.io`, `static.crates.io` |
-| Go               | `proxy.golang.org`, `sum.golang.org`               |
 | Ruby             | `rubygems.org`, `index.rubygems.org`               |
 | Java             | `repo.maven.apache.org`, `repo1.maven.org`         |
 | .NET             | `api.nuget.org`                                    |
@@ -89,7 +88,7 @@ The proxy accepts only `CONNECT <name>:443` for a fixed list of registry names. 
 | Elixir           | `repo.hex.pm`, `hex.pm`                            |
 | Dart and Flutter | `pub.dev`                                          |
 
-The list is in `nod-rs/src/runtime/registries.rs`. It holds no host that serves arbitrary user content, so a package that Composer or Cargo fetches from GitHub, or a toolchain download, needs a command with `internet: full` and a card.
+The list is in `nod-rs/src/runtime/registries.rs`. It holds no host that serves arbitrary user content or fetches a path from any host the caller names, so Go modules (their proxy fetches from any host), a package that Composer or Cargo fetches from GitHub, or a toolchain download needs a command with `internet: full` and a card. The proxy also caps open connections at 12 per command and 64 in all, so one command cannot hold the proxy against another chat.
 
 Install scripts are turned off with `NPM_CONFIG_IGNORE_SCRIPTS`, `YARN_ENABLE_SCRIPTS`, `PIP_ONLY_BINARY` and `UV_NO_BUILD`, so npm runs no `postinstall`, and pip installs wheels only. A command can still pass its own flag to turn this back on; the network limit is what holds then. Other tools run their own build steps, such as a Rust `build.rs`, only when a later command asks them to.
 

@@ -47,7 +47,7 @@ flowchart LR
 - **Keys.** Model provider keys and Nod's access key never enter the workspace.
 - **The browser.** Nod's browser runs in its own container. The workspace can't read its saved sign-ins.
 
-Every command has one of three internet settings, and its card says which. **No internet** is the default. **Package registries only** lets a command install packages from the official registries for npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet, Packagist, Hex and pub.dev over HTTPS, with install scripts turned off, and reaches nothing else. **The internet** reaches any public address and always waits on a card. Nod asks to install a compiler or another toolchain when a project needs one; the workspace doesn't carry them.
+Every command has one of three internet settings, and its card says which. **No internet** is the default. **Package registries only** lets a command install packages from the official registries for npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex and pub.dev over HTTPS, with install scripts turned off, and reaches nothing else; Go modules need **the internet**, because their proxy fetches from any host. **The internet** reaches any public address and always waits on a card. Nod asks to install a compiler or another toolchain when a project needs one; the workspace doesn't carry them.
 
 When a job takes several steps, Nod can show up to 8 commands on one card. You allow the plan once. It runs the commands in order and stops at the first failure.
 
@@ -126,7 +126,7 @@ Open a CSV, TSV or `.xlsx` file from **Artifacts** or a chat and select a cell t
 
 Only you can edit a file, and only in the panel: the model has no way to save a version this way. A version saves only from the newest one. If a newer version exists, for example because Nod published one while the panel was open, saving fails with "A newer version of this file exists. Open the latest version before saving." Your changes stay on screen, marked as not saved, until you select **Open latest version** or **Discard**. A sheet that is mostly right-to-left text, such as Arabic or Hebrew, opens right to left, with the first column on the right.
 
-An `.xlsx` file opens read-only when it has charts, images, drawings, pivot tables, comments, macros, conditional formatting, data validation or links to other workbooks, because saving would lose or change them. A CSV that isn't UTF-8 text opens read-only. A file over 6 MB, with more than 100,000 rows, or with a formula that calls a web address, another workbook or a program is refused with the reason. The new version lives in Artifacts only. The copy in the chat's workspace folder doesn't change.
+An `.xlsx` file opens read-only when it has charts, images, drawings, pivot tables, comments, macros, conditional formatting, data validation or links to other workbooks, because saving would lose or change them. A CSV that isn't UTF-8 text opens read-only. A file over 6 MB, with more than 100,000 rows, or with a data connection, query table, pivot cache or web add-in, or with a formula (or a CSV cell starting with `=`, `+`, `-` or `@`) that calls a web address, another workbook or a program is refused with the reason. The new version lives in Artifacts only. The copy in the chat's workspace folder doesn't change.
 
 ## One workspace for all tasks
 

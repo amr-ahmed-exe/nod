@@ -276,6 +276,10 @@ fn has_secret_word(lower: &str) -> bool {
         .any(|word| SECRET_WORDS.contains(&word) || word.starts_with("passw"))
 }
 
+pub fn readable(text: &str) -> String {
+    view(text, 0).unwrap_or_else(|| text.to_string())
+}
+
 pub fn may_hold_secret(subject: &str, text: &str) -> bool {
     [subject, text].into_iter().any(|part| {
         let Some(seen) = view(part, 0) else {

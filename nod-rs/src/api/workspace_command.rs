@@ -170,7 +170,7 @@ fn internet_words(internet: Internet) -> &'static str {
     match internet {
         Internet::None => "It runs without internet.",
         Internet::Registries => {
-            "It can reach package registries only (npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet and similar) over HTTPS, and nothing else on the internet. Install scripts are turned off."
+            "It can reach package registries only (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet and similar) over HTTPS, and nothing else on the internet. Install scripts are turned off, so a package that needs to be built or needs a script fails to install. Go modules need the internet."
         }
         Internet::Full => "It can use the internet.",
     }
@@ -279,7 +279,7 @@ pub fn description(store: &Store) -> String {
         "When the owner's latest message gives this exact command it runs at once, with internet. Otherwise the owner gets a card with the command and it runs when they allow it, with only the internet you set, so call it directly and never ask in text first."
     };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds; for longer work such as a build, a test run or an install set background to true: it starts at once, runs up to 15 minutes, and you read its progress with workspace_job. {when} Set internet to registries to install packages from the official registries (npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off; any other address needs internet full. To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure, all with the same internet setting. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds; for longer work such as a build, a test run or an install set background to true: it starts at once, runs up to 15 minutes, and you read its progress with workspace_job. {when} Set internet to registries to install packages from the official registries (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off; any other address, including Go modules, needs internet full. To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure, all with the same internet setting. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
     )
 }
 
@@ -1198,5 +1198,56 @@ mod tests {
         );
         assert!(stored_commands(&json!({ "commands": [] })).is_err());
         assert!(stored_commands(&json!({})).is_err());
+    }
+
+    #[test]
+    fn attack_the_registries_card_promises_nothing_else_while_the_list_holds_a_fetch_relay() {
+        let words = internet_words(Internet::Registries);
+        assert!(words.contains("nothing else on the internet"));
+        assert!(
+            !crate::runtime::registries::HOSTS.contains(&"proxy.golang.org"),
+            "proxy.golang.org fetches any module path from any host the model names, so the registries mode reaches outside hosts and carries data in the path"
+        );
+    }
+
+    #[test]
+    fn archiving_a_bot_stops_the_plan_running_in_its_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let id = crate::api::bots::create_record(
+            &store,
+            crate::api::OWNER,
+            &json!({ "name": "Runner", "job": "Runs plans" }),
+        )
+        .map_err(|reply| format!("{:?}", reply.body))
+        .unwrap();
+        let thread = text(&crate::api::bots::get_bot(&store, &id).unwrap(), "threadId");
+        let (plan_id, receipt) = plan_card(&store, &thread, &["one", "two"]);
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let (reached, reaching) = std::sync::mpsc::channel::<String>();
+        let handle = spawn_plan(
+            Arc::clone(&store),
+            Arc::clone(&live),
+            receipt,
+            &thread,
+            Ok(vec!["one".to_string(), "two".to_string()]),
+            move |command, _| {
+                reached.send(command.to_string()).unwrap();
+                held.recv().unwrap();
+                Step::Failed("The command ended with exit code 137.".to_string())
+            },
+            None,
+        );
+        assert_eq!(reaching.recv().unwrap(), "one");
+        crate::api::bots::remove_bot(&store, &live, &id)
+            .map_err(|reply| format!("{:?}", reply.body))
+            .unwrap();
+        hold.send(()).unwrap();
+        handle.join().unwrap();
+        assert!(reaching.try_recv().is_err(), "step two must not run");
+        assert_eq!(
+            store.get("approvals", &plan_id).unwrap()["status"],
+            json!("failed")
+        );
     }
 }

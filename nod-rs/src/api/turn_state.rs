@@ -206,6 +206,24 @@ pub fn chat_read_outside(store: &Store, thread: &str) -> bool {
     !at.is_empty() && at >= text(&meta, "chatRestartedAt")
 }
 
+pub fn chat_read_private(store: &Store, thread: &str) -> bool {
+    let meta = chat::thread_meta(store, thread);
+    let at = text(&meta, "privateLastAt");
+    !at.is_empty() && at >= text(&meta, "chatRestartedAt")
+}
+
+pub fn carry_reads(store: &Store, from: &str, to: &str) {
+    if from == to {
+        return;
+    }
+    if chat_read_outside(store, from) {
+        stamp_chat(store, to, "outsideAt", None);
+    }
+    if chat_read_private(store, from) {
+        stamp_chat(store, to, "privateFirstAt", Some("privateLastAt"));
+    }
+}
+
 pub struct PrivateReads {
     pub earlier_request: bool,
     pub this_request: bool,

@@ -343,11 +343,8 @@ pub fn execute_approved(store: &Store, live: &Live, kind: &str, action: &Value) 
         }
         "bot_archive" => {
             let id = text(action, "botId");
-            bots::archive_bot(store, &id)
-                .map(|bot| {
-                    bots::retire_archived(store, live);
-                    json!({ "ok": true, "archived": text(&bot, "name") })
-                })
+            bots::remove_bot(store, live, &id)
+                .map(|bot| json!({ "ok": true, "archived": text(&bot, "name") }))
                 .map_err(|reply| text(&reply.body, "error"))
         }
         other => Err(format!("An approval for {other} cannot be run here.")),

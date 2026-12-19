@@ -2223,14 +2223,33 @@ pub fn retire_archived(store: &Store, live: &crate::server::Live) -> usize {
     retire_pending(store, &|store, bot| retire_bot(store, live, bot))
 }
 
+pub fn remove_bot(
+    store: &Store,
+    live: &crate::server::Live,
+    id: &str,
+) -> Result<Value, Box<Reply>> {
+    let bot = archive_bot(store, id)?;
+    let mut threads = bot_threads(store, &bot);
+    threads.extend(
+        store
+            .matching_field("tasks", "botId", &[id.to_string()])
+            .iter()
+            .map(|task| text(task, "id")),
+    );
+    for thread in threads {
+        super::chat::stop_work(store, live, &thread);
+    }
+    retire_archived(store, live);
+    Ok(bot)
+}
+
 fn delete_bot(ctx: &Ctx, id: &str) -> Reply {
     if foreign(ctx) {
         return removed();
     }
-    if let Err(reply) = archive_bot(ctx.store, id) {
+    if let Err(reply) = remove_bot(ctx.store, ctx.live, id) {
         return *reply;
     }
-    retire_archived(ctx.store, ctx.live);
     ctx.refresh();
     Reply::ok(json!({ "ok": true }))
 }
