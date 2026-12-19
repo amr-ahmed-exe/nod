@@ -35,6 +35,10 @@ pub struct ApprovalReceipt {
 }
 
 impl ApprovalReceipt {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     pub fn kind(&self) -> &str {
         &self.kind
     }
@@ -1696,6 +1700,13 @@ impl Store {
             .commit()
             .map_err(|error| (500, describe(&error)))?;
         Ok(next)
+    }
+
+    pub fn record_approval_progress(&self, id: &str, progress: &Value) -> Result<u64, String> {
+        self.execute(
+            "UPDATE docs SET body = jsonb_set(body, '{progress}', $2::jsonb), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'status' = 'executing'",
+            &[&id, progress, &iso_now()],
+        )
     }
 
     pub fn settle_interrupted_approvals(&self, before: &str) -> Result<u64, String> {

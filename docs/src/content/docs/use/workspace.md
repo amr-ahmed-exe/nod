@@ -7,7 +7,7 @@ sidebar:
 
 Nod has its own Linux computer, called the workspace, where it runs commands and keeps files for your conversation.
 
-In the Rust build, Nod reads, writes, finds and searches files with workspace tools. It runs a shell command only when your latest message asks for that exact command, such as **run `ls -la`** or a fenced code block. A scheduled run cannot use the shell. Commands run as the unprivileged `node` user and stop after 55 seconds.
+In the Rust build, Nod reads, writes, finds and searches files with workspace tools. It runs a shell command only when your latest message asks for that exact command, such as **run `ls -la`** or a fenced code block. A scheduled run cannot use the shell. Commands run as the unprivileged `node` user and stop after 55 seconds. For a build, a test run or an install that takes longer, Nod starts the command in the background, up to 15 minutes, and reads its progress. A **Stop** ends it.
 
 The workspace is separate from your computer. Nod can write documents, convert files, run code and keep notes there without touching your own files.
 
@@ -47,8 +47,12 @@ flowchart LR
 - **Keys.** Model provider keys and Nod's access key never enter the workspace.
 - **The browser.** Nod's browser runs in its own container. The workspace can't read its saved sign-ins.
 
+Every command has one of three internet settings, and its card says which. **No internet** is the default. **Package registries only** lets a command install packages from the official registries for npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet, Packagist, Hex and pub.dev over HTTPS, with install scripts turned off, and reaches nothing else. **The internet** reaches any public address and always waits on a card. Nod asks to install a compiler or another toolchain when a project needs one; the workspace doesn't carry them.
+
+When a job takes several steps, Nod can show up to 8 commands on one card. You allow the plan once. It runs the commands in order and stops at the first failure.
+
 :::caution
-The workspace can reach the internet. Code that Nod runs there can download files and call websites. Commands run without a [trust check](/trust/approvals/), because the workspace holds no keys or sign-ins. A command can still send files that are in the workspace to an outside site.
+A command set to **the internet** can reach any public address. Code that Nod runs there can download files and call websites, and a command can send files that are in the workspace to an outside site. That is why it waits on a card. Commands run without a [trust check](/trust/approvals/) of their own, because the workspace holds no keys or sign-ins.
 :::
 
 ## Watch Nod's commands

@@ -10,10 +10,10 @@ What works now: public repositories cloned after a card, files read through the 
 Steps
 
 1. Get the manifests and lock files (package.json and its lock file, requirements, pyproject, Cargo.toml and Cargo.lock, go.mod): through the app (SEARCH_TOOLS "get file content"; it lists accounts with a connectionId, and you run a tool with CONNECTED_MCP_CALL using the connectionId, the tool name and its input, searching its exact name first when it is marked hasFullSchema:false) or from the workspace after repo-work got the code. Read the app's security alerts too if it has a tool for them.
-2. List direct dependencies with the installed version. Read the registry or advisory page of each important one with web_fetch, or run a command that needs internet only after the owner approves its card (npm outdated, npm audit, pip index versions). Say which source you used.
+2. List direct dependencies with the installed version. Read the registry or advisory page of each important one with web_fetch, or run a command with internet registries (npm outdated, npm audit, pip index versions), which reaches only the package registries. Say which source you used.
 3. For each finding: package, installed version, fixed version, advisory id and severity, whether the vulnerable code path applies here (production or dev only), and whether the fix is a patch, minor or major.
 4. Rank: reachable and severe first. Group patch and minor updates that are safe to batch. List majors with the breaking changes from the release notes you read.
-5. Propose the update as a change on a branch with repo-work: update the manifest and lock file, install without package scripts after a card, run the tests, and offer the patch file or a pull request after a card. One concern per pull request.
+5. Propose the update as a change on a branch with repo-work: update the manifest and lock file, install without package scripts with internet registries, run the tests, and offer the patch file or a pull request after a card. One concern per pull request.
 6. Offer a weekly schedule after schedule_list: it reads alerts and new releases of the top dependencies and replies NO_REPLY when nothing new is high severity. It only reads.
 
 Output

@@ -635,6 +635,39 @@ pub(crate) fn start_work(
     }
 }
 
+pub(super) fn continue_after_run(
+    store: &Arc<Store>,
+    live: &Arc<Live>,
+    runtime: &Arc<crate::runtime::RuntimeManager>,
+    thread: &str,
+    approval: &str,
+    bots: &Value,
+) {
+    let mut body = json!({
+        "text": "The commands finished.",
+        "threadId": thread,
+        "approvalAnswer": { "approvalId": approval, "approved": true, "finished": true }
+    });
+    if let (Some(target), Some(extra)) = (body.as_object_mut(), bots.as_object()) {
+        target.extend(extra.clone());
+    }
+    let query = std::collections::HashMap::new();
+    let empty: &[u8] = &[];
+    let ctx = Ctx {
+        method: "POST",
+        path: "/api/messages",
+        query: &query,
+        body,
+        body_bytes: empty,
+        content_type: "application/json",
+        store,
+        live,
+        runtime,
+        owner: crate::api::OWNER,
+    };
+    send_message(&ctx, false, None);
+}
+
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
@@ -801,7 +834,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         }
         None => None,
     };
-    let continues = answered.as_ref().is_some_and(|(_, allow)| *allow)
+    let continues = answered
+        .as_ref()
+        .is_some_and(|(id, allow)| *allow && !super::approvals::executing(ctx.store, id))
         && !room.is_group
         && room.room_id.is_none()
         && !super::approvals::waiting(ctx.store, &thread);
@@ -960,6 +995,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
 
     if clear {
         cancel_thread_turns(ctx.store, &thread);
+        super::workspace_command::stop_background(ctx.live.as_ref(), &thread);
         compaction::forget(ctx.store, &thread);
         set_thread_meta(
             ctx.store,
@@ -1725,7 +1761,7 @@ fn run_room_agents(
         complete_turn_for_bot(
             &store,
             TurnOutcomeTarget {
-                owner: super::OWNER,
+                owner: crate::api::OWNER,
                 thread: &thread,
                 turn_id: &turn_id,
                 bot_id: &bot_id,
@@ -2106,7 +2142,7 @@ pub fn accept_channel_reply(
     complete_turn_for_bot(
         store,
         TurnOutcomeTarget {
-            owner: super::OWNER,
+            owner: crate::api::OWNER,
             thread: &thread,
             turn_id: &turn_id,
             bot_id: &bot_id,
@@ -2466,7 +2502,7 @@ fn message_agent(
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
-                    owner: super::OWNER,
+                    owner: crate::api::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,
@@ -2484,7 +2520,7 @@ fn message_agent(
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
-                    owner: super::OWNER,
+                    owner: crate::api::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,
@@ -2912,11 +2948,22 @@ pub fn build_turn_tools(
         parameters: json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear." },
-                "internet": { "type": "boolean", "description": "True only when the command needs the internet, such as installing a package or downloading a file. The owner is then asked first. Without it the command has no internet, even after the owner allows it." },
+                "command": { "type": "string", "description": "The command, at most 4,000 bytes. The owner reads it on the card, so keep it short and clear. Give command or commands." },
+                "commands": { "type": "array", "items": { "type": "string" }, "description": "A short plan of up to 8 commands, 8,000 bytes in all, run in order and stopped at the first failure. The owner reads every command on one card and allows the plan once. All of them share the same internet and removesFiles." },
+                "internet": { "type": "string", "enum": ["none", "registries", "full"], "description": "none (the default): no internet. registries: only the official package registries (npm, PyPI, crates.io, Go, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off, for installing packages. full: any public address, such as git clone or a download; the owner is asked first." },
+                "background": { "type": "boolean", "description": "True for long work such as a build, a test run or an install. The command starts at once, runs up to 15 minutes, at most two at a time in this chat, and workspace_job reads its progress. One command only." },
                 "removesFiles": { "type": "boolean", "description": "True only when the owner asked for files to be deleted, moved or renamed. The owner is then asked first; without it Nod puts removed files back." }
-            },
-            "required": ["command"]
+            }
+        }),
+    });
+    specs.push(crate::llm::ToolSpec {
+        name: "workspace_job".to_string(),
+        description: super::workspace_command::job_description(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." }
+            }
         }),
     });
 
@@ -4005,32 +4052,24 @@ where
             )
         }
         "workspace_bash" => {
-            let command = super::schedules::owner_text(&text(&req.arguments, "command"));
-            let covered = owner_covers_workspace_command(owner_prompt, &command);
-            let reach = super::workspace_command::Reach {
-                internet: req.arguments["internet"] == json!(true),
-                removes_files: req.arguments["removesFiles"] == json!(true),
-            };
-            let gate = super::trust::workspace_command_gate(&super::trust::CommandRequest {
+            let (result, covered) = super::workspace_command::call(&super::workspace_command::Call {
+                store,
+                live,
+                thread,
+                owner_prompt,
                 owner_started,
                 scheduled: is_schedule_run,
-                covered,
-                without_asking: super::workspace_command::without_asking(store),
                 read_outside: read_outside.get(),
-                asks_owner: reach.internet || reach.removes_files,
+                covers: owner_covers_workspace_command,
+                arguments: &req.arguments,
             });
-            match gate {
-                super::trust::Gate::Run => {
-                    if covered {
-                        note_outside();
-                    }
-                    super::workspace_command::run_now(live, thread, &command, covered)
-                }
-                super::trust::Gate::Ask => {
-                    super::workspace_command::request(store, live, thread, &command, &reach)
-                }
-                super::trust::Gate::Refuse(reason) => tool_error(reason),
+            if covered {
+                note_outside();
             }
+            result
+        }
+        "workspace_job" => {
+            super::workspace_command::status(live, thread, &req.arguments)
         }
         "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume" => {
             if is_schedule_run {
@@ -4868,6 +4907,7 @@ fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) 
 fn stop_thread(ctx: &Ctx) -> Reply {
     let thread = room_for_ctx(ctx, false).thread_id;
     let cancelled = cancel_thread_turns(ctx.store, &thread);
+    super::workspace_command::stop_background(ctx.live.as_ref(), &thread);
     set_thread_activity(ctx.live.as_ref(), &thread, Vec::new());
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "cancelled": cancelled }))
@@ -4877,6 +4917,7 @@ fn reset(ctx: &Ctx) -> Reply {
     let room = room_for_ctx(ctx, false);
     let previous = room.thread_id.clone();
     cancel_thread_turns(ctx.store, &previous);
+    super::workspace_command::stop_background(ctx.live.as_ref(), &previous);
     set_thread_meta(ctx.store, &previous, json!({ "archivedAt": iso_now() }));
     interactions::supersede_thread(ctx.store, ctx.owner, &previous, None);
     let thread = new_thread(ctx.store);
@@ -5453,7 +5494,12 @@ mod tests {
             let mut asked: Vec<String> = store
                 .all("approvals")
                 .iter()
-                .map(|row| text(&row["action"], "command"))
+                .map(|row| {
+                    row["action"]["commands"][0]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string()
+                })
                 .collect();
             asked.sort();
             asked
@@ -6086,7 +6132,7 @@ mod tests {
         }
         let cards = store.all("approvals");
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert_eq!(text(&cards[0]["action"], "command"), "echo hello");
+        assert_eq!(cards[0]["action"]["commands"], json!(["echo hello"]));
         assert_eq!(cards[0]["status"], json!("pending"));
         drop(handle);
     }
