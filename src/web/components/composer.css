@@ -163,3 +163,39 @@
     animation: none;
   }
 }
+
+.composer-file-thumbnail {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: calc(var(--control-radius) - 2px);
+  background: var(--color-bg-strong);
+  object-fit: cover;
+}
+
+@media (max-width: 480px) {
+  .composer-attachments {
+    gap: 6px;
+  }
+
+  .composer-file {
+    max-width: 100%;
+  }
+
+  .composer-file-name {
+    max-width: 96px;
+  }
+
+  .composer-file-thumbnail {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (pointer: coarse) {
+  .composer-file-remove,
+  .composer-file-retry {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
