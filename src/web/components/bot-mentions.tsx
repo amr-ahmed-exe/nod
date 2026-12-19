@@ -10,6 +10,7 @@ export function MentionPicker({ editor }: { editor: Editor }) {
     items: Bot[];
     left: number;
     bottom: number;
+    room: number;
     from: number;
     to: number;
     index: number;
@@ -32,14 +33,18 @@ export function MentionPicker({ editor }: { editor: Editor }) {
       const items = bots.filter((b) => `${b.name} ${b.job}`.toLowerCase().includes(query));
       if (!items.length) return setMenu(undefined);
       const to = $from.pos;
-      const { left, top } = editor.view.coordsAtPos(to);
+      const { left } = editor.view.coordsAtPos(to);
+      const box = (editor.view.dom.closest('form') ?? editor.view.dom).getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const width = viewport?.width ?? window.innerWidth;
       setMenu({
         items,
         index: 0,
         from: to - match[1].length - 1,
         to,
-        left: Math.max(12, Math.min(left, window.innerWidth - 312)),
-        bottom: window.innerHeight - top + 8,
+        left: Math.max(12, Math.min(left, width - 312)),
+        bottom: window.innerHeight - box.top + 8,
+        room: Math.max(72, box.top - (viewport?.offsetTop ?? 0) - 16),
       });
     }
     const close = () => setMenu(undefined);
@@ -96,7 +101,7 @@ export function MentionPicker({ editor }: { editor: Editor }) {
         role="listbox"
         aria-label="Mention a Nod"
         className="menu bot-mention-list"
-        style={{ left: menu.left, bottom: menu.bottom }}
+        style={{ left: menu.left, bottom: menu.bottom, maxHeight: Math.min(280, menu.room) }}
       >
         {menu.items.map((bot, i) => (
           <button

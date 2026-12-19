@@ -20,7 +20,7 @@ import { formatNumber } from '../lib/date-format';
 import { fileSize, textPreviewBytes } from '../lib/attachment-kind';
 import { csvDelimiter, expandedBytes, expandedSize } from '../lib/convert';
 import { ownedArtifactUrl } from '../lib/attachment-url';
-import { errorMessage } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import {
   applyCsvEdits,
   applyWorkbookEdits,
@@ -29,10 +29,12 @@ import {
   hasUnsupportedXlsxParts,
   isDateNumberFormat,
   isEditableSheet,
+  isRightToLeftSheet,
   isValidUtf8,
   saveEditedArtifact,
+  StaleSheetVersion,
 } from '../lib/sheet-edit';
-import type { Artifact } from '../../shared/contracts';
+import type { Artifact, ArtifactVersion } from '../../shared/contracts';
 import type { ImagePreview } from './attachment-images';
 import { FileGlyph } from './attachment-glyph';
 import { Button } from './ui';
@@ -204,6 +206,7 @@ function SheetView({
   active = true,
   editable = false,
   onSave,
+  onOpenLatest,
 }: {
   sheets: Sheet[];
   onDetail(detail: string): void;
@@ -214,6 +217,7 @@ function SheetView({
     addedRows: ReadonlyMap<number, number>,
     addedCols: ReadonlyMap<number, number>,
   ): Promise<void>;
+  onOpenLatest?(): Promise<void>;
 }) {
   const tabsId = useId();
   const [selected, setSelected] = useState(0);
@@ -223,6 +227,8 @@ function SheetView({
   const [editing, setEditing] = useState<{ row: number; col: number; value: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [stale, setStale] = useState(false);
+  const [opening, setOpening] = useState(false);
   useEffect(() => {
     setSelected((current) => (current < sheets.length ? current : 0));
     setEdits(new Map());
@@ -230,9 +236,11 @@ function SheetView({
     setAddedCols(new Map());
     setEditing(null);
     setSaveError('');
+    setStale(false);
   }, [sheets]);
   const multiple = sheets.length > 1;
   const sheet = sheets[selected] ?? sheets[0];
+  const rightToLeft = useMemo(() => isRightToLeftSheet(sheet.rows), [sheet]);
   const extraRows = addedRows.get(selected) ?? 0;
   const extraCols = addedCols.get(selected) ?? 0;
   const baseWidth = Math.max(0, ...sheet.rows.map((row) => row.length));
@@ -353,6 +361,19 @@ function SheetView({
     setAddedCols(new Map());
     setEditing(null);
     setSaveError('');
+    setStale(false);
+  };
+  const openLatest = async () => {
+    if (!onOpenLatest || opening) return;
+    setOpening(true);
+    try {
+      await onOpenLatest();
+    } catch (cause) {
+      setSaveError(`${errorMessage(cause)} Your changes are not saved.`);
+      setStale(false);
+    } finally {
+      setOpening(false);
+    }
   };
   const save = async () => {
     if (!onSave || saving || !dirtyCount) return;
@@ -368,11 +389,13 @@ function SheetView({
     }
     setSaving(true);
     setSaveError('');
+    setStale(false);
     try {
       await onSave(finalEdits, addedRows, addedCols);
       discard();
     } catch (cause) {
       setSaveError(errorMessage(cause));
+      setStale(cause instanceof StaleSheetVersion);
     } finally {
       setSaving(false);
     }
@@ -383,7 +406,6 @@ function SheetView({
       className: `artifact-sheet-input${isNumber ? ' is-number' : ''}${multiline ? ' is-multiline' : ''}`,
       value: current.value,
       autoFocus: true,
-      dir: 'auto',
       'aria-label': `Row ${current.row + 1}, Column ${columnName(current.col)}`,
       onBlur: () => finishEdit(current),
     };
@@ -437,7 +459,10 @@ function SheetView({
     );
   };
   return (
-    <div className={`artifact-sheet${editable ? ' is-editable' : ''}`}>
+    <div
+      className={`artifact-sheet${editable ? ' is-editable' : ''}`}
+      dir={rightToLeft ? 'rtl' : 'ltr'}
+    >
       {editable && (
         <div className="artifact-sheet-toolbar">
           <div className="artifact-sheet-toolbar-group">
@@ -450,7 +475,7 @@ function SheetView({
               Column
             </Button>
             {dirtyCount > 0 && (
-              <span className="artifact-sheet-dirty" role="status">
+              <span className="artifact-sheet-dirty" role="status" dir="auto">
                 {dirtyCount} {dirtyCount === 1 ? 'change' : 'changes'}
               </span>
             )}
@@ -474,9 +499,20 @@ function SheetView({
         </div>
       )}
       {saveError && (
-        <p className="artifact-sheet-error" role="status">
-          {saveError}
-        </p>
+        <div className="artifact-sheet-error" role="status">
+          <p dir="auto">{saveError}</p>
+          {stale && onOpenLatest && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={opening}
+              onClick={() => void openLatest()}
+            >
+              {opening ? 'Opening…' : 'Open latest version'}
+            </Button>
+          )}
+        </div>
       )}
       {width ? (
         <div
@@ -501,7 +537,6 @@ function SheetView({
                     <th
                       key={rawCol}
                       scope="col"
-                      dir="auto"
                       className={
                         [
                           numeric[index] ? 'is-number' : '',
@@ -533,7 +568,6 @@ function SheetView({
                     const cell = (
                       <td
                         key={rawCol}
-                        dir="auto"
                         className={
                           [
                             numeric[column] ? 'is-number' : '',
@@ -1007,6 +1041,20 @@ export default function AttachmentData({
     },
     [kind, text, buffer, item.id, item.name, item.mimeType, onSaved],
   );
+  const handleOpenLatest = useCallback(async () => {
+    const group = item.version?.id;
+    if (!group) throw new Error('The newest version could not be found.');
+    const { versions } = await api<{ versions: ArtifactVersion[] }>(
+      `/api/artifacts/${group}/versions`,
+    );
+    const latest = versions.reduce<ArtifactVersion | null>(
+      (best, candidate) => (!best || candidate.version > best.version ? candidate : best),
+      null,
+    );
+    if (!latest || latest.artifact.id === item.id)
+      throw new Error('No newer version was found. Try saving again.');
+    onSaved?.(latest.artifact);
+  }, [item.id, item.version?.id, onSaved]);
   if (error || left || (kind === 'csv' && text !== null && !csv && mode === 'preview'))
     return (
       <PreviewUnavailable
@@ -1033,6 +1081,7 @@ export default function AttachmentData({
     );
   if (kind === 'presentation')
     return <SlidesView buffer={buffer} onDetail={onDetail} onError={fail} />;
+  const openLatest = sheetEditable && item.version ? handleOpenLatest : undefined;
   if (content?.kind === 'sheets')
     return (
       <SheetView
@@ -1040,6 +1089,7 @@ export default function AttachmentData({
         onDetail={onDetail}
         editable={sheetEditable}
         onSave={sheetEditable ? handleSheetSave : undefined}
+        onOpenLatest={openLatest}
       />
     );
   if (content?.kind === 'archive')
@@ -1077,6 +1127,7 @@ export default function AttachmentData({
             onDetail={onDetail}
             editable={sheetEditable}
             onSave={sheetEditable ? handleSheetSave : undefined}
+            onOpenLatest={openLatest}
           />
         </div>
       </>

@@ -1,5 +1,5 @@
 import type { Artifact } from '../../shared/contracts';
-import { api } from './api';
+import { ApiError, api } from './api';
 import { csvDelimiter } from './convert';
 
 const plainNumber = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/;
@@ -8,6 +8,27 @@ const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})
 const timeOnly = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap]m))?$/i;
 const unsupportedXlsxEntry =
   /^xl\/(?:charts|drawings|media|pivotTables|pivotCache|slicers|timelines|tables|activeX|embeddings|threadedComments|externalLinks|macrosheets)\/|^xl\/(?:vbaProject\.bin|comments\d*\.xml)$/i;
+
+export class StaleSheetVersion extends Error {}
+
+const rightToLeftLetter =
+  /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+
+export function isRightToLeftSheet(rows: readonly (readonly string[])[]) {
+  let rightToLeft = 0;
+  let leftToRight = 0;
+  let seen = 0;
+  for (const row of rows) {
+    for (const cell of row) {
+      if (++seen > 2000) break;
+      const letter = /\p{L}/u.exec(cell)?.[0];
+      if (!letter) continue;
+      if (rightToLeftLetter.test(letter)) rightToLeft += 1;
+      else leftToRight += 1;
+    }
+  }
+  return rightToLeft > leftToRight;
+}
 
 export function cellKey(sheet: number, row: number, col: number) {
   return `${sheet}:${row}:${col}`;
@@ -364,5 +385,11 @@ export async function saveEditedArtifact(
     'file',
     new File([new Uint8Array(bytes)], name, { type: mimeType || 'application/octet-stream' }),
   );
-  return api<Artifact>(`/api/artifacts/${id}`, { method: 'PUT', body: form });
+  try {
+    return await api<Artifact>(`/api/artifacts/${id}`, { method: 'PUT', body: form });
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 409)
+      throw new StaleSheetVersion(`${cause.message} Your changes are not saved.`);
+    throw cause;
+  }
 }

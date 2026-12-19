@@ -7,6 +7,7 @@ import {
   formatExcelDate,
   hasUnsupportedXlsxParts,
   isEditableSheet,
+  isRightToLeftSheet,
   isValidUtf8,
 } from './sheet-edit';
 
@@ -197,4 +198,39 @@ it('only CSV, TSV and Excel workbooks are editable and a workbook that links out
   });
   expect(await hasUnsupportedXlsxParts(linked.buffer as ArrayBuffer)).toBe(true);
   expect(await hasUnsupportedXlsxParts(new Uint8Array([1, 2, 3]).buffer)).toBe(true);
+});
+
+it('a sheet reads right to left only when most of its text starts with a right-to-left letter', () => {
+  const arabic = [
+    ['الصنف', 'الكمية', 'السعر'],
+    ['منتج 1', '2', '4.00'],
+    ['منتج 2', '3', '6.50'],
+  ];
+  expect(isRightToLeftSheet(arabic)).toBe(true);
+  expect(
+    isRightToLeftSheet([
+      ['שם', 'כמות'],
+      ['תפוח', '5'],
+    ]),
+  ).toBe(true);
+  expect(
+    isRightToLeftSheet([
+      ['Item', 'Qty'],
+      ['Widget', '2'],
+    ]),
+  ).toBe(false);
+  expect(
+    isRightToLeftSheet([
+      ['Item', 'الصنف'],
+      ['Widget', '2'],
+      ['Gadget', '3'],
+    ]),
+  ).toBe(false);
+  expect(
+    isRightToLeftSheet([
+      ['1', '2.5'],
+      ['', ''],
+    ]),
+  ).toBe(false);
+  expect(isRightToLeftSheet([])).toBe(false);
 });

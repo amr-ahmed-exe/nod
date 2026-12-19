@@ -323,7 +323,7 @@
   height: 32px;
   overflow: hidden;
   padding: 0 12px;
-  border-right: 1px solid var(--color-border-secondary);
+  border-inline-end: 1px solid var(--color-border-secondary);
   border-bottom: 1px solid var(--color-border-secondary);
   background: var(--color-bg-raised);
   text-align: start;
@@ -342,22 +342,22 @@
 
 .artifact-sheet tbody th {
   position: sticky;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 1;
   min-width: 48px;
   background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-weight: 400;
-  text-align: right;
+  text-align: end;
 }
 
 .artifact-sheet thead th:first-child {
-  left: 0;
+  inset-inline-start: 0;
   z-index: 3;
 }
 
 .artifact-sheet .is-number {
-  text-align: right;
+  text-align: end;
 }
 
 .artifact-sheet tbody tr:hover td {
@@ -402,11 +402,18 @@
 }
 
 .artifact-sheet-error {
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--color-border-secondary);
   color: var(--color-danger, #c4314b);
   font-size: var(--text-control);
+}
+
+.artifact-sheet-error p {
+  margin: 0;
 }
 
 .artifact-sheet .is-editable-cell {
@@ -436,7 +443,7 @@
 }
 
 .artifact-sheet-input.is-number {
-  text-align: right;
+  text-align: end;
 }
 
 .artifact-sheet-input.is-multiline {
