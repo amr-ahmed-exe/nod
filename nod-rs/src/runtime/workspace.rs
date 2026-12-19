@@ -21,6 +21,7 @@ pub(super) const KEEP_FOLDER: &str = "/var/tmp/nod-keep";
 const SUBPATH_API: (u32, u32) = (1, 45);
 const DOCUMENT_SECONDS: u64 = 45;
 const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
+const MAKE_BOOT: &str = "import io,sys;d=sys.stdin.buffer.read();h,_,c=d.partition(bytes(1)+b'INPUT'+bytes(1));sys.stdin=io.TextIOWrapper(io.BytesIO(c));exec(compile(h,'make','exec'))";
 const MAKE: &str = include_str!("../../assets/workspace-make.py");
 const MAKE_SECONDS: u64 = 100;
 pub(super) const KEEP: &str = r#"set -e
@@ -516,14 +517,17 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
             let start = (*start).max(1);
             let end = (*end).max(start).min(start.saturating_add(999));
             let mut args = vec![target(root, path)?, start.to_string(), end.to_string()];
-            let script = match document_kind(path) {
+            let (script, input) = match document_kind(path) {
                 Some(kind) => {
                     args.push(kind.to_string());
-                    format!("{GUARD}\n{FILE}\n{}", document_script())
+                    (
+                        format!("{GUARD}\n{FILE}\n{}", document_script()),
+                        Some(EXTRACT.as_bytes().to_vec()),
+                    )
                 }
-                None => format!("{GUARD}\n{FILE}\n{READ_AWK} \"$target\""),
+                None => (format!("{GUARD}\n{FILE}\n{READ_AWK} \"$target\""), None),
             };
-            (script, args, None)
+            (script, args, input)
         }
         WorkspaceQuery::Find { path, pattern } => (
             format!(
@@ -565,7 +569,11 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
                     WRITE.to_string()
                 },
                 vec![file_path(path)?],
-                Some(content.as_bytes().to_vec()),
+                Some(if made_kind(path) {
+                    made_input(content)
+                } else {
+                    content.as_bytes().to_vec()
+                }),
             )
         }
         WorkspaceQuery::Edit { path, old, new } => {
@@ -657,16 +665,23 @@ fn made_kind(path: &str) -> bool {
     })
 }
 
+fn made_input(content: &str) -> Vec<u8> {
+    let mut input = MAKE.as_bytes().to_vec();
+    input.extend_from_slice(b"\0INPUT\0");
+    input.extend_from_slice(content.as_bytes());
+    input
+}
+
 fn make_script() -> String {
     format!(
-        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c '{MAKE}' \"$2\" \"$out\" \"$info\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c \"{MAKE_BOOT}\" \"$2\" \"$out\" \"$info\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
         MAKE_SECONDS - 5
     )
 }
 
 fn document_script() -> String {
     format!(
-        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\"' EXIT\ntimeout 40 python3 -I -c '{EXTRACT}' \"$5\" \"$target\" >\"$out\" || exit $?\n{READ_AWK} \"$out\""
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\"' EXIT\ntimeout 40 python3 -I - \"$5\" \"$target\" >\"$out\" || exit $?\n{READ_AWK} \"$out\""
     )
 }
 
@@ -1250,11 +1265,9 @@ mod tests {
             pdf.args,
             vec!["/workspace/t1", "/workspace/t1/a.pdf", "1", "400", "pdf"]
         );
-        assert!(pdf.script.contains("python3 -I -c") && pdf.script.contains("timeout 40"));
-        assert!(
-            !EXTRACT.contains('\''),
-            "the extraction program must fit inside single quotes"
-        );
+        assert!(pdf.script.contains("python3 -I -") && pdf.script.contains("timeout 40"));
+        assert_eq!(pdf.input.as_deref(), Some(EXTRACT.as_bytes()));
+        assert!(!pdf.script.contains("import "));
     }
 
     #[test]
@@ -1278,7 +1291,39 @@ mod tests {
         .unwrap();
         assert_eq!(invocation.args, vec!["/workspace/t1", "report.docx"]);
         assert!(invocation.script.contains("timeout 95 python3 -I -c"));
-        assert_eq!(invocation.input.as_deref(), Some(b"# Title".as_slice()));
+        let input = invocation.input.as_deref().unwrap();
+        assert!(input.starts_with(MAKE.as_bytes()));
+        assert!(input.ends_with(b"\0INPUT\0# Title"));
+        let command_line: usize = [
+            "docker",
+            "exec",
+            "-i",
+            "-u",
+            "node",
+            "-w",
+            "/var/tmp",
+            "container",
+            "/bin/sh",
+            "-c",
+            "nod",
+        ]
+        .iter()
+        .chain(
+            invocation
+                .args
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .iter(),
+        )
+        .map(|part| part.len() + 3)
+        .sum::<usize>()
+            + invocation.script.len();
+        assert!(
+            command_line < 6_000,
+            "the make command line is {command_line} characters, near the Windows limit of 32,767 once the program is inside it"
+        );
+        assert!(!MAKE.contains('\0'));
         let plain = render(
             &WorkspaceQuery::Write {
                 path: "notes.md",
@@ -1288,10 +1333,6 @@ mod tests {
         )
         .unwrap();
         assert!(!plain.script.contains("timeout"));
-        assert!(
-            !MAKE.contains('\''),
-            "the converter must fit inside single quotes"
-        );
     }
 
     #[test]
