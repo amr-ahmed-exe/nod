@@ -22,7 +22,7 @@ Chat can hand long read-only work to a task with the `task` tool. A task has its
 
 A message in the main chat that tags a bot (see [Bots](/use/bots/#tag-a-bot-in-the-main-chat)) starts a task without the `task` tool, one per tagged bot. The server checks every tag first: the bot must exist, its name must match, and each tag must sit on an `@` in the text. A bad tag refuses the whole message and saves nothing.
 
-- The task is saved in the bot's own thread with the bot's model, instructions and app list. Its brief is your message with a note that it grants no permission, so the same read-and-draft limits apply as for any task.
+- The task is saved in the bot's own thread with the bot's model, instructions and app list. Its brief is your message with a note that it grants no permission, so the same read-and-draft limits apply as for any task. Attached files are copied into the task's own workspace under `attachments/`, where its write tools cannot change them; a failed copy is named in the brief with its reason.
 - A short line under your message in the main chat carries the task's card. A quiet starter message marks the task in the bot's chat.
 - The task's finish, failure and pause messages are saved quietly in the bot's chat and copied once into the main chat under the bot's name. The copy reaches Nod's next turn marked as a message from a bot, never as your words.
 - `stop` with a `botId`, from the main chat only, stops every open task of that bot. `stop` with an ID stops one task.
