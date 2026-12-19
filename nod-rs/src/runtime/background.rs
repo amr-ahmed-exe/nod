@@ -1,11 +1,12 @@
 use super::RuntimeManager;
 use super::workspace::{
-    KEEP, KEEP_FOLDER, KEEP_KIB, Network, RESTORE, SERVER_CONTAINED, Target, contained_container,
+    KEEP, KEEP_FOLDER, KEEP_KIB, Network, RESTORE, STEP_LABEL, Target, contained_container,
 };
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::time::Duration;
 
+pub const SERVER_BACKGROUND: &str = "A background command needs the desktop app's private computer. The self-hosted server's Docker access allows only commands in its two containers.";
 pub const CAP_SECONDS: u64 = 15 * 60;
 pub const MOST_RUNNING: usize = 2;
 const MOST_LISTED: usize = 5;
@@ -127,8 +128,8 @@ impl RuntimeManager {
             return Err("The command contains a null character.".to_string());
         }
         let target = self.workspace_target(thread)?;
-        if target.docker.is_server() && network != Network::Full {
-            return Err(SERVER_CONTAINED.to_string());
+        if target.docker.is_server() {
+            return Err(SERVER_BACKGROUND.to_string());
         }
         let running = listed(&target, thread, true)?.len();
         if running >= MOST_RUNNING {
@@ -259,6 +260,21 @@ impl RuntimeManager {
             let Ok(target) = runtime.workspace_target(&thread) else {
                 return;
             };
+            let filter = format!("label={STEP_LABEL}={thread}");
+            if let Ok(steps) = target.docker.run(
+                &["ps", "-q", "--filter", &filter],
+                Duration::from_secs(20),
+                false,
+            ) {
+                let ids: Vec<&str> = steps.stdout.split_whitespace().collect();
+                if !ids.is_empty() {
+                    let mut arguments = vec!["kill"];
+                    arguments.extend(ids);
+                    let _ = target
+                        .docker
+                        .run(&arguments, Duration::from_secs(20), false);
+                }
+            }
             let Ok(names) = listed(&target, &thread, true) else {
                 return;
             };

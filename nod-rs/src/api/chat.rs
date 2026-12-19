@@ -602,6 +602,39 @@ pub(crate) fn start_work(
     }
 }
 
+pub(super) fn continue_after_run(
+    store: &Arc<Store>,
+    live: &Arc<Live>,
+    runtime: &Arc<crate::runtime::RuntimeManager>,
+    thread: &str,
+    approval: &str,
+    bots: &Value,
+) {
+    let mut body = json!({
+        "text": "The commands finished.",
+        "threadId": thread,
+        "approvalAnswer": { "approvalId": approval, "approved": true, "finished": true }
+    });
+    if let (Some(target), Some(extra)) = (body.as_object_mut(), bots.as_object()) {
+        target.extend(extra.clone());
+    }
+    let query = std::collections::HashMap::new();
+    let empty: &[u8] = &[];
+    let ctx = Ctx {
+        method: "POST",
+        path: "/api/messages",
+        query: &query,
+        body,
+        body_bytes: empty,
+        content_type: "application/json",
+        store,
+        live,
+        runtime,
+        owner: crate::api::OWNER,
+    };
+    send_message(&ctx, false, None);
+}
+
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
@@ -764,7 +797,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         }
         None => None,
     };
-    let continues = answered.as_ref().is_some_and(|(_, allow)| *allow)
+    let continues = answered
+        .as_ref()
+        .is_some_and(|(id, allow)| *allow && !super::approvals::executing(ctx.store, id))
         && !room.is_group
         && room.room_id.is_none()
         && !super::approvals::waiting(ctx.store, &thread);
@@ -1685,7 +1720,7 @@ fn run_room_agents(
         complete_turn_for_bot(
             &store,
             TurnOutcomeTarget {
-                owner: super::OWNER,
+                owner: crate::api::OWNER,
                 thread: &thread,
                 turn_id: &turn_id,
                 bot_id: &bot_id,
@@ -2061,7 +2096,7 @@ pub fn accept_channel_reply(
     complete_turn_for_bot(
         store,
         TurnOutcomeTarget {
-            owner: super::OWNER,
+            owner: crate::api::OWNER,
             thread: &thread,
             turn_id: &turn_id,
             bot_id: &bot_id,
@@ -2421,7 +2456,7 @@ fn message_agent(
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
-                    owner: super::OWNER,
+                    owner: crate::api::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,
@@ -2439,7 +2474,7 @@ fn message_agent(
             complete_turn_for_bot(
                 store,
                 TurnOutcomeTarget {
-                    owner: super::OWNER,
+                    owner: crate::api::OWNER,
                     thread: &thread,
                     turn_id: &turn_id,
                     bot_id: &agent_id,

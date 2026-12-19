@@ -1,12 +1,14 @@
 use super::approvals;
 use super::text;
-use crate::db::Store;
+use crate::db::{ApprovalReceipt, Store};
 use crate::llm::ToolExecResult;
 use crate::runtime::RuntimeManager;
 use crate::runtime::background::{CAP_SECONDS, MOST_RUNNING};
 use crate::runtime::workspace::{Network, WorkspaceQuery};
 use crate::server::Live;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const KIND: &str = "workspace_command";
@@ -305,6 +307,12 @@ pub fn call(call: &Call<'_>) -> (ToolExecResult, bool) {
         Ok(asked) => asked,
         Err(error) => return (refused(error), false),
     };
+    if asked.background && on_server() {
+        return (
+            refused(crate::runtime::background::SERVER_BACKGROUND),
+            false,
+        );
+    }
     let covered = !asked.plan() && (call.covers)(call.owner_prompt, asked.first());
     let internet = asked.reach.internet;
     let gate = super::trust::workspace_command_gate(&super::trust::CommandRequest {
@@ -369,6 +377,7 @@ fn start_now(live: &Live, thread: &str, command: &str, network: Network) -> Tool
 }
 
 pub fn stop_background(live: &Live, thread: &str) {
+    stop_plans(thread);
     if let Some(runtime) = live.runtime() {
         runtime.stop_background(thread);
     }
@@ -473,12 +482,108 @@ pub fn run(runtime: &RuntimeManager, action: &Value) -> Result<Value, String> {
             Err(error) => json!({ "ok": false, "error": shown(&error) }),
         });
     }
-    Ok(run_in_order(&commands, |command, limit| {
-        step(runtime, &thread, command, network, keep, limit)
-    }))
+    Ok(run_in_order(
+        &commands,
+        |command, limit| step(runtime, &thread, command, network, keep, limit),
+        || false,
+        |_| {},
+    ))
 }
 
-fn run_in_order(commands: &[String], mut run_one: impl FnMut(&str, usize) -> Step) -> Value {
+pub fn is_plan(action: &Value) -> bool {
+    action["background"] != json!(true)
+        && action["commands"]
+            .as_array()
+            .is_some_and(|commands| commands.len() > 1)
+}
+
+static RUNNING: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+fn running_plans() -> std::sync::MutexGuard<'static, Vec<(String, Arc<AtomicBool>)>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn stop_plans(thread: &str) {
+    for (owner, flag) in running_plans().iter() {
+        if owner == thread {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+pub fn start_plan(
+    store: Arc<Store>,
+    live: Arc<Live>,
+    runtime: Arc<RuntimeManager>,
+    receipt: ApprovalReceipt,
+    after: Option<Box<dyn FnOnce() + Send>>,
+) {
+    let action = receipt.action().clone();
+    let thread = text(&action, "threadId");
+    let network = Internet::parse(&action["internet"])
+        .map(|internet| internet.on(on_server()).network())
+        .unwrap_or(Network::None);
+    let keep = action["removesFiles"] != json!(true);
+    let commands = stored_commands(&action);
+    let run_thread = thread.clone();
+    spawn_plan(
+        store,
+        live,
+        receipt,
+        &thread,
+        commands,
+        move |command, limit| step(&runtime, &run_thread, command, network, keep, limit),
+        after,
+    );
+}
+
+fn spawn_plan(
+    store: Arc<Store>,
+    live: Arc<Live>,
+    receipt: ApprovalReceipt,
+    thread: &str,
+    commands: Result<Vec<String>, String>,
+    run_one: impl FnMut(&str, usize) -> Step + Send + 'static,
+    after: Option<Box<dyn FnOnce() + Send>>,
+) -> std::thread::JoinHandle<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    running_plans().push((thread.to_string(), Arc::clone(&stop)));
+    std::thread::spawn(move || {
+        let id = receipt.id().to_string();
+        let outcome = commands.map(|commands| {
+            run_in_order(
+                &commands,
+                run_one,
+                || stop.load(Ordering::SeqCst),
+                |steps| {
+                    let _ = store.record_approval_progress(&id, steps);
+                    live.broadcast(&json!({ "type": "refresh" }));
+                },
+            )
+        });
+        running_plans().retain(|(_, flag)| !Arc::ptr_eq(flag, &stop));
+        let _ = super::approvals::finish(&store, receipt, outcome);
+        live.broadcast(&json!({ "type": "refresh" }));
+        if !stop.load(Ordering::SeqCst)
+            && let Some(after) = after
+        {
+            after();
+        }
+    })
+}
+
+fn step_record(number: usize, command: &str, state: &str, output: &str) -> Value {
+    json!({ "step": number, "command": one_line(command), "state": state, "output": output })
+}
+
+fn run_in_order(
+    commands: &[String],
+    mut run_one: impl FnMut(&str, usize) -> Step,
+    stopped: impl Fn() -> bool,
+    record: impl Fn(&Value),
+) -> Value {
     let total = commands.len();
     if let [command] = commands {
         return match run_one(command, RESULT_CHARS) {
@@ -490,48 +595,92 @@ fn run_in_order(commands: &[String], mut run_one: impl FnMut(&str, usize) -> Ste
     let started = Instant::now();
     let limit = (RESULT_CHARS / total).max(MOST_STEP_CHARS);
     let mut report = Vec::new();
+    let mut steps: Vec<Value> = commands
+        .iter()
+        .enumerate()
+        .map(|(index, command)| step_record(index + 1, command, "waiting", ""))
+        .collect();
+    record(&json!(steps));
+    let ended = |report: &[String], steps: &[Value], uncertain: bool| {
+        let mut result = json!({ "ok": false, "error": report.join("\n\n"), "steps": steps });
+        if uncertain {
+            result["uncertain"] = json!(true);
+        }
+        result
+    };
     for (index, command) in commands.iter().enumerate() {
         let number = index + 1;
+        let skip = |steps: &mut [Value], state: &str| {
+            for later in &mut steps[index..] {
+                later["state"] = json!(state);
+            }
+        };
+        if stopped() {
+            skip(&mut steps, "stopped");
+            report.push(format!(
+                "The owner pressed Stop. Step {number} of {total} and the steps after it did not run."
+            ));
+            return ended(&report, &steps, false);
+        }
         if started.elapsed() > Duration::from_secs(PLAN_SECONDS) {
+            skip(&mut steps, "skipped");
             report.push(format!(
                 "Step {number} of {total} and the steps after it did not run: the plan used its {} minutes.",
                 PLAN_SECONDS / 60
             ));
-            return json!({ "ok": false, "error": report.join("\n\n") });
+            return ended(&report, &steps, false);
         }
+        steps[index]["state"] = json!("running");
+        record(&json!(steps));
         let name = one_line(command);
         let (heading, error, uncertain) = match run_one(command, limit) {
             Step::Done(output) => {
+                steps[index] = step_record(number, command, "finished", &output);
+                record(&json!(steps));
                 report.push(format!(
                     "Step {number} of {total} finished: {name}\n{output}"
                 ));
                 continue;
             }
-            Step::Failed(error) => (
-                format!("Step {number} of {total} failed: {name}"),
-                error,
-                false,
-            ),
-            Step::Uncertain(error) => (
-                format!("Step {number} of {total} may still be running: {name}"),
-                error,
-                true,
-            ),
+            Step::Failed(error) if stopped() => {
+                steps[index] = step_record(number, command, "stopped", &error);
+                (
+                    format!("The owner pressed Stop during step {number} of {total}: {name}"),
+                    error,
+                    false,
+                )
+            }
+            Step::Failed(error) => {
+                steps[index] = step_record(number, command, "failed", &error);
+                (
+                    format!("Step {number} of {total} failed: {name}"),
+                    error,
+                    false,
+                )
+            }
+            Step::Uncertain(error) => {
+                steps[index] = step_record(number, command, "unknown", &error);
+                (
+                    format!("Step {number} of {total} may still be running: {name}"),
+                    error,
+                    true,
+                )
+            }
         };
         report.push(format!("{heading}\n{error}"));
         if number < total {
+            for later in &mut steps[number..] {
+                later["state"] = json!("skipped");
+            }
             report.push(format!(
                 "The {} steps after it did not run.",
                 total - number
             ));
         }
-        return if uncertain {
-            json!({ "ok": false, "uncertain": true, "error": report.join("\n\n") })
-        } else {
-            json!({ "ok": false, "error": report.join("\n\n") })
-        };
+        record(&json!(steps));
+        return ended(&report, &steps, uncertain);
     }
-    json!({ "ok": true, "result": report.join("\n\n") })
+    json!({ "ok": true, "result": report.join("\n\n"), "steps": steps })
 }
 
 fn one_line(command: &str) -> String {
@@ -782,13 +931,179 @@ mod tests {
         Step::Done(output.to_string())
     }
 
+    fn order(commands: &[String], run_one: impl FnMut(&str, usize) -> Step) -> Value {
+        run_in_order(commands, run_one, || false, |_| {})
+    }
+
+    fn plan_card(store: &Store, thread: &str, commands: &[&str]) -> (String, ApprovalReceipt) {
+        let card = approvals::request_with_preview(
+            store,
+            thread,
+            KIND,
+            "Run commands",
+            "A plan.",
+            json!({
+                "threadId": thread,
+                "commands": commands,
+                "internet": "none",
+                "removesFiles": false,
+                "background": false
+            }),
+            Some("plan"),
+        )
+        .unwrap();
+        let id = text(&card, "id");
+        let receipt = store
+            .claim_approval_tx(&id, crate::api::OWNER, None, None, None, None)
+            .unwrap();
+        (id, receipt)
+    }
+
+    fn states(approval: &Value, key: &str) -> Vec<String> {
+        approval[key]["steps"]
+            .as_array()
+            .or_else(|| approval[key].as_array())
+            .unwrap()
+            .iter()
+            .map(|step| text(step, "state"))
+            .collect()
+    }
+
+    #[test]
+    fn an_allowed_plan_runs_in_the_background_and_records_each_step_then_the_chat_continues() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let commands = ["one", "two", "three"];
+        let (id, receipt) = plan_card(&store, "chat-run", &commands);
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let (reached, reaching) = std::sync::mpsc::channel::<String>();
+        let continued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&continued);
+        let handle = spawn_plan(
+            Arc::clone(&store),
+            Arc::clone(&live),
+            receipt,
+            "chat-run",
+            Ok(commands.map(String::from).to_vec()),
+            move |command, _| {
+                reached.send(command.to_string()).unwrap();
+                if command == "two" {
+                    held.recv().unwrap();
+                }
+                done(&format!("{command} ok"))
+            },
+            Some(Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        assert_eq!(reaching.recv().unwrap(), "one");
+        assert_eq!(reaching.recv().unwrap(), "two");
+        let midway = store.get("approvals", &id).unwrap();
+        assert_eq!(midway["status"], json!("executing"));
+        assert_eq!(
+            states(&midway, "progress"),
+            ["finished", "running", "waiting"]
+        );
+        assert_eq!(midway["progress"][0]["output"], json!("one ok"));
+        assert_eq!(continued.load(Ordering::SeqCst), 0);
+
+        hold.send(()).unwrap();
+        handle.join().unwrap();
+        let finished = store.get("approvals", &id).unwrap();
+        assert_eq!(finished["status"], json!("done"));
+        assert_eq!(
+            states(&finished, "result"),
+            ["finished", "finished", "finished"]
+        );
+        assert!(text(&finished["result"], "result").contains("Step 3 of 3 finished: three"));
+        assert_eq!(continued.load(Ordering::SeqCst), 1);
+        assert!(
+            running_plans()
+                .iter()
+                .all(|(thread, _)| thread != "chat-run")
+        );
+    }
+
+    #[test]
+    fn stop_ends_a_running_plan_without_running_the_rest_or_continuing_the_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let commands = ["one", "two", "three"];
+        let (id, receipt) = plan_card(&store, "chat-stop", &commands);
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let (reached, reaching) = std::sync::mpsc::channel::<String>();
+        let continued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&continued);
+        let handle = spawn_plan(
+            Arc::clone(&store),
+            Arc::clone(&live),
+            receipt,
+            "chat-stop",
+            Ok(commands.map(String::from).to_vec()),
+            move |command, _| {
+                reached.send(command.to_string()).unwrap();
+                if command == "two" {
+                    held.recv().unwrap();
+                    return Step::Failed("The command ended with exit code 137.".to_string());
+                }
+                done("ok")
+            },
+            Some(Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        assert_eq!(reaching.recv().unwrap(), "one");
+        assert_eq!(reaching.recv().unwrap(), "two");
+        stop_background(&live, "chat-stop");
+        hold.send(()).unwrap();
+        handle.join().unwrap();
+        assert!(reaching.try_recv().is_err(), "step three must not run");
+        let finished = store.get("approvals", &id).unwrap();
+        assert_eq!(finished["status"], json!("failed"));
+        assert_eq!(
+            states(&finished, "result"),
+            ["finished", "stopped", "skipped"]
+        );
+        assert!(text(&finished["result"], "error").contains("pressed Stop during step 2"));
+        assert_eq!(continued.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn stop_in_one_chat_leaves_a_plan_in_another_chat_running() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let (_, receipt) = plan_card(&store, "chat-other", &["one", "two"]);
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let (reached, reaching) = std::sync::mpsc::channel::<String>();
+        let handle = spawn_plan(
+            Arc::clone(&store),
+            Arc::clone(&live),
+            receipt,
+            "chat-other",
+            Ok(vec!["one".to_string(), "two".to_string()]),
+            move |command, _| {
+                reached.send(command.to_string()).unwrap();
+                if command == "one" {
+                    held.recv().unwrap();
+                }
+                done("ok")
+            },
+            None,
+        );
+        assert_eq!(reaching.recv().unwrap(), "one");
+        stop_background(&live, "chat-not-this-one");
+        hold.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(reaching.recv().unwrap(), "two");
+    }
+
     #[test]
     fn a_plan_runs_exactly_its_commands_once_in_order() {
         let commands: Vec<String> = ["npm ci", "npm test", "npm run build"]
             .map(String::from)
             .to_vec();
         let mut ran = Vec::new();
-        let result = run_in_order(&commands, |command, _| {
+        let result = order(&commands, |command, _| {
             ran.push(command.to_string());
             done("ok")
         });
@@ -806,7 +1121,7 @@ mod tests {
     fn a_plan_stops_at_the_first_failure_and_at_an_unknown_outcome() {
         let commands: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
         let mut ran = Vec::new();
-        let failed = run_in_order(&commands, |command, _| {
+        let failed = order(&commands, |command, _| {
             ran.push(command.to_string());
             if command == "b" {
                 Step::Failed("The command ended with exit code 1.".to_string())
@@ -825,7 +1140,7 @@ mod tests {
         );
 
         let mut ran = Vec::new();
-        let unknown = run_in_order(&commands, |command, _| {
+        let unknown = order(&commands, |command, _| {
             ran.push(command.to_string());
             Step::Uncertain("The workspace did not answer".to_string())
         });
@@ -835,7 +1150,7 @@ mod tests {
 
     #[test]
     fn a_single_command_keeps_its_plain_result() {
-        let one = run_in_order(&["ls".to_string()], |_, limit| {
+        let one = order(&["ls".to_string()], |_, limit| {
             assert_eq!(limit, RESULT_CHARS);
             done("a.txt")
         });

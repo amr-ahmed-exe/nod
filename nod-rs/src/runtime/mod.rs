@@ -73,6 +73,13 @@ if ! iptables -C INPUT -i nod-browser -j DROP >/dev/null 2>&1; then
 fi
 "#;
 
+const LIMIT_MEMORY_SCRIPT: &str = r#"cg=/sys/fs/cgroup
+grep -qw memory "$cg/cgroup.controllers" 2>/dev/null || { echo no-controller; exit 0; }
+[ -e "$cg/docker/memory.swap.max" ] || { echo no-swap-control; exit 0; }
+echo 0 > "$cg/docker/memory.swap.max" 2>/dev/null || { echo not-writable; exit 0; }
+[ "$(cat "$cg/docker/memory.swap.max")" = 0 ] && echo enforced || echo not-applied
+"#;
+
 type BridgeCallback = Box<dyn Fn(&str, Value) + Send + Sync>;
 
 pub struct RuntimeManager {
@@ -86,6 +93,7 @@ pub struct RuntimeManager {
     live: Arc<Live>,
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
+    memory: Mutex<Option<String>>,
 }
 
 impl RuntimeManager {
@@ -116,6 +124,7 @@ impl RuntimeManager {
             live,
             bridge: Mutex::new(None),
             server,
+            memory: Mutex::new(None),
         });
         manager.live.set_runtime(Arc::downgrade(&manager));
         manager.log_line("Nod runtime manager initialized.");
@@ -136,6 +145,7 @@ impl RuntimeManager {
             browser_ready: true,
             checked_at: storage::now_iso(),
             detail: None,
+            memory: None,
         });
         self.transition_status(Phase::Ready, "Private computer is ready.", None);
     }
@@ -1159,6 +1169,7 @@ impl RuntimeManager {
             }
             let report = health::probe_all(&docker, &identity);
             if report.all_ready() {
+                self.note_memory(server_memory_note(&docker, &identity));
                 self.mark_server_ready(report);
                 return Ok(());
             }
@@ -1176,7 +1187,24 @@ impl RuntimeManager {
         }
     }
 
+    fn with_memory_note(&self, mut report: ServiceHealth) -> ServiceHealth {
+        report.memory = self
+            .memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        report
+    }
+
+    fn note_memory(&self, note: Option<String>) {
+        *self
+            .memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = note;
+    }
+
     fn mark_server_ready(&self, report: ServiceHealth) {
+        let report = self.with_memory_note(report);
         self.live_health.record(report.clone());
         if let Ok(mut guard) = self.status.lock() {
             guard.health = Some(report.to_json());
@@ -1297,7 +1325,20 @@ impl RuntimeManager {
                 scope.spawn(|| ensure_browser_container(docker, manifest, identity, redactor)),
             ];
             join_steps(steps)
-        })
+        })?;
+        let applied = wsl.guest_stdin(
+            &paths.distribution,
+            &["/bin/sh", "-s"],
+            LIMIT_MEMORY_SCRIPT,
+            Duration::from_secs(20),
+        );
+        self.note_memory(match applied {
+            Ok(output) => memory_note(output.stdout.trim()),
+            Err(error) => Some(format!(
+                "Nod could not check whether container memory limits are enforced: {error}"
+            )),
+        });
+        Ok(())
     }
 
     fn ensure_holder(&self, wsl: &Wsl, distribution: &str) -> Result<(), RuntimeError> {
@@ -1327,6 +1368,7 @@ impl RuntimeManager {
         if let Ok(mut guard) = self.persisted.lock() {
             *guard = Some(persisted);
         }
+        let report = self.with_memory_note(report);
         self.live_health.record(report.clone());
         if let Ok(mut guard) = self.status.lock() {
             guard.health = Some(report.to_json());
@@ -1427,6 +1469,36 @@ impl Drop for RuntimeManager {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+fn memory_note(outcome: &str) -> Option<String> {
+    match outcome {
+        "enforced" => None,
+        "no-controller" => Some(
+            "The private computer's Linux kernel has no memory controller, so a container's memory limit is not enforced.".to_string(),
+        ),
+        other => Some(format!(
+            "Nod could not stop containers from using swap ({other}), so a command can use more memory than its limit."
+        )),
+    }
+}
+
+fn server_memory_note(docker: &DockerTransport, identity: &str) -> Option<String> {
+    let name = docker.workspace_name(identity);
+    let limit = docker
+        .run(
+            &["inspect", "-f", "{{.HostConfig.Memory}}", &name],
+            Duration::from_secs(8),
+            false,
+        )
+        .ok()
+        .filter(|output| output.success())
+        .and_then(|output| output.stdout.trim().parse::<u64>().ok());
+    match limit {
+        Some(0) => Some("The workspace container has no memory limit set.".to_string()),
+        Some(_) => None,
+        None => Some("Nod could not read the workspace container's memory limit.".to_string()),
     }
 }
 
@@ -1979,6 +2051,7 @@ mod tests {
             live,
             bridge: Mutex::new(None),
             server: None,
+            memory: Mutex::new(None),
         });
         for (theme, resolved) in [
             ("light", "light"),
@@ -2063,6 +2136,7 @@ mod tests {
             live,
             bridge: Mutex::new(None),
             server: None,
+            memory: Mutex::new(None),
         });
 
         assert!(!manager.is_ready());
@@ -2158,6 +2232,37 @@ mod tests {
         assert!(failed.needs_wsl);
         assert_eq!(failed.exit_code, Some(5));
         assert!(failed.message.contains("exit code 5"));
+    }
+
+    #[test]
+    fn the_memory_setup_writes_only_the_swap_limit_of_nods_own_docker_group() {
+        let writes: Vec<&str> = LIMIT_MEMORY_SCRIPT
+            .lines()
+            .filter(|line| line.contains("> \""))
+            .collect();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert!(writes[0].contains("echo 0 > \"$cg/docker/memory.swap.max\""));
+        assert!(!LIMIT_MEMORY_SCRIPT.contains("wslconfig"));
+        assert!(!LIMIT_MEMORY_SCRIPT.contains("wsl.conf"));
+        assert!(!LIMIT_MEMORY_SCRIPT.contains("swapoff"));
+    }
+
+    #[test]
+    fn the_memory_note_is_empty_only_when_the_swap_limit_was_applied() {
+        assert_eq!(memory_note("enforced"), None);
+        assert!(
+            memory_note("no-controller")
+                .unwrap()
+                .contains("no memory controller")
+        );
+        for outcome in ["no-swap-control", "not-writable", "not-applied", ""] {
+            assert!(
+                memory_note(outcome)
+                    .unwrap()
+                    .contains("use more memory than its limit"),
+                "{outcome}"
+            );
+        }
     }
 
     #[test]

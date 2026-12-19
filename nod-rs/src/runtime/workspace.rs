@@ -716,7 +716,10 @@ pub(super) enum NetworkOptions {
     Registries,
 }
 
+pub(super) const STEP_LABEL: &str = "io.nod.step-thread";
+
 pub(super) struct Contained {
+    pub thread: String,
     pub options: Vec<String>,
     pub volumes: Vec<String>,
     pub image: String,
@@ -796,6 +799,10 @@ fn foreground_arguments(contained: Contained, network: &[String]) -> (Vec<String
     ]
     .map(String::from)
     .to_vec();
+    arguments.extend([
+        "--label".to_string(),
+        format!("{STEP_LABEL}={}", contained.thread),
+    ]);
     arguments.extend(network.iter().cloned());
     arguments.extend(contained.options);
     arguments.extend(["--entrypoint", "/bin/sh"].map(String::from));
@@ -905,6 +912,7 @@ fn contained(
     .map(String::from)
     .to_vec();
     Ok(Contained {
+        thread: thread.to_string(),
         options,
         volumes,
         image: image.to_string(),

@@ -347,6 +347,12 @@ pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> boo
         .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
 }
 
+pub(super) fn executing(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "status") == "executing")
+}
+
 pub(super) fn title_of(store: &Store, id: &str) -> String {
     store
         .get(COLLECTION, id)
@@ -360,11 +366,20 @@ pub(super) fn decide_card(
     id: &str,
     allow: bool,
 ) -> Result<(), (u16, String)> {
-    let known = ctx.store.get(COLLECTION, id).is_some_and(|approval| {
-        text(&approval, "owner") == ctx.owner && text(&approval, "threadId") == thread
+    let known = ctx.store.get(COLLECTION, id).filter(|approval| {
+        text(approval, "owner") == ctx.owner && text(approval, "threadId") == thread
     });
-    if !known {
+    let Some(approval) = known else {
         return Err((404, "Approval not found.".to_string()));
+    };
+    if allow
+        && ctx.body["approvalAnswer"]["finished"] == json!(true)
+        && matches!(
+            text(&approval, "status").as_str(),
+            "done" | "failed" | "uncertain"
+        )
+    {
+        return Ok(());
     }
     decide_text(ctx, id, allow).map(|_| ())
 }
@@ -415,7 +430,54 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
             Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
             Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
         };
+    if super::workspace_command::is_plan(receipt.action()) {
+        let id = receipt.id().to_string();
+        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action()));
+        super::workspace_command::start_plan(
+            std::sync::Arc::clone(ctx.store),
+            std::sync::Arc::clone(ctx.live),
+            std::sync::Arc::clone(ctx.runtime),
+            receipt,
+            after,
+        );
+        ctx.refresh();
+        return ctx
+            .store
+            .get(COLLECTION, &id)
+            .map(|approval| public_view(&approval))
+            .ok_or_else(|| (404, "Approval not found.".to_string()));
+    }
     let result = execute(ctx.store, ctx.runtime.as_ref(), ctx.live.as_ref(), &receipt);
+    finish(ctx.store, receipt, result).inspect(|_| ctx.refresh())
+}
+
+fn from_chat(ctx: &Ctx) -> bool {
+    ctx.path == "/api/messages" || ctx.path == "/api/group/messages"
+}
+
+fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send> {
+    let store = std::sync::Arc::clone(ctx.store);
+    let live = std::sync::Arc::clone(ctx.live);
+    let runtime = std::sync::Arc::clone(ctx.runtime);
+    let thread = text(action, "threadId");
+    let id = id.to_string();
+    let mut bots = json!({});
+    for key in ["botId", "targetBotId"] {
+        let value = text(&ctx.body, key);
+        if !value.is_empty() {
+            bots[key] = json!(value);
+        }
+    }
+    Box::new(move || {
+        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots);
+    })
+}
+
+pub(super) fn finish(
+    store: &Store,
+    receipt: ApprovalReceipt,
+    result: Result<Value, String>,
+) -> Result<Value, (u16, String)> {
     let achieved = result
         .as_ref()
         .is_ok_and(|value| value.get("ok").and_then(Value::as_bool).unwrap_or(false));
@@ -436,11 +498,9 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
         Ok(value) => value.clone(),
         Err(error) => json!({ "ok": false, "error": error }),
     };
-    let next = ctx
-        .store
+    let next = store
         .finish_approval_tx(receipt, status, result_json)
         .map_err(|error| (500, error))?;
-    ctx.refresh();
     Ok(public_view(&next))
 }
 
@@ -535,7 +595,8 @@ fn public_view(approval: &Value) -> Value {
         "expiresAt": text(approval, "expiresAt"),
         "decidedAt": approval.get("decidedAt").cloned().unwrap_or(Value::Null),
         "reason": approval.get("reason").cloned().unwrap_or(Value::Null),
-        "result": approval.get("result").cloned().unwrap_or(Value::Null)
+        "result": approval.get("result").cloned().unwrap_or(Value::Null),
+        "progress": approval.get("progress").cloned().unwrap_or(Value::Null)
     })
 }
 
@@ -588,6 +649,56 @@ mod tests {
             runtime,
             owner: crate::api::OWNER,
         }
+    }
+
+    #[test]
+    fn a_finished_plan_is_answered_again_only_to_continue_the_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let query = HashMap::new();
+        for (id, status) in [
+            ("ran", "done"),
+            ("refused", "denied"),
+            ("busy", "executing"),
+        ] {
+            store
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({ "id": id, "owner": crate::api::OWNER, "threadId": "t1", "kind": "workspace_command", "status": status }),
+                )
+                .unwrap();
+        }
+        let answer = |finished: bool| json!({ "approvalAnswer": { "approvalId": "x", "approved": true, "finished": finished } });
+        let ctx = |body: Value| {
+            request_ctx(
+                "POST",
+                "/api/messages",
+                &query,
+                body,
+                &store,
+                &live,
+                &runtime,
+            )
+        };
+        assert!(decide_card(&ctx(answer(true)), "t1", "ran", true).is_ok());
+        assert_eq!(
+            decide_card(&ctx(answer(false)), "t1", "ran", true)
+                .unwrap_err()
+                .0,
+            409
+        );
+        for id in ["refused", "busy"] {
+            assert_eq!(
+                decide_card(&ctx(answer(true)), "t1", id, true)
+                    .unwrap_err()
+                    .0,
+                409,
+                "{id}"
+            );
+        }
+        assert!(executing(&store, "busy") && !executing(&store, "ran"));
     }
 
     #[test]
