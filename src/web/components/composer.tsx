@@ -1,5 +1,7 @@
 import {
+  Suspense,
   forwardRef,
+  lazy,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -50,6 +52,12 @@ import { usePageData } from '../hooks/use-page-data';
 import { useVoiceRecorder } from '../hooks/use-voice-recorder';
 import { MicrophonePicker, VoiceRecorder, VoiceSetup } from './voice-recorder';
 import { MessageQuote } from './message';
+const MentionPicker = lazy(() =>
+  import('./bot-mentions').then((module) => ({ default: module.MentionPicker })),
+);
+const SlashPicker = lazy(() =>
+  import('./slash-commands').then((module) => ({ default: module.SlashPicker })),
+);
 
 interface DraftAttachment {
   id: string;
@@ -76,6 +84,10 @@ export type ComposerSendResult =
   { sent: true } | { sent: false; restoreText: boolean; restoreRecording?: boolean };
 
 interface ComposerProps {
+  enableMentions?: boolean;
+  menus?: boolean;
+  skills?: boolean;
+  chatFiles?: ImagePreview[];
   active?: boolean;
   name?: string;
   placeholder?: string;
@@ -97,6 +109,7 @@ interface ComposerProps {
     attachments: Artifact[],
     recording?: File,
     displayText?: string,
+    mentions?: Message['mentions'],
   ): Promise<ComposerSendResult>;
   onStop?(): void;
   stopping?: boolean;
@@ -114,6 +127,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     busy = false,
     text: controlledText,
     setText: controlledSetText,
+    enableMentions,
+    menus,
+    skills,
+    chatFiles,
     onEdit,
     replyTo,
     clearReply,
@@ -205,9 +222,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     submit: () => {},
     upload: (_files: File[], _method: 'paste') => {},
   });
+  const narrow = window.matchMedia('(max-width: 520px)').matches;
   const placeholder = busy
     ? `Send another message to ${name}…`
-    : (emptyPlaceholder ?? `Message ${name}…`);
+    : menus
+      ? narrow
+        ? `/ commands, @ ${enableMentions ? 'bots and ' : ''}files`
+        : `${(emptyPlaceholder ?? `Message ${name}`).replace(/…$/, '')}… Type / for commands, @ for ${enableMentions ? 'bots and ' : ''}files`
+      : (emptyPlaceholder ?? `Message ${name}…`);
   const touch = useSyncExternalStore(subscribeTouchKeyboard, touchKeyboard, () => false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const starting = useRef<ReturnType<typeof takeOpening>>(undefined);
@@ -380,7 +402,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             : composerMarkdown(doc)
           : undefined;
         const content =
-          doc && currentMarkdown === text && composerDisplayMarkdown(doc) !== text
+          doc &&
+          currentMarkdown === text &&
+          ((enableMentions && text.includes('@')) || composerDisplayMarkdown(doc) !== text)
             ? doc.toJSON()
             : undefined;
         writeChatDraft(
@@ -399,7 +423,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       const timer = window.setTimeout(flushDraft, 400);
       return () => window.clearTimeout(timer);
     }
-  }, [draftKey, text, replyTo, attachments, privateReply, editor]);
+  }, [draftKey, text, replyTo, attachments, privateReply, editor, enableMentions]);
   useEffect(flushDraft, [draftKey, replyTo, attachments, privateReply, editor]);
   const handledAttachment = useRef<string | null>(null);
   useEffect(() => {
@@ -761,6 +785,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setPreparingAudio(false);
     }
   }, [active, recorder.phase, speech?.transcription]);
+  function runCommand(text: string, send: boolean) {
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+    });
+    editor.commands.focus('end', { scrollIntoView: false });
+    if (send) void submit();
+  }
   async function submit() {
     if (
       !editor ||
@@ -772,9 +805,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     )
       return;
     const sentContent = editor.state.doc.toJSON();
-    const serializedText = composerMarkdown(editor.state.doc);
+    const mentions: Message['mentions'] = enableMentions ? [] : undefined;
+    const serializedText = composerMarkdown(editor.state.doc, mentions);
     const sentText = serializedText.trim() ? serializedText : '';
-    const renderedText = sentText ? composerDisplayMarkdown(editor.state.doc) : '';
+    const renderedText = sentText ? composerDisplayMarkdown(editor.state.doc, mentions) : '';
     const displayText = renderedText === sentText ? undefined : renderedText;
     const sentAttachments = attachmentValues.current;
     const includesAudio = recorder.phase === 'recording' || Boolean(recorder.recording);
@@ -807,6 +841,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentAttachments.map((item) => item.artifact!),
         sentRecording,
         displayText,
+        mentions,
       );
     } catch (cause) {
       if (mounted.current && !(cause instanceof DOMException && cause.name === 'AbortError'))
@@ -1216,6 +1251,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </div>
         )}
         <EditorContent editor={editor} />
+        {menus && editor && (
+          <Suspense fallback={null}>
+            <MentionPicker editor={editor} files={chatFiles} bots={Boolean(enableMentions)} />
+            <SlashPicker editor={editor} skills={Boolean(skills)} onRun={runCommand} />
+          </Suspense>
+        )}
         <EditorFormatting editor={editor} underlineShortcut={false} />
         <span className="sr-only" id="composer-keyboard-hint">
           {touch

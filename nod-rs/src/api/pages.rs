@@ -22,6 +22,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
             ("GET", [id, "download"]) => Some(download_artifact(ctx, id)),
             ("GET", [id, "versions"]) => Some(super::artifacts::versions(ctx, id)),
             ("GET", [id, "metadata"]) => Some(super::artifacts::metadata(ctx, id)),
+            ("PUT", [id]) => Some(super::artifacts::save_version(ctx, id)),
             ("DELETE", [id]) => Some(super::artifacts::delete(ctx, id)),
             _ => None,
         };

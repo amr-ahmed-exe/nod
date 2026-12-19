@@ -28,8 +28,10 @@ import { WorkspaceCommandDialog, WorkspaceCommandLine } from '../components/work
 import { pageDataCache } from '../lib/page-data-cache';
 import { api } from '../lib/api';
 import { NewPlan, PlanToast, ScheduleTask } from '../components/plan-controls';
+import { TaskNeedsYou } from '../components/task-reply';
 import { Button, Loading, Notice } from '../components/ui';
 import { MessageText } from '../components/message';
+import { focusMessage, botPath } from '../lib/bots';
 import { usePageData } from '../hooks/use-page-data';
 import { captureAnalytics } from '../lib/analytics';
 import { desktopRuntimeAvailable } from '../lib/desktop';
@@ -50,8 +52,6 @@ const icons = {
   cancelled: CircleSlash,
 };
 const closed = (task: Task) => task.status === 'done' || task.status === 'cancelled';
-const showMessage = (messageId: string) =>
-  window.dispatchEvent(new window.CustomEvent('nod:focus-message', { detail: { messageId } }));
 
 function TaskActivity({ id }: { id: string }) {
   const data = usePageData<TaskDetail>(`/api/tasks/${id}`);
@@ -138,7 +138,15 @@ function TaskCommands({ id }: { id: string }) {
   );
 }
 
-export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
+export function TaskCard({
+  task,
+  open,
+  onAnswered,
+}: {
+  task: Task;
+  open?: boolean;
+  onAnswered?(): void;
+}) {
   const headingId = useId();
   const [toggled, setExpanded] = useState(false);
   const expanded = open || toggled;
@@ -223,10 +231,17 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
                 await pageDataCache.refresh('/api/tasks', true);
               }}
             />
-            {task.status === 'needs_you' && task.question && (
-              <div className="task-preview-question">
-                <MessageText text={task.question} />
-              </div>
+            {task.status === 'needs_you' && (task.question || task.questionMessageId) && (
+              <TaskNeedsYou
+                task={task}
+                active={expanded}
+                onAnswered={onAnswered}
+                onStopTask={async () => {
+                  captureAnalytics('task_action', { action: 'stop' });
+                  await post(`/api/tasks/${task.id}/stop`);
+                  onAnswered?.();
+                }}
+              />
             )}
             {closed(task) && task.result && (
               <div className="task-preview-result">
@@ -293,13 +308,18 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               <p className="task-preview-meta">Owner update queued</p>
             )}
             <div className="task-preview-actions">
+              {task.delegation && task.botId && (
+                <Button variant="ghost" size="sm" render={<a href={botPath(task.botId)} />}>
+                  Open {task.delegation.name} →
+                </Button>
+              )}
               {handoffMessage ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     captureAnalytics('task_action', { action: 'open_browser' });
-                    showMessage(handoffMessage);
+                    focusMessage(handoffMessage, task.botId ?? undefined);
                   }}
                 >
                   <Globe2 size={16} aria-hidden="true" />
@@ -312,7 +332,12 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
                     size="sm"
                     onClick={() => {
                       captureAnalytics('task_action', { action: 'show_in_chat' });
-                      showMessage(startMessage);
+                      focusMessage(
+                        startMessage,
+                        task.delegation && startMessage === task.delegation.messageId
+                          ? undefined
+                          : (task.botId ?? undefined),
+                      );
                     }}
                   >
                     <MessageSquare size={16} aria-hidden="true" />

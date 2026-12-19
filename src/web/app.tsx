@@ -276,6 +276,11 @@ function AuthenticatedApp({
         return;
       const url = new URL(link.href);
       if (url.origin !== window.location.origin || url.search || url.hash) return;
+      if (botIdOf(url.pathname)) {
+        event.preventDefault();
+        navigate(url.pathname);
+        return;
+      }
       const destination = appPagePath(url.pathname);
       if (!destination) return;
       event.preventDefault();

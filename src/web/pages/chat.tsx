@@ -1,5 +1,7 @@
 import { Tooltip } from '../components/tooltip';
-import { ResetChat } from '../components/reset-chat';
+const ResetChat = lazy(() =>
+  import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
+);
 import {
   Fragment,
   lazy,
@@ -63,7 +65,9 @@ import { AnswerChoices, MessageBubble, type MessageWork } from '../components/me
 import { conversationFiles, reuseFile } from '../components/attachment-files';
 import { ArtifactWorkspace } from '../components/artifact-workspace';
 import { PrivateEntryWorkspace } from '../components/private-entry';
-import { PhoneOfferCard } from '../components/phone-offer';
+const PhoneOfferCard = lazy(() =>
+  import('../components/phone-offer').then((m) => ({ default: m.PhoneOfferCard })),
+);
 import { BrandMark } from '../components/brand';
 import { BotAvatar, NodAvatar } from '../components/bot-avatar';
 import { FeedbackLauncher } from '../components/feedback-discovery';
@@ -83,7 +87,9 @@ import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { Rise, prefersReducedMotion } from '../components/motion';
 import { LiveLine } from '../components/live-line';
 import { PlanList } from '../components/message-extras';
-import { TaskChip } from '../components/task-stack';
+const TaskChip = lazy(() =>
+  import('../components/task-stack').then((m) => ({ default: m.TaskChip })),
+);
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
 import type { ImagePreview } from '../components/attachment-images';
@@ -581,9 +587,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   workLive,
   workTaskId,
   workTaskMessageId,
-  startedTask,
-  startedTaskRunning,
-  startedTaskAnswerId,
+  startedTasks,
+  startedRunning,
+  startedAnswerId,
   approvalTaskId,
   taskStopped,
   answersDisabled,
@@ -611,9 +617,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   workLive?: Activity;
   workTaskId?: string;
   workTaskMessageId?: string;
-  startedTask?: NonNullable<AppState['tasks']>[number];
-  startedTaskRunning: boolean;
-  startedTaskAnswerId?: string;
+  startedTasks?: Task[];
+  startedRunning?: string;
+  startedAnswerId?: string;
   approvalTaskId?: string;
   taskStopped: boolean;
   answersDisabled: boolean;
@@ -657,15 +663,15 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       speakerName={speakerName}
       replyFrom={replyFrom}
       work={work}
-      task={
-        startedTask ? (
+      task={startedTasks?.map((task, index) => (
+        <Suspense key={task.id} fallback={null}>
           <TaskChip
-            task={startedTask}
-            running={startedTaskRunning}
-            answerId={startedTaskAnswerId}
+            task={task}
+            running={startedRunning?.[index] === '1'}
+            answerId={task.delegation?.parentId ? undefined : startedAnswerId}
           />
-        ) : undefined
-      }
+        </Suspense>
+      ))}
       onStopTask={approvalTaskId ? () => actionsRef.current.stopTask(approvalTaskId) : undefined}
       taskStopped={taskStopped}
       answersDisabled={answersDisabled}
@@ -1267,10 +1273,17 @@ export function Chat({
   const panel = usePanel();
   const openTasks = connected ? panel.open : [];
   const bottomTaskId = chatWork ? undefined : openTasks[0]?.id;
-  const startedTask = (message: Message) =>
-    message.role === 'assistant'
-      ? state.tasks?.find((task) => task.messageId === message.id)
-      : undefined;
+  const tasksByMessage = useMemo(() => {
+    const groups = new Map<string, Task[]>();
+    for (const task of state.tasks ?? []) {
+      if (!task.messageId) continue;
+      const group = groups.get(task.messageId) ?? [];
+      if (task.delegation?.parentId) group.push(task);
+      else group.unshift(task);
+      groups.set(task.messageId, group);
+    }
+    return groups;
+  }, [state.tasks]);
   const approvalTask = (message: Message) =>
     message.approval && message.work?.kind === 'task'
       ? state.tasks?.find((task) => task.id === message.work!.id)
@@ -1808,6 +1821,7 @@ export function Chat({
     displayText?: string,
     approvalAnswer?: { approvalId: string; approved: boolean },
     inlineError = false,
+    mentions?: Message['mentions'],
   ): Promise<ComposerSendResult & { error?: string; questionUnavailable?: true }> {
     if (welcoming) return { sent: false, restoreText: true };
     if (value.trim().toLowerCase() === '/clear' && (attachments.length || recording)) {
@@ -1935,6 +1949,7 @@ export function Chat({
       id,
       role: 'user',
       text: privateVerification ? masked : value,
+      ...(!privateVerification && mentions?.length ? { mentions } : {}),
       ...(!privateVerification && displayText ? { displayText } : {}),
       attachments,
       turnId: null,
@@ -2041,6 +2056,7 @@ export function Chat({
           clientMessageId: id,
           text: value,
           ...(displayText ? { displayText } : {}),
+          ...(mentions?.length ? { mentions } : {}),
           attachmentIds,
           ...(replyId
             ? {
@@ -2883,7 +2899,7 @@ export function Chat({
   const persistedMessageElements = useMemo(
     () =>
       visiblePersistedMessages.map((message, index) => {
-        const started = startedTask(message);
+        const started = message.role === 'assistant' ? tasksByMessage.get(message.id) : undefined;
         const work = started ? undefined : message.role === 'assistant' ? message.work : undefined;
         const workItem = work
           ? live.find((entry) =>
@@ -3011,11 +3027,15 @@ export function Chat({
                 workLive={workMoved ? undefined : workItem}
                 workTaskId={workTask?.id}
                 workTaskMessageId={workTask?.messageId ?? undefined}
-                startedTask={started}
-                startedTaskRunning={
-                  started ? live.some((item) => item.taskId === started.id) : false
+                startedTasks={started}
+                startedRunning={
+                  started
+                    ? started
+                        .map((task) => (live.some((item) => item.taskId === task.id) ? '1' : '0'))
+                        .join('')
+                    : undefined
                 }
-                startedTaskAnswerId={startedAnswer?.id}
+                startedAnswerId={startedAnswer?.id}
                 approvalTaskId={approvedTask?.id}
                 taskStopped={approvedTask?.status === 'cancelled'}
                 answersDisabled={sending || !state.configuration.llmReady || welcoming}
@@ -3062,12 +3082,14 @@ export function Chat({
               <SenderOffer apps={message.suggestions.apps} standalone />
             ) : null}
             {message.id === phoneOfferMessageId && phoneOffer && (
-              <PhoneOfferCard
-                offer={phoneOffer}
-                path="chat"
-                viewKey={message.id}
-                onAnswered={() => void refresh().catch(() => {})}
-              />
+              <Suspense fallback={null}>
+                <PhoneOfferCard
+                  offer={phoneOffer}
+                  path="chat"
+                  viewKey={message.id}
+                  onAnswered={() => void refresh().catch(() => {})}
+                />
+              </Suspense>
             )}
           </Fragment>
         );
@@ -3096,6 +3118,7 @@ export function Chat({
       optimistic,
       finishing,
       bottomTaskId,
+      tasksByMessage,
       codeRequests,
       chat?.name,
     ],
@@ -3139,7 +3162,11 @@ export function Chat({
           </Button>
         </Tooltip>
       )}
-      {onReset && <ResetChat onReset={() => onReset(threadId)} />}
+      {onReset && (
+        <Suspense fallback={null}>
+          <ResetChat onReset={() => onReset(threadId)} />
+        </Suspense>
+      )}
       {onFeedback && (
         <FeedbackLauncher
           onFeedback={onFeedback}
@@ -3558,8 +3585,23 @@ export function Chat({
                 taskReply.current = null;
                 setReplyTo(null);
               }}
-              onSend={(value, attachments, recording, displayText) =>
-                send(value, attachments, replyTo, undefined, recording, undefined, displayText)
+              enableMentions={!chat && !!state.bots?.length}
+              menus
+              skills={!chat}
+              chatFiles={files}
+              onSend={(value, attachments, recording, displayText, mentions) =>
+                send(
+                  value,
+                  attachments,
+                  replyTo,
+                  undefined,
+                  recording,
+                  undefined,
+                  displayText,
+                  undefined,
+                  false,
+                  mentions,
+                )
               }
               onStop={
                 working ||

@@ -54,6 +54,7 @@ mod result_bounds;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;
+mod sheet_guard;
 pub mod sleep_notice;
 pub mod speech;
 pub mod task_handoff;
