@@ -158,19 +158,12 @@ pub fn recorded_call(
 ) -> Result<String, String> {
     let light = call.light.then(|| light_model(store)).flatten();
     let history = [("user".to_string(), input.to_string())];
-    let plan = super::pictures::plan(store, light.as_ref(), None, &history);
-    let (primary, backups, history) = match &plan {
-        Some(plan) => (
-            plan.primary.as_ref().or(light.as_ref()),
-            plan.backups.as_deref(),
-            plan.history.as_slice(),
-        ),
-        None => (light.as_ref(), None, history.as_slice()),
-    };
+    let blind = super::pictures::history_for_blind_chain(store, light.as_ref(), None, &history);
+    let history = blind.as_deref().unwrap_or(&history);
     let outcome = crate::llm::complete_with_selection_stream(
         store,
-        primary,
-        backups,
+        light.as_ref(),
+        None,
         Some(system),
         history,
         |event| {

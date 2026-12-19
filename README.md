@@ -104,7 +104,7 @@ This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8
 
 - **Stricter by default.** Commands run offline unless a card says otherwise, every change in Nod's browser waits on a card for that exact step, and after Nod reads outside content it opens only addresses you wrote or a search returned.
 - **Its own additions.** Plans of commands on one card, background commands, Word, PDF and Excel files made without a command, a plan checklist and receipt line, a `/` menu, a Jobs page, extra themes and a Chrome tool for your own signed-in Chrome on Windows.
-- **Behind upstream in places.** No computer use, no saved login or card used in the browser, no image input, and Telegram and WhatsApp answer each message on their own. The original also has features this version leaves out on purpose, such as analytics.
+- **Behind upstream in places.** No computer use, no saved login or card used in the browser, no HEIC pictures, and Telegram and WhatsApp answer each message on their own. It adds model health and Nod's fixed texts in the language you write. The original also has features this version leaves out on purpose, such as analytics.
 - **No analytics.** The server sends no usage data. Managed app sign-in still goes through a connection service that n8n hosts by default; see [Configuration](docs/src/content/docs/deploy/configuration.md#apps-and-composio).
 
 The full comparison, with what is planned and the known problems, is in [Nod in Rust and the original Nod](docs/src/content/docs/get-started/rust-and-original.md).

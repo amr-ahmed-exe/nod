@@ -1512,7 +1512,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     .route
                     .sent_at
                     .map(|sent| sent.saturating_duration_since(received_at));
-                if let Some(note) = super::model_health::note(&outcome.route, own) {
+                if let Some(note) = super::model_health::note(&outcome.route, own, lang) {
                     super::model_health::keep_note(&worker_turn, note);
                 }
                 if let Some(previous) = outcome.switched_from.as_deref() {
@@ -3728,15 +3728,13 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
-    let picture_plan = super::pictures::plan(store, primary_override, backups_override, history);
-    let (primary_override, backups_override, history) = match &picture_plan {
-        Some(plan) => (
-            plan.primary.as_ref().or(primary_override),
-            plan.backups.as_deref().or(backups_override),
-            plan.history.as_slice(),
-        ),
-        None => (primary_override, backups_override, history),
-    };
+    let blind_history = super::pictures::history_for_blind_chain(
+        store,
+        primary_override,
+        backups_override,
+        history,
+    );
+    let history = blind_history.as_deref().unwrap_or(history);
     let plain_prompt = super::schedules::owner_text(owner_prompt);
     let owner_prompt = plain_prompt.as_str();
     let limit_note = if owner_started {
@@ -4791,16 +4789,12 @@ where
             &outcome.text,
             &connect_cards,
         ),
-        switched_from: outcome.switched_from.clone().or_else(|| {
-            picture_plan
-                .as_ref()
-                .and_then(|plan| plan.switched_from.clone())
-        }),
+        route: crate::api::model_health::Route {
+            pictures_unseen: outcome.route.pictures_unseen || blind_history.is_some(),
+            ..outcome.route.clone()
+        },
         ..outcome
     };
-    if let Some(note) = picture_plan.as_ref().and_then(|plan| plan.note.clone()) {
-        tool_notes.push(note);
-    }
     let question = pending_question
         .lock()
         .ok()
@@ -5052,6 +5046,7 @@ pub fn model_alternative(models: &Value, lang: Lang) -> Option<String> {
 }
 
 fn with_model_alternative(store: &Store, lang: Lang, error: String) -> String {
+    let error = super::model_health::localize_error(&error, lang);
     if error.contains("connection is also set up") {
         return error;
     }

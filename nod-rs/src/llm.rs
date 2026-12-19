@@ -2201,6 +2201,26 @@ where
     let mut errors: Vec<String> = Vec::new();
     let mut route = model_health::Route::default();
     let primary_name = format!("{} / {}", primary.provider, primary.model_id);
+    let chosen = chain.len();
+    let has_pictures = history
+        .iter()
+        .any(|(_, text)| crate::images::has_pictures(text));
+    if has_pictures && let Some(first_seeing) = chain.iter().position(|candidate| candidate.sees) {
+        for blind in &chain[..first_seeing] {
+            route.skipped.push(model_health::Skip {
+                name: blind.name.clone(),
+                kind: Kind::NoPictures,
+                limit: None,
+            });
+        }
+        if let Some(skip) = route.skipped.first() {
+            on_event(StreamEvent::Step(&model_health::status_line(
+                skip,
+                &chain[first_seeing].name,
+            )));
+        }
+        chain.retain(|candidate| candidate.sees);
+    }
     let waiting = |candidate: &ModelCandidate| {
         store.health.resting(
             store,
@@ -2222,11 +2242,12 @@ where
                 &skip, &next.name,
             )));
             errors.push(format!(
-                "{}/{}: {} It failed a moment ago, so Nod skipped it for now.",
+                "{}/{}: {} {}",
                 candidate.provider,
                 candidate.model_id,
                 rest.reason
-                    .unwrap_or_else(|| format!("The model {}.", rest.kind.phrase()))
+                    .unwrap_or_else(|| format!("The model {}.", rest.kind.phrase())),
+                model_health::skipped_recently()
             ));
             route.skipped.push(skip);
             continue;
@@ -2320,6 +2341,7 @@ where
                         .map(|word| generated.saturating_sub(word))
                         .filter(|time| spent.len() == 1 && time.as_millis() > 200);
                     route.answered_by.clone_from(&candidate.name);
+                    route.pictures_unseen = has_pictures && !candidate.sees;
                     route.first_word = first_word;
                     route.tokens_per_second =
                         writing.map(|time| outcome.output_tokens as f64 / time.as_secs_f64());
@@ -2336,7 +2358,9 @@ where
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
-                    switched_from: if index > 0 { Some(primary_name) } else { None },
+                    switched_from: (candidate.connection_id != primary.connection_id
+                        || candidate.model_id != primary.model_id)
+                        .then_some(primary_name),
                     route,
                     paused: out.paused,
                     ..outcome
@@ -2367,7 +2391,7 @@ where
                 let moves_on = err.retryable || err.cause.kind.is_some_and(Kind::moves_on);
                 if err.emitted_any || !moves_on || index + 1 >= chain.len() {
                     let mut message = errors.join("; then ");
-                    if chain.len() == 1
+                    if chosen == 1
                         && let Some(advice) =
                             err.cause.kind.and_then(model_health::no_backup_advice)
                     {
@@ -5395,7 +5419,8 @@ mod tests {
                     .any(|step| step == "DeepSeek is at capacity. Trying MiMo."),
                 "{steps:?}"
             );
-            let note = model_health::note(&outcome.route, None).unwrap();
+            let note = model_health::note(&outcome.route, None, crate::api::locale::Lang::English)
+                .unwrap();
             assert_eq!(note.line, "DeepSeek is at capacity. Answered by MiMo.");
         }
     }
@@ -5575,7 +5600,9 @@ mod tests {
         assert_eq!(outcome.route.skipped[0].kind, Kind::TooSlow);
         assert_eq!(outcome.route.skipped[0].limit, Some(Duration::from_secs(1)));
         assert_eq!(
-            model_health::note(&outcome.route, None).unwrap().line,
+            model_health::note(&outcome.route, None, crate::api::locale::Lang::English)
+                .unwrap()
+                .line,
             "DeepSeek took more than 1 s to start. Answered by MiMo."
         );
     }
@@ -5849,5 +5876,120 @@ mod tests {
                 "{images}"
             );
         }
+    }
+    fn pictured_models(models: &[(&str, &str, u16, bool)]) -> Store {
+        let connections: Vec<Value> = models
+            .iter()
+            .map(|(id, name, port, images)| {
+                json!({
+                    "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": id, "name": name, "images": images }], "key": "sk-test"
+                })
+            })
+            .collect();
+        let choice = |(id, _, _, _): &(&str, &str, u16, bool)| json!({ "connectionId": id, "modelId": id, "effort": "high" });
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": connections,
+                "selection": choice(&models[0]),
+                "backups": models[1..].iter().map(choice).collect::<Vec<_>>(),
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn pictured() -> Vec<(String, String)> {
+        vec![(
+            "user".to_string(),
+            format!("What is this? {}", test_marker("chart.png")),
+        )]
+    }
+
+    #[test]
+    fn a_backup_chosen_because_the_primary_cannot_see_still_respects_cooling() {
+        let blind = answering(vec![says("Never.")]);
+        let cooling = answering(vec![says("Never.")]);
+        let eyes = answering(vec![says("A chart.")]);
+        let store = pictured_models(&[
+            ("blind", "Blind", blind.port, false),
+            ("cooling", "Cooling", cooling.port, true),
+            ("eyes", "Eyes", eyes.port, true),
+        ]);
+        store.health.failed(
+            &store,
+            &model_health::key("cooling", "cooling"),
+            Kind::AtCapacity,
+            None,
+            "overloaded",
+        );
+        let outcome = complete_with_selection(&store, None, None, None, &pictured()).unwrap();
+        assert_eq!(outcome.text, "A chart.");
+        assert_eq!((blind.hits(), cooling.hits(), eyes.hits()), (0, 0, 1));
+        let note =
+            model_health::note(&outcome.route, None, crate::api::locale::Lang::English).unwrap();
+        assert_eq!(
+            note.line,
+            "Blind cannot see pictures, Cooling is at capacity. Answered by Eyes."
+        );
+    }
+
+    #[test]
+    fn a_backup_chosen_because_the_primary_cannot_see_still_gives_way_when_it_is_slow_to_start() {
+        let blind = answering(vec![says("Never.")]);
+        let slow = stalled_stream();
+        let eyes = answering(vec![says("A chart.")]);
+        let store = pictured_models(&[
+            ("blind", "Blind", blind.port, false),
+            ("slow", "Slow", slow, true),
+            ("eyes", "Eyes", eyes.port, true),
+        ]);
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let begun = std::time::Instant::now();
+        let outcome = complete_with_selection(&store, None, None, None, &pictured()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "A chart.");
+        assert!(begun.elapsed() < Duration::from_secs(6));
+        assert_eq!(blind.hits(), 0);
+        let note =
+            model_health::note(&outcome.route, None, crate::api::locale::Lang::English).unwrap();
+        assert_eq!(
+            note.line,
+            "Blind cannot see pictures, Slow took more than 1 s to start. Answered by Eyes."
+        );
+    }
+
+    #[test]
+    fn a_picture_never_goes_to_a_blind_backup_when_every_seeing_model_fails() {
+        let eyes = answering(vec![(
+            503,
+            Vec::new(),
+            r#"{"error":{"message":"overloaded"}}"#.to_string(),
+        )]);
+        let blind = answering(vec![says("Never.")]);
+        let store = pictured_models(&[
+            ("eyes", "Eyes", eyes.port, true),
+            ("blind", "Blind", blind.port, false),
+        ]);
+        let error = complete_with_selection(&store, None, None, None, &pictured()).unwrap_err();
+        assert!(error.contains("overloaded"), "{error}");
+        assert_eq!(blind.hits(), 0);
+    }
+
+    #[test]
+    fn with_no_model_that_sees_the_answer_says_so_once_and_the_picture_stays_home() {
+        let blind = answering(vec![says("I cannot see it.")]);
+        let store = pictured_models(&[("blind", "Blind", blind.port, false)]);
+        let outcome = complete_with_selection(&store, None, None, None, &pictured()).unwrap();
+        assert_eq!(outcome.text, "I cannot see it.");
+        let note =
+            model_health::note(&outcome.route, None, crate::api::locale::Lang::English).unwrap();
+        assert_eq!(
+            note.line,
+            "Blind cannot see pictures, so the picture was not sent."
+        );
     }
 }

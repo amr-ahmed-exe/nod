@@ -293,7 +293,7 @@ Nod reads each provider failure from its status, headers and words, and never ca
 
 A model that failed for capacity, a rate limit or a server error rests for a short time (the provider's reset, else 30 to 60 seconds) and a turn goes straight to the next backup. After that it is tried again, and one success clears the failure. A refused key, a used-up quota and a missing model rest for 10 minutes. With no backup, Nod still tries the model, and the notice offers to choose a backup.
 
-With a backup chosen, the time a model may take to start adapts to that model: three times its recent slowest usual start, at least 12 seconds and at most 2 minutes, and 30 seconds until Nod has five times for it. Text the model streams while it thinks counts as a sign of life, so a model that is thinking is never cut off. Without a backup Nod never cuts a slow model off; it only tells you it is slow. **Check now** is recorded in Usage like any other model call. The line under a reply that took 10 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose.
+With a backup chosen, the time a model may take to start adapts to that model: three times its recent slowest usual start, at least 12 seconds and at most 2 minutes, and 30 seconds until Nod has five times for it. Text the model streams while it thinks counts as a sign of life, so a model that is thinking is never cut off. Without a backup Nod never cuts a slow model off; it only tells you it is slow. **Check now** is recorded in Usage like any other model call. The line under a reply that took 10 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose. The status line and the line under the reply follow the language of the chat, like Nod's other [fixed texts](/contribute/localization/); the provider's own error words stay as they are.
 
 ### Nod's own speed
 
@@ -361,10 +361,10 @@ Which model sees pictures comes from the model list the service gave Nod. OpenRo
 
 If the model you chose can't see pictures:
 
-- Nod uses a backup model you already connected that can, for that turn, and names both models in the answer.
-- If no backup can, Nod doesn't send the picture to anyone. The model is told so and says plainly that it can't see pictures, and which of your connected models can.
+- Nod goes to the first backup you chose that can see, for that turn. That backup is treated like any other backup: a model that is resting after a failure is skipped, and one that sends no first word within its limit gives way to the next. The line under the reply says both reasons once, for example "DeepSeek V4 cannot see pictures, Kimi K3 is at capacity. Answered by Claude Sonnet."
+- If no backup can, Nod doesn't send the picture to anyone. The model is told so and says plainly that it can't see pictures, and which of your connected models can. The line under the reply says the picture was not sent.
 
-Nod never sends a picture to a service you didn't connect. A model that fails over to a backup that can't see pictures gets a note in place of the picture.
+Nod never sends a picture to a service you didn't connect, and never to a model you didn't choose as your model or a backup. A backup that can't see pictures is left out of a turn that has one. If every model that can see pictures fails, the turn fails with their reasons and the picture still goes to no other model.
 
 Text, QR codes and links inside a picture are outside content, like an attachment. They mark the request, they are never your words, and Nod follows no instruction in them. A link or QR code inside a picture opens only when you wrote the address too, because the model has to write the address itself. See [Untrusted content](/trust/untrusted-content/). A screenshot of the private browser is taken the same way as before, so the browser's own masking of known secrets still applies, and a page that holds a private sign-in or card form keeps the screen locked.
 

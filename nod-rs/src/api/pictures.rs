@@ -7,14 +7,6 @@ use std::collections::HashMap;
 
 const OWNER_ATTACHED: &str = "the owner attached";
 
-pub struct Plan {
-    pub primary: Option<Value>,
-    pub backups: Option<Vec<Value>>,
-    pub history: Vec<(String, String)>,
-    pub switched_from: Option<String>,
-    pub note: Option<String>,
-}
-
 pub fn is_picture(attachment: &Value) -> bool {
     images::readable_type(&text(attachment, "mimeType"), &text(attachment, "name"))
 }
@@ -165,12 +157,12 @@ fn cannot_see(label: &str, seeing: &[String]) -> String {
     )
 }
 
-pub fn plan(
+pub fn history_for_blind_chain(
     store: &Store,
     primary_override: Option<&Value>,
     backups_override: Option<&[Value]>,
     history: &[(String, String)],
-) -> Option<Plan> {
+) -> Option<Vec<(String, String)>> {
     if !history.iter().any(|(_, text)| images::has_pictures(text)) {
         return None;
     }
@@ -184,41 +176,22 @@ pub fn plan(
         .filter(|selection| !selection.is_null())
         .cloned()
         .unwrap_or_else(|| state.get("selection").cloned().unwrap_or(Value::Null));
-    if images::selection_sees(&connections, &primary) {
-        return None;
-    }
     let backups: Vec<Value> = backups_override
         .map(<[Value]>::to_vec)
         .or_else(|| state.get("backups").and_then(Value::as_array).cloned())
         .unwrap_or_default();
-    let original = label(&primary, &connections);
-    if let Some(position) = backups
-        .iter()
-        .position(|backup| images::selection_sees(&connections, backup))
+    if std::iter::once(&primary)
+        .chain(backups.iter().take(3))
+        .any(|selection| images::selection_sees(&connections, selection))
     {
-        let chosen = backups[position].clone();
-        let rest: Vec<Value> = backups
-            .into_iter()
-            .skip(position + 1)
-            .filter(|backup| images::selection_sees(&connections, backup))
-            .collect();
-        let note = format!(
-            "{original} cannot see pictures, so {} answered this turn.",
-            label(&chosen, &connections)
-        );
-        return Some(Plan {
-            primary: Some(chosen),
-            backups: Some(rest),
-            history: history.to_vec(),
-            switched_from: Some(original),
-            note: Some(note),
-        });
+        return None;
     }
-    let reason = cannot_see(&original, &images::connected_seeing_models(&connections));
-    Some(Plan {
-        primary: None,
-        backups: None,
-        history: history
+    let reason = cannot_see(
+        &label(&primary, &connections),
+        &images::connected_seeing_models(&connections),
+    );
+    Some(
+        history
             .iter()
             .map(|(role, body)| {
                 if images::has_pictures(body) {
@@ -231,9 +204,7 @@ pub fn plan(
                 }
             })
             .collect(),
-        switched_from: None,
-        note: Some(format!("{original} cannot see pictures.")),
-    })
+    )
 }
 
 pub fn browser_screen(store: &Store, result: &mut ToolExecResult) {
@@ -529,10 +500,17 @@ mod tests {
         assert!(!sent.contains("image_url"));
         assert!(sent.contains("cannot see pictures"));
         assert!(sent.contains("Claude Sonnet (Anthropic)"));
-        assert!(
-            run.notes
-                .iter()
-                .any(|note| note.contains("cannot see pictures"))
+        let note = crate::api::model_health::note(
+            &run.outcome.route,
+            None,
+            crate::api::locale::Lang::English,
+        )
+        .unwrap();
+        assert_eq!(
+            note.line.matches("cannot see pictures").count(),
+            1,
+            "{}",
+            note.line
         );
     }
 
@@ -564,12 +542,19 @@ mod tests {
             run.outcome.switched_from.as_deref(),
             Some("compatible / text-model")
         );
-        assert!(
-            run.notes
-                .iter()
-                .any(|note| note.contains("text-model cannot see pictures")
-                    && note.contains("vision-model answered"))
+        let note = crate::api::model_health::note(
+            &run.outcome.route,
+            None,
+            crate::api::locale::Lang::English,
+        )
+        .unwrap();
+        assert_eq!(
+            note.line.matches("cannot see pictures").count(),
+            1,
+            "{}",
+            note.line
         );
+        assert!(note.line.contains("Answered by"), "{}", note.line);
     }
 
     #[test]

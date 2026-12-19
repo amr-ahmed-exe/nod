@@ -3233,7 +3233,7 @@ struct InboundPictures {
     failures: Vec<String>,
 }
 
-fn inbound_pictures(doc: &Value, inbound: &Inbound) -> InboundPictures {
+fn inbound_pictures(doc: &Value, inbound: &Inbound, lang: Lang) -> InboundPictures {
     let mut found = InboundPictures {
         markers: Vec::new(),
         failures: Vec::new(),
@@ -3253,10 +3253,10 @@ fn inbound_pictures(doc: &Value, inbound: &Inbound) -> InboundPictures {
         .collect();
     for (index, file) in pictures.iter().enumerate() {
         if index >= crate::images::PER_MESSAGE {
-            found.failures.push(format!(
-                "{} more pictures were not read. Nod reads at most {} pictures with one message.",
+            found.failures.push(lang.say_n(
+                "phone.pictures_over_limit",
                 pictures.len() - index,
-                crate::images::PER_MESSAGE
+                &[("limit", &crate::images::PER_MESSAGE.to_string())],
             ));
             break;
         }
@@ -3273,8 +3273,9 @@ fn inbound_pictures(doc: &Value, inbound: &Inbound) -> InboundPictures {
                     .markers
                     .push(crate::images::register(&prepared, &name, &caption));
             }
-            Err(reason) => found.failures.push(format!(
-                "The picture \"{name}\" could not be read: {reason}"
+            Err(reason) => found.failures.push(lang.say(
+                "phone.picture_failed",
+                &[("name", &name), ("reason", &lang.localize(&reason))],
             )),
         }
     }
@@ -3309,7 +3310,7 @@ fn safe_reply_text(store: &Store, reply: &str) -> String {
 
 fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, inbound: &Inbound) {
     let channel = conversation_for(inbound);
-    let pictures = inbound_pictures(doc, inbound);
+    let pictures = inbound_pictures(doc, inbound, owner_lang(store));
     let mut body = vec![inbound.text.clone()];
     body.extend(pictures.markers.iter().cloned());
     body.extend(pictures.failures.iter().map(|line| format!("[{line}]")));
@@ -5457,7 +5458,7 @@ mod tests {
             "telegram",
             json!({ "name": "photo.jpg", "mimeType": "image/jpeg", "size": 900, "fileId": "AgAD-1" }),
         );
-        let found = inbound_pictures(&doc, &inbound);
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
         assert!(found.failures.is_empty(), "{:?}", found.failures);
         assert_eq!(found.markers.len(), 1);
         let picture = crate::images::openai_content(&found.markers[0]);
@@ -5491,7 +5492,7 @@ mod tests {
             "whatsapp",
             json!({ "name": "image.jpg", "mimeType": "image/jpeg", "size": 900, "mediaId": "9988" }),
         );
-        let found = inbound_pictures(&doc, &inbound);
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
         assert!(found.failures.is_empty(), "{:?}", found.failures);
         assert_eq!(found.markers.len(), 1);
         assert_eq!(seen.lock().unwrap().len(), 2);
@@ -5517,18 +5518,23 @@ mod tests {
             "telegram",
             json!({ "name": "IMG_1.heic", "mimeType": "image/heic", "size": 900, "fileId": "AgAD-2" }),
         );
-        let found = inbound_pictures(&doc, &inbound);
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
         assert!(found.markers.is_empty());
         assert!(
             found.failures[0].contains("no HEIC reader"),
             "{:?}",
             found.failures
         );
+        let arabic = Lang::Arabic.localize(crate::images::HEIC_NOTE);
+        assert!(
+            arabic.contains("HEIC") && arabic != crate::images::HEIC_NOTE,
+            "{arabic}"
+        );
         let tiny = picture_message(
             "telegram",
             json!({ "name": "huge.png", "mimeType": "image/png", "size": 1, "tooLarge": true, "fileId": "x" }),
         );
-        let skipped = inbound_pictures(&doc, &tiny);
+        let skipped = inbound_pictures(&doc, &tiny, Lang::English);
         assert!(skipped.markers.is_empty() && skipped.failures.is_empty());
         let unsafe_path = mock_routes(vec![(
             "/getFile",
@@ -5541,6 +5547,7 @@ mod tests {
                 "telegram",
                 json!({ "name": "a.png", "mimeType": "image/png", "size": 1, "fileId": "AgAD-3" }),
             ),
+            Lang::English,
         );
         assert!(blocked.failures[0].contains("unusable file path"));
         assert_eq!(unsafe_path.lock().unwrap().len(), 1);

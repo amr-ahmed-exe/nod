@@ -92,7 +92,7 @@ See [Your Chrome browser](/connect/personal-chrome/).
 
 ### Channels, connectors and the database
 
-- **Telegram and WhatsApp.** The original treats them as the same conversation as the app. This version answers each message on its own, with no history and no tools, and brings results and approvals to your phone. See [Telegram and WhatsApp](/use/channels/).
+- **Telegram and WhatsApp.** The original treats them as the same conversation as the app. This version answers each message on its own, with no history and no tools, reads a picture you send, and brings results and approvals to your phone. See [Telegram and WhatsApp](/use/channels/).
 - **Connected apps.** Both use Composio, through a connection service that n8n hosts by default. This version lets you point it at your own with `NOD_COMPOSIO_PROXY_URL`, and it no longer has a mode that takes a Composio key directly. See [Apps](/connect/apps/).
 - **The database.** Both use PostgreSQL. This version started on SQLite on 1 December 2026 and moved to PostgreSQL on 2 December 2026. It keeps data as documents in one module, and the desktop app starts its own PostgreSQL server in the data folder. See [Architecture](/how-it-works/architecture/).
 
@@ -123,8 +123,10 @@ Each row was checked against the original's code and docs on 18 December 2026. "
 | A Jobs page: postings, companies, CVs, a LinkedIn helper, automatic apply with approval, job-mail screening and a weekly report | Not found                                               |
 | Themes: AMOLED, Semi-AMOLED and Catppuccin Mocha                                                                                | Not found                                               |
 | A Chrome tool whose tabs are tied to one chat and one site                                                                      | The extension exists, with other limits (see above)     |
+| Model health: a failure is told apart (capacity, rate limit, used-up quota, refused key, slow start), a model that just failed rests, one with no first word in its limit gives way to the backup, **Settings > Models** shows each model with **Check now**, and a line under the reply says who answered and why | The original also moves to a backup when a request fails before the answer starts. The resting time, the first-word limit, the health list and the line under the reply were not found |
+| Nod's own fixed texts (the `/clear` reply, status steps, cards, receipts, phone messages) in the language you write, Arabic or English | Not found. Its fixed texts are English only |
 
-Both versions also have bots, artifacts, a Claude plan through Claude Code, built-in skills, `@` tags for bots, and editing of CSV and Excel files in the file panel. The original ships 31 task guides. This version ships 37 task recipes that you can turn off one by one. The two sets and the two sheet editors were built separately and differ in detail.
+Both versions also have bots, artifacts, a Claude plan through Claude Code, built-in skills, `@` tags for bots, backup models, and editing of CSV and Excel files in the file panel. Both send pictures you attach to a model that can see them and skip a backup that can't. This version reads PNG, JPEG, WebP, GIF and BMP, not HEIC, and it also reads photos sent from Telegram and WhatsApp and a screenshot of its private browser. The original ships 31 task guides. This version ships 37 task recipes that you can turn off one by one. The two sets and the two sheet editors were built separately and differ in detail.
 
 ## What the original has that this version doesn't
 
@@ -133,7 +135,6 @@ Both versions also have bots, artifacts, a Claude plan through Claude Code, buil
 | Computer use: native apps on your computer                                                              | Not available. **Settings → Computer use** still shows the original's switch, and it does nothing | No plan yet                                                                        |
 | A saved login or card used in the browser (`sign_in`, `pay`), and handing the browser to you to sign in | Nod's browser never enters a saved secret                                                         | Left out for now. No plan yet                                                      |
 | Browser file downloads and uploads                                                                      | Not available                                                                                     | No plan yet                                                                        |
-| Reading images and screenshots                                                                          | The model gets an image's name and path, not the picture                                          | No plan yet                                                                        |
 | Background work Nod starts on its own: reading apps on a timer, prepared drafts and nudges              | Only your schedules start work without a message                                                  | No plan yet                                                                        |
 | Telegram and WhatsApp as the same conversation, and a WhatsApp QR link                                  | One answer for each message, Cloud API only                                                       | No plan yet. The original's link retry and resume fixes don't apply without a link |
 | A Vault key with rotation                                                                               | Windows DPAPI on Windows, and file permissions on Linux                                           | No plan yet                                                                        |
@@ -154,11 +155,12 @@ This list is current for 0.4.9. Items marked _live test_ are watched in the live
 - **Some app tools look like reads.** Nod treats a connected-app tool as a read from its name. A small number of tools have read-like names and can still change something. Six were known at the last check.
 - **A self-hosted server has fewer command features.** It has no background commands, every command waits on a card and can use the internet, and **Run commands without asking** isn't offered.
 - **Browser work asks more often than the original.** That is the price of fixed rules.
-- **Replies can mix languages.** When you ask in English about mail written in Arabic, the reply can mix both languages. _Live test._
-- **The first reply can be slow.** The wait depends on the model provider. One provider took 20 to 45 seconds for a greeting in one live test. _Live test._
+- **Replies can mix languages.** Nod's own fixed texts follow the language you write, but the model's reply does not always. When you ask in English about mail written in Arabic, the reply can mix both languages. _Live test._
+- **Replies can be slow.** The wait depends mostly on the model provider. In the latest live run a greeting took 4 seconds, summarising three mails 31 seconds, the mail reply card 41 seconds and a Word report 57 seconds, which showed no approval card. One provider earlier took 20 to 45 seconds for a greeting. The line under a slow reply says how long the model took to start and how long Nod's own part took. _Live test._
+- **Nod's private Chromium runs without its own sandbox.** The private browser always starts Chromium with `--no-sandbox`, on the desktop and on a self-hosted server: its container settings (`src/providers/container-browser/config.ts`) turn the sandbox off and nothing turns it on. The container is the boundary. It runs as a non-root user with every Linux capability dropped, no new privileges, a read-only file system, a process limit, a memory limit and a private network, so an escape from Chromium would land in that container, not on the host. The original does the same, with the same flag and the same container settings. Your own Chrome is not affected, because Nod's extension runs inside Chrome's own sandbox.
 - **The Linux stack hasn't been run end to end.** CI runs the Rust tests on Linux, but nobody has run the whole self-hosted Compose stack with a real workspace and browser yet.
 - **Saved values on Linux aren't encrypted with their own key.** The data folder, the host account and the backups are the boundary. See [Vault](/trust/vault/).
-- **Telegram and WhatsApp are limited.** No history, no tools and no files, so use the app for real work.
+- **Telegram and WhatsApp are limited.** No history, no tools and no files except the pictures you send, so use the app for real work.
 
 ## What is planned
 

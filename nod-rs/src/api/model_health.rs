@@ -1,3 +1,4 @@
+use super::locale::Lang;
 use crate::db::Store;
 use crate::util::{iso, now, parse_iso};
 use serde_json::{Map, Value, json};
@@ -32,6 +33,7 @@ pub enum Kind {
     ServerError,
     TooSlow,
     Other,
+    NoPictures,
 }
 
 impl Kind {
@@ -47,6 +49,7 @@ impl Kind {
             Kind::ServerError => "server_error",
             Kind::TooSlow => "too_slow",
             Kind::Other => "other",
+            Kind::NoPictures => "no_pictures",
         }
     }
 
@@ -84,7 +87,7 @@ impl Kind {
             Kind::RateLimited | Kind::ServerError => 30,
             Kind::Network => 20,
             Kind::QuotaUsed | Kind::KeyRefused | Kind::ModelGone => 600,
-            Kind::ContextTooLong | Kind::Other => return None,
+            Kind::ContextTooLong | Kind::Other | Kind::NoPictures => return None,
         };
         Some(Duration::from_secs(seconds))
     }
@@ -101,6 +104,23 @@ impl Kind {
             Kind::ServerError => "had a server error",
             Kind::TooSlow => "was too slow to start",
             Kind::Other => "failed",
+            Kind::NoPictures => "cannot see pictures",
+        }
+    }
+
+    fn sentence_key(self) -> &'static str {
+        match self {
+            Kind::AtCapacity => "health.kind.at_capacity",
+            Kind::RateLimited => "health.kind.rate_limited",
+            Kind::QuotaUsed => "health.kind.quota_used",
+            Kind::KeyRefused => "health.kind.key_refused",
+            Kind::ModelGone => "health.kind.model_gone",
+            Kind::ContextTooLong => "health.kind.context_too_long",
+            Kind::Network => "health.kind.network",
+            Kind::ServerError => "health.kind.server_error",
+            Kind::TooSlow => "health.kind.too_slow",
+            Kind::Other => "health.kind.other",
+            Kind::NoPictures => "health.kind.no_pictures",
         }
     }
 }
@@ -730,6 +750,7 @@ pub struct Route {
     pub sent_at: Option<Instant>,
     pub first_word: Option<Duration>,
     pub tokens_per_second: Option<f64>,
+    pub pictures_unseen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -749,34 +770,76 @@ fn seconds(duration: Duration) -> u64 {
 }
 
 impl Skip {
-    fn sentence(&self) -> String {
+    fn said(&self, lang: Lang) -> String {
         match (self.kind, self.limit) {
-            (Kind::TooSlow, Some(limit)) => {
-                format!("{} took more than {} s to start", self.name, seconds(limit))
-            }
-            _ => format!("{} {}", self.name, self.kind.phrase()),
+            (Kind::TooSlow, Some(limit)) => lang.say(
+                "health.too_slow_limit",
+                &[
+                    ("name", self.name.as_str()),
+                    ("seconds", &seconds(limit).to_string()),
+                ],
+            ),
+            _ => lang.say(self.kind.sentence_key(), &[("name", self.name.as_str())]),
         }
+    }
+
+    fn sentence(&self) -> String {
+        self.said(Lang::English)
     }
 }
 
-pub fn note(route: &Route, own: Option<Duration>) -> Option<Note> {
+pub fn note(route: &Route, own: Option<Duration>, lang: Lang) -> Option<Note> {
     let answered_by = route.answered_by.as_str();
+    let unseen = |line: String| {
+        if route.pictures_unseen {
+            format!(
+                "{line} {}",
+                lang.say("health.unseen", &[("model", answered_by)])
+            )
+        } else {
+            line
+        }
+    };
     if !route.skipped.is_empty() {
-        let skipped: Vec<String> = route.skipped.iter().map(Skip::sentence).collect();
+        let skipped: Vec<String> = route.skipped.iter().map(|skip| skip.said(lang)).collect();
         return Some(Note {
-            line: format!("{}. Answered by {answered_by}.", skipped.join(", ")),
+            line: unseen(lang.say(
+                "health.switched",
+                &[
+                    ("skipped", &skipped.join(&lang.say("health.join", &[]))),
+                    ("model", answered_by),
+                ],
+            )),
             kind: "switched",
         });
     }
-    let waited = route.first_word?;
-    if waited.as_millis() < u128::from(NOTE_MS) {
+    let waited = route
+        .first_word
+        .filter(|waited| waited.as_millis() >= u128::from(NOTE_MS));
+    if waited.is_none() && !route.pictures_unseen {
         return None;
     }
+    let Some(waited) = waited else {
+        return Some(Note {
+            line: lang.say("health.unseen", &[("model", answered_by)]),
+            kind: "switched",
+        });
+    };
     let own = own.map_or(String::new(), |own| {
-        format!("; Nod’s own part took {:.1} s", own.as_secs_f64())
+        lang.say(
+            "health.own",
+            &[("seconds", &format!("{:.1}", own.as_secs_f64()))],
+        )
     });
     Some(Note {
-        line: format!("{answered_by} took {} s to start{own}.", seconds(waited)),
+        line: unseen(lang.say(
+            "health.slow",
+            &[
+                ("model", answered_by),
+                ("seconds", &seconds(waited).to_string()),
+                ("own", &own),
+            ],
+        )),
         kind: "slow",
     })
 }
@@ -785,10 +848,28 @@ pub fn status_line(skip: &Skip, next: &str) -> String {
     format!("{}. Trying {next}.", skip.sentence())
 }
 
+const NO_BACKUP_ADVICE: &str = "No backup model is chosen, so Nod could not move to another one. Choose a backup in Settings > Models.";
+const SKIPPED_RECENTLY: &str = "It failed a moment ago, so Nod skipped it for now.";
+
 pub fn no_backup_advice(kind: Kind) -> Option<&'static str> {
-    matches!(kind, Kind::AtCapacity | Kind::RateLimited | Kind::ServerError).then_some(
-        "No backup model is chosen, so Nod could not move to another one. Choose a backup in Settings > Models.",
+    matches!(
+        kind,
+        Kind::AtCapacity | Kind::RateLimited | Kind::ServerError
     )
+    .then_some(NO_BACKUP_ADVICE)
+}
+
+pub fn skipped_recently() -> &'static str {
+    SKIPPED_RECENTLY
+}
+
+pub fn localize_error(error: &str, lang: Lang) -> String {
+    if lang == Lang::English {
+        return error.to_string();
+    }
+    error
+        .replace(NO_BACKUP_ADVICE, &lang.say("health.no_backup", &[]))
+        .replace(SKIPPED_RECENTLY, &lang.say("health.skipped_recently", &[]))
 }
 
 type Notes = Mutex<HashMap<String, Note>>;
@@ -1167,7 +1248,7 @@ mod tests {
             ..Route::default()
         };
         assert_eq!(
-            note(&route, None).unwrap().line,
+            note(&route, None, Lang::English).unwrap().line,
             "DeepSeek is at capacity. Answered by MiMo."
         );
         let late = Route {
@@ -1180,7 +1261,7 @@ mod tests {
             ..Route::default()
         };
         assert_eq!(
-            note(&late, None).unwrap().line,
+            note(&late, None, Lang::English).unwrap().line,
             "A took more than 40 s to start. Answered by B."
         );
         let slow = Route {
@@ -1189,7 +1270,9 @@ mod tests {
             ..Route::default()
         };
         assert_eq!(
-            note(&slow, Some(Duration::from_millis(400))).unwrap().line,
+            note(&slow, Some(Duration::from_millis(400)), Lang::English)
+                .unwrap()
+                .line,
             "Kimi took 24 s to start; Nod’s own part took 0.4 s."
         );
         let quick = Route {
@@ -1197,6 +1280,55 @@ mod tests {
             first_word: Some(Duration::from_millis(900)),
             ..Route::default()
         };
-        assert_eq!(note(&quick, None), None);
+        assert_eq!(note(&quick, None, Lang::English), None);
+    }
+    #[test]
+    fn the_status_line_and_the_note_follow_the_chat_language() {
+        let skip = Skip {
+            name: "DeepSeek".to_string(),
+            kind: Kind::AtCapacity,
+            limit: None,
+        };
+        let line = status_line(&skip, "MiMo");
+        assert_eq!(line, "DeepSeek is at capacity. Trying MiMo.");
+        let arabic = Lang::Arabic.localize(&line);
+        assert_ne!(arabic, line);
+        assert!(
+            arabic.contains("DeepSeek") && arabic.contains("MiMo"),
+            "{arabic}"
+        );
+        let route = Route {
+            answered_by: "Claude".to_string(),
+            skipped: vec![
+                Skip {
+                    name: "A".to_string(),
+                    kind: Kind::NoPictures,
+                    limit: None,
+                },
+                Skip {
+                    name: "B".to_string(),
+                    kind: Kind::TooSlow,
+                    limit: Some(Duration::from_secs(40)),
+                },
+            ],
+            ..Route::default()
+        };
+        let english = note(&route, None, Lang::English).unwrap().line;
+        assert_eq!(
+            english,
+            "A cannot see pictures, B took more than 40 s to start. Answered by Claude."
+        );
+        let arabic = note(&route, None, Lang::Arabic).unwrap().line;
+        assert!(
+            arabic.contains("Claude") && arabic.contains("40"),
+            "{arabic}"
+        );
+        assert!(
+            !arabic.contains("Answered by") && !arabic.contains("cannot see"),
+            "{arabic}"
+        );
+        let advice = localize_error(&format!("DeepSeek: busy. {NO_BACKUP_ADVICE}"), Lang::Arabic);
+        assert!(!advice.contains("Choose a backup"), "{advice}");
+        assert!(advice.contains("DeepSeek: busy."), "{advice}");
     }
 }

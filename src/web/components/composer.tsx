@@ -56,13 +56,16 @@ import { ownedArtifactUrl } from '../lib/attachment-url';
 import { useArtifactDrawer } from './artifact-context';
 import { usePageData } from '../hooks/use-page-data';
 import { useVoiceRecorder } from '../hooks/use-voice-recorder';
-import { MicrophonePicker, VoiceRecorder, VoiceSetup } from './voice-recorder';
+import { MicrophonePicker, VoiceSetup } from './voice-recorder';
 import { MessageQuote } from './message';
 const MentionPicker = lazy(() =>
   import('./bot-mentions').then((module) => ({ default: module.MentionPicker })),
 );
 const SlashPicker = lazy(() =>
   import('./slash-commands').then((module) => ({ default: module.SlashPicker })),
+);
+const VoiceRecorder = lazy(() =>
+  import('./voice-recording').then((module) => ({ default: module.VoiceRecorder })),
 );
 
 interface DraftAttachment {
@@ -1284,18 +1287,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div className="composer-tools">
           <div className="composer-left">
             {active && hasRecording && (
-              <VoiceRecorder
-                recorder={recorder}
-                sending={sendingAudio}
-                preparing={sendingAudio && preparingAudio}
-                progress={audioProgress}
-                onCancel={cancelAudioSetup}
-                onDiscard={() => {
-                  cancelAudioSetup();
-                  recorder.discard();
-                  focus();
-                }}
-              />
+              <Suspense fallback={null}>
+                <VoiceRecorder
+                  recorder={recorder}
+                  sending={sendingAudio}
+                  preparing={sendingAudio && preparingAudio}
+                  progress={audioProgress}
+                  onCancel={cancelAudioSetup}
+                  onDiscard={() => {
+                    cancelAudioSetup();
+                    recorder.discard();
+                    focus();
+                  }}
+                />
+              </Suspense>
             )}
             <input
               ref={fileInput}
