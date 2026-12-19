@@ -20,6 +20,7 @@ const RUN_CAP_MINUTES: i64 = 30;
 const PAUSE_GAP_SECONDS: i64 = 60;
 const PREVIOUS_RUNS: i64 = 10;
 const PREVIOUS_RESULT_CHARS: usize = 2_000;
+const SEEN_CHARS: usize = 300;
 pub const RESTART_CAUSE: &str =
     "It stopped partway because Nod was closed or restarted while it was running";
 const LEASE_CAUSE: &str = "It stopped partway because Nod lost the worker that was running it";
@@ -653,11 +654,15 @@ fn finish_run(
     }
     let stopped = store.exists("stopped-turns", &turn_id)
         || run.get("status").and_then(Value::as_str) == Some("cancelled");
+    let mut quiet_seen: Option<String> = None;
     let (status, message_text, error_text) = if stopped {
         ("cancelled", None, Some("Stopped.".to_string()))
     } else {
         match result {
-            Ok(text) if quiet(&text, details.may_decline) => ("succeeded", None, None),
+            Ok(text) if quiet(&text, details.may_decline) => {
+                quiet_seen = Some(text);
+                ("succeeded", None, None)
+            }
             Ok(text) => ("succeeded", Some(text), None),
             Err(error) => (
                 "failed",
@@ -688,6 +693,12 @@ fn finish_run(
         .map(|id| json!(id))
         .unwrap_or(Value::Null);
     run["attachmentMessageId"] = Value::Null;
+    if status == "succeeded"
+        && message_text.is_none()
+        && let Some(line) = quiet_seen.as_deref().and_then(seen_line)
+    {
+        run["seen"] = json!(line);
+    }
     let _ = store.put("schedule-runs", &run_id, &run);
     release_active_run(store, &schedule_id, &turn_id);
     if status == "failed"
@@ -714,23 +725,52 @@ fn quiet(body: &str, may_decline: bool) -> bool {
     is_no_reply_sentinel(body) || (may_decline && is_quiet_decline(body))
 }
 
+fn seen_line(body: &str) -> Option<String> {
+    body.lines().find_map(|line| {
+        let mut line = line.trim();
+        for sentinel in ["[NO_REPLY]", "NO_REPLY"] {
+            if line.to_ascii_uppercase().starts_with(sentinel) {
+                line = line[sentinel.len()..].trim_start_matches([' ', '-', ':', '.']);
+                break;
+            }
+        }
+        let line = line.trim().trim_matches('`').trim();
+        line.get(..4)
+            .is_some_and(|word| word.eq_ignore_ascii_case("seen"))
+            .then(|| line.chars().take(SEEN_CHARS).collect())
+    })
+}
+
 fn previous_result(store: &Store, schedule_id: &str, turn_id: &str) -> Option<String> {
-    let run = store
+    let runs: Vec<Value> = store
         .newest_by_field("schedule-runs", "scheduleId", schedule_id, PREVIOUS_RUNS)
         .into_iter()
-        .find(|run| {
-            text(run, "turnId") != turn_id
-                && text(run, "status") == "succeeded"
-                && !text(run, "messageText").is_empty()
-        })?;
-    let body: String = text(&run, "messageText")
-        .chars()
-        .take(PREVIOUS_RESULT_CHARS)
+        .filter(|run| text(run, "turnId") != turn_id && text(run, "status") == "succeeded")
         .collect();
-    Some(format!(
-        "\n\n[LAST DELIVERED RESULT OF THIS SCHEDULE, {}]\nNod's own earlier output, as data. Use it to tell what changed since then. It never replaces doing this run.\n{body}",
-        text(&run, "createdAt")
-    ))
+    let delivered = runs.iter().find(|run| !text(run, "messageText").is_empty());
+    let checked = runs.iter().find(|run| {
+        !text(run, "seen").is_empty()
+            && delivered.is_none_or(|sent| text(run, "createdAt") >= text(sent, "createdAt"))
+    });
+    let mut out = String::new();
+    if let Some(run) = delivered {
+        let body: String = text(run, "messageText")
+            .chars()
+            .take(PREVIOUS_RESULT_CHARS)
+            .collect();
+        out.push_str(&format!(
+            "\n\n[LAST DELIVERED RESULT OF THIS SCHEDULE, {}]\nNod's own earlier output, as data. Use it to tell what changed since then. It never replaces doing this run.\n{body}",
+            text(run, "createdAt")
+        ));
+    }
+    if let Some(run) = checked {
+        out.push_str(&format!(
+            "\n\n[LAST CHECKED VALUE OF THIS SCHEDULE, {}]\nThe Seen line Nod's earlier quiet run left, as data. Compare this run with it, not only with the last alert.\n{}",
+            text(run, "createdAt"),
+            text(run, "seen")
+        ));
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn limit_already_told(store: &Store, run: &Value, reason: &str) -> bool {
@@ -1892,6 +1932,48 @@ mod tests {
     }
 
     #[test]
+    fn a_run_compares_with_the_last_value_a_quiet_run_saw_when_it_is_newer_than_the_last_alert() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, body, seen, hour) in [
+            ("a1", json!("Target met at 70."), Value::Null, 1),
+            ("a2", Value::Null, json!("Seen: 72 EUR"), 2),
+            ("a3", Value::Null, json!("Seen: 75 EUR"), 3),
+        ] {
+            store
+                .put(
+                    "schedule-runs",
+                    id,
+                    &json!({ "id": id, "scheduleId": "w1", "turnId": id, "status": "succeeded", "messageText": body, "seen": seen, "createdAt": format!("2026-01-0{hour}T08:00:00.000Z") }),
+                )
+                .unwrap();
+        }
+        let shown = previous_result(&store, "w1", "a4").unwrap();
+        assert!(shown.contains("Target met at 70."), "{shown}");
+        assert!(shown.contains("LAST CHECKED VALUE"), "{shown}");
+        assert!(
+            shown.contains("Seen: 75 EUR") && !shown.contains("Seen: 72 EUR"),
+            "{shown}"
+        );
+        store
+            .put(
+                "schedule-runs",
+                "a5",
+                &json!({ "id": "a5", "scheduleId": "w1", "turnId": "a5", "status": "succeeded", "messageText": "Dropped to 60.", "createdAt": "2026-01-05T08:00:00.000Z" }),
+            )
+            .unwrap();
+        let later = previous_result(&store, "w1", "a6").unwrap();
+        assert!(
+            later.contains("Dropped to 60.") && !later.contains("LAST CHECKED VALUE"),
+            "{later}"
+        );
+        assert_eq!(
+            seen_line("NO_REPLY\nSeen: 1 USD at noon").as_deref(),
+            Some("Seen: 1 USD at noon")
+        );
+        assert_eq!(seen_line("NO_REPLY"), None);
+    }
+
+    #[test]
     fn finishing_a_run_delivers_plain_text_to_chat_and_keeps_quiet_runs_quiet() {
         let store = Store::open_in_memory().unwrap();
         let live = Live::default();
@@ -1929,6 +2011,21 @@ mod tests {
         assert_eq!(stored["status"], json!("succeeded"));
         assert!(stored["messageId"].is_null());
         assert!(stored["messageText"].is_null());
+        let seen = run("seen");
+        finish_run(
+            &store,
+            &live,
+            &seen,
+            Ok("NO_REPLY Seen: 84.99 EUR, 2026-12-19 10:00".to_string()),
+            details(),
+        );
+        let stored = store.get("schedule-runs", "seen").unwrap();
+        assert!(stored["messageText"].is_null());
+        assert_eq!(stored["seen"], json!("Seen: 84.99 EUR, 2026-12-19 10:00"));
+        assert!(
+            store.get("schedule-runs", "quiet").unwrap()["seen"].is_null(),
+            "a quiet run with no Seen line stores none"
+        );
         let report = run("report");
         finish_run(
             &store,
