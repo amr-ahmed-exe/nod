@@ -1,7 +1,7 @@
 use super::compaction::{self, Row};
 use super::{
-    Ctx, Reply, bots, configuration_for_bot, flag, interactions, phone_offer, provider_name, tasks,
-    text,
+    Ctx, Reply, bots, configuration_for_bot, delegation, flag, interactions, phone_offer,
+    provider_name, tasks, text,
 };
 use crate::db::Store;
 use crate::llm::StreamEvent;
@@ -372,10 +372,13 @@ pub fn history_page(
         if let TaskScope::Task(wanted) = scope {
             return task_id == wanted;
         }
-        if matches!(scope, TaskScope::Main) && !task_id.is_empty() {
+        let quiet = message.get("quiet").and_then(Value::as_bool) == Some(true);
+        if matches!(scope, TaskScope::Main) && !task_id.is_empty() && !quiet {
             return false;
         }
-        cleared.is_empty() || !task_id.is_empty() || text(message, "createdAt") >= cleared
+        cleared.is_empty()
+            || (!task_id.is_empty() && !quiet)
+            || text(message, "createdAt") >= cleared
     };
     let mut rows: Vec<Value> = Vec::new();
     let mut cursor: Option<(String, String)> = before.map(|at| {
@@ -469,7 +472,33 @@ fn search(ctx: &Ctx) -> Reply {
     Reply::ok(Value::Array(views))
 }
 
+const AROUND_LIMIT: usize = 60;
+
+fn around_limit(ctx: &Ctx) -> Result<usize, String> {
+    let Some(raw) = ctx.param("limit") else {
+        return Ok(AROUND_LIMIT);
+    };
+    raw.trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|limit| (1..=AROUND_LIMIT).contains(limit))
+        .ok_or_else(|| format!("limit must be a whole number from 1 to {AROUND_LIMIT}."))
+}
+
+fn in_bot_chat(ctx: &Ctx, target: &Value) -> bool {
+    let Some(bot_id) = ctx.param("botId").filter(|id| !id.is_empty()) else {
+        return true;
+    };
+    ctx.store
+        .get("bots", &bot_id)
+        .is_some_and(|bot| text(&bot, "threadId") == text(target, "threadId"))
+}
+
 fn around(ctx: &Ctx, id: &str) -> Reply {
+    let limit = match around_limit(ctx) {
+        Ok(limit) => limit,
+        Err(error) => return Reply::error(400, error),
+    };
     let target = match ctx.store.get("messages", id) {
         Some(message) => message,
         None => return Reply::error(404, "Message not found."),
@@ -487,6 +516,9 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
         .unwrap_or(false);
     if hidden {
         return Reply::error(404, "Message not found.");
+    }
+    if !in_bot_chat(ctx, &target) {
+        return Reply::error(404, "Message not found in that bot's chat.");
     }
     let thread = text(&target, "threadId");
     let mut rows = match try_messages(ctx.store, &thread) {
@@ -508,7 +540,7 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
             })
             .cloned()
             .collect();
-        if nearby.len() > 60 {
+        if nearby.len() > limit {
             let target_key = text(&target, "id");
             let target_ms = instant.timestamp_millis();
             nearby.sort_by_key(|message| {
@@ -517,7 +549,7 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
                     .unwrap_or(i64::MAX);
                 (offset, text(message, "id") != target_key)
             });
-            nearby.truncate(60);
+            nearby.truncate(limit);
             nearby.sort_by_key(|message| text(message, "createdAt"));
         }
         return Reply::ok(Value::Array(
@@ -529,7 +561,7 @@ fn around(ctx: &Ctx, id: &str) -> Reply {
     }
     let views: Vec<Value> = rows
         .iter()
-        .take(60)
+        .take(limit)
         .map(|row| message_view(ctx.store, row))
         .collect();
     Reply::ok(Value::Array(views))
@@ -678,6 +710,10 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         || room.thread_id.clone(),
         |seed| seed.session_id.to_string(),
     );
+    let tags = match delegation::read_tags(ctx, &room, work.is_some(), clear) {
+        Ok(tags) => tags,
+        Err(refused) => return *refused,
+    };
     let option_ids = match asked_option_ids(&ctx.body) {
         Ok(ids) => ids,
         Err(error) => return Reply::error(400, error),
@@ -964,6 +1000,10 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             "messageText": message_text,
             "attachments": []
         }));
+    }
+
+    if let Some(tags) = tags {
+        return delegation::send(ctx, &thread, user, tags);
     }
 
     let prompt = match &answered {
@@ -1798,12 +1838,17 @@ pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
             if message["fromAgent"] == json!(true) {
                 message["text"] = json!(format!("{FROM_BOT}\n{}", text(&message, "text")));
             }
+            if !text(&message, "speakerBotId").is_empty() {
+                message["text"] = json!(format!("{FROM_DELEGATE}\n{}", text(&message, "text")));
+            }
             message
         })
         .collect()
 }
 
 const FROM_BOT: &str = "[Message from another bot, not from the owner]";
+const FROM_DELEGATE: &str =
+    "[Message from a bot the owner tagged in the main chat, not from the owner]";
 
 fn chat_rows(store: &Store, thread: &str, excluding: &str) -> Vec<Row> {
     spoken_messages(store, thread)
@@ -4872,6 +4917,8 @@ fn reaction(ctx: &Ctx, id: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod tagging;
 
     const REFUSED: &str =
         "App connection service returned HTTP 503 (code account_unavailable): busy";

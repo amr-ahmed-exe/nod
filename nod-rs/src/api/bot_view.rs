@@ -160,7 +160,10 @@ pub fn summary(store: &Store, bot: &Value, work: &Work) -> Value {
         store
             .newest_in_thread("messages", &thread, RECENT_MESSAGES)
             .into_iter()
-            .filter(|message| visible_after(message, &cleared))
+            .filter(|message| {
+                visible_after(message, &cleared)
+                    && message.get("quiet").and_then(Value::as_bool) != Some(true)
+            })
             .collect()
     };
     let (status, question) = if thread.is_empty() {

@@ -395,6 +395,9 @@ impl<'a> Snapshot<'a> {
         if let Some(finish_id) = finish_message_id {
             view["finishMessageId"] = json!(finish_id);
         }
+        if let Some(delegation) = super::delegation::view(self.store, task) {
+            view["delegation"] = delegation;
+        }
         let unread = self.unread(task);
         if unread > 0 {
             view["unread"] = json!(unread);
