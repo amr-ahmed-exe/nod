@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalState, MessageApproval } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 import { ChoiceBadge, ChoiceCopy } from './choice';
 import { AlertCircle, ArrowDown, Check, LoaderCircle, X } from './common-icons';
 import { ServiceLogo } from './service-logo';
@@ -31,7 +32,9 @@ export function ActionCard({
         <>
           <header className="action-card-header">
             {logo}
-            <h3 className="action-card-title">{title}</h3>
+            <h3 className="action-card-title" dir="auto">
+              {title}
+            </h3>
           </header>
           <div className="action-card-divider" aria-hidden="true" />
         </>
@@ -51,6 +54,7 @@ export function ApprovalFields({
   body?: string;
   bodyCut?: boolean;
 }) {
+  const language = useChatLanguage();
   return (
     <>
       <dl className="action-card-fields">
@@ -66,9 +70,7 @@ export function ApprovalFields({
           {body}
         </div>
       )}
-      {bodyCut && (
-        <p className="action-card-cut">Only the start is shown. The rest is included too.</p>
-      )}
+      {bodyCut && <p className="action-card-cut">{chatText(language, 'card.cut')}</p>}
     </>
   );
 }
@@ -133,39 +135,42 @@ function ApprovalStatus({
   sends?: boolean;
   notRun?: boolean;
 }) {
+  const language = useChatLanguage();
   return (
     <span className="action-card-status" data-state={state} role="status">
       {state === 'working' && <LoaderCircle size={16} className="spin" aria-hidden="true" />}
       {state === 'done' && <Check size={16} aria-hidden="true" />}
       {state === 'declined' && <X size={16} aria-hidden="true" />}
-      {state === 'working'
-        ? sends
-          ? 'Sending…'
-          : 'Working…'
-        : state === 'done'
+      {chatText(
+        language,
+        state === 'working'
           ? sends
-            ? 'Sent'
-            : 'Done'
-          : state === 'declined'
-            ? 'Cancelled'
-            : notRun
-              ? 'Not run'
-              : 'Expired'}
+            ? 'card.sending'
+            : 'card.working'
+          : state === 'done'
+            ? sends
+              ? 'card.sent'
+              : 'card.done'
+            : state === 'declined'
+              ? 'card.cancelled'
+              : notRun
+                ? 'card.not_run'
+                : 'card.expired',
+      )}
     </span>
   );
 }
 
 function UncertainNote({ app }: { app: string }) {
+  const language = useChatLanguage();
+  const named = app || chatText(language, 'card.the_app');
   return (
     <div className="action-card-note" role="status">
       <p className="action-card-note-title">
         <AlertCircle size={16} aria-hidden="true" />
-        May have run
+        {chatText(language, 'card.may_have_run')}
       </p>
-      <p>
-        {app || 'The app'} didn’t confirm it, and Nod won’t retry it. Check {app || 'the app'}{' '}
-        before trying again.
-      </p>
+      <p dir="auto">{chatText(language, 'card.no_confirm', { app: named })}</p>
     </div>
   );
 }
