@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod browser_bridge;
+pub mod chrome;
 pub mod confined;
 pub mod errors;
 pub mod health;
