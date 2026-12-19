@@ -8,7 +8,7 @@ Use when the owner looks for work, asks about postings, applications, interviews
 Steps
 
 1. Read the built-in steps first: jobs guide, then the topic that fits (setup, scan, evaluate, cv-pdf, companies, apply, referral, mail, weekly). Run jobs setup_status. If the profile or CV is missing, ask for the CV file and the target roles, places, salary floor and deal-breakers. Save them with the jobs tool in work the owner started.
-2. Find postings: jobs sources, then careers for company pages the owner names, telegram for saved channels, and web_search for new ones. Add them with jobs import. Never open or fetch anything on a professional-network site.
+2. Find postings: jobs sources, then careers for company pages the owner names, telegram for saved channels, and web_search for new ones. Add them with jobs import. Never open or fetch a professional-network site on your own. When the owner asks you to open one in their own Chrome, read it there as they asked and keep to what they asked for.
 3. Score what is new with jobs list and posting_update: fit 0 to 5 with one line of why, the real requirement gaps and the salary or place mismatch. Skip clear misses and say why.
 4. For the shortlist, tailor the CV text to the posting without inventing experience, save the PDF with the jobs tool, and draft a short cover note in the posting's language.
 5. People and referrals: use jobs person_update and draft_prepare for people the owner knows. Messages are drafts.

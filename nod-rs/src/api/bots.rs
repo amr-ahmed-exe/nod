@@ -860,7 +860,11 @@ fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<S
     let mut sections = vec![
         HOW_YOU_WORK.to_string(),
         WORKSPACE_CAPABILITIES.to_string(),
-        what_nod_can_do(super::local_files::tool_available(store), role == "main"),
+        what_nod_can_do(
+            super::local_files::tool_available(store),
+            super::chrome_tool::offered_to(store, true),
+            role == "main",
+        ),
         format!(
             "[CONVERSATION]\n{CONVERSATION_STYLE} {CONVERSATION_LANGUAGE} {SOURCE_WORDING} Use the owner's name only if they stated it."
         ),
@@ -1023,7 +1027,7 @@ Answer \"what can you do\" from this map, adjusted to what is connected here: fo
 - Research the web, pages and PDFs.\n\
 - Write documents, sheets, code, charts and pages in its own workspace, and share files.\n\
 - Read and act in connected apps such as Gmail, Calendar, Slack, Notion and Linear, plus community apps and MCP servers.\n\
-- Click, type and fill forms in Nod's own browser and sign in there with Vault logins; each step that changes something asks the owner first, and a Vault card pays only after the owner approves that one payment. Nod's browser is separate from the owner's: it doesn't share their tabs, cookies or sign-ins, so a site may need signing in again there. Nod can't act in the owner's own browser; when asked to, explain that and offer Nod's browser.\n\
+- Click, type and fill forms in Nod's own browser and sign in there with Vault logins; each step that changes something asks the owner first, and a Vault card pays only after the owner approves that one payment. Nod's browser is separate from the owner's: it doesn't share their tabs, cookies or sign-ins, so a site may need signing in again there. Nod works in the owner's own browser only with the chrome tool: on Windows desktop the owner can turn on \"Use my own Chrome\" in Settings > Computer use. When asked to use their own browser and the chrome tool is not offered, say that and offer Nod's browser.\n\
 - Run work later or on a schedule and track longer work as tasks.\n\
 - Remember lasting facts from the owner's own messages.\n\
 - Chat from Telegram and WhatsApp, and take voice recordings and read replies aloud in the Nod app.\n\
@@ -1033,9 +1037,10 @@ Limits to state when asked: actions beyond reading run only when the owner's wor
 const BOTS_LINE_MAIN: &str = "- Add bots, helpers for one job such as bills or travel, each with its own chat, avatar, model and instructions; create, change or remove them with the `bots` tool.";
 const BOTS_LINE_OTHER: &str = "In this bot's chat, answer as this bot: lead with what its job covers, then say it can use the same apps and tools as Nod.";
 const DEVICE_LOCAL: &str = "Device access: in work the owner starts here, you can work with files on the owner's computer with the local_files tools. Computer use is not a tool in this build, so do not offer to operate apps on the computer.";
+const CHROME_OFFERED: &str = "The chrome tool is available in this chat now: use it when the owner asks for their own Chrome, tabs or signed-in sites.";
 const DEVICE_REMOTE: &str = "Device access: this runtime cannot reach the owner's computer. Local files work only in the Nod desktop app once the owner turns them on, so say that they work there, not that Nod can't do them.";
 
-fn what_nod_can_do(local_files: bool, main_bot: bool) -> String {
+fn what_nod_can_do(local_files: bool, chrome: bool, main_bot: bool) -> String {
     let access = if local_files {
         DEVICE_LOCAL
     } else {
@@ -1046,7 +1051,12 @@ fn what_nod_can_do(local_files: bool, main_bot: bool) -> String {
     } else {
         BOTS_LINE_OTHER
     };
-    format!("{WHAT_NOD_CAN_DO}\n{bots}\n{access}")
+    let chrome = if chrome {
+        format!("\n{CHROME_OFFERED}")
+    } else {
+        String::new()
+    };
+    format!("{WHAT_NOD_CAN_DO}\n{bots}\n{access}{chrome}")
 }
 
 pub fn accessible_notes(store: &Store, viewer_bot_id: &str) -> Vec<(String, Value)> {
@@ -3078,8 +3088,13 @@ mod tests {
 
     #[test]
     fn the_capability_map_lists_only_what_this_build_does_and_matches_device_access() {
-        let local = what_nod_can_do(true, true);
-        let remote = what_nod_can_do(false, false);
+        let local = what_nod_can_do(true, false, true);
+        let remote = what_nod_can_do(false, false, false);
+        let with_chrome = what_nod_can_do(false, true, true);
+        assert!(!local.contains("chrome tool is available"));
+        assert!(with_chrome.contains("chrome tool is available"));
+        assert!(local.contains("Use my own Chrome"));
+        assert!(!local.contains("can't act in the owner's own browser"));
         assert!(local.contains("with the local_files tools"));
         assert!(!local.contains("cannot reach the owner's computer"));
         assert!(remote.contains("cannot reach the owner's computer"));

@@ -211,6 +211,7 @@ pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
 
 pub(super) fn stop_work(store: &Store, live: &Live, thread: &str) -> usize {
     let cancelled = cancel_thread_turns(store, thread);
+    super::workspace_command::forget_jobs(store, thread);
     super::workspace_command::stop_background(live, thread);
     cancelled
 }
@@ -2967,7 +2968,8 @@ pub fn build_turn_tools(
         parameters: json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." }
+                "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." },
+                "wait": { "type": "integer", "minimum": 0, "maximum": 30, "description": "With id: seconds to wait for the command to end before answering, at most 30. Use it once instead of checking again and again." }
             }
         }),
     });
@@ -3130,7 +3132,6 @@ pub fn build_turn_tools(
     });
 
     if bot_id == bots::MAIN_BOT_ID {
-        specs.push(super::job_tool::spec());
         specs.push(super::bot_tool::spec());
         specs.push(crate::llm::ToolSpec {
             name: "agent_send".to_string(),
@@ -3399,6 +3400,9 @@ fn skills_tool(
         "read" => match super::memory::skills::read(store, &name) {
             Ok(skill) => {
                 super::procedure::record_use(store, turn_id, "read", &name);
+                if name == super::job_tool::SKILL {
+                    super::job_tool::skill_read(store, thread);
+                }
                 skill_result(skill)
             }
             Err(error) => tool_error(error),
@@ -3572,6 +3576,9 @@ where
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
     let (mut tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
+        tools.push(super::job_tool::spec());
+    }
     let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);
     if task_session {
         tools.push(super::task_handoff::session_spec());
@@ -4074,7 +4081,9 @@ where
             result
         }
         "workspace_job" => {
-            super::workspace_command::status(live, thread, &req.arguments)
+            super::workspace_command::status(store, live, thread, &req.arguments, &|| {
+                store.exists("stopped-turns", turn_id)
+            })
         }
         "schedule_create" | "schedule_update" | "schedule_pause" | "schedule_resume" => {
             if is_schedule_run {

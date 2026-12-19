@@ -64,7 +64,15 @@ fn tail(output: &str) -> String {
     format!("[Earlier output was left out.]\n{kept}")
 }
 
-fn describe(fields: &str, now: DateTime<Utc>) -> Option<String> {
+pub struct Report {
+    pub text: String,
+    pub running: bool,
+}
+
+pub const MOST_WAIT_SECONDS: u64 = 30;
+const POLL_SECONDS: u64 = 2;
+
+fn describe(fields: &str, now: DateTime<Utc>) -> Option<(String, bool)> {
     let parts: Vec<&str> = fields.trim().split('|').collect();
     let [name, state, code, killed, started, finished] = parts[..] else {
         return None;
@@ -79,7 +87,8 @@ fn describe(fields: &str, now: DateTime<Utc>) -> Option<String> {
         .map(|at| at.with_timezone(&Utc))
         .filter(|at| *at > started);
     let ran = |end: DateTime<Utc>| duration_text(((end - started).num_milliseconds() + 500) / 1000);
-    Some(match (state, finished) {
+    let running = matches!(state, "running" | "created" | "restarting");
+    let line = match (state, finished) {
         ("running" | "created" | "restarting", _) => format!(
             "Background command {id} is running ({} so far, stopped at {} minutes).",
             ran(now),
@@ -103,7 +112,8 @@ fn describe(fields: &str, now: DateTime<Utc>) -> Option<String> {
             ran(end)
         ),
         _ => format!("Background command {id} ended with exit code {code}."),
-    })
+    };
+    Some((line, running))
 }
 
 impl RuntimeManager {
@@ -223,19 +233,56 @@ impl RuntimeManager {
         Ok(id)
     }
 
-    pub fn background_status(&self, thread: &str, id: Option<&str>) -> Result<String, String> {
+    pub fn background_ended(&self, thread: &str, id: &str) -> Result<Option<String>, String> {
+        if !valid_id(id) {
+            return Err("A background command id is 8 letters and digits.".to_string());
+        }
+        let target = self.workspace_target(thread)?;
+        let name = format!("{NAME_PREFIX}{id}");
+        let (line, running) = summary(&target, thread, &name, Utc::now())?;
+        Ok((!running).then_some(line))
+    }
+
+    pub fn background_wait(
+        &self,
+        thread: &str,
+        id: &str,
+        seconds: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Report, String> {
+        let until = std::time::Instant::now() + Duration::from_secs(seconds.min(MOST_WAIT_SECONDS));
+        while std::time::Instant::now() < until && !stopped() {
+            if self.background_ended(thread, id)?.is_some() {
+                break;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            std::thread::sleep(Duration::from_secs(POLL_SECONDS).min(left));
+        }
+        self.background_status(thread, Some(id))
+    }
+
+    pub fn background_status(&self, thread: &str, id: Option<&str>) -> Result<Report, String> {
         let target = self.workspace_target(thread)?;
         let now = Utc::now();
         let Some(id) = id.map(str::trim).filter(|id| !id.is_empty()) else {
             let names = listed(&target, thread, false)?;
             if names.is_empty() {
-                return Ok("No background commands in this chat.".to_string());
+                return Ok(Report {
+                    text: "No background commands in this chat.".to_string(),
+                    running: false,
+                });
             }
             let mut lines = Vec::new();
+            let mut running = false;
             for name in names.iter().take(MOST_LISTED) {
-                lines.push(summary(&target, thread, name, now)?);
+                let (line, active) = summary(&target, thread, name, now)?;
+                running |= active;
+                lines.push(line);
             }
-            return Ok(lines.join("\n"));
+            return Ok(Report {
+                text: lines.join("\n"),
+                running,
+            });
         };
         if !valid_id(id) {
             return Err(
@@ -244,13 +291,16 @@ impl RuntimeManager {
             );
         }
         let name = format!("{NAME_PREFIX}{id}");
-        let line = summary(&target, thread, &name, now)?;
+        let (line, running) = summary(&target, thread, &name, now)?;
         let logs = target.docker.run(
             &["logs", "--tail", TAIL_LINES, &name],
             Duration::from_secs(20),
             false,
         )?;
-        Ok(format!("{line}\nLast output:\n{}", tail(&logs.combined())))
+        Ok(Report {
+            text: format!("{line}\nLast output:\n{}", tail(&logs.combined())),
+            running,
+        })
     }
 
     pub fn stop_background(self: &Arc<Self>, thread: &str) {
@@ -326,7 +376,7 @@ fn summary(
     thread: &str,
     name: &str,
     now: DateTime<Utc>,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let format = format!("{FIELDS}|{{{{index .Config.Labels \"{THREAD_LABEL}\"}}}}");
     let output = target.docker.run(
         &["inspect", "-f", &format, name],
@@ -369,8 +419,15 @@ mod tests {
                 now,
             )
             .unwrap()
+            .0
         };
         assert!(line("running", 0, false, none).contains("0a1b2c3d is running (10 minutes so far"));
+        let (_, running) = describe(
+            &format!("/nod-job-0a1b2c3d|running|0|false|{started}|{none}"),
+            now,
+        )
+        .unwrap();
+        assert!(running);
         let done = line("exited", 0, false, "2026-01-01T00:00:41Z");
         assert!(
             done.contains("finished with exit code 0 after 41 seconds"),

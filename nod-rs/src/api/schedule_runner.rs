@@ -96,6 +96,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
             super::onboarding_offer::sweep(&store, &live);
             super::task_handoff::sweep(&store, &live);
             super::job_apply::sweep(&store, &live);
+            super::workspace_command::sweep_jobs(&store, &live);
             let waited_from = Utc::now();
             super::task_handoff::wait_for_work(Duration::from_secs(interval));
             if paused_while_waiting(waited_from, Utc::now(), interval) {

@@ -723,6 +723,11 @@ fn promote_main(store: &Store, owner: &str) {
     }
 }
 
+pub(super) fn has_search(store: &Store) -> bool {
+    int_field(&profile_state(store), "revision").unwrap_or(0) > 0
+        || !cv_rows(store, super::OWNER, false, None).is_empty()
+}
+
 fn setup(ctx: &Ctx) -> Reply {
     let main = cv_rows(ctx.store, ctx.owner, false, None)
         .into_iter()

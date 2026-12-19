@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-The **Jobs** page keeps your CVs, profile, postings, companies and people. Nod fills it for you in chat through one `jobs` tool, and the page shows the same records.
+The **Jobs** page keeps your CVs, profile, postings, companies and people. Nod fills it for you in chat through one `jobs` tool, and the page shows the same records. A chat gets the `jobs` tool once you have a CV or profile saved, or after Nod has read the job-hunt skill in that chat.
 
 ## Find postings
 
