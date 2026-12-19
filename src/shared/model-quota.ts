@@ -107,7 +107,7 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     !isTpm &&
     (lastStatus === '503' ||
       lastStatus === '529' ||
-      /\b(?:overloaded|at capacity|no capacity|over capacity|capacity exceeded|model is busy|server is busy)\b/i.test(
+      /\b(?:overloaded|(?:at|no|over) capacity|capacity exceeded|(?:model|server) is busy)\b/i.test(
         normalized,
       ));
   const isRateLimit =
@@ -197,10 +197,9 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
   if (isCapacity) {
     return {
       kind: 'at_capacity',
-      title: 'Model at capacity',
+      title: 'At capacity',
       sentence: `${who} is at capacity.`,
-      guidance:
-        'Try again in a moment, or choose a backup model so Nod moves to it at once next time.',
+      guidance: 'Try again soon, or choose a backup model.',
       ...base,
     };
   }

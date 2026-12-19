@@ -2701,6 +2701,7 @@ pub(super) fn workspace_tool(
     }
 }
 
+#[cfg(test)]
 pub fn build_turn_tools(
     store: &Store,
     owner_started: bool,

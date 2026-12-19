@@ -446,7 +446,6 @@ pub struct Book {
 
 pub struct Rest {
     pub kind: Kind,
-    pub left: Duration,
     pub reason: Option<String>,
 }
 
@@ -638,11 +637,10 @@ impl Book {
     pub fn resting(&self, store: &Store, model: &str) -> Option<Rest> {
         self.with(store, false, |inner| {
             let known = inner.models.get(model)?;
-            let left = known.cooling(clock())?;
+            known.cooling(clock())?;
             let trouble = known.trouble.as_ref()?;
             Some(Rest {
                 kind: trouble.kind,
-                left,
                 reason: trouble.reason.clone(),
             })
         })
@@ -708,6 +706,7 @@ impl Book {
         })
     }
 
+    #[cfg(test)]
     pub fn view_of(&self, store: &Store, model: &str) -> Value {
         self.with(store, false, |inner| match inner.models.get(model) {
             Some(known) => known.view(clock()),

@@ -90,8 +90,8 @@ export function ModelHealthSection() {
       </ul>
       {rows.length === 1 && (
         <p className="model-health-note">
-          No backup model is chosen, so if this one is at capacity Nod can’t move to another. Add one
-          above.
+          No backup model is chosen, so if this one is at capacity Nod can’t move to another. Add
+          one above.
         </p>
       )}
       <p className="model-health-note">Check now sends one tiny request, only when you click it.</p>

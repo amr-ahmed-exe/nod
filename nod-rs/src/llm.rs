@@ -5278,7 +5278,9 @@ mod tests {
         }
     }
 
-    fn answering(replies: Vec<(u16, Vec<(&'static str, &'static str)>, String)>) -> Counting {
+    type Canned = (u16, Vec<(&'static str, &'static str)>, String);
+
+    fn answering(replies: Vec<Canned>) -> Counting {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -5300,7 +5302,7 @@ mod tests {
         Counting { port, hits }
     }
 
-    fn says(text: &str) -> (u16, Vec<(&'static str, &'static str)>, String) {
+    fn says(text: &str) -> Canned {
         (
             200,
             Vec::new(),
@@ -5518,7 +5520,7 @@ mod tests {
         );
     }
 
-    fn tool_call() -> (u16, Vec<(&'static str, &'static str)>, String) {
+    fn tool_call() -> Canned {
         (
             200,
             Vec::new(),
