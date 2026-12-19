@@ -17,7 +17,11 @@ use std::thread;
 use std::time::Duration;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
-const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const AUTH_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(5)
+};
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTH_LINE_LIMIT: usize = 4096;
 const MAX_PENDING: usize = 64;
@@ -641,14 +645,14 @@ fn serve(inner: &Arc<Inner>, stream: TcpStream) {
 
 fn admit(inner: &Arc<Inner>, stream: &TcpStream) -> Option<(u64, BufReader<TcpStream>)> {
     let _ = stream.set_nodelay(true);
-    stream.set_read_timeout(Some(AUTH_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok()?;
     let mut reader = BufReader::new(stream.try_clone().ok()?);
+    reader.get_ref().set_read_timeout(Some(AUTH_TIMEOUT)).ok()?;
     let first = read_line_capped(&mut reader, AUTH_LINE_LIMIT).ok()??;
     if !inner.authentic(&first) || inner.closed.load(Ordering::SeqCst) {
         return None;
     }
-    stream.set_read_timeout(None).ok()?;
+    reader.get_ref().set_read_timeout(None).ok()?;
     let id = inner.next_connection.fetch_add(1, Ordering::SeqCst);
     let writer = Arc::new(Mutex::new(stream.try_clone().ok()?));
     let announce = Arc::clone(&writer);
@@ -899,6 +903,18 @@ mod tests {
                 .unwrap()
                 .contains(&BridgeEvent::Changed)
         );
+    }
+
+    #[test]
+    fn a_connection_that_sits_idle_longer_than_the_sign_in_wait_stays_connected() {
+        let harness = Harness::new();
+        let mut extension = harness.signed_in();
+        thread::sleep(AUTH_TIMEOUT + Duration::from_millis(600));
+        assert!(harness.bridge.status().connected);
+        let waiting = ask(&harness.bridge, Call::new("tabs", json!({})).step("late"));
+        let envelope = extension.next().unwrap();
+        extension.send(json!({"type": "response", "id": envelope["id"], "result": {"tabs": []}}));
+        assert_eq!(waiting.join().unwrap().unwrap(), json!({"tabs": []}));
     }
 
     #[test]
