@@ -1,9 +1,10 @@
 use super::approvals;
-use super::text;
+use super::locale::Lang;
+use super::{owner_language, text};
 use crate::db::{ApprovalReceipt, Store};
 use crate::llm::ToolExecResult;
 use crate::runtime::RuntimeManager;
-use crate::runtime::background::{CAP_SECONDS, MOST_RUNNING, MOST_WAIT_SECONDS};
+use crate::runtime::background::{CAP_SECONDS, EndKind, Ended, MOST_RUNNING, MOST_WAIT_SECONDS};
 use crate::runtime::workspace::{Network, WorkspaceQuery};
 use crate::server::Live;
 use crate::util::{iso_now, parse_iso};
@@ -167,37 +168,68 @@ fn on_server() -> bool {
     crate::runtime::mode::server_runtime().is_some()
 }
 
-fn internet_words(internet: Internet) -> &'static str {
-    match internet {
-        Internet::None => "It runs without internet.",
-        Internet::Registries => {
-            "It can reach package registries only (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet and similar) over HTTPS, and nothing else on the internet. Install scripts are turned off."
-        }
-        Internet::Full => "It can use the internet.",
+fn internet_words(lang: Lang, internet: Internet) -> String {
+    lang.say(
+        match internet {
+            Internet::None => "approval.command.internet_none",
+            Internet::Registries => "approval.command.internet_registries",
+            Internet::Full => "approval.command.internet_full",
+        },
+        &[],
+    )
+}
+
+fn card_summary(lang: Lang, asked: &Asked, server: bool) -> String {
+    let internet = internet_words(lang, asked.reach.internet.on(server));
+    let files = lang.say(
+        if server || asked.reach.removes_files {
+            "approval.command.files_removed"
+        } else {
+            "approval.command.files_kept"
+        },
+        &[],
+    );
+    let what = if asked.plan() {
+        lang.say_n("approval.command.plan", asked.commands.len(), &[])
+    } else if asked.background {
+        lang.say(
+            "approval.command.background",
+            &[("minutes", &(CAP_SECONDS / 60).to_string())],
+        )
+    } else {
+        lang.say("approval.command.one", &[])
+    };
+    format!("{what} {internet} {files}")
+}
+
+fn duration_words(lang: Lang, seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 90 {
+        lang.say_n("duration.seconds", seconds as usize, &[])
+    } else {
+        lang.say_n("duration.minutes", ((seconds + 30) / 60) as usize, &[])
     }
 }
 
-fn card_summary(asked: &Asked, server: bool) -> String {
-    let internet = internet_words(asked.reach.internet.on(server));
-    let files = if server || asked.reach.removes_files {
-        "It may delete, move or rename files."
-    } else {
-        "It is not meant to remove files; Nod puts back any it removes."
-    };
-    let what = if asked.plan() {
-        format!(
-            "Nod asks to run these {} commands in its private computer, not on yours, one after the other in the order shown. Each runs once, exactly as shown, and the plan stops at the first one that fails.",
-            asked.commands.len()
-        )
-    } else if asked.background {
-        format!(
-            "Nod asks to run this command in its private computer, not on yours. It runs once, exactly as shown, in the background for up to {} minutes. You can press Stop to end it.",
-            CAP_SECONDS / 60
-        )
-    } else {
-        "Nod asks to run this command in its private computer, not on yours. It runs once, exactly as shown.".to_string()
-    };
-    format!("{what} {internet} {files}")
+fn ended_note(lang: Lang, ended: &Ended) -> String {
+    let duration = duration_words(lang, ended.seconds);
+    let args = [
+        ("id", ended.id.as_str()),
+        ("code", &ended.code.to_string()),
+        ("duration", duration.as_str()),
+        ("minutes", &(CAP_SECONDS / 60).to_string()),
+    ];
+    let line = lang.say(
+        match ended.kind {
+            EndKind::Finished => "job.finished",
+            EndKind::OutOfMemory => "job.out_of_memory",
+            EndKind::TimedOut => "job.timed_out",
+            EndKind::Stopped => "job.stopped",
+            EndKind::Ended => "job.ended",
+        },
+        &args,
+    );
+    format!("{line} {}", lang.say("job.ask_output", &[]))
 }
 
 fn preview(commands: &[String]) -> String {
@@ -216,17 +248,21 @@ pub fn request(store: &Store, live: &Live, thread: &str, asked: &Asked) -> ToolE
     let server = on_server();
     let internet = asked.reach.internet.on(server);
     let preview = preview(&asked.commands);
-    let title = if asked.plan() {
-        "Run commands"
-    } else {
-        "Run command"
-    };
+    let lang = owner_language::of_thread(store, thread);
+    let title = lang.say(
+        if asked.plan() {
+            "approval.command.title_plan"
+        } else {
+            "approval.command.title"
+        },
+        &[],
+    );
     let action = approvals::request_with_preview(
         store,
         thread,
         KIND,
-        title,
-        &card_summary(asked, server),
+        &title,
+        &card_summary(lang, asked, server),
         json!({
             "threadId": thread,
             "commands": asked.commands,
@@ -471,10 +507,11 @@ pub fn sweep_jobs(store: &Store, live: &Live) {
         if busy && !old {
             continue;
         }
-        match runtime.background_ended(&thread, &id) {
+        match runtime.background_ended_facts(&thread, &id) {
             Ok(None) if !old => {}
-            Ok(Some(line)) => {
-                if note_chat(store, &thread, &format!("{line} Ask me for its output.")) {
+            Ok(Some(ended)) => {
+                let lang = owner_language::of_thread(store, &thread);
+                if note_chat(store, &thread, &ended_note(lang, &ended)) {
                     noted = true;
                 }
                 store.delete(WATCHES, &id);
@@ -1334,7 +1371,7 @@ mod tests {
 
     #[test]
     fn attack_the_registries_card_promises_nothing_else_while_the_list_holds_a_fetch_relay() {
-        let words = internet_words(Internet::Registries);
+        let words = internet_words(Lang::English, Internet::Registries);
         assert!(words.contains("nothing else on the internet"));
         assert!(
             !crate::runtime::registries::HOSTS.contains(&"proxy.golang.org"),

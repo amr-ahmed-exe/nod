@@ -42,6 +42,62 @@ fn label_filter(thread: &str) -> String {
     format!("label={THREAD_LABEL}={thread}")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndKind {
+    Finished,
+    OutOfMemory,
+    TimedOut,
+    Stopped,
+    Ended,
+}
+
+pub struct Ended {
+    pub id: String,
+    pub kind: EndKind,
+    pub code: i64,
+    pub seconds: i64,
+}
+
+fn ended_facts(fields: &str) -> Option<Ended> {
+    let parts: Vec<&str> = fields.trim().split('|').collect();
+    let [name, state, code, killed, started, finished] = parts[..] else {
+        return None;
+    };
+    if matches!(state, "running" | "created" | "restarting") {
+        return None;
+    }
+    let id = name.trim_start_matches('/').strip_prefix(NAME_PREFIX)?;
+    let code: i64 = code.parse().ok()?;
+    let started = DateTime::parse_from_rfc3339(started)
+        .ok()?
+        .with_timezone(&Utc);
+    let finished = DateTime::parse_from_rfc3339(finished)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+        .filter(|at| *at > started);
+    let (kind, seconds) = match finished {
+        Some(end) => (
+            if killed == "true" {
+                EndKind::OutOfMemory
+            } else if code == TIMED_OUT {
+                EndKind::TimedOut
+            } else if code == STOPPED {
+                EndKind::Stopped
+            } else {
+                EndKind::Finished
+            },
+            ((end - started).num_milliseconds() + 500) / 1000,
+        ),
+        None => (EndKind::Ended, 0),
+    };
+    Some(Ended {
+        id: id.to_string(),
+        kind,
+        code,
+        seconds,
+    })
+}
+
 fn duration_text(seconds: i64) -> String {
     let seconds = seconds.max(0);
     if seconds < 90 {
@@ -243,6 +299,16 @@ impl RuntimeManager {
         Ok((!running).then_some(line))
     }
 
+    pub fn background_ended_facts(&self, thread: &str, id: &str) -> Result<Option<Ended>, String> {
+        if !valid_id(id) {
+            return Err("A background command id is 8 letters and digits.".to_string());
+        }
+        let target = self.workspace_target(thread)?;
+        let name = format!("{NAME_PREFIX}{id}");
+        let fields = inspect_fields(&target, thread, &name)?;
+        Ok(ended_facts(&fields))
+    }
+
     pub fn background_wait(
         &self,
         thread: &str,
@@ -377,6 +443,12 @@ fn summary(
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<(String, bool), String> {
+    let fields = inspect_fields(target, thread, name)?;
+    describe(&fields, now)
+        .ok_or_else(|| "The background command's state could not be read.".to_string())
+}
+
+fn inspect_fields(target: &Target, thread: &str, name: &str) -> Result<String, String> {
     let format = format!("{FIELDS}|{{{{index .Config.Labels \"{THREAD_LABEL}\"}}}}");
     let output = target.docker.run(
         &["inspect", "-f", &format, name],
@@ -394,8 +466,7 @@ fn summary(
     if owner != thread {
         return Err(missing);
     }
-    describe(fields, now)
-        .ok_or_else(|| "The background command's state could not be read.".to_string())
+    Ok(fields.to_string())
 }
 
 #[cfg(test)]

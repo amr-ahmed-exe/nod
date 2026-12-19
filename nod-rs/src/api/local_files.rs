@@ -1,4 +1,4 @@
-use super::{Ctx, Reply, preferences_state, text};
+use super::{Ctx, Reply, owner_language, preferences_state, text};
 use crate::runtime::confined::{self, WorkspaceError, WorkspaceRoot};
 use crate::util::{iso_now, sha256_hex, uuid};
 use serde_json::{Value, json};
@@ -823,6 +823,7 @@ pub fn tool(
     args: &Value,
     files: &mut TurnFiles<'_>,
 ) -> crate::llm::ToolExecResult {
+    let lang = owner_language::of_thread(store, thread);
     if !matches!(
         name,
         "local_files_list"
@@ -878,7 +879,9 @@ pub fn tool(
             paths.push(shown.clone());
             store.set_setting(&keep_out_key(crate::api::OWNER), &json!(paths));
         }
-        files.notes.push(format!("Kept Nod out of \"{shown}\""));
+        files
+            .notes
+            .push(lang.say("localfiles.kept_out", &[("path", &shown)]));
         return crate::llm::ToolExecResult {
             content: json!({ "ok": true, "keptOut": shown }).to_string(),
             is_error: false,
@@ -932,11 +935,18 @@ pub fn tool(
                     let achieved = value.get("ok").and_then(Value::as_bool) == Some(true);
                     if achieved {
                         files.notes.push(if plan.source_name == plan.name {
-                            format!("Saved \"{}\" to \"{}\"", plan.source_name, plan.folder)
+                            lang.say(
+                                "localfiles.saved",
+                                &[("source", &plan.source_name), ("folder", &plan.folder)],
+                            )
                         } else {
-                            format!(
-                                "Saved \"{}\" as \"{}\" in \"{}\"",
-                                plan.source_name, plan.name, plan.folder
+                            lang.say(
+                                "localfiles.saved_as",
+                                &[
+                                    ("source", &plan.source_name),
+                                    ("name", &plan.name),
+                                    ("folder", &plan.folder),
+                                ],
                             )
                         });
                     }
@@ -949,18 +959,27 @@ pub fn tool(
             };
         }
         let title = if plan.source_name == plan.name {
-            format!("Save \"{}\" to \"{}\"", plan.source_name, plan.folder)
+            lang.say(
+                "localfiles.export.title",
+                &[("source", &plan.source_name), ("folder", &plan.folder)],
+            )
         } else {
-            format!(
-                "Save \"{}\" as \"{}\" in \"{}\"",
-                plan.source_name, plan.name, plan.folder
+            lang.say(
+                "localfiles.export.title_as",
+                &[
+                    ("source", &plan.source_name),
+                    ("name", &plan.name),
+                    ("folder", &plan.folder),
+                ],
             )
         };
-        let summary = format!(
-            "Copies \"{}\" ({} bytes) from this chat to \"{}\". The original stays in the chat, and Nod won't overwrite a file.",
-            plan.source_name,
-            plan.bytes.len(),
-            shown_path(&plan.target)
+        let summary = lang.say(
+            "localfiles.export.summary",
+            &[
+                ("source", &plan.source_name),
+                ("bytes", &plan.bytes.len().to_string()),
+                ("path", &shown_path(&plan.target)),
+            ],
         );
         *files.exports += 1;
         return request_approval(
@@ -1005,7 +1024,7 @@ pub fn tool(
                     if achieved {
                         files
                             .notes
-                            .push(format!("Created folder \"{}\"", plan.name));
+                            .push(lang.say("localfiles.folder.note", &[("name", &plan.name)]));
                     }
                     crate::llm::ToolExecResult {
                         content: value.to_string(),
@@ -1015,12 +1034,15 @@ pub fn tool(
                 Err(error) => refused(error),
             };
         }
-        let title = format!("Create folder \"{}\"", plan.name);
-        let summary = format!(
-            "Creates \"{}\" in \"{}\". Nothing is created until you allow it.",
-            plan.name, plan.folder
+        let title = lang.say("localfiles.folder.title", &[("name", &plan.name)]);
+        let summary = lang.say(
+            "localfiles.folder.summary",
+            &[("name", &plan.name), ("folder", &plan.folder)],
         );
-        let preview = format!("Folder:\n{}", shown_path(&plan.target));
+        let preview = lang.say(
+            "localfiles.folder.preview",
+            &[("path", &shown_path(&plan.target))],
+        );
         *files.changes += 1;
         return request_approval_with_preview(
             store,
@@ -1054,23 +1076,33 @@ pub fn tool(
             Err(error) => return refused(error),
         };
         let replaced = plan.before.is_some();
-        let title = if replaced {
-            format!("Replace \"{}\"", plan.name)
-        } else {
-            format!("Write \"{}\"", plan.name)
-        };
+        let title = lang.say(
+            if replaced {
+                "localfiles.write.title_replace"
+            } else {
+                "localfiles.write.title"
+            },
+            &[("name", &plan.name)],
+        );
         let summary = if replaced {
-            format!(
-                "Replaces \"{}\" in \"{}\" ({} bytes). Its current contents go to Trash first. The card shows the complete new text.",
-                plan.name, plan.folder, plan.before_size
+            lang.say(
+                "localfiles.write.summary_replace",
+                &[
+                    ("name", &plan.name),
+                    ("folder", &plan.folder),
+                    ("bytes", &plan.before_size.to_string()),
+                ],
             )
         } else {
-            format!(
-                "Creates \"{}\" in \"{}\". The card shows the complete text.",
-                plan.name, plan.folder
+            lang.say(
+                "localfiles.write.summary",
+                &[("name", &plan.name), ("folder", &plan.folder)],
             )
         };
-        let preview = format!("New text for \"{}\":\n\n{}", plan.name, plan.text);
+        let preview = lang.say(
+            "localfiles.write.preview",
+            &[("name", &plan.name), ("text", &plan.text)],
+        );
         let action = json!({
             "path": shown_path(&plan.target),
             "name": plan.name,
@@ -1111,12 +1143,11 @@ pub fn tool(
             Ok(plan) => plan,
             Err(error) => return refused(error),
         };
-        let title = format!("Edit \"{}\"", plan.name);
-        let summary = format!(
-            "Applies {} replacements to \"{}\" in \"{}\". The previous file goes to Trash first; the card shows the exact changes.",
+        let title = lang.say("localfiles.edit.title", &[("name", &plan.name)]);
+        let summary = lang.say_n(
+            "localfiles.edit.summary",
             plan.edits.len(),
-            plan.name,
-            plan.folder
+            &[("name", &plan.name), ("folder", &plan.folder)],
         );
         let action = json!({
             "path": shown_path(&plan.target),
@@ -1161,21 +1192,22 @@ pub fn tool(
         if trash_forbidden(owner_prompt) && owner_names_file(owner_prompt, &path) {
             return refused("The owner asked not to trash that file.");
         }
-        let summary = format!(
-            "Moves \"{file_name}\" from \"{folder_name}\" to Nod's trash. It stays restorable in Settings until you delete it forever."
+        let summary = lang.say(
+            "localfiles.trash.summary",
+            &[("name", &file_name), ("folder", &folder_name)],
         );
         return request_approval_with_preview(
             store,
             thread,
             "local_file_trash",
-            &format!("Move \"{file_name}\" to Trash"),
+            &lang.say("localfiles.trash.title", &[("name", &file_name)]),
             &summary,
             json!({
                 "source": source,
                 "name": file_name
             }),
             "Nothing has been trashed yet. Ask the owner to approve the card.",
-            Some(&format!("File: {source}")),
+            Some(&lang.say("localfiles.trash.preview", &[("path", &source)])),
         );
     }
     if name == "local_files_move" {
@@ -1234,7 +1266,9 @@ pub fn tool(
                 Ok(value) => {
                     let achieved = value.get("ok").and_then(Value::as_bool) == Some(true);
                     if achieved {
-                        files.notes.push(format!("Moved \"{file_name}\""));
+                        files
+                            .notes
+                            .push(lang.say("localfiles.move.note", &[("name", &file_name)]));
                     }
                     crate::llm::ToolExecResult {
                         content: value.to_string(),
@@ -1244,14 +1278,22 @@ pub fn tool(
                 Err(error) => refused(error),
             };
         }
-        let summary = format!(
-            "Moves \"{file_name}\" from \"{source_folder}\" to \"{folder_name}\". Nothing is deleted; if \"{file_name}\" is already in \"{folder_name}\", Nod stops."
+        let summary = lang.say(
+            "localfiles.move.summary",
+            &[
+                ("name", &file_name),
+                ("from", &source_folder),
+                ("to", &folder_name),
+            ],
         );
         return request_approval_with_preview(
             store,
             thread,
             "local_file_move",
-            &format!("Move \"{file_name}\" to \"{folder_name}\""),
+            &lang.say(
+                "localfiles.move.title",
+                &[("name", &file_name), ("to", &folder_name)],
+            ),
             &summary,
             json!({
                 "source": source_path.to_string_lossy().to_string(),
@@ -1260,10 +1302,12 @@ pub fn tool(
                 "summary": summary
             }),
             "Nothing has moved yet. Ask the owner to approve the card.",
-            Some(&format!(
-                "File: {}\nTo: {}",
-                shown_path(&source_path),
-                shown_path(&destination_path)
+            Some(&lang.say(
+                "localfiles.move.preview",
+                &[
+                    ("source", &shown_path(&source_path)),
+                    ("destination", &shown_path(&destination_path)),
+                ],
             )),
         );
     }
@@ -1373,7 +1417,10 @@ fn copy_file(
     store.put("artifacts", &blob_id, &artifact)?;
     Ok((
         artifact,
-        format!("Copied \"{name}\" ({} bytes)", bytes.len()),
+        owner_language::of_thread(store, thread).say(
+            "localfiles.copied",
+            &[("name", &name), ("bytes", &bytes.len().to_string())],
+        ),
     ))
 }
 

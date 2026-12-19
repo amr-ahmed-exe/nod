@@ -1011,20 +1011,20 @@ fn sensitive_selector(selector: &str) -> bool {
 
 fn approval_title(action: &str) -> &'static str {
     match action {
-        "open" => "Open a web address",
-        "click" => "Click a page control",
-        "fill" => "Fill a page field",
-        "type" => "Type on the page",
-        "press" => "Press a page key",
-        "select" => "Choose a page option",
-        "check" => "Tick a page control",
-        "uncheck" => "Clear a page control",
-        "hover" => "Hover over a page control",
-        "drag" => "Drag on the page",
-        "evaluate" => "Run a page script",
-        "accept_dialog" => "Accept a page dialog",
-        "dismiss_dialog" => "Dismiss a page dialog",
-        _ => "Change the page",
+        "open" => "approval.browser.open",
+        "click" => "approval.browser.click",
+        "fill" => "approval.browser.fill",
+        "type" => "approval.browser.type",
+        "press" => "approval.browser.press",
+        "select" => "approval.browser.select",
+        "check" => "approval.browser.check",
+        "uncheck" => "approval.browser.uncheck",
+        "hover" => "approval.browser.hover",
+        "drag" => "approval.browser.drag",
+        "evaluate" => "approval.browser.evaluate",
+        "accept_dialog" => "approval.browser.accept_dialog",
+        "dismiss_dialog" => "approval.browser.dismiss_dialog",
+        _ => "approval.browser.change",
     }
 }
 
@@ -1222,14 +1222,14 @@ fn request_browser_approval(
     input: Value,
     seen: Value,
 ) -> ToolExecResult {
-    let title = approval_title(action).to_string();
+    let lang = super::owner_language::of_thread(store, thread);
+    let title = lang.say(approval_title(action), &[]);
+    let fallback_page = lang.say("approval.browser.open_page", &[]);
     let page = input
         .get("expectUrl")
         .and_then(Value::as_str)
-        .unwrap_or("the open page");
-    let summary = format!(
-        "Nod asks to run one browser step on {page}. Allow once runs this exact action; it does not retry if the page changed."
-    );
+        .unwrap_or(&fallback_page);
+    let summary = lang.say("approval.browser.summary", &[("page", page)]);
     let preview = approval_preview(action, &input, &seen);
     match super::approvals::request_with_preview(
         store,

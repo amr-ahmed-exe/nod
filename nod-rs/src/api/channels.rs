@@ -1,4 +1,5 @@
-use super::{Ctx, Reply, bots, chat, text, vault};
+use super::locale::Lang;
+use super::{Ctx, Reply, bots, chat, owner_language, text, vault};
 use crate::db::Store;
 use crate::runtime::storage;
 use crate::server::Live;
@@ -26,13 +27,13 @@ const RETRY_DELAY_SECONDS: i64 = 30;
 const INLINE_GRACE_SECONDS: i64 = 120;
 const SWEEP_SECONDS: u64 = 30;
 const TELEGRAM_CALLBACK_BYTES: usize = 64;
-const ANSWER_RECORDED: &str = "Answer recorded.";
-const ALREADY_ANSWERED: &str = "This was already answered.";
-const REQUEST_EXPIRED: &str = "This request expired. Ask Nod again if you still want it.";
+const ANSWER_RECORDED: &str = "phone.answer_recorded";
+const ALREADY_ANSWERED: &str = "phone.already_answered";
+const REQUEST_EXPIRED: &str = "phone.expired";
 const TELEGRAM_LIMIT: usize = 3500;
 const WHATSAPP_LIMIT: usize = 4096;
 const REPLY_ROOM: usize = 500;
-const REVIEW_IN_NOD: &str = "Open Nod to review it and answer there.";
+const REVIEW_IN_NOD: &str = "phone.review_in_nod";
 const INBOX: &str = "channel_inbox";
 const RECEIVED: &str = "received";
 const OUTBOX: &str = "channel_outbox";
@@ -2742,7 +2743,7 @@ fn handle_approval(
                     if expired {
                         (REQUEST_EXPIRED, true)
                     } else {
-                        ("No answer was recorded for this tap.", false)
+                        ("phone.no_answer", false)
                     }
                 }
             },
@@ -2750,7 +2751,7 @@ fn handle_approval(
             _ => (ALREADY_ANSWERED, true),
         },
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
@@ -2775,7 +2776,7 @@ fn handle_choice(
         },
         _ => (REQUEST_EXPIRED, false, false),
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
@@ -2887,6 +2888,13 @@ fn format_telegram_choice_label(index: usize, label: &str, max_chars: usize) -> 
     clipped
 }
 
+fn owner_lang(store: &Store) -> Lang {
+    match main_thread(store) {
+        Some(thread) => owner_language::of_thread(store, &thread),
+        None => owner_language::of_owner(store),
+    }
+}
+
 fn main_thread(store: &Store) -> Option<String> {
     bots::main_bot(store)
         .map(|bot| doc_text(&bot, "threadId"))
@@ -2904,9 +2912,10 @@ fn answer_approval_text(
         Some(provider_message) => Some(find_approval_id(store, provider_message)?),
         None => None,
     };
+    let lang = owner_language::of_thread(store, &thread);
     let decide = |id: &str, approved: bool| {
         if approved && !sent_in_full(store, id) {
-            return Err(REVIEW_IN_NOD.to_string());
+            return Err(lang.say(REVIEW_IN_NOD, &[]));
         }
         decide_approval(store, live, id, approved)
     };
@@ -2919,9 +2928,9 @@ fn answer_approval_text(
         &decide,
     )?;
     Some(match (answered.outcome, answered.allow) {
-        (Ok(()), true) => "Approved. Nod ran the action once.".to_string(),
-        (Ok(()), false) => "Declined. Nod ran nothing.".to_string(),
-        (Err(error), _) => format!("The answer was not recorded: {error}"),
+        (Ok(()), true) => lang.say("phone.approved", &[]),
+        (Ok(()), false) => lang.say("phone.declined", &[]),
+        (Err(error), _) => lang.say("phone.not_recorded", &[("error", &error)]),
     })
 }
 
@@ -2945,10 +2954,11 @@ fn answer_channel(
         .map(|bot| doc_text(&bot, "id"))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| bots::MAIN_BOT_ID.to_string());
+    let lang = owner_lang(store);
     let mut system = bots::build_system_prompt(store, &bot_id, false);
     match super::usage::chat_limit_note(store) {
         Ok(note) => system.push_str(&note.unwrap_or_default()),
-        Err(error) => return format!("Could not answer right now: {error}"),
+        Err(error) => return lang.say("chat.cannot_answer", &[("error", &error)]),
     }
     let call = super::usage::ModelCall {
         channel: channel.split(':').next().unwrap_or_default(),
@@ -2956,8 +2966,8 @@ fn answer_channel(
     };
     match super::usage::recorded_call(store, live, &call, &system, text) {
         Ok(answer) => answer,
-        Err(error) if error == crate::llm::DEMO => crate::llm::demo_reply(text),
-        Err(error) => format!("Could not answer right now: {error}"),
+        Err(error) if error == crate::llm::DEMO => chat::demo_reply(lang, text),
+        Err(error) => lang.say("chat.cannot_answer", &[("error", &error)]),
     }
 }
 
@@ -3143,25 +3153,27 @@ fn channel_text(input: &str) -> ChannelText {
     }
 }
 
-fn media_note(inbound: &Inbound) -> String {
-    if inbound
+fn media_note(lang: Lang, inbound: &Inbound) -> String {
+    let too_large = inbound
         .attachments
         .iter()
-        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true))
-    {
-        return "That file is too large for the messaging channel. Attach a smaller file in Nod."
-            .to_string();
-    }
-    "I received the file, but Nod cannot read it here yet. Attach it in Nod to send it to a task."
-        .to_string()
+        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true));
+    lang.say(
+        if too_large {
+            "phone.file_too_large"
+        } else {
+            "phone.file_received"
+        },
+        &[],
+    )
 }
 
-fn safe_reply_text(reply: &str) -> String {
+fn safe_reply_text(store: &Store, reply: &str) -> String {
     let safe = channel_text(reply);
     if safe.secure_action {
-        "Open Nod to continue privately.".to_string()
+        owner_lang(store).say("phone.open_privately", &[])
     } else if safe.text.is_empty() && safe.artifact {
-        "Open Nod for the file.".to_string()
+        owner_lang(store).say("phone.open_for_file", &[])
     } else {
         safe.text
     }
@@ -3170,7 +3182,7 @@ fn safe_reply_text(reply: &str) -> String {
 fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: &Inbound) {
     let channel = conversation_for(inbound);
     let reply = if inbound.text.trim().is_empty() && !inbound.attachments.is_empty() {
-        media_note(inbound)
+        media_note(owner_lang(store), inbound)
     } else {
         answer_channel(
             store,
@@ -3194,8 +3206,6 @@ fn settle_inbound(store: &Store, id: &str, state: &str) {
     }
 }
 
-const UNANSWERED: &str =
-    "Nod was closed or restarted before it answered this message, and did not run it again:";
 const UNANSWERED_QUOTE_CHARS: usize = 120;
 
 fn recover_inbox(store: &Store) {
@@ -3206,7 +3216,7 @@ fn recover_inbox(store: &Store) {
             continue;
         }
         let quote = clip(&pointer_text(&row, "/text"), UNANSWERED_QUOTE_CHARS);
-        let body = format!("{UNANSWERED} \"{quote}\" Send it again if you still need it.");
+        let body = owner_lang(store).say("phone.unanswered", &[("quote", &quote)]);
         let queued = QueuedReply {
             text: &body,
             keyboard: &Value::Null,
@@ -3236,6 +3246,7 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
     let Some(thread) = thread else {
         return extras;
     };
+    let lang = owner_language::of_thread(store, thread);
     if let Ok(approvals) = super::approvals::list(store, Some(thread))
         && let Some(approval) = approvals
             .iter()
@@ -3246,13 +3257,17 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
             extras.approval_id = Some(pointer_text(approval, "/id"));
             if buttons {
                 extras.keyboard = json!([[
-                    { "text": "Allow once", "callback_data": "nod:approval:yes" },
-                    { "text": "Deny", "callback_data": "nod:approval:no" }
+                    { "text": lang.say("phone.allow_once", &[]), "callback_data": "nod:approval:yes" },
+                    { "text": lang.say("phone.deny", &[]), "callback_data": "nod:approval:no" }
                 ]]);
             }
         } else {
             let title = channel_text(&pointer_text(approval, "/title")).text;
-            extras.text = format!("Approval needed: {title}\n{REVIEW_IN_NOD}");
+            extras.text = format!(
+                "{}\n{}",
+                lang.say("phone.approval_needed", &[("title", &title)]),
+                lang.say(REVIEW_IN_NOD, &[])
+            );
         }
         return extras;
     }
@@ -3281,19 +3296,25 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
 
 fn approval_block(store: &Store, approval: &Value, buttons: bool) -> Option<String> {
     let details = super::approvals::full_text(store, &pointer_text(approval, "/id"))?;
-    let mut block = format!("Approval needed: {}", pointer_text(approval, "/title"));
+    let lang = owner_language::of_thread(store, &pointer_text(approval, "/threadId"));
+    let mut block = lang.say(
+        "phone.approval_needed",
+        &[("title", &pointer_text(approval, "/title"))],
+    );
     if !details.is_empty() {
         block.push('\n');
         block.push_str(&details);
     }
     if !buttons {
-        block.push_str(
+        block.push('\n');
+        block.push_str(&lang.say(
             if pointer_text(approval, "/kind") == super::apps::APPROVED_TOOL_KIND {
-                "\nReply to this message with yes to allow it once or no to decline."
+                "phone.reply_yes_card"
             } else {
-                "\nReply yes to allow it once or no to decline. Reply to this message when more than one approval is waiting."
+                "phone.reply_yes"
             },
-        );
+            &[],
+        ));
     }
     let limit = if buttons {
         TELEGRAM_LIMIT
@@ -3319,14 +3340,15 @@ fn sent_in_full(store: &Store, approval_id: &str) -> bool {
         })
 }
 
-const REPLY_CUT: &str = "\u{2026} Open Nod for the rest.";
+const REPLY_CUT: &str = "phone.reply_cut";
 
-fn fit_reply(reply: &str, limit: usize) -> String {
+fn fit_reply(lang: Lang, reply: &str, limit: usize) -> String {
     let reply = reply.trim();
     if reply.encode_utf16().count() <= limit {
         return reply.to_string();
     }
-    let mut room = limit.saturating_sub(REPLY_CUT.encode_utf16().count());
+    let cut = lang.say(REPLY_CUT, &[]);
+    let mut room = limit.saturating_sub(cut.encode_utf16().count());
     let kept: String = reply
         .chars()
         .take_while(|character| {
@@ -3335,20 +3357,20 @@ fn fit_reply(reply: &str, limit: usize) -> String {
             fits
         })
         .collect();
-    format!("{}{REPLY_CUT}", kept.trim_end())
+    format!("{}{cut}", kept.trim_end())
 }
 
-fn reply_with_extras(reply: &str, extras: &str, limit: usize) -> String {
+fn reply_with_extras(lang: Lang, reply: &str, extras: &str, limit: usize) -> String {
     if extras.is_empty() {
-        return fit_reply(reply, limit);
+        return fit_reply(lang, reply, limit);
     }
-    let extras = fit_reply(extras, limit - REPLY_ROOM);
+    let extras = fit_reply(lang, extras, limit - REPLY_ROOM);
     let room = limit - extras.encode_utf16().count() - 2;
-    format!("{}\n\n{extras}", fit_reply(reply, room))
+    format!("{}\n\n{extras}", fit_reply(lang, reply, room))
 }
 
 fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply: &str) {
-    let reply = safe_reply_text(raw_reply);
+    let reply = safe_reply_text(store, raw_reply);
     if reply.trim().is_empty() {
         return;
     }
@@ -3359,7 +3381,7 @@ fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply:
     } else {
         WHATSAPP_LIMIT
     };
-    let body = reply_with_extras(&reply, &extras.text, limit);
+    let body = reply_with_extras(owner_lang(store), &reply, &extras.text, limit);
     if body.is_empty() {
         return;
     }
@@ -3734,7 +3756,8 @@ pub fn queue_proactive(store: &Store, message_id: &str, text: &str) {
         return;
     };
     let body = fit_reply(
-        &safe_reply_text(text),
+        owner_lang(store),
+        &safe_reply_text(store, text),
         if target.provider == "telegram" {
             TELEGRAM_LIMIT
         } else {
@@ -4657,11 +4680,17 @@ mod tests {
             assert!(extras.keyboard.is_null());
             assert_eq!(
                 extras.text,
-                format!("Approval needed: Run command\n{REVIEW_IN_NOD}")
+                format!(
+                    "Approval needed: Run command\n{}",
+                    Lang::English.say(REVIEW_IN_NOD, &[])
+                )
             );
         }
         let reply = answer_channel(&store, &live, "yes", "telegram:x", None, false);
-        assert!(reply.contains(REVIEW_IN_NOD), "{reply}");
+        assert!(
+            reply.contains(&Lang::English.say(REVIEW_IN_NOD, &[])),
+            "{reply}"
+        );
         assert_eq!(
             store.get("approvals", &id).unwrap()["status"],
             json!("pending")
@@ -4716,7 +4745,12 @@ mod tests {
         assert!(at("hidden@example.com") < at("Plan"));
         assert!(at("Plan") < at("Hello there"));
         assert!(extras.text.contains("Reply to this message with yes"));
-        let body = reply_with_extras(&"word ".repeat(2_000), &extras.text, WHATSAPP_LIMIT);
+        let body = reply_with_extras(
+            Lang::English,
+            &"word ".repeat(2_000),
+            &extras.text,
+            WHATSAPP_LIMIT,
+        );
         assert!(body.ends_with(extras.text.trim()));
     }
 
@@ -5181,11 +5215,19 @@ mod tests {
     #[test]
     fn a_long_reply_keeps_the_approval_question_and_says_it_was_cut() {
         let question = "Approval needed: send it. Reply yes to allow it once.";
-        let body = reply_with_extras(&"\u{1f600}".repeat(5_000), question, TELEGRAM_LIMIT);
+        let body = reply_with_extras(
+            Lang::English,
+            &"\u{1f600}".repeat(5_000),
+            question,
+            TELEGRAM_LIMIT,
+        );
         assert!(body.encode_utf16().count() <= TELEGRAM_LIMIT);
         assert!(body.ends_with(question));
-        assert!(body.contains(REPLY_CUT));
-        assert_eq!(reply_with_extras("Short", "", TELEGRAM_LIMIT), "Short");
+        assert!(body.contains(&Lang::English.say(REPLY_CUT, &[])));
+        assert_eq!(
+            reply_with_extras(Lang::English, "Short", "", TELEGRAM_LIMIT),
+            "Short"
+        );
     }
 
     #[test]

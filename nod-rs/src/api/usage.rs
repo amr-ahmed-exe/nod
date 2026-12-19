@@ -374,15 +374,19 @@ pub fn task_check_in(
     }
     let recorded: f64 = usage.iter().filter(|doc| is_plan(doc)).map(estimate).sum();
     let plan = recorded + unrecorded_plan;
+    let lang = super::owner_language::of_owner(store);
     let plan = if plan > 0.0 {
-        format!(", {} of it covered by your plan", dollars(plan))
+        lang.say("task.check_in_plan", &[("plan", &dollars(plan))])
     } else {
         String::new()
     };
-    Ok(Some(format!(
-        "used {} since your last message{plan}. It paused at its {} check-in, before its next step. Reply to keep going, or tell me to stop it.",
-        dollars(spent),
-        dollars(limit)
+    Ok(Some(lang.say(
+        "task.check_in",
+        &[
+            ("spent", &dollars(spent)),
+            ("plan", &plan),
+            ("limit", &dollars(limit)),
+        ],
     )))
 }
 

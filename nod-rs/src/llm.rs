@@ -3611,13 +3611,6 @@ where
     })
 }
 
-pub fn demo_reply(prompt: &str) -> String {
-    let short: String = prompt.trim().chars().take(140).collect();
-    format!(
-        "Saved: \"{short}\"\n\nNo language model is connected, so this answer comes from the local Nod demo engine. It can keep the conversation, schedules, tasks and memory on this computer, but it cannot research or act for you yet.\n\nTo connect one, open Settings, then Models, and add a key for OpenAI, Anthropic, Google, DeepSeek, OpenRouter or a local OpenAI-compatible server."
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

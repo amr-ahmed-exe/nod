@@ -1,4 +1,5 @@
-use super::text;
+use super::locale::Lang;
+use super::{owner_language, text};
 use crate::db::Store;
 use serde_json::{Value, json};
 
@@ -17,27 +18,25 @@ enum Kind {
 struct Group {
     id: &'static str,
     kind: Kind,
-    past: &'static str,
-    infinitive: &'static str,
-    one: &'static str,
-    many: &'static str,
+    line: &'static str,
+    inf: &'static str,
+    named: Option<(&'static str, &'static str)>,
     shows_about: bool,
 }
 
 const fn group(
     id: &'static str,
     kind: Kind,
-    verbs: (&'static str, &'static str),
-    nouns: (&'static str, &'static str),
+    keys: (&'static str, &'static str),
+    named: Option<(&'static str, &'static str)>,
     shows_about: bool,
 ) -> Group {
     Group {
         id,
         kind,
-        past: verbs.0,
-        infinitive: verbs.1,
-        one: nouns.0,
-        many: nouns.1,
+        line: keys.0,
+        inf: keys.1,
+        named,
         shows_about,
     }
 }
@@ -46,106 +45,106 @@ const GROUPS: [Group; 15] = [
     group(
         "search",
         Kind::Read,
-        ("searched", "search"),
-        ("the web", "the web {n} times"),
+        ("receipt.search.line", "receipt.search.inf"),
+        None,
         true,
     ),
     group(
         "page",
         Kind::Read,
-        ("read", "read"),
-        ("a web page", "{n} web pages"),
+        ("receipt.page.line", "receipt.page.inf"),
+        None,
         true,
     ),
     group(
         "file",
         Kind::Read,
-        ("looked at", "look at"),
-        ("a file", "{n} files"),
+        ("receipt.file.line", "receipt.file.inf"),
+        None,
         true,
     ),
     group(
         "memory",
         Kind::Read,
-        ("checked", "check"),
-        ("memory", "memory {n} times"),
+        ("receipt.memory.line", "receipt.memory.inf"),
+        None,
         true,
     ),
     group(
         "app_read",
         Kind::Read,
-        ("looked something up in", "look something up in"),
-        ("a connected app", "connected apps {n} times"),
+        ("receipt.app_read.line", "receipt.app_read.inf"),
+        Some(("receipt.app_read.line_app", "receipt.app_read.inf_app")),
         false,
     ),
     group(
         "write",
         Kind::Changed,
-        ("changed", "change"),
-        ("a file", "{n} files"),
+        ("receipt.write.line", "receipt.write.inf"),
+        None,
         true,
     ),
     group(
         "made",
         Kind::Changed,
-        ("made", "make"),
-        ("a page", "{n} pages"),
+        ("receipt.made.line", "receipt.made.inf"),
+        None,
         true,
     ),
     group(
         "shared",
         Kind::Changed,
-        ("shared", "share"),
-        ("a file", "{n} files"),
+        ("receipt.shared.line", "receipt.shared.inf"),
+        None,
         true,
     ),
     group(
         "schedule",
         Kind::Changed,
-        ("changed", "change"),
-        ("a schedule", "{n} schedules"),
+        ("receipt.schedule.line", "receipt.schedule.inf"),
+        None,
         true,
     ),
     group(
         "local",
         Kind::Changed,
-        ("changed", "change"),
-        ("a file on this computer", "{n} files on this computer"),
+        ("receipt.local.line", "receipt.local.inf"),
+        None,
         true,
     ),
     group(
         "app_change",
         Kind::Changed,
-        ("changed something in", "change something in"),
-        ("a connected app", "connected apps {n} times"),
+        ("receipt.app_change.line", "receipt.app_change.inf"),
+        Some(("receipt.app_change.line_app", "receipt.app_change.inf_app")),
         false,
     ),
     group(
         "setting",
         Kind::Changed,
-        ("updated", "update"),
-        ("a setting or task", "{n} settings or tasks"),
+        ("receipt.setting.line", "receipt.setting.inf"),
+        None,
         false,
     ),
     group(
         "command",
         Kind::Ran,
-        ("ran", "run"),
-        ("a command", "{n} commands"),
+        ("receipt.command.line", "receipt.command.inf"),
+        None,
         false,
     ),
     group(
         "browser",
         Kind::Ran,
-        ("used", "use"),
-        ("the private browser", "the private browser {n} times"),
+        ("receipt.browser.line", "receipt.browser.inf"),
+        None,
         false,
     ),
     group(
         "helper",
         Kind::Ran,
-        ("ran", "run"),
-        ("a helper step", "{n} helper steps"),
+        ("receipt.helper.line", "receipt.helper.inf"),
+        None,
         false,
     ),
 ];
@@ -193,12 +192,10 @@ fn find(id: &str) -> Option<&'static Group> {
     GROUPS.iter().find(|group| group.id == id)
 }
 
-fn count_noun(group: &Group, count: usize, app: Option<&str>) -> String {
-    match (count, app) {
-        (1, Some(app)) => app.to_string(),
-        (_, Some(app)) => format!("{app} {count} times"),
-        (1, None) => group.one.to_string(),
-        (_, None) => group.many.replace("{n}", &count.to_string()),
+fn phrase(lang: Lang, group: &Group, count: usize, app: Option<&str>) -> String {
+    match (group.named, app) {
+        (Some((key, _)), Some(app)) => lang.say_n(key, count, &[("app", app)]),
+        _ => lang.say_n(group.line, count, &[]),
     }
 }
 
@@ -296,23 +293,17 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
         .collect()
 }
 
-fn describe(entry: &Entry) -> String {
-    let noun = if entry.app.is_empty() {
-        entry.group.one
-    } else {
-        &entry.app
+fn describe(lang: Lang, entry: &Entry) -> String {
+    let app = Some(entry.app.as_str()).filter(|app| !app.is_empty());
+    let action = match (entry.group.named, app) {
+        (Some((_, inf)), Some(app)) => lang.say(inf, &[("app", app)]),
+        _ => lang.say(entry.group.inf, &[]),
     };
     let what = match entry.state {
-        "failed" if entry.may_run => format!(
-            "Could not {} {noun}, and it may have run",
-            entry.group.infinitive
-        ),
-        "failed" => format!("Could not {} {noun}", entry.group.infinitive),
-        "waiting" => format!(
-            "Waiting for your approval to {} {noun}",
-            entry.group.infinitive
-        ),
-        _ => capitalized(&format!("{} {noun}", entry.group.past)),
+        "failed" if entry.may_run => lang.say("receipt.failed_may_run", &[("action", &action)]),
+        "failed" => lang.say("receipt.failed_item", &[("action", &action)]),
+        "waiting" => lang.say("receipt.waiting_item", &[("action", &action)]),
+        _ => capitalized(&phrase(lang, entry.group, 1, app)),
     };
     if entry.about.is_empty() {
         what
@@ -321,7 +312,7 @@ fn describe(entry: &Entry) -> String {
     }
 }
 
-pub fn from_calls(calls: &[Value]) -> Option<Value> {
+pub fn from_calls(lang: Lang, calls: &[Value]) -> Option<Value> {
     let entries = entries(calls);
     if entries.is_empty() {
         return None;
@@ -340,27 +331,18 @@ pub fn from_calls(calls: &[Value]) -> Option<Value> {
                 .map(|entry| entry.app.as_str())
                 .filter(|app| !app.is_empty() && done.iter().all(|entry| entry.app == *app));
             if !done.is_empty() {
-                phrases.push(format!(
-                    "{} {}",
-                    group.past,
-                    count_noun(group, done.len(), named)
-                ));
+                phrases.push(phrase(lang, group, done.len(), named));
             }
         }
     }
-    let mut line = capitalized(&phrases.join(", "));
+    let separator = lang.say("receipt.separator", &[]);
+    let mut line = capitalized(&phrases.join(&separator));
     let mut notes = Vec::new();
     if failed > 0 {
-        notes.push(format!(
-            "{failed} {} failed",
-            if failed == 1 { "step" } else { "steps" }
-        ));
+        notes.push(lang.say_n("receipt.failed_count", failed, &[]));
     }
     if waiting > 0 {
-        notes.push(format!(
-            "{waiting} {} for your approval",
-            if waiting == 1 { "waits" } else { "wait" }
-        ));
+        notes.push(lang.say_n("receipt.waiting_count", waiting, &[]));
     }
     if !line.is_empty() {
         line.push('.');
@@ -369,7 +351,7 @@ pub fn from_calls(calls: &[Value]) -> Option<Value> {
         if !line.is_empty() {
             line.push(' ');
         }
-        line.push_str(&capitalized(&format!("{}.", notes.join(", "))));
+        line.push_str(&capitalized(&format!("{}.", notes.join(&separator))));
     }
     Some(json!({
         "line": line,
@@ -378,14 +360,15 @@ pub fn from_calls(calls: &[Value]) -> Option<Value> {
         "items": entries
             .iter()
             .take(MOST_ITEMS)
-            .map(|entry| json!({ "text": describe(entry), "state": entry.state }))
+            .map(|entry| json!({ "text": describe(lang, entry), "state": entry.state }))
             .collect::<Vec<_>>()
     }))
 }
 
 pub fn of(store: &Store, turn_id: &str) -> Option<Value> {
     let turn = store.get("turns", turn_id)?;
-    from_calls(turn["toolCalls"].as_array()?)
+    let lang = owner_language::of_thread(store, &text(&turn, "threadId"));
+    from_calls(lang, turn["toolCalls"].as_array()?)
 }
 
 pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
@@ -396,6 +379,7 @@ pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
     if text(turn, "status") == "failed" && calls.is_empty() {
         return None;
     }
+    let lang = owner_language::of_thread(store, thread);
     let mut checks: Vec<String> = entries(&calls)
         .iter()
         .filter(|entry| {
@@ -403,7 +387,7 @@ pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
                 && entry.group.kind != Kind::Read
                 && (entry.may_run || entry.group.id != "app_change")
         })
-        .map(|entry| format!("{} (it may or may not have happened)", describe(entry)))
+        .map(|entry| lang.say("receipt.check_maybe", &[("what", &describe(lang, entry))]))
         .collect();
     checks.extend(
         store
@@ -412,13 +396,12 @@ pub fn resume(store: &Store, thread: &str, turn: &Value) -> Option<String> {
             .filter(|row| matches!(text(row, "status").as_str(), "uncertain" | "executing"))
             .map(|row| text(row, "title"))
             .filter(|title| !title.is_empty() && !title.contains("://"))
-            .map(|title| format!("{} (the result is uncertain)", shown_about(&title))),
+            .map(|title| lang.say("receipt.check_uncertain", &[("what", &shown_about(&title))])),
     );
     checks.truncate(MOST_CHECKS);
-    let mut message =
-        "Please continue where you left off, without repeating what already finished.".to_string();
+    let mut message = lang.say("receipt.resume", &[]);
     if !checks.is_empty() {
-        message.push_str(&format!(" Check first: {}.", checks.join("; ")));
+        message.push_str(&lang.say("receipt.resume_check", &[("checks", &checks.join("; "))]));
     }
     Some(message)
 }
@@ -437,31 +420,37 @@ mod tests {
 
     #[test]
     fn files_count_once_and_a_read_before_a_write_of_the_same_file_does_not_count() {
-        let receipt = from_calls(&[
-            call("workspace_ls", "", ""),
-            call("workspace_read", "a.md", ""),
-            call("workspace_write", "a.md", ""),
-            call("workspace_read", "a.md", ""),
-            call("workspace_write", "b.md", ""),
-            call("workspace_write", "b.md", ""),
-        ])
+        let receipt = from_calls(
+            Lang::English,
+            &[
+                call("workspace_ls", "", ""),
+                call("workspace_read", "a.md", ""),
+                call("workspace_write", "a.md", ""),
+                call("workspace_read", "a.md", ""),
+                call("workspace_write", "b.md", ""),
+                call("workspace_write", "b.md", ""),
+            ],
+        )
         .unwrap();
         assert_eq!(receipt["line"], json!("Changed 2 files."));
     }
 
     #[test]
     fn the_line_says_what_was_read_changed_run_failed_and_waits_in_plain_words() {
-        let receipt = from_calls(&[
-            call("web_search", "best oat milk", ""),
-            call("web_fetch", "https://shop.test/oat", ""),
-            call("web_fetch", "https://shop.test/other", "failed"),
-            call("web_fetch", "https://shop.test/third", ""),
-            call("workspace_write", "notes.md", ""),
-            call("workspace_bash", "rm -rf secret-folder", "failed"),
-            app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false),
-            app_call("mcp__linkedin__LINKEDIN_GET_PROFILE", "", "LinkedIn", true),
-            call("present", "", ""),
-        ])
+        let receipt = from_calls(
+            Lang::English,
+            &[
+                call("web_search", "best oat milk", ""),
+                call("web_fetch", "https://shop.test/oat", ""),
+                call("web_fetch", "https://shop.test/other", "failed"),
+                call("web_fetch", "https://shop.test/third", ""),
+                call("workspace_write", "notes.md", ""),
+                call("workspace_bash", "rm -rf secret-folder", "failed"),
+                app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false),
+                app_call("mcp__linkedin__LINKEDIN_GET_PROFILE", "", "LinkedIn", true),
+                call("present", "", ""),
+            ],
+        )
         .unwrap();
         assert_eq!(
             receipt["line"],
@@ -485,31 +474,40 @@ mod tests {
         }
         assert!(shown.contains("Could not read a web page: shop.test/other"));
         assert!(shown.contains("Waiting for your approval to change something in LinkedIn"));
-        assert!(from_calls(&[call("present", "", ""), call("ask_user", "", "")]).is_none());
+        assert!(
+            from_calls(
+                Lang::English,
+                &[call("present", "", ""), call("ask_user", "", "")]
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn a_failed_app_call_shows_as_failed_and_only_a_lost_answer_is_named_under_check_first() {
-        let receipt = from_calls(&[
-            app_call(
-                "mcp__linkedin__LINKEDIN_GET_PROFILE",
-                "failed",
-                "LinkedIn",
-                true,
-            ),
-            app_call(
-                "mcp__linkedin__LINKEDIN_CREATE_POST",
-                "failed",
-                "LinkedIn",
-                false,
-            ),
-            app_call(
-                "mcp__linkedin__LINKEDIN_SEND_MESSAGE",
-                "failed, and it may have run",
-                "LinkedIn",
-                false,
-            ),
-        ])
+        let receipt = from_calls(
+            Lang::English,
+            &[
+                app_call(
+                    "mcp__linkedin__LINKEDIN_GET_PROFILE",
+                    "failed",
+                    "LinkedIn",
+                    true,
+                ),
+                app_call(
+                    "mcp__linkedin__LINKEDIN_CREATE_POST",
+                    "failed",
+                    "LinkedIn",
+                    false,
+                ),
+                app_call(
+                    "mcp__linkedin__LINKEDIN_SEND_MESSAGE",
+                    "failed, and it may have run",
+                    "LinkedIn",
+                    false,
+                ),
+            ],
+        )
         .unwrap();
         assert_eq!(receipt["line"], json!("3 steps failed."));
         assert!(

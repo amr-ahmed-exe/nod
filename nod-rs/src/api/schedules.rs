@@ -1937,18 +1937,26 @@ pub fn create_tool(
             None => tool_error("The schedule was not saved."),
         };
     }
+    let lang = super::owner_language::of_thread(store, thread);
     let owner_zone = owner_time_zone(store);
-    let mut preview = vec![format!("Name: {title}"), format!("When: {}", parsed.when())];
+    let when = parsed.when();
+    let mut preview = vec![
+        lang.say("approval.schedule.line_name", &[("value", &title)]),
+        lang.say("approval.schedule.line_when", &[("value", &when)]),
+    ];
     if zone_name != owner_zone {
-        preview.push(format!("Time zone: {zone_name}"));
+        preview.push(lang.say("approval.schedule.line_zone", &[("value", &zone_name)]));
     }
     if parsed.paused {
-        preview.push("Starts paused".to_string());
+        preview.push(lang.say("approval.schedule.starts_paused", &[]));
     }
-    preview.push(format!("Instruction: {}", parsed.prompt));
-    let summary = format!(
-        "Saves the schedule \"{title}\" ({}). Approving saves it only and grants no outside action; each run can read and draft.",
-        parsed.when()
+    preview.push(lang.say(
+        "approval.schedule.line_instruction",
+        &[("value", &parsed.prompt)],
+    ));
+    let summary = lang.say(
+        "approval.schedule.create_summary",
+        &[("title", &title), ("when", &when)],
     );
     approval_result(
         store,
@@ -1956,7 +1964,7 @@ pub fn create_tool(
         thread,
         Card {
             kind: "schedule_create",
-            title: &format!("Schedule \"{title}\""),
+            title: &lang.say("approval.schedule.create_title", &[("title", &title)]),
             summary: &summary,
             preview: &preview.join("\n"),
         },
@@ -2033,20 +2041,23 @@ fn toggle_card(
 ) -> crate::llm::ToolExecResult {
     let id = text(schedule, "id");
     let title = text(schedule, "title");
-    let verb = if kind == "schedule_pause" {
-        "Pause"
-    } else {
-        "Resume"
-    };
+    let lang = super::owner_language::of_thread(store, thread);
     approval_result(
         store,
         live,
         thread,
         Card {
             kind,
-            title: &format!("{verb} schedule \"{title}\""),
+            title: &lang.say(
+                if kind == "schedule_pause" {
+                    "approval.schedule.pause_title"
+                } else {
+                    "approval.schedule.resume_title"
+                },
+                &[("title", &title)],
+            ),
             summary,
-            preview: &format!("Schedule: {title}"),
+            preview: &lang.say("approval.schedule.line_schedule", &[("value", &title)]),
         },
         json!({ "scheduleId": id, "title": title }),
     )
@@ -2084,9 +2095,8 @@ pub fn pause_tool(
             thread,
             "schedule_pause",
             &schedule,
-            &format!(
-                "Pauses the schedule \"{title}\" until it is resumed. Approving changes nothing else."
-            ),
+            &super::owner_language::of_thread(store, thread)
+                .say("approval.schedule.pause_summary", &[("title", &title)]),
         );
     }
     let result = pause_approved(store, live, &json!({ "scheduleId": id }));
@@ -2149,9 +2159,8 @@ pub fn resume_tool(
             thread,
             "schedule_resume",
             &schedule,
-            &format!(
-                "Resumes the schedule \"{title}\" so it runs at its next time. Approving changes nothing else."
-            ),
+            &super::owner_language::of_thread(store, thread)
+                .say("approval.schedule.resume_summary", &[("title", &title)]),
         );
     }
     let result = resume_approved(store, live, &json!({ "scheduleId": text(&schedule, "id") }));
@@ -2309,15 +2318,19 @@ pub fn update_tool(
         let failed = result.get("ok").and_then(Value::as_bool) != Some(true);
         return tool_text(result, failed);
     }
-    let mut preview = vec![format!("Schedule: {title}")];
+    let lang = super::owner_language::of_thread(store, thread);
+    let mut preview = vec![lang.say("approval.schedule.line_schedule", &[("value", &title)])];
     for (key, value) in &changes {
         if key == "prompt" {
-            preview.push(format!(
-                "Instruction: {}",
-                value.as_str().unwrap_or_default()
+            preview.push(lang.say(
+                "approval.schedule.line_instruction",
+                &[("value", value.as_str().unwrap_or_default())],
             ));
         } else if key == "cron" {
-            preview.push(format!("When: {}", timing_words(&cron)));
+            preview.push(lang.say(
+                "approval.schedule.line_when",
+                &[("value", &timing_words(&cron))],
+            ));
         } else {
             preview.push(format!("{key}: {}", value.as_str().unwrap_or_default()));
         }
@@ -2328,10 +2341,8 @@ pub fn update_tool(
         thread,
         Card {
             kind: "schedule_update",
-            title: &format!("Change schedule \"{title}\""),
-            summary: &format!(
-                "Changes the schedule \"{title}\". Approving saves the change only and grants no outside action."
-            ),
+            title: &lang.say("approval.schedule.update_title", &[("title", &title)]),
+            summary: &lang.say("approval.schedule.update_summary", &[("title", &title)]),
             preview: &preview.join("\n"),
         },
         json!({ "scheduleId": id, "changes": Value::Object(changes) }),
@@ -2472,18 +2483,27 @@ pub fn delete_tool(
         };
     }
     let kind = text(&schedule, "kind");
+    let lang = super::owner_language::of_thread(store, thread);
     let when = if kind == "once" {
-        format!("at {}", text(&schedule, "runAt"))
+        lang.say(
+            "approval.schedule.when_once",
+            &[("at", &text(&schedule, "runAt"))],
+        )
     } else {
-        format!("on the schedule {}", text(&schedule, "cron"))
+        lang.say(
+            "approval.schedule.when_cron",
+            &[("cron", &text(&schedule, "cron"))],
+        )
     };
-    let summary =
-        format!("Deletes the schedule \"{title}\" ({when}). This cannot be undone from chat.");
+    let summary = lang.say(
+        "approval.schedule.delete_summary",
+        &[("title", &title), ("when", &when)],
+    );
     let requested = super::approvals::request(
         store,
         thread,
         "schedule_delete",
-        &format!("Delete schedule \"{title}\""),
+        &lang.say("approval.schedule.delete_title", &[("title", &title)]),
         &summary,
         json!({ "scheduleId": id, "title": title }),
     );

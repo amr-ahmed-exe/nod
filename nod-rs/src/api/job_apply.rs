@@ -527,14 +527,16 @@ fn ask_site(
     label: &str,
     site: &str,
 ) -> ToolExecResult {
-    let title = format!("Apply at {label} on {site}");
+    let lang = super::owner_language::of_thread(store, thread);
+    let title = lang.say("approval.apply.title", &[("label", label), ("site", site)]);
     let requested = approvals::request_with_preview(
         store,
         thread,
         SITE_KIND,
         &title,
-        &format!(
-            "Nod would enter your details and upload your CV on {site}. Allow it only if this is {label}'s own careers site. It covers this company and this site only."
+        &lang.say(
+            "approval.apply.summary",
+            &[("label", label), ("site", site)],
         ),
         json!({ "threadId": thread, "companyId": company, "site": site }),
         Some(site),
