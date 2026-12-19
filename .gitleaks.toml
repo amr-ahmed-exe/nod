@@ -114,3 +114,11 @@ condition = "AND"
 paths = ['^docs/testing/composio-proxy/cp04\.v1\.results\.json$']
 regexTarget = "match"
 regexes = ['^s3key: executedAttachment\.s3key $']
+
+[[allowlists]]
+description = "Chrome extension public RSA key (SPKI) fixes the unpacked extension ID for native messaging. It is public by design."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^extension/chrome/manifest\.json$']
+regexTarget = "secret"
+regexes = ['^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA[A-Za-z0-9/+]+IDAQAB$']

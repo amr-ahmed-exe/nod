@@ -42,7 +42,7 @@ pnpm run build
 
 `pnpm test` runs `cargo test --locked` for `nod-rs`. Set `NOD_TEST_DATABASE_URL` to a disposable PostgreSQL database first. The tests refuse to start without it, never fall back to `DATABASE_URL`, and each test store creates and drops only its own schema. Tests use synthetic values. They don't call a model, a connected account or a real recipient.
 
-`pnpm run test:contracts` runs the contract route tests with the same disposable database. `pnpm run test:ui` runs the Vitest suite for shared UI contracts and the emoji policy.
+`pnpm run test:contracts` runs the contract route tests with the same disposable database. `pnpm run test:ui` runs the Vitest suite for shared UI contracts, the emoji policy and the Chrome extension in `extension/chrome`.
 
 `pnpm run build` type-checks the web client, builds it into `dist/web`, and builds the setup UI into `dist/desktop-ui` with the setup files at the top level. `pnpm run assemble:rust-web` copies the two bundles into `nod-rs/web` and writes the asset manifest that the Rust build verifies. `nod-rs/web` is generated and not tracked, so run `pnpm run build:rust` or `pnpm run build && pnpm run assemble:rust-web` before `cargo run` or `cargo test`. `NOD_WEB_ROOT` can still point the server at `dist/web`.
 
