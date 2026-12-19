@@ -31,7 +31,7 @@ A step that could send, submit, save or change something always asks you first:
 - Choose an option, tick a box or clear a box.
 - Drag something on the page.
 - Run a script on the page.
-- Accept or dismiss a page dialog.
+- Accept or dismiss a page dialog. Opening another address first dismisses a dialog still open on the page being left, so a leftover dialog never blocks it.
 
 The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
 

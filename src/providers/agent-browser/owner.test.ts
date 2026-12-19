@@ -277,6 +277,20 @@ describe('a dialog bound for approval', () => {
   });
 });
 
+describe('opening a page while a dialog is open', () => {
+  it('dismisses the dialog of the page being left before it navigates', async () => {
+    const { computer, daemon } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    focus.dialog = 'Leave this page?';
+    daemon.length = 0;
+    await computer.act('thread-a', { action: 'open', url: page });
+    const sent = daemon.map(({ request }) => `${request.action}:${request.response ?? request.url ?? ''}`);
+    const dismissed = sent.indexOf('dialog:dismiss');
+    expect(dismissed).toBeGreaterThanOrEqual(0);
+    expect(sent.findIndex((entry) => entry.startsWith('navigate:'))).toBeGreaterThan(dismissed);
+  });
+});
+
 describe('reopen after a crash', () => {
   it('reopens the last page in the shared browser without repeating an action', async () => {
     const { computer, crash, recover, runs, daemon } = await ready();

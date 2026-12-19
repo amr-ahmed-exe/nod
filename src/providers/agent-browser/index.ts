@@ -1393,6 +1393,8 @@ export function createAgentBrowserComputer(options: {
         state.saved.resumeUrl = resumeUrl.href;
         state.saved.fenced = false;
         await reserveBrowser(state, signal);
+        if (state.socket && !mode?.reopen && (await openDialog(state, signal)))
+          await command(state, { action: 'dialog', response: 'dismiss' }, { signal });
         if (!state.socket) {
           state.saved.timeZone = browserTimeZone(input.timeZone);
           state.saved.locale = browserLocale(input.locale);
