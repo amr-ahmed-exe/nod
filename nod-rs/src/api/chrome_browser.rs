@@ -100,6 +100,7 @@ fn status(store: &Store) -> Value {
         "registered": chrome::registered_browsers(),
         "connected": bridge.as_ref().is_some_and(|status| status.connected),
         "disconnectedByOwner": bridge.as_ref().is_some_and(|status| status.disconnected_by_owner),
+        "extensionSeen": bridge.as_ref().is_some_and(|status| status.extension_seen),
         "extensionVersion": bridge.as_ref().and_then(|status| status.extension_version.clone()),
         "profileName": bridge.as_ref().and_then(|status| status.profile_name.clone()),
         "activeHost": bridge
@@ -220,6 +221,7 @@ mod tests {
         assert_eq!(reply.body["running"], false);
         assert!(reply.body["extensionFolder"].is_null());
         assert!(reply.body["browsers"].is_array() && reply.body["registered"].is_array());
+        assert_eq!(reply.body["extensionSeen"], false);
         assert_eq!(reply.body["available"], available());
     }
 

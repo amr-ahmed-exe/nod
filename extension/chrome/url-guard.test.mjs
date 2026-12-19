@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPublicHttpUrl } from './url-guard.js';
+import { checkPublicHttpUrl, isPublicAddress } from './url-guard.js';
 
 describe('checkPublicHttpUrl', () => {
   it('accepts public web addresses and returns the normalized host', () => {
@@ -57,6 +57,29 @@ describe('checkPublicHttpUrl', () => {
       'not a url',
     ]) {
       expect(checkPublicHttpUrl(url).ok, url).toBe(false);
+    }
+  });
+});
+
+describe('isPublicAddress', () => {
+  it('accepts public IPv4 and IPv6 addresses and refuses private, mapped and unknown ones', () => {
+    for (const address of ['93.184.216.34', '2606:4700::1111', '[2606:4700::1111]']) {
+      expect(isPublicAddress(address.replace(/^\[|\]$/g, '')), address).toBe(true);
+    }
+    for (const address of [
+      '10.0.0.7',
+      '127.0.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '::1',
+      'fe80::1',
+      'fd00::1',
+      '::ffff:10.0.0.1',
+      '::ffff:a00:1',
+      '',
+      'not an address',
+    ]) {
+      expect(isPublicAddress(address), address).toBe(false);
     }
   });
 });
