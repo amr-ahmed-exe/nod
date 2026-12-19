@@ -80,6 +80,14 @@
 .receipt li[data-state='failed'] {
   color: var(--color-text-secondary);
 }
+.model-note {
+  min-width: 0;
+  margin: 6px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
 .chat-continue {
   display: flex;
   justify-content: flex-start;

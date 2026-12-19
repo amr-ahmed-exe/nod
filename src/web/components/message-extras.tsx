@@ -1,4 +1,5 @@
 import type { PlanItem, Receipt } from '../../shared/contracts';
+import type { ModelNote } from '../../shared/model-health';
 import { ChevronDown, CircleAlert } from './common-icons';
 import { TaskMark } from './task-mark';
 
@@ -8,6 +9,14 @@ const statusWords: Record<PlanItem['status'], string> = {
   done: 'Done',
   blocked: 'Blocked',
 };
+
+export function ModelNoteLine({ note }: { note: ModelNote }) {
+  return (
+    <p className="model-note" data-kind={note.kind} dir="auto">
+      {note.line}
+    </p>
+  );
+}
 
 export function PlanList({ items, live }: { items: PlanItem[]; live?: boolean }) {
   if (!items.length) return null;

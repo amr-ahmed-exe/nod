@@ -8,7 +8,8 @@ export interface ModelFailureSummary {
     | 'daily_quota'
     | 'minute_quota'
     | 'tpm_limit'
-    | 'rate_limit';
+    | 'rate_limit'
+    | 'at_capacity';
   title: string;
   sentence: string;
   guidance: string;
@@ -100,14 +101,24 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
       /authentication_error|invalid_api_key|\bunauthori[sz]ed\b|(?:api[_ -]?key|(?:authentication|access|refresh)[_ -]token).{0,40}(?:invalid|not valid|expired)|(?:invalid|incorrect|expired).{0,40}(?:api[_ -]?key|(?:authentication|access|refresh)[_ -]token)/i.test(
         normalized,
       ));
+  const isCapacity =
+    !quota &&
+    !isSignIn &&
+    !isTpm &&
+    (lastStatus === '503' ||
+      lastStatus === '529' ||
+      /\b(?:overloaded|at capacity|no capacity|over capacity|capacity exceeded|model is busy|server is busy)\b/i.test(
+        normalized,
+      ));
   const isRateLimit =
     !quota &&
     !isSignIn &&
     !isTpm &&
+    !isCapacity &&
     /\b(?:HTTP\s*429|RESOURCE_EXHAUSTED|rate[_\s-]?limit|too many requests|insufficient_quota|quota\s+(?:exceeded|exhausted)|(?:exceeded|exhausted)\s+(?:your\s+)?(?:current\s+)?quota)\b/i.test(
       normalized,
     );
-  if (!quota && !isTpm && !isSignIn && !isRateLimit) return undefined;
+  if (!quota && !isTpm && !isSignIn && !isRateLimit && !isCapacity) return undefined;
 
   const modelMatch = details.match(
     /(?:The model request failed:\s*)?([a-z0-9._-]+\s*\/\s*[a-z0-9._:@/-]+)\s*:/i,
@@ -180,6 +191,16 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
       guidance: wait
         ? `Try again in ${wait}, shorten the conversation, or choose another model.`
         : 'Wait a minute and try again, shorten the conversation, or choose another model.',
+      ...base,
+    };
+  }
+  if (isCapacity) {
+    return {
+      kind: 'at_capacity',
+      title: 'Model at capacity',
+      sentence: `${who} is at capacity.`,
+      guidance:
+        'Try again in a moment, or choose a backup model so Nod moves to it at once next time.',
       ...base,
     };
   }
