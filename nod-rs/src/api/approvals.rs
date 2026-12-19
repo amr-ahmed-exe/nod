@@ -277,11 +277,18 @@ fn card_view(approval: &Value) -> Value {
         "fields": [],
         "cardQuestion": text(approval, "summary")
     });
-    if let Some(preview) = approval["preview"].as_str() {
-        view["body"] = json!(preview);
-    }
-    if approval["previewCut"] == json!(true) {
-        view["bodyCut"] = json!(true);
+    if let Some(fields) = approval["action"]
+        .get("cardFields")
+        .filter(|fields| fields.is_array())
+    {
+        view["fields"] = fields.clone();
+    } else {
+        if let Some(preview) = approval["preview"].as_str() {
+            view["body"] = json!(preview);
+        }
+        if approval["previewCut"] == json!(true) {
+            view["bodyCut"] = json!(true);
+        }
     }
     if status == "failed" {
         view["failure"] = json!(
@@ -545,6 +552,7 @@ fn execute(
                 _ => super::local_files::trash_approved(store, action),
             })
         }
+        super::sign_in::KIND => super::sign_in::execute_approved(store, runtime, live, action),
         "job_apply_site" => super::job_apply::approve_site(store, action),
         "job_limits" => super::jobs::ops::limits_approved(store, action),
         super::apps::APPROVED_TOOL_KIND if !super::app_card::shows_all(action) => {

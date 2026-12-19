@@ -290,7 +290,7 @@ fn allowed_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_secret_name(name: &str) -> bool {
+pub(super) fn is_secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with('.')
         || SECRET_NAMES.iter().any(|secret| lower == *secret)
@@ -306,7 +306,7 @@ fn is_binary_name(name: &str) -> bool {
         .any(|suffix| lower.ends_with(&format!(".{suffix}")))
 }
 
-fn is_program_name(name: &str) -> bool {
+pub(super) fn is_program_name(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, suffix)| PROGRAM_SUFFIXES.contains(&suffix.to_ascii_lowercase().as_str()))
 }

@@ -151,7 +151,7 @@ fn allowlist_of(bot: &Value, key: &str) -> Vec<String> {
 
 fn skill_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
-        "web_search" | "web_fetch" | "browser" | "chrome" => Some("web"),
+        "web_search" | "web_fetch" | "browser" | "chrome" | "sign_in" => Some("web"),
         "create_page" => Some("pages"),
         "share_file" => Some("files"),
         "schedule_list" | "schedule_create" | "schedule_delete" | "schedule_update"

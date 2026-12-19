@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
-const READING_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
@@ -42,6 +42,9 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "accept_dialog",
     "dismiss_dialog",
     "screenshot",
+    "handoff",
+    "download",
+    "upload",
 ];
 
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
@@ -153,6 +156,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if path == "/api/browser-handoff/done" && method == "POST" {
         return Some(handoff_done(ctx));
+    }
+    if path == "/api/browser-handoff/cancel" && method == "POST" {
+        return Some(super::browser_handoff::cancel(ctx));
     }
     if path == "/api/browser-handoff/frame-ack" && method == "POST" {
         return Some(handoff_frame_ack(ctx));
@@ -288,26 +294,12 @@ fn active_handoff_browser(ctx: &Ctx, turn_id: &str) -> Option<String> {
     if thread.is_empty() || thread_archived(ctx.store, &thread) {
         return None;
     }
-    let declared = text(&turn, "handoffBrowserId");
-    let session = text(&turn, "sessionId");
-    let browser = if !declared.is_empty() {
-        declared.clone()
-    } else if !session.is_empty() {
-        session.clone()
-    } else {
-        thread.clone()
-    };
-    let recorded = ctx
-        .store
-        .get("browser_handoffs", turn_id)
-        .map(|doc| text(&doc, "status") == "pending" && owned_doc(&doc, ctx.owner))
-        .unwrap_or(false);
-    if let Some(live) = ctx.live.browser_thread()
-        && (live == thread || live == session || live == browser)
-    {
-        return Some(live);
+    if text(&turn, "status") != "waiting" || text(&turn, "handoffMessageId").is_empty() {
+        return None;
     }
-    if recorded { Some(browser) } else { None }
+    let record = super::browser_handoff::pending(ctx.store, ctx.owner, turn_id)?;
+    let browser = text(&record, "browserId");
+    (!browser.is_empty()).then_some(browser)
 }
 
 fn origin_for(
@@ -654,14 +646,14 @@ fn action(ctx: &Ctx) -> Reply {
     }
 }
 
-fn tool_failure(message: impl Into<String>) -> ToolExecResult {
+pub(super) fn tool_failure(message: impl Into<String>) -> ToolExecResult {
     ToolExecResult {
         content: json!({ "ok": false, "error": message.into() }).to_string(),
         is_error: true,
     }
 }
 
-fn bridge_tool_failure(error: BridgeError) -> ToolExecResult {
+pub(super) fn bridge_tool_failure(error: BridgeError) -> ToolExecResult {
     let mut body = json!({
         "ok": false,
         "error": error.message,
@@ -777,7 +769,7 @@ fn pause_length(input: &Value) -> Option<Duration> {
         .map(|wait| Duration::from_millis(wait).min(LONGEST_PAUSE))
 }
 
-fn http_url(value: &str) -> bool {
+pub(super) fn http_url(value: &str) -> bool {
     if value.is_empty() || value.len() > 8192 || value.chars().any(char::is_whitespace) {
         return false;
     }
@@ -1043,7 +1035,7 @@ pub(super) fn page_words(value: &str) -> String {
         .collect()
 }
 
-fn element_words(controls: &Value) -> String {
+pub(super) fn element_words(controls: &Value) -> String {
     controls
         .as_array()
         .into_iter()
@@ -1132,7 +1124,7 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
     lines.join("\n")
 }
 
-fn bind_mutation_to_page(
+pub(super) fn bind_mutation_to_page(
     store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     thread: &str,
@@ -1266,7 +1258,7 @@ fn request_browser_approval(
     }
 }
 
-fn value_text(value: &Value, key: &str) -> String {
+pub(super) fn value_text(value: &Value, key: &str) -> String {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -1299,6 +1291,9 @@ pub fn execute_approved(
         .to_string();
     if kind != format!("browser_{action_name}") {
         return Err("The approval does not match this browser action.".to_string());
+    }
+    if matches!(action_name.as_str(), "download" | "upload") {
+        return super::browser_files::execute_approved(store, runtime, live, action);
     }
     live.set_browser_state(thread, None);
     match runtime.browser_request(
@@ -1655,15 +1650,12 @@ fn handoff_done(ctx: &Ctx) -> Reply {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
     let login = typed_login(ctx, turn_id, &browser);
-    let record = json!({
-        "id": turn_id,
-        "owner": ctx.owner,
-        "browserId": browser,
-        "status": "completed",
-        "completedAt": storage::now_iso(),
-    });
-    if let Err(error) = ctx.store.put("browser_handoffs", turn_id, &record) {
-        return Reply::error(500, format!("Could not update handoff: {error}"));
+    match super::browser_handoff::complete(ctx.store, ctx.owner, turn_id) {
+        Ok(true) => {}
+        Ok(false) => return Reply::json(423, json!({ "error": HANDOFF_CLOSED })),
+        Err((status, error)) => {
+            return Reply::error(status, format!("Could not update handoff: {error}"));
+        }
     }
     if let Ok(mut frames) = pending_frames().lock() {
         frames.retain(|_, frame| frame.turn_id != turn_id);
@@ -1678,12 +1670,13 @@ fn handoff_done(ctx: &Ctx) -> Reply {
         body["savableLogin"] = json!({ "host": host });
     }
     ctx.refresh();
+    super::browser_handoff::resume(ctx, turn_id);
     Reply::ok(body)
 }
 
 fn typed_login(ctx: &Ctx, turn_id: &str, browser: &str) -> Option<SavableLogin> {
-    let turn = ctx.store.get("turns", turn_id)?;
-    let since = parse_iso(&text(&turn, "finishedAt"))
+    let record = ctx.store.get("browser_handoffs", turn_id)?;
+    let since = parse_iso(&text(&record, "createdAt"))
         .map(|at| at.timestamp_millis())
         .unwrap_or(0);
     let result = ctx
@@ -2731,7 +2724,7 @@ mod tests {
             .put(
                 "turns",
                 turn,
-                &json!({ "id": turn, "threadId": "thread-a", "sessionId": "browser-a", "status": "running", "owner": "owner" }),
+                &json!({ "id": turn, "threadId": "thread-a", "sessionId": "browser-a", "status": "waiting", "handoffMessageId": "message-a", "owner": "owner" }),
             )
             .unwrap();
         store

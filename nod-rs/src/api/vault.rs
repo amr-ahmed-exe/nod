@@ -1088,6 +1088,116 @@ fn card_brand(number: &str) -> &'static str {
     "Card"
 }
 
+pub(crate) struct SecretLogin {
+    username: String,
+    password: String,
+    authenticator: Option<String>,
+}
+
+impl SecretLogin {
+    pub(crate) fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub(crate) fn password(&self) -> &str {
+        &self.password
+    }
+
+    pub(crate) fn authenticator(&self) -> Option<&str> {
+        self.authenticator.as_deref()
+    }
+}
+
+impl std::fmt::Debug for SecretLogin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SecretLogin")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SavedLogin {
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+}
+
+fn saved_login(key: &str, entry: &Value) -> SavedLogin {
+    let metadata = login_metadata(key, entry, None);
+    SavedLogin {
+        id: text_of(&metadata, "id"),
+        label: text_of(&metadata, "label"),
+        hint: text_of(&metadata, "usernameHint"),
+    }
+}
+
+pub(crate) fn logins_for_origin(store: &Store, owner: &str, origin: &str) -> Vec<SavedLogin> {
+    let wanted = origin.to_ascii_lowercase();
+    login_pairs(store, owner)
+        .into_iter()
+        .filter(|(_, entry)| text_of(entry, "origin").to_ascii_lowercase() == wanted)
+        .map(|(key, entry)| saved_login(&key, &entry))
+        .collect()
+}
+
+pub(crate) fn login_for_use(
+    store: &Store,
+    owner: &str,
+    id: &str,
+    origin: &str,
+) -> Result<(SavedLogin, SecretLogin), String> {
+    let (key, entry) = login_pairs(store, owner)
+        .into_iter()
+        .find(|(key, entry)| saved_login(key, entry).id == id)
+        .ok_or_else(|| "That saved login is no longer in the Vault.".to_string())?;
+    if !text_of(&entry, "origin").eq_ignore_ascii_case(origin) {
+        return Err("That saved login belongs to a different website.".to_string());
+    }
+    let secret = open_login(&entry).map_err(|failure| failure.message)?;
+    Ok((
+        saved_login(&key, &entry),
+        SecretLogin {
+            username: secret.username,
+            password: secret.password,
+            authenticator: secret.authenticator,
+        },
+    ))
+}
+
+pub(crate) fn claim_sign_in(
+    store: &Store,
+    owner: &str,
+    turn_id: &str,
+    origin: &str,
+    kind: &str,
+    item_id: &str,
+) -> Result<bool, String> {
+    let id = sha256_hex(format!("{turn_id}\n{origin}\n{kind}\n{item_id}").as_bytes());
+    let doc = json!({
+        "id": id,
+        "ownerId": owner,
+        "rootTurnId": turn_id,
+        "turnId": turn_id,
+        "origin": origin,
+        "kind": kind,
+        "itemId": item_id,
+        "status": "submitted",
+        "createdAt": iso_now(),
+    });
+    store.put_once(USES, &id, &doc)
+}
+
+pub(crate) fn note_sign_in(store: &Store, owner: &str, origin: &str, item_id: &str) {
+    record_activity(
+        store,
+        owner,
+        "sign_in",
+        origin,
+        item_id,
+        "login",
+        "Signed in with a saved login",
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn record_activity(
     store: &Store,
