@@ -72,6 +72,7 @@ function fakeChrome({ tabs = [], pages = {} } = {}) {
       onRemoved: event(),
       onReplaced: event(),
       onUpdated: event(),
+      query: async () => [...open.values()].filter((tab) => tab.active).map((tab) => ({ ...tab })),
       get: async (id) => {
         if (!open.has(id)) throw new Error('No tab with that id.');
         return { ...open.get(id) };
@@ -223,6 +224,26 @@ describe('sharing a tab the owner already had open', () => {
     expect((await ask(controller, chrome, { op: 'snapshot', tabId: 1 }, 'r7')).error).toMatch(
       /^POLICY_DENIED/,
     );
+  });
+
+  it('describes the tab the owner is on when no tab number is given', async () => {
+    const chrome = fakeChrome({
+      tabs: [
+        { id: 1, url: 'https://a.example.com/', title: 'A' },
+        { id: 2, url: 'https://b.example.com/inbox', title: 'Inbox', active: true },
+      ],
+    });
+    const controller = await connected(chrome);
+    const described = await ask(controller, chrome, { op: 'describe', active: true });
+    expect(described.result).toEqual({
+      tabId: 2,
+      url: 'https://b.example.com/inbox',
+      title: 'Inbox',
+      managed: false,
+    });
+    const none = fakeChrome({ tabs: [{ id: 3, url: 'chrome://settings', active: true }] });
+    const refused = await ask(await connected(none), none, { op: 'describe', active: true });
+    expect(refused.error).toMatch(/^POLICY_DENIED/);
   });
 
   it('will not adopt a private or local page', async () => {
