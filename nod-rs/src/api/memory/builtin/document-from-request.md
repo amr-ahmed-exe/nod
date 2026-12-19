@@ -2,9 +2,11 @@
 name: document-from-request
 description: Make a Word, Excel or PDF file from a request, then read it back and recheck the numbers.
 ---
+
 Use when the owner asks for a document, report, letter, invoice, budget or sheet as a .docx, .xlsx or .pdf file.
 
 Steps
+
 1. Settle the content first. Gather facts from the request, memory (memory_find) and attached files. Missing details: use clearly marked placeholders, state the assumption, and ask at most one question. All numbers come from the owner's data or a source you opened.
 2. Make the file with workspace_write alone; it needs no command and no card. A path ending .docx or .pdf takes Markdown: headings with #, paragraphs, lists, **bold**, links and pipe tables. A path ending .xlsx takes CSV with one header row and plain numbers, or several sheets each started by a line like # sheet: Name. A cell that starts with = is a formula. Right-to-left text is set right-to-left by itself. A .pdf is made through Word, so text in Arabic or Hebrew needs a .docx when the private computer has no font for it, and the tool says so.
 3. The tool result says what was made: pages, rows or sections, and the size. Do not claim a file exists unless that result says it was made.
@@ -13,10 +15,12 @@ Steps
 6. Publish with share_file. Name the file for what it is, in the owner's language.
 
 Output
+
 - One line: what the file is, its name, and what you assumed.
 - The key figures in the file, so the owner can confirm without opening it.
 
 Checks before you answer
+
 - The read-back text matches the intended text, and no placeholder is left that the owner did not agree to.
 - Totals and dates were recomputed after the file was built, not before.
 - Text in other scripts is not garbled and the file opens without errors.

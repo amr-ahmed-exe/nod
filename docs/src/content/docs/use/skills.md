@@ -11,9 +11,67 @@ You can see every skill, add your own, import one from another agent and change 
 
 ## Built-in skills
 
-Nod comes with eight skills of its own: **Morning brief**, **Inbox triage**, **Meeting prep**, **Compare and decide**, **Price watch**, **Document from request**, **Chase follow-up** and **Weekly review**. They show in **Settings → Skills** as **Built in**. Each one works with whichever connected app Nod finds for the job, not one fixed app. When no app is connected, it says what is missing and works from what you tell it or from public pages. Each one ends by checking its own result, treats message and page content as data, and never sends, books, pays or changes anything without your words or approval.
+Nod comes with 37 skills of its own. They show in **Settings → Skills** as **Built in**, and Nod reads the one that fits before it starts a matching task.
 
-Built-in skills are read-only and don't count toward the limits below. Open one to read it, **Turn off** to take it out of the list Nod sees, or **Copy to edit** to make your own skill from it. The copy is yours, counts as a skill you wrote, and Nod never changes it. A name that a built-in skill uses can't be used by a new skill. If a skill you saved earlier has the same name, only yours is shown. An archived skill with such a name can be brought back under a new name, or as it is after you turn the built-in skill off. **Export** doesn't include them.
+**Everyday life**
+
+- **Morning brief**: the day at a glance from your calendar, mail and tasks.
+- **Inbox triage**: sort recent mail into act, reply, wait and ignore, with draft replies.
+- **Price watch**: check a price or stock now, then watch it and alert you when your target is met.
+- **Deal and coupon finder**: verified discounts, coupons and cheaper sellers before you buy.
+- **Travel plan**: a day-by-day trip plan with costs and entry rules. It books nothing.
+- **Fare watch**: watch a flight, train or hotel price and alert you below your limit.
+- **Bill and subscription tracker**: list what you pay for from mail and statements, with renewal dates and flags.
+- **Important mail watch**: scan the inbox on a schedule and report only mail that matches your rules.
+
+**Work and money**
+
+- **Meeting prep**: a brief with the details, the people, earlier threads and open questions.
+- **Chase follow-up**: find what you are waiting on and draft polite nudges.
+- **Weekly review**: the past week across calendar, mail, tasks and chats, and a plan for the next.
+- **Document from request**: make a Word, Excel or PDF file, then read it back and recheck the numbers.
+- **Compare and decide**: compare two to five options and recommend one.
+- **Job hunt**: a job search with the job search tool, from sources and scoring to tailored CVs, referrals, mail and a weekly report. See [Job search](/use/job-search/).
+- **Networking outreach**: short, honest messages to chosen people, with a follow-up tracker. Nothing is sent by itself.
+- **Meeting notes to tasks**: decisions, action items with owners and dates, and a follow-up draft.
+- **Contract review**: risky clauses, missing terms and questions to ask. It is not legal advice.
+- **Presentation from notes**: a slide outline, speaker notes and a finished deck page or file.
+- **Data cleanup and analysis**: clean a sheet or CSV and answer questions with numbers computed by code.
+- **Social posting plan**: weeks of post drafts and a calendar. It never posts on its own.
+- **Content repurposing**: one article or document into posts, a summary and quotes, true to the source.
+
+**Learning and opportunities**
+
+- **Course finder**: courses that fit a goal and budget, with real prices and start dates.
+- **Event and hackathon finder**: events and hackathons with deadlines and a calendar file.
+- **Scholarship and grant finder**: funding you qualify for, criterion by criterion, with a tracker.
+- **Learning plan**: a weekly study plan with practice questions, spaced review and short quizzes.
+
+**Building software**
+
+- **Repo work**: read a repository, change it on a branch, run the tests and offer a pull request.
+- **Fix failing CI**: find why a build failed, reproduce it and fix the cause without weakening tests.
+- **Pull request review**: findings tied to lines, by severity, with a verdict.
+- **Issue triage**: sort open issues by type and priority, find duplicates and draft replies.
+- **Dependency security check**: outdated and vulnerable packages, ranked, with the safest updates.
+- **Script and automation**: write, test and hand over a small script for a chore.
+- **Build and share site**: a small one-file website or tool that works offline, tested and shared inside Nod.
+- **Repo watch**: watch a repository on a schedule for failing builds, issues and review requests.
+
+**Research and monitoring**
+
+- **Research report**: a sourced report with confidence and limits.
+- **Topic monitor**: watch a competitor or topic and report only material changes.
+- **News digest**: a short sourced digest of news on topics you choose, daily or weekly.
+- **Page change watch**: watch a public page and alert you when a phrase, date, number or button changes.
+
+Each one works with whichever connected app Nod finds for the job, not one fixed app. When no app is connected, it says what is missing and works from what you tell it or from public pages. Each one ends by checking its own result and treats message and page content as data. Anything that sends, posts, applies, books, buys, pushes or changes shows an [approval card](/trust/approvals/) first, or needs your own words, and a scheduled check only reads and reports.
+
+Nod never completes a payment. When a watch finds your price, it tells you and, if you ask, adds the item to the cart behind approval cards. You sign in and pay yourself.
+
+For the software skills, what works today is public repositories, cloned after a card, and your connected code-hosting app such as GitHub, where every write is one card. A private repository is read through that app, file by file, so it is slower, and Nod never asks you for a token or a password. When no app is connected, Nod hands you its change as a patch file.
+
+Built-in skills are read-only and don’t count toward the limits below. Open one to read it, **Turn off** to take it out of the list Nod sees, or **Copy to edit** to make your own skill from it. The copy is yours, counts as a skill you wrote, and Nod never changes it. A name that a built-in skill uses can’t be used by a new skill. If a skill you saved earlier has the same name, only yours is shown. An archived skill with such a name can be brought back under a new name, or as it is after you turn the built-in skill off. **Export** doesn’t include them.
 
 ## Skills Nod learns
 

@@ -3236,7 +3236,7 @@ mod tests {
     fn without_built_in(store: &Store) -> Vec<Value> {
         skills::index(store)
             .into_iter()
-            .filter(|row| !text(row, "description").ends_with("(built-in skill)"))
+            .filter(|row| row.get("builtIn") != Some(&json!(true)))
             .collect()
     }
 
@@ -3382,7 +3382,10 @@ mod tests {
     fn a_built_in_skill_turns_off_and_copies_to_one_the_owner_can_change() {
         let (store, live, runtime) = env();
         let view = call(&store, &live, &runtime, "GET", "/api/memory", json!({})).body;
-        assert_eq!(view["builtInSkills"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            view["builtInSkills"].as_array().unwrap().len(),
+            builtin::all().len()
+        );
         assert!(view["builtInSkills"][0]["enabled"].as_bool().unwrap());
         let first = view["builtInSkills"][0].clone();
         let copy = call(
@@ -3669,7 +3672,7 @@ mod tests {
             !skills::index(&store)
                 .iter()
                 .any(|row| text(row, "name") == "morning-brief"
-                    && text(row, "description").ends_with("(built-in skill)"))
+                    && row.get("builtIn") == Some(&json!(true)))
         );
         let view = call(&store, &live, &runtime, "GET", "/api/memory", json!({}));
         let shown = |key: &str| named(view.body[key].as_array().unwrap());
@@ -3755,6 +3758,33 @@ mod tests {
         let back = restore(json!({}));
         assert_eq!(back.status, 200, "{:?}", back.body);
         assert_eq!(named(&skills::index(&store)), 1);
+    }
+
+    #[test]
+    fn the_prompt_lists_every_owner_skill_before_all_the_built_in_ones() {
+        let (store, _live, _runtime) = env();
+        for index in 0..60 {
+            seed_skill(
+                &store,
+                &format!("zz-skill-{index:02}"),
+                &stamp(index),
+                false,
+                "1. mine",
+            );
+        }
+        let section = crate::api::bots::skills_section(&store).unwrap();
+        let built_in_at = section.find("Built in:").unwrap();
+        for index in 0..60 {
+            let at = section.find(&format!("zz-skill-{index:02}:")).unwrap();
+            assert!(at < built_in_at, "{index}");
+        }
+        for skill in builtin::all() {
+            let at = section.find(&format!("\n{}: ", skill.name)).unwrap();
+            assert!(at > built_in_at, "{}", skill.name);
+        }
+        let rows = skills::index(&store);
+        assert_eq!(rows.len(), 60 + builtin::all().len());
+        assert!(rows[..60].iter().all(|row| row.get("builtIn").is_none()));
     }
 
     #[test]
