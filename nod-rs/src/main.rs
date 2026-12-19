@@ -59,6 +59,9 @@ fn parse_cli_options() -> Result<CliOptions, String> {
             }
             std::process::exit(0);
         } else if arg == "--uninstall" {
+            if let Err(error) = runtime::chrome::remove_host_registration() {
+                eprintln!("{error}");
+            }
             let live = Arc::new(server::Live::new());
             let runtime = runtime::RuntimeManager::new(live);
             if let Err(error) = runtime.remove_private_computer() {
@@ -139,6 +142,9 @@ fn run_headless(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(origin) = runtime::chrome::host::origin_argument() {
+        std::process::exit(runtime::chrome::host::run(&origin));
+    }
     let opts = parse_cli_options().map_err(std::io::Error::other)?;
     #[cfg(feature = "desktop")]
     if !opts.headless {
