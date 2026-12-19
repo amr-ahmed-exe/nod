@@ -22,6 +22,7 @@ export interface ImagePreview {
   version?: Artifact['version'];
   presentation?: Presentation;
   page?: boolean;
+  readOnly?: boolean;
 }
 
 export interface AttachmentTrigger {
