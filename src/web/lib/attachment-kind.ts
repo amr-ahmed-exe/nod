@@ -36,10 +36,4 @@ export function fileType(name: string) {
 
 export const textPreviewBytes = 4_000_000;
 
-export function pictureAlt(name: string) {
-  const clean = name
-    .replace(/\.[a-z0-9]{1,5}$/i, '')
-    .replace(/[-_]+/g, ' ')
-    .trim();
-  return clean ? `Picture: ${clean}` : 'Attached picture';
-}
+export const pictureAlt = (name: string) => `Picture: ${name}`;
