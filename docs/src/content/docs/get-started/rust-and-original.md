@@ -1,0 +1,180 @@
+---
+title: Nod in Rust and the original Nod
+description: How this Rust version of Nod relates to the original by n8n, what is different, what it adds, what it still lacks, and its known problems.
+sidebar:
+  order: 2
+---
+
+This is a community version of [Nod by n8n](https://github.com/n8n-io/nod). The interface looks and works the same way, but the server and the desktop shell are written in Rust. It is not official, and n8n doesn't support it.
+
+The short version: it is smaller and stricter than the original, and it is behind the original in several places. This page says where.
+
+:::note[What this page compares]
+It compares this repository at version 0.4.9 with the original's `main` branch on 18 December 2026, which is the original's 0.11.1 release plus later fixes. The original moves quickly. If a row is out of date, [open an issue](https://github.com/amr-ahmed-exe/nod/issues/new/choose).
+:::
+
+## How it relates to the original
+
+- **Same interface, new server.** The React interface, the app catalog and the shape of the docs come from the original. The server, the database layer, the desktop shell, the updater and the private computer's runtime were rewritten in Rust, in `nod-rs/`.
+- **Same licence.** The code stays under the [Apache License 2.0](https://github.com/amr-ahmed-exe/nod/blob/main/LICENSE). The [NOTICE](https://github.com/amr-ahmed-exe/nod/blob/main/NOTICE) keeps n8n GmbH's copyright and lists what this version changed.
+- **Credit.** Nod, its interface and its design are n8n's work. The Pages and Jobs ideas come from [mohamed0s/nod](https://github.com/mohamed0s/nod), another fork. This version is maintained at [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod).
+- **Separate history and numbers.** The repository started on 25 November 2026 as a clean tree, with no shared Git history with the original. It caught up with the original's 0.10.16 on 14 December 2026 and has followed its own path since. Version 0.4.9 here and 0.11.x there are unrelated numbers.
+- **No data bridge.** Nothing here imports a chat, memory or Vault from the original's database.
+
+## At a glance
+
+| Part                   | Original                                                    | This version                                                                        |
+| ---------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Server                 | TypeScript on Node.js, Fastify and `pg-boss`                | One Rust binary                                                                     |
+| Desktop shell          | Electron                                                    | A Rust window on WebView2 or WebKitGTK                                              |
+| Desktop systems        | macOS, Windows and Linux (Flatpak and RPM)                  | Windows 11 x64, and a Linux x64 client that connects to a server                    |
+| Server systems         | A Linux server                                              | A Linux x64 headless server, through the Compose stack                              |
+| Database               | PostgreSQL tables                                           | PostgreSQL, as documents behind one module (`db.rs`)                                |
+| Private computer       | A Linux guest on Ubuntu 24.04, in WSL 2 on Windows          | An Alpine 3.21 guest imported into WSL 2                                            |
+| Commands               | Run with internet access                                    | Run offline by default, with two other [internet settings](#the-private-computer)               |
+| Who decides permission | One model review, then server checks                        | Fixed rules in the server. No model is asked                                        |
+| Browser                | One browser profile, one tab for each job                   | One Chromium and profile for each bot, one window for each session                  |
+| Telegram and WhatsApp  | The same conversation as the app. WhatsApp links by QR code | A separate answer for each message. WhatsApp through Meta's Cloud API only          |
+| Analytics              | PostHog, with a choice at setup                             | None                                                                                |
+| Updates                | The original's releases                                     | This repository's releases, installed only when their SHA-256 matches a signed list |
+
+## Size and speed
+
+These are the only figures this repository has measured. Each is one reading on one Windows machine, taken on the branch that caught up with the original's 0.10.16. None was averaged or compared with the original, and none was measured again for 0.4.9.
+
+| What was measured                           | Reading                                  |
+| ------------------------------------------- | ---------------------------------------- |
+| Release server binary                       | About 24 MB                              |
+| Server process, idle                        | About 17 MB working set                  |
+| Browser container, idle                     | About 26 MiB                             |
+| Browser container, one bot browsing         | About 360 MiB                            |
+| Browser container, each additional bot      | About 307 MiB more, one Chromium per bot |
+| Browser container, after the sessions close | About 43 MiB                             |
+
+The container limits are settings, not measurements. This version gives the workspace and the browser 1 GB each by default. The original's desktop runtime gives each 2 GB, or less on a computer with 8 GB of memory or less.
+
+No figure here says this version is faster or gives better answers than the original. How fast a first reply arrives depends mostly on the model provider you connect. See [Measurements and evaluations](/how-it-works/benchmarks/) for what was and wasn't measured.
+
+## What is different
+
+### The private computer
+
+- **Offline by default.** A command the model runs has no internet unless its card says otherwise. **Package registries only** reaches the official registries for npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex and pub.dev, and nothing else, with install scripts off. **The internet** always waits on a card.
+- **A plan on one card.** Up to eight commands wait on one card, run in order and stop at the first failure.
+- **Background commands.** In the desktop app, a long build or install runs in the background for up to 15 minutes, and Nod adds a note to the chat when it ends. A self-hosted server has none.
+- **Files put back.** If a command Nod ran without being asked removes, moves or renames a file, Nod puts the file back.
+- **Fewer tools preinstalled.** The original's workspace carries Python libraries such as `python-docx` and `openpyxl`. This version carries LibreOffice, qpdf and Ghostscript, and installs a library when you allow it. Nod reads PDF and Office files, and makes Word, PDF and Excel files from text, with fixed programs that need no command.
+
+See [Workspace and files](/use/workspace/) and [Sandbox and browser isolation](/how-it-works/sandbox-and-browser/).
+
+### Approval cards and trust rules
+
+- **Rules, not a model's opinion.** The original asks one model whether you asked for an action. This version decides from the tool, the run type and the exact arguments, with no model call. A rule can still be wrong, and it can't understand a request the way a model does.
+- **More cards for browser work.** The original runs the steps that lead to what you asked for without asking. Here, every click, text entry, key press, drag or script in Nod's browser waits on a card for that exact page and control, unless the step only reads.
+- **Addresses after outside content.** After Nod reads a web page, an email or a file in a request, it opens only an address you wrote whole or a search returned, and it limits the links it follows. The original has no such rule.
+- **Phone answers.** You can answer a card by typing in chat, Telegram or WhatsApp. A card for a connected app needs its button or a direct reply, never a bare yes.
+
+See [Approvals](/trust/approvals/) and [Security model](/trust/security-model/).
+
+### Your own Chrome
+
+Both versions have a Nod for Chrome extension. They work differently.
+
+|                 | Original                             | This version                                                               |
+| --------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+| Which tabs      | Any open public tab                  | Only tabs Nod opened, or tabs you shared on a card                         |
+| Before a change | The same trust review as other steps | Every open, navigate, click, typing and key press waits on a card          |
+| Tab scope       | Not documented                       | A tab belongs to one chat and the one site you approved                    |
+| Systems         | macOS, Windows and Linux             | Windows only                                                               |
+| Installing      | From a store address                 | You load the extension yourself, so Chrome shows its developer-mode notice |
+
+See [Your Chrome browser](/connect/personal-chrome/).
+
+### Channels, connectors and the database
+
+- **Telegram and WhatsApp.** The original treats them as the same conversation as the app. This version answers each message on its own, with no history and no tools, and brings results and approvals to your phone. See [Telegram and WhatsApp](/use/channels/).
+- **Connected apps.** Both use Composio, through a connection service that n8n hosts by default. This version lets you point it at your own with `NOD_COMPOSIO_PROXY_URL`, and it no longer has a mode that takes a Composio key directly. See [Apps](/connect/apps/).
+- **The database.** Both use PostgreSQL. This version started on SQLite on 1 December 2026 and moved to PostgreSQL on 2 December 2026. It keeps data as documents in one module, and the desktop app starts its own PostgreSQL server in the data folder. See [Architecture](/how-it-works/architecture/).
+
+### What runs where
+
+| Part              | On Windows desktop                         | On a self-hosted server         |
+| ----------------- | ------------------------------------------ | ------------------------------- |
+| Server and window | One Rust program, `nod.exe`                | One Rust container              |
+| Database          | PostgreSQL started in the data folder      | A PostgreSQL service in Compose |
+| Workspace         | A container in the WSL 2 guest             | A sibling container             |
+| Browser           | A container in the WSL 2 guest             | A sibling container             |
+| Your own Chrome   | Your Windows account, through an extension | Not available                   |
+
+## What this version adds
+
+Each row was checked against the original's code and docs on 18 December 2026. "Not found" means a search of its `src` folder and docs for the feature found nothing.
+
+| Added here                                                                                                                      | In the original                                         |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Offline commands by default, package-registries-only installs                                                                   | Not found. Commands run with internet                   |
+| Plan cards of up to eight commands, and background commands                                                                     | Not found                                               |
+| The exact-address rule after Nod reads outside content                                                                          | Not found                                               |
+| A card for every browser change, bound to the page and control it showed                                                        | Not found. Steps toward your request run without asking |
+| Word, PDF and Excel files made from text without a command                                                                      | Not found. The model runs library code instead          |
+| A visible plan checklist and a receipt line under replies that used tools                                                       | Not found                                               |
+| A mail check that skips mail that can't hold a secret and remembers a verdict for 30 days                                       | The check exists. Neither shortcut was found            |
+| A `/` menu in the message box for commands and skills, and files in the `@` menu                                                | Not found. Its `@` menu lists bots only                 |
+| A Jobs page: postings, companies, CVs, a LinkedIn helper, automatic apply with approval, job-mail screening and a weekly report | Not found                                               |
+| Themes: AMOLED, Semi-AMOLED and Catppuccin Mocha                                                                                | Not found                                               |
+| A Chrome tool whose tabs are tied to one chat and one site                                                                      | The extension exists, with other limits (see above)     |
+
+Both versions also have bots, artifacts, a Claude plan through Claude Code, built-in skills, `@` tags for bots, and editing of CSV and Excel files in the file panel. The original ships 31 task guides. This version ships 37 task recipes that you can turn off one by one. The two sets and the two sheet editors were built separately and differ in detail.
+
+## What the original has that this version doesn't
+
+| The original has                                                                                        | This version                                                                                      | Status                                                                             |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Computer use: native apps on your computer                                                              | Not available. **Settings → Computer use** still shows the original's switch, and it does nothing | No plan yet                                                                        |
+| A saved login or card used in the browser (`sign_in`, `pay`), and handing the browser to you to sign in | Nod's browser never enters a saved secret                                                         | Left out for now. No plan yet                                                      |
+| Browser file downloads and uploads                                                                      | Not available                                                                                     | No plan yet                                                                        |
+| Reading images and screenshots                                                                          | The model gets an image's name and path, not the picture                                          | No plan yet                                                                        |
+| Background work Nod starts on its own: reading apps on a timer, prepared drafts and nudges              | Only your schedules start work without a message                                                  | No plan yet                                                                        |
+| Telegram and WhatsApp as the same conversation, and a WhatsApp QR link                                  | One answer for each message, Cloud API only                                                       | No plan yet. The original's link retry and resume fixes don't apply without a link |
+| A Vault key with rotation                                                                               | Windows DPAPI on Windows, and file permissions on Linux                                           | No plan yet                                                                        |
+| Analytics and a usage-data choice at setup                                                              | Sends none                                                                                        | Left out on purpose. This version sends no analytics                               |
+| The email-updates step in setup                                                                         | The step's route answers that it isn't available                                                  | Left out                                                                           |
+| A landing page and website                                                                              | Docs only, built from `docs/`                                                                     | No plan yet                                                                        |
+| An evaluation harness with published task, safety and memory scores                                     | Not included. See [Capability evals](/contribute/evals/)                                          | No plan yet                                                                        |
+| macOS, Flatpak and RPM builds                                                                           | Not built and not supported                                                                       | No plan yet                                                                        |
+| Private repository access with a stored key                                                             | The connected GitHub app only                                                                     | Planned, later                                                                     |
+
+## Known problems
+
+This list is current for 0.4.9. Items marked _live test_ are watched in the live runs before a release.
+
+- **The private browser needs a reinstall to update.** New private browser images, including its Arabic PDF fonts, reach you only through **Setup**. Until then, some steps fail on the old image. A key press with nothing focused is one, and Nod explains why in the chat.
+- **Your own Chrome is Windows only.** Chrome shows a developer-mode notice each time it starts, because the extension isn't in the Chrome Web Store yet.
+- **Redaction in pages is best effort.** Nod removes card numbers, passwords and codes from a page before the model sees it, and it can miss one. Close a tab with private content.
+- **Some app tools look like reads.** Nod treats a connected-app tool as a read from its name. A small number of tools have read-like names and can still change something. Six were known at the last check.
+- **A self-hosted server has fewer command features.** It has no background commands, every command waits on a card and can use the internet, and **Run commands without asking** isn't offered.
+- **Browser work asks more often than the original.** That is the price of fixed rules.
+- **Replies can mix languages.** When you ask in English about mail written in Arabic, the reply can mix both languages. _Live test._
+- **The first reply can be slow.** The wait depends on the model provider. One provider took 20 to 45 seconds for a greeting in one live test. _Live test._
+- **The Linux stack hasn't been run end to end.** CI runs the Rust tests on Linux, but nobody has run the whole self-hosted Compose stack with a real workspace and browser yet.
+- **Saved values on Linux aren't encrypted with their own key.** The data folder, the host account and the backups are the boundary. See [Vault](/trust/vault/).
+- **Telegram and WhatsApp are limited.** No history, no tools and no files, so use the app for real work.
+
+## What is planned
+
+- **An Android app in 0.5.0.** It connects to your own computer at home and away, or to a self-hosted server by its public address and a token, and its phone layout works like a chat app. The work is on separate branches and isn't in this version yet.
+- **Private repository access with a stored key**, later. For now, Nod reaches code through the connected GitHub app.
+- **A Chrome Web Store listing** for Nod for Chrome, which would remove the developer-mode notice.
+
+Nothing else here has a date.
+
+## How this page was checked
+
+The original was read from its Git history with `git show` at commit `0e04b9c6`. This version was read from its code and docs. Where a row says "Not found", the search covered the original's `src`, `desktop` and `docs` folders. A feature can still exist under a name that search missed.
+
+## Related resources
+
+- [What is Nod](/get-started/what-is-nod/)
+- [Architecture](/how-it-works/architecture/)
+- [How Nod compares](/trust/compare/)
+- [Measurements and evaluations](/how-it-works/benchmarks/)

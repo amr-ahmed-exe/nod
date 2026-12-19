@@ -7,7 +7,7 @@ sidebar:
 
 import { Badge, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-Nod is a personal assistant you talk to in one chat. It has its own Linux workspace and read-only browser, so it can do real work for you, not only answer questions.
+Nod is a personal assistant you talk to in one chat. It has its own Linux workspace and browser, so it can do real work for you, not only answer questions.
 
 <Badge text="Early preview" variant="caution" /> Expect rough edges and breaking changes.
 
@@ -21,7 +21,7 @@ You have one ongoing conversation with Nod. The app and your web browser show th
 flowchart LR
   you([You]):::accent --> chat[One conversation<br/>app · browser]
   you --> phone[Quick questions<br/>Telegram · WhatsApp]:::muted --> model
-  timers[Schedules and<br/>background checks]:::muted --> chat
+  timers[Schedules]:::muted --> chat
   chat --> Nod[Nod plans the work]:::accent
   Nod <--> model[Model provider<br/>you choose]:::muted
   Nod --> ws[Linux workspace<br/>files and commands]
@@ -31,7 +31,7 @@ flowchart LR
 
 - **Its own computer.** Nod runs commands and keeps files in a private Linux workspace. It reads public pages in its own browser, separate from yours.
 - **Your apps.** Connect Gmail, Calendar, Slack, Notion, Linear and others, and Nod can read and act in them.
-- **Work that runs on its own.** Nod can run tasks on a schedule. When you ask, it also notices new email and app activity that needs you.
+- **Work that runs on its own.** Nod can run tasks on a schedule you set. It doesn't watch your mail or apps on its own.
 - **Your hosting, your model.** Nod runs on your computer or a [server you host](/deploy/self-host/). Its model requests go to the [provider you choose](/connect/models/) or an [OpenAI-compatible model server](/connect/local-models/) such as Ollama that you run yourself.
 
 ## What Nod can do
@@ -45,7 +45,7 @@ flowchart LR
 | Schedules      | "Every Friday at 5 pm, send me a recap of what we finished this week."               |
 | On the go      | Message Nod on Telegram: "Suggest a polite way to decline a meeting."                |
 
-Nod is designed to check with you before it sends, posts or deletes anything you didn't ask for. The Nod server runs that check before every such action with fixed rules, not a model's opinion, but a rule can still be wrong. Background work that Nod starts on its own only reads and drafts, unless you've told it what to do on its own. See [Trust and Vault](/trust/) for how that works.
+Nod is designed to check with you before it sends, posts or deletes anything you didn't ask for. The Nod server runs that check before every such action with fixed rules, not a model's opinion, but a rule can still be wrong. A scheduled run can read and draft. Anything else needs your own words or a rule. See [Trust and Vault](/trust/) for how that works.
 
 ## Where Nod runs
 
@@ -103,3 +103,4 @@ Each assistant needs a [model connection](/connect/models/): a supported service
 - [Your first conversation](/get-started/first-conversation/)
 - [Connect a model](/connect/models/)
 - [How Nod works](/how-it-works/architecture/)
+- [Nod in Rust and the original Nod](/get-started/rust-and-original/)
