@@ -1,3 +1,4 @@
+use crate::api::model_health::{self, Cause, Kind};
 use crate::api::{provider_name, text};
 use crate::db::Store;
 use crate::prices::{self, RoundUsage};
@@ -5,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEMO: &str = "demo";
 const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
@@ -189,23 +190,25 @@ impl<'a> Followup<'a> {
     }
 }
 
-fn backup_patience() -> Duration {
+fn first_word_limit(adaptive: Duration) -> Duration {
     #[cfg(test)]
     if let Some(seconds) = PATIENCE_OVERRIDE.with(|cell| cell.get()) {
         return Duration::from_secs(seconds);
     }
-    Duration::from_secs(120)
+    adaptive
 }
 
 fn late_failure(url: &str, patience: Option<Duration>) -> RoundFailure {
-    RoundFailure::new(
+    let mut failure = RoundFailure::new(
         crate::runtime::errors::redact_url_queries(&format!(
             "The model at {url} did not start answering within {} seconds.",
             patience.unwrap_or_default().as_secs()
         )),
         true,
         false,
-    )
+    );
+    failure.kind = Some(Kind::TooSlow);
+    failure
 }
 
 fn open_failure(
@@ -370,11 +373,14 @@ fn stream_anthropic<E: FnMut(StreamEvent<'_>)>(
             }
         };
         assembler.feed(&buffer[..read]);
+        if assembler.started() {
+            reader.talking();
+        }
         let (text, thinking) = assembler.take_fresh();
         live.show(&text, &thinking, on_event);
     }
     assembler.finish().map_err(|message| {
-        let mut failure = RoundFailure::new(message, !live.wrote, live.wrote);
+        let mut failure = RoundFailure::new(message, !live.wrote, live.wrote).worded();
         failure.transient = brief_outage(&failure.message);
         failure
     })
@@ -628,6 +634,7 @@ struct CandidateError {
     message: String,
     retryable: bool,
     emitted_any: bool,
+    cause: Cause,
 }
 
 type CandidateResult = Result<CandidateOutput, CandidateError>;
@@ -642,6 +649,7 @@ fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<()
             message: TURN_STOPPED.to_string(),
             retryable: false,
             emitted_any,
+            cause: Default::default(),
         });
     }
     Ok(())
@@ -654,6 +662,7 @@ pub struct CompletionOutcome {
     pub provider: String,
     pub model_id: String,
     pub switched_from: Option<String>,
+    pub route: model_health::Route,
     pub paused: Option<Pause>,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -868,6 +877,7 @@ struct RoundFailure {
     emitted: bool,
     transient: bool,
     retry_after: Option<Duration>,
+    kind: Option<Kind>,
 }
 
 impl RoundFailure {
@@ -878,14 +888,46 @@ impl RoundFailure {
             emitted,
             transient: false,
             retry_after: None,
+            kind: None,
         }
     }
+
+    fn reported(error: &Value, retryable: bool, emitted: bool) -> Self {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let status = error
+            .get("code")
+            .and_then(Value::as_u64)
+            .and_then(|code| u16::try_from(code).ok());
+        let mut failure = Self::new(message, retryable, emitted);
+        failure.kind = Some(model_health::classify(status, &error.to_string()));
+        failure
+    }
+
+    fn worded(mut self) -> Self {
+        self.kind = Some(model_health::classify(None, &self.message));
+        self
+    }
+}
+
+fn provider_words(message: &str) -> &str {
+    message
+        .split_once("): ")
+        .map_or(message, |(_, words)| words)
 }
 
 impl From<HttpFailure> for RoundFailure {
     fn from(failure: HttpFailure) -> Self {
+        let kind = match failure.status {
+            None if failure.message.starts_with("Could not reach") => Kind::Network,
+            status => model_health::classify(status, provider_words(&failure.message)),
+        };
         Self {
             transient: failure.retryable
+                && !kind.permanent()
                 && failure
                     .status
                     .is_none_or(|status| matches!(status, 408 | 429) || status >= 500),
@@ -893,6 +935,7 @@ impl From<HttpFailure> for RoundFailure {
             retryable: failure.retryable,
             emitted: false,
             retry_after: failure.retry_after,
+            kind: Some(kind),
         }
     }
 }
@@ -972,6 +1015,7 @@ where
                     message: "The tool handler returned the wrong number of results.".to_string(),
                     retryable: false,
                     emitted_any: true,
+                    cause: Default::default(),
                 });
             }
             if finished
@@ -1061,9 +1105,16 @@ impl StuckCheck {
 fn with_retries<T, S: Fn() -> bool>(
     stopped: &S,
     emitted_any: bool,
+    has_backup: bool,
     mut round: impl FnMut() -> Result<T, RoundFailure>,
 ) -> Result<T, CandidateError> {
-    let waits: &[u64] = if emitted_any { &[2, 8, 20] } else { &[2] };
+    let waits: &[u64] = if emitted_any {
+        &[2, 8, 20]
+    } else if has_backup {
+        &[]
+    } else {
+        &[2]
+    };
     let mut waits = waits.iter();
     loop {
         halt_if_stopped(stopped, emitted_any)?;
@@ -1079,6 +1130,10 @@ fn with_retries<T, S: Fn() -> bool>(
                 message: failure.message,
                 retryable: failure.retryable,
                 emitted_any: emitted_any || failure.emitted,
+                cause: Cause {
+                    kind: failure.kind,
+                    wait: failure.retry_after,
+                },
             });
         };
         let wait = failure
@@ -1097,11 +1152,23 @@ fn with_retries<T, S: Fn() -> bool>(
 fn classify_http_error(url: &str, error: ureq::Error) -> HttpFailure {
     match error {
         ureq::Error::Status(code, response) => {
-            let retry_after = response
-                .header("Retry-After")
-                .and_then(|value| value.trim().parse().ok())
-                .map(Duration::from_secs);
+            let held: Vec<(String, String)> = response
+                .headers_names()
+                .into_iter()
+                .filter_map(|name| {
+                    let value = response.header(&name)?.to_string();
+                    Some((name.to_ascii_lowercase(), value))
+                })
+                .collect();
             let detail = response.into_string().unwrap_or_default();
+            let retry_after = model_health::wait_from(
+                &|name: &str| {
+                    held.iter()
+                        .find(|(held, _)| held == name)
+                        .map(|(_, value)| value.clone())
+                },
+                &detail,
+            );
             let detail = crate::runtime::errors::Redactor::default().redact(&detail, 2000);
             let clean = detail.trim();
             let message = if clean.is_empty() {
@@ -1685,6 +1752,7 @@ pub fn list_compatible(url: &str, key: &str) -> Result<Vec<(String, String)>, St
 struct ModelCandidate {
     connection_id: String,
     model_id: String,
+    name: String,
     provider: String,
     key: String,
     url: String,
@@ -1730,13 +1798,18 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         return Err("Choose a model in Settings.".to_string());
     }
     let provider = text(connection, "provider");
-    let context_window = connection
+    let known = connection
         .get("models")
         .and_then(Value::as_array)
-        .and_then(|models| models.iter().find(|model| text(model, "id") == model_id))
+        .and_then(|models| models.iter().find(|model| text(model, "id") == model_id));
+    let context_window = known
         .and_then(|model| model.get("contextWindow"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    let name = known
+        .map(|model| text(model, "name"))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| model_id.clone());
     let claude = if provider == "anthropic" && text(connection, "method") == "subscription" {
         let account = connection
             .get("claude")
@@ -1776,6 +1849,7 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
     Ok(ModelCandidate {
         connection_id: connection_id.to_string(),
         model_id,
+        name,
         provider,
         key,
         url: text(connection, "url"),
@@ -1826,6 +1900,7 @@ where
                 message: error.message,
                 retryable: false,
                 emitted_any: false,
+                cause: Default::default(),
             });
         }
         return anthropic_rounds(
@@ -1842,7 +1917,7 @@ where
                     &mut |text, thinking| live.show(text, thinking, on_event),
                 )
                 .map_err(|error| {
-                    let mut failure = RoundFailure::new(error, !live.wrote, live.wrote);
+                    let mut failure = RoundFailure::new(error, !live.wrote, live.wrote).worded();
                     failure.transient = brief_outage(&failure.message);
                     failure
                 })
@@ -1899,6 +1974,7 @@ where
                     ),
                     retryable: false,
                     emitted_any: false,
+                    cause: Default::default(),
                 });
             }
         }
@@ -1908,6 +1984,7 @@ where
             message: "The selected model connection has no server address.".to_string(),
             retryable: false,
             emitted_any: false,
+            cause: Default::default(),
         });
     }
     let cache_key = prompt_cache_key(&candidate.provider, system_prompt);
@@ -2009,6 +2086,7 @@ fn spent_outcome(
         provider: candidate.provider.clone(),
         model_id: candidate.model_id.clone(),
         switched_from: None,
+        route: model_health::Route::default(),
         paused: None,
         input_tokens: rounds.iter().map(|round| round.input).sum(),
         output_tokens: rounds.iter().map(|round| round.output).sum(),
@@ -2107,8 +2185,38 @@ where
     }
 
     let mut errors: Vec<String> = Vec::new();
+    let mut route = model_health::Route::default();
     let primary_name = format!("{} / {}", primary.provider, primary.model_id);
+    let waiting = |candidate: &ModelCandidate| {
+        store.health.resting(
+            store,
+            &model_health::key(&candidate.connection_id, &candidate.model_id),
+        )
+    };
     for (index, candidate) in chain.iter().enumerate() {
+        let health_key = model_health::key(&candidate.connection_id, &candidate.model_id);
+        let next_ready = chain[index + 1..]
+            .iter()
+            .find(|next| waiting(next).is_none());
+        if let (Some(rest), Some(next)) = (waiting(candidate), next_ready) {
+            let skip = model_health::Skip {
+                name: candidate.name.clone(),
+                kind: rest.kind,
+                limit: None,
+            };
+            on_event(StreamEvent::Step(&model_health::status_line(
+                &skip, &next.name,
+            )));
+            errors.push(format!(
+                "{}/{}: {} It failed a moment ago, so Nod skipped it for now.",
+                candidate.provider,
+                candidate.model_id,
+                rest.reason
+                    .unwrap_or_else(|| format!("The model {}.", rest.kind.phrase()))
+            ));
+            route.skipped.push(skip);
+            continue;
+        }
         let pause_after =
             |rounds: &[RoundUsage]| pause(&spent_outcome(&connections, candidate, rounds));
         if let Some(paused) = pause_after(&[]) {
@@ -2124,6 +2232,8 @@ where
         );
         on_event(StreamEvent::Step(&label));
         let mut spent: Vec<RoundUsage> = Vec::new();
+        let began = Instant::now();
+        route.sent_at.get_or_insert(began);
         let limits = RoundLimits {
             effort: match candidate.effort.as_str() {
                 _ if tools.is_empty() => "low",
@@ -2131,28 +2241,48 @@ where
                 effort => effort,
             },
             window: candidate.context_window,
-            patience: (index + 1 < chain.len()).then(backup_patience),
+            patience: (index + 1 < chain.len())
+                .then(|| first_word_limit(store.health.limit(store, &health_key))),
             pause: &pause_after,
             followup,
         };
-        let attempt = run_candidate_with_tools(
-            candidate,
-            history,
-            system_prompt,
-            tools,
-            max_rounds,
-            &mut on_event,
-            &mut on_tool,
-            &stopped,
-            limits,
-            &mut spent,
-        )
+        let mut first_word: Option<Duration> = None;
+        let mut tool_time = Duration::ZERO;
+        let attempt = {
+            let mut measured = |event: StreamEvent<'_>| {
+                if first_word.is_none()
+                    && matches!(event, StreamEvent::Thinking(_) | StreamEvent::Delta(_))
+                {
+                    first_word = Some(began.elapsed());
+                }
+                on_event(event);
+            };
+            let mut timed = |calls: &[ToolCallRequest]| {
+                let at = Instant::now();
+                let results = on_tool(calls);
+                tool_time += at.elapsed();
+                results
+            };
+            run_candidate_with_tools(
+                candidate,
+                history,
+                system_prompt,
+                tools,
+                max_rounds,
+                &mut measured,
+                &mut timed,
+                &stopped,
+                limits,
+                &mut spent,
+            )
+        }
         .and_then(|out| {
             if repeats_itself(&out.text) {
                 return Err(CandidateError {
                     message: STUCK_REPLY.to_string(),
                     retryable: false,
                     emitted_any: true,
+                    cause: Default::default(),
                 });
             }
             Ok(out)
@@ -2169,12 +2299,33 @@ where
                         ..RoundUsage::default()
                     }];
                 }
+                let outcome = spent_outcome(&connections, candidate, &spent);
+                if out.paused.is_none() {
+                    let generated = began.elapsed().saturating_sub(tool_time);
+                    let writing = first_word
+                        .map(|word| generated.saturating_sub(word))
+                        .filter(|time| spent.len() == 1 && time.as_millis() > 200);
+                    route.answered_by.clone_from(&candidate.name);
+                    route.first_word = first_word;
+                    route.tokens_per_second =
+                        writing.map(|time| outcome.output_tokens as f64 / time.as_secs_f64());
+                    store.health.succeeded(
+                        store,
+                        &health_key,
+                        model_health::Sample {
+                            first_word_ms: first_word.map(|word| word.as_millis() as u64),
+                            total_ms: generated.as_millis() as u64,
+                            tokens_per_second: route.tokens_per_second,
+                        },
+                    );
+                }
                 return Ok(CompletionOutcome {
                     text: out.text,
                     thinking: out.thinking,
                     switched_from: if index > 0 { Some(primary_name) } else { None },
+                    route,
                     paused: out.paused,
-                    ..spent_outcome(&connections, candidate, &spent)
+                    ..outcome
                 });
             }
             Err(err) => {
@@ -2194,9 +2345,39 @@ where
                 if index == 0 && is_context_overflow_message(&err.message) {
                     return Err(err.message);
                 }
-                if err.emitted_any || !err.retryable || index + 1 >= chain.len() {
-                    return Err(errors.join("; then "));
+                if let Some(kind) = err.cause.kind {
+                    store
+                        .health
+                        .failed(store, &health_key, kind, err.cause.wait, &err.message);
                 }
+                let moves_on = err.retryable || err.cause.kind.is_some_and(Kind::moves_on);
+                if err.emitted_any || !moves_on || index + 1 >= chain.len() {
+                    let mut message = errors.join("; then ");
+                    if chain.len() == 1
+                        && let Some(advice) =
+                            err.cause.kind.and_then(model_health::no_backup_advice)
+                    {
+                        message.push(' ');
+                        message.push_str(advice);
+                    }
+                    return Err(message);
+                }
+                let kind = err.cause.kind.unwrap_or(Kind::Other);
+                let skip = model_health::Skip {
+                    name: candidate.name.clone(),
+                    kind,
+                    limit: limits.patience.filter(|_| kind == Kind::TooSlow),
+                };
+                if let Some(next) = chain[index + 1..]
+                    .iter()
+                    .find(|next| waiting(next).is_none())
+                    .or(chain.get(index + 1))
+                {
+                    on_event(StreamEvent::Step(&model_health::status_line(
+                        &skip, &next.name,
+                    )));
+                }
+                route.skipped.push(skip);
             }
         }
     }
@@ -2489,12 +2670,12 @@ where
             false,
         )
     })?;
-    if let Some(err_msg) = value
+    if value
         .pointer("/error/message")
         .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
+        .is_some_and(|message| !message.trim().is_empty())
     {
-        return Err(RoundFailure::new(err_msg.to_string(), true, false));
+        return Err(RoundFailure::reported(&value["error"], true, false));
     }
     let msg = value
         .pointer("/choices/0/message")
@@ -2656,13 +2837,13 @@ where
         request.patience = limits
             .patience
             .filter(|_| !emitted_any && (cfg!(test) || !is_local_host(&host_of(&url))));
-        let out = with_retries(stopped, emitted_any, || {
+        let out = with_retries(stopped, emitted_any, limits.patience.is_some(), || {
             complete_openai_round(&request, &messages, round_tools, choice, on_event, stopped)
         });
         let out = match out {
             Err(error) if request.effort.is_some() && error.message.contains("reasoning") => {
                 request.effort = None;
-                with_retries(stopped, emitted_any, || {
+                with_retries(stopped, emitted_any, limits.patience.is_some(), || {
                     complete_openai_round(
                         &request,
                         &messages,
@@ -2701,6 +2882,7 @@ where
                     message: NO_ANSWER.to_string(),
                     retryable: false,
                     emitted_any,
+                    cause: Default::default(),
                 });
             }
             if !out.cut
@@ -2878,6 +3060,9 @@ where
         stop.check()?;
         stuck_answer.check(&answer, true)?;
         stuck_thinking.check(&thinking, !answer.is_empty())?;
+        if !answer.is_empty() || !thinking.is_empty() || !tool_calls_map.is_empty() {
+            reader.get_mut().talking();
+        }
         line.clear();
         let read = match reader.read_line(&mut line) {
             Ok(n) => n,
@@ -2951,10 +3136,10 @@ where
         let Some(payload) = trimmed.strip_prefix("data:") else {
             if trimmed.starts_with('{')
                 && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-                && let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str)
+                && val.pointer("/error/message").is_some_and(Value::is_string)
             {
-                return Err(RoundFailure::new(
-                    err_msg.to_string(),
+                return Err(RoundFailure::reported(
+                    &val["error"],
                     answer.is_empty(),
                     !answer.is_empty(),
                 ));
@@ -2972,9 +3157,9 @@ where
         if let Some(reported) = val.get("usage").filter(|reported| reported.is_object()) {
             usage.keep_larger(RoundUsage::from_openai(reported));
         }
-        if let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str) {
-            return Err(RoundFailure::new(
-                err_msg.to_string(),
+        if val.pointer("/error/message").is_some_and(Value::is_string) {
+            return Err(RoundFailure::reported(
+                &val["error"],
                 answer.is_empty(),
                 !answer.is_empty(),
             ));
@@ -3281,7 +3466,7 @@ where
             base: all_thinking.clone(),
             ..Live::default()
         };
-        let value = with_retries(stopped, emitted_any, || {
+        let value = with_retries(stopped, emitted_any, limits.patience.is_some(), || {
             live.begin();
             post(&payload, &mut live, on_event)
         })?;
@@ -3384,6 +3569,7 @@ where
                     message,
                     retryable: false,
                     emitted_any,
+                    cause: Default::default(),
                 });
             }
             if !cut
@@ -3508,7 +3694,7 @@ where
                 payload["toolConfig"] = json!({ "functionCallingConfig": { "mode": "NONE" } });
             }
         }
-        let value = with_retries(stopped, emitted_any, || {
+        let value = with_retries(stopped, emitted_any, limits.patience.is_some(), || {
             post_json_completion(
                 &url,
                 &[
@@ -3572,6 +3758,7 @@ where
                     message: format!("The model returned no text: {}", brief(&value)),
                     retryable: false,
                     emitted_any,
+                    cause: Default::default(),
                 });
             }
             if let Some(note) = follow.note(&final_text, round + 1 < rounds, on_event) {
@@ -5078,5 +5265,410 @@ mod tests {
     fn a_stop_before_a_batch_runs_none_of_it() {
         let (batches, _) = one_round_of(&["web_search", "web_fetch"], &|| true);
         assert!(batches.is_empty());
+    }
+
+    struct Counting {
+        port: u16,
+        hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Counting {
+        fn hits(&self) -> usize {
+            self.hits.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    type Canned = (u16, Vec<(&'static str, &'static str)>, String);
+
+    fn answering(replies: Vec<Canned>) -> Counting {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&hits);
+        std::thread::spawn(move || {
+            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(8)) {
+                let mut sink = String::new();
+                let _ = request.as_reader().read_to_string(&mut sink);
+                let at = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (status, headers, body) = replies[at.min(replies.len() - 1)].clone();
+                let mut reply = Response::from_string(body).with_status_code(StatusCode(status));
+                reply.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+                for (name, value) in headers {
+                    reply.add_header(Header::from_bytes(name, value).unwrap());
+                }
+                let _ = request.respond(reply);
+            }
+        });
+        Counting { port, hits }
+    }
+
+    fn says(text: &str) -> Canned {
+        (
+            200,
+            Vec::new(),
+            json!({ "choices": [{ "message": { "content": text } }] }).to_string(),
+        )
+    }
+
+    fn named_models(primary: u16, backup: Option<u16>) -> Store {
+        let connection = |id: &str, name: &str, port: u16| {
+            json!({
+                "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                "models": [{ "id": id, "name": name }], "key": "sk-test"
+            })
+        };
+        let mut connections = vec![connection("deepseek", "DeepSeek", primary)];
+        let mut backups = Vec::new();
+        if let Some(port) = backup {
+            connections.push(connection("mimo", "MiMo", port));
+            backups.push(json!({ "connectionId": "mimo", "modelId": "mimo", "effort": "high" }));
+        }
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": connections,
+                "selection": { "connectionId": "deepseek", "modelId": "deepseek", "effort": "high" },
+                "backups": backups,
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn hello() -> Vec<(String, String)> {
+        vec![("user".to_string(), "hello".to_string())]
+    }
+
+    #[test]
+    fn a_provider_at_capacity_hands_the_turn_to_the_backup_at_once_in_every_error_shape() {
+        let shapes: [(u16, &str); 6] = [
+            (
+                503,
+                r#"{"error":{"message":"The server is overloaded or not ready yet.","type":"server_error"}}"#,
+            ),
+            (
+                529,
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            ),
+            (
+                503,
+                r#"{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}"#,
+            ),
+            (
+                429,
+                r#"{"error":{"message":"The engine is currently overloaded, please try again later","type":"engine_overloaded_error"}}"#,
+            ),
+            (
+                502,
+                r#"{"error":{"message":"Provider returned error: no capacity right now","code":502}}"#,
+            ),
+            (503, "Server is busy, please try again later"),
+        ];
+        for (status, body) in shapes {
+            let primary = answering(vec![(status, Vec::new(), body.to_string())]);
+            let backup = answering(vec![says("From MiMo.")]);
+            let store = named_models(primary.port, Some(backup.port));
+            let mut steps = Vec::new();
+            let begun = std::time::Instant::now();
+            let outcome =
+                complete_with_selection_stream(&store, None, None, None, &hello(), |event| {
+                    if let StreamEvent::Step(label) = event {
+                        steps.push(label.to_string());
+                    }
+                })
+                .unwrap();
+            assert_eq!(outcome.text, "From MiMo.", "{body}");
+            assert_eq!(primary.hits(), 1, "no second try on a busy model: {body}");
+            assert!(begun.elapsed() < Duration::from_secs(5));
+            assert!(
+                steps
+                    .iter()
+                    .any(|step| step == "DeepSeek is at capacity. Trying MiMo."),
+                "{steps:?}"
+            );
+            let note = model_health::note(&outcome.route, None).unwrap();
+            assert_eq!(note.line, "DeepSeek is at capacity. Answered by MiMo.");
+        }
+    }
+
+    #[test]
+    fn a_rate_limit_is_reported_as_one_and_waits_by_the_providers_reset() {
+        let primary = answering(vec![(
+            429,
+            vec![("Retry-After", "3")],
+            r#"{"error":{"message":"Rate limit reached for requests","type":"requests","code":"rate_limit_exceeded"}}"#.to_string(),
+        )]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(outcome.route.skipped[0].kind, Kind::RateLimited);
+        let view = store
+            .health
+            .view_of(&store, &model_health::key("deepseek", "deepseek"));
+        assert_eq!(view["status"], "capacity");
+        assert_eq!(view["kind"], "rate_limited");
+        assert!(
+            view["reason"]
+                .as_str()
+                .unwrap()
+                .contains("Rate limit reached")
+        );
+        assert!(
+            !view["reason"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("billing")
+        );
+    }
+
+    #[test]
+    fn a_model_that_just_failed_is_skipped_while_it_cools_and_tried_again_after() {
+        let primary = answering(vec![
+            (
+                503,
+                vec![("Retry-After", "1")],
+                r#"{"error":{"message":"overloaded"}}"#.to_string(),
+            ),
+            says("Back on DeepSeek."),
+        ]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let first = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(first.text, "From MiMo.");
+        assert_eq!(primary.hits(), 1);
+        let second = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(second.text, "From MiMo.");
+        assert_eq!(primary.hits(), 1, "cooling models are not called");
+        assert_eq!(second.route.skipped[0].kind, Kind::AtCapacity);
+        std::thread::sleep(Duration::from_millis(1100));
+        let third = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(third.text, "Back on DeepSeek.");
+        assert_eq!(primary.hits(), 2);
+        assert!(third.route.skipped.is_empty());
+        let view = store
+            .health
+            .view_of(&store, &model_health::key("deepseek", "deepseek"));
+        assert_eq!(view["status"], "working");
+    }
+
+    #[test]
+    fn with_no_backup_a_busy_model_is_not_swapped_for_one_the_owner_did_not_choose() {
+        let primary = answering(vec![(
+            503,
+            Vec::new(),
+            r#"{"error":{"message":"overloaded"}}"#.to_string(),
+        )]);
+        let other = answering(vec![says("Never asked.")]);
+        let store = named_models(primary.port, None);
+        let mut connections = store.setting("models").unwrap();
+        connections["connections"].as_array_mut().unwrap().push(json!({
+            "id": "elsewhere", "provider": "compatible", "method": "api_key", "label": "Elsewhere",
+            "status": "connected", "url": format!("http://127.0.0.1:{}/v1", other.port),
+            "models": [{ "id": "elsewhere", "name": "Elsewhere" }], "key": "sk-test"
+        }));
+        store.set_setting("models", &connections);
+        let error = complete_with_selection(&store, None, None, None, &hello()).unwrap_err();
+        assert!(error.contains("overloaded"), "{error}");
+        assert!(
+            error.contains("Choose a backup in Settings > Models"),
+            "{error}"
+        );
+        assert_eq!(other.hits(), 0);
+    }
+
+    fn stalled_stream() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut seen = [0u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut seen);
+            let first = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{first}\r\n",
+                first.len()
+            );
+            let _ = stream.flush();
+            std::thread::sleep(Duration::from_secs(8));
+        });
+        port
+    }
+
+    fn paced_stream(steps: Vec<(u64, &'static str)>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut seen = [0u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut seen);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            );
+            for (wait, data) in steps {
+                std::thread::sleep(Duration::from_millis(wait));
+                let _ = write!(stream, "{:x}\r\n{data}\r\n", data.len());
+                let _ = stream.flush();
+            }
+            let _ = write!(stream, "0\r\n\r\n");
+        });
+        port
+    }
+
+    const ROLE: &str = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+    const THOUGHT: &str =
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me think.\"}}]}\n\n";
+    const WORDS: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Thought it through.\"}}]}\n\ndata: [DONE]\n\n";
+
+    #[test]
+    fn a_model_that_is_thinking_is_never_cut_off_while_it_thinks() {
+        let thinking = paced_stream(vec![(0, ROLE), (0, THOUGHT), (2500, WORDS)]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(thinking, Some(backup.port));
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "Thought it through.");
+        assert_eq!(backup.hits(), 0);
+        assert!(outcome.route.skipped.is_empty());
+    }
+
+    #[test]
+    fn with_no_backup_a_slow_model_is_never_cut_off_only_reported_slow() {
+        let slow = paced_stream(vec![(0, ROLE), (2500, WORDS)]);
+        let store = named_models(slow, None);
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "Thought it through.");
+        assert!(outcome.route.first_word.unwrap() >= Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_model_that_sends_no_first_word_within_its_limit_gives_way_to_the_backup() {
+        let slow = stalled_stream();
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(slow, Some(backup.port));
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let begun = std::time::Instant::now();
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "From MiMo.");
+        assert!(begun.elapsed() < Duration::from_secs(6));
+        assert_eq!(outcome.route.skipped[0].kind, Kind::TooSlow);
+        assert_eq!(outcome.route.skipped[0].limit, Some(Duration::from_secs(1)));
+        assert_eq!(
+            model_health::note(&outcome.route, None).unwrap().line,
+            "DeepSeek took more than 1 s to start. Answered by MiMo."
+        );
+    }
+
+    fn tool_call() -> Canned {
+        (
+            200,
+            Vec::new(),
+            json!({ "choices": [{ "message": { "content": null, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": { "name": "send_note", "arguments": "{}" }
+            }] } }] })
+            .to_string(),
+        )
+    }
+
+    fn send_note() -> ToolSpec {
+        ToolSpec {
+            name: "send_note".to_string(),
+            description: "Send a note.".to_string(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        }
+    }
+
+    #[test]
+    fn a_tool_that_already_ran_is_never_run_again_by_a_backup() {
+        let primary = answering(vec![
+            tool_call(),
+            (
+                503,
+                Vec::new(),
+                r#"{"error":{"message":"overloaded"}}"#.to_string(),
+            ),
+        ]);
+        let backup = answering(vec![tool_call(), says("Done twice.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let mut ran = 0;
+        let error = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            None,
+            &hello(),
+            &[send_note()],
+            4,
+            |_| {},
+            |calls| {
+                ran += calls.len();
+                calls
+                    .iter()
+                    .map(|_| ToolExecResult {
+                        content: "sent".to_string(),
+                        is_error: false,
+                    })
+                    .collect()
+            },
+            || false,
+            |_| None,
+        )
+        .unwrap_err();
+        assert!(error.contains("overloaded"), "{error}");
+        assert_eq!(ran, 1);
+        assert_eq!(backup.hits(), 0);
+    }
+
+    #[test]
+    fn a_busy_model_before_any_tool_ran_lets_the_backup_run_the_tool_once() {
+        let primary = answering(vec![(
+            503,
+            Vec::new(),
+            r#"{"error":{"message":"overloaded"}}"#.to_string(),
+        )]);
+        let backup = answering(vec![tool_call(), says("Sent.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let mut ran = 0;
+        let outcome = complete_with_tools_stream(
+            &store,
+            None,
+            None,
+            None,
+            &hello(),
+            &[send_note()],
+            4,
+            |_| {},
+            |calls| {
+                ran += calls.len();
+                calls
+                    .iter()
+                    .map(|_| ToolExecResult {
+                        content: "sent".to_string(),
+                        is_error: false,
+                    })
+                    .collect()
+            },
+            || false,
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(outcome.text, "Sent.");
+        assert_eq!(ran, 1);
+        assert_eq!(primary.hits(), 1);
     }
 }

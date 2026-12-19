@@ -1,0 +1,88 @@
+.model-health {
+  margin-bottom: 28px;
+}
+.model-health-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.model-health-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 11px 0;
+}
+.model-health-row + .model-health-row {
+  border-top: 1px solid var(--color-border-secondary);
+}
+.model-health-identity,
+.model-health-state {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.model-health-identity {
+  flex: 1;
+}
+.model-health-identity > strong {
+  font-size: var(--text-control);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.model-health-identity > span,
+.model-health-detail {
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.model-health-state {
+  flex: 1.2;
+}
+.model-health-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-control);
+  line-height: 1.45;
+}
+.model-health-label > i {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-text-tertiary);
+}
+.model-health-row[data-tone='good'] .model-health-label > i {
+  background: var(--success);
+}
+.model-health-row[data-tone='warn'] .model-health-label > i {
+  background: var(--warning);
+}
+.model-health-row[data-tone='bad'] .model-health-label > i {
+  background: var(--error);
+}
+.model-health-row > .button {
+  flex-shrink: 0;
+}
+.model-health-note {
+  margin: 8px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-control);
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .model-health-row {
+    flex-wrap: wrap;
+  }
+  .model-health-identity,
+  .model-health-state {
+    flex: 1 1 100%;
+  }
+  .model-health-row > .button {
+    margin-left: -8px;
+  }
+}

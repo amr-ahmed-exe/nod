@@ -120,6 +120,12 @@ fn next_part(
     }
 }
 
+impl ModelStream<'_> {
+    pub fn talking(&mut self) {
+        self.first_by = None;
+    }
+}
+
 impl Read for ModelStream<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
         if self.read == self.chunk.len() {
@@ -127,7 +133,6 @@ impl Read for ModelStream<'_> {
                 Some(Part::Chunk(chunk)) => {
                     self.chunk = chunk;
                     self.read = 0;
-                    self.first_by = None;
                 }
                 Some(Part::Broken(error)) => return Err(error),
                 _ => return Ok(0),

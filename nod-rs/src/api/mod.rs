@@ -43,6 +43,7 @@ pub mod memory;
 mod mentions;
 pub mod misc;
 mod model_check;
+pub mod model_health;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
@@ -436,6 +437,7 @@ pub fn models_view(store: &Store) -> Value {
     let mut state = resolved_models(store);
     redact_models(&mut state);
     model_check::overlay(&mut state);
+    model_health::overlay(store, &mut state);
     state
 }
 

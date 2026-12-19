@@ -31,7 +31,9 @@ export function ModelFailureFix({
       ? 'Reconnect'
       : failure.kind === 'zero_quota'
         ? 'Choose another model'
-        : undefined;
+        : failure.kind === 'at_capacity'
+          ? 'Choose a backup model'
+          : undefined;
   if (!label) return null;
   return (
     <a className="button button-sm button-primary" href="/settings/models" onClick={onFollow}>

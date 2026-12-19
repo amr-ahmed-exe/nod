@@ -1,3 +1,5 @@
+import type { ModelHealth } from './model-health.ts';
+
 export const apiKeyModelProviders = [
   'openai',
   'anthropic',
@@ -327,6 +329,8 @@ export interface ModelIssue {
 }
 
 export interface ModelsResponse {
+  health?: Record<string, ModelHealth>;
+  checked?: { key: string; error: string | null };
   connections: ModelConnection[];
   selection: ModelSelection | null;
   selectionIssue?: ModelIssue;

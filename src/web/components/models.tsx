@@ -31,6 +31,7 @@ import type {
 import { describeModelFailure } from '../../shared/model-quota';
 import { modelKeyError } from '../../shared/model-keys';
 import { ModelFailureInline } from './model-failure';
+import { ModelHealthSection } from './model-health';
 import { appPages } from '../../shared/app-links';
 import {
   connectionNeedsAttention,
@@ -901,6 +902,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   return (
     <div className="model-settings">
       {available && <ModelSentences />}
+      {available && <ModelHealthSection />}
       <div className="model-section-heading">
         <h3>{connections.length ? 'Connections' : 'Connect a model'}</h3>
         {!!connections.length && (
