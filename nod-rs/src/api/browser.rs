@@ -1139,7 +1139,7 @@ fn bind_mutation_to_page(
     input: Value,
 ) -> Result<(Value, Value), BridgeError> {
     let bot = bots::browser_bot(store, thread);
-    let keyboard_or_dialog = matches!(input["action"].as_str(), Some("press" | "dismiss_dialog"));
+    let action = input["action"].as_str().unwrap_or_default().to_string();
     let page = runtime
         .browser_request(
             &bot,
@@ -1148,20 +1148,22 @@ fn bind_mutation_to_page(
             Some(input.clone()),
             READING_TIMEOUT,
         )
-        .map_err(|error| older_browser_hint(error, keyboard_or_dialog))?;
-    bound_to_page(input, &page).map_err(|error| older_browser_hint(error, keyboard_or_dialog))
+        .map_err(|error| older_browser_hint(error, &action))?;
+    bound_to_page(input, &page).map_err(|error| older_browser_hint(error, &action))
 }
 
-const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control or use accept_dialog.";
+const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control, ask the owner to close the dialog, or use accept_dialog only if the owner wants it accepted.";
 
-fn older_browser_hint(mut error: BridgeError, applies: bool) -> BridgeError {
-    if applies
-        && !error.uncertain
-        && error
-            .code
-            .as_deref()
-            .is_none_or(|code| code == "browser_target_changed")
-    {
+fn older_browser_hint(mut error: BridgeError, action: &str) -> BridgeError {
+    let code = error.code.as_deref();
+    let older = match action {
+        "press" => code.is_none_or(|code| code == "browser_target_changed"),
+        "dismiss_dialog" => {
+            code.is_none_or(|code| matches!(code, "browser_target_changed" | "browser_dialog_open"))
+        }
+        _ => false,
+    };
+    if older && !error.uncertain {
         error.message.push_str(OLDER_BROWSER);
     }
     error
@@ -1323,10 +1325,7 @@ pub fn execute_approved(
         })),
         Err(error) => {
             live.set_browser_state(thread, None);
-            let error = older_browser_hint(
-                error,
-                matches!(action_name.as_str(), "press" | "dismiss_dialog"),
-            );
+            let error = older_browser_hint(error, &action_name);
             Err(match error.detail {
                 Some(detail) if !detail.is_empty() => format!("{} {}", error.message, detail),
                 _ => error.message,
@@ -3016,5 +3015,27 @@ mod tests {
         let body = list.body.to_string();
         assert!(body.contains("ada@example.com"));
         assert!(!body.contains("correct horse battery"));
+    }
+
+    #[test]
+    fn an_older_browser_is_explained_only_for_the_actions_it_cannot_bind() {
+        let blocked = |code: &str| BridgeError {
+            message: "A JavaScript dialog blocks the page.".into(),
+            code: Some(code.into()),
+            detail: None,
+            uncertain: false,
+        };
+        let dismissed = older_browser_hint(blocked("browser_dialog_open"), "dismiss_dialog");
+        assert!(
+            dismissed
+                .message
+                .contains("Reinstalling the private computer")
+        );
+        let pressed = older_browser_hint(blocked("browser_dialog_open"), "press");
+        assert!(!pressed.message.contains("Reinstalling"));
+        let clicked = older_browser_hint(blocked("browser_target_changed"), "click");
+        assert!(!clicked.message.contains("Reinstalling"));
+        let moved = older_browser_hint(blocked("browser_target_changed"), "press");
+        assert!(moved.message.contains("Reinstalling"));
     }
 }
