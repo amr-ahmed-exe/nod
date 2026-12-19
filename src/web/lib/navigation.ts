@@ -1,3 +1,5 @@
+import { botIdOf } from '../../shared/app-links';
+
 export const sidebarItems = [
   { path: '/', label: 'Chat', key: '1' },
   { path: '/artifacts', label: 'Artifacts', key: '7' },
@@ -8,6 +10,10 @@ export const sidebarItems = [
   { path: '/vault', label: 'Vault', key: '6' },
   { path: '/jobs', label: 'Jobs', key: '8' },
 ] as const;
+
+export const phoneLayoutQuery = '(max-width: 760px)';
+export const chatListPath = '/chats';
+const phoneStartedKey = 'nod.phone-started';
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;
 let navigationGuard: NavigationGuard | null = null;
@@ -136,12 +142,59 @@ export function subscribeNavigation(listener: () => void) {
 export function navigate(path: string) {
   if (window.location.pathname + window.location.search + window.location.hash === path) return;
   const proceed = () => {
-    window.history.pushState({ nodNavigationIndex: navigationIndex() + 1 }, '', path);
+    window.history.pushState(
+      {
+        nodNavigationIndex: navigationIndex() + 1,
+        ...(window.location.pathname === chatListPath ? { nodFromList: true } : {}),
+      },
+      '',
+      path,
+    );
     committedNavigation = true;
     window.dispatchEvent(new PopStateEvent('popstate'));
     committedNavigation = false;
   };
   if (!navigationGuard || navigationGuard(path, proceed)) proceed();
+}
+
+export function goToList() {
+  if (window.history.state?.nodFromList) window.history.back();
+  else replaceNavigation(chatListPath);
+}
+
+export function leaveSettings(path: string) {
+  if (window.history.state?.nodFromList && window.matchMedia?.(phoneLayoutQuery).matches)
+    window.history.back();
+  else navigate(path);
+}
+
+export function switchTab(path: string) {
+  const current = window.location.pathname;
+  if (current === path) return;
+  if (path === chatListPath) goToList();
+  else if (current === chatListPath) navigate(path);
+  else replaceNavigation(path);
+}
+
+export function seedChatList() {
+  if (!window.matchMedia?.(phoneLayoutQuery).matches) return;
+  try {
+    if (window.sessionStorage.getItem(phoneStartedKey)) return;
+    window.sessionStorage.setItem(phoneStartedKey, '1');
+  } catch {
+    return;
+  }
+  const { pathname, search, hash } = window.location;
+  const state = { ...window.history.state, nodNavigationIndex: navigationIndex() };
+  if (pathname === '/') window.history.replaceState(state, '', chatListPath);
+  else if (botIdOf(pathname)) {
+    window.history.replaceState(state, '', chatListPath);
+    window.history.pushState(
+      { nodNavigationIndex: navigationIndex() + 1, nodFromList: true },
+      '',
+      pathname + search + hash,
+    );
+  }
 }
 
 export { isEditingTarget } from './focus';

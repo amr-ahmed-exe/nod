@@ -21,7 +21,15 @@ import { DesktopTitlebar } from './components/desktop-toolbar';
 import { FeedbackDialog } from './components/feedback-dialog';
 import type { WorkspaceProps } from './workspace';
 import { createFeedbackCapture } from './lib/feedback-capture';
-import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
+import {
+  chatListPath,
+  leaveSettings,
+  navigate,
+  phoneLayoutQuery,
+  replaceNavigation,
+  sidebarItems,
+  subscribeNavigation,
+} from './lib/navigation';
 import { appPagePath, botIdOf, preparedWorkId } from '../shared/app-links';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountUpdate, SessionResponse } from '../shared/account';
@@ -45,7 +53,7 @@ let workspace: Promise<typeof import('./workspace')> | undefined;
 export const loadWorkspace = () =>
   (workspace ??= Promise.all([
     import('./workspace'),
-    location.pathname === '/'
+    location.pathname === '/' || location.pathname === chatListPath
       ? import('./pages/chat')
       : botIdOf(location.pathname)
         ? import('./pages/bot-chat')
@@ -368,7 +376,7 @@ function AuthenticatedApp({
                 onAccountUpdate({ onboardingCompleted: true }),
               );
               pendingDesktopPage.current = null;
-              replaceNavigation('/');
+              replaceNavigation(window.matchMedia(phoneLayoutQuery).matches ? chatListPath : '/');
               setFinishingOnboarding(false);
             }}
           />
@@ -407,7 +415,7 @@ function AuthenticatedApp({
                   onOpenChange={(open) => {
                     if (!open) {
                       const previous = settingsReturn.current;
-                      navigate(previous.path);
+                      leaveSettings(previous.path);
                       window.requestAnimationFrame(() => {
                         if (window.location.pathname !== previous.path) return;
                         if (
@@ -490,7 +498,7 @@ function AccountApp({
     capturePageview(
       (!session.settings?.onboardingCompleted || replayingOnboarding(path)) && !secure
         ? '/onboarding'
-        : path === '/onboarding'
+        : path === '/onboarding' || path === chatListPath
           ? '/'
           : (secure && (path !== '/browser' || session.capabilities.developer)) ||
               isSettingsPage(path) ||

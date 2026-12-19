@@ -123,35 +123,75 @@
 .room-row[aria-current='page'] {
   background: color-mix(in srgb, var(--color-bg-strong), var(--color-text) 4%);
 }
-.room-row > span {
+.room-mark {
+  display: contents;
+}
+.room-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.room-name,
+.room-sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.room-sub {
+  display: none;
 }
 .sidebar-rail .room-list {
   display: none;
 }
 @media (max-width: 760px) {
+  .chat-room {
+    padding-top: 8px;
+  }
   .room-list {
-    display: flex;
+    display: block;
     flex: none;
-    align-items: center;
-    gap: 4px;
     max-height: none;
-    padding: 0 0 0 8px;
+    padding: 4px 0 0;
     border-top: 0;
-    border-left: 1px solid var(--color-border-secondary);
+  }
+  .room-list-head {
+    padding: 12px 16px 4px;
+    font-size: 13px;
   }
   .room-list ul {
-    display: flex;
-    gap: 4px;
-  }
-  .room-list-head > span {
-    display: none;
+    display: block;
   }
   .room-row {
-    width: auto;
-    max-width: 160px;
-    border-radius: var(--radius-full);
+    gap: 12px;
+    min-height: 72px;
+    padding: 10px 16px;
+    border-radius: 0;
+    text-align: start;
+  }
+  .room-mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--color-bg-strong);
+    color: var(--color-text-secondary);
+  }
+  .room-mark > svg {
+    width: 22px;
+    height: 22px;
+  }
+  .room-name {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .room-sub {
+    display: block;
+    color: var(--color-text-tertiary);
+    font-size: 14px;
+    line-height: 1.4;
   }
 }

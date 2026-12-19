@@ -94,11 +94,16 @@ Turn on standard ligatures, balance short headings, and let paragraphs wrap natu
 | Corners        | 8 px for controls, 12 px for content, 16 px for dialogs; fully round for dots, avatars and switches |
 | Content width  | Pages up to 1184 px, chat up to 880 px                                                              |
 | Phone inset    | 16 px                                                                                               |
+| Phone width    | Up to 760 px: one full-width screen at a time, 44 px touch targets, no top-bar icon rows            |
 | Depth          | Borders and space for lists; shadows for menus, dialogs and the composer                            |
 
 Page padding changes with the available width. Pages share one title size, and actions align with the page heading.
 
 Leave 8 px before a file preview that follows reply text or an action card in the same message.
+
+## Phone layout
+
+At 760 px and below the chat list, a chat and each page are separate screens. The list and the pages share a bottom bar of four places; a chat has none. Opening a chat from the list adds one history entry, and the back arrow and the system Back both remove it, so the list is always one Back from leaving the app. Anything that opens over a screen, such as the panel or the More sheet, adds its own entry so Back closes it first. Use logical properties and `unicode-bidi: plaintext` on names and previews so Arabic and other right-to-left text reads correctly in either direction.
 
 ## Icons and brand details
 

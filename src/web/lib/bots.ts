@@ -2,6 +2,7 @@ import { createContext } from 'react';
 import type { Activity } from '../../shared/contracts';
 import type { Bot } from '../../shared/bots';
 import { plainText } from '../../shared/plain-text';
+import { formatDayLabel, formatTime, isSameDay } from './date-format';
 
 export type { Bot };
 
@@ -43,6 +44,10 @@ export function botLine(bot: Bot) {
   const last = bot.lastMessage;
   if (!last) return bot.job || 'No messages yet';
   return last.from === 'owner' ? `You: ${plainText(last.text)}` : plainText(last.text);
+}
+
+export function chatTime(at: string) {
+  return isSameDay(at, new Date()) ? formatTime(at) : formatDayLabel(at);
 }
 
 export const ChatBot = createContext<string | undefined>(undefined);

@@ -19,9 +19,10 @@ import { usePageData } from './hooks/use-page-data';
 import { Button, Notice } from './components/ui';
 import { ChatSkeleton } from './components/startup';
 import { Sidebar } from './components/sidebar';
+import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PageHeader } from './components/page-title';
 import { useSleepNotice } from './components/sleep-notice';
-import { navigate, replaceNavigation, sidebarItems } from './lib/navigation';
+import { chatListPath, navigate, replaceNavigation, sidebarItems } from './lib/navigation';
 import { preparedWorkId } from '../shared/app-links';
 import { parseClayAvatar } from '../shared/clay-avatar';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
@@ -46,6 +47,7 @@ import './components/emoji-picker.css';
 import './components/audio-player.css';
 import './components/artifact-drawer.css';
 import './components/chat-room.css';
+import './components/phone.css';
 
 const Chat = lazy(() => import('./pages/chat').then((m) => ({ default: m.Chat })));
 const BotChat = lazy(() => import('./pages/bot-chat').then((m) => ({ default: m.BotChat })));
@@ -79,6 +81,9 @@ const Scheduled = lazy(() =>
 );
 const PreparedWork = lazy(() =>
   import('./pages/prepared').then((m) => ({ default: m.PreparedWork })),
+);
+const PhoneTabs = lazy(() =>
+  import('./components/phone-tabs').then((m) => ({ default: m.PhoneTabs })),
 );
 const MeetNods = lazy(() => import('./components/meet-nods'));
 
@@ -146,6 +151,7 @@ export default function WorkspaceView({
   const { state, streams, error, connected, refresh, resetConversation, persistBotStreams } =
     appState;
   const unread = useChatUnread(session.user!.id, state);
+  const phone = usePhoneLayout();
   useSleepNotice(Boolean(state?.sleepNotice));
   useSavedDateFormat();
   useBrowserTimeZone();
@@ -222,6 +228,11 @@ export default function WorkspaceView({
     if (botRemoved && !covered) replaceNavigation('/');
   }, [botRemoved, covered]);
   const navPath = path === '/pages' ? '/artifacts' : path;
+  const onList = path === chatListPath;
+  const screen = onList ? 'list' : path === '/' || openBotId ? 'chat' : 'page';
+  useEffect(() => {
+    if (onList && !phone && !covered) replaceNavigation('/');
+  }, [onList, phone, covered]);
   const chatTone = openBot ? parseClayAvatar(openBot.avatar)?.color : undefined;
   useEffect(() => {
     const changed = () => void refresh();
@@ -344,6 +355,7 @@ export default function WorkspaceView({
     <div
       ref={shell}
       data-tone={chatTone}
+      data-screen={screen}
       className={`app-shell${entering ? ' shell-entering' : ''}`}
     >
       <PanelProvider
@@ -367,6 +379,7 @@ export default function WorkspaceView({
               activeId={openBotId}
               mainActive={path === '/' && !activeRoom}
               nodLine={nodLine}
+              nodAt={lastMain?.createdAt}
               nodWorking={nodWorking}
               nodUnread={path !== '/' && (unread.count > 0 || unread.pending)}
               path={navPath}
@@ -421,7 +434,9 @@ export default function WorkspaceView({
                           readUnavailable={unread.unavailable}
                           onReadLatest={unread.markRead}
                           onFeedback={onFeedback}
-                          onDismissFeedbackDiscovery={onDismissFeedbackDiscovery}
+                          onDismissFeedbackDiscovery={
+                            phone ? undefined : onDismissFeedbackDiscovery
+                          }
                           requestedMessage={chatRequests.find((request) => !request.botId)}
                           onRequestHandled={handleRequest}
                           requestedAttachment={attachmentRequests.find((request) => !request.botId)}
@@ -492,6 +507,7 @@ export default function WorkspaceView({
                   {settings}
                 </Suspense>
                 {!preparedWorkId(path) &&
+                  !onList &&
                   !(openBotId && (openBot || !state || botRemoved)) &&
                   !sidebarItems.some((item) => item.path === navPath) && (
                     <div className="empty-state">
@@ -511,6 +527,15 @@ export default function WorkspaceView({
             </div>
           </div>
         </ChatBots.Provider>
+        {phone && screen !== 'chat' && (
+          <Suspense fallback={null}>
+            <PhoneTabs
+              path={navPath}
+              onSettings={() => account.onSettings('General')}
+              onFeedback={onFeedback}
+            />
+          </Suspense>
+        )}
       </PanelProvider>
       <NewBotDialog bots={bots} onCreated={(bot) => navigate(botPath(bot.id))} />
       {state && !account.botsIntroSeen && !introClosed && (
