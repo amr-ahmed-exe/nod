@@ -3380,6 +3380,27 @@ fn skills_tool(
 const MOST_ROUNDS: usize = 40;
 pub(super) const WEB_FETCH_CHARS: usize = 12_000;
 const TOOL_RESULT_CHARS: usize = 60_000;
+const REPLY_LANGUAGE_CHARS: usize = 60;
+
+fn reply_language_note(owner_prompt: &str) -> String {
+    let words = owner_prompt
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let sample: String = words
+        .chars()
+        .filter(|character| !matches!(character, '"' | '[' | ']'))
+        .take(REPLY_LANGUAGE_CHARS)
+        .collect();
+    let own_words = if sample.is_empty() {
+        "the owner's newest message".to_string()
+    } else {
+        format!("the owner's own words (\"{sample}\")")
+    };
+    format!(
+        "\n\n[Nod: write your next reply in the language of {own_words}, never in the language of the results above. Translate other-language content and quote only short phrases that need the original.]"
+    )
+}
 const APP_RESULT_CHARS: usize = 16_000;
 const APP_RESULT_NOTE: &str = "This result was cut to fit and nothing was lost in the app. Ask again for less: use the smaller option the tool documents (fewer items, a smaller format, a field list or no body), or read one item in full by its id.";
 
@@ -4371,6 +4392,9 @@ where
                 }));
             }
             finished.push(result);
+        }
+        if let Some(last) = finished.last_mut() {
+            last.content.push_str(&reply_language_note(owner_prompt));
         }
         finished
     };
@@ -6595,6 +6619,15 @@ mod tests {
         assert_eq!(options[0]["label"], "BA 977, 5 May, back 9 May");
         assert_eq!(options[0]["description"], "EUR 210");
         assert_eq!(question.presentation.unwrap()["type"], "items");
+    }
+
+    #[test]
+    fn the_reply_language_note_quotes_only_a_short_clean_sample_of_the_owner() {
+        let note = reply_language_note("  فكرني   بكرة \"الساعة\" [5]\n ");
+        assert!(note.contains("(\"فكرني بكرة الساعة 5\")"));
+        let long = reply_language_note(&"word ".repeat(100));
+        assert!(long.chars().count() < 400);
+        assert!(reply_language_note("   ").contains("newest message"));
     }
 
     #[test]
