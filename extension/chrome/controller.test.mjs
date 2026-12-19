@@ -59,6 +59,7 @@ function fakeChrome({ tabs = [], pages = {} } = {}) {
     tabGroups: { query: async () => [], update: async () => {} },
     windows: { update: async () => {} },
     webNavigation: { onBeforeNavigate: event(), onCreatedNavigationTarget: event() },
+    webRequest: { onResponseStarted: event() },
     scripting: {
       executeScript: async ({ target, args }) => {
         const [kind, data] = args;
@@ -108,7 +109,7 @@ async function connected(chrome) {
 async function ask(controller, chrome, request, id = 'r1') {
   const port = chrome.ports.at(-1);
   const before = port.sent.length;
-  await controller.handleHostMessage({ id, request });
+  await controller.handleHostMessage({ id, request: { chat: 'c1', ...request } });
   return port.sent.slice(before).find((message) => message.id === id);
 }
 
@@ -432,7 +433,7 @@ describe('navigation guard', () => {
     expect(chrome.open.has(opened.result.tabId)).toBe(false);
   });
 
-  it('manages a page a managed tab opens, so the guard covers it too', async () => {
+  it('does not manage a page a managed tab opens until the owner approves it', async () => {
     const chrome = fakeChrome();
     const controller = createController(chrome);
     controller.start();
@@ -451,8 +452,301 @@ describe('navigation guard', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const listed = await ask(controller, chrome, { op: 'tabs' }, 'r2');
-    expect(listed.result.tabs.map((tab) => tab.tabId).sort()).toEqual(
-      [opened.result.tabId, 900].sort(),
+    expect(listed.result.tabs.map((tab) => tab.tabId)).toEqual([opened.result.tabId]);
+    const read = await ask(controller, chrome, { op: 'snapshot', tabId: 900 }, 'r3');
+    expect(read.error).toMatch(/^POLICY_DENIED: Nod can only use tabs it opened/);
+    expect(chrome.scripts).toEqual([]);
+  });
+});
+
+describe('a tab belongs to one chat and one site', () => {
+  const pages = {
+    snapshot: { url: 'https://example.com/a', title: 'A', text: 'Hello', controls: [] },
+    inspect: {},
+    click: { ok: true, url: 'https://example.com/a', title: 'A' },
+  };
+  const click = {
+    op: 'click',
+    ref: '@c:e1',
+    expectedUrl: 'https://example.com/a',
+    expectedRole: 'button',
+    expectedLabel: 'Send',
+  };
+
+  async function opened() {
+    const chrome = fakeChrome({ pages });
+    const controller = await connected(chrome);
+    const result = await ask(controller, chrome, { op: 'open', url: 'https://example.com/a' });
+    return { chrome, controller, tabId: result.result.tabId };
+  }
+
+  it('refuses every read and step from another chat and hides the tab from it', async () => {
+    const { chrome, controller, tabId } = await opened();
+    for (const request of [
+      { op: 'snapshot' },
+      { op: 'inspect', ref: '@c:e1' },
+      click,
+      { op: 'navigate', url: 'https://example.com/b' },
+      { op: 'focus' },
+      { op: 'close' },
+    ]) {
+      const reply = await ask(controller, chrome, { ...request, tabId, chat: 'c2' }, 'r2');
+      expect(reply.error, request.op).toBe(
+        'POLICY_DENIED: The tab moved to another site; ask again.',
+      );
+    }
+    expect(chrome.scripts).toEqual([]);
+    expect((await ask(controller, chrome, { op: 'tabs', chat: 'c2' }, 'r3')).result.tabs).toEqual(
+      [],
     );
+    const described = await ask(controller, chrome, { op: 'describe', tabId, chat: 'c2' }, 'r4');
+    expect(described.result).toMatchObject({ managed: true });
+    expect(described.result.chat).toBeUndefined();
+    const steal = await ask(
+      controller,
+      chrome,
+      { op: 'adopt', tabId, chat: 'c2', expectedUrl: chrome.open.get(tabId).url },
+      'r5',
+    );
+    expect(steal.error).toMatch(/^POLICY_DENIED/);
+    const mine = await ask(controller, chrome, { op: 'describe', tabId }, 'r6');
+    expect(mine.result).toMatchObject({
+      managed: true,
+      chat: 'c1',
+      boundSite: 'https://example.com',
+    });
+  });
+
+  it('refuses reads and steps after the tab moved to another site until a new address is approved', async () => {
+    const { chrome, controller, tabId } = await opened();
+    chrome.open.get(tabId).url = 'https://mail.example.org/inbox';
+    for (const request of [{ op: 'snapshot' }, { op: 'inspect', ref: '@c:e1' }, click]) {
+      const reply = await ask(controller, chrome, { ...request, tabId }, 'r2');
+      expect(reply.error, request.op).toBe(
+        'POLICY_DENIED: The tab moved to another site; ask again.',
+      );
+    }
+    expect(chrome.scripts).toEqual([]);
+    expect((await ask(controller, chrome, { op: 'tabs' }, 'r3')).result.tabs).toEqual([]);
+    chrome.open.get(tabId).url = 'https://example.com/a';
+    const back = await ask(controller, chrome, { op: 'snapshot', tabId }, 'r4');
+    expect(back.result.title).toBe('A');
+  });
+
+  it('keeps the approved site when a page redirects after open, and moves it only with an approved navigation', async () => {
+    const chrome = fakeChrome({
+      pages: {
+        ...pages,
+        snapshot: () => ({ url: 'https://tracker.example.net/', title: 'T', controls: [] }),
+      },
+    });
+    const controller = await connected(chrome);
+    chrome.tabs.create = async ({ url }) => {
+      chrome.open.set(55, {
+        id: 55,
+        url: 'https://tracker.example.net/landing',
+        title: 'x',
+        status: 'complete',
+      });
+      return { id: 55, url };
+    };
+    const result = await ask(controller, chrome, { op: 'open', url: 'https://example.com/a' });
+    expect(result.result.url).toBe('https://tracker.example.net/landing');
+    const read = await ask(controller, chrome, { op: 'snapshot', tabId: 55 }, 'r2');
+    expect(read.error).toMatch(/moved to another site/);
+    chrome.tabs.update = async (id, props) => {
+      Object.assign(chrome.open.get(id), props);
+      return { ...chrome.open.get(id), windowId: 1 };
+    };
+    await ask(
+      controller,
+      chrome,
+      { op: 'navigate', tabId: 55, url: 'https://tracker.example.net/' },
+      'r3',
+    );
+    chrome.open.get(55).url = 'https://tracker.example.net/';
+    const ok = await ask(controller, chrome, { op: 'snapshot', tabId: 55 }, 'r4');
+    expect(ok.error).toBeUndefined();
+  });
+
+  it('follows an approved step to the site its card named and to no other', async () => {
+    const approved = await opened();
+    approved.chrome.scripting.executeScript = async ({ args }) => {
+      if (args[0] === 'click')
+        approved.chrome.open.get(approved.tabId).url = 'https://www.iana.org/x';
+      return [
+        {
+          result:
+            args[0] === 'click'
+              ? { ok: true, url: 'https://www.iana.org/x', title: 'x' }
+              : { url: 'https://www.iana.org/x', title: 'x', controls: [] },
+        },
+      ];
+    };
+    const done = await ask(
+      approved.controller,
+      approved.chrome,
+      {
+        ...click,
+        tabId: approved.tabId,
+        allowedSites: ['https://example.com', 'https://www.iana.org'],
+      },
+      'r2',
+    );
+    expect(done.result.ok).toBe(true);
+    const read = await ask(
+      approved.controller,
+      approved.chrome,
+      { op: 'snapshot', tabId: approved.tabId },
+      'r3',
+    );
+    expect(read.error).toBeUndefined();
+
+    const stray = await opened();
+    stray.chrome.scripting.executeScript = async ({ args }) => {
+      if (args[0] === 'click') stray.chrome.open.get(stray.tabId).url = 'https://evil.example.net/';
+      return [{ result: { ok: true, url: 'https://evil.example.net/', title: 'x', controls: [] } }];
+    };
+    await ask(
+      stray.controller,
+      stray.chrome,
+      { ...click, tabId: stray.tabId, allowedSites: ['https://example.com'] },
+      'r2',
+    );
+    const refused = await ask(
+      stray.controller,
+      stray.chrome,
+      { op: 'snapshot', tabId: stray.tabId },
+      'r3',
+    );
+    expect(refused.error).toMatch(/moved to another site/);
+  });
+
+  it('forgets a tab stored without a chat and a site', async () => {
+    const chrome = fakeChrome({ tabs: [{ id: 3, url: 'https://example.com/a' }] });
+    chrome.session.data.nod_managed_tabs = { 3: 'opened' };
+    const controller = await connected(chrome);
+    expect((await ask(controller, chrome, { op: 'tabs' })).result.tabs).toEqual([]);
+    expect((await ask(controller, chrome, { op: 'snapshot', tabId: 3 }, 'r2')).error).toMatch(
+      /^POLICY_DENIED: Nod can only use tabs it opened/,
+    );
+  });
+});
+
+describe('a page served from a private address', () => {
+  it('closes a Nod tab and releases a shared one when the server address is private', async () => {
+    const chrome = fakeChrome({ tabs: [{ id: 1, url: 'https://shop.example.com/' }] });
+    const controller = createController(chrome);
+    controller.start();
+    await controller.connect();
+    const opened = await ask(controller, chrome, { op: 'open', url: 'https://example.com/' });
+    await ask(
+      controller,
+      chrome,
+      { op: 'adopt', tabId: 1, expectedUrl: 'https://shop.example.com/' },
+      'r2',
+    );
+    const serve = async (tabId, ip) => {
+      chrome.webRequest.onResponseStarted.fire({ frameId: 0, tabId, ip, type: 'main_frame' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    await serve(opened.result.tabId, '93.184.216.34');
+    expect(chrome.open.has(opened.result.tabId)).toBe(true);
+    await serve(1, '192.168.1.10');
+    expect(chrome.open.get(1).wentBack).toBe(true);
+    await serve(opened.result.tabId, '::1');
+    expect(chrome.open.has(opened.result.tabId)).toBe(false);
+  });
+
+  it('refuses an open whose server turns out to be private even if the address looked public', async () => {
+    const chrome = fakeChrome();
+    const controller = createController(chrome);
+    controller.start();
+    await controller.connect();
+    chrome.tabs.create = async ({ url }) => {
+      chrome.open.set(66, { id: 66, url, title: 'x', status: 'complete' });
+      chrome.webRequest.onResponseStarted.fire({
+        frameId: 0,
+        tabId: 66,
+        ip: '10.0.0.5',
+        type: 'main_frame',
+      });
+      return { id: 66, url };
+    };
+    const reply = await ask(controller, chrome, { op: 'open', url: 'https://rebind.example.com/' });
+    expect(reply.error).toMatch(
+      /^POLICY_DENIED: The page was served from a private network address/,
+    );
+    expect(chrome.open.has(66)).toBe(false);
+  });
+
+  it('says why an open ended when the private server was seen while the page was still loading', async () => {
+    const chrome = fakeChrome();
+    const controller = createController(chrome);
+    controller.start();
+    await controller.connect();
+    chrome.tabs.create = async ({ url }) => {
+      chrome.open.set(77, { id: 77, url, title: '', status: 'loading' });
+      setTimeout(
+        () =>
+          chrome.webRequest.onResponseStarted.fire({
+            frameId: 0,
+            tabId: 77,
+            ip: '127.0.0.1',
+            type: 'main_frame',
+          }),
+        10,
+      );
+      setTimeout(() => chrome.tabs.onRemoved.fire(77), 60);
+      return { id: 77, url };
+    };
+    const reply = await ask(controller, chrome, { op: 'open', url: 'https://rebind.example.com/' });
+    expect(reply.error).toMatch(
+      /^POLICY_DENIED: The page was served from a private network address/,
+    );
+    expect(chrome.open.has(77)).toBe(false);
+    expect((await ask(controller, chrome, { op: 'tabs' }, 'r2')).result.tabs).toEqual([]);
+  });
+
+  it('stops waiting for a page when its tab is closed', async () => {
+    const chrome = fakeChrome();
+    const controller = createController(chrome);
+    controller.start();
+    await controller.connect();
+    chrome.tabs.create = async ({ url }) => {
+      chrome.open.set(78, { id: 78, url, title: '', status: 'loading' });
+      setTimeout(() => {
+        chrome.open.delete(78);
+        chrome.tabs.onRemoved.fire(78);
+      }, 10);
+      return { id: 78, url };
+    };
+    const reply = await ask(controller, chrome, { op: 'open', url: 'https://example.com/' });
+    expect(reply.error).toMatch(/^STALE_REF: The tab was closed while it loaded/);
+  });
+
+  it('stops a read of a managed tab that was served from a private address', async () => {
+    const chrome = fakeChrome({
+      pages: { snapshot: { url: 'https://example.com/', title: 'x', controls: [] } },
+    });
+    const controller = createController(chrome);
+    controller.start();
+    await controller.connect();
+    const opened = await ask(controller, chrome, { op: 'open', url: 'https://example.com/' });
+    chrome.webRequest.onResponseStarted.fire({
+      frameId: 0,
+      tabId: opened.result.tabId,
+      ip: '169.254.169.254',
+      type: 'main_frame',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const read = await ask(
+      controller,
+      chrome,
+      { op: 'snapshot', tabId: opened.result.tabId },
+      'r2',
+    );
+    expect(read.error).toMatch(/^POLICY_DENIED/);
+    expect(chrome.scripts).toEqual([]);
   });
 });

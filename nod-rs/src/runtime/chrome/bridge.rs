@@ -138,6 +138,7 @@ pub struct ActiveTab {
 #[serde(rename_all = "camelCase")]
 pub struct BridgeStatus {
     pub connected: bool,
+    pub extension_seen: bool,
     pub disconnected_by_owner: bool,
     pub extension_version: Option<String>,
     pub profile_name: Option<String>,
@@ -163,6 +164,7 @@ struct Pending {
 #[derive(Default)]
 struct State {
     connection: Option<Connection>,
+    extension_seen: bool,
     info: Option<ExtensionInfo>,
     active_tab: Option<ActiveTab>,
     disconnected_by_owner: bool,
@@ -227,6 +229,7 @@ impl ChromeBridge {
         let state = self.inner.lock();
         BridgeStatus {
             connected: state.connection.is_some() && state.info.is_some(),
+            extension_seen: state.extension_seen,
             disconnected_by_owner: state.disconnected_by_owner,
             extension_version: state.info.as_ref().map(|info| info.version.clone()),
             profile_name: state.info.as_ref().map(|info| info.profile_name.clone()),
@@ -652,6 +655,7 @@ fn admit(inner: &Arc<Inner>, stream: &TcpStream) -> Option<(u64, BufReader<TcpSt
     if !inner.authentic(&first) || inner.closed.load(Ordering::SeqCst) {
         return None;
     }
+    inner.lock().extension_seen = true;
     reader.get_ref().set_read_timeout(None).ok()?;
     let id = inner.next_connection.fetch_add(1, Ordering::SeqCst);
     let writer = Arc::new(Mutex::new(stream.try_clone().ok()?));

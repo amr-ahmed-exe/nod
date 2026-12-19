@@ -1,5 +1,5 @@
 import { runInPage } from './page.js';
-import { checkPublicHttpUrl } from './url-guard.js';
+import { checkPublicHttpUrl, isPublicAddress } from './url-guard.js';
 
 export const HOST_NAME = 'com.nodrs.chrome';
 const DISCONNECT_KEY = 'nod_chrome_disconnected';
@@ -8,7 +8,13 @@ const RECONNECT_ALARM = 'nod-reconnect';
 const GROUP_TITLE = 'Nod';
 const FAST_RETRY_LIMIT_MS = 30000;
 const LOAD_TIMEOUT_MS = 15000;
+const MOST_SERVED = 500;
 const CONTROL_OPS = new Set(['click', 'type', 'press']);
+const MOVED = 'The tab moved to another site; ask again.';
+const PRIVATE_SERVER = 'The page was served from a private network address, so Nod released it.';
+const siteOf = (url) => new URL(url).origin;
+const privateServer = (ip) =>
+  typeof ip === 'string' && ip !== '' && !isPublicAddress(ip.replace(/^\[|\]$/g, ''));
 
 class StepError extends Error {
   constructor(code, reason) {
@@ -29,18 +35,27 @@ export function createController(api) {
   let stopGeneration = 0;
   let managedLoad = null;
   const cancelledSteps = new Set();
+  const servedFrom = new Map();
 
   const version = () => api.runtime.getManifest().version;
+
+  const validEntry = (entry) =>
+    entry !== null &&
+    typeof entry === 'object' &&
+    (entry.origin === 'opened' || entry.origin === 'adopted') &&
+    typeof entry.chat === 'string' &&
+    typeof entry.site === 'string';
 
   const managedTabs = () => {
     managedLoad ??= api.storage.session
       .get(MANAGED_KEY)
       .then(async (stored) => {
         const map = new Map();
-        for (const [id, origin] of Object.entries(stored?.[MANAGED_KEY] ?? {})) {
+        for (const [id, entry] of Object.entries(stored?.[MANAGED_KEY] ?? {})) {
+          if (!validEntry(entry)) continue;
           try {
             await api.tabs.get(Number(id));
-            map.set(Number(id), origin);
+            map.set(Number(id), entry);
           } catch {}
         }
         return map;
@@ -55,9 +70,17 @@ export function createController(api) {
     } catch {}
   };
 
-  const addManaged = async (tabId, origin) => {
+  const addManaged = async (tabId, entry) => {
     const map = await managedTabs();
-    map.set(tabId, origin);
+    map.set(tabId, entry);
+    await saveManaged(map);
+  };
+
+  const bindSite = async (tabId, site) => {
+    const map = await managedTabs();
+    const entry = map.get(tabId);
+    if (!entry) return;
+    map.set(tabId, { ...entry, site });
     await saveManaged(map);
   };
 
@@ -67,17 +90,36 @@ export function createController(api) {
     if (activeTab?.id === tabId) activeTab = null;
   };
 
+  const chatOf = (request) => {
+    if (typeof request?.chat !== 'string' || request.chat === '') {
+      throw new StepError('BAD_REQUEST', 'The chat is required.');
+    }
+    return request.chat;
+  };
+
   const requireManaged = async (request) => {
     const tabId = Number(request.tabId);
     if (!Number.isInteger(tabId)) throw new StepError('BAD_REQUEST', 'A tab id is required.');
-    const origin = (await managedTabs()).get(tabId);
-    if (!origin) {
+    const entry = (await managedTabs()).get(tabId);
+    if (!entry) {
       throw new StepError(
         'POLICY_DENIED',
         'Nod can only use tabs it opened or tabs you shared with it.',
       );
     }
-    return { tabId, origin };
+    if (entry.chat !== chatOf(request)) throw new StepError('POLICY_DENIED', MOVED);
+    return { tabId, entry, origin: entry.origin };
+  };
+
+  const requireOnSite = async (request) => {
+    const { tabId, entry, origin } = await requireManaged(request);
+    const checked = publicTab(await api.tabs.get(tabId));
+    if (siteOf(checked.url) !== entry.site) throw new StepError('POLICY_DENIED', MOVED);
+    if (privateServer(servedFrom.get(tabId))) {
+      await releaseOrClose(tabId, origin);
+      throw new StepError('POLICY_DENIED', PRIVATE_SERVER);
+    }
+    return { tabId, entry, origin, checked };
   };
 
   const assertRunnable = (request, generation) => {
@@ -205,13 +247,21 @@ export function createController(api) {
       const finish = async (tab) => {
         clearTimeout(timer);
         api.tabs.onUpdated.removeListener(listener);
-        resolve(tab ?? (await api.tabs.get(tabId).catch(() => existing)));
+        api.tabs.onRemoved.removeListener(closed);
+        resolve(tab);
       };
       const listener = (id, info, tab) => {
         if (id === tabId && info.status === 'complete') void finish(tab);
       };
-      const timer = setTimeout(() => void finish(null), LOAD_TIMEOUT_MS);
+      const closed = (id) => {
+        if (id === tabId) void finish(null);
+      };
+      const timer = setTimeout(
+        () => void api.tabs.get(tabId).then(finish, () => finish(null)),
+        LOAD_TIMEOUT_MS,
+      );
       api.tabs.onUpdated.addListener(listener);
+      api.tabs.onRemoved.addListener(closed);
     });
   };
 
@@ -241,13 +291,20 @@ export function createController(api) {
   };
 
   const openTab = async (request) => {
+    const chat = chatOf(request);
     const checked = checkPublicHttpUrl(String(request.url || ''));
     if (!checked.ok) throw new StepError('POLICY_DENIED', checked.reason);
     const created = await api.tabs.create({ url: checked.url, active: false });
     if (typeof created.id !== 'number') throw new Error('Chrome could not open a tab.');
-    await addManaged(created.id, 'opened');
+    await addManaged(created.id, { origin: 'opened', chat, site: siteOf(checked.url) });
     await ensureGroup(created.id);
     const loaded = await waitForLoad(created.id);
+    if (privateServer(servedFrom.get(created.id))) {
+      await dropManaged(created.id);
+      await api.tabs.remove(created.id).catch(() => {});
+      throw new StepError('POLICY_DENIED', PRIVATE_SERVER);
+    }
+    if (!loaded) throw new StepError('STALE_REF', 'The tab was closed while it loaded.');
     const final = checkPublicHttpUrl(loaded.url || checked.url);
     if (!final.ok) {
       await dropManaged(created.id);
@@ -262,8 +319,15 @@ export function createController(api) {
     const { tabId, origin } = await requireManaged(request);
     const checked = checkPublicHttpUrl(String(request.url || ''));
     if (!checked.ok) throw new StepError('POLICY_DENIED', checked.reason);
+    await bindSite(tabId, siteOf(checked.url));
+    servedFrom.delete(tabId);
     await api.tabs.update(tabId, { url: checked.url });
     const loaded = await waitForLoad(tabId);
+    if (privateServer(servedFrom.get(tabId))) {
+      if ((await managedTabs()).has(tabId)) await releaseOrClose(tabId, origin);
+      throw new StepError('POLICY_DENIED', PRIVATE_SERVER);
+    }
+    if (!loaded) throw new StepError('STALE_REF', 'The tab was closed while it loaded.');
     const final = checkPublicHttpUrl(loaded.url || checked.url);
     if (!final.ok) {
       await releaseOrClose(tabId, origin);
@@ -283,17 +347,18 @@ export function createController(api) {
   };
 
   const snapshotTab = async (request) => {
-    const { tabId } = await requireManaged(request);
-    const checked = publicTab(await api.tabs.get(tabId));
+    const { tabId, checked } = await requireOnSite(request);
     const result = await page(tabId, 'snapshot', {});
     const final = checkPublicHttpUrl(result.url);
     if (!final.ok) throw new StepError('POLICY_DENIED', final.reason);
+    const after = await requireOnSite(request);
+    if (siteOf(final.url) !== after.entry.site) throw new StepError('POLICY_DENIED', MOVED);
     remember(tabId, final, result.title);
     return { tabId, ...result, host: checked.host };
   };
 
-  const inspectControl = async (tabId, ref) => {
-    publicTab(await api.tabs.get(tabId));
+  const inspectControl = async (request, tabId, ref) => {
+    await requireOnSite(request);
     const found = await page(tabId, 'inspect', { ref });
     for (const target of [found.href, found.formTarget]) {
       if (typeof target === 'string' && /^https?:/i.test(target)) {
@@ -306,16 +371,19 @@ export function createController(api) {
 
   const inspectOp = async (request) => {
     const { tabId } = await requireManaged(request);
-    const found = await inspectControl(tabId, String(request.ref || ''));
+    const found = await inspectControl(request, tabId, String(request.ref || ''));
     return { tabId, ...found };
   };
+
+  const approvedSite = (request, url) =>
+    Array.isArray(request.allowedSites) && request.allowedSites.includes(siteOf(url));
 
   const controlOp = async (request, generation) => {
     const { tabId } = await requireManaged(request);
     const ref = String(request.ref || '');
     assertRunnable(request, generation);
-    const checked = publicTab(await api.tabs.get(tabId));
-    await inspectControl(tabId, ref);
+    const { checked } = await requireOnSite(request);
+    await inspectControl(request, tabId, ref);
     assertRunnable(request, generation);
     const result = await page(tabId, request.op, {
       ref,
@@ -324,9 +392,13 @@ export function createController(api) {
       expectedUrl: request.expectedUrl,
       expectedRole: request.expectedRole,
       expectedLabel: request.expectedLabel,
+      expectedHref: request.expectedHref,
+      expectedForm: request.expectedForm,
+      expectedMethod: request.expectedMethod,
     });
     const final = checkPublicHttpUrl(result.url || checked.url);
     if (!final.ok) throw new StepError('POLICY_DENIED', final.reason);
+    if (approvedSite(request, final.url)) await bindSite(tabId, siteOf(final.url));
     remember(tabId, final, result.title);
     return { tabId, ...result };
   };
@@ -342,15 +414,22 @@ export function createController(api) {
     }
     const checked = publicTab(tab);
     const tabId = tab.id;
-    return {
+    const entry = (await managedTabs()).get(tabId);
+    const described = {
       tabId,
       url: checked.url,
       title: String(tab.title || '').slice(0, 200),
-      managed: (await managedTabs()).has(tabId),
+      managed: Boolean(entry),
     };
+    if (entry && entry.chat === request.chat) {
+      described.chat = entry.chat;
+      described.boundSite = entry.site;
+    }
+    return described;
   };
 
   const adoptTab = async (request) => {
+    const chat = chatOf(request);
     const tabId = Number(request.tabId);
     if (!Number.isInteger(tabId)) throw new StepError('BAD_REQUEST', 'A tab id is required.');
     const tab = await api.tabs.get(tabId).catch(() => null);
@@ -358,8 +437,14 @@ export function createController(api) {
     if (typeof request.expectedUrl !== 'string' || tab.url !== request.expectedUrl) {
       throw new StepError('STALE_REF', 'The tab is not on the page you approved.');
     }
-    const map = await managedTabs();
-    if (!map.has(tabId)) await addManaged(tabId, 'adopted');
+    const existing = (await managedTabs()).get(tabId);
+    if (existing && existing.chat !== chat) throw new StepError('POLICY_DENIED', MOVED);
+    await addManaged(tabId, {
+      origin: existing?.origin ?? 'adopted',
+      chat,
+      site: siteOf(checked.url),
+    });
+    servedFrom.delete(tabId);
     await ensureGroup(tabId);
     remember(tabId, checked, tab.title);
     return { tabId, url: checked.url, title: tab.title || '' };
@@ -394,18 +479,23 @@ export function createController(api) {
     return { released: true, tabId };
   };
 
-  const listTabs = async () => {
+  const listTabs = async (request) => {
+    const chat = chatOf(request);
     const map = await managedTabs();
     const tabs = [];
-    for (const [tabId, origin] of map) {
+    for (const [tabId, entry] of map) {
+      if (entry.chat !== chat) continue;
       const tab = await api.tabs.get(tabId).catch(() => null);
-      if (tab && checkPublicHttpUrl(tab.url || '').ok) {
+      const checked = checkPublicHttpUrl(tab?.url || '');
+      if (tab && checked.ok && siteOf(checked.url) === entry.site) {
         tabs.push({
           tabId,
           title: String(tab.title || '').slice(0, 200),
           url: tab.url,
           active: Boolean(tab.active),
-          origin,
+          origin: entry.origin,
+          chat: entry.chat,
+          site: entry.site,
         });
       }
     }
@@ -440,7 +530,7 @@ export function createController(api) {
         managedTabCount: (await managedTabs()).size,
       };
     }
-    if (op === 'tabs') return listTabs();
+    if (op === 'tabs') return listTabs(request);
     if (op === 'describe') return describeTab(request);
     if (op === 'adopt') return adoptTab(request);
     if (op === 'open') return openTab(request);
@@ -492,9 +582,18 @@ export function createController(api) {
 
   const blockPrivateNavigation = async (tabId, url) => {
     if (typeof url !== 'string' || !/^https?:/i.test(url)) return;
-    const origin = (await managedTabs()).get(tabId);
-    if (!origin || checkPublicHttpUrl(url).ok) return;
-    await releaseOrClose(tabId, origin);
+    const entry = (await managedTabs()).get(tabId);
+    if (!entry || checkPublicHttpUrl(url).ok) return;
+    await releaseOrClose(tabId, entry.origin);
+  };
+
+  const checkServer = async (details) => {
+    if (details.frameId !== 0 || details.tabId < 0 || typeof details.ip !== 'string') return;
+    servedFrom.delete(details.tabId);
+    servedFrom.set(details.tabId, details.ip);
+    if (servedFrom.size > MOST_SERVED) servedFrom.delete(servedFrom.keys().next().value);
+    const entry = (await managedTabs()).get(details.tabId);
+    if (entry && privateServer(details.ip)) await releaseOrClose(details.tabId, entry.origin);
   };
 
   const popupStatus = async () => {
@@ -537,10 +636,10 @@ export function createController(api) {
     api.tabs.onRemoved.addListener((tabId) => void dropManaged(tabId));
     api.tabs.onReplaced?.addListener((added, removed) => {
       void managedTabs().then(async (map) => {
-        const origin = map.get(removed);
-        if (origin) {
+        const entry = map.get(removed);
+        if (entry) {
           map.delete(removed);
-          map.set(added, origin);
+          map.set(added, entry);
           await saveManaged(map);
         }
       });
@@ -548,13 +647,9 @@ export function createController(api) {
     api.webNavigation?.onBeforeNavigate?.addListener((details) => {
       if (details.frameId === 0) void blockPrivateNavigation(details.tabId, details.url);
     });
-    api.webNavigation?.onCreatedNavigationTarget?.addListener((details) => {
-      void managedTabs().then(async (map) => {
-        if (!map.has(details.sourceTabId)) return;
-        await addManaged(details.tabId, 'opened');
-        await ensureGroup(details.tabId);
-        await blockPrivateNavigation(details.tabId, details.url);
-      });
+    api.webRequest?.onResponseStarted?.addListener((details) => void checkServer(details), {
+      urls: ['http://*/*', 'https://*/*'],
+      types: ['main_frame'],
     });
     void api.alarms.get(RECONNECT_ALARM).then((existing) => {
       if (!existing) api.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });

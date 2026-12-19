@@ -2074,6 +2074,7 @@ pub fn archive_bot(store: &Store, id: &str) -> Result<Value, Box<Reply>> {
         .map_err(|error| Box::new(Reply::error(500, error)))?;
     let thread = text(&bot, "threadId");
     cancel_open_turns(store, &thread);
+    super::chrome_tool::stop_thread(&thread);
     for collection in ["approvals", "trust_approvals"] {
         let found = store
             .try_matching_field(collection, "threadId", std::slice::from_ref(&thread))

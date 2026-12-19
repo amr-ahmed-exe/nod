@@ -79,3 +79,10 @@ export function checkPublicHttpUrl(raw) {
   }
   return { ok: true, url: url.toString(), host };
 }
+
+export function isPublicAddress(address) {
+  const text = String(address || '').trim();
+  if (/^\d+(?:\.\d+){3}$/.test(text)) return isPublicIpv4(text);
+  if (text.includes(':')) return isPublicIpv6(text);
+  return false;
+}
