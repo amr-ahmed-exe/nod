@@ -849,7 +849,8 @@ fn post_failure_notice(store: &Store, agent: &str, run: &Value, reason: &str, li
     let Some((thread, bot)) = agent_thread(store, agent) else {
         return;
     };
-    let reason = super::schedules::redact_failure(reason);
+    let lang = super::owner_language::of_thread(store, &thread);
+    let reason = lang.localize(&super::schedules::redact_failure(reason));
     let reason = reason.trim().trim_end_matches('.');
     let title: String = text(run, "title").chars().take(120).collect();
     let schedule_id = text(run, "scheduleId");
@@ -878,7 +879,7 @@ fn post_failure_notice(store: &Store, agent: &str, run: &Value, reason: &str, li
     let mut message = chat_message(
         &bot,
         &thread,
-        &format!("“{title}” didn't run to the end. {reason}."),
+        &lang.say("schedule.failed", &[("title", &title), ("reason", reason)]),
         run,
     );
     message["presentation"] = presentation;

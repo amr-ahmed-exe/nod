@@ -92,6 +92,7 @@ const TaskChip = lazy(() =>
 );
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 import type { ImagePreview } from '../components/attachment-images';
 
 import { ownedArtifactUrl } from '../lib/attachment-url';
@@ -263,11 +264,12 @@ function Working({
   writing?: boolean;
   quiet?: boolean;
 }) {
+  const language = useChatLanguage();
   const found = items.find((item) => !item.background && !item.taskId);
   const chat = found?.doing === 'queued' ? undefined : found;
   const thinking = !writing && (Boolean(found) || sending);
   const receipt = items.some((item) => !item.background && !item.taskId && item.received)
-    ? 'Got your message. I’ll read it after this step.'
+    ? chatText(language, 'chat.got_message')
     : null;
   const lead = tasks[0];
   if (!thinking && !label && !receipt && !writing && lead)

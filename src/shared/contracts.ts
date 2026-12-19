@@ -299,6 +299,7 @@ export interface AppState {
   eventRevision?: string;
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
+  language?: 'en' | 'ar';
   tasks?: Task[];
   rooms?: import('./rooms').Room[];
   bots?: Bot[];

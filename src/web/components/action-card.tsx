@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalState, MessageApproval } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
+import { chatText, useChatLanguage, type ChatLanguage } from '../lib/chat-language';
 import { ChoiceBadge, ChoiceCopy } from './choice';
 import { AlertCircle, ArrowDown, Check, LoaderCircle, X } from './common-icons';
 import { ServiceLogo } from './service-logo';
@@ -31,7 +32,9 @@ export function ActionCard({
         <>
           <header className="action-card-header">
             {logo}
-            <h3 className="action-card-title">{title}</h3>
+            <h3 className="action-card-title" dir="auto">
+              {title}
+            </h3>
           </header>
           <div className="action-card-divider" aria-hidden="true" />
         </>
@@ -51,6 +54,7 @@ export function ApprovalFields({
   body?: string;
   bodyCut?: boolean;
 }) {
+  const language = useChatLanguage();
   return (
     <>
       <dl className="action-card-fields">
@@ -66,9 +70,7 @@ export function ApprovalFields({
           {body}
         </div>
       )}
-      {bodyCut && (
-        <p className="action-card-cut">Only the start is shown. The rest is included too.</p>
-      )}
+      {bodyCut && <p className="action-card-cut">{chatText(language, 'card.cut')}</p>}
     </>
   );
 }
@@ -133,39 +135,42 @@ function ApprovalStatus({
   sends?: boolean;
   notRun?: boolean;
 }) {
+  const language = useChatLanguage();
   return (
     <span className="action-card-status" data-state={state} role="status">
       {state === 'working' && <LoaderCircle size={16} className="spin" aria-hidden="true" />}
       {state === 'done' && <Check size={16} aria-hidden="true" />}
       {state === 'declined' && <X size={16} aria-hidden="true" />}
-      {state === 'working'
-        ? sends
-          ? 'Sending…'
-          : 'Working…'
-        : state === 'done'
+      {chatText(
+        language,
+        state === 'working'
           ? sends
-            ? 'Sent'
-            : 'Done'
-          : state === 'declined'
-            ? 'Cancelled'
-            : notRun
-              ? 'Not run'
-              : 'Expired'}
+            ? 'card.sending'
+            : 'card.working'
+          : state === 'done'
+            ? sends
+              ? 'card.sent'
+              : 'card.done'
+            : state === 'declined'
+              ? 'card.cancelled'
+              : notRun
+                ? 'card.not_run'
+                : 'card.expired',
+      )}
     </span>
   );
 }
 
 function UncertainNote({ app }: { app: string }) {
+  const language = useChatLanguage();
+  const named = app || chatText(language, 'card.the_app');
   return (
     <div className="action-card-note" role="status">
       <p className="action-card-note-title">
         <AlertCircle size={16} aria-hidden="true" />
-        May have run
+        {chatText(language, 'card.may_have_run')}
       </p>
-      <p>
-        {app || 'The app'} didn’t confirm it, and Nod won’t retry it. Check {app || 'the app'}{' '}
-        before trying again.
-      </p>
+      <p dir="auto">{chatText(language, 'card.no_confirm', { app: named })}</p>
     </div>
   );
 }
@@ -179,8 +184,11 @@ interface ApprovalProps {
   children: ReactNode;
 }
 
-function declineLabel(approval: MessageApproval) {
-  return approval.decline ?? (/^cancel\b/i.test(approval.title) ? 'No' : 'Cancel');
+function declineLabel(approval: MessageApproval, language: ChatLanguage) {
+  return (
+    approval.decline ??
+    chatText(language, /^cancel\b/i.test(approval.title) ? 'card.no' : 'card.cancel')
+  );
 }
 
 export function ApprovalChoiceCard({
@@ -192,14 +200,15 @@ export function ApprovalChoiceCard({
   children,
 }: ApprovalProps) {
   const id = useId();
+  const language = useChatLanguage();
   const { state, locked, error, answer } = useApproval(approval, disabled, onAnswer);
   const [stopping, setStopping] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [stopError, setStopError] = useState('');
   const task = Boolean(onStopTask);
   const rows = task
-    ? [approval.title, 'Skip this step', 'Stop the task']
-    : [approval.title, declineLabel(approval)];
+    ? [approval.title, chatText(language, 'card.skip'), chatText(language, 'card.stop_task')]
+    : [approval.title, declineLabel(approval, language)];
   const ended =
     task &&
     (stopped || taskStopped) &&
@@ -256,11 +265,11 @@ export function ApprovalChoiceCard({
             <ChoiceCopy
               label={
                 ended
-                  ? 'Task stopped'
+                  ? chatText(language, 'card.task_stopped')
                   : state === 'expired'
                     ? approval.failure
-                      ? 'Not run'
-                      : 'Expired'
+                      ? chatText(language, 'card.not_run')
+                      : chatText(language, 'card.expired')
                     : rows[chosen]!
               }
             />
@@ -296,8 +305,9 @@ export function ApprovalChoiceCard({
 
 export function ApprovalCard({ approval, disabled = false, onAnswer, children }: ApprovalProps) {
   const { state, locked, error, answer } = useApproval(approval, disabled, onAnswer);
-  const action = approval.title.trim() || 'Approve';
-  const refusal = declineLabel(approval);
+  const language = useChatLanguage();
+  const action = approval.title.trim() || chatText(language, 'card.approve');
+  const refusal = declineLabel(approval, language);
   return (
     <ActionCard
       label={approval.app ? `${approval.app}: ${approval.title}` : approval.title}

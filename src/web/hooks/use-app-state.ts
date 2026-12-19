@@ -5,6 +5,7 @@ import { initialStreamState, streamReducer, type StreamDelta } from '../lib/stre
 import { sessionStore } from '../lib/session';
 import { pageDataCache } from '../lib/page-data-cache';
 import { subscribeAppEvents } from '../lib/app-events';
+import { setChatLanguage } from '../lib/chat-language';
 import { feedbackClient } from '../lib/feedback-client';
 import { recordFeedbackError } from '../lib/feedback-errors';
 
@@ -93,6 +94,7 @@ export function useAppState(accountId?: string) {
           return;
         if (retiredThreads.current.has(next.threadId)) return;
         revision.current = next.eventRevision;
+        setChatLanguage(next.language);
         advanceThread(next.threadId);
         flushDeltas();
         dispatchStream({

@@ -1,7 +1,8 @@
 use super::compaction::{self, Row};
+use super::locale::Lang;
 use super::{
-    Ctx, Reply, bots, configuration_for_bot, delegation, flag, interactions, phone_offer,
-    provider_name, tasks, text,
+    Ctx, Reply, bots, configuration_for_bot, delegation, flag, interactions, owner_language,
+    phone_offer, provider_name, tasks, text,
 };
 use crate::db::Store;
 use crate::llm::StreamEvent;
@@ -50,6 +51,11 @@ fn thread_activity(thread_id: &str) -> Vec<Value> {
         .ok()
         .and_then(|guard| guard.get(thread_id).cloned())
         .unwrap_or_default()
+}
+
+pub(super) fn demo_reply(lang: Lang, prompt: &str) -> String {
+    let short: String = prompt.trim().chars().take(140).collect();
+    lang.say("chat.demo_reply", &[("prompt", &short)])
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -156,9 +162,6 @@ pub(super) fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
     let _ = store.put("threads", thread, &meta);
 }
 
-pub const STRANDED_TURN_ERROR: &str =
-    "Nod was closed or restarted before this turn finished. It was not run again.";
-
 pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) -> usize {
     let mut swept = 0;
     let waiting = ["queued".to_string(), "running".to_string()];
@@ -172,7 +175,9 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
         let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
         turn["status"] = json!("failed");
         turn["finishedAt"] = json!(iso_now());
-        turn["error"] = json!(STRANDED_TURN_ERROR);
+        turn["error"] = json!(
+            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[])
+        );
         if store.put("turns", &id, &turn).is_ok() {
             swept += 1;
         }
@@ -335,6 +340,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "rooms": super::rooms::room_views(ctx.store),
         "roomId": room.room_id,
         "traces": super::traces::enabled(ctx.store),
+        "language": owner_language::of_thread(ctx.store, &room.thread_id).code(),
         "hasEarlierMessages": page["hasMore"],
         "hiddenMessageCount": 0,
         "hiddenMessageIds": [],
@@ -651,7 +657,7 @@ pub(super) fn continue_after_run(
     bots: &Value,
 ) {
     let mut body = json!({
-        "text": "The commands finished.",
+        "text": owner_language::of_thread(store, thread).say("chat.commands_finished", &[]),
         "threadId": thread,
         "approvalAnswer": { "approvalId": approval, "approved": true, "finished": true }
     });
@@ -1009,7 +1015,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             &thread,
             json!({ "chatClearedAt": now.clone(), "chatRestartedAt": now.clone() }),
         );
-        let notice = "Started a fresh chat. Your tasks, files, accounts and memory are still here. Previous messages are available in search.";
+        let notice = owner_language::of_thread(ctx.store, &thread).say("chat.cleared", &[]);
         let assistant_id = uuid();
         if let Err(error) = ctx.store.put("messages", &message_id, &user) {
             return Reply::error(500, error);
@@ -1112,11 +1118,15 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             })
         });
     let started_at = iso_now();
-    let initial_step = if room.is_group {
-        "Preparing context & bot memory…".to_string()
-    } else {
-        "Preparing memory & conversation…".to_string()
-    };
+    let lang = owner_language::of_thread(ctx.store, &thread);
+    let initial_step = lang.say(
+        if room.is_group {
+            "step.preparing_group"
+        } else {
+            "step.preparing"
+        },
+        &[],
+    );
     ctx.refresh();
 
     if room.room_id.is_some() {
@@ -1246,6 +1256,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             bot_name: &'a str,
             started: &'a str,
             model: &'a Option<String>,
+            lang: Lang,
             completed: Vec<Value>,
             current_step: String,
             latest_thinking: String,
@@ -1279,7 +1290,8 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             }
 
             fn advance(&mut self, next: &str) {
-                let next_trim = next.trim();
+                let shown = self.lang.localize(next.trim());
+                let next_trim = shown.as_str();
                 if next_trim.is_empty() || next_trim == self.current_step {
                     return;
                 }
@@ -1297,7 +1309,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
 
             fn update_thinking(&mut self, full_thinking: &str) {
                 self.latest_thinking = full_thinking.to_string();
-                if self.current_step != "Thinking…" {
+                if self.current_step != self.lang.say("step.thinking", &[]) {
                     self.advance("Thinking…");
                     self.last_think_emit = Instant::now();
                     return;
@@ -1317,6 +1329,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             bot_name: &worker_bot_name,
             started: &started_at,
             model: &active_model,
+            lang,
             completed: Vec::new(),
             current_step: initial_step,
             latest_thinking: String::new(),
@@ -1327,9 +1340,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             .and_then(|s| s.get("provider").and_then(Value::as_str).map(provider_name))
             .unwrap_or_default();
         if !active_provider_label.is_empty() {
-            tracker.advance(&format!("Loaded context ({})", active_provider_label));
+            tracker.advance(&lang.say("step.loaded_with", &[("provider", &active_provider_label)]));
         } else {
-            tracker.advance("Loaded context & memory");
+            tracker.advance(&lang.say("step.loaded", &[]));
         }
 
         #[derive(Default)]
@@ -1502,6 +1515,12 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 if let Some(note) = super::model_health::note(&outcome.route, own) {
                     super::model_health::keep_note(&worker_turn, note);
                 }
+                if let Some(previous) = outcome.switched_from.as_deref() {
+                    tracker.advance(&lang.say(
+                        "step.backup_model",
+                        &[("model", &outcome.model_id), ("previous", previous)],
+                    ));
+                }
                 super::usage::record_llm_usage(
                     worker_store.as_ref(),
                     worker_live.as_ref(),
@@ -1524,7 +1543,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 tracker.advance("Generating local demo response");
                 thread::sleep(StdDuration::from_millis(350));
                 Ok((
-                    crate::llm::demo_reply(&prompt),
+                    demo_reply(lang, &prompt),
                     String::new(),
                     Vec::new(),
                     Vec::new(),
@@ -1559,6 +1578,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     apply_workspace_directives(
                         worker_store.as_ref(),
                         worker_live.as_ref(),
+                        lang,
                         &raw_answer,
                     );
                 let mut seen_att_ids: std::collections::HashSet<String> = tool_attachments
@@ -1587,9 +1607,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         .filter(|s| !s.is_empty())
                         .collect();
                     clean_answer = if names.is_empty() {
-                        "Created page.".to_string()
+                        lang.say("chat.created_page", &[])
                     } else {
-                        format!("Saved {}", names.join(", "))
+                        lang.say("chat.saved_files", &[("names", &names.join(", "))])
                     };
                 }
                 if !clean_answer.trim().is_empty()
@@ -1776,23 +1796,27 @@ fn run_room_agents(
                     &prompt,
                     &agent_run.outcome,
                 );
+                let lang = owner_language::of_thread(store.as_ref(), &thread);
                 let (answer, directive_attachments, _) = apply_workspace_directives(
                     store.as_ref(),
                     live.as_ref(),
+                    lang,
                     &agent_run.outcome.text,
                 );
                 let mut attachments = agent_run.attachments;
                 attachments.extend(directive_attachments);
                 let text = if answer.trim().is_empty() && !attachments.is_empty() {
-                    "Saved the result.".to_string()
+                    lang.say("chat.saved_result", &[])
                 } else {
                     answer
                 };
                 Ok((text, agent_run.outcome.thinking, attachments))
             }
-            Err(error) if error == crate::llm::DEMO => {
-                Ok((crate::llm::demo_reply(&prompt), String::new(), Vec::new()))
-            }
+            Err(error) if error == crate::llm::DEMO => Ok((
+                demo_reply(owner_language::of_thread(store.as_ref(), &thread), &prompt),
+                String::new(),
+                Vec::new(),
+            )),
             Err(error) => Err(error),
         };
         let reply = match &result {
@@ -2098,6 +2122,7 @@ pub fn accept_channel_reply(
     if thread.is_empty() {
         return None;
     }
+    let lang = owner_language::of_thread(store, &thread);
     let accepted = interactions::match_reply(store, super::OWNER, &thread, reply)?;
     if accepted.already_selected {
         return None;
@@ -2146,7 +2171,7 @@ pub fn accept_channel_reply(
     interactions::fulfill(store, super::OWNER, &accepted.id).ok()?;
     let _lease = match start_turn(store, live, &thread, &turn_id) {
         Ok(lease) => lease,
-        Err(error) => return Some(format!("Could not answer right now: {error}")),
+        Err(error) => return Some(lang.say("chat.cannot_answer", &[("error", &error)])),
     };
     let history = conversation(store, &thread, &bot_id, &message_id, &accepted.text);
     let system_prompt = bots::build_system_prompt(store, &bot_id, false);
@@ -2180,26 +2205,24 @@ pub fn accept_channel_reply(
                 &accepted.text,
                 &outcome,
             );
-            let (answer, extra, _) = apply_workspace_directives(store, live, &outcome.text);
+            let (answer, extra, _) = apply_workspace_directives(store, live, lang, &outcome.text);
             let mut attachments = agent_run.attachments;
             attachments.extend(extra);
             let answer = if answer.trim().is_empty() && !attachments.is_empty() {
-                "Saved the result.".to_string()
+                lang.say("chat.saved_result", &[])
             } else {
                 answer
             };
             Ok((answer, outcome.thinking, attachments))
         }
-        Err(error) if error == crate::llm::DEMO => Ok((
-            crate::llm::demo_reply(&accepted.text),
-            String::new(),
-            Vec::new(),
-        )),
+        Err(error) if error == crate::llm::DEMO => {
+            Ok((demo_reply(lang, &accepted.text), String::new(), Vec::new()))
+        }
         Err(error) => Err(error),
     };
     let reply = match &result {
         Ok((answer, _, _)) => answer.clone(),
-        Err(error) => format!("Could not answer right now: {error}"),
+        Err(error) => lang.say("chat.cannot_answer", &[("error", error)]),
     };
     let bot_name = text(&bot, "name");
     let bot_role = text(&bot, "role");
@@ -2310,11 +2333,14 @@ fn single_line(value: &str, limit: usize) -> String {
 
 const SHOWN_ARGUMENT_CHARS: usize = 4_000;
 
-fn shown_argument(value: &str) -> String {
+fn shown_argument(lang: Lang, value: &str) -> String {
     let shown = single_line(value, SHOWN_ARGUMENT_CHARS);
     match value.chars().count().saturating_sub(SHOWN_ARGUMENT_CHARS) {
         0 => shown,
-        hidden => format!("{shown} [{hidden} more characters are not shown]"),
+        hidden => format!(
+            "{shown} {}",
+            lang.say_n("approval.app.hidden_characters", hidden, &[])
+        ),
     }
 }
 
@@ -2327,8 +2353,10 @@ fn request_app_approval(
     tool_name: &str,
     input: Value,
 ) -> crate::llm::ToolExecResult {
+    let lang = owner_language::of_thread(store, thread);
+    let fallback_app = lang.say("approval.app.fallback", &[]);
     let app = if app_name.trim().is_empty() {
-        "a connected app"
+        fallback_app.as_str()
     } else {
         app_name.trim()
     };
@@ -2337,22 +2365,32 @@ fn request_app_approval(
         Err(error) => return tool_error(error),
     };
     let step = super::app_card::step(app, tool_name);
-    let mut preview = vec![format!("App: {app}")];
+    let mut preview = vec![lang.say("approval.app.line_app", &[("app", app)])];
     if let Some(account) = store
         .get("apps", connection_id)
         .map(|conn| text(&conn, "accountName"))
         .filter(|name| !name.trim().is_empty())
     {
-        preview.push(format!("Account: {}", single_line(&account, 120)));
+        preview.push(lang.say(
+            "approval.app.line_account",
+            &[("account", &single_line(&account, 120))],
+        ));
     }
-    preview.push(format!("Action: {step}"));
+    preview.push(lang.say("approval.app.line_action", &[("step", &step)]));
     for file in &attached {
-        preview.push(format!(
-            "Attachment: {}, {}, {}",
-            single_line(&file.name, 120),
-            single_line(&file.mime, 100),
-            file.size
-                .map_or_else(|| "size unknown".to_string(), super::app_files::size_label)
+        preview.push(lang.say(
+            "approval.app.line_attachment",
+            &[
+                ("name", &single_line(&file.name, 120)),
+                ("type", &single_line(&file.mime, 100)),
+                (
+                    "size",
+                    &file.size.map_or_else(
+                        || lang.say("approval.app.size_unknown", &[]),
+                        super::app_files::size_label,
+                    ),
+                ),
+            ],
         ));
     }
     if let Some(fields) = input.as_object() {
@@ -2364,7 +2402,7 @@ fn request_app_approval(
             preview.push(format!(
                 "{}: {}",
                 single_line(key, 60),
-                shown_argument(&shown)
+                shown_argument(lang, &shown)
             ));
         }
     }
@@ -2380,9 +2418,7 @@ fn request_app_approval(
         thread,
         super::apps::APPROVED_TOOL_KIND,
         &format!("{app}: {step}"),
-        &format!(
-            "Nod asks to {step} in {app} with the details shown. Allow once runs this exact call one time; it is never retried."
-        ),
+        &lang.say("approval.app.summary", &[("step", &step), ("app", app)]),
         action,
         Some(&preview.join("\n")),
     );
@@ -3582,7 +3618,7 @@ fn skills_tool(
                 thread,
                 super::memory::added::APPROVED_KIND,
                 &draft.title,
-                "Nod asks to keep this skill as written. It never grants permission. Allow once adds it one time.",
+                &owner_language::of_thread(store, thread).say("approval.skill.summary", &[]),
                 draft.action,
                 Some(&draft.message),
             );
@@ -4750,7 +4786,11 @@ where
     };
 
     let outcome = crate::llm::CompletionOutcome {
-        text: super::manage_apps::attach(&outcome.text, &connect_cards),
+        text: super::manage_apps::attach(
+            super::owner_language::of_thread(store, thread),
+            &outcome.text,
+            &connect_cards,
+        ),
         switched_from: outcome.switched_from.clone().or_else(|| {
             picture_plan
                 .as_ref()
@@ -4799,13 +4839,14 @@ struct TurnOutcomeTarget<'a> {
 fn apply_workspace_directives(
     store: &Store,
     live: &Live,
+    lang: Lang,
     raw: &str,
 ) -> (String, Vec<Value>, Vec<String>) {
     let (without_pages, mut attachments, saved_pages) =
         super::pages::extract_and_save_pages(store, live, raw, false, None);
     let mut notes: Vec<String> = saved_pages
         .iter()
-        .map(|p| format!("Saved page \"{}\"", text(p, "title")))
+        .map(|p| lang.say("chat.saved_page", &[("title", &text(p, "title"))]))
         .collect();
 
     let mut text_out = without_pages;
@@ -4838,7 +4879,7 @@ fn apply_workspace_directives(
                 {
                     let page_title = text(&page, "title");
                     attachments.push(artifact);
-                    notes.push(format!("Saved page \"{page_title}\""));
+                    notes.push(lang.say("chat.saved_page", &[("title", &page_title)]));
                     let before = text_out[..open].trim_end();
                     let after = after_open[end_fence + 4..].trim_start();
                     text_out = match (before.is_empty(), after.is_empty()) {
@@ -4854,7 +4895,10 @@ fn apply_workspace_directives(
 
     let mut clean = text_out.trim().to_string();
     if clean.is_empty() && !notes.is_empty() {
-        clean = format!("Done: {}.", notes.join(" and "));
+        clean = lang.say(
+            "chat.done_notes",
+            &[("notes", &notes.join(&lang.say("chat.and", &[])))],
+        );
     }
     (clean, attachments, notes)
 }
@@ -4950,7 +4994,11 @@ fn complete_turn_for_bot(
         Err(error) => {
             let _ = super::bot_pass::take_draft(target.turn_id);
             let assistant_id = uuid();
-            let error = with_model_alternative(store, error);
+            let error = with_model_alternative(
+                store,
+                owner_language::of_thread(store, target.thread),
+                error,
+            );
             let mut message = json!({
                 "id": assistant_id,
                 "owner": target.owner,
@@ -4974,7 +5022,7 @@ fn complete_turn_for_bot(
     }
 }
 
-pub fn model_alternative(models: &Value) -> Option<String> {
+pub fn model_alternative(models: &Value, lang: Lang) -> Option<String> {
     let selected = models
         .pointer("/selection/connectionId")
         .and_then(Value::as_str)
@@ -4993,20 +5041,23 @@ pub fn model_alternative(models: &Value) -> Option<String> {
                     .is_some_and(|list| !list.is_empty())
         })
         .map(|connection| {
-            format!(
-                "Your {} connection is also set up: you can switch to it in [Settings](/settings/models).",
-                text(connection, "label").replace(['.', '\n'], " ")
+            lang.say(
+                "chat.model_alternative",
+                &[(
+                    "connection",
+                    &text(connection, "label").replace(['.', '\n'], " "),
+                )],
             )
         })
 }
 
-fn with_model_alternative(store: &Store, error: String) -> String {
+fn with_model_alternative(store: &Store, lang: Lang, error: String) -> String {
     if error.contains("connection is also set up") {
         return error;
     }
-    match model_alternative(&super::models_state(store)) {
-        Some(line) => format!("{}\n\n{line}", error.trim_end()),
-        None => error,
+    match model_alternative(&super::models_state(store), lang) {
+        Some(line) if !error.contains(&line) => format!("{}\n\n{line}", error.trim_end()),
+        _ => error,
     }
 }
 
@@ -5313,7 +5364,7 @@ mod tests {
         );
         assert_eq!(
             store.get("turns", "old-queued").unwrap()["error"],
-            json!(STRANDED_TURN_ERROR)
+            json!(Lang::English.say("chat.stranded", &[]))
         );
         assert_eq!(
             store.get("turns", "old-done").unwrap()["status"],
@@ -6683,7 +6734,8 @@ mod tests {
             "Update the Reading List page with today's picks.\n",
             "</nod-schedule>"
         );
-        let (clean, attachments, notes) = apply_workspace_directives(&store, &live, raw);
+        let (clean, attachments, notes) =
+            apply_workspace_directives(&store, &live, Lang::English, raw);
         assert!(clean.starts_with("Here is your reading tracker."));
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0]["name"], "reading-list.html");

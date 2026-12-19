@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::locale::Lang;
 use crate::api::{Reply, task_handoff};
 use crate::runtime::RuntimeManager;
 
@@ -555,4 +556,85 @@ fn around_returns_one_message_and_checks_the_bot_chat() {
         assert_eq!(refused.status, 400, "{bad}");
         assert!(text(&refused.body, "error").contains("from 1 to 60"));
     }
+}
+
+fn owner_said(rig: &Rig, id: &str, thread: &str, body: &str) {
+    rig.store
+        .put(
+            "messages",
+            id,
+            &json!({
+                "id": id, "threadId": thread, "role": "user", "text": body,
+                "createdAt": iso_now(), "attachments": []
+            }),
+        )
+        .unwrap();
+}
+
+fn assistant_texts(rig: &Rig, thread: &str) -> Vec<String> {
+    rig.messages_in(thread)
+        .iter()
+        .filter(|message| text(message, "role") == "assistant")
+        .map(|message| text(message, "text"))
+        .collect()
+}
+
+#[test]
+fn clearing_the_chat_answers_in_the_language_the_owner_writes() {
+    let (rig, _handle) = rig(vec![]);
+    let thread = rig.main_thread();
+    owner_said(
+        &rig,
+        "ar-1",
+        &thread,
+        "ابعتلي ملخص الاجتماع النهاردة لو سمحت",
+    );
+    assert_eq!(rig.say("clear-ar", "/clear", json!([])).status, 200);
+    assert_eq!(
+        assistant_texts(&rig, &thread),
+        vec![Lang::Arabic.say("chat.cleared", &[])]
+    );
+    assert!(assistant_texts(&rig, &thread)[0].starts_with("بدأنا محادثة جديدة"));
+
+    let (english, _handle) = self::rig(vec![]);
+    let thread = english.main_thread();
+    owner_said(
+        &english,
+        "en-1",
+        &thread,
+        "Please send me the meeting summary today",
+    );
+    assert_eq!(english.say("clear-en", "/clear", json!([])).status, 200);
+    assert_eq!(
+        assistant_texts(&english, &thread),
+        vec!["Started a fresh chat. Your tasks, files, accounts and memory are still here. Previous messages are available in search.".to_string()]
+    );
+}
+
+#[test]
+fn a_delegation_line_follows_the_language_of_the_tagged_message() {
+    let (rig, _handle) = rig(vec![]);
+    let scout = rig.bot("Scout");
+    let body = "@Scout حضّر لي ملخص الاجتماع النهاردة لو سمحت";
+    let sent = rig.say("tag-ar", body, json!([pin(&scout, body, 0)]));
+    assert_eq!(sent.status, 200, "{:?}", sent.body);
+    let thread = rig.main_thread();
+    let said = assistant_texts(&rig, &thread);
+    assert_eq!(said, vec!["الطلب ده دلوقتي مع Scout.".to_string()]);
+    let starter = rig
+        .store
+        .get("messages", &text(&rig.tasks()[0], "messageId"))
+        .unwrap();
+    assert!(text(&starter, "text").starts_with("من Nod:"), "{starter}");
+
+    let (english, _handle) = self::rig(vec![]);
+    let scout = english.bot("Scout");
+    let body = "@Scout please prepare the meeting summary for today";
+    let sent = english.say("tag-en", body, json!([pin(&scout, body, 0)]));
+    assert_eq!(sent.status, 200, "{:?}", sent.body);
+    let thread = english.main_thread();
+    assert_eq!(
+        assistant_texts(&english, &thread),
+        vec!["Scout is working on this.".to_string()]
+    );
 }

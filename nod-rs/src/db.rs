@@ -172,6 +172,14 @@ impl Store {
         Ok(store)
     }
 
+    pub fn cache_scope(&self) -> String {
+        format!(
+            "{}|{}",
+            self.directory.display(),
+            self.schema.as_deref().unwrap_or_default()
+        )
+    }
+
     fn connect(&self) -> Result<Client, String> {
         self.pool
             .get()

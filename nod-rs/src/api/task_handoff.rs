@@ -983,9 +983,10 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             }
         };
         let stopped = if capped {
-            Some(format!(
-                "is still open. It stopped planning checks after {MAX_PLANNED_WAKES} in a row; reply to continue."
-            ))
+            Some(
+                super::owner_language::of_task(store, &task)
+                    .say("task.capped", &[("count", &MAX_PLANNED_WAKES.to_string())]),
+            )
         } else {
             check_in
         };
@@ -1063,11 +1064,11 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
 
 fn fail_turn(store: &Store, task: &Value, turn: &Value, failure: &str) {
     settle_turn(store, turn, "failed", Some(failure));
-    let reason = super::schedules::redact_failure(failure);
-    let body = format!(
-        "\u{201c}{}\u{201d} didn't finish. {}",
-        text(task, "title"),
-        reason.trim()
+    let lang = super::owner_language::of_task(store, task);
+    let reason = lang.localize(&super::schedules::redact_failure(failure));
+    let body = lang.say(
+        "task.failed",
+        &[("title", &text(task, "title")), ("reason", reason.trim())],
     );
     post_task_message(store, task, &body);
 }
@@ -1278,10 +1279,8 @@ pub(super) fn run_turn(store: &Store, live: &Live, turn: &Value) {
             post_task_message(
                 store,
                 &task,
-                &format!(
-                    "\u{201c}{}\u{201d} is still open, but its planned check ended with no result and no next check.",
-                    text(&task, "title")
-                ),
+                &super::owner_language::of_task(store, &task)
+                    .say("task.no_result", &[("title", &text(&task, "title"))]),
             );
             settle_turn(store, turn, "succeeded", None);
         }
