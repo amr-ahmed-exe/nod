@@ -34,7 +34,12 @@ import { appPagePath, botIdOf, preparedWorkId } from '../shared/app-links';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountUpdate, SessionResponse } from '../shared/account';
 import type { useSession } from './hooks/use-session';
-import { isSettingsPage, settingsSections } from './lib/settings-sections';
+import {
+  isSettingsPage,
+  phoneSettingsPath,
+  settingsListPath,
+  settingsSections,
+} from './lib/settings-sections';
 import { capturePageview } from './lib/analytics';
 import type { AccountControls, AccountTab } from './components/account-menu';
 import { finishOnboarding } from './lib/onboarding';
@@ -211,8 +216,13 @@ function AuthenticatedApp({
   const [settingsRequest, setSettingsRequest] = useState(0);
   const settingsTab: AccountTab =
     settingsSections.find((section) => section.path === path)?.label ?? 'General';
-  const settingsPath = (tab: AccountTab) =>
-    settingsSections.find((section) => section.label === tab)?.path ?? '/settings';
+  const settingsPath = (tab: AccountTab) => {
+    const section = settingsSections.find((entry) => entry.label === tab) ?? settingsSections[0];
+    if (!window.matchMedia(phoneLayoutQuery).matches) return section.path;
+    return section.id === 'general' && !isSettingsPage(window.location.pathname)
+      ? settingsListPath
+      : phoneSettingsPath(section);
+  };
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
     if (!isSettingsPage(current) && current !== '/memory')
@@ -401,6 +411,7 @@ function AuthenticatedApp({
                 <AccountSettings
                   account={account}
                   open={settingsOpen}
+                  list={path === settingsListPath}
                   initialTab={settingsTab}
                   openRequest={settingsRequest}
                   onSection={openSettings}

@@ -44,12 +44,7 @@ export function RoomList({
               <span className="room-mark">
                 <Users size={14} aria-hidden="true" />
               </span>
-              <span className="room-text">
-                <span className="room-name">{room.name}</span>
-                <span className="room-sub">
-                  {room.members.map((member) => member.name).join(', ')}
-                </span>
-              </span>
+              <span className="room-name">{room.name}</span>
             </button>
           </li>
         ))}

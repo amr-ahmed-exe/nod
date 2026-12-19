@@ -1,5 +1,3 @@
-import { botIdOf } from '../../shared/app-links';
-
 export const sidebarItems = [
   { path: '/', label: 'Chat', key: '1' },
   { path: '/artifacts', label: 'Artifacts', key: '7' },
@@ -145,7 +143,7 @@ export function navigate(path: string) {
     window.history.pushState(
       {
         nodNavigationIndex: navigationIndex() + 1,
-        ...(window.location.pathname === chatListPath ? { nodFromList: true } : {}),
+        nodFrom: window.location.pathname,
       },
       '',
       path,
@@ -157,23 +155,17 @@ export function navigate(path: string) {
   if (!navigationGuard || navigationGuard(path, proceed)) proceed();
 }
 
-export function goToList() {
-  if (window.history.state?.nodFromList) window.history.back();
-  else replaceNavigation(chatListPath);
+export function backTo(path: string) {
+  if (window.history.state?.nodFrom === path) window.history.back();
+  else replaceNavigation(path);
 }
+
+export const goToList = () => backTo(chatListPath);
 
 export function leaveSettings(path: string) {
-  if (window.history.state?.nodFromList && window.matchMedia?.(phoneLayoutQuery).matches)
+  if (window.history.state?.nodFrom === path && window.matchMedia?.(phoneLayoutQuery).matches)
     window.history.back();
   else navigate(path);
-}
-
-export function switchTab(path: string) {
-  const current = window.location.pathname;
-  if (current === path) return;
-  if (path === chatListPath) goToList();
-  else if (current === chatListPath) navigate(path);
-  else replaceNavigation(path);
 }
 
 export function seedChatList() {
@@ -184,17 +176,12 @@ export function seedChatList() {
   } catch {
     return;
   }
-  const { pathname, search, hash } = window.location;
-  const state = { ...window.history.state, nodNavigationIndex: navigationIndex() };
-  if (pathname === '/') window.history.replaceState(state, '', chatListPath);
-  else if (botIdOf(pathname)) {
-    window.history.replaceState(state, '', chatListPath);
-    window.history.pushState(
-      { nodNavigationIndex: navigationIndex() + 1, nodFromList: true },
-      '',
-      pathname + search + hash,
-    );
-  }
+  if (window.location.pathname !== '/') return;
+  window.history.replaceState(
+    { ...window.history.state, nodNavigationIndex: navigationIndex() },
+    '',
+    chatListPath,
+  );
 }
 
 export { isEditingTarget } from './focus';

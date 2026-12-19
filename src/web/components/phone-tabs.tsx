@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useOverlayHistory } from '../hooks/use-overlay-history';
-import { chatListPath, switchTab } from '../lib/navigation';
+import { chatListPath } from '../lib/navigation';
+import { switchTab } from '../lib/phone-tabs';
 import {
   Blocks,
   Bug,

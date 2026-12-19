@@ -103,7 +103,7 @@ Leave 8 px before a file preview that follows reply text or an action card in th
 
 ## Phone layout
 
-At 760 px and below the chat list, a chat and each page are separate screens. The list and the pages share a bottom bar of four places; a chat has none. Opening a chat from the list adds one history entry, and the back arrow and the system Back both remove it, so the list is always one Back from leaving the app. Anything that opens over a screen, such as the panel or the More sheet, adds its own entry so Back closes it first. Use logical properties and `unicode-bidi: plaintext` on names and previews so Arabic and other right-to-left text reads correctly in either direction.
+At 760 px and below the chat list, a chat and each page are separate screens. The list and the pages share a bottom bar of four places; a chat has none. Opening a chat from the list adds one history entry, and the back arrow and the system Back both remove it, so the list is always one Back from leaving the app. Anything that opens over a screen, such as the panel or the More sheet, adds its own entry so Back closes it first. Settings follows the same rule: a list of sections, one full screen per section. The list entry remembers the screen that opened it, so closing Settings goes back one step instead of adding another. The message box stays one line high until the text needs more. Use logical properties and `unicode-bidi: plaintext` on names and previews so Arabic and other right-to-left text reads correctly in either direction.
 
 ## Icons and brand details
 

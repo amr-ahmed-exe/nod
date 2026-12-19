@@ -1254,6 +1254,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="composer-attach"
                 aria-label="Attach files"
                 title="Attach files or paste an image"
                 shortcut={shortcutLabel('u', mac)}

@@ -126,20 +126,12 @@
 .room-mark {
   display: contents;
 }
-.room-text {
-  display: flex;
+.room-name {
   flex: 1;
-  flex-direction: column;
   min-width: 0;
-}
-.room-name,
-.room-sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.room-sub {
-  display: none;
 }
 .sidebar-rail .room-list {
   display: none;
@@ -149,18 +141,12 @@
     padding-top: 8px;
   }
   .room-list {
-    display: block;
-    flex: none;
     max-height: none;
     padding: 4px 0 0;
     border-top: 0;
   }
   .room-list-head {
     padding: 12px 16px 4px;
-    font-size: 13px;
-  }
-  .room-list ul {
-    display: block;
   }
   .room-row {
     gap: 12px;
@@ -187,11 +173,5 @@
     font-size: 16px;
     font-weight: 500;
     line-height: 1.35;
-  }
-  .room-sub {
-    display: block;
-    color: var(--color-text-tertiary);
-    font-size: 14px;
-    line-height: 1.4;
   }
 }

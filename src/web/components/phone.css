@@ -9,11 +9,8 @@
   .app-shell:not([data-screen='list']) .sidebar {
     display: none;
   }
-  .app-shell:not([data-screen='chat']) .workspace-frame {
+  .workspace-frame {
     padding-bottom: 0;
-  }
-  :is(.bot-brand, .bot-item, .chat-pill) {
-    -webkit-tap-highlight-color: transparent;
   }
   .bot-top .button,
   .chat-top-tools .button-icon,
@@ -25,7 +22,7 @@
   [dir='rtl'] :is(.chat-back, .panel-close) > svg {
     transform: scaleX(-1);
   }
-  :is(.bot-name, .bot-sub, .room-name, .room-sub, .chat-pill-name, .chat-pill-sub) {
+  :is(.bot-name, .bot-sub, .room-name, .chat-pill-name, .chat-pill-sub) {
     unicode-bidi: plaintext;
   }
 
@@ -48,12 +45,14 @@
     position: sticky;
     top: 0;
     z-index: 3;
-    align-items: center;
     justify-content: space-between;
-    min-height: calc(60px + env(safe-area-inset-top, 0px));
     margin: 0;
-    padding: env(safe-area-inset-top, 0px) 8px 0;
+    padding: 0 8px;
     padding-inline-start: 20px;
+  }
+  :is(.bot-top, .chat-top) {
+    align-items: center;
+    min-height: 60px;
     background: var(--color-bg-page);
   }
   .bot-top-title {
@@ -87,7 +86,7 @@
   :is(.bot-brand, .bot-item)[aria-current='page'] {
     background: none;
   }
-  :is(.bot-brand, .bot-item):active {
+  :is(.bot-brand, .bot-item, .chat-pill):active {
     background: var(--color-bg-strong);
   }
   :is(.bot-brand, .bot-item) > .av {
@@ -151,21 +150,14 @@
     position: relative;
     inset: auto;
     flex: none;
-    align-items: center;
     justify-content: flex-start;
     gap: 2px;
-    min-height: calc(60px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 4px 0;
+    padding: 0 4px;
     border-bottom: 1px solid var(--color-border-secondary);
-    background: var(--color-bg-page);
     pointer-events: auto;
   }
   .chat-top > .chat-back {
     display: inline-flex;
-  }
-  .chat-back > svg {
-    width: 22px;
-    height: 22px;
   }
   .chat-pill {
     flex: 1;
@@ -179,13 +171,8 @@
     border-radius: 12px;
     background: none;
     box-shadow: none;
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
     text-align: start;
-  }
-  .chat-pill:active {
-    transform: none;
-    background: var(--color-bg-strong);
   }
   .chat-pill .av {
     width: 40px;
@@ -219,7 +206,6 @@
     padding: 0;
     border: 0;
     background: none;
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
   .chat-top-tools .chat-report-button {
@@ -234,10 +220,57 @@
     inset: 0;
     width: 100%;
   }
-  .panel-head {
-    padding-top: calc(10px + env(safe-area-inset-top, 0px));
-  }
   .panel-head-top {
     justify-content: flex-start;
+  }
+
+  .app-shell[data-screen='chat'] .workspace-frame {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .chat-page > .chat-bottom {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .composer {
+    --chat-action-size: 40px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 4px;
+  }
+  .composer > .composer-attachments {
+    flex: 1 0 100%;
+  }
+  .composer > :has(> .composer-editor) {
+    flex: 1;
+    min-width: 0;
+  }
+  .composer-tools,
+  .composer-right,
+  .composer-left {
+    display: contents;
+  }
+  .composer.has-recording .composer-left {
+    display: block;
+    flex: 1 0 100%;
+    order: 9;
+    padding: 4px 8px;
+  }
+  .composer-attach {
+    order: -1;
+  }
+  .composer .composer-editor {
+    min-height: 40px;
+    max-height: min(144px, 30dvh);
+    padding: 7px 4px;
+    scrollbar-gutter: auto;
+  }
+  .composer .composer-editor p {
+    margin-bottom: 4px;
+  }
+  .send-button {
+    width: 40px;
+    height: 40px;
   }
 }

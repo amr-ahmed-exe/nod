@@ -10,6 +10,8 @@ import {
   useState,
 } from 'react';
 import { ArrowUpRight } from './icons';
+import { ArrowLeft } from './common-icons';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import type { AccountControls, AccountTab } from './account-menu';
 import { Switch } from './check-controls';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
@@ -29,12 +31,12 @@ import {
   desktopSettingsAvailable,
   removeDesktopData,
 } from '../lib/desktop';
-import { guardNavigation, navigate } from '../lib/navigation';
+import { backTo, guardNavigation, navigate } from '../lib/navigation';
 import { SettingsNav } from './settings-nav';
 import { captureAnalytics, type AnalyticsProperties } from '../lib/analytics';
 import { errorMessage } from '../lib/api';
 
-import { isSettingsPage, settingsSections } from '../lib/settings-sections';
+import { isSettingsPage, settingsListPath, settingsSections } from '../lib/settings-sections';
 
 const Usage = lazy(() =>
   Promise.all([
@@ -55,6 +57,7 @@ const Vault = lazy(() =>
 export function AccountSettings({
   account,
   open,
+  list,
   initialTab,
   openRequest,
   onOpenChange,
@@ -64,6 +67,7 @@ export function AccountSettings({
 }: {
   account: AccountControls;
   open: boolean;
+  list: boolean;
   initialTab: AccountTab;
   openRequest: number;
   onOpenChange(open: boolean): void;
@@ -73,6 +77,8 @@ export function AccountSettings({
 }) {
   const id = useId();
   const desktop = desktopSettingsAvailable();
+  const phone = usePhoneLayout();
+  const listView = phone && list;
   const native = useDesktopSettings(desktop && open);
   const { drafts, register } = useSettingsDrafts();
   const selected =
@@ -165,10 +171,11 @@ export function AccountSettings({
     memorySourceView.current = null;
     const frame = requestAnimationFrame(() => {
       content.current?.scrollTo({ top: 0 });
-      document.getElementById(`${id}-${selected.id}`)?.focus({ preventScroll: true });
+      if (!listView)
+        document.getElementById(`${id}-${selected.id}`)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, selected.id, openRequest]);
+  }, [open, selected.id, openRequest, listView]);
   useEffect(() => {
     if (!open) return;
     const key = `${openRequest}:${section}`;
@@ -243,10 +250,26 @@ export function AccountSettings({
       >
         <DialogContent
           className="account-settings settings-dialog"
-          initialFocus={() => document.getElementById(`${id}-${selected.id}`)}
+          initialFocus={() => (listView ? null : document.getElementById(`${id}-${selected.id}`))}
           finalFocus={false}
+          data-phone-view={phone ? (listView ? 'list' : 'section') : undefined}
         >
           <DialogTitle className="sr-only">Settings</DialogTitle>
+          {phone && (
+            <header className="settings-phone-bar">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={listView ? 'Close settings' : 'Back to settings'}
+                onClick={() =>
+                  listView ? requestExit(() => onOpenChange(false)) : backTo(settingsListPath)
+                }
+              >
+                <ArrowLeft size={20} aria-hidden="true" />
+              </Button>
+              <span className="settings-phone-title">{listView ? 'Settings' : selected.label}</span>
+            </header>
+          )}
           <SettingsNav active={section} onSection={onSection} />
           <div className="settings-main">
             <div className="settings-scroll" ref={content}>

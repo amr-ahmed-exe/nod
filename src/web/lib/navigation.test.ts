@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { goToList, navigate, seedChatList, switchTab } from './navigation';
+import { backTo, goToList, leaveSettings, navigate, seedChatList } from './navigation';
+import { switchTab } from './phone-tabs';
 
 const bot = '/bot/11111111-2222-4333-8444-555555555555';
 
@@ -73,14 +74,6 @@ describe('phone navigation', () => {
     expect(browser.at()).toBe('/');
   });
 
-  it('puts the list under a chat that a launch opens directly', () => {
-    browser = installBrowser(bot);
-    seedChatList();
-    expect(browser.paths()).toEqual(['/chats', bot]);
-    goToList();
-    expect(browser.at()).toBe('/chats');
-  });
-
   it('leaves wide windows alone', () => {
     browser = installBrowser('/', false);
     seedChatList();
@@ -109,5 +102,25 @@ describe('phone navigation', () => {
     expect(browser.paths()).toEqual(['/chats', '/apps']);
     switchTab('/chats');
     expect(browser.at()).toBe('/chats');
+  });
+
+  it('returns from a section to the settings list and closes to where it opened', () => {
+    browser = installBrowser('/apps');
+    navigate('/settings');
+    navigate('/settings/models');
+    backTo('/settings');
+    expect(browser.at()).toBe('/settings');
+    leaveSettings('/apps');
+    expect(browser.at()).toBe('/apps');
+    expect(browser.paths()).toEqual(['/apps', '/settings', '/settings/models']);
+  });
+
+  it('puts the list under a section that was opened directly', () => {
+    browser = installBrowser('/apps');
+    navigate('/settings/models');
+    backTo('/settings');
+    expect(browser.paths()).toEqual(['/apps', '/settings']);
+    leaveSettings('/apps');
+    expect(browser.at()).toBe('/apps');
   });
 });

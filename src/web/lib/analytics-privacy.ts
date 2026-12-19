@@ -27,6 +27,7 @@ export function analyticsRoute(value: string) {
       return '/';
     if (
       [
+        '/settings/general',
         '/settings/models',
         '/settings/memory',
         '/settings/skills',
