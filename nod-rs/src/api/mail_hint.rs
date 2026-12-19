@@ -1,6 +1,11 @@
 const MIN_ENCODED: usize = 16;
-const MIN_DIGITS: usize = 4;
+const MIN_DIGITS: usize = 6;
 const MIN_MIXED: usize = 6;
+const MOST_GROUP: usize = 4;
+const FILE_EXTENSIONS: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "png", "jpg", "jpeg", "gif", "svg", "txt",
+    "csv", "zip", "mp3", "mp4", "mov", "ics", "heic", "md",
+];
 const NAMED: &[(&str, char)] = &[
     ("amp", '&'),
     ("lt", '<'),
@@ -55,9 +60,7 @@ const NAMED: &[(&str, char)] = &[
     ("deg", ' '),
     ("times", ' '),
 ];
-const LINK_MARKS: &[&str] = &[
-    "://",
-    "www.",
+const SCHEME_MARKS: &[&str] = &[
     "mailto:",
     "tel:",
     "sms:",
@@ -65,13 +68,8 @@ const LINK_MARKS: &[&str] = &[
     "javascript:",
     "otpauth:",
     "intent:",
-    "href",
-    "src=",
-    "http",
-    "ftp",
-    "%2f",
-    "%3a",
 ];
+const LINK_MARKS: &[&str] = &["://", "www.", "href", "src=", "http", "ftp", "%2f", "%3a"];
 const SECRET_WORDS: &[&str] = &[
     "password",
     "passwords",
@@ -84,6 +82,7 @@ const SECRET_WORDS: &[&str] = &[
     "tokens",
     "secret",
     "credentials",
+    "pin",
 ];
 
 fn invisible(character: char) -> bool {
@@ -198,64 +197,133 @@ fn view(text: &str, depth: usize) -> Option<String> {
     Some(out)
 }
 
+fn file_name(token: &str, label: &str) -> bool {
+    !token.contains('/') && FILE_EXTENSIONS.contains(&label)
+}
+
 fn domain_like(token: &str) -> bool {
     if token.contains('@') && !token.contains('/') {
         return false;
     }
     let chars: Vec<char> = token.chars().collect();
     chars.iter().enumerate().any(|(at, character)| {
-        matches!(character, '.' | '\u{3002}' | '\u{ff0e}' | '\u{ff61}')
+        if !(matches!(character, '.' | '\u{3002}' | '\u{ff0e}' | '\u{ff61}')
             && at > 0
-            && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '-')
-            && chars[at + 1..]
-                .iter()
-                .take_while(|c| c.is_alphabetic())
-                .count()
-                >= 2
+            && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '-'))
+        {
+            return false;
+        }
+        let label: String = chars[at + 1..]
+            .iter()
+            .take_while(|c| c.is_alphabetic())
+            .collect();
+        label.chars().count() >= 2 && !file_name(token, &label)
+    })
+}
+
+fn scheme_mark(lower: &str) -> bool {
+    SCHEME_MARKS.iter().any(|mark| {
+        lower.match_indices(mark).any(|(at, _)| {
+            let before = lower[..at].chars().next_back();
+            let after = lower[at + mark.len()..].chars().next();
+            before.is_none_or(|c| !c.is_alphanumeric()) && after.is_some_and(|c| !c.is_whitespace())
+        })
     })
 }
 
 fn has_link(lower: &str) -> bool {
     LINK_MARKS.iter().any(|mark| lower.contains(mark))
+        || scheme_mark(lower)
         || lower.split_whitespace().any(domain_like)
         || quoted_printable(lower)
 }
 
 fn quoted_printable(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
-    chars.windows(3).any(|w| {
-        w[0] == '='
-            && ((w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
-                || w[1].is_whitespace()
-                || w[1] == '\n')
+    chars.iter().enumerate().any(|(at, character)| {
+        if *character != '=' {
+            return false;
+        }
+        let next = chars.get(at + 1);
+        let after = chars.get(at + 2);
+        let encoded =
+            next.is_some_and(char::is_ascii_hexdigit) && after.is_some_and(char::is_ascii_hexdigit);
+        let soft_break = at > 0
+            && (chars[at - 1].is_alphanumeric() || matches!(chars[at - 1], '.' | '-' | '_'))
+            && next.is_some_and(|c| c.is_whitespace())
+            && after.is_some_and(|c| c.is_alphanumeric());
+        encoded || soft_break
+    })
+}
+
+fn date_groups(groups: &[usize]) -> bool {
+    matches!(groups, [4, 1..=2, 1..=2] | [1..=2, 1..=2, 4])
+}
+
+fn code_chain(groups: &[usize], dotted: bool) -> bool {
+    let total: usize = groups.iter().sum();
+    if groups.len() == 1 {
+        return total >= MIN_DIGITS;
+    }
+    if total < MIN_DIGITS || date_groups(groups) {
+        return false;
+    }
+    groups.iter().all(|group| {
+        if dotted {
+            *group == 3
+        } else {
+            *group <= MOST_GROUP
+        }
     })
 }
 
 fn has_digit_run(text: &str) -> bool {
-    let mut digits = 0;
-    let mut separated = false;
-    for character in text.chars() {
+    let mut groups: Vec<usize> = Vec::new();
+    let mut dotted = false;
+    let mut pending: Option<char> = None;
+    for character in text.chars().chain(std::iter::once('\n')) {
         if character.is_numeric() {
-            digits += 1;
-            separated = false;
-            if digits >= MIN_DIGITS {
-                return true;
+            match (groups.last_mut(), pending.take()) {
+                (Some(last), None) => *last += 1,
+                (Some(_), Some(separator)) => {
+                    dotted |= matches!(separator, '.' | '_' | '/');
+                    groups.push(1);
+                }
+                (None, _) => groups.push(1),
             }
-        } else if digits > 0
-            && !separated
-            && matches!(
-                character,
-                ' ' | '-' | '.' | ',' | '_' | '/' | '\u{00a0}' | '\u{00b7}' | '\u{2010}'
-                    ..='\u{2015}'
-            )
-        {
-            separated = true;
-        } else {
-            digits = 0;
-            separated = false;
+            continue;
         }
+        let separator = matches!(
+            character,
+            ' ' | '-' | '.' | '_' | '/' | '\u{00a0}' | '\u{00b7}' | '\u{2010}'..='\u{2015}'
+        );
+        if separator && !groups.is_empty() && pending.is_none() {
+            pending = Some(character);
+            continue;
+        }
+        if code_chain(&groups, dotted) {
+            return true;
+        }
+        groups.clear();
+        dotted = false;
+        pending = None;
     }
     false
+}
+
+fn transitions(kept: &[char]) -> usize {
+    kept.windows(2)
+        .filter(|pair| pair[0].is_numeric() != pair[1].is_numeric())
+        .count()
+}
+
+fn dated(word: &str) -> bool {
+    let head: Vec<char> = word.chars().take(10).collect();
+    head.len() == 10
+        && head.iter().enumerate().all(|(at, c)| match at {
+            4 | 7 => *c == '-',
+            _ => c.is_ascii_digit(),
+        })
 }
 
 fn has_mixed_token(text: &str) -> bool {
@@ -264,9 +332,16 @@ fn has_mixed_token(text: &str) -> bool {
     })
     .any(|word| {
         let kept: Vec<char> = word.chars().filter(|c| c.is_alphanumeric()).collect();
-        kept.len() >= MIN_MIXED
-            && kept.iter().any(|c| c.is_numeric())
-            && kept.iter().any(|c| c.is_alphabetic())
+        if kept.len() < MIN_MIXED
+            || !kept.iter().any(|c| c.is_numeric())
+            || !kept.iter().any(|c| c.is_alphabetic())
+            || dated(word)
+        {
+            return false;
+        }
+        let switches = transitions(&kept);
+        let cased = kept.iter().any(|c| c.is_lowercase()) && kept.iter().any(|c| c.is_uppercase());
+        switches >= 3 || (switches >= 2 && !cased)
     })
 }
 
@@ -334,5 +409,172 @@ mod tests {
         }
         assert!(may_hold_secret("Your code 123456", "hello"));
         assert!(!may_hold_secret("Lunch", "hello"));
+    }
+
+    #[test]
+    fn dates_years_prices_and_short_numbers_alone_do_not_force_the_check_but_code_shapes_do() {
+        for plain in [
+            "Due 2024-03-15",
+            "In 2025 we grew",
+            "Total $1,299.00 or 1234.56 EUR",
+            "Room 204, ext 4455, 12 items",
+            "Sent at 08:45 on 12/05/2024",
+            "Quarter 3 report: Q3-report.xlsx and IMG_2041.jpg",
+            "Hotel: Marriott, Tel: later",
+            "2 + 2 = 4 and x = 5",
+        ] {
+            assert!(!may_hold_secret("", plain), "{plain}");
+        }
+        for risky in [
+            "481902",
+            "Code 481 902",
+            "481.902",
+            "481-902",
+            "Your PIN is 4821",
+            "AB12CD",
+            "a1b2-c3d4",
+            "Call tel:+15550100",
+            "ht= tps://bank.example",
+        ] {
+            assert!(may_hold_secret("", risky), "{risky}");
+        }
+    }
+
+    const ORDINARY: [(&str, &str); 24] = [
+        (
+            "Lunch tomorrow",
+            "Are you free for lunch tomorrow at noon? I can book a table for 4.",
+        ),
+        (
+            "Meeting moved",
+            "The meeting moved to 3:30 PM on Thursday, March 14, 2024 in room 204. The agenda is in agenda.pdf.",
+        ),
+        (
+            "Invoice",
+            "Thanks for the update. The invoice total is $1,299.00 and it is due 2024-03-15. Best, Sam",
+        ),
+        (
+            "Your order has shipped",
+            "Order #48213 has shipped: 2 x USB cable and 1 x charger. Expected delivery is Friday, 17 May.",
+        ),
+        (
+            "Party",
+            "Birthday party on 12/05/2024 at 7 PM. Bring 2 friends and a cake.",
+        ),
+        (
+            "Quarterly report",
+            "The report is attached as Q3-report.xlsx. Revenue grew 12.5% to 4,350,000 USD this quarter.",
+        ),
+        (
+            "Flight",
+            "Flight AA 1234 leaves at 08:45 from gate 12, and boarding starts at 08:05.",
+        ),
+        (
+            "Appointment",
+            "Your appointment is on 03/04/2025 at 10:15 with Dr. Lee. Please arrive 10 minutes early.",
+        ),
+        (
+            "Planning",
+            "See you at the 2025 planning offsite. The agenda covers budget, hiring and the roadmap.",
+        ),
+        (
+            "Pull request",
+            "Can you review the pull request? It changes 14 files and adds 320 lines.",
+        ),
+        (
+            "Receipt",
+            "Receipt: coffee $4.50, sandwich $8.25, total $12.75, paid 2024-05-02 at 13:20.",
+        ),
+        (
+            "Photos",
+            "The photos from the trip are attached: IMG_2041.jpg and IMG_2042.jpg. Enjoy!",
+        ),
+        (
+            "Stock",
+            "The iPhone15Pro order is delayed and the MacBook15 stock arrives on Monday.",
+        ),
+        (
+            "Score",
+            "We won 3 to 2 on Sunday. The next game is on 21 June at 6 PM.",
+        ),
+        (
+            "Rent",
+            "Rent for June is 1,250 EUR and is due on the 1st. Thanks!",
+        ),
+        (
+            "Class schedule",
+            "Class meets Tuesdays at 18:00 in building 4, room 12. Week 3 covers chapters 5 to 7.",
+        ),
+        (
+            "Recipe",
+            "Use 200 g of flour, 3 eggs and 250 ml of milk. Bake for 25 minutes at 180 degrees.",
+        ),
+        (
+            "Trip",
+            "Hotel Marriott, 2 nights from 12 to 14 July, 3 guests, breakfast included.",
+        ),
+        (
+            "Standup",
+            "Standup notes: shipped 5 fixes, 2 open bugs, next release 1.4.2 on Friday.",
+        ),
+        (
+            "Thanks",
+            "Thank you for your help last week. It saved us about 6 hours.",
+        ),
+        (
+            "Weekend",
+            "Are we still on for Saturday? The hike is about 12 km and takes 4 hours.",
+        ),
+        (
+            "Reminder",
+            "Reminder: the dentist is on 9 September at 14:30. Call 24 hours ahead to cancel.",
+        ),
+        (
+            "Book club",
+            "This month we read chapters 1 to 9. We meet on the 2nd at 19:00.",
+        ),
+        (
+            "Update",
+            "Quick update: the server moved to the new rack on 2024-11-03 and uptime was 99.9%.",
+        ),
+    ];
+
+    const RISKY: [(&str, &str); 10] = [
+        (
+            "Your verification code",
+            "Your verification code is 481902. It expires in 10 minutes.",
+        ),
+        ("Your code", "Your code is 481 902"),
+        (
+            "Reset your password",
+            "Reset it here: https://bank.example/reset?t=abc123",
+        ),
+        (
+            "Sign in",
+            "Use this magic link to sign in: bank.example/magic/xyz",
+        ),
+        (
+            "Backup codes",
+            "Your backup codes are a1b2-c3d4 and e5f6-g7h8.",
+        ),
+        ("Login", "Use A1B2C3 to enter the site."),
+        ("Weekly digest", "Read more at https://news.example/post/42"),
+        ("Sale", "Visit www.shop.example for the sale."),
+        ("Token", "Your API token is q8Zr7Xk2MnPw4TvB9sLd."),
+        ("Pin", "Your PIN is 4821."),
+    ];
+
+    #[test]
+    fn a_realistic_inbox_skips_the_model_for_ordinary_mail_and_keeps_every_risky_one() {
+        let skipped = ORDINARY
+            .iter()
+            .filter(|(subject, text)| !may_hold_secret(subject, text))
+            .count();
+        let caught = RISKY
+            .iter()
+            .filter(|(subject, text)| may_hold_secret(subject, text))
+            .count();
+        assert_eq!(caught, RISKY.len());
+        assert_eq!(skipped, ORDINARY.len());
     }
 }

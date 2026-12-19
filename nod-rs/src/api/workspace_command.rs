@@ -279,8 +279,27 @@ pub fn description(store: &Store) -> String {
     } else {
         "When the owner's latest message gives this exact command it runs at once, with internet. Otherwise the owner gets a card with the command and it runs when they allow it, with only the internet you set, so call it directly and never ask in text first."
     };
+    command_words(on_server(), when)
+}
+
+fn command_words(server: bool, when: &str) -> String {
+    let long = if server {
+        ""
+    } else {
+        "; for longer work such as a build, a test run or an install set background to true: it starts at once, runs up to 15 minutes, and you read its progress with workspace_job"
+    };
+    let reach = if server {
+        ""
+    } else {
+        " Set internet to registries to install packages from the official registries (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off, so a package that has only source or needs an install script fails to install: choose another package or ask for internet full. Any other address, including Go modules, needs internet full."
+    };
+    let same = if server {
+        ""
+    } else {
+        ", all with the same internet setting"
+    };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds; for longer work such as a build, a test run or an install set background to true: it starts at once, runs up to 15 minutes, and you read its progress with workspace_job. {when} Set internet to registries to install packages from the official registries (npm, PyPI, crates.io, RubyGems, Maven Central, NuGet, Packagist, Hex, pub.dev) over HTTPS with install scripts off, so a package that has only source or needs an install script fails to install: choose another package or ask for internet full. Any other address, including Go modules, needs internet full. To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure, all with the same internet setting. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading and writing files. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
     )
 }
 
@@ -1393,6 +1412,21 @@ mod tests {
         forget_jobs(&store, &thread);
         assert!(!store.exists(WATCHES, "0a1b2c3d"));
         assert!(store.exists(WATCHES, "1a2b3c4d"));
+    }
+
+    #[test]
+    fn the_server_tool_description_promises_no_background_command_and_no_internet_setting() {
+        let server = command_words(true, "It waits on a card.");
+        for word in [
+            "background",
+            "workspace_job",
+            "internet to registries",
+            "same internet",
+        ] {
+            assert!(!server.contains(word), "{word}: {server}");
+        }
+        let desktop = command_words(false, "It waits on a card.");
+        assert!(desktop.contains("background to true") && desktop.contains("workspace_job"));
     }
 
     #[test]

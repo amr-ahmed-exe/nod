@@ -703,10 +703,43 @@ pub fn save_version(ctx: &Ctx, id: &str) -> Reply {
     drop(guard);
     match saved {
         Ok(view) => {
+            let wrote = write_back(ctx, &doc, &bytes);
+            if let Err(error) = ctx.store.patch(
+                "artifacts",
+                &text(&view, "id"),
+                &json!({ "ownerEditedAt": iso_now(), "wroteBack": wrote }),
+            ) {
+                eprintln!("Could not mark the owner's edit of an artifact: {error}");
+            }
             ctx.refresh();
             Reply::ok(view)
         }
         Err(error) => Reply::error(500, format!("Could not save the new version: {error}")),
+    }
+}
+
+fn write_back(ctx: &Ctx, doc: &Value, bytes: &[u8]) -> bool {
+    let thread = text(doc, "threadId");
+    let Some(path) = text(doc, "sourcePath")
+        .strip_prefix(&format!("/workspace/{thread}/"))
+        .map(str::to_string)
+        .filter(|path| !thread.is_empty() && !path.is_empty())
+    else {
+        return false;
+    };
+    match ctx.runtime.run_workspace(
+        &thread,
+        crate::runtime::workspace::WorkspaceQuery::Copy {
+            path: &path,
+            content: bytes,
+        },
+        std::time::Duration::from_secs(60),
+    ) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Could not write the owner's edit back to the workspace file: {error}");
+            false
+        }
     }
 }
 
@@ -1146,6 +1179,33 @@ mod tests {
         assert_eq!(
             super::super::pages::publication_mime("notes.markdown"),
             "text/markdown"
+        );
+    }
+
+    #[test]
+    fn a_saved_edit_is_marked_and_the_next_turn_is_told_it_is_the_owners_edit() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first = publish_at(&store, "data/sales.csv", b"name,total\nAnna,10\n", None).unwrap();
+        let saved = put(
+            &store,
+            crate::api::OWNER,
+            first["id"].as_str().unwrap(),
+            b"name,total\nAnna,12\n",
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        let doc = store
+            .get("artifacts", saved.body["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(doc["wroteBack"], json!(false));
+        assert!(!text(&doc, "ownerEditedAt").is_empty());
+        let system = format!("{} base", crate::llm::CURRENT_CONTEXT);
+        let shown = super::super::turn_state::with_state(&store, THREAD, "turn-1", &system);
+        assert!(shown.contains("[FILES THE OWNER EDITED]"), "{shown}");
+        assert!(shown.contains("sales.csv (version 2)"), "{shown}");
+        assert!(shown.contains("your copy there is out of date"), "{shown}");
+        assert!(
+            !super::super::turn_state::with_state(&store, "another-chat", "turn-2", &system)
+                .contains("FILES THE OWNER EDITED")
         );
     }
 }

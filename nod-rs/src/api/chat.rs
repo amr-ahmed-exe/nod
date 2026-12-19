@@ -2962,17 +2962,28 @@ pub fn build_turn_tools(
             }
         }),
     });
-    specs.push(crate::llm::ToolSpec {
-        name: "workspace_job".to_string(),
-        description: super::workspace_command::job_description(),
-        parameters: json!({
-            "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." },
-                "wait": { "type": "integer", "minimum": 0, "maximum": 30, "description": "With id: seconds to wait for the command to end before answering, at most 30. Use it once instead of checking again and again." }
-            }
-        }),
-    });
+    if !super::workspace_command::available() {
+        if let Some(properties) = specs
+            .last_mut()
+            .and_then(|spec| spec.parameters.get_mut("properties"))
+            .and_then(Value::as_object_mut)
+        {
+            properties.remove("background");
+            properties.remove("internet");
+        }
+    } else {
+        specs.push(crate::llm::ToolSpec {
+            name: "workspace_job".to_string(),
+            description: super::workspace_command::job_description(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The id returned when the background command started. Omit it to list this chat's background commands." },
+                    "wait": { "type": "integer", "minimum": 0, "maximum": 30, "description": "With id: seconds to wait for the command to end before answering, at most 30. Use it once instead of checking again and again." }
+                }
+            }),
+        });
+    }
 
     if super::chrome_tool::offered_to(store, owner_started) {
         specs.push(super::chrome_tool::spec());
