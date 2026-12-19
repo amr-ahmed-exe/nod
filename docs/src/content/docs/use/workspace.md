@@ -82,7 +82,7 @@ The display limits do not delete older records. The command records remain in yo
 
 ## Give Nod files
 
-- **Attach them in chat.** Each file can be 16 MB or smaller. Nod stores a copy under `/workspace/<thread>/attachments/` and adds the file name and workspace path to the message. It does not send image pixels to the model; use the workspace file tools on the copy.
+- **Attach them in chat.** Each file can be 16 MB or smaller. Nod stores a copy under `/workspace/<thread>/attachments/` and adds the file name and workspace path to the message. An attached image also goes to the model as a picture when the model can see pictures, and `workspace_read` on an image file in the workspace shows it the same way. See [Images](/connect/models/#images).
 - **From your apps or the web.** These are not copied into the Rust build's workspace yet.
 
 ## Get files from Nod

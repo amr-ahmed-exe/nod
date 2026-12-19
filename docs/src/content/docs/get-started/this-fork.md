@@ -45,7 +45,7 @@ Nothing is measured against upstream for speed or quality. For the memory figure
 - No macOS app and no Flatpak. See [Install the desktop app](/get-started/install-desktop/).
 - No WhatsApp QR or linked-device connection. WhatsApp uses Meta's Cloud API only.
 - No shared conversation, tools, commands, formatting, files or progress in Telegram and WhatsApp. Nod answers each message there on its own. See [Telegram and WhatsApp](/use/channels/).
-- No image input. Models get an attached image's name and path, not the picture. See [Images](/connect/models/#images).
+- No HEIC pictures. Nod reads PNG, JPEG, WebP, GIF and BMP for models that can see pictures. See [Images](/connect/models/#images).
 - No provider keys or channel settings read from `.env`. Connect models and channels in the app.
 - No eval harness and no published task or memory scores. See [Capability evals](/contribute/evals/).
 - No agents page. Work for a bot lives in [Bots](/use/bots/), and background work in [Schedules](/use/schedules/).
