@@ -89,6 +89,8 @@ export function BrowserHandoff({
   const [returning, setReturning] = useState(false);
   const [closed, setClosed] = useState(false);
   const [returned, setReturned] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const [frame, setFrame] = useState('');
@@ -424,6 +426,24 @@ export function BrowserHandoff({
     }
   }
 
+  async function cancel() {
+    if (returning || cancelling) return;
+    const capture = analyticsForCurrentSession();
+    setCancelling(true);
+    try {
+      await flush();
+      await post('/api/browser-handoff/cancel', { turnId });
+      capture('browser_handoff_action', { action: 'cancel' });
+      setCancelled(true);
+      stopInput();
+      setClosed(true);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function saveLogin() {
     if (saving) return;
     setSaving(true);
@@ -660,7 +680,9 @@ export function BrowserHandoff({
         <p role="status">
           {returned
             ? 'Control returned to Nod. It will check the page and continue.'
-            : 'This browser handoff has ended. Continue in chat.'}
+            : cancelled
+              ? 'Handoff cancelled. Tell Nod in chat what to do next.'
+              : 'This browser handoff has ended. Continue in chat.'}
         </p>
         {returned &&
           savable &&
@@ -674,7 +696,7 @@ export function BrowserHandoff({
         {saveError && <p role="alert">{saveError}</p>}
       </div>
     );
-  const busy = returning || loading !== null;
+  const busy = returning || cancelling || loading !== null;
   const status = returning
     ? 'Returning control…'
     : unavailable
@@ -835,9 +857,12 @@ export function BrowserHandoff({
         <span>
           {paused
             ? 'Reply in chat to continue this task.'
-            : 'Nod is paused while you use this page.'}
+            : 'Nod is paused while you use this page. It does not see what you type here.'}
         </span>
         <div className="browser-handoff-actions">
+          <Button variant="ghost" onClick={() => void cancel()} disabled={busy}>
+            {cancelling ? 'Cancelling…' : 'Cancel'}
+          </Button>
           <Button
             onClick={() => void done()}
             disabled={busy || paused}

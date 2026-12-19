@@ -130,7 +130,7 @@ type AnalyticsEvents = {
     position: number;
   };
   setup_link_clicked: { setup: 'app' | 'vault' | 'browser' };
-  browser_handoff_action: { action: 'done' | 'back' | 'reload' | 'expand' | 'collapse' };
+  browser_handoff_action: { action: 'done' | 'cancel' | 'back' | 'reload' | 'expand' | 'collapse' };
   message_reaction_changed: {
     operation: 'add' | 'remove' | 'change';
     reaction: 'thumbs_up' | 'heart' | 'joy' | 'party' | 'wow' | 'pray' | 'thumbs_down' | 'other';
@@ -347,7 +347,7 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
     position: [0, 1, 2, 3, 4, 5],
   },
   setup_link_clicked: { setup: ['app', 'vault', 'browser'] },
-  browser_handoff_action: { action: ['done', 'back', 'reload', 'expand', 'collapse'] },
+  browser_handoff_action: { action: ['done', 'cancel', 'back', 'reload', 'expand', 'collapse'] },
   message_reaction_changed: {
     operation: ['add', 'remove', 'change'],
     reaction: ['thumbs_up', 'heart', 'joy', 'party', 'wow', 'pray', 'thumbs_down', 'other'],
