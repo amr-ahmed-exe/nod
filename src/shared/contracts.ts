@@ -43,6 +43,9 @@ export interface Receipt {
   items: Array<{ text: string; state: 'done' | 'failed' | 'waiting' }>;
 }
 export interface Message {
+  speakerBotId?: string | null;
+  speakerName?: string | null;
+  mentions?: BotMention[] | null;
   id: string;
   role: 'user' | 'assistant';
   text: string;
@@ -335,7 +338,14 @@ export interface TaskWait {
   who: string;
   via: string;
 }
+export type BotMention = { botId: string; name: string; offset: number; displayOffset?: number };
 export interface Task {
+  delegation?: {
+    messageId: string;
+    resultId: string | null;
+    name: string;
+    parentId: string | null;
+  };
   id: string;
   title: string;
   doneWhen: string;
