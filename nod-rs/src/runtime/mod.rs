@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod background;
 pub mod browser_bridge;
 pub mod chrome;
 pub mod confined;
@@ -7,6 +8,7 @@ pub mod health;
 pub mod mode;
 pub mod outbound;
 pub mod platform;
+pub mod registries;
 pub mod state;
 pub mod storage;
 pub mod windows;

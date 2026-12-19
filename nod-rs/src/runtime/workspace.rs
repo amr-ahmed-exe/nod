@@ -13,17 +13,17 @@ const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
 const DOCKER_FAILED: i32 = 125;
 const SYSTEM_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const OFFLINE_PATH: &str =
+pub(super) const OFFLINE_PATH: &str =
     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/node/.local/bin";
-const OFFLINE_HOME: &str = "/tmp/nod-home";
-const KEEP_KIB: u64 = 262_144;
-const KEEP_FOLDER: &str = "/var/tmp/nod-keep";
+pub(super) const OFFLINE_HOME: &str = "/tmp/nod-home";
+pub(super) const KEEP_KIB: u64 = 262_144;
+pub(super) const KEEP_FOLDER: &str = "/var/tmp/nod-keep";
 const SUBPATH_API: (u32, u32) = (1, 45);
 const DOCUMENT_SECONDS: u64 = 45;
 const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
 const MAKE: &str = include_str!("../../assets/workspace-make.py");
 const MAKE_SECONDS: u64 = 100;
-const KEEP: &str = r#"set -e
+pub(super) const KEEP: &str = r#"set -e
 base=/var/tmp/nod-keep
 mkdir -p -- "$base"
 find "$base" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf -- {} + 2>/dev/null || true
@@ -31,7 +31,7 @@ size=$(du -sk -- "$2" | cut -f1)
 if [ "$size" -gt "$1" ]; then echo "This chat's workspace is too big to protect. Set removesFiles to true so the owner is asked." >&2; exit 7; fi
 mkdir -p -- "$3"
 cp -a -- "$2/." "$3/""#;
-const RESTORE: &str = r#"cd -- "$2" || exit 8
+pub(super) const RESTORE: &str = r#"cd -- "$2" || exit 8
 status=0
 find . \( -type f -o -type l \) | while IFS= read -r file; do
   name=${file#./}
@@ -50,6 +50,7 @@ cd / && rm -rf -- "$2"
 exit $status"#;
 const PREPARE: &str =
     r#"mkdir -p -- "$1" || { echo "Could not prepare the workspace folder." >&2; exit 5; }"#;
+pub(super) const SERVER_CONTAINED: &str = "A command that is limited to no internet or to package registries needs the desktop app's private computer. On a self-hosted server every command can use the internet and needs a card.";
 pub const NO_ANSWER: &str = "The workspace did not answer";
 
 const GUARD: &str = r#"root=$1
@@ -223,6 +224,13 @@ else:
 sys.exit(code if code >= 0 else 128 - code)
 ' "$1" "$2" "$3""#;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    None,
+    Registries,
+    Full,
+}
+
 pub enum WorkspaceQuery<'a> {
     List {
         path: &'a str,
@@ -256,7 +264,7 @@ pub enum WorkspaceQuery<'a> {
     },
     Bash {
         command: &'a str,
-        network: bool,
+        network: Network,
         keep: bool,
     },
     Export {
@@ -274,24 +282,51 @@ struct WorkspaceInvocation {
     input: Option<Vec<u8>>,
 }
 
+pub(super) struct Target {
+    pub docker: super::DockerTransport,
+    pub container: String,
+    pub root: String,
+    pub identity: String,
+}
+
+impl Target {
+    pub(super) fn prepare_folder(&self) -> Result<(), String> {
+        let mkdir = self.docker.run(
+            &[
+                "exec",
+                "-u",
+                "node",
+                "-w",
+                "/var/tmp",
+                self.container.as_str(),
+                "/bin/mkdir",
+                "-p",
+                self.root.as_str(),
+            ],
+            Duration::from_secs(8),
+            false,
+        )?;
+        if mkdir.success() {
+            Ok(())
+        } else {
+            Err(clip(
+                &format!(
+                    "Could not prepare the workspace folder: {}",
+                    mkdir.combined()
+                ),
+                1_000,
+            ))
+        }
+    }
+}
+
 impl RuntimeManager {
-    pub fn run_workspace(
-        &self,
-        thread: &str,
-        query: WorkspaceQuery<'_>,
-        timeout: Duration,
-    ) -> Result<String, String> {
+    pub(super) fn workspace_target(&self, thread: &str) -> Result<Target, String> {
         if !self.wait_until_started(super::START_PATIENCE) {
             return Err("The private computer is not ready yet.".to_string());
         }
         if !valid_thread(thread) {
             return Err("The workspace thread ID is invalid.".to_string());
-        }
-        if let Some(path) = query_path(&query).filter(|path| windows_host_path(path)) {
-            return Err(format!(
-                "That path ({}) is on the Windows host, not in the private Linux workspace. Use the files tool to access files on the owner's computer.",
-                path.trim()
-            ));
         }
         let paths = self
             .paths
@@ -303,46 +338,50 @@ impl RuntimeManager {
             .ok_or_else(|| "The runtime manifest is missing.".to_string())?;
         let identity = super::storage::identity_for(&paths.distribution);
         let container = docker.workspace_name(&identity);
-        let root = format!("/workspace/{thread}");
+        Ok(Target {
+            docker,
+            container,
+            root: format!("/workspace/{thread}"),
+            identity,
+        })
+    }
 
+    pub fn run_workspace(
+        &self,
+        thread: &str,
+        query: WorkspaceQuery<'_>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        if let Some(path) = query_path(&query).filter(|path| windows_host_path(path)) {
+            return Err(format!(
+                "That path ({}) is on the Windows host, not in the private Linux workspace. Use the files tool to access files on the owner's computer.",
+                path.trim()
+            ));
+        }
+        let target = self.workspace_target(thread)?;
+        let docker = &target.docker;
+        let (container, root) = (target.container.clone(), target.root.clone());
+
+        let contained = matches!(
+            query,
+            WorkspaceQuery::Bash {
+                network: Network::None | Network::Registries,
+                ..
+            }
+        );
         let offline = match &query {
-            WorkspaceQuery::Bash { network: false, .. } => true,
+            WorkspaceQuery::Bash { .. } => contained,
             WorkspaceQuery::Read { path, .. } => {
                 document_kind(path).is_some() && !docker.is_server()
             }
             WorkspaceQuery::Write { path, .. } => made_kind(path) && !docker.is_server(),
             _ => false,
         };
-        if docker.is_server() && matches!(query, WorkspaceQuery::Bash { network: false, .. }) {
-            return Err(
-                "A command without internet needs the desktop app's private computer. On a self-hosted server every command can use the internet and needs a card.".to_string(),
-            );
+        if docker.is_server() && contained {
+            return Err(SERVER_CONTAINED.to_string());
         }
         if offline {
-            let mkdir = docker.run(
-                &[
-                    "exec",
-                    "-u",
-                    "node",
-                    "-w",
-                    "/var/tmp",
-                    container.as_str(),
-                    "/bin/mkdir",
-                    "-p",
-                    root.as_str(),
-                ],
-                Duration::from_secs(8),
-                false,
-            )?;
-            if !mkdir.success() {
-                return Err(clip(
-                    &format!(
-                        "Could not prepare the workspace folder: {}",
-                        mkdir.combined()
-                    ),
-                    1_000,
-                ));
-            }
+            target.prepare_folder()?;
         }
 
         let WorkspaceInvocation {
@@ -357,8 +396,14 @@ impl RuntimeManager {
                 query,
                 WorkspaceQuery::Bash { .. } | WorkspaceQuery::Write { .. }
             );
-            let (arguments, scoped) =
-                offline_container(&docker, &container, &root, thread, writable)?;
+            let network = match &query {
+                WorkspaceQuery::Bash {
+                    network: Network::Registries,
+                    ..
+                } => NetworkOptions::Registries,
+                _ => NetworkOptions::None,
+            };
+            let (arguments, scoped) = offline_container(&target, thread, writable, network)?;
             if matches!(query, WorkspaceQuery::Bash { keep: true, .. }) {
                 let folder = if scoped {
                     root.clone()
@@ -379,7 +424,7 @@ impl RuntimeManager {
         command.extend(args);
         if let Some((folder, copy)) = &guarded {
             guard_files(
-                &docker,
+                docker,
                 &container,
                 KEEP,
                 &[&KEEP_KIB.to_string(), folder, copy],
@@ -403,7 +448,7 @@ impl RuntimeManager {
         let ran = docker.run_with_input(&refs, input.as_deref(), timeout, false);
         let restored = match &guarded {
             Some((folder, copy)) => guard_files(
-                &docker,
+                docker,
                 &container,
                 RESTORE,
                 &[folder, copy],
@@ -412,9 +457,7 @@ impl RuntimeManager {
             None => String::new(),
         };
         let mut output = ran?;
-        if matches!(query, WorkspaceQuery::Bash { network: false, .. })
-            && output.code != Some(DOCKER_FAILED)
-        {
+        if contained && output.code != Some(DOCKER_FAILED) {
             output.stderr.clear();
         }
         if output.timed_out {
@@ -668,19 +711,47 @@ fn with_restored(shown: String, restored: &str) -> String {
     )
 }
 
+pub(super) enum NetworkOptions {
+    None,
+    Registries,
+}
+
+pub(super) struct Contained {
+    pub options: Vec<String>,
+    pub volumes: Vec<String>,
+    pub image: String,
+    pub scoped: bool,
+}
+
 fn offline_container(
-    docker: &super::DockerTransport,
-    container: &str,
-    root: &str,
+    target: &Target,
     thread: &str,
     writable: bool,
+    network: NetworkOptions,
 ) -> Result<(Vec<String>, bool), String> {
+    let contained = contained_container(target, thread, writable)?;
+    let network = match network {
+        NetworkOptions::None => vec!["--network".to_string(), "none".to_string()],
+        NetworkOptions::Registries => {
+            super::registries::ensure(&target.docker, &contained.image, &target.identity)?;
+            super::registries::container_options(&target.identity)
+        }
+    };
+    Ok(foreground_arguments(contained, &network))
+}
+
+pub(super) fn contained_container(
+    target: &Target,
+    thread: &str,
+    writable: bool,
+) -> Result<Contained, String> {
+    let docker = &target.docker;
     let output = docker.run(
         &[
             "inspect",
             "-f",
             "{{.Image}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}{{range .Mounts}} {{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}{{end}}",
-            container,
+            target.container.as_str(),
         ],
         Duration::from_secs(8),
         false,
@@ -688,7 +759,7 @@ fn offline_container(
     if !output.success() {
         return Err(clip(
             &format!(
-                "Could not prepare a command without internet: {}",
+                "Could not prepare a contained command: {}",
                 output.combined()
             ),
             1_000,
@@ -703,7 +774,7 @@ fn offline_container(
         .ok()
         .filter(|version| version.success())
         .is_some_and(|version| volume_subpaths(version.stdout.trim()));
-    offline_arguments(&output.stdout, root, thread, subpaths, writable)
+    contained(&output.stdout, &target.root, thread, subpaths, writable)
 }
 
 fn volume_subpaths(api_version: &str) -> bool {
@@ -714,23 +785,56 @@ fn volume_subpaths(api_version: &str) -> bool {
     }
 }
 
+fn foreground_arguments(contained: Contained, network: &[String]) -> (Vec<String>, bool) {
+    let mut arguments: Vec<String> = [
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--label",
+        super::LABEL_MANAGED_BY,
+    ]
+    .map(String::from)
+    .to_vec();
+    arguments.extend(network.iter().cloned());
+    arguments.extend(contained.options);
+    arguments.extend(["--entrypoint", "/bin/sh"].map(String::from));
+    arguments.extend(contained.volumes);
+    arguments.push(contained.image);
+    (arguments, contained.scoped)
+}
+
+#[cfg(test)]
 fn offline_arguments(
     limits: &str,
     root: &str,
     thread: &str,
     subpaths: bool,
     writable: bool,
+    network: &[String],
 ) -> Result<(Vec<String>, bool), String> {
+    Ok(foreground_arguments(
+        contained(limits, root, thread, subpaths, writable)?,
+        network,
+    ))
+}
+
+fn contained(
+    limits: &str,
+    root: &str,
+    thread: &str,
+    subpaths: bool,
+    writable: bool,
+) -> Result<Contained, String> {
     let fields: Vec<&str> = limits.split_whitespace().collect();
     let [image, memory, nano_cpus, ref mounts @ ..] = fields[..] else {
         return Err(
-            "Could not prepare a command without internet: the workspace limits are missing."
-                .to_string(),
+            "Could not prepare a contained command: the workspace limits are missing.".to_string(),
         );
     };
     let (Ok(memory), Ok(nano_cpus)) = (memory.parse::<u64>(), nano_cpus.parse::<u64>()) else {
         return Err(
-            "Could not prepare a command without internet: the workspace limits are not numbers."
+            "Could not prepare a contained command: the workspace limits are not numbers."
                 .to_string(),
         );
     };
@@ -743,8 +847,7 @@ fn offline_arguments(
     for mount in mounts {
         let [kind, name, source, destination] = mount.split('|').collect::<Vec<_>>()[..] else {
             return Err(
-                "Could not prepare a command without internet: a workspace folder is missing."
-                    .to_string(),
+                "Could not prepare a contained command: a workspace folder is missing.".to_string(),
             );
         };
         if destination == "/workspace" {
@@ -772,19 +875,10 @@ fn offline_arguments(
     }
     if !workspace {
         return Err(
-            "Could not prepare a command without internet: the workspace folder is missing."
-                .to_string(),
+            "Could not prepare a contained command: the workspace folder is missing.".to_string(),
         );
     }
-    let mut arguments: Vec<String> = [
-        "run",
-        "--rm",
-        "-i",
-        "--init",
-        "--label",
-        super::LABEL_MANAGED_BY,
-        "--network",
-        "none",
+    let options: Vec<String> = [
         "--cap-drop",
         "ALL",
         "--security-opt",
@@ -807,14 +901,15 @@ fn offline_arguments(
         &format!("HOME={OFFLINE_HOME}"),
         "--tmpfs",
         &format!("{OFFLINE_HOME}:uid=1000,gid=1000,mode=700,size=256m"),
-        "--entrypoint",
-        "/bin/sh",
     ]
     .map(String::from)
     .to_vec();
-    arguments.extend(volumes);
-    arguments.push(image.to_string());
-    Ok((arguments, scoped))
+    Ok(Contained {
+        options,
+        volumes,
+        image: image.to_string(),
+        scoped,
+    })
 }
 
 fn relative_results(stdout: &str, thread: &str) -> String {
@@ -1049,12 +1144,16 @@ mod tests {
         assert_eq!(shown, "notes/a.txt:3:/workspace/t1/b\n[Nothing matched.]");
     }
 
+    fn none() -> Vec<String> {
+        vec!["--network".to_string(), "none".to_string()]
+    }
+
     const LIMITS: &str = "sha256:abc 1073741824 1500000000 volume|ws-files|/var/lib/x|/workspace volume|ws-tools|/var/lib/y|/home/node";
 
     #[test]
     fn a_command_without_internet_keeps_the_workspace_limits_and_a_private_home() {
-        let (made, scoped) =
-            offline_arguments(LIMITS, "/workspace/t1", "t1", true, true).expect("arguments");
+        let (made, scoped) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, true, &none())
+            .expect("arguments");
         assert!(scoped);
         let shown = made.join(" ");
         for kept in [
@@ -1075,7 +1174,7 @@ mod tests {
         assert!(!shown.contains("ws-files:/workspace"), "{shown}");
         assert_eq!(made.last().unwrap(), "sha256:abc");
         for broken in ["", "sha256:abc", "sha256:abc many 1", "sha256:abc 1 1"] {
-            assert!(offline_arguments(broken, "/workspace/t1", "t1", true, true).is_err());
+            assert!(offline_arguments(broken, "/workspace/t1", "t1", true, true, &none()).is_err());
         }
     }
 
@@ -1083,19 +1182,20 @@ mod tests {
     fn a_command_mounts_only_its_own_folder_when_the_engine_can_and_the_whole_workspace_otherwise()
     {
         let (older, scoped) =
-            offline_arguments(LIMITS, "/workspace/t1", "t1", false, true).expect("arguments");
+            offline_arguments(LIMITS, "/workspace/t1", "t1", false, true, &none())
+                .expect("arguments");
         assert!(!scoped);
         assert!(
             older
                 .join(" ")
                 .contains("--volume ws-files:/workspace --volume ws-tools")
         );
-        let (reading, _) =
-            offline_arguments(LIMITS, "/workspace/t1", "t1", true, false).expect("arguments");
+        let (reading, _) = offline_arguments(LIMITS, "/workspace/t1", "t1", true, false, &none())
+            .expect("arguments");
         assert!(reading.join(" ").contains("volume-subpath=t1,readonly"));
         let bound = "sha256:abc 1 1 bind||/srv/ws|/workspace volume|ws-tools|/var/lib/y|/home/node";
-        let (made, scoped) =
-            offline_arguments(bound, "/workspace/t1", "t1", false, true).expect("arguments");
+        let (made, scoped) = offline_arguments(bound, "/workspace/t1", "t1", false, true, &none())
+            .expect("arguments");
         assert!(scoped);
         assert!(
             made.join(" ")
@@ -1205,7 +1305,7 @@ mod tests {
         };
         let command = WorkspaceQuery::Bash {
             command: "test",
-            network: true,
+            network: Network::Full,
             keep: false,
         };
         assert_eq!(

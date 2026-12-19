@@ -1,0 +1,412 @@
+use super::RuntimeManager;
+use super::workspace::{
+    KEEP, KEEP_FOLDER, KEEP_KIB, Network, RESTORE, SERVER_CONTAINED, Target, contained_container,
+};
+use chrono::{DateTime, Utc};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const CAP_SECONDS: u64 = 15 * 60;
+pub const MOST_RUNNING: usize = 2;
+const MOST_LISTED: usize = 5;
+const TAIL_LINES: &str = "200";
+const TAIL_CHARS: usize = 8_000;
+const COMMAND_BYTES: usize = 4_000;
+const JOB_LABEL: &str = "io.nod.job=true";
+const THREAD_LABEL: &str = "io.nod.job-thread";
+const NAME_PREFIX: &str = "nod-job-";
+const SUPERVISOR: &str = include_str!("../../assets/workspace-job.py");
+const FIELDS: &str = "{{.Name}}|{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.State.FinishedAt}}";
+const TIMED_OUT: i64 = 124;
+const STOPPED: i64 = 143;
+const PRUNE_AFTER: &str = "1h";
+
+fn supervisor() -> String {
+    let quoted = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    format!(
+        "KEEP = {}\nRESTORE = {}\n{SUPERVISOR}",
+        quoted(KEEP),
+        quoted(RESTORE)
+    )
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 8
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn label_filter(thread: &str) -> String {
+    format!("label={THREAD_LABEL}={thread}")
+}
+
+fn duration_text(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 90 {
+        format!("{seconds} seconds")
+    } else {
+        format!("{} minutes", (seconds + 30) / 60)
+    }
+}
+
+fn tail(output: &str) -> String {
+    let output = output.trim();
+    if output.is_empty() {
+        return "[Nothing printed yet.]".to_string();
+    }
+    let total = output.chars().count();
+    if total <= TAIL_CHARS {
+        return output.to_string();
+    }
+    let kept: String = output.chars().skip(total - TAIL_CHARS).collect();
+    format!("[Earlier output was left out.]\n{kept}")
+}
+
+fn describe(fields: &str, now: DateTime<Utc>) -> Option<String> {
+    let parts: Vec<&str> = fields.trim().split('|').collect();
+    let [name, state, code, killed, started, finished] = parts[..] else {
+        return None;
+    };
+    let id = name.trim_start_matches('/').strip_prefix(NAME_PREFIX)?;
+    let code: i64 = code.parse().ok()?;
+    let started = DateTime::parse_from_rfc3339(started)
+        .ok()?
+        .with_timezone(&Utc);
+    let finished = DateTime::parse_from_rfc3339(finished)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+        .filter(|at| *at > started);
+    let ran = |end: DateTime<Utc>| duration_text(((end - started).num_milliseconds() + 500) / 1000);
+    Some(match (state, finished) {
+        ("running" | "created" | "restarting", _) => format!(
+            "Background command {id} is running ({} so far, stopped at {} minutes).",
+            ran(now),
+            CAP_SECONDS / 60
+        ),
+        (_, Some(end)) if killed == "true" => format!(
+            "Background command {id} ran out of memory and was stopped after {} (exit code {code}).",
+            ran(end)
+        ),
+        (_, Some(end)) if code == TIMED_OUT => format!(
+            "Background command {id} was stopped at its {} minute limit after {} (exit code {code}).",
+            CAP_SECONDS / 60,
+            ran(end)
+        ),
+        (_, Some(end)) if code == STOPPED => format!(
+            "Background command {id} was stopped after {} (exit code {code}).",
+            ran(end)
+        ),
+        (_, Some(end)) => format!(
+            "Background command {id} finished with exit code {code} after {}.",
+            ran(end)
+        ),
+        _ => format!("Background command {id} ended with exit code {code}."),
+    })
+}
+
+impl RuntimeManager {
+    pub fn start_background(
+        &self,
+        thread: &str,
+        command: &str,
+        network: Network,
+        keep: bool,
+    ) -> Result<String, String> {
+        let command = command.trim();
+        if command.is_empty() {
+            return Err("Give the shell command to run.".to_string());
+        }
+        if command.len() > COMMAND_BYTES {
+            return Err(format!(
+                "The command is {} bytes; one command takes at most {COMMAND_BYTES}. Write a script file and run it.",
+                command.len()
+            ));
+        }
+        if command.contains('\0') {
+            return Err("The command contains a null character.".to_string());
+        }
+        let target = self.workspace_target(thread)?;
+        if target.docker.is_server() && network != Network::Full {
+            return Err(SERVER_CONTAINED.to_string());
+        }
+        let running = listed(&target, thread, true)?.len();
+        if running >= MOST_RUNNING {
+            return Err(format!(
+                "{running} background commands are already running in this chat, the most allowed. Read them with workspace_job and start another when one finishes."
+            ));
+        }
+        let _ = target.docker.run(
+            &[
+                "container",
+                "prune",
+                "-f",
+                "--filter",
+                &format!("label={JOB_LABEL}"),
+                "--filter",
+                &format!("until={PRUNE_AFTER}"),
+            ],
+            Duration::from_secs(20),
+            false,
+        );
+        target.prepare_folder()?;
+        let contained = contained_container(&target, thread, true)?;
+        let network_options = match network {
+            Network::None => vec!["--network".to_string(), "none".to_string()],
+            Network::Registries => {
+                super::registries::ensure(&target.docker, &contained.image, &target.identity)?;
+                super::registries::container_options(&target.identity)
+            }
+            Network::Full => vec![
+                "--network".to_string(),
+                format!("container:{}", target.container),
+            ],
+        };
+        let id: String = crate::util::uuid()
+            .chars()
+            .filter(|character| character.is_ascii_hexdigit())
+            .take(8)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let folder = if contained.scoped {
+            target.root.clone()
+        } else {
+            "/workspace".to_string()
+        };
+        let copy = format!("{KEEP_FOLDER}/{}", crate::util::uuid());
+        let script = supervisor();
+        let mut arguments: Vec<String> = [
+            "run",
+            "-d",
+            "--init",
+            "--name",
+            &format!("{NAME_PREFIX}{id}"),
+            "--label",
+            super::LABEL_MANAGED_BY,
+            "--label",
+            JOB_LABEL,
+            "--label",
+            &format!("{THREAD_LABEL}={thread}"),
+            "--log-driver",
+            "json-file",
+            "--log-opt",
+            "max-size=1m",
+            "--log-opt",
+            "max-file=1",
+        ]
+        .map(String::from)
+        .to_vec();
+        arguments.extend(network_options);
+        arguments.extend(contained.options);
+        arguments.extend(["--entrypoint", "python3"].map(String::from));
+        arguments.extend(contained.volumes);
+        arguments.extend([
+            contained.image,
+            "-I".to_string(),
+            "-c".to_string(),
+            script,
+            target.root.clone(),
+            command.to_string(),
+            CAP_SECONDS.to_string(),
+            if keep { "1" } else { "0" }.to_string(),
+            KEEP_KIB.to_string(),
+            folder,
+            copy,
+        ]);
+        let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let started = target.docker.run(&refs, Duration::from_secs(60), false)?;
+        if !started.success() {
+            let reason: String = started.combined().trim().chars().take(1_000).collect();
+            return Err(format!("The background command did not start: {reason}"));
+        }
+        Ok(id)
+    }
+
+    pub fn background_status(&self, thread: &str, id: Option<&str>) -> Result<String, String> {
+        let target = self.workspace_target(thread)?;
+        let now = Utc::now();
+        let Some(id) = id.map(str::trim).filter(|id| !id.is_empty()) else {
+            let names = listed(&target, thread, false)?;
+            if names.is_empty() {
+                return Ok("No background commands in this chat.".to_string());
+            }
+            let mut lines = Vec::new();
+            for name in names.iter().take(MOST_LISTED) {
+                lines.push(summary(&target, thread, name, now)?);
+            }
+            return Ok(lines.join("\n"));
+        };
+        if !valid_id(id) {
+            return Err(
+                "A background command id is 8 letters and digits, as given when it started."
+                    .to_string(),
+            );
+        }
+        let name = format!("{NAME_PREFIX}{id}");
+        let line = summary(&target, thread, &name, now)?;
+        let logs = target.docker.run(
+            &["logs", "--tail", TAIL_LINES, &name],
+            Duration::from_secs(20),
+            false,
+        )?;
+        Ok(format!("{line}\nLast output:\n{}", tail(&logs.combined())))
+    }
+
+    pub fn stop_background(self: &Arc<Self>, thread: &str) {
+        let runtime = Arc::clone(self);
+        let thread = thread.to_string();
+        std::thread::spawn(move || {
+            let Ok(target) = runtime.workspace_target(&thread) else {
+                return;
+            };
+            let Ok(names) = listed(&target, &thread, true) else {
+                return;
+            };
+            if names.is_empty() {
+                return;
+            }
+            let mut arguments = vec!["stop".to_string(), "-t".to_string(), "10".to_string()];
+            arguments.extend(names);
+            let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            let _ = target.docker.run(&refs, Duration::from_secs(40), false);
+        });
+    }
+}
+
+fn listed(target: &Target, thread: &str, running_only: bool) -> Result<Vec<String>, String> {
+    let filter = label_filter(thread);
+    let mut arguments = vec![
+        "ps",
+        "-a",
+        "--no-trunc",
+        "--filter",
+        &filter,
+        "--format",
+        "{{.Names}}",
+    ];
+    if running_only {
+        arguments.extend(["--filter", "status=running"]);
+    }
+    let output = target
+        .docker
+        .run(&arguments, Duration::from_secs(20), false)?;
+    if !output.success() {
+        return Err(format!(
+            "Could not list background commands: {}",
+            output.combined().trim()
+        ));
+    }
+    Ok(output
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|name| name.strip_prefix(NAME_PREFIX).is_some_and(valid_id))
+        .map(String::from)
+        .collect())
+}
+
+fn summary(
+    target: &Target,
+    thread: &str,
+    name: &str,
+    now: DateTime<Utc>,
+) -> Result<String, String> {
+    let format = format!("{FIELDS}|{{{{index .Config.Labels \"{THREAD_LABEL}\"}}}}");
+    let output = target.docker.run(
+        &["inspect", "-f", &format, name],
+        Duration::from_secs(20),
+        false,
+    )?;
+    let missing = "No background command with that id in this chat.".to_string();
+    if !output.success() {
+        return Err(missing);
+    }
+    let line = output.stdout.trim();
+    let Some((fields, owner)) = line.rsplit_once('|') else {
+        return Err(missing);
+    };
+    if owner != thread {
+        return Err(missing);
+    }
+    describe(fields, now)
+        .ok_or_else(|| "The background command's state could not be read.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn a_job_is_described_by_its_state_exit_code_and_time() {
+        let now = at("2026-01-01T00:10:00Z");
+        let started = "2026-01-01T00:00:00.123456789Z";
+        let none = "0001-01-01T00:00:00Z";
+        let line = |state: &str, code: i64, killed: bool, finished: &str| {
+            describe(
+                &format!("/nod-job-0a1b2c3d|{state}|{code}|{killed}|{started}|{finished}"),
+                now,
+            )
+            .unwrap()
+        };
+        assert!(line("running", 0, false, none).contains("0a1b2c3d is running (10 minutes so far"));
+        let done = line("exited", 0, false, "2026-01-01T00:00:41Z");
+        assert!(
+            done.contains("finished with exit code 0 after 41 seconds"),
+            "{done}"
+        );
+        let failed = line("exited", 2, false, "2026-01-01T00:03:00Z");
+        assert!(failed.contains("exit code 2 after 3 minutes"), "{failed}");
+        let capped = line("exited", 124, false, "2026-01-01T00:15:00Z");
+        assert!(capped.contains("15 minute limit"), "{capped}");
+        let stopped = line("exited", 143, false, "2026-01-01T00:00:12Z");
+        assert!(
+            stopped.contains("was stopped after 12 seconds"),
+            "{stopped}"
+        );
+        let memory = line("exited", 137, true, "2026-01-01T00:01:00Z");
+        assert!(memory.contains("ran out of memory"), "{memory}");
+        assert!(describe("garbage", now).is_none());
+        assert!(describe("/other|running|0|false|x|y", now).is_none());
+    }
+
+    #[test]
+    fn only_eight_hex_characters_name_a_job() {
+        assert!(valid_id("0a1b2c3d"));
+        for bad in [
+            "",
+            "0A1B2C3D",
+            "0a1b2c3",
+            "0a1b2c3de",
+            "--force1",
+            "../x1b2c3",
+        ] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tail_keeps_the_end_and_says_when_nothing_was_printed() {
+        assert_eq!(tail("  \n"), "[Nothing printed yet.]");
+        let long = format!("{}END", "x".repeat(TAIL_CHARS * 2));
+        let shown = tail(&long);
+        assert!(shown.starts_with("[Earlier output was left out.]"));
+        assert!(shown.ends_with("END"));
+        assert!(shown.chars().count() < TAIL_CHARS + 60);
+    }
+
+    #[test]
+    fn the_supervisor_carries_the_file_protection_scripts() {
+        let source = supervisor();
+        assert!(source.starts_with("KEEP = \""));
+        assert!(source.contains("\nRESTORE = \""));
+        let first = source.lines().next().unwrap().trim_start_matches("KEEP = ");
+        assert_eq!(serde_json::from_str::<String>(first).unwrap(), KEEP);
+        assert!(!source.contains('\r'));
+    }
+}
