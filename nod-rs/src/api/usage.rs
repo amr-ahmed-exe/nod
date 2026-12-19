@@ -68,6 +68,16 @@ fn normalize(mut value: Value) -> Value {
     value
 }
 
+pub fn record_check(store: &Store, live: &Live, outcome: &CompletionOutcome, error: Option<&str>) {
+    record_usage(
+        store,
+        live,
+        &ModelCall::new("model_check", "Check a model"),
+        outcome,
+        error,
+    );
+}
+
 pub fn record_llm_usage(
     store: &Store,
     live: &Live,

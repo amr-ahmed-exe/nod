@@ -5501,6 +5501,59 @@ mod tests {
         port
     }
 
+    fn paced_stream(steps: Vec<(u64, &'static str)>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut seen = [0u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut seen);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            );
+            for (wait, data) in steps {
+                std::thread::sleep(Duration::from_millis(wait));
+                let _ = write!(stream, "{:x}\r\n{data}\r\n", data.len());
+                let _ = stream.flush();
+            }
+            let _ = write!(stream, "0\r\n\r\n");
+        });
+        port
+    }
+
+    const ROLE: &str = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+    const THOUGHT: &str =
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me think.\"}}]}\n\n";
+    const WORDS: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Thought it through.\"}}]}\n\ndata: [DONE]\n\n";
+
+    #[test]
+    fn a_model_that_is_thinking_is_never_cut_off_while_it_thinks() {
+        let thinking = paced_stream(vec![(0, ROLE), (0, THOUGHT), (2500, WORDS)]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(thinking, Some(backup.port));
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "Thought it through.");
+        assert_eq!(backup.hits(), 0);
+        assert!(outcome.route.skipped.is_empty());
+    }
+
+    #[test]
+    fn with_no_backup_a_slow_model_is_never_cut_off_only_reported_slow() {
+        let slow = paced_stream(vec![(0, ROLE), (2500, WORDS)]);
+        let store = named_models(slow, None);
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        PATIENCE_OVERRIDE.with(|cell| cell.set(None));
+        assert_eq!(outcome.text, "Thought it through.");
+        assert!(outcome.route.first_word.unwrap() >= Duration::from_secs(2));
+    }
+
     #[test]
     fn a_model_that_sends_no_first_word_within_its_limit_gives_way_to_the_backup() {
         let slow = stalled_stream();

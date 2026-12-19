@@ -10,9 +10,10 @@ const SAMPLES: usize = 20;
 const MODELS: usize = 60;
 const REASON_CHARS: usize = 240;
 const NOTES_KEPT: usize = 64;
-const FLOOR: Duration = Duration::from_secs(30);
+const FLOOR: Duration = Duration::from_secs(12);
+const ENOUGH_SAMPLES: usize = 5;
 const CEILING: Duration = Duration::from_secs(120);
-const UNKNOWN: Duration = Duration::from_secs(90);
+const UNKNOWN: Duration = Duration::from_secs(30);
 const CHECK_LIMIT: Duration = Duration::from_secs(45);
 const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
 const SLOW_MS: u64 = 15_000;
@@ -473,7 +474,7 @@ impl Model {
 
     fn limit(&self) -> Duration {
         let mut recent = self.first_words();
-        if recent.len() < 3 {
+        if recent.len() < ENOUGH_SAMPLES {
             return UNKNOWN;
         }
         recent.sort_unstable();
@@ -814,7 +815,12 @@ pub fn overlay(store: &Store, state: &mut Value) {
     state["health"] = store.health.view(store);
 }
 
-pub fn check(store: &Store, connection_id: &str, model_id: &str) -> Result<(), String> {
+pub fn check(
+    store: &Store,
+    live: &crate::server::Live,
+    connection_id: &str,
+    model_id: &str,
+) -> Result<(), String> {
     let selection = json!({
         "connectionId": connection_id,
         "modelId": model_id,
@@ -834,13 +840,17 @@ pub fn check(store: &Store, connection_id: &str, model_id: &str) -> Result<(), S
         )],
         &[],
         1,
-        |_| {},
+        |event| {
+            if let crate::llm::StreamEvent::Unfinished { outcome, error } = event {
+                super::usage::record_check(store, live, outcome, Some(error));
+            }
+        },
         |_| Vec::new(),
         || started.elapsed() > deadline,
         |_| None,
     );
     match outcome {
-        Ok(_) => {}
+        Ok(outcome) => super::usage::record_check(store, live, &outcome, None),
         Err(error) if error == crate::llm::TURN_STOPPED => {
             store.health.failed(
                 store,
@@ -1046,7 +1056,7 @@ mod tests {
         let store = store();
         let model = key("conn", "m");
         assert_eq!(store.health.limit(&store, &model), UNKNOWN);
-        for ms in [2_000, 3_000, 2_500, 3_500] {
+        for (count, ms) in [2_000, 3_000, 2_500, 3_500, 3_000].into_iter().enumerate() {
             store.health.succeeded(
                 &store,
                 &model,
@@ -1056,8 +1066,11 @@ mod tests {
                     tokens_per_second: Some(40.0),
                 },
             );
+            if count == 3 {
+                assert_eq!(store.health.limit(&store, &model), Duration::from_secs(30));
+            }
         }
-        assert_eq!(store.health.limit(&store, &model), FLOOR);
+        assert_eq!(store.health.limit(&store, &model), Duration::from_secs(12));
         for ms in [60_000, 70_000, 65_000, 62_000, 66_000] {
             store.health.succeeded(
                 &store,

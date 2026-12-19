@@ -293,7 +293,7 @@ Nod reads each provider failure from its status, headers and words, and never ca
 
 A model that failed for capacity, a rate limit or a server error rests for a short time (the provider's reset, else 30 to 60 seconds) and a turn goes straight to the next backup. After that it is tried again, and one success clears the failure. A refused key, a used-up quota and a missing model rest for 10 minutes. With no backup, Nod still tries the model, and the notice offers to choose a backup.
 
-The time a model may take to start adapts to that model: three times its recent slowest usual start, at least 30 seconds and at most 2 minutes, and 90 seconds before Nod has times for it. The line under a reply that took 10 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose.
+With a backup chosen, the time a model may take to start adapts to that model: three times its recent slowest usual start, at least 12 seconds and at most 2 minutes, and 30 seconds until Nod has five times for it. Text the model streams while it thinks counts as a sign of life, so a model that is thinking is never cut off. Without a backup Nod never cuts a slow model off; it only tells you it is slow. **Check now** is recorded in Usage like any other model call. The line under a reply that took 10 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose.
 
 ### Nod's own speed
 

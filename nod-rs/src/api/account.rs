@@ -548,7 +548,7 @@ fn model_health_check(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Choose a model to check.");
     }
     let model = super::model_health::key(&connection_id, &model_id);
-    let error = super::model_health::check(ctx.store, &connection_id, &model_id).err();
+    let error = super::model_health::check(ctx.store, ctx.live, &connection_id, &model_id).err();
     let mut state = models_view(ctx.store);
     state["checked"] = json!({ "key": model, "error": error });
     Reply::ok(state)
@@ -1100,5 +1100,46 @@ mod tests {
                 .contains("overloaded")
         );
         assert!(reply.body["connections"][0].get("key").is_none());
+    }
+
+    #[test]
+    fn a_check_that_succeeds_is_recorded_in_the_usage_ledger() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok(Some(mut request)) = server.recv_timeout(std::time::Duration::from_secs(10)) {
+                let mut sink = String::new();
+                let _ = std::io::Read::read_to_string(request.as_reader(), &mut sink);
+                let body = json!({
+                    "choices": [{ "message": { "content": "ok" } }],
+                    "usage": { "prompt_tokens": 12, "completion_tokens": 2 }
+                });
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(body.to_string()).with_header(header),
+                );
+            }
+        });
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Fine",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        let live = Arc::new(crate::server::Live::default());
+        crate::api::model_health::check(&store, &live, "conn", "m").unwrap();
+        let rows = store.all("usage_entries");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["source"], "model_check");
+        assert_eq!(rows[0]["status"], "succeeded");
+        assert_eq!(store.health.view_of(&store, "conn:m")["status"], "working");
     }
 }
