@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import ar from '../locale/ar.json';
 import en from '../locale/en.json';
-import { chatList, chatText, setChatLanguage } from './chat-language';
+import { chatLanguageReady, chatList, chatText, setChatLanguage } from './chat-language';
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]);
 
@@ -19,12 +19,13 @@ describe('chat language', () => {
     }
   });
 
-  it('fills placeholders, falls back to English and follows the server language', () => {
+  it('fills placeholders, falls back to English and follows the server language', async () => {
+    await chatLanguageReady;
+    setChatLanguage('ar');
     expect(chatText('ar', 'live.minutes', { count: 3 })).toBe('3 دقيقة');
     expect(chatText('en', 'live.waiting_for', { model: 'gpt' })).toBe('Waiting for gpt');
-    expect(chatText('en', 'no.such.key')).toBe('no.such.key');
+    expect(chatText('en', 'no.such.key')).toBe('');
     expect(chatList('ar', 'live.idle').length).toBe(chatList('en', 'live.idle').length);
-    setChatLanguage('ar');
     setChatLanguage('fr');
   });
 });
