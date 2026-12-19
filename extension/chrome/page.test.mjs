@@ -8,7 +8,7 @@ class FakeElement {
     this.id = attributes.id ?? '';
     this.isConnected = true;
     this.isContentEditable = false;
-    this.innerText = extra.text ?? '';
+    Reflect.set(this, 'innerText', extra.text ?? '');
     this.textContent = extra.text ?? '';
     this.labels = extra.labels ?? [];
     this.form = extra.form ?? null;
@@ -56,13 +56,25 @@ class FakeAnchor extends FakeElement {
   }
 }
 
+class FakeTextArea extends FakeElement {
+  constructor(attributes = {}) {
+    super('textarea', attributes);
+  }
+}
+
+class FakeSelect extends FakeElement {
+  constructor(attributes = {}) {
+    super('select', attributes);
+  }
+}
+
 function install(page) {
   Object.assign(globalThis, {
     HTMLElement: FakeElement,
     HTMLInputElement: FakeInput,
     HTMLAnchorElement: FakeAnchor,
-    HTMLTextAreaElement: class {},
-    HTMLSelectElement: class {},
+    HTMLTextAreaElement: FakeTextArea,
+    HTMLSelectElement: FakeSelect,
     getComputedStyle: () => ({ visibility: 'visible', display: 'block' }),
     document: {
       title: 'Page',
