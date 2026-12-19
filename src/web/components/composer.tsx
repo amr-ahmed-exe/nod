@@ -55,6 +55,9 @@ import { MessageQuote } from './message';
 const MentionPicker = lazy(() =>
   import('./bot-mentions').then((module) => ({ default: module.MentionPicker })),
 );
+const SlashPicker = lazy(() =>
+  import('./slash-commands').then((module) => ({ default: module.SlashPicker })),
+);
 
 interface DraftAttachment {
   id: string;
@@ -82,6 +85,9 @@ export type ComposerSendResult =
 
 interface ComposerProps {
   enableMentions?: boolean;
+  menus?: boolean;
+  skills?: boolean;
+  chatFiles?: ImagePreview[];
   active?: boolean;
   name?: string;
   placeholder?: string;
@@ -122,6 +128,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     text: controlledText,
     setText: controlledSetText,
     enableMentions,
+    menus,
+    skills,
+    chatFiles,
     onEdit,
     replyTo,
     clearReply,
@@ -213,9 +222,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     submit: () => {},
     upload: (_files: File[], _method: 'paste') => {},
   });
+  const narrow = window.matchMedia('(max-width: 520px)').matches;
   const placeholder = busy
     ? `Send another message to ${name}…`
-    : (emptyPlaceholder ?? `Message ${name}…`);
+    : menus
+      ? narrow
+        ? `/ commands, @ ${enableMentions ? 'bots and ' : ''}files`
+        : `${(emptyPlaceholder ?? `Message ${name}`).replace(/…$/, '')}… Type / for commands, @ for ${enableMentions ? 'bots and ' : ''}files`
+      : (emptyPlaceholder ?? `Message ${name}…`);
   const touch = useSyncExternalStore(subscribeTouchKeyboard, touchKeyboard, () => false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const starting = useRef<ReturnType<typeof takeOpening>>(undefined);
@@ -771,6 +785,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setPreparingAudio(false);
     }
   }, [active, recorder.phase, speech?.transcription]);
+  function runCommand(text: string, send: boolean) {
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+    });
+    editor.commands.focus('end', { scrollIntoView: false });
+    if (send) void submit();
+  }
   async function submit() {
     if (
       !editor ||
@@ -1228,9 +1251,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </div>
         )}
         <EditorContent editor={editor} />
-        {enableMentions && editor && (
+        {menus && editor && (
           <Suspense fallback={null}>
-            <MentionPicker editor={editor} />
+            <MentionPicker editor={editor} files={chatFiles} bots={Boolean(enableMentions)} />
+            <SlashPicker editor={editor} skills={Boolean(skills)} onRun={runCommand} />
           </Suspense>
         )}
         <EditorFormatting editor={editor} underlineShortcut={false} />

@@ -40,6 +40,21 @@ Nod loads earlier messages automatically as you scroll toward the top and keeps 
 
 Action confirmation cards show the action status after you answer. [Usage](/use/spending/) shows the recorded action results.
 
+### Commands and files
+
+The empty message box says what the two menus are for: **Type / for commands, @ for bots and files**. On a narrow screen the hint is shorter: **/ commands, @ bots and files**. The hint goes away as soon as you type. Both menus filter as you type, work with the arrow keys and Enter, Tab or a tap, and close with Escape. Names and descriptions in any language, including right to left, line up correctly.
+
+Type `/` at the start of an empty message to open the commands:
+
+| Command         | What it does                                                                                                                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/clear`        | Fills the box with `/clear`. Send it to start a fresh chat. Tasks, files, accounts and memory stay. See [Start a fresh chat](#start-a-fresh-chat).                                                                                         |
+| `/<skill name>` | One entry for each [skill](/use/skills/) that is turned on: Nod's built-in skills, the ones it learned and the ones you added. Choosing one sends "Use my skill “name” now." as your message. The reply follows the language you write in. |
+
+Skills are listed in the main chat. A bot's chat lists `/clear` only. A skill that is off, or that Nod stopped using until you approve it, is not listed.
+
+Type `@` to open the other menu. It has a **Bots** section in the main chat and a **Files** section with your recent files from Artifacts and the files in this chat. Choosing a bot adds it to your message as a tag. Choosing a file attaches it to the message, the same as the attach button.
+
 ## Send an audio message
 
 Press and hold the microphone beside the send button and allow microphone access. Release to finish recording, then select **Send**. You can also press Ctrl+D to start recording, then press it again to stop into preview. The shortcut does not send the message or replace an existing preview. To listen first, select **Preview**. You can discard the recording before sending. Recordings can be up to five minutes long. They stay in this window until you send them and are not restored after a reload.

@@ -1390,10 +1390,20 @@ button.message-work:is(:hover, :focus-visible) {
   max-width: 100%;
   margin-top: 8px;
 }
-.bot-mention-list {
+.editor-picker-section {
+  padding: 8px 8px 4px;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  font-weight: 550;
+  text-align: start;
+}
+.editor-picker .menu-item {
+  text-align: start;
+}
+.editor-picker {
   position: fixed;
   z-index: 200;
-  width: min(300px, calc(100vw - 24px));
+  width: min(340px, calc(100vw - 24px));
   max-height: min(280px, 40vh);
   overflow-y: auto;
 }
@@ -1408,21 +1418,23 @@ button.message-work:is(:hover, :focus-visible) {
   color: var(--color-text);
   text-decoration: none;
 }
-.bot-mention-list .menu-item > span:last-child {
+.editor-picker .menu-item > span:last-child {
+  flex: 1;
   min-width: 0;
+  text-align: start;
 }
-.bot-mention-list strong {
+.editor-picker strong {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 550;
 }
-.bot-mention-list small {
-  display: block;
+.editor-picker small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: 400;
   color: var(--color-text-secondary);
 }

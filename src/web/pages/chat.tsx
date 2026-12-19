@@ -3586,6 +3586,9 @@ export function Chat({
                 setReplyTo(null);
               }}
               enableMentions={!chat && !!state.bots?.length}
+              menus
+              skills={!chat}
+              chatFiles={files}
               onSend={(value, attachments, recording, displayText, mentions) =>
                 send(
                   value,

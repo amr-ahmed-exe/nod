@@ -1,127 +1,133 @@
 import type { Editor } from '@tiptap/core';
-import { useContext, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useContext, useEffect, useState } from 'react';
+import type { ArtifactEntry } from '../../shared/contracts';
+import { usePageData } from '../hooks/use-page-data';
+import { ownedArtifactUrl } from '../lib/attachment-url';
 import { ChatBots, type Bot } from '../lib/bots';
+import { reuseFile } from './attachment-files';
+import { FileGlyph } from './attachment-glyph';
+import type { ImagePreview } from './attachment-images';
 import { BotAvatar } from './bot-avatar';
+import { EditorPicker, type PickerEntry } from './editor-picker';
 
-export function MentionPicker({ editor }: { editor: Editor }) {
+const typeLabels: Record<string, string> = {
+  docs: 'Docs',
+  slides: 'Slides',
+  data: 'Data',
+  images: 'Images',
+  files: 'Files',
+};
+const shownFiles = 8;
+
+type MentionEntry = PickerEntry &
+  ({ bot: Bot; file?: undefined } | { file: RecentFile; bot?: undefined });
+
+type RecentFile = ImagePreview & { hint?: string };
+
+function RecentFiles({ onLoad }: { onLoad(files: RecentFile[]): void }) {
+  const { data } = usePageData<{ artifacts: ArtifactEntry[] }>('/api/artifacts?limit=20');
+  const artifacts = data?.artifacts;
+  useEffect(() => {
+    if (!artifacts) return;
+    onLoad(
+      artifacts.map((entry) => ({
+        id: entry.artifact.id,
+        url: entry.artifact.url,
+        name: entry.artifact.name,
+        size: entry.artifact.size,
+        mimeType: entry.artifact.mimeType,
+        version: entry.artifact.version,
+        ...(entry.type ? { hint: typeLabels[entry.type] } : {}),
+      })),
+    );
+  }, [artifacts, onLoad]);
+  return null;
+}
+
+export function MentionPicker({
+  editor,
+  files: chatFiles = [],
+  bots: allowBots = true,
+}: {
+  editor: Editor;
+  files?: ImagePreview[];
+  bots?: boolean;
+}) {
   const bots = useContext(ChatBots);
-  const [menu, setMenu] = useState<{
-    items: Bot[];
-    left: number;
-    bottom: number;
-    room: number;
-    from: number;
-    to: number;
-    index: number;
-  }>();
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    function update() {
-      const { selection } = editor.state;
-      const { $from } = selection;
-      const before = $from.parent.textBetween(
-        Math.max(0, $from.parentOffset - 64),
-        $from.parentOffset,
-        '\n',
-        '\ufffc',
-      );
-      const match = /(?:^|\s|\()@([^@\n]{0,40})$/u.exec(before);
-      if (!match || !selection.empty || editor.isActive('codeBlock') || editor.isActive('code'))
-        return setMenu(undefined);
-      const query = match[1].toLowerCase();
-      const items = bots.filter((b) => `${b.name} ${b.job}`.toLowerCase().includes(query));
-      if (!items.length) return setMenu(undefined);
-      const to = $from.pos;
-      const { left } = editor.view.coordsAtPos(to);
-      const box = (editor.view.dom.closest('form') ?? editor.view.dom).getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const width = viewport?.width ?? window.innerWidth;
-      setMenu({
-        items,
-        index: 0,
-        from: to - match[1].length - 1,
-        to,
-        left: Math.max(12, Math.min(left, width - 312)),
-        bottom: window.innerHeight - box.top + 8,
-        room: Math.max(72, box.top - (viewport?.offsetTop ?? 0) - 16),
-      });
-    }
-    const close = () => setMenu(undefined);
-    update();
-    editor.on('selectionUpdate', update).on('update', update).on('blur', close);
-    window.addEventListener('resize', close);
-    return () => {
-      editor.off('selectionUpdate', update).off('update', update).off('blur', close);
-      window.removeEventListener('resize', close);
-    };
-  }, [editor, bots]);
-  function pick(bot: Bot) {
-    if (!menu) return;
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: menu.from, to: menu.to }, [
-        { type: 'botMention', attrs: { name: bot.name, botId: bot.id } },
-        { type: 'text', text: ' ' },
-      ])
-      .run();
-    setMenu(undefined);
+  const [wanted, setWanted] = useState(false);
+  const [recent, setRecent] = useState<RecentFile[]>([]);
+  const files: RecentFile[] = [
+    ...chatFiles.filter((item) => ownedArtifactUrl(item.url)).reverse(),
+    ...recent,
+  ].filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
+  function entries(query: string): MentionEntry[] {
+    const needle = query.toLowerCase();
+    const matchedBots = allowBots
+      ? bots
+          .filter((bot) => `${bot.name} ${bot.job}`.toLowerCase().includes(needle))
+          .map((bot): MentionEntry => ({
+            key: `bot:${bot.id}`,
+            label: bot.name,
+            hint: bot.job,
+            section: 'Bots',
+            icon: <BotAvatar avatar={bot.avatar} name={bot.name} size="sm" paused />,
+            bot,
+          }))
+      : [];
+    const matchedFiles = files
+      .filter((item) => item.name.toLowerCase().includes(needle))
+      .slice(0, shownFiles)
+      .map((file): MentionEntry => ({
+        key: `file:${file.id}`,
+        label: file.name,
+        hint: file.hint,
+        section: 'Files',
+        icon: <FileGlyph name={file.name} mimeType={file.mimeType ?? ''} size={20} />,
+        file,
+      }));
+    return [...matchedBots, ...matchedFiles];
   }
-  useEffect(() => {
-    if (!menu) return;
-    list.current?.children[menu.index]?.scrollIntoView({ block: 'nearest' });
-    function key(event: KeyboardEvent) {
-      if (
-        !menu ||
-        event.isComposing ||
-        !['Enter', 'Tab', 'ArrowDown', 'ArrowUp', 'Escape'].includes(event.key)
-      )
-        return;
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      if (event.key === 'Escape') return setMenu(undefined);
-      if (event.key === 'Enter' || event.key === 'Tab') return pick(menu.items[menu.index]);
-      setMenu({
-        ...menu,
-        index:
-          (menu.index + (event.key === 'ArrowDown' ? 1 : -1) + menu.items.length) %
-          menu.items.length,
-      });
-    }
-    const dom = editor.view.dom;
-    dom.addEventListener('keydown', key, true);
-    return () => dom.removeEventListener('keydown', key, true);
-  }, [editor, menu]);
   return (
-    menu &&
-    createPortal(
-      <div
-        ref={list}
-        role="listbox"
-        aria-label="Mention a Nod"
-        className="menu bot-mention-list"
-        style={{ left: menu.left, bottom: menu.bottom, maxHeight: Math.min(280, menu.room) }}
-      >
-        {menu.items.map((bot, i) => (
-          <button
-            key={bot.id}
-            type="button"
-            role="option"
-            className="menu-item"
-            aria-selected={menu.index === i}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => pick(bot)}
-          >
-            <BotAvatar avatar={bot.avatar} name={bot.name} size="sm" paused />
-            <span>
-              <strong>{bot.name}</strong>
-              {bot.job && <small>{bot.job}</small>}
-            </span>
-          </button>
-        ))}
-      </div>,
-      document.body,
-    )
+    <>
+      {wanted && <RecentFiles onLoad={setRecent} />}
+      <EditorPicker
+        editor={editor}
+        label={allowBots ? 'Mention a bot or attach a file' : 'Attach a file'}
+        onOpen={() => setWanted(true)}
+        find={(current) => {
+          const { selection } = current.state;
+          const { $from } = selection;
+          const before = $from.parent.textBetween(
+            Math.max(0, $from.parentOffset - 64),
+            $from.parentOffset,
+            '\n',
+            '\ufffc',
+          );
+          const match = /(?:^|\s|\()@([^@\n]{0,40})$/u.exec(before);
+          if (!match || current.isActive('codeBlock') || current.isActive('code')) return null;
+          return {
+            query: match[1],
+            from: $from.pos - match[1].length - 1,
+            to: $from.pos,
+          };
+        }}
+        entries={entries}
+        onPick={(entry, range) => {
+          if (entry.bot)
+            editor
+              .chain()
+              .focus()
+              .insertContentAt(range, [
+                { type: 'botMention', attrs: { name: entry.bot.name, botId: entry.bot.id } },
+                { type: 'text', text: ' ' },
+              ])
+              .run();
+          else {
+            editor.chain().focus().deleteRange(range).run();
+            reuseFile(entry.file, 'composer');
+          }
+        }}
+      />
+    </>
   );
 }
