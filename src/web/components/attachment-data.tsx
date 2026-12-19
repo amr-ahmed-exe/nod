@@ -27,6 +27,7 @@ import {
   cellKey,
   formatExcelDate,
   hasUnsupportedXlsxParts,
+  xlsxHasStyles,
   isDateNumberFormat,
   isEditableSheet,
   isRightToLeftSheet,
@@ -205,6 +206,7 @@ function SheetView({
   onDetail,
   active = true,
   editable = false,
+  styled = false,
   onSave,
   onOpenLatest,
 }: {
@@ -212,6 +214,7 @@ function SheetView({
   onDetail(detail: string): void;
   active?: boolean;
   editable?: boolean;
+  styled?: boolean;
   onSave?(
     edits: ReadonlyMap<string, string>,
     addedRows: ReadonlyMap<number, number>,
@@ -477,6 +480,7 @@ function SheetView({
             {dirtyCount > 0 && (
               <span className="artifact-sheet-dirty" role="status" dir="auto">
                 {dirtyCount} {dirtyCount === 1 ? 'change' : 'changes'}
+                {styled ? '. Colors, borders and other formatting may be lost when you save.' : ''}
               </span>
             )}
           </div>
@@ -889,7 +893,7 @@ export default function AttachmentData({
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   const [content, setContent] = useState<
     | { kind: 'text'; text: string; utf8: boolean }
-    | { kind: 'sheets'; sheets: Sheet[]; editable: boolean }
+    | { kind: 'sheets'; sheets: Sheet[]; editable: boolean; styled: boolean }
     | { kind: 'archive'; entries: Entry[] }
     | null
   >(null);
@@ -926,6 +930,7 @@ export default function AttachmentData({
                 kind: 'sheets' as const,
                 sheets: await readWorkbook(data),
                 editable: !(await hasUnsupportedXlsxParts(data)),
+                styled: await xlsxHasStyles(data),
               }
             : kind === 'archive'
               ? { kind: 'archive' as const, entries: await readArchive(data) }
@@ -1088,6 +1093,7 @@ export default function AttachmentData({
         sheets={content.sheets}
         onDetail={onDetail}
         editable={sheetEditable}
+        styled={content.styled}
         onSave={sheetEditable ? handleSheetSave : undefined}
         onOpenLatest={openLatest}
       />

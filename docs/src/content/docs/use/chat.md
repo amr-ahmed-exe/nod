@@ -53,7 +53,7 @@ Type `/` at the start of an empty message to open the commands:
 
 An empty `/` shows `/clear`, all your skills and the first six built-in skills, with a line such as **Type to search 31 more** for the rest. Type a name or a word from a description to search everything, still with your skills before the built-in ones. Skills are listed in the main chat. A bot's chat lists `/clear` only. A skill that is off, or that Nod stopped using until you approve it, is not listed.
 
-Type `@` to open the other menu. It has a **Bots** section in the main chat and a **Files** section with your recent files from Artifacts and the files in this chat. Choosing a bot adds it to your message as a tag. Choosing a file attaches it to the message, the same as the attach button.
+Type `@` to open the other menu. It has a **Bots** section in the main chat and a **Files** section with your recent files from Artifacts and the files in this chat. Choosing a bot adds it to your message as a tag. Choosing a file attaches it to the message, the same as the attach button. Both menus are announced to screen readers as a list that belongs to the message box, with the highlighted entry read out as you move with the arrow keys, and on a phone they stay inside the visible part of the screen when the keyboard is open.
 
 ## Send an audio message
 

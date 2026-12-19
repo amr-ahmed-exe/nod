@@ -6,6 +6,7 @@ import {
   cellKey,
   formatExcelDate,
   hasUnsupportedXlsxParts,
+  xlsxHasStyles,
   isEditableSheet,
   isRightToLeftSheet,
   isValidUtf8,
@@ -233,4 +234,27 @@ it('a sheet reads right to left only when most of its text starts with a right-t
     ]),
   ).toBe(false);
   expect(isRightToLeftSheet([])).toBe(false);
+});
+
+it('a typed cell that starts with = is saved as a formula and a styled workbook is detected', async () => {
+  const { read, utils, write } = await import('@e965/xlsx');
+  const workbook = utils.book_new();
+  utils.book_append_sheet(workbook, utils.aoa_to_sheet([[1], [2]]), 'Sheet1');
+  const plain = write(workbook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  expect(await xlsxHasStyles(plain)).toBe(false);
+  const edited = await applyWorkbookEdits(
+    plain,
+    new Map([
+      [cellKey(0, 2, 0), '=A1+A2'],
+      [cellKey(0, 3, 0), '=== plain text'],
+    ]),
+  );
+  const reopened = read(edited, { type: 'array', cellFormula: true });
+  expect(reopened.Sheets.Sheet1.A3.f).toBe('A1+A2');
+  expect(reopened.Sheets.Sheet1.A4.t).toBe('s');
+  const { zipSync, strToU8 } = await import('fflate');
+  const styled = zipSync({
+    'xl/styles.xml': strToU8('<styleSheet><fonts count="2"/><cellXfs count="3"/></styleSheet>'),
+  });
+  expect(await xlsxHasStyles(styled.buffer as ArrayBuffer)).toBe(true);
 });
