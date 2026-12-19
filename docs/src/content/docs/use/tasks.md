@@ -21,7 +21,7 @@ When a task needs you, open it on the **Scheduled** page and answer there: type 
 
 ## What has no card
 
-A task is for long read-only work only; it can't change an app, send or book. A schedule is the work that starts later.
+A task is for long read-only work only; it can't change an app, send or book. A schedule is the work that starts later. A task also starts when you tag a bot in the main chat, see [Bots](/use/bots/#tag-a-bot-in-the-main-chat).
 
 If a message asks Nod to keep watch on something, it can create a schedule. The schedule's run appears in chat where you set it up.
 
