@@ -125,12 +125,22 @@ pub fn recorded_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    let history = [("user".to_string(), input.to_string())];
+    let plan = super::pictures::plan(store, None, None, &history);
+    let (primary, backups, history) = match &plan {
+        Some(plan) => (
+            plan.primary.as_ref(),
+            plan.backups.as_deref(),
+            plan.history.as_slice(),
+        ),
+        None => (None, None, history.as_slice()),
+    };
     let outcome = crate::llm::complete_with_selection_stream(
         store,
-        None,
-        None,
+        primary,
+        backups,
         Some(system),
-        &[("user".to_string(), input.to_string())],
+        history,
         |event| {
             if let StreamEvent::Unfinished { outcome, error } = event {
                 record_usage(store, live, call, outcome, Some(error));

@@ -1920,9 +1920,33 @@ fn conversation(
     prompt: &str,
 ) -> Vec<(String, String)> {
     let model = bots::model_of(store, bot_id);
-    let rows = chat_rows(store, thread, excluding);
+    let current = super::pictures::current(store, excluding);
+    let messages = spoken_messages(store, thread);
+    let earlier = super::pictures::earlier(store, &messages, excluding, current.len());
+    let rows = messages
+        .into_iter()
+        .filter(|message| text(message, "id") != excluding)
+        .map(|message| {
+            let id = text(&message, "id");
+            let mut body = text(&message, "text");
+            if let Some(pictures) = earlier.get(&id) {
+                body.push('\n');
+                body.push_str(pictures);
+            }
+            Row {
+                id,
+                role: text(&message, "role"),
+                body,
+            }
+        })
+        .collect();
     let mut history = compaction::shortened(store, thread, rows, model.as_ref());
-    history.push(("user".to_string(), prompt.to_string()));
+    let prompt = if current.is_empty() {
+        prompt.to_string()
+    } else {
+        format!("{prompt}\n{}", current.join("\n"))
+    };
+    history.push(("user".to_string(), prompt));
     history
 }
 
@@ -2873,7 +2897,7 @@ pub fn build_turn_tools(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_read".to_string(),
-        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned.".to_string(),
+        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned. A PNG, JPEG, WebP, GIF (first frame) or BMP picture is shown to you as a picture when your model can see pictures; HEIC cannot be read.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -3568,6 +3592,15 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
+    let picture_plan = super::pictures::plan(store, primary_override, backups_override, history);
+    let (primary_override, backups_override, history) = match &picture_plan {
+        Some(plan) => (
+            plan.primary.as_ref().or(primary_override),
+            plan.backups.as_deref().or(backups_override),
+            plan.history.as_slice(),
+        ),
+        None => (primary_override, backups_override, history),
+    };
     let plain_prompt = super::schedules::owner_text(owner_prompt);
     let owner_prompt = plain_prompt.as_str();
     let limit_note = if owner_started {
@@ -4416,6 +4449,7 @@ where
                     &text(&req.arguments, "connectionId"),
                 ))
     };
+    let mut tool_pictures_left = crate::images::FROM_TOOLS_PER_TURN;
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
         let many = calls.len() > 1;
@@ -4456,6 +4490,13 @@ where
                     note_outside();
                 }
                 result.content = bounded_result(result.content);
+                if req.name == "browser" && req.arguments["action"] == json!("screenshot") {
+                    super::pictures::browser_screen(store, &mut result);
+                }
+                super::pictures::within_turn_budget(&mut result, &mut tool_pictures_left);
+                if crate::images::has_pictures(&result.content) {
+                    note_outside();
+                }
                 if !result.is_error {
                     match req.name.as_str() {
                         "web_search" => address_rules.saw_search(&result.content),
@@ -4601,8 +4642,16 @@ where
 
     let outcome = crate::llm::CompletionOutcome {
         text: super::manage_apps::attach(&outcome.text, &connect_cards),
+        switched_from: outcome.switched_from.clone().or_else(|| {
+            picture_plan
+                .as_ref()
+                .and_then(|plan| plan.switched_from.clone())
+        }),
         ..outcome
     };
+    if let Some(note) = picture_plan.as_ref().and_then(|plan| plan.note.clone()) {
+        tool_notes.push(note);
+    }
     let question = pending_question
         .lock()
         .ok()

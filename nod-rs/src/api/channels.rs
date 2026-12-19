@@ -2094,7 +2094,8 @@ fn whatsapp_attachments(raw: &Value, kind: &str) -> Vec<Value> {
     let mut attachment = json!({
         "name": name,
         "mimeType": mime,
-        "size": size
+        "size": size,
+        "mediaId": clip(&pointer_text(media, "/id"), 256)
     });
     if kind == "audio" {
         attachment["voice"] = json!(true);
@@ -2245,7 +2246,8 @@ fn telegram_file(
         "name": if file_name.is_empty() { name.to_string() } else { clip(&file_name, 255) },
         "mimeType": if mime_type.is_empty() { mime.to_string() } else { clip(&mime_type, 200) },
         "size": declared,
-        "voice": voice
+        "voice": voice,
+        "fileId": clip(&pointer_text(media, "/file_id"), 256)
     });
     if let Some(source) = source {
         attachment["source"] = json!(source);
@@ -2950,9 +2952,10 @@ fn answer_channel(
         Ok(note) => system.push_str(&note.unwrap_or_default()),
         Err(error) => return format!("Could not answer right now: {error}"),
     }
+    let title = crate::images::text_only(text);
     let call = super::usage::ModelCall {
         channel: channel.split(':').next().unwrap_or_default(),
-        ..super::usage::ModelCall::new("chat", text)
+        ..super::usage::ModelCall::new("chat", &title)
     };
     match super::usage::recorded_call(store, live, &call, &system, text) {
         Ok(answer) => answer,
@@ -3143,6 +3146,131 @@ fn channel_text(input: &str) -> ChannelText {
     }
 }
 
+fn picture_agent(url: &str) -> Result<(String, ureq::Agent), String> {
+    pinned_channel_agent(url, SEND_TIMEOUT)
+}
+
+fn telegram_picture_bytes(doc: &Value, file_id: &str) -> Result<Vec<u8>, String> {
+    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+        .map_err(|_| "Could not read the saved Telegram token.".to_string())?;
+    if file_id.is_empty() {
+        return Err("Telegram sent no file to download.".to_string());
+    }
+    let file = telegram_request(&token, "getFile", &json!({ "file_id": file_id }))
+        .map_err(|error| safe_error(&error, std::slice::from_ref(&token)))?;
+    let path = pointer_text(&file, "/result/file_path");
+    if path.is_empty()
+        || path.contains("..")
+        || !path
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "/._-".contains(character))
+    {
+        return Err("Telegram returned an unusable file path.".to_string());
+    }
+    let url = format!("https://api.telegram.org/file/bot{}/{path}", token.trim());
+    let (pinned_url, agent) = picture_agent(&url)?;
+    let response = agent.get(&pinned_url).call().map_err(|error| {
+        safe_error(
+            &format!("Telegram did not send the picture: {error}"),
+            std::slice::from_ref(&token),
+        )
+    })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+fn whatsapp_picture_bytes(doc: &Value, media_id: &str) -> Result<Vec<u8>, String> {
+    let token = vault::decrypt_secret(&doc_text(doc, "accessTokenEnc"))
+        .map_err(|_| "Could not read the saved WhatsApp token.".to_string())?;
+    if media_id.is_empty() || !media_id.chars().all(|character| character.is_ascii_digit()) {
+        return Err("WhatsApp sent no file to download.".to_string());
+    }
+    let secrets = std::slice::from_ref(&token);
+    let lookup = format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{media_id}");
+    let (pinned_url, agent) = picture_agent(&lookup)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not find the picture: {error}"),
+                secrets,
+            )
+        })?;
+    let found = response_json(response, "WhatsApp")?;
+    let location = pointer_text(&found, "/url");
+    if !location.starts_with("https://") {
+        return Err("WhatsApp returned an unusable download address.".to_string());
+    }
+    let (pinned_url, agent) = picture_agent(&location)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not send the picture: {error}"),
+                secrets,
+            )
+        })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+struct InboundPictures {
+    markers: Vec<String>,
+    failures: Vec<String>,
+}
+
+fn inbound_pictures(doc: &Value, inbound: &Inbound) -> InboundPictures {
+    let mut found = InboundPictures {
+        markers: Vec::new(),
+        failures: Vec::new(),
+    };
+    let service = if inbound.provider == "telegram" {
+        "Telegram"
+    } else {
+        "WhatsApp"
+    };
+    let pictures: Vec<&Value> = inbound
+        .attachments
+        .iter()
+        .filter(|file| {
+            super::pictures::is_picture(file)
+                && file.get("tooLarge").and_then(Value::as_bool) != Some(true)
+        })
+        .collect();
+    for (index, file) in pictures.iter().enumerate() {
+        if index >= crate::images::PER_MESSAGE {
+            found.failures.push(format!(
+                "{} more pictures were not read. Nod reads at most {} pictures with one message.",
+                pictures.len() - index,
+                crate::images::PER_MESSAGE
+            ));
+            break;
+        }
+        let name = crate::images::picture_name(&pointer_text(file, "/name"));
+        let bytes = if inbound.provider == "telegram" {
+            telegram_picture_bytes(doc, &pointer_text(file, "/fileId"))
+        } else {
+            whatsapp_picture_bytes(doc, &pointer_text(file, "/mediaId"))
+        };
+        match bytes.and_then(|bytes| crate::images::prepare(&bytes)) {
+            Ok(prepared) => {
+                let caption = format!("Picture \"{name}\" the owner sent from {service}");
+                found
+                    .markers
+                    .push(crate::images::register(&prepared, &name, &caption));
+            }
+            Err(reason) => found.failures.push(format!(
+                "The picture \"{name}\" could not be read: {reason}"
+            )),
+        }
+    }
+    found
+}
+
 fn media_note(inbound: &Inbound) -> String {
     if inbound
         .attachments
@@ -3167,15 +3295,26 @@ fn safe_reply_text(reply: &str) -> String {
     }
 }
 
-fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: &Inbound) {
+fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, inbound: &Inbound) {
     let channel = conversation_for(inbound);
-    let reply = if inbound.text.trim().is_empty() && !inbound.attachments.is_empty() {
-        media_note(inbound)
+    let pictures = inbound_pictures(doc, inbound);
+    let mut body = vec![inbound.text.clone()];
+    body.extend(pictures.markers.iter().cloned());
+    body.extend(pictures.failures.iter().map(|line| format!("[{line}]")));
+    let reply = if inbound.text.trim().is_empty()
+        && pictures.markers.is_empty()
+        && !inbound.attachments.is_empty()
+    {
+        if pictures.failures.is_empty() {
+            media_note(inbound)
+        } else {
+            pictures.failures.join(" ")
+        }
     } else {
         answer_channel(
             store,
             live,
-            &inbound.text,
+            body.join("\n").trim(),
             &channel,
             inbound.reply_to.as_deref(),
             inbound.forwarded,
@@ -5214,5 +5353,154 @@ mod tests {
         crate::api::usage::test_support::reach_limit(&store);
         assert_eq!(answer(), "A short answer.");
         assert!(requests.lock().unwrap()[1].contains("$25"));
+    }
+    fn synthetic_png() -> Vec<u8> {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(60, 40, |x, y| {
+            image::Rgb([x as u8, y as u8, 90])
+        }));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn mock_routes(
+        routes: Vec<(&'static str, &'static str, Vec<u8>)>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        PROVIDER_MOCK.with(|mock| *mock.borrow_mut() = Some(base));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        thread::spawn(move || {
+            for _ in 0..routes.len() {
+                let Ok(Some(request)) = server.recv_timeout(StdDuration::from_secs(5)) else {
+                    return;
+                };
+                let url = request.url().to_string();
+                log.lock().unwrap().push(url.clone());
+                let found = routes.iter().find(|(path, _, _)| url.contains(path));
+                let response = match found {
+                    Some((_, kind, body)) => tiny_http::Response::from_data(body.clone())
+                        .with_header(tiny_http::Header::from_bytes("Content-Type", *kind).unwrap()),
+                    None => tiny_http::Response::from_data(Vec::new()).with_status_code(404),
+                };
+                let _ = request.respond(response);
+            }
+        });
+        seen
+    }
+
+    fn picture_message(provider: &str, file: Value) -> Inbound {
+        Inbound {
+            provider: provider.to_string(),
+            attachments: vec![file],
+            ..queued_target()
+        }
+    }
+
+    #[test]
+    fn a_telegram_photo_is_downloaded_resized_and_handed_to_the_model_as_outside_content() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "photo.jpg", "mimeType": "image/jpeg", "size": 900, "fileId": "AgAD-1" }),
+        );
+        let found = inbound_pictures(&doc, &inbound);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.markers.len(), 1);
+        let picture = crate::images::openai_content(&found.markers[0]);
+        assert_eq!(picture[0]["type"], "text");
+        assert!(
+            picture[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("the owner sent from Telegram")
+        );
+        assert_eq!(picture[1]["type"], "image_url");
+        let urls = seen.lock().unwrap().clone();
+        assert!(urls[0].ends_with("/getFile"));
+        assert!(urls[1].contains("/file/bot") && urls[1].ends_with("photos/file_1.jpg"));
+    }
+
+    #[test]
+    fn a_whatsapp_image_is_looked_up_then_downloaded_with_the_saved_token() {
+        let store = Store::open_in_memory().unwrap();
+        configure_whatsapp(&store);
+        let doc = config(&store, "whatsapp").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/v25.0/9988",
+                "application/json",
+                br#"{"url":"https://graph.facebook.com/media/blob-9988"}"#.to_vec(),
+            ),
+            ("/media/blob-9988", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "whatsapp",
+            json!({ "name": "image.jpg", "mimeType": "image/jpeg", "size": 900, "mediaId": "9988" }),
+        );
+        let found = inbound_pictures(&doc, &inbound);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.markers.len(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_picture_the_channel_cannot_deliver_is_reported_with_its_reason_not_sent_blind() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let mut heic = vec![0, 0, 0, 24];
+        heic.extend_from_slice(b"ftypheic");
+        heic.extend_from_slice(&[0; 32]);
+        mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_2.heic"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/heic", heic),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "IMG_1.heic", "mimeType": "image/heic", "size": 900, "fileId": "AgAD-2" }),
+        );
+        let found = inbound_pictures(&doc, &inbound);
+        assert!(found.markers.is_empty());
+        assert!(
+            found.failures[0].contains("no HEIC reader"),
+            "{:?}",
+            found.failures
+        );
+        let tiny = picture_message(
+            "telegram",
+            json!({ "name": "huge.png", "mimeType": "image/png", "size": 1, "tooLarge": true, "fileId": "x" }),
+        );
+        let skipped = inbound_pictures(&doc, &tiny);
+        assert!(skipped.markers.is_empty() && skipped.failures.is_empty());
+        let unsafe_path = mock_routes(vec![(
+            "/getFile",
+            "application/json",
+            br#"{"ok":true,"result":{"file_path":"../etc/passwd"}}"#.to_vec(),
+        )]);
+        let blocked = inbound_pictures(
+            &doc,
+            &picture_message(
+                "telegram",
+                json!({ "name": "a.png", "mimeType": "image/png", "size": 1, "fileId": "AgAD-3" }),
+            ),
+        );
+        assert!(blocked.failures[0].contains("unusable file path"));
+        assert_eq!(unsafe_path.lock().unwrap().len(), 1);
     }
 }
