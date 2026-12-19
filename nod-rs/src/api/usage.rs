@@ -3139,6 +3139,7 @@ mod tests {
                 provider: "openai".to_string(),
                 model_id: "gpt-4o-mini".to_string(),
                 switched_from: None,
+                route: Default::default(),
                 paused: None,
                 input_tokens: 120,
                 output_tokens: 45,

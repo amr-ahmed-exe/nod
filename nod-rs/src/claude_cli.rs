@@ -1207,6 +1207,10 @@ impl Assembler {
         )
     }
 
+    pub fn started(&self) -> bool {
+        self.blocks.iter().any(|block| !block.is_null())
+    }
+
     pub fn is_complete(&self) -> bool {
         self.stopped || self.error.is_some()
     }

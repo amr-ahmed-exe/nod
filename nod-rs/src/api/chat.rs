@@ -676,6 +676,7 @@ pub(super) fn continue_after_run(
 }
 
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
+    let received_at = Instant::now();
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
     let audio_caption = ctx
@@ -1461,11 +1462,12 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         }));
                     }
                 }
-                if let Some(previous) = outcome.switched_from.as_deref() {
-                    tracker.advance(&format!(
-                        "Switched to backup model {} (from {previous})",
-                        outcome.model_id
-                    ));
+                let own = outcome
+                    .route
+                    .sent_at
+                    .map(|sent| sent.saturating_duration_since(received_at));
+                if let Some(note) = super::model_health::note(&outcome.route, own) {
+                    super::model_health::keep_note(&worker_turn, note);
                 }
                 super::usage::record_llm_usage(
                     worker_store.as_ref(),
@@ -4710,12 +4712,16 @@ fn complete_turn_for_bot(
 ) {
     let plan = super::plan::take(target.turn_id);
     let receipt = super::receipt::of(store, target.turn_id);
+    let model_note = super::model_health::take_note(target.turn_id);
     let attach = |message: &mut Value| {
         if !plan.is_empty() {
             message["plan"] = json!(plan);
         }
         if let Some(receipt) = &receipt {
             message["receipt"] = receipt.clone();
+        }
+        if let Some(note) = &model_note {
+            message["modelNote"] = note.view();
         }
     };
     if store.exists("stopped-turns", target.turn_id) {

@@ -1,3 +1,4 @@
+use super::text;
 use super::{
     Ctx, Reply, configuration, models_view, preferences_state, session_state, session_view,
 };
@@ -112,6 +113,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if method == "PUT" && path == "/api/models/backups" {
         return Some(model_backups(ctx));
+    }
+    if method == "POST" && path == "/api/models/health" {
+        return Some(model_health_check(ctx));
     }
     if method == "GET" && path == "/api/models/azure" {
         return Some(Reply::ok(json!({ "models": azure_models() })));
@@ -535,6 +539,19 @@ fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
         item["pricing"] = pricing.clone();
     }
     item
+}
+
+fn model_health_check(ctx: &Ctx) -> Reply {
+    let connection_id = text(&ctx.body, "connectionId");
+    let model_id = text(&ctx.body, "modelId");
+    if connection_id.is_empty() || model_id.is_empty() {
+        return Reply::error(400, "Choose a model to check.");
+    }
+    let model = super::model_health::key(&connection_id, &model_id);
+    let error = super::model_health::check(ctx.store, &connection_id, &model_id).err();
+    let mut state = models_view(ctx.store);
+    state["checked"] = json!({ "key": model, "error": error });
+    Reply::ok(state)
 }
 
 fn model_backups(ctx: &Ctx) -> Reply {
