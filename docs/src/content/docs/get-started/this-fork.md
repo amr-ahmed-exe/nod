@@ -23,22 +23,23 @@ Nothing is measured against upstream for speed or quality. For the memory figure
 
 ## Features and where to read about them
 
-| Feature                                                                               | Read                                                                                                         |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Bots, rooms, per-bot apps, skills and memory modes                                    | [Bots](/use/bots/)                                                                                           |
-| One browser profile for each bot, a window for each session                           | [Sandbox and browser isolation](/how-it-works/sandbox-and-browser/#one-browser-per-bot-a-window-per-session) |
-| Learned and added skills                                                              | [Skills](/use/skills/), [How skills work](/how-it-works/skills/)                                             |
-| Memory notes, background learning and the recall brief                                | [Memory](/use/memory/), [How memory works](/how-it-works/memory/)                                            |
-| First ideas after setup                                                               | [Your first conversation](/get-started/first-conversation/)                                                  |
-| Schedules, one schedule model and task hand-off                                       | [Schedules](/use/schedules/), [Task sessions](/how-it-works/task-sessions/)                                  |
-| Claude plan through the local Claude Code program                                     | [Connect a model](/connect/models/)                                                                          |
-| Presentation cards, such as compare, draft, chart, map and flights                    | [Workspace and files](/use/workspace/)                                                                       |
-| Approvals you answer by typing in chat, Telegram or WhatsApp                          | [Approvals](/trust/approvals/)                                                                               |
-| One trust module for apps, browser and Nod's own settings                             | [Approvals](/trust/approvals/), [Security model](/trust/security-model/)                                     |
-| Channel outbox with retry states                                                      | [Telegram and WhatsApp](/use/channels/)                                                                      |
-| Job search: postings, companies, CVs, LinkedIn helper, automatic apply, weekly report | [Job search](/use/job-search/)                                                                               |
-| Artifacts and pages                                                                   | [Pages](/use/pages/)                                                                                         |
-| Light, dark, AMOLED, semi-AMOLED and Catppuccin Mocha themes                          | [Chat](/use/chat/)                                                                                           |
+| Feature                                                                                    | Read                                                                                                         |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Bots, rooms, per-bot apps, skills and memory modes                                         | [Bots](/use/bots/)                                                                                           |
+| One browser profile for each bot, a window for each session                                | [Sandbox and browser isolation](/how-it-works/sandbox-and-browser/#one-browser-per-bot-a-window-per-session) |
+| Browser handoff, sign-in with a saved login, and file download and upload in Nod's browser | [Nod's browser](/use/browser/), [Vault](/trust/vault/#sign-in-with-a-saved-login)                            |
+| Learned and added skills                                                                   | [Skills](/use/skills/), [How skills work](/how-it-works/skills/)                                             |
+| Memory notes, background learning and the recall brief                                     | [Memory](/use/memory/), [How memory works](/how-it-works/memory/)                                            |
+| First ideas after setup                                                                    | [Your first conversation](/get-started/first-conversation/)                                                  |
+| Schedules, one schedule model and task hand-off                                            | [Schedules](/use/schedules/), [Task sessions](/how-it-works/task-sessions/)                                  |
+| Claude plan through the local Claude Code program                                          | [Connect a model](/connect/models/)                                                                          |
+| Presentation cards, such as compare, draft, chart, map and flights                         | [Workspace and files](/use/workspace/)                                                                       |
+| Approvals you answer by typing in chat, Telegram or WhatsApp                               | [Approvals](/trust/approvals/)                                                                               |
+| One trust module for apps, browser and Nod's own settings                                  | [Approvals](/trust/approvals/), [Security model](/trust/security-model/)                                     |
+| Channel outbox with retry states                                                           | [Telegram and WhatsApp](/use/channels/)                                                                      |
+| Job search: postings, companies, CVs, LinkedIn helper, automatic apply, weekly report      | [Job search](/use/job-search/)                                                                               |
+| Artifacts and pages                                                                        | [Pages](/use/pages/)                                                                                         |
+| Light, dark, AMOLED, semi-AMOLED and Catppuccin Mocha themes                               | [Chat](/use/chat/)                                                                                           |
 
 ## What is not here
 

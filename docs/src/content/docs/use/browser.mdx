@@ -1,6 +1,6 @@
 ---
 title: Nod's browser
-description: What Nod can read and do in its private browser, and when it asks you before a step.
+description: What Nod can read and do in its private browser, when it hands the browser to you, signs in with a saved login or moves a file, and when it asks first.
 sidebar:
   order: 5
 ---
@@ -39,12 +39,36 @@ For your own account data, such as mail, pull requests or a calendar, Nod uses a
 
 Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
+## Hand the browser to you
+
+Some steps only you can do: sign in with a passkey, solve a CAPTCHA, or confirm a code sent to your phone or email. Nod never solves or bypasses a CAPTCHA. When it reaches one, it writes a short plain instruction in the chat, and the chat shows Nod's browser right there. You click and type in it as in any browser. Nod's turn pauses while you do, and **Return to Nod** gives the browser back. Nod then takes a snapshot, checks whether the step worked, and carries on. **Cancel** closes the browser without resuming Nod, and you tell Nod what to do next in chat.
+
+What you click and type in the browser goes only to the page. Nod doesn't read it, and it never reaches the model as text. The note that resumes Nod comes from Nod itself, not from you, so it doesn't count as your words: a later step that needs your say-so asks again on a card.
+
+A handoff ends when you return the browser or cancel, press **Stop**, send a new message, start a new chat or leave it for 30 minutes. A second click on **Return to Nod** resumes Nod only once. A handoff works only in work you started in the Nod app. A schedule, a background task, a helper bot or a message from a phone chat can't hand the browser over; Nod says what you have to do by hand instead.
+
+If you save a login you typed in a handoff, **Save login to Vault** appears after you return the browser. Nod's browser keeps the session for that bot, so a site you signed in to stays signed in for the bot's later chats.
+
+## Sign in with a saved login
+
+Nod can sign in with a login you saved in [Vault](/trust/vault/). It takes a snapshot, picks the fields and types the saved details into the page itself. The model never sees the username, password or code, and the page snapshot afterwards hides what was typed. If the login has an authenticator key, Nod can also type the current one-time code.
+
+- **A card every time.** A card names the site and the saved login. **Allow once** types the details once. The card is skipped only when your own message in this request names the site, such as "sign in to GitHub".
+- **Exact address only.** The login is used only on a page whose address matches the saved one exactly, with the same scheme, host and port. A lookalike address, another subdomain or a field inside a frame from another site is refused, and nothing is typed.
+- **Once per step.** Nod uses a login once for each step in a request. If it fails, Nod hands the browser to you instead of trying again.
+- **Only in the app.** It works only in work you started in the Nod app. A schedule, a background task, a helper bot or a phone chat can't sign in. A passkey can't be used.
+
+## Download and upload files
+
+- **Download.** Nod saves a public file into the chat's private workspace under `attachments/` and tells the model its name, type and size. A control that downloads a file asks on a card first; a plain address needs no card, but it must be an address you wrote or a search or page showed. The file counts as outside content and private data. Nod can't run it, and it is not attached to the chat until Nod shares it.
+- **Upload.** Nod puts one file from the workspace into a file field after a card names the file, its size, its SHA-256 hash and the field. If the file changed after you saw the card, nothing is sent. Hidden files, key files and executables are refused.
+- Each file can be up to 32 MiB. A scheduled or background run can download from an address but can't click a download control or upload.
+
 ## What this build doesn't do
 
-- It doesn't download or upload files.
-- It doesn't sign in, use or save a login, reuse a saved browser session, or handle a passkey.
-- It asks you before entering text into a field. Nod's browser rules forbid passwords, one-time codes, card numbers and other secrets, and it refuses a selector that looks like one. The card shows the exact text, so deny a step that contains a secret, and never paste a secret into chat.
-- It doesn't take over a page for you to click and type in. You can do that step in your own browser.
+- It doesn't reuse a saved browser session across bots, or handle a passkey for you.
+- It asks you before entering text into a field. Nod's browser rules forbid passwords, one-time codes, card numbers and other secrets, and it refuses a selector that looks like one. The card shows the exact text, so deny a step that contains a secret, and never paste a secret into chat. A saved login goes in only through sign-in above.
+- It doesn't pay with a saved card. See [Payments](/trust/payments/).
 - It doesn't change a page from a scheduled or background run. Those runs can open and read public pages, wait and take screenshots; a change waits for you in chat.
 - It doesn't reach localhost, private networks, link-local addresses, cloud metadata services, or an address with embedded credentials.
 - Up to four pages can be open at once. Starting another can close the least recently used page.
@@ -57,7 +81,7 @@ A screenshot shows the page as it was at that moment, not a live view. It's for 
 
 The browser keeps its own cookies and local storage on Nod's computer, in a profile that belongs to one bot. Every chat, task and scheduled run of that bot shares it, and no other bot can see it. The main Nod has its own profile too. They are not your browser's cookies. Clearing this browser's data does not clear your browser, and signing in on your browser does not sign in Nod.
 
-A page can see the address Nod opened and anything Nod types there. Nod types only what you approve in a browser card.
+A page can see the address Nod opened and anything Nod types there. Nod types only what you approve in a browser card, or the saved login you allow on a sign-in card.
 
 ## Related resources
 
