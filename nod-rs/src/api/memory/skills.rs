@@ -1125,7 +1125,9 @@ pub(crate) fn index(store: &Store) -> Vec<Value> {
         .iter()
         .filter_map(|row| row.get("name").and_then(Value::as_str).map(str::to_string))
         .collect();
-    let mut rows: Vec<Value> = read_skills(store, owner, None)
+    let saved = read_skills(store, owner, None);
+    let saved_names: Vec<String> = saved.iter().map(|skill| skill.name.clone()).collect();
+    let mut rows: Vec<Value> = saved
         .into_iter()
         .filter(|skill| !skill.stale && !taken.contains(&skill.name))
         .map(|skill| {
@@ -1136,15 +1138,9 @@ pub(crate) fn index(store: &Store) -> Vec<Value> {
             json!({ "name": skill.name, "description": description })
         })
         .chain(added)
-        .chain(builtin::index(
-            store,
-            &read_skills(store, owner, None)
-                .into_iter()
-                .map(|skill| skill.name)
-                .collect::<Vec<_>>(),
-        ))
         .collect();
     rows.sort_by_key(|row| text(row, "name"));
+    rows.extend(builtin::index(store, &saved_names));
     rows
 }
 

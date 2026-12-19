@@ -4,15 +4,44 @@ use std::sync::OnceLock;
 const OFF: &str = "builtin_skills_off";
 const TURNED_OFF: &str =
     "This built-in skill is turned off. The owner can turn it on in Settings, Skills.";
-const SOURCES: [&str; 8] = [
+const SOURCES: &[&str] = &[
     include_str!("builtin/morning-brief.md"),
     include_str!("builtin/inbox-triage.md"),
-    include_str!("builtin/meeting-prep.md"),
-    include_str!("builtin/compare-and-decide.md"),
     include_str!("builtin/price-watch.md"),
-    include_str!("builtin/document-from-request.md"),
+    include_str!("builtin/deal-and-coupon-finder.md"),
+    include_str!("builtin/travel-plan.md"),
+    include_str!("builtin/fare-watch.md"),
+    include_str!("builtin/bill-and-subscription-tracker.md"),
+    include_str!("builtin/important-mail-watch.md"),
+    include_str!("builtin/meeting-prep.md"),
     include_str!("builtin/chase-follow-up.md"),
     include_str!("builtin/weekly-review.md"),
+    include_str!("builtin/document-from-request.md"),
+    include_str!("builtin/compare-and-decide.md"),
+    include_str!("builtin/job-hunt.md"),
+    include_str!("builtin/networking-outreach.md"),
+    include_str!("builtin/meeting-notes-to-tasks.md"),
+    include_str!("builtin/contract-review.md"),
+    include_str!("builtin/presentation-from-notes.md"),
+    include_str!("builtin/data-cleanup-and-analysis.md"),
+    include_str!("builtin/social-posting-plan.md"),
+    include_str!("builtin/content-repurposing.md"),
+    include_str!("builtin/course-finder.md"),
+    include_str!("builtin/event-and-hackathon-finder.md"),
+    include_str!("builtin/scholarship-and-grant-finder.md"),
+    include_str!("builtin/learning-plan.md"),
+    include_str!("builtin/repo-work.md"),
+    include_str!("builtin/fix-failing-ci.md"),
+    include_str!("builtin/pull-request-review.md"),
+    include_str!("builtin/issue-triage.md"),
+    include_str!("builtin/dependency-security-check.md"),
+    include_str!("builtin/script-and-automation.md"),
+    include_str!("builtin/build-and-share-site.md"),
+    include_str!("builtin/repo-watch.md"),
+    include_str!("builtin/research-report.md"),
+    include_str!("builtin/topic-monitor.md"),
+    include_str!("builtin/news-digest.md"),
+    include_str!("builtin/page-change-watch.md"),
 ];
 
 pub(crate) struct Builtin {
@@ -84,7 +113,8 @@ pub(crate) fn index(store: &Store, shadowed: &[String]) -> Vec<Value> {
         .map(|skill| {
             json!({
                 "name": skill.name,
-                "description": format!("{} (built-in skill)", skill.description)
+                "description": skill.description,
+                "builtIn": true
             })
         })
         .collect()
@@ -141,7 +171,7 @@ mod tests {
         for (skill, source) in all().iter().zip(SOURCES) {
             assert!(names.insert(skill.name.clone()), "{}", skill.name);
             assert!(source.lines().count() < 60, "{}", skill.name);
-            assert!(skill.description.chars().count() <= SKILL_DESCRIPTION_CHARS);
+            assert!(skill.description.chars().count() <= 110, "{}", skill.name);
             assert!(skill.body.chars().count() <= SKILL_CHARS);
             assert!(source.is_ascii(), "{}", skill.name);
             for text in [&skill.description, &skill.body] {
@@ -171,7 +201,7 @@ mod tests {
         assert!(
             index(&store, &[])
                 .iter()
-                .all(|row| text(row, "description").ends_with("(built-in skill)"))
+                .all(|row| row.get("builtIn") == Some(&json!(true)))
         );
         store
             .put(OFF, "weekly-review", &json!({ "name": "weekly-review" }))
@@ -193,11 +223,12 @@ mod tests {
                 .iter()
                 .any(|row| text(row, "name") == "weekly-review")
         );
-        assert!(
-            !list(&store, &[])[all().len() - 1]["enabled"]
-                .as_bool()
-                .unwrap()
-        );
+        let listed = list(&store, &[]);
+        let weekly = listed
+            .iter()
+            .find(|row| text(row, "name") == "weekly-review")
+            .unwrap();
+        assert!(!weekly["enabled"].as_bool().unwrap());
     }
 
     #[test]
