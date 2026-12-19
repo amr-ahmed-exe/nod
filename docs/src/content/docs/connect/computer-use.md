@@ -19,6 +19,7 @@ The Rust desktop host runs the window, the local server and the private Linux co
 
 ## Related resources
 
+- [Your Chrome browser](/connect/personal-chrome/) (not active yet)
 - [Nod's browser](/use/browser/)
 - [Workspace](/use/workspace/)
 - [Local files](/connect/local-files/)
