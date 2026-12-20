@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   describeModelHealth,
-  describeModelLoad,
+  describeModelHealthRule,
   modelHealthKey,
   type ModelHealth as Health,
 } from '../../shared/model-health';
@@ -36,8 +36,12 @@ export function ModelHealthSection() {
   const refresh = useRef(models.refresh);
   refresh.current = models.refresh;
   useEffect(() => {
-    const timer = setInterval(() => void refresh.current(), 60000);
-    return () => clearInterval(timer);
+    const soon = setTimeout(() => void refresh.current(), 3000);
+    const timer = setInterval(() => void refresh.current(), 15000);
+    return () => {
+      clearTimeout(soon);
+      clearInterval(timer);
+    };
   }, []);
   if (!data?.selection) return null;
   const rows: ModelSelection[] = [data.selection];
@@ -69,7 +73,6 @@ export function ModelHealthSection() {
           const connection = data.connections.find((item) => item.id === row.connectionId);
           const health: Health | undefined = data.health?.[key];
           const state = describeModelHealth(health, clock);
-          const load = describeModelLoad(data.load?.[key]);
           const failed = data.checked?.key === key ? data.checked.error : null;
           return (
             <li className="model-health-row" key={key} data-tone={state.tone}>
@@ -79,10 +82,7 @@ export function ModelHealthSection() {
                   {index === 0 ? 'Chat model' : `Backup ${index}`}
                   {connection ? ` · ${modelProviderNames[connection.provider]}` : ''}
                 </span>
-                <span>
-                  {sightLabel(choice, data.sight?.[key])}
-                  {load && ` · ${load}`}
-                </span>
+                <span>{sightLabel(choice, data.sight?.[key])}</span>
               </div>
               <div className="model-health-state">
                 <span className="model-health-label" role="status">
@@ -120,6 +120,7 @@ export function ModelHealthSection() {
           one above.
         </p>
       )}
+      <p className="model-health-note">{describeModelHealthRule(data.healthRule)}</p>
       <p className="model-health-note">
         Check now sends one tiny request, and a tiny test picture when Nod doesn’t know yet if the
         model reads pictures. It only runs when you click it.

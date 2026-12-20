@@ -1,4 +1,25 @@
-export type ModelHealthStatus = 'working' | 'slow' | 'capacity' | 'failing' | 'unknown';
+export type ModelHealthStatus =
+  | 'fast'
+  | 'normal'
+  | 'slow'
+  | 'full'
+  | 'stale'
+  | 'capacity'
+  | 'failing'
+  | 'unknown';
+
+export interface ModelHealthRule {
+  fastMs: number;
+  slowMs: number;
+  recentMinutes: number;
+  recentReplies: number;
+}
+
+export interface ModelProviderLoad {
+  state: 'idle' | 'busy' | 'full' | 'unknown';
+  percent: number | null;
+  ageSeconds: number;
+}
 
 export type ModelHealthKind =
   | 'at_capacity'
@@ -13,7 +34,12 @@ export type ModelHealthKind =
 export interface ModelHealth {
   status: ModelHealthStatus;
   samples: number;
+  recentReplies: number;
   firstWordMs: number | null;
+  lastFirstWordMs: number | null;
+  earlierFirstWordMs: number | null;
+  cause?: 'busy' | 'full' | 'calm';
+  provider?: ModelProviderLoad;
   tokensPerSecond: number | null;
   limitMs: number;
   checkedAt?: string;
@@ -55,15 +81,44 @@ const failureLabels: Record<ModelHealthKind, string> = {
   too_slow: 'Too slow to start',
 };
 
+export function agoLabel(from: string, now: number) {
+  const seconds = Math.max(0, Math.round((now - new Date(from).getTime()) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
+
+function loadLabel(provider: ModelProviderLoad | undefined) {
+  if (!provider || provider.state === 'unknown') return '';
+  const percent = provider.percent === null ? '' : ` (${Math.round(provider.percent)} %)`;
+  const word = provider.state === 'full' ? 'full' : provider.state === 'busy' ? 'busy' : 'idle';
+  const age =
+    provider.ageSeconds < 5
+      ? 'just now'
+      : provider.ageSeconds < 90
+        ? `${provider.ageSeconds} s ago`
+        : `${Math.round(provider.ageSeconds / 60)} min ago`;
+  return `Provider ${word}${percent}, read ${age}`;
+}
+
+export function describeModelHealthRule(rule: ModelHealthRule | undefined) {
+  if (!rule) return '';
+  const fast = secondsLabel(rule.fastMs);
+  const slow = secondsLabel(rule.slowMs);
+  return `Fast starts in under ${fast}, Normal in ${fast} to ${slow}, Slow in ${slow} or more. The colour follows the typical (median) start of up to ${rule.recentReplies} replies from the last ${rule.recentMinutes} minutes, plus the provider’s load when it publishes one.`;
+}
+
 export function describeModelHealth(
   health: ModelHealth | undefined,
   clock: (iso: string) => string,
+  now: number = Date.now(),
 ): { label: string; detail: string; tone: 'good' | 'warn' | 'bad' | 'quiet' } {
-  const typical = health?.firstWordMs
-    ? `Usually starts in ${secondsLabel(health.firstWordMs)}`
-    : '';
   if (!health || health.status === 'unknown')
     return { label: 'Not used yet', detail: 'Nod has no times for this model yet.', tone: 'quiet' };
+  const ago = health.checkedAt ? agoLabel(health.checkedAt, now) : '';
   if (health.status === 'capacity') {
     const kind = health.kind === 'rate_limited' ? 'Rate limited' : 'At capacity';
     return {
@@ -78,6 +133,40 @@ export function describeModelHealth(
       detail: health.reason ?? '',
       tone: 'bad',
     };
-  if (health.status === 'slow') return { label: 'Slow', detail: typical, tone: 'warn' };
-  return { label: 'Working', detail: typical, tone: 'good' };
+  const provider = loadLabel(health.provider);
+  if (health.status === 'stale') {
+    const earlier = health.earlierFirstWordMs
+      ? `Earlier it started in ${secondsLabel(health.earlierFirstWordMs)}, ${ago}.`
+      : '';
+    return {
+      label: 'Not checked recently',
+      detail: [earlier, provider, 'Check now to see how it is.'].filter(Boolean).join(' · '),
+      tone: 'quiet',
+    };
+  }
+  const last =
+    health.lastFirstWordMs === null
+      ? ''
+      : `Last start ${secondsLabel(health.lastFirstWordMs)}, ${ago}`;
+  const count = `${health.recentReplies} ${health.recentReplies === 1 ? 'reply' : 'replies'}`;
+  const detail = [last, `typical ${secondsLabel(health.firstWordMs ?? 0)} over ${count}`, provider]
+    .filter(Boolean)
+    .join(' · ');
+  const percent =
+    health.provider?.percent === null || health.provider?.percent === undefined
+      ? ''
+      : ` (${Math.round(health.provider.percent)} %)`;
+  if (health.status === 'full') return { label: 'Provider is full', detail, tone: 'warn' };
+  if (health.status === 'slow') {
+    const label =
+      health.cause === 'full'
+        ? `Slow: the provider is full${percent}`
+        : health.cause === 'busy'
+          ? `Slow: the provider is busy${percent}`
+          : health.cause === 'calm'
+            ? 'Slow, and the provider does not look busy'
+            : 'Slow';
+    return { label, detail, tone: 'warn' };
+  }
+  return { label: health.status === 'fast' ? 'Fast' : 'Normal', detail, tone: 'good' };
 }

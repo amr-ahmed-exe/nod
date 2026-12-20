@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-const FRESH: Duration = Duration::from_secs(60);
+const FRESH: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(300);
 const USABLE: Duration = Duration::from_secs(300);
 const CONNECT: Duration = Duration::from_secs(2);
 const READ: Duration = Duration::from_secs(3);
 const MAX_BODY: usize = 262_144;
-const AT_CAPACITY: f64 = 90.0;
+pub const AT_CAPACITY: f64 = 90.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Load {
@@ -148,7 +148,6 @@ fn read(connection: &Value, mut reading: Reading, base: &str) {
     reading.loads = fetch(base, &key);
 }
 
-#[cfg(test)]
 pub fn refresh(connection: &Value) {
     if let Some((reading, base)) = claim(connection) {
         read(connection, reading, &base);
@@ -209,20 +208,27 @@ pub fn forget_others(connections: &[Value]) {
     locked().retain(|id, _| live.contains(id.as_str()));
 }
 
-fn known(connection_id: &str) -> Option<HashMap<String, Load>> {
+fn known(connection_id: &str) -> Option<(HashMap<String, Load>, Duration)> {
     let held = locked();
     let slot = held.get(connection_id)?;
-    slot.at
-        .is_some_and(|at| at.elapsed() < USABLE)
-        .then(|| slot.loads.clone())
-        .flatten()
+    let age = slot.at?.elapsed();
+    (age < USABLE).then(|| slot.loads.clone().map(|loads| (loads, age)))?
+}
+
+pub fn published(connection_id: &str, model_id: &str) -> Option<super::model_health::Provider> {
+    let (loads, age) = known(connection_id)?;
+    let load = loads.get(&model_id.to_ascii_lowercase())?;
+    Some(super::model_health::Provider::new(
+        load.state,
+        load.percent,
+        age,
+    ))
 }
 
 pub fn at_capacity(connection: &Value, model_id: &str) -> bool {
     base_of(connection).is_some()
-        && known(text(connection, "id"))
-            .and_then(|loads| loads.get(&model_id.to_ascii_lowercase()).cloned())
-            .is_some_and(|load| load.state == "full")
+        && published(text(connection, "id"), model_id)
+            .is_some_and(|provider| provider.is_full())
 }
 
 pub fn overlay(store: &Store, state: &mut Value) {
@@ -239,7 +245,7 @@ pub fn overlay(store: &Store, state: &mut Value) {
             continue;
         }
         let id = text(connection, "id");
-        if let Some(loads) = known(id) {
+        if let Some((loads, age)) = known(id) {
             for model in connection
                 .get("models")
                 .and_then(Value::as_array)
@@ -250,7 +256,7 @@ pub fn overlay(store: &Store, state: &mut Value) {
                 if let Some(load) = loads.get(&model_id.to_ascii_lowercase()) {
                     found.insert(
                         format!("{id}:{model_id}"),
-                        json!({ "percent": load.percent, "state": load.state }),
+                        json!({ "percent": load.percent, "state": load.state, "ageSeconds": age.as_secs() }),
                     );
                 }
             }

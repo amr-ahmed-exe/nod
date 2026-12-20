@@ -17,8 +17,11 @@ const CEILING: Duration = Duration::from_secs(120);
 const UNKNOWN: Duration = Duration::from_secs(30);
 const CHECK_LIMIT: Duration = Duration::from_secs(45);
 const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
-const SLOW_MS: u64 = 15_000;
-const NOTE_MS: u64 = 10_000;
+pub const FAST_MS: u64 = 5_000;
+pub const SLOW_MS: u64 = 15_000;
+pub const RECENT_MINUTES: i64 = 30;
+pub const RECENT_REPLIES: usize = 10;
+const RECENT_MS: i64 = RECENT_MINUTES * 60_000;
 const BODY_SCAN: usize = 4_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,6 +499,7 @@ struct Trouble {
 struct Model {
     samples: VecDeque<Taken>,
     trouble: Option<Trouble>,
+    since: Option<i64>,
 }
 
 #[derive(Default)]
@@ -525,7 +529,111 @@ fn clock() -> i64 {
 fn median<T: Copy + PartialOrd>(values: &[T]) -> Option<T> {
     let mut sorted = values.to_vec();
     sorted.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-    sorted.get(sorted.len() / 2).copied()
+    sorted.get(sorted.len().saturating_sub(1) / 2).copied()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    Fast,
+    Normal,
+    Slow,
+}
+
+impl Pace {
+    pub fn of(first_word_ms: u64) -> Self {
+        if first_word_ms >= SLOW_MS {
+            Pace::Slow
+        } else if first_word_ms >= FAST_MS {
+            Pace::Normal
+        } else {
+            Pace::Fast
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Pace::Fast => "fast",
+            Pace::Normal => "normal",
+            Pace::Slow => "slow",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Provider {
+    state: &'static str,
+    percent: Option<f64>,
+    age: Duration,
+}
+
+impl Provider {
+    pub fn new(state: &'static str, percent: Option<f64>, age: Duration) -> Self {
+        Self {
+            state,
+            percent,
+            age,
+        }
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.state == "full"
+            || self
+                .percent
+                .is_some_and(|percent| percent >= super::model_load::AT_CAPACITY)
+    }
+
+    fn known(&self) -> bool {
+        self.state != "unknown"
+    }
+
+    fn view(&self) -> Value {
+        json!({
+            "state": self.state,
+            "percent": self.percent,
+            "ageSeconds": self.age.as_secs()
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Judgement {
+    pub status: &'static str,
+    pub cause: Option<&'static str>,
+}
+
+pub fn judge(recent: &[u64], provider: Option<&Provider>) -> Judgement {
+    let Some(typical) = median(recent) else {
+        return Judgement {
+            status: "stale",
+            cause: None,
+        };
+    };
+    let provider = provider.filter(|provider| provider.known());
+    if Pace::of(typical) == Pace::Slow {
+        let cause = provider.map(|provider| {
+            if provider.is_full() {
+                "full"
+            } else if provider.state == "busy" {
+                "busy"
+            } else {
+                "calm"
+            }
+        });
+        return Judgement {
+            status: "slow",
+            cause,
+        };
+    }
+    if provider.is_some_and(Provider::is_full) {
+        return Judgement {
+            status: "full",
+            cause: None,
+        };
+    }
+    Judgement {
+        status: Pace::of(typical).id(),
+        cause: None,
+    }
 }
 
 impl Model {
@@ -546,14 +654,28 @@ impl Model {
         Duration::from_millis(recent[at].saturating_mul(3)).clamp(FLOOR, CEILING)
     }
 
+    fn recent(&self, at: i64) -> Vec<(i64, u64)> {
+        let from = self.since.unwrap_or(i64::MIN).max(at - RECENT_MS);
+        let mut recent: Vec<(i64, u64)> = self
+            .samples
+            .iter()
+            .filter(|taken| taken.at >= from && taken.at <= at)
+            .filter_map(|taken| Some((taken.at, taken.sample.first_word_ms?)))
+            .collect();
+        let extra = recent.len().saturating_sub(RECENT_REPLIES);
+        recent.drain(..extra);
+        recent
+    }
+
     fn cooling(&self, at: i64) -> Option<Duration> {
         let until = self.trouble.as_ref()?.until?;
         (until > at).then(|| Duration::from_millis((until - at) as u64))
     }
 
-    fn view(&self, at: i64) -> Value {
-        let words = self.first_words();
-        let typical = median(&words);
+    fn view(&self, at: i64, provider: Option<&Provider>) -> Value {
+        let recent = self.recent(at);
+        let words: Vec<u64> = recent.iter().map(|(_, ms)| *ms).collect();
+        let judged = judge(&words, provider);
         let speeds: Vec<f64> = self
             .samples
             .iter()
@@ -568,19 +690,28 @@ impl Model {
                 "capacity"
             }
             Some(_) => "failing",
-            None if typical.is_some_and(|ms| ms >= SLOW_MS) => "slow",
-            None if !self.samples.is_empty() => "working",
-            None => "unknown",
+            None if self.samples.is_empty() => "unknown",
+            None => judged.status,
         };
+        let earlier = median(&self.first_words());
         let mut view = json!({
             "status": status,
             "samples": self.samples.len(),
-            "firstWordMs": typical,
+            "recentReplies": words.len(),
+            "firstWordMs": median(&words),
+            "lastFirstWordMs": recent.last().map(|(_, ms)| *ms),
+            "earlierFirstWordMs": earlier,
             "tokensPerSecond": median(&speeds).map(|speed| (speed * 10.0).round() / 10.0),
             "limitMs": self.limit().as_millis() as u64,
         });
         if let Some(last) = self.samples.back() {
             view["checkedAt"] = json!(stamp(last.at));
+        }
+        if let Some(cause) = judged.cause.filter(|_| status == "slow") {
+            view["cause"] = json!(cause);
+        }
+        if let Some(provider) = provider {
+            view["provider"] = provider.view();
         }
         if let Some(trouble) = active {
             view["kind"] = json!(trouble.kind.id());
@@ -609,6 +740,9 @@ impl Model {
             })
             .collect();
         let mut stored = json!({ "samples": samples });
+        if let Some(since) = self.since {
+            stored["since"] = json!(since);
+        }
         if let Some(trouble) = &self.trouble {
             stored["trouble"] = json!({
                 "kind": trouble.kind.id(),
@@ -648,7 +782,11 @@ impl Model {
                 until: trouble.get("until").and_then(Value::as_i64),
             })
         });
-        Self { samples, trouble }
+        Self {
+            samples,
+            trouble,
+            since: stored.get("since").and_then(Value::as_i64),
+        }
     }
 }
 
@@ -758,24 +896,37 @@ impl Book {
         });
     }
 
-    pub fn view(&self, store: &Store) -> Value {
+    pub fn view(&self, store: &Store, provider: impl Fn(&str) -> Option<Provider>) -> Value {
         self.with(store, false, |inner| {
             let at = clock();
             Value::Object(
                 inner
                     .models
                     .iter()
-                    .map(|(key, model)| (key.clone(), model.view(at)))
+                    .map(|(key, model)| (key.clone(), model.view(at, provider(key).as_ref())))
                     .collect(),
             )
         })
     }
 
+    pub fn fresh_start(&self, store: &Store, model: &str) {
+        self.with(store, true, |inner| {
+            if let Some(entry) = inner.models.get_mut(model) {
+                entry.since = entry.samples.back().map(|taken| taken.at);
+            }
+        });
+    }
+
     #[cfg(test)]
     pub fn view_of(&self, store: &Store, model: &str) -> Value {
+        self.view_with(store, model, None)
+    }
+
+    #[cfg(test)]
+    pub fn view_with(&self, store: &Store, model: &str, provider: Option<Provider>) -> Value {
         self.with(store, false, |inner| match inner.models.get(model) {
-            Some(known) => known.view(clock()),
-            None => Model::default().view(clock()),
+            Some(known) => known.view(clock(), provider.as_ref()),
+            None => Model::default().view(clock(), provider.as_ref()),
         })
     }
 }
@@ -859,7 +1010,7 @@ pub fn note(route: &Route, own: Option<Duration>, lang: Lang) -> Option<Note> {
     }
     let waited = route
         .first_word
-        .filter(|waited| waited.as_millis() >= u128::from(NOTE_MS));
+        .filter(|waited| Pace::of(waited.as_millis() as u64) == Pace::Slow);
     if waited.is_none() && !route.pictures_unseen {
         return None;
     }
@@ -937,7 +1088,16 @@ pub fn take_note(turn_id: &str) -> Option<Note> {
 }
 
 pub fn overlay(store: &Store, state: &mut Value) {
-    state["health"] = store.health.view(store);
+    state["health"] = store.health.view(store, |model| {
+        let (connection, model) = model.split_once(':')?;
+        super::model_load::published(connection, model)
+    });
+    state["healthRule"] = json!({
+        "fastMs": FAST_MS,
+        "slowMs": SLOW_MS,
+        "recentMinutes": RECENT_MINUTES,
+        "recentReplies": RECENT_REPLIES
+    });
     super::model_sight::overlay(store, state);
     super::model_load::overlay(store, state);
 }
@@ -979,6 +1139,7 @@ pub fn check(
     match outcome {
         Ok(outcome) => {
             super::usage::record_check(store, live, &outcome, None);
+            store.health.fresh_start(store, &model);
             let _ = crate::llm::check_sight(store, &selection);
             live.notify("usage");
         }
@@ -1260,8 +1421,6 @@ mod tests {
             );
         }
         assert_eq!(store.health.limit(&store, &model), CEILING);
-        let view = store.health.view_of(&store, &model);
-        assert_eq!(view["status"], "slow");
     }
 
     #[test]
@@ -1295,11 +1454,178 @@ mod tests {
                 tokens_per_second: None,
             },
         );
-        assert_eq!(store.health.view_of(&store, &model)["status"], "working");
+        assert_eq!(store.health.view_of(&store, &model)["status"], "fast");
         store
             .health
             .failed(&store, &model, Kind::Other, None, "bad request");
-        assert_eq!(store.health.view_of(&store, &model)["status"], "working");
+        assert_eq!(store.health.view_of(&store, &model)["status"], "fast");
+    }
+
+    fn replies(at: i64, ago_minutes: &[i64], first_words: &[u64]) -> Model {
+        Model {
+            samples: ago_minutes
+                .iter()
+                .zip(first_words)
+                .map(|(minutes, ms)| Taken {
+                    at: at - minutes * 60_000,
+                    sample: Sample {
+                        first_word_ms: Some(*ms),
+                        total_ms: ms + 500,
+                        tokens_per_second: None,
+                    },
+                })
+                .collect(),
+            ..Model::default()
+        }
+    }
+
+    fn load(state: &'static str, percent: Option<f64>) -> Provider {
+        Provider::new(state, percent, Duration::from_secs(12))
+    }
+
+    #[test]
+    fn the_start_time_decides_fast_normal_or_slow_at_the_documented_edges() {
+        for (ms, status) in [
+            (0, "fast"),
+            (4_999, "fast"),
+            (5_000, "normal"),
+            (14_999, "normal"),
+            (15_000, "slow"),
+            (90_000, "slow"),
+        ] {
+            assert_eq!(judge(&[ms], None).status, status, "{ms}");
+        }
+        assert_eq!(judge(&[], None).status, "stale");
+    }
+
+    #[test]
+    fn only_recent_replies_decide_and_older_ones_become_history() {
+        let at = 10_000_000_000;
+        let model = replies(at, &[200, 190, 185], &[16_000, 18_000, 20_000]);
+        let view = model.view(at, None);
+        assert_eq!(view["status"], "stale");
+        assert_eq!(view["recentReplies"], 0);
+        assert_eq!(view["firstWordMs"], Value::Null);
+        assert_eq!(view["earlierFirstWordMs"], 18_000);
+        assert!(view["checkedAt"].is_string());
+        let model = replies(at, &[200, 31, 29, 3], &[16_000, 18_000, 1_200, 1_600]);
+        let view = model.view(at, None);
+        assert_eq!(view["status"], "fast");
+        assert_eq!(view["recentReplies"], 2);
+        assert_eq!(view["lastFirstWordMs"], 1_600);
+        let many: Vec<u64> = (0..14).map(|index| 20_000 - index * 1_000).collect();
+        let minutes: Vec<i64> = (0..14).map(|index| 14 - index).collect();
+        let view = replies(at, &minutes, &many).view(at, None);
+        assert_eq!(view["recentReplies"], RECENT_REPLIES);
+        assert_eq!(Model::default().view(at, None)["status"], "unknown");
+    }
+
+    #[test]
+    fn one_slow_reply_does_not_flip_the_status_but_a_fresh_check_shows_at_once() {
+        let at = 10_000_000_000;
+        let mut model = replies(
+            at,
+            &[20, 15, 10, 5, 1],
+            &[2_000, 2_500, 3_000, 2_200, 41_000],
+        );
+        assert_eq!(model.view(at, None)["status"], "fast");
+        assert_eq!(model.view(at, None)["lastFirstWordMs"], 41_000);
+        let slow = replies(at, &[20, 15, 10, 5], &[30_000, 28_000, 33_000, 31_000]);
+        model.samples = slow.samples;
+        assert_eq!(model.view(at, None)["status"], "slow");
+        model.samples.push_back(Taken {
+            at: at - 1_000,
+            sample: Sample {
+                first_word_ms: Some(900),
+                total_ms: 1_400,
+                tokens_per_second: None,
+            },
+        });
+        assert_eq!(model.view(at, None)["status"], "slow");
+        model.since = model.samples.back().map(|taken| taken.at);
+        let view = model.view(at, None);
+        assert_eq!(view["status"], "fast");
+        assert_eq!(view["recentReplies"], 1);
+        assert_eq!(view["samples"], 5);
+    }
+
+    #[test]
+    fn a_full_provider_is_amber_even_when_the_last_reply_was_quick() {
+        let quick = [1_500];
+        assert_eq!(
+            judge(&quick, Some(&load("full", Some(100.0)))).status,
+            "full"
+        );
+        assert_eq!(
+            judge(&quick, Some(&load("busy", Some(90.0)))).status,
+            "full"
+        );
+        assert_eq!(
+            judge(&quick, Some(&load("busy", Some(84.0)))).status,
+            "fast"
+        );
+        assert_eq!(judge(&[8_000], Some(&load("busy", Some(89.0)))).status, "normal");
+        assert_eq!(judge(&[8_000], Some(&load("full", None))).status, "full");
+        assert_eq!(
+            judge(&quick, Some(&load("unknown", None))).status,
+            "fast"
+        );
+        let at = 10_000_000_000;
+        let view = replies(at, &[2], &[1_500]).view(at, Some(&load("full", Some(97.0))));
+        assert_eq!(view["status"], "full");
+        assert_eq!(view["provider"]["percent"], 97.0);
+        assert_eq!(view["provider"]["ageSeconds"], 12);
+    }
+
+    #[test]
+    fn a_slow_reply_names_the_likely_cause_only_as_far_as_it_is_known() {
+        let slow = [24_000];
+        assert_eq!(
+            judge(&slow, Some(&load("busy", Some(84.0)))),
+            Judgement {
+                status: "slow",
+                cause: Some("busy")
+            }
+        );
+        assert_eq!(
+            judge(&slow, Some(&load("full", Some(95.0)))).cause,
+            Some("full")
+        );
+        assert_eq!(
+            judge(&slow, Some(&load("idle", Some(12.0)))).cause,
+            Some("calm")
+        );
+        assert_eq!(
+            judge(&slow, Some(&load("unknown", None))),
+            Judgement {
+                status: "slow",
+                cause: None
+            }
+        );
+        assert_eq!(
+            judge(&slow, None),
+            Judgement {
+                status: "slow",
+                cause: None
+            }
+        );
+        let at = 10_000_000_000;
+        let view = replies(at, &[2], &[24_000]).view(at, None);
+        assert_eq!(view["status"], "slow");
+        assert!(view.get("cause").is_none());
+        assert!(view.get("provider").is_none());
+    }
+
+    #[test]
+    fn the_line_under_a_reply_uses_the_same_slow_edge_as_the_row() {
+        for (ms, noted) in [(14_900, false), (15_000, true)] {
+            let route = Route {
+                answered_by: "Kimi".to_string(),
+                first_word: Some(Duration::from_millis(ms)),
+                ..Route::default()
+            };
+            assert_eq!(note(&route, None, Lang::English).is_some(), noted, "{ms}");
+        }
     }
 
     #[test]
@@ -1322,6 +1648,7 @@ mod tests {
             Some(Duration::from_secs(90)),
             "overloaded: sk-abcdefghijklmnopqrstuvwxyz123456",
         );
+        store.health.fresh_start(&store, &model);
         let saved = store.setting(SETTING).unwrap().to_string();
         assert!(!saved.contains("overloaded"));
         assert!(!saved.contains("sk-abc"));
@@ -1329,6 +1656,7 @@ mod tests {
         let view = fresh.view_of(&store, &model);
         assert_eq!(view["status"], "capacity");
         assert_eq!(view["samples"], 1);
+        assert_eq!(view["recentReplies"], 1);
         assert!(view.get("reason").is_none());
     }
 

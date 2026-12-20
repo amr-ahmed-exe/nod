@@ -1,4 +1,4 @@
-import type { ModelHealth } from './model-health.ts';
+import type { ModelHealth, ModelHealthRule } from './model-health.ts';
 
 export const apiKeyModelProviders = [
   'openai',
@@ -341,6 +341,7 @@ export interface ModelLoad {
 
 export interface ModelsResponse {
   health?: Record<string, ModelHealth>;
+  healthRule?: ModelHealthRule;
   sight?: Record<string, ModelSight>;
   load?: Record<string, ModelLoad>;
   checked?: { key: string; error: string | null };

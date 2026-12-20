@@ -580,6 +580,13 @@ fn model_health_check(ctx: &Ctx) -> Reply {
     }
     let model = super::model_health::key(&connection_id, &model_id);
     let error = super::model_health::check(ctx.store, ctx.live, &connection_id, &model_id).err();
+    if let Some(connection) = super::models_internal(ctx.store)
+        .get("connections")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().find(|item| text(item, "id") == connection_id))
+    {
+        super::model_load::refresh(connection);
+    }
     let mut state = models_view(ctx.store);
     state["checked"] = json!({ "key": model, "error": error });
     Reply::ok(state)
@@ -1178,7 +1185,7 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0]["status"], "succeeded");
-        assert_eq!(store.health.view_of(&store, "conn:m")["status"], "working");
+        assert_eq!(store.health.view_of(&store, "conn:m")["status"], "fast");
     }
 
     fn models_call(
