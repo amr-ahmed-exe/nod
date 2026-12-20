@@ -871,17 +871,19 @@ pub(crate) fn runs_on_owner_computer(connection: Option<&Value>) -> bool {
     if text(connection, "kind") == "composio_proxy" {
         return false;
     }
-    connection
+    let mut known = connection
         .get("accessPaths")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .any(|path| {
-            path.get("local").and_then(Value::as_bool) == Some(true)
-                || Some(text(path, "endpoint"))
-                    .filter(|endpoint| !endpoint.is_empty())
-                    .is_some_and(|endpoint| endpoint_is_on_private_network(&endpoint))
+        .filter_map(|path| {
+            let local = path.get("local").and_then(Value::as_bool) == Some(true);
+            let endpoint = text(path, "endpoint");
+            (local || !endpoint.is_empty())
+                .then(|| local || endpoint_is_on_private_network(&endpoint))
         })
+        .peekable();
+    known.peek().is_none() || known.any(|local| local)
 }
 
 fn check_public_https_url(

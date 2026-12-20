@@ -253,16 +253,25 @@ mod tests {
                 &json!({ "id": "proxy", "kind": "composio_proxy" }),
             )
             .unwrap();
-        let mut aliases: HashMap<String, (String, String)> =
-            ["local", "private", "public", "proxy", "gone"]
-                .iter()
-                .map(|id| {
-                    (
-                        format!("mcp__{id}__read"),
-                        (id.to_string(), "read".to_string()),
-                    )
-                })
-                .collect();
+        store.put("apps", "bare", &json!({ "id": "bare" })).unwrap();
+        store
+            .put(
+                "apps",
+                "pathless",
+                &json!({ "id": "pathless", "accessPaths": [{ "kind": "mcp" }] }),
+            )
+            .unwrap();
+        let mut aliases: HashMap<String, (String, String)> = [
+            "local", "private", "public", "proxy", "gone", "bare", "pathless",
+        ]
+        .iter()
+        .map(|id| {
+            (
+                format!("mcp__{id}__read"),
+                (id.to_string(), "read".to_string()),
+            )
+        })
+        .collect();
         let mut tools: Vec<ToolSpec> = aliases
             .keys()
             .map(|name| spec(name))
@@ -284,6 +293,8 @@ mod tests {
         assert!(local_app_refusal(&store, "local").is_some());
         assert!(local_app_refusal(&store, "private").is_some());
         assert!(local_app_refusal(&store, "gone").is_some());
+        assert!(local_app_refusal(&store, "bare").is_some());
+        assert!(local_app_refusal(&store, "pathless").is_some());
         assert!(local_app_refusal(&store, "").is_some());
         assert!(local_app_refusal(&store, "public").is_none());
         assert!(local_app_refusal(&store, "proxy").is_none());
