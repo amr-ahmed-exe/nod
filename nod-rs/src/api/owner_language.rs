@@ -113,6 +113,18 @@ fn count_words(text: &str) -> Words {
     words
 }
 
+pub fn clear_language(text: &str) -> Option<&'static str> {
+    let words = count_words(text);
+    if words.total() < DECISIVE_WORDS || words.arabic == words.latin {
+        return None;
+    }
+    Some(if words.arabic > words.latin {
+        "Arabic"
+    } else {
+        "English"
+    })
+}
+
 fn real_words(message: &Value) -> Option<Words> {
     let flag = |name: &str| message.get(name).and_then(Value::as_bool) == Some(true);
     if message.get("role").and_then(Value::as_str) != Some("user")
