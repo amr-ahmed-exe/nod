@@ -65,6 +65,17 @@ function useQuietMinutes(since: string, enabled: boolean) {
   return enabled && minutes > 0 ? minutes : 0;
 }
 
+function useSeconds(since?: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!since) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return since ? Math.max(0, Math.floor((now - since) / 1000)) : 0;
+}
+
 function useIdleWord(enabled: boolean, language: ChatLanguage) {
   const [order, setOrder] = useState(() => shuffled(chatList(language, 'live.idle')));
   useEffect(() => setOrder(shuffled(chatList(language, 'live.idle'))), [language]);
@@ -91,7 +102,9 @@ export function LiveLine({
   quiet = true,
   history = true,
   clipped = false,
+  sentAt,
 }: {
+  sentAt?: number;
   item?: Activity;
   quiet?: boolean;
   history?: boolean;
@@ -109,12 +122,19 @@ export function LiveLine({
       : item?.doing === 'model' && minutes && item.model
         ? chatText(language, 'live.waiting_for', { model: isolate(item.model) })
         : undefined;
-  const described = step || (site && chatText(language, 'live.using', { site })) || work;
+  const sent = item ? undefined : sentAt;
+  const seconds = useSeconds(sent);
+  const described =
+    step ||
+    (site && chatText(language, 'live.using', { site })) ||
+    work ||
+    (sent && chatText(language, 'live.sent'));
   const queued = item?.doing === 'queued';
   const word = useIdleWord(!described && !queued, language);
   const meta = [
     step ? site || work : null,
     minutes ? chatText(language, 'live.minutes', { count: minutes }) : null,
+    sent ? chatText(language, 'live.seconds', { count: seconds }) : null,
   ]
     .filter(Boolean)
     .map((part) => isolate(String(part)))

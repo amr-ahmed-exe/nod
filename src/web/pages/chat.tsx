@@ -254,7 +254,9 @@ function Working({
   sending = false,
   writing = false,
   quiet = true,
+  sentAt,
 }: {
+  sentAt?: number;
   bot?: Bot;
   items?: Activity[];
   tasks?: Task[];
@@ -266,7 +268,7 @@ function Working({
   const language = useChatLanguage();
   const found = items.find((item) => !item.background && !item.taskId);
   const chat = found?.doing === 'queued' ? undefined : found;
-  const thinking = !writing && (Boolean(found) || sending);
+  const thinking = !writing && (Boolean(found) || sending || Boolean(sentAt));
   const receipt = items.some((item) => !item.background && !item.taskId && item.received)
     ? chatText(language, 'chat.got_message')
     : null;
@@ -289,7 +291,7 @@ function Working({
       <div className="working-details">
         <div className="working-text">
           <div hidden={!thinking}>
-            <LiveLine item={chat} quiet={quiet && thinking} clipped />
+            <LiveLine item={chat} quiet={quiet && thinking} clipped sentAt={sentAt} />
           </div>
           {!thinking && (
             <span className="live-line-current" role="status">
@@ -1300,6 +1302,18 @@ export function Chat({
       ...(task?.messageId ? { onOpen: () => openTask(task, chat?.id) } : {}),
     };
   };
+  const [sentAt, setSentAt] = useState<{ at: number; seen?: string }>();
+  const answeredId = persistedMessages.findLast((item) => item.role === 'assistant')?.id;
+  const turnRunning = state.turns.some(
+    (turn) => turn.status === 'queued' || turn.status === 'running',
+  );
+  useEffect(() => {
+    if (!sentAt || sending) return;
+    if (chatWork || answeredId !== sentAt.seen || error) return setSentAt(undefined);
+    if (turnRunning) return;
+    const timer = window.setTimeout(() => setSentAt(undefined), 3000);
+    return () => window.clearTimeout(timer);
+  }, [sentAt, sending, chatWork, answeredId, error, turnRunning]);
   const lastChatWork = useRef<{ threadId: string; item: Activity } | null>(null);
   if (chatWork) lastChatWork.current = { threadId, item: chatWork };
   const finishing = lastChatWork.current?.threadId === threadId ? lastChatWork.current.item : null;
@@ -1614,6 +1628,7 @@ export function Chat({
     setReplyNotice('');
     composer.current?.clearText();
     setSending(false);
+    setSentAt(undefined);
     setError('');
     setStopping(false);
     stickToBottom.current = true;
@@ -1956,6 +1971,10 @@ export function Chat({
     historyVersion.current++;
     setLoadingHistory(false);
     setSending(true);
+    setSentAt({
+      at: Date.now(),
+      seen: persistedMessages.findLast((item) => item.role === 'assistant')?.id,
+    });
     if (!silentError) setError('');
     stickToBottom.current = true;
     const seenMessageId = persistedMessages.findLast((item) => item.role === 'assistant')?.id;
@@ -3328,6 +3347,7 @@ export function Chat({
                   bot={chat}
                   items={connected ? (holding && finishing ? [finishing, ...live] : live) : []}
                   sending={sending}
+                  sentAt={sentAt?.at}
                   writing={Boolean(streamEntries.length) && finishing?.doing !== 'tool'}
                   quiet={!streamEntries.length}
                   tasks={openTasks}
