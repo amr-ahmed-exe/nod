@@ -86,7 +86,7 @@ import {
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { Rise, prefersReducedMotion } from '../components/motion';
 import { LiveLine } from '../components/live-line';
-import { PlanList } from '../components/message-extras';
+import { LivePlanBlock } from '../components/message-extras';
 const TaskChip = lazy(() =>
   import('../components/task-stack').then((m) => ({ default: m.TaskChip })),
 );
@@ -3334,11 +3334,12 @@ export function Chat({
                   );
                 }),
               ]}
-              {Boolean(chatWork?.plan?.length) && (
-                <div className="plan-live">
-                  <PlanList items={chatWork!.plan!} live />
-                </div>
-              )}
+              <LivePlanBlock
+                current={chatWork?.plan}
+                waiting={visibleMessages.some(
+                  (message) => message.approval?.state === 'pending' || message.answerChoicesPending,
+                )}
+              />
               {planning ? (
                 <Working
                   bot={chat}

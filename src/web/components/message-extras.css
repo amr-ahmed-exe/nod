@@ -31,6 +31,29 @@
   color: var(--color-text);
   font-weight: 500;
 }
+.plan-list li[data-status='done'] {
+  opacity: 0.65;
+}
+.plan-live {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 320ms ease,
+    opacity 320ms ease;
+}
+.plan-live > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.plan-live[data-folding] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-live {
+    transition: none;
+  }
+}
 .plan-list li[data-status='blocked'] {
   color: var(--color-text-secondary);
 }
@@ -79,6 +102,12 @@
 }
 .receipt li[data-state='failed'] {
   color: var(--color-text-secondary);
+}
+.receipt li[data-state='open'] {
+  opacity: 0.65;
+}
+.receipt > ul + ul {
+  margin-block-start: 2px;
 }
 .model-note {
   min-width: 0;

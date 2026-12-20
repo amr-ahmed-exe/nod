@@ -1,5 +1,29 @@
-import type { Message, Task, Turn } from '../../shared/contracts';
+import type { Message, PlanItem, Task, Turn } from '../../shared/contracts';
 import { isSameDay, type DateFormat } from './date-format';
+
+export const PLAN_LINGER_MS = 1000;
+export const PLAN_FOLD_MS = 320;
+
+export interface LivePlan {
+  items: PlanItem[];
+  ending: boolean;
+}
+
+export function nextLivePlan(
+  kept: PlanItem[] | null,
+  current: PlanItem[] | undefined,
+  waiting: boolean,
+): LivePlan | null {
+  if (current?.length) return { items: current, ending: false };
+  if (!kept) return null;
+  return { items: kept, ending: !waiting };
+}
+
+export function planProgress(plan: PlanItem[] | undefined) {
+  if (!plan?.length) return null;
+  const done = plan.filter((item) => item.status === 'done').length;
+  return { done, total: plan.length, complete: done === plan.length };
+}
 
 export function visibleConversationTurns(
   turns: Array<{ id: string; top: number }>,

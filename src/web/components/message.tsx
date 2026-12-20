@@ -31,7 +31,7 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
 import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
-import { ModelNoteLine, PlanList, ReceiptLine } from './message-extras';
+import { ModelNoteLine, ReceiptLine } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
@@ -1573,11 +1573,8 @@ export const MessageBubble = memo(function MessageBubble({
             </Button>
           </div>
         )}
-        {message.role === 'assistant' && !streaming && message.plan && (
-          <PlanList items={message.plan} />
-        )}
-        {message.role === 'assistant' && !streaming && message.receipt && (
-          <ReceiptLine receipt={message.receipt} />
+        {message.role === 'assistant' && !streaming && (message.receipt || message.plan) && (
+          <ReceiptLine receipt={message.receipt} plan={message.plan} />
         )}
         {message.role === 'assistant' && !streaming && message.modelNote && (
           <ModelNoteLine note={message.modelNote} />

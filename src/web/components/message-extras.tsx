@@ -1,6 +1,9 @@
+import { useEffect, useState } from 'react';
 import type { PlanItem, Receipt } from '../../shared/contracts';
 import type { ModelNote } from '../../shared/model-health';
 import { chatText, useChatLanguage } from '../lib/chat-language';
+import { PLAN_FOLD_MS, PLAN_LINGER_MS, nextLivePlan, planProgress } from '../lib/chat-messages';
+import { prefersReducedMotion } from './motion';
 import { ChevronDown, CircleAlert } from './common-icons';
 import { TaskMark } from './task-mark';
 
@@ -65,22 +68,90 @@ export function PlanList({ items, live }: { items: PlanItem[]; live?: boolean })
   );
 }
 
-export function ReceiptLine({ receipt }: { receipt: Receipt }) {
-  if (!receipt.line) return null;
+export function LivePlanBlock({
+  current,
+  waiting,
+}: {
+  current: PlanItem[] | undefined;
+  waiting: boolean;
+}) {
+  const [kept, setKept] = useState<PlanItem[] | null>(null);
+  const [folding, setFolding] = useState(false);
+  useEffect(() => {
+    if (!current?.length) return;
+    setKept(current);
+    setFolding(false);
+  }, [current]);
+  const live = nextLivePlan(kept, current, waiting);
+  const ending = live?.ending ?? false;
+  useEffect(() => {
+    if (!ending) {
+      setFolding(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (prefersReducedMotion()) setKept(null);
+      else setFolding(true);
+    }, PLAN_LINGER_MS);
+    return () => clearTimeout(timer);
+  }, [ending]);
+  useEffect(() => {
+    if (!folding) return;
+    const timer = setTimeout(() => {
+      setKept(null);
+      setFolding(false);
+    }, PLAN_FOLD_MS);
+    return () => clearTimeout(timer);
+  }, [folding]);
+  if (!live) return null;
   return (
-    <details className="receipt" dir="auto" data-failed={receipt.failed > 0 || undefined}>
+    <div className="plan-live" data-folding={folding || undefined}>
+      <div>
+        <PlanList items={live.items} live={!ending} />
+      </div>
+    </div>
+  );
+}
+
+export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanItem[] }) {
+  const language = useChatLanguage();
+  const progress = planProgress(plan);
+  const line = [
+    receipt?.line,
+    progress && (!progress.complete || !receipt?.line)
+      ? chatText(language, 'plan.summary', { done: progress.done, total: progress.total })
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (!line) return null;
+  const failed = receipt?.failed ?? 0;
+  return (
+    <details className="receipt" dir="auto" data-failed={failed > 0 || undefined}>
       <summary>
-        {receipt.failed > 0 && <CircleAlert size={14} aria-hidden="true" />}
-        <span dir="auto">{receipt.line}</span>
+        {failed > 0 && <CircleAlert size={14} aria-hidden="true" />}
+        <span dir="auto">{line}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </summary>
-      <ul aria-label="What Nod did">
-        {receipt.items.map((item, index) => (
-          <li key={index} data-state={item.state}>
-            <span dir="auto">{item.text}</span>
-          </li>
-        ))}
-      </ul>
+      {plan?.length ? (
+        <ul aria-label={chatText(language, 'plan.label', { done: progress!.done, total: progress!.total })}>
+          {plan.map((item, index) => (
+            <li key={index} data-state={item.status === 'done' ? 'done' : 'open'}>
+              <span dir="auto">{item.text}</span>
+              <span className="sr-only">{chatText(language, `plan.${item.status}`)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {receipt?.items.length ? (
+        <ul aria-label="What Nod did">
+          {receipt.items.map((item, index) => (
+            <li key={index} data-state={item.state}>
+              <span dir="auto">{item.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </details>
   );
 }
