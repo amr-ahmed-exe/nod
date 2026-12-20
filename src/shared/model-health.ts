@@ -99,8 +99,8 @@ function loadLabel(provider: ModelProviderLoad | undefined) {
 
 export function describeModelHealthRule(rule: ModelHealthRule | undefined) {
   if (!rule) return '';
-  const fast = secondsLabel(rule.fastMs);
-  const slow = secondsLabel(rule.slowMs);
+  const fast = `${Math.round(rule.fastMs / 1000)} s`;
+  const slow = `${Math.round(rule.slowMs / 1000)} s`;
   return `Fast starts in under ${fast}, Normal in ${fast} to ${slow}, Slow in ${slow} or more. The colour follows the typical (median) start of up to ${rule.recentReplies} replies from the last ${rule.recentMinutes} minutes, plus the provider’s load when it publishes one.`;
 }
 
@@ -129,7 +129,7 @@ export function describeModelHealth(
   const provider = loadLabel(health.provider);
   if (health.status === 'stale') {
     const earlier = health.earlierFirstWordMs
-      ? `Earlier it started in ${secondsLabel(health.earlierFirstWordMs)}, ${ago}.`
+      ? `Earlier it started in ${secondsLabel(health.earlierFirstWordMs)}, ${ago}`
       : '';
     return {
       label: 'Not checked recently',

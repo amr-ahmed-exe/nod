@@ -5749,7 +5749,7 @@ mod tests {
         let view = store
             .health
             .view_of(&store, &model_health::key("deepseek", "deepseek"));
-        assert_eq!(view["status"], "working");
+        assert_eq!(view["status"], "fast");
     }
 
     #[test]

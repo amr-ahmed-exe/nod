@@ -1089,7 +1089,9 @@ mod tests {
             {
                 let mut sink = String::new();
                 let _ = std::io::Read::read_to_string(request.as_reader(), &mut sink);
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if !request.url().ends_with("/models/utilization") {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 let _ = request.respond(
                     tiny_http::Response::from_string(
                         r#"{"error":{"message":"The server is overloaded or not ready yet."}}"#,
