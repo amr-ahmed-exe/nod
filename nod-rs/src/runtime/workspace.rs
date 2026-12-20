@@ -25,6 +25,7 @@ const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
 const MAKE_BOOT: &str = "import io,sys;d=sys.stdin.buffer.read();h,_,c=d.partition(bytes(1)+b'INPUT'+bytes(1));sys.stdin=io.TextIOWrapper(io.BytesIO(c));exec(compile(h,'make','exec'))";
 const MAKE: &str = include_str!("../../assets/workspace-make.py");
 const MAKE_SECONDS: u64 = 100;
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 pub(super) const KEEP: &str = r#"set -e
 base=/var/tmp/nod-keep
 mkdir -p -- "$base"
@@ -68,7 +69,8 @@ const FILE: &str = r#"[ -e "$target" ] || { echo "No file exists at $target." >&
 const PATTERN: &str = r#"printf '\n' | grep -e "$3" >/dev/null 2>&1
 [ $? -le 1 ] || { echo "The pattern is not a valid regular expression. Escape its special characters to find them as text." >&2; exit 4; }"#;
 
-const READ_AWK: &str = r#"awk -v first="$3" -v last="$4" '
+const READ_AWK: &str = r#"awk -v first="$3" -v last="$4" -v bom="$(printf '\357\273\277')" '
+NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
 NR >= first && NR <= last { printf "%d\t%s\n", NR, $0 }
 END {
     if (NR < first) printf "[The file has %d lines, so there is nothing from line %d.]\n", NR, first
@@ -176,6 +178,8 @@ try:
         sys.stderr.write("The old text appears %d times; it must appear once.\n" % count)
         sys.exit(8 if count == 0 else 9)
     updated = text.replace(old, new, 1)
+    if name.lower().endswith(".csv") and not updated.isascii() and not updated.startswith("\ufeff"):
+        updated = "\ufeff" + updated
     tmp = ".nod-tmp-" + secrets.token_hex(8)
     tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), stat.S_IMODE(st.st_mode), dir_fd=fd)
     try:
@@ -655,7 +659,7 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
                 Some(if made_kind(path) {
                     made_input(content)
                 } else {
-                    content.as_bytes().to_vec()
+                    written_input(path, content)
                 }),
             )
         }
@@ -763,6 +767,18 @@ fn made_kind(path: &str) -> bool {
     })
 }
 
+fn written_input(path: &str, content: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(content.len() + UTF8_BOM.len());
+    if path.trim().to_ascii_lowercase().ends_with(".csv")
+        && !content.is_ascii()
+        && !content.starts_with('\u{feff}')
+    {
+        bytes.extend_from_slice(UTF8_BOM);
+    }
+    bytes.extend_from_slice(content.as_bytes());
+    bytes
+}
+
 fn made_input(content: &str) -> Vec<u8> {
     let mut input = MAKE.as_bytes().to_vec();
     input.extend_from_slice(b"\0INPUT\0");
@@ -772,7 +788,7 @@ fn made_input(content: &str) -> Vec<u8> {
 
 fn make_script() -> String {
     format!(
-        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c \"{MAKE_BOOT}\" \"$2\" \"$out\" \"$info\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c \"{MAKE_BOOT}\" \"$2\" \"$out\" \"$info\" \"$1/$2\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
         MAKE_SECONDS - 5
     )
 }
@@ -1432,6 +1448,130 @@ mod tests {
         )
         .unwrap();
         assert!(!plain.script.contains("timeout"));
+    }
+
+    #[test]
+    fn a_csv_with_non_ascii_text_gets_one_byte_order_mark_so_excel_reads_it() {
+        let sent = |path: &str, content: &str| {
+            render(&WorkspaceQuery::Write { path, content }, "/workspace/t1")
+                .unwrap()
+                .input
+                .unwrap()
+        };
+        let mark = [0xEF, 0xBB, 0xBF];
+        assert_eq!(
+            sent("a.csv", "name\n\u{639}\u{644}\u{64a}\n"),
+            [&mark[..], "name\n\u{639}\u{644}\u{64a}\n".as_bytes()].concat()
+        );
+        assert_eq!(sent("Sales.CSV", "\u{e9}\n")[..3], mark);
+        assert_eq!(
+            sent("a.csv", "\u{feff}name\n\u{639}\u{644}\u{64a}\n")[..3],
+            mark
+        );
+        assert_ne!(
+            sent("a.csv", "\u{feff}name\n\u{639}\u{644}\u{64a}\n")[3..6],
+            mark
+        );
+        assert_eq!(sent("a.csv", "name,total\n"), b"name,total\n");
+        assert_eq!(
+            sent("a.md", "\u{639}\u{644}\u{64a}"),
+            "\u{639}\u{644}\u{64a}".as_bytes()
+        );
+        let read = render(
+            &WorkspaceQuery::Read {
+                path: "a.csv",
+                start: 1,
+                end: 400,
+            },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert!(read.script.contains("index($0, bom) == 1"));
+    }
+
+    fn python() -> Option<&'static str> {
+        ["python3", "python"].into_iter().find(|name| {
+            std::process::Command::new(name)
+                .args(["-I", "-c", "print(7)"])
+                .output()
+                .is_ok_and(|output| output.stdout.starts_with(b"7"))
+        })
+    }
+
+    fn run_python(python: &str, args: &[&str], input: &[u8]) -> std::process::Output {
+        use std::io::Write;
+        let mut child = std::process::Command::new(python)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn a_workbook_nod_made_is_rewritten_with_its_formulas_and_any_other_workbook_is_refused() {
+        let Some(python) = python() else {
+            return;
+        };
+        let folder = std::env::temp_dir().join(format!("nod-xlsx-{}", crate::util::uuid()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = |name: &str| folder.join(name).to_string_lossy().to_string();
+        let make = |content: &str, target: &str, existing: &str| {
+            let (out, info) = (path(target), path("info.txt"));
+            let mut args = vec!["-I", "-c", MAKE_BOOT, "book.xlsx", &out, &info];
+            if !existing.is_empty() {
+                args.push(existing);
+            }
+            run_python(python, &args, &made_input(content))
+        };
+        let read = |target: &str| {
+            let output = run_python(
+                python,
+                &["-I", "-", "xlsx", &path(target)],
+                EXTRACT.as_bytes(),
+            );
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+        };
+
+        assert!(
+            make("name,total\n007,=B1*2\n\n9,1\n", "made.xlsx", "")
+                .status
+                .success()
+        );
+        assert_eq!(
+            read("made.xlsx"),
+            "[Sheet: Sheet1]\nname\ttotal\n007\t=B1*2\n\n9\t1\n"
+        );
+
+        let again = make("name,total\n007,=B1*3\n", "again.xlsx", &path("made.xlsx"));
+        assert!(again.status.success(), "{again:?}");
+        assert!(read("again.xlsx").contains("=B1*3"));
+
+        let tampered = path("chart.xlsx");
+        let added = run_python(
+            python,
+            &[
+                "-I",
+                "-c",
+                "import shutil, sys, zipfile; shutil.copy(sys.argv[1], sys.argv[2]); zipfile.ZipFile(sys.argv[2], 'a').writestr('xl/charts/chart1.xml', '<c/>')",
+                &path("made.xlsx"),
+                &tampered,
+            ],
+            b"",
+        );
+        assert!(added.status.success(), "{added:?}");
+        let refused = make("a,b\n1,2\n", "never.xlsx", &tampered);
+        assert!(!refused.status.success());
+        let reason = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(
+            reason.contains("xl/charts/chart1.xml") && reason.contains("under another name"),
+            "{reason}"
+        );
+        assert!(!folder.join("never.xlsx").exists());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

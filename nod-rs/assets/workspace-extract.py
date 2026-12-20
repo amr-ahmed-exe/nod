@@ -215,6 +215,7 @@ def xlsx(path, out):
         kind = ""
         reference = ""
         value = None
+        formula = ""
         inline = []
         in_cell = False
         for event, element in events(data):
@@ -227,12 +228,15 @@ def xlsx(path, out):
                     kind = element.get("t") or ""
                     reference = element.get("r") or ""
                     value = None
+                    formula = ""
                     inline = []
                 continue
             if tag == SHEET + "v" and in_cell:
                 value = element.text or ""
             elif tag == SHEET + "t" and in_cell:
                 inline.append(element.text or "")
+            elif tag == SHEET + "f" and in_cell:
+                formula = element.text or ""
             elif tag == SHEET + "c":
                 in_cell = False
                 if kind == "s":
@@ -244,15 +248,16 @@ def xlsx(path, out):
                     shown = "".join(inline)
                 elif kind == "b":
                     shown = "TRUE" if value == "1" else "FALSE"
+                elif formula and not value:
+                    shown = "=" + formula
                 else:
                     shown = value or ""
                 index = column(reference) if reference else len(row)
                 if shown != "" and 0 <= index < SHEET_COLUMNS:
                     row[index] = shown
             elif tag == SHEET + "row":
-                if row:
-                    width = max(row) + 1
-                    out.add("\t".join(row.get(index, "") for index in range(width)))
+                width = max(row) + 1 if row else 0
+                out.add("\t".join(row.get(index, "") for index in range(width)))
                 rows += 1
                 if rows >= SHEET_ROWS:
                     out.add("[The sheet continues after row %d and was cut.]" % rows)

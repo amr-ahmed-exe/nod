@@ -227,6 +227,7 @@ struct Entry {
     about: String,
     app: String,
     may_run: bool,
+    cause: String,
 }
 
 fn entries(calls: &[Value]) -> Vec<Entry> {
@@ -251,6 +252,7 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
                 state,
                 app: text(call, "app"),
                 may_run: outcome.contains("may have run"),
+                cause: text(call, "cause"),
                 about: if group.shows_about {
                     shown_about(&about)
                 } else {
@@ -305,10 +307,18 @@ fn describe(lang: Lang, entry: &Entry) -> String {
         "waiting" => lang.say("receipt.waiting_item", &[("action", &action)]),
         _ => capitalized(&phrase(lang, entry.group, 1, app)),
     };
-    if entry.about.is_empty() {
+    let line = if entry.about.is_empty() {
         what
     } else {
         format!("{what}: {}", entry.about)
+    };
+    if entry.state == "failed" && !entry.cause.is_empty() {
+        format!(
+            "{line}. {}",
+            lang.say("receipt.reason", &[("reason", &entry.cause)])
+        )
+    } else {
+        line
     }
 }
 

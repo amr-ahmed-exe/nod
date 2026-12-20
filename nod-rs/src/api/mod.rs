@@ -26,6 +26,7 @@ pub mod claude_plan;
 mod compaction;
 pub mod computer_use;
 mod delegation;
+mod document_format;
 pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;

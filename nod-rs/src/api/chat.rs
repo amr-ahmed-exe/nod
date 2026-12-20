@@ -3230,7 +3230,7 @@ pub fn build_turn_tools_focused(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_write".to_string(),
-        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace. A path ending .docx or .pdf takes Markdown (headings, paragraphs, lists, bold, links, pipe tables) and Nod makes the finished file itself; a path ending .xlsx takes CSV, or several sheets each started by a line such as # sheet: Name. Right-to-left text stays right-to-left. The result says how many pages or rows the file has and its size. Never run a command to make these files.".to_string(),
+        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace. A path ending .docx or .pdf takes Markdown (headings, paragraphs, lists, bold, links, pipe tables) and Nod makes the finished file itself; a path ending .xlsx takes CSV, or several sheets each started by a line such as # sheet: Name. To change an .xlsx Nod made, read it with workspace_read and write all of it again; any other workbook is refused so nothing in it is lost. Right-to-left text stays right-to-left. The result says how many pages or rows the file has and its size. Never run a command to make these files, and never copy or rename a text file to a document name.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -6225,7 +6225,7 @@ mod tests {
         drive_account(&store);
         let files = crate::api::app_files::tests::Files::with(&[(
             "reports/q3.pdf",
-            b"quarterly numbers".as_slice(),
+            b"%PDF-1.4 quarters".as_slice(),
         )]);
         let mut input = json!({
             "attachment": { "workspaceFile": "reports/q3.pdf", "mimeType": "application/pdf", "name": "q3.pdf" }
@@ -6257,7 +6257,7 @@ mod tests {
         assert_eq!(action["input"]["attachment"]["size"], json!(17));
         assert_eq!(
             action["input"]["attachment"]["sha256"],
-            json!(crate::util::sha256_hex(b"quarterly numbers"))
+            json!(crate::util::sha256_hex(b"%PDF-1.4 quarters"))
         );
     }
 
