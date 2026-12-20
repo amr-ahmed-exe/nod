@@ -140,19 +140,18 @@ function scrollPosition(element: HTMLElement | null) {
     offset: anchor && viewport ? anchor.getBoundingClientRect().top - viewport.top : 0,
   };
 }
+function messageElement(element: HTMLElement, id?: string) {
+  return id ? element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`) : null;
+}
 function restoreScrollPosition(element: HTMLElement, position: ReturnType<typeof scrollPosition>) {
-  const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-    (message) => message.dataset.messageId === position.id,
-  );
+  const anchor = messageElement(element, position.id);
   if (anchor)
     element.scrollTop +=
       anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - position.offset;
   else element.scrollTop = position.top;
 }
 function positionInView(element: HTMLElement, position: ReturnType<typeof scrollPosition>) {
-  const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-    (message) => message.dataset.messageId === position.id,
-  );
+  const anchor = messageElement(element, position.id);
   if (!anchor) return Math.abs(element.scrollTop - position.top) < element.clientHeight / 2;
   const viewport = element.getBoundingClientRect();
   const rect = anchor.getBoundingClientRect();
@@ -605,12 +604,13 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   pendingAudio,
   handoffPaused,
   connectedAppIds,
-  arriving,
   grouped,
   handoff,
+  streaming,
   actionsRef,
 }: {
   message: Message;
+  streaming?: boolean;
   speakerName?: string;
   replyFrom?: string;
   workTitle?: string;
@@ -623,9 +623,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   startedRunning?: string;
   startedAnswerId?: string;
   approvalTaskId?: string;
-  taskStopped: boolean;
+  taskStopped?: boolean;
   answersDisabled: boolean;
-  canRetry: boolean;
+  canRetry?: boolean;
   recovery?: {
     tryAgain: boolean;
     continueWork: boolean;
@@ -633,16 +633,15 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
     disabled: boolean;
   };
   chosenText?: string;
-  canChoose: boolean;
-  canPass: boolean;
-  canReply: boolean;
-  codeRequest: boolean;
+  canChoose?: boolean;
+  canPass?: boolean;
+  canReply?: boolean;
+  codeRequest?: boolean;
   pendingAudio?: ImagePreview;
-  handoffPaused: boolean;
+  handoffPaused?: boolean;
   connectedAppIds?: ReadonlySet<string>;
-  arriving: boolean;
   grouped: boolean;
-  handoff: boolean;
+  handoff?: boolean;
   actionsRef: { current: MessageRowActions };
 }) {
   const work: MessageWork | undefined =
@@ -711,8 +710,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       pendingAudio={pendingAudio}
       handoffPaused={handoffPaused}
       connectedAppIds={connectedAppIds}
-      streaming={false}
-      arriving={arriving}
+      streaming={streaming}
       grouped={grouped}
       handoff={handoff}
       onReply={canReply ? (quote) => actionsRef.current.reply(message, quote) : undefined}
@@ -826,16 +824,13 @@ export function Chat({
     const timer = window.setInterval(() => void refreshTrust(), 60_000);
     return () => window.clearInterval(timer);
   }, [refreshTrust, spendingPaused, trustRefreshKey]);
+  const connectedAppKey = (connections ?? [])
+    .filter((connection) => connection.status === 'connected')
+    .flatMap((connection) => connection.accessPaths?.map((path) => path.id) ?? [connection.slug])
+    .join('\n');
   const connectedAppIds = useMemo(
-    () =>
-      new Set(
-        connections
-          ?.filter((connection) => connection.status === 'connected')
-          .flatMap(
-            (connection) => connection.accessPaths?.map((path) => path.id) ?? [connection.slug],
-          ) ?? [],
-      ),
-    [connections],
+    () => new Set(connectedAppKey ? connectedAppKey.split('\n') : []),
+    [connectedAppKey],
   );
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -1352,20 +1347,6 @@ export function Chat({
     [streams, persistedStreams],
   );
   const streamIds = new Set(streamEntries.map(([id]) => id));
-  const arrivals = useRef({ threadId, keys: new Set<string>() });
-  if (arrivals.current.threadId !== threadId) arrivals.current = { threadId, keys: new Set() };
-  const arriving = (message: Message) => {
-    const key = message.streamId ?? message.id;
-    if (
-      message.role === 'assistant' &&
-      (streamIds.has(key) ||
-        (finishing &&
-          message.turnId === finishing.turnId &&
-          Date.parse(message.createdAt) >= Date.parse(finishing.since)))
-    )
-      arrivals.current.keys.add(key);
-    return arrivals.current.keys.has(key);
-  };
   for (const id of streamTimes.current.keys())
     if (!streamIds.has(id)) streamTimes.current.delete(id);
   const codeRequests = useMemo(
@@ -1435,7 +1416,7 @@ export function Chat({
     () => visiblePersistedMessages.some((message) => message.presentation),
     [visiblePersistedMessages],
   );
-  const presentations = usePresentations(hasPresentations);
+  const presentations = usePresentations(hasPresentations || working);
   const cardChoices = useMemo(() => {
     const optionTexts = new Map<string, Set<string>>();
     for (const message of visiblePersistedMessages) {
@@ -1548,7 +1529,7 @@ export function Chat({
   ]);
   useLayoutEffect(() => {
     if (unreadPending && unreadPositioned.current !== unreadVisit) return;
-    if (stickToBottom.current && !window.getSelection()?.toString())
+    if (stickToBottom.current && window.getSelection()?.isCollapsed !== false)
       bottom.current?.scrollIntoView({ behavior: 'instant', block: 'end' });
     else updateAway();
     reportRead();
@@ -1566,6 +1547,7 @@ export function Chat({
   useEffect(() => {
     let frame = 0;
     const update = () => {
+      readReported.current = '';
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(reportRead);
     };
@@ -2639,6 +2621,7 @@ export function Chat({
     unreadPositioned.current = currentUnreadVisit.current;
     setCanReturn(false);
   }
+  const readReported = useRef('');
   function reportRead() {
     const element = scroll.current;
     if (
@@ -2654,6 +2637,9 @@ export function Chat({
       !document.hasFocus()
     )
       return;
+    if (element.scrollHeight - element.scrollTop - element.clientHeight > 24) return;
+    const latest = `${threadId}:${persistedMessages.at(-1)?.id}`;
+    if (readReported.current === latest) return;
     if (
       Array.from(
         document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
@@ -2662,8 +2648,8 @@ export function Chat({
       )
     )
       return;
-    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 24)
-      onReadLatest?.(threadId);
+    readReported.current = latest;
+    onReadLatest?.(threadId);
   }
   function updateAway() {
     const element = scroll.current;
@@ -2672,7 +2658,7 @@ export function Chat({
     if (
       stickToBottom.current &&
       !returning.current &&
-      !window.getSelection()?.toString() &&
+      window.getSelection()?.isCollapsed !== false &&
       (scrollSize.current.content !== element.scrollHeight ||
         scrollSize.current.viewport !== element.clientHeight)
     )
@@ -2710,13 +2696,6 @@ export function Chat({
     hasEarlier,
     unreadPending,
   ]);
-  const updateAwayRef = useRef(updateAway);
-  updateAwayRef.current = updateAway;
-  useEffect(() => {
-    if (!visible) return;
-    const frame = requestAnimationFrame(() => updateAwayRef.current());
-    return () => cancelAnimationFrame(frame);
-  }, [streams, visible]);
   const ensureNoReplyDraft = (messageId: string) => {
     if (replyTo?.id === messageId && composer.current?.hasDraft()) {
       composer.current.focus();
@@ -3019,7 +2998,7 @@ export function Chat({
               />
             ) : (
               <MemoizedMessageRow
-                key={message.streamId ?? message.id}
+                key="row"
                 message={message}
                 speakerName={chat?.name}
                 replyFrom={message.replyTo?.role === 'assistant' ? chat?.name : undefined}
@@ -3067,7 +3046,6 @@ export function Chat({
                 pendingAudio={optimistic.find((item) => item.message.id === message.id)?.audio}
                 handoffPaused={spendingPaused}
                 connectedAppIds={connectedAppIds}
-                arriving={arriving(message)}
                 grouped={
                   message.id !== unreadBoundary &&
                   messagesAreGrouped(visiblePersistedMessages[index - 1], message, dateFormat)
@@ -3314,22 +3292,17 @@ export function Chat({
                           <span>{formatDayLabel(message.createdAt, dateFormat)}</span>
                         </div>
                       )}
-                      {false}
-                      <MessageBubble
-                        key={message.streamId ?? message.id}
+                      <MemoizedMessageRow
+                        key="row"
                         message={message}
                         speakerName={chat?.name}
-                        replyFrom={message.replyTo?.role === 'assistant' ? chat?.name : undefined}
                         answersDisabled={sending || !state.configuration.llmReady || welcoming}
                         handoffPaused={spendingPaused}
                         connectedAppIds={connectedAppIds}
                         streaming
-                        arriving={arriving(message)}
                         grouped={messagesAreGrouped(previous, message, dateFormat)}
-                        handoff={false}
+                        actionsRef={messageRowActionsRef}
                       />
-                      {null}
-                      {false}
                     </Fragment>
                   );
                 }),
