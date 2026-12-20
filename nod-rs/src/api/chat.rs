@@ -2928,7 +2928,7 @@ pub fn build_turn_tools(
     Vec<crate::llm::ToolSpec>,
     std::collections::HashMap<String, (String, String)>,
 ) {
-    build_turn_tools_focused(store, owner_started, allow_question, bot_id, None)
+    build_turn_tools_focused(store, owner_started, allow_question, bot_id, None, &[])
 }
 
 const APP_WORDS: &[(&str, &[&str])] = &[
@@ -2982,12 +2982,74 @@ fn relevant_mcp_tools(
         .collect()
 }
 
+const MOST_APP_TOOLS: usize = 12;
+
+fn chosen_app_tools(
+    all: Vec<super::apps::ConnectedMcpToolSpec>,
+    focus: Option<&str>,
+    kept: &[(String, String)],
+) -> Vec<super::apps::ConnectedMcpToolSpec> {
+    let mut chosen: Vec<super::apps::ConnectedMcpToolSpec> = kept
+        .iter()
+        .filter_map(|(connection, tool)| {
+            all.iter()
+                .find(|spec| &spec.connection_id == connection && &spec.tool_name == tool)
+                .cloned()
+        })
+        .collect();
+    for spec in spread_across_apps(relevant_mcp_tools(all, focus), MOST_APP_TOOLS) {
+        let known = |other: &super::apps::ConnectedMcpToolSpec| {
+            other.connection_id == spec.connection_id && other.tool_name == spec.tool_name
+        };
+        if !chosen.iter().any(known) {
+            chosen.push(spec);
+        }
+    }
+    let surplus = chosen.len().saturating_sub(MOST_APP_TOOLS);
+    chosen.drain(..surplus);
+    chosen
+}
+
+fn kept_app_tools(store: &Store, thread: &str) -> Vec<(String, String)> {
+    let meta = thread_meta(store, thread);
+    if text(&meta, "appToolsAt") < text(&meta, "chatRestartedAt") {
+        return Vec::new();
+    }
+    meta["appTools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string())))
+        .collect()
+}
+
+fn keep_app_tools(
+    store: &Store,
+    thread: &str,
+    specs: &[crate::llm::ToolSpec],
+    aliases: &std::collections::HashMap<String, (String, String)>,
+    before: &[(String, String)],
+) {
+    let now: Vec<(String, String)> = specs
+        .iter()
+        .filter_map(|spec| aliases.get(&spec.name).cloned())
+        .collect();
+    if now != before {
+        set_thread_meta(
+            store,
+            thread,
+            json!({ "appTools": now, "appToolsAt": iso_now() }),
+        );
+    }
+}
+
 pub fn build_turn_tools_focused(
     store: &Store,
     owner_started: bool,
     allow_question: bool,
     bot_id: &str,
     focus: Option<&str>,
+    kept: &[(String, String)],
 ) -> (
     Vec<crate::llm::ToolSpec>,
     std::collections::HashMap<String, (String, String)>,
@@ -3587,8 +3649,8 @@ pub fn build_turn_tools_focused(
                 "required": ["connectionId", "tool"]
             }),
         });
-        let mcp_tools = relevant_mcp_tools(super::apps::connected_mcp_tools(store), focus);
-        for spec in spread_across_apps(mcp_tools, 12) {
+        let mcp_tools = chosen_app_tools(super::apps::connected_mcp_tools(store), focus, kept);
+        for spec in mcp_tools {
             let full = sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
             if full.is_empty() {
                 continue;
@@ -3927,14 +3989,29 @@ where
         .chain(std::iter::once(owner_prompt.to_string()))
         .collect::<Vec<_>>()
         .join("\n");
-    let (mut tools, mut mcp_aliases) =
-        build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
+    let kept = kept_app_tools(store, thread);
+    let (mut tools, mut mcp_aliases) = build_turn_tools_focused(
+        store,
+        owner_started,
+        allow_question,
+        bot_id,
+        Some(&focus),
+        &kept,
+    );
+    keep_app_tools(store, thread, &tools, &mcp_aliases, &kept);
+    let before_apps = |tools: &mut Vec<crate::llm::ToolSpec>, spec: crate::llm::ToolSpec| {
+        let at = tools
+            .iter()
+            .position(|tool| mcp_aliases.contains_key(&tool.name))
+            .unwrap_or(tools.len());
+        tools.insert(at, spec);
+    };
     if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread, &focus) {
-        tools.push(super::job_tool::spec());
+        before_apps(&mut tools, super::job_tool::spec());
     }
     let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);
     if task_session {
-        tools.push(super::task_handoff::session_spec());
+        before_apps(&mut tools, super::task_handoff::session_spec());
     }
     if owner_started
         && !is_schedule_run
@@ -3942,7 +4019,7 @@ where
         && allow_question
         && super::browser_handoff::in_app_turn(store, turn_id)
     {
-        tools.push(super::sign_in::spec());
+        before_apps(&mut tools, super::sign_in::spec());
     }
     if limited {
         super::phone_turn::limit(&mut tools);
@@ -8205,7 +8282,7 @@ mod tests {
                 .unwrap();
         }
         let names = |focus: Option<&str>| -> Vec<String> {
-            build_turn_tools_focused(&store, true, false, bots::MAIN_BOT_ID, focus)
+            build_turn_tools_focused(&store, true, false, bots::MAIN_BOT_ID, focus, &[])
                 .0
                 .into_iter()
                 .map(|spec| spec.name)

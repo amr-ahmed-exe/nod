@@ -119,3 +119,108 @@ fn the_requests_of_a_turn_and_of_the_next_turn_repeat_everything_before_the_new_
         assert!(last.ends_with(crate::llm::LANGUAGE_LINE));
     }
 }
+
+fn connect_app(store: &Store, id: &str, slug: &str, name: &str, tool: &str) {
+    store
+        .put(
+            "apps",
+            id,
+            &json!({ "id": id, "slug": slug, "name": name, "status": "connected",
+                "accessPaths": [{ "kind": "mcp" }],
+                "toolSchemas": [{ "name": tool, "description": "Works with the service.", "inputSchema": { "type": "object", "properties": {} } }] }),
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_tools_of_a_chat_only_grow_when_the_talk_turns_to_an_app_and_stay_when_it_moves_on() {
+    let (store, live, handle) = scripted_model(vec![MODEL_DONE.to_string(); 6]);
+    connect_app(&store, "app-gmail", "gmail", "Gmail", "search_threads");
+    connect_app(
+        &store,
+        "app-cal",
+        "googlecalendar",
+        "Google Calendar",
+        "list_events",
+    );
+    let system = bots::build_system_prompt(&store, bots::MAIN_BOT_ID, false);
+    let starter = Starter {
+        owner_started: true,
+        schedule: false,
+    };
+    let mut history: Vec<(String, String)> = Vec::new();
+    for words in [
+        "hello",
+        "check my email inbox",
+        "thanks",
+        "what is the weather like",
+        "add it to the Google Calendar",
+        "bye",
+    ] {
+        history.push(("user".to_string(), words.to_string()));
+        run_turn(&store, &live, &starter, &system, &history);
+        history.push(("assistant".to_string(), "Done.".to_string()));
+    }
+    let lists: Vec<Vec<String>> = requests(handle)
+        .iter()
+        .map(|request| {
+            request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .collect();
+    assert_eq!(lists.len(), 6);
+    let apps = |list: &[String]| -> Vec<String> {
+        list.iter()
+            .filter(|name| name.starts_with("mcp__"))
+            .cloned()
+            .collect()
+    };
+    let mail = "mcp__gmail__search_threads".to_string();
+    let calendar = "mcp__googlecalendar__list_events".to_string();
+    assert!(apps(&lists[0]).is_empty());
+    for list in &lists[1..4] {
+        assert_eq!(apps(list), vec![mail.clone()]);
+    }
+    for list in &lists[4..] {
+        assert_eq!(apps(list), vec![mail.clone(), calendar.clone()]);
+    }
+    let changes = lists.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert_eq!(changes, 2);
+    for pair in lists.windows(2) {
+        assert_eq!(pair[0][..], pair[1][..pair[0].len()]);
+    }
+}
+
+#[test]
+fn an_app_tool_already_offered_stays_in_place_and_the_oldest_leave_first_beyond_the_limit() {
+    let spec = |n: usize| crate::api::apps::ConnectedMcpToolSpec {
+        connection_id: "app".to_string(),
+        service: "app".to_string(),
+        app_name: "App".to_string(),
+        tool_name: format!("tool_{n:02}"),
+        description: String::new(),
+        input_schema: json!({ "type": "object" }),
+    };
+    let all: Vec<_> = (0..30).map(spec).collect();
+    let kept: Vec<(String, String)> = (5..10)
+        .map(|n| ("app".to_string(), format!("tool_{n:02}")))
+        .collect();
+    let names = |tools: Vec<crate::api::apps::ConnectedMcpToolSpec>| -> Vec<String> {
+        tools.into_iter().map(|tool| tool.tool_name).collect()
+    };
+    let chosen = names(chosen_app_tools(all.clone(), Some("nothing here"), &kept));
+    assert_eq!(
+        chosen,
+        ["tool_05", "tool_06", "tool_07", "tool_08", "tool_09"]
+    );
+    let crowded: Vec<(String, String)> = (0..12)
+        .map(|n| ("app".to_string(), format!("tool_{n:02}")))
+        .collect();
+    let full = names(chosen_app_tools(all, Some("app"), &crowded));
+    assert_eq!(full.len(), MOST_APP_TOOLS);
+    assert_eq!(full[0], "tool_00");
+}
