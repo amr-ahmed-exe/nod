@@ -227,8 +227,7 @@ pub fn published(connection_id: &str, model_id: &str) -> Option<super::model_hea
 
 pub fn at_capacity(connection: &Value, model_id: &str) -> bool {
     base_of(connection).is_some()
-        && published(text(connection, "id"), model_id)
-            .is_some_and(|provider| provider.is_full())
+        && published(text(connection, "id"), model_id).is_some_and(|provider| provider.is_full())
 }
 
 pub fn overlay(store: &Store, state: &mut Value) {

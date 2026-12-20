@@ -134,7 +134,12 @@ export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanI
         <ChevronDown size={14} aria-hidden="true" />
       </summary>
       {plan?.length ? (
-        <ul aria-label={chatText(language, 'plan.label', { done: progress!.done, total: progress!.total })}>
+        <ul
+          aria-label={chatText(language, 'plan.label', {
+            done: progress!.done,
+            total: progress!.total,
+          })}
+        >
           {plan.map((item, index) => (
             <li key={index} data-state={item.status === 'done' ? 'done' : 'open'}>
               <span dir="auto">{item.text}</span>

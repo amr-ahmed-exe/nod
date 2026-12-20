@@ -1,12 +1,5 @@
 export type ModelHealthStatus =
-  | 'fast'
-  | 'normal'
-  | 'slow'
-  | 'full'
-  | 'stale'
-  | 'capacity'
-  | 'failing'
-  | 'unknown';
+  'fast' | 'normal' | 'slow' | 'full' | 'stale' | 'capacity' | 'failing' | 'unknown';
 
 export interface ModelHealthRule {
   fastMs: number;

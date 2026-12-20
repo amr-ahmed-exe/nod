@@ -354,9 +354,7 @@ fn wait_response(
             Ok(Err(error)) => return Err(BridgeError::uncertain(error)),
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(BridgeError::uncertain(
-                    STOPPED,
-                ));
+                return Err(BridgeError::uncertain(STOPPED));
             }
         }
     }
@@ -398,9 +396,7 @@ fn upload_frames(id: &str, bytes: &[u8]) -> Vec<String> {
 }
 
 fn with_image_hint(method: &str, mut error: BridgeError) -> BridgeError {
-    if NEWER_METHODS.contains(&method)
-        && error.stopped_before_answering()
-    {
+    if NEWER_METHODS.contains(&method) && error.stopped_before_answering() {
         error.message.push_str(OLDER_IMAGE);
     }
     error
@@ -540,10 +536,7 @@ mod tests {
 
         let uncertain = BridgeError::uncertain(STOPPED);
         assert_eq!(uncertain.known_message(), None);
-        assert_eq!(
-            uncertain.message,
-            STOPPED
-        );
+        assert_eq!(uncertain.message, STOPPED);
     }
 
     #[test]
@@ -893,10 +886,7 @@ mod tests {
         let hinted = with_image_hint("upload", stopped);
         assert!(hinted.message.contains("older version"));
         assert!(hinted.message.contains("Setup"));
-        let plain = with_image_hint(
-            "act",
-            BridgeError::uncertain(STOPPED),
-        );
+        let plain = with_image_hint("act", BridgeError::uncertain(STOPPED));
         assert!(!plain.message.contains("older version"));
         let coded = with_image_hint(
             "upload",

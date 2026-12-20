@@ -1564,12 +1564,12 @@ mod tests {
             judge(&quick, Some(&load("busy", Some(84.0)))).status,
             "fast"
         );
-        assert_eq!(judge(&[8_000], Some(&load("busy", Some(89.0)))).status, "normal");
-        assert_eq!(judge(&[8_000], Some(&load("full", None))).status, "full");
         assert_eq!(
-            judge(&quick, Some(&load("unknown", None))).status,
-            "fast"
+            judge(&[8_000], Some(&load("busy", Some(89.0)))).status,
+            "normal"
         );
+        assert_eq!(judge(&[8_000], Some(&load("full", None))).status, "full");
+        assert_eq!(judge(&quick, Some(&load("unknown", None))).status, "fast");
         let at = 10_000_000_000;
         let view = replies(at, &[2], &[1_500]).view(at, Some(&load("full", Some(97.0))));
         assert_eq!(view["status"], "full");

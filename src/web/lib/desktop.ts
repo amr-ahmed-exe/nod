@@ -98,8 +98,7 @@ type DesktopAppOpening = {
 export type DesktopFileResult = { name: string; saved: boolean; note?: string };
 
 export type DesktopFileSaved =
-  | { ok: true; key: string; name: string }
-  | { ok: false; message: string };
+  { ok: true; key: string; name: string } | { ok: false; message: string };
 
 type DesktopWindow = Window & {
   nodDesktop?: {
@@ -414,7 +413,8 @@ export const chooseDesktopComputerFolder = () => runtimeAction('chooseComputerDi
 export const resetDesktopComputer = () => runtimeAction('resetComputer');
 
 export function desktopFilesAvailable() {
-  return typeof (window as DesktopWindow).nodDesktop?.fileAction === 'function';
+  const bridge = (window as DesktopWindow).nodDesktop;
+  return typeof bridge?.fileAction === 'function' && bridge.mode !== 'remote';
 }
 
 export function desktopFileAction(id: string, action: 'save' | 'open' | 'show') {

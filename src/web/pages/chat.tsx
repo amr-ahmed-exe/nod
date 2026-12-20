@@ -3337,7 +3337,8 @@ export function Chat({
               <LivePlanBlock
                 current={chatWork?.plan}
                 waiting={visibleMessages.some(
-                  (message) => message.approval?.state === 'pending' || message.answerChoicesPending,
+                  (message) =>
+                    message.approval?.state === 'pending' || message.answerChoicesPending,
                 )}
               />
               {planning ? (

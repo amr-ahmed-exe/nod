@@ -1024,7 +1024,11 @@ mod tests {
         let turn = rig.turn(THREAD, json!({}));
         let result = run(&rig, &turn, "sign in to github", form());
         assert!(result.is_error);
-        assert!(result.content.contains("nod-Setup-x64.exe"), "{}", result.content);
+        assert!(
+            result.content.contains("nod-Setup-x64.exe"),
+            "{}",
+            result.content
+        );
         assert!(result.content.contains("Hand the browser to the owner"));
         assert!(result.content.contains("Nothing was typed."));
         assert_eq!(rig.count("hello"), 1);
@@ -1075,7 +1079,8 @@ mod tests {
     }
 
     #[test]
-    fn no_card_is_shown_for_a_browser_that_cannot_run_the_sign_in_and_an_approval_is_checked_again() {
+    fn no_card_is_shown_for_a_browser_that_cannot_run_the_sign_in_and_an_approval_is_checked_again()
+    {
         let rig = Rig::new("https://github.com");
         save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
         rig.answer("hello", |_, _| Err(older_worker()));
@@ -1097,7 +1102,9 @@ mod tests {
             submit_selector: None,
         };
         let outcome = perform(&rig.store, &rig.runtime, &plan);
-        assert!(matches!(outcome, Err(Failure::NotSent(ref text)) if text.contains("nod-Setup-x64.exe")));
+        assert!(
+            matches!(outcome, Err(Failure::NotSent(ref text)) if text.contains("nod-Setup-x64.exe"))
+        );
         nothing_left_the_server(&rig);
     }
 
@@ -1106,7 +1113,9 @@ mod tests {
         let rig = Rig::new("https://github.com");
         save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
         rig.answer("hello", |_, _| {
-            Err(BridgeError::unavailable("Nod's private browser is not configured."))
+            Err(BridgeError::unavailable(
+                "Nod's private browser is not configured.",
+            ))
         });
         let turn = rig.turn(THREAD, json!({}));
         let result = run(&rig, &turn, "sign in to github", form());
