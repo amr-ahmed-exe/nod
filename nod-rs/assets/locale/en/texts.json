@@ -61,6 +61,7 @@
   "receipt.separator": ", ",
   "receipt.failed_item": "Could not {action}",
   "receipt.failed_may_run": "Could not {action}, and it may have run",
+  "receipt.reason": "Reason: {reason}",
   "receipt.waiting_item": "Waiting for your approval to {action}",
   "receipt.failed_count": {
     "one": "{count} step failed",

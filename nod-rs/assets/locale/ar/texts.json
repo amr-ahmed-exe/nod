@@ -61,6 +61,7 @@
   "receipt.separator": "، ",
   "receipt.failed_item": "ما قدرتش {action}",
   "receipt.failed_may_run": "ما قدرتش {action}، وممكن يكون اتنفّذ",
+  "receipt.reason": "السبب: {reason}",
   "receipt.waiting_item": "مستني موافقتك عشان {action}",
   "receipt.failed_count": {
     "one": "خطوة واحدة فشلت",
