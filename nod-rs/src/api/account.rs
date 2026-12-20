@@ -506,19 +506,48 @@ fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
         .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
 }
 
+fn unknown_choice(state: &Value, selection: &Value) -> Option<String> {
+    let connection_id = text(selection, "connectionId");
+    let model_id = text(selection, "modelId");
+    if connection_id.trim().is_empty() || model_id.trim().is_empty() {
+        return Some("Choose a model.".to_string());
+    }
+    let Some(connection) =
+        state
+            .get("connections")
+            .and_then(Value::as_array)
+            .and_then(|connections| {
+                connections
+                    .iter()
+                    .find(|connection| text(connection, "id") == connection_id)
+            })
+    else {
+        return Some(
+            "That connection is not set up. Choose a model from a connected provider.".to_string(),
+        );
+    };
+    let listed = connection
+        .get("models")
+        .and_then(Value::as_array)
+        .is_some_and(|models| models.iter().any(|model| text(model, "id") == model_id));
+    if listed {
+        None
+    } else {
+        Some(format!(
+            "{model_id} is not a model of {}. Choose a model from its list.",
+            text(connection, "label")
+        ))
+    }
+}
+
 fn model_selection(ctx: &Ctx) -> Reply {
     let selection = ctx
         .body
         .get("selection")
         .cloned()
         .unwrap_or_else(|| ctx.body.clone());
-    if selection
-        .get("connectionId")
-        .and_then(Value::as_str)
-        .is_none()
-        || selection.get("modelId").and_then(Value::as_str).is_none()
-    {
-        return Reply::error(400, "Choose a model.");
+    if let Some(reason) = unknown_choice(&super::resolved_models(ctx.store), &selection) {
+        return Reply::error(400, reason);
     }
     let mut state = super::models_state(ctx.store);
     if let Some(reason) = cannot_chat(&state, &selection) {
@@ -1210,6 +1239,46 @@ mod tests {
             owner: crate::api::OWNER,
         };
         handle(&ctx).expect("handled")
+    }
+
+    #[test]
+    fn an_empty_or_unknown_connection_or_model_is_refused_and_the_stored_selection_stays() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let kept = json!({ "connectionId": "conn", "modelId": "chat", "effort": "off" });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Provider",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [{ "id": "chat", "name": "Chat", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": kept.clone(),
+                "routes": {}
+            }),
+        );
+        for (connection, model) in [
+            ("conn", ""),
+            ("conn", "  "),
+            ("", "chat"),
+            ("conn", "missing"),
+            ("gone", "chat"),
+        ] {
+            let body = json!({ "connectionId": connection, "modelId": model, "effort": "off" });
+            let refused = models_call(&store, "PUT", "/api/models/selection", body);
+            assert_eq!(refused.status, 400, "{connection}/{model}");
+            assert!(
+                refused.body["error"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+        }
+        let absent = models_call(&store, "PUT", "/api/models/selection", json!({}));
+        assert_eq!(absent.status, 400);
+        assert_eq!(store.setting("models").unwrap()["selection"], kept);
+        let state = crate::api::resolved_models(&store);
+        assert!(unknown_choice(&state, &kept).is_none());
+        assert!(unknown_choice(&state, &crate::api::demo_selection()).is_none());
     }
 
     #[test]
