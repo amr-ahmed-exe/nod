@@ -47,7 +47,7 @@ Each run also gets the last result the same schedule delivered, up to 2,000 char
 
 The first time you connect an app, Nod plans one **Your first morning brief** for the next 08:00 in your time zone. It runs once, is hidden from the Scheduled page, and ends by offering the brief every morning. Saying yes saves a daily schedule. On the desktop app Nod shows a one-time notice that schedules need the computer awake, offering to open Nod at login and keep the computer awake when plugged in.
 
-A run that has nothing to send replies with `NO_REPLY`. A schedule that watches connected apps also counts one short line that only says so, such as "Nothing new to report.", as quiet. Either is recorded as succeeded and shows **Checked — nothing to send**. A run holds a short lease that Nod renews while it works; if the worker that was running it disappears, the run fails with a message saying so. A run with a result posts it in your chat.
+A run that has nothing to send replies with `NO_REPLY`. A schedule that watches connected apps also counts one short line that only says so, such as "Nothing new to report.", as quiet. Either is recorded as succeeded and shows **Checked — nothing to send**. When the quiet reply carries a `Seen:` line, such as a watched price, the run's history shows that line (up to 160 characters) as plain text, and nothing is sent. It is outside content and never an instruction. A run holds a short lease that Nod renews while it works; if the worker that was running it disappears, the run fails with a message saying so. A run with a result posts it in your chat.
 
 A scheduled run can:
 

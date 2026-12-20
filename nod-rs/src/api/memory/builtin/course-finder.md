@@ -1,6 +1,6 @@
 ---
 name: course-finder
-description: Find courses that fit a goal and budget, with real prices and start dates.
+description: Find courses and instructor-led classes (such as Cisco NetAcad) with price, start date, enrolment link.
 ---
 
 Use when the owner wants to learn something, change career, or asks for courses, certificates or bootcamps.
@@ -13,7 +13,8 @@ Steps
 4. Check reputation from two independent places, and say when you only found the seller's own claims. Verify an accreditation on the accreditor's own page.
 5. Rank with a rule you state (fit to goal, cost per hour, project work, recency) and give a clear top pick, a cheaper pick and a free pick. Offer learning-plan to turn the pick into a schedule.
 6. For courses that open later, offer one weekly schedule: "check these providers for new cohorts or open registration, reply NO_REPLY if nothing new, end with a Seen line".
-7. Look for financial aid or employer sponsorship on the provider's page; offer scholarship-and-grant-finder for the rest.
+7. For instructor-led classes such as Cisco NetAcad, find academies near the owner that run a class now: academy, start date, whether seats are open now, and how to get an enrolment link from the academy. Give only public enrolment links; never register for the owner.
+8. Look for financial aid or employer sponsorship on the provider's page; offer scholarship-and-grant-finder for the rest.
 
 Output
 

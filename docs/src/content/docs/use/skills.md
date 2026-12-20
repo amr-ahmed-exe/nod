@@ -18,7 +18,7 @@ Nod comes with 37 skills of its own. They show in **Settings → Skills** as **B
 - **Morning brief**: the day at a glance from your calendar, mail and tasks.
 - **Inbox triage**: sort recent mail into act, reply, wait and ignore, with draft replies.
 - **Price watch**: check a price or stock now, then watch it and alert you when your target is met.
-- **Deal and coupon finder**: verified discounts, coupons and cheaper sellers before you buy.
+- **Deal and coupon finder**: verified discounts, coupons and cheaper sellers before you buy, and free AI credits, API free tiers and student offers with their value, condition, end date and where to apply.
 - **Travel plan**: a day-by-day trip plan with costs and entry rules. It books nothing.
 - **Fare watch**: watch a flight, train or hotel price and alert you below your limit.
 - **Bill and subscription tracker**: list what you pay for from mail and statements, with renewal dates and flags.
@@ -42,8 +42,8 @@ Nod comes with 37 skills of its own. They show in **Settings → Skills** as **B
 
 **Learning and opportunities**
 
-- **Course finder**: courses that fit a goal and budget, with real prices and start dates.
-- **Event and hackathon finder**: events and hackathons with deadlines and a calendar file.
+- **Course finder**: courses that fit a goal and budget, with real prices and start dates, and instructor-led classes such as Cisco NetAcad with the academies near you that have a class now.
+- **Event and hackathon finder**: events and hackathons with the registration deadline kept apart from the event dates, and a calendar file.
 - **Scholarship and grant finder**: funding you qualify for, criterion by criterion, with a tracker.
 - **Learning plan**: a weekly study plan with practice questions, spaced review and short quizzes.
 

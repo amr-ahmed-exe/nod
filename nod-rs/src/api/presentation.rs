@@ -227,6 +227,44 @@ impl Check<'_> {
     }
 }
 
+const LINK_HOLDERS: [&str; 5] = ["sub", "detail", "valueSub", "value", "badge"];
+
+fn take_link(check: &mut Check, path: &str, entry: &mut Map<String, Value>) -> Option<String> {
+    for key in LINK_HOLDERS {
+        let Some(text) = entry.get(key).and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let Some(word) = text
+            .split_whitespace()
+            .find(|word| word.starts_with("https://") || word.starts_with("http://"))
+        else {
+            continue;
+        };
+        let link = word.trim_end_matches(['.', ',', ';', ')', ']', '>']);
+        if !public_https(link) {
+            check.problem(
+                &format!("{path}.{key}"),
+                "holds a link that is not a public HTTPS link; put the item's own public HTTPS page in url or leave the link out",
+            );
+            return None;
+        }
+        let link = link.to_string();
+        let rest = text
+            .replace(word, " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let rest = rest.trim_matches([' ', '·', '-', ':', '|', '(', ')', ',']);
+        if rest.is_empty() {
+            entry.remove(key);
+        } else {
+            entry.insert(key.to_string(), json!(rest));
+        }
+        return Some(link);
+    }
+    None
+}
+
 fn sentences(value: &str) -> usize {
     let count = value
         .split(['.', '!', '?'])
@@ -518,7 +556,10 @@ fn items(check: &mut Check, object: &Map<String, Value>, card: &mut Map<String, 
         {
             entry.insert("status".to_string(), status);
         }
+        let own_link = row.get("url").is_some_and(|value| !value.is_null());
         if let Some(url) = check.link(&path, row, "url", false, false) {
+            entry.insert("url".to_string(), json!(url));
+        } else if !own_link && let Some(url) = take_link(check, &path, &mut entry) {
             entry.insert("url".to_string(), json!(url));
         }
         check.fields(&path, row, schema::ITEM_EXTRA, &mut entry);
@@ -641,7 +682,7 @@ pub fn tool_parameters() -> Value {
         "status": { "type": "object", "properties": { "label": { "type": "string" }, "tone": { "type": "string", "enum": ["new", "waiting", "done", "failed"] } }, "required": ["label", "tone"] },
         "reference": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] },
         "stats": { "type": "array", "maxItems": 4, "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" }, "sub": { "type": "string" } }, "required": ["label", "value"] } },
-        "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]." },
+        "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]. For each found offer, job, event or course put its own public HTTPS page in url, never in sub or detail; badge is the end date or deadline (such as Ends 30 Jun), value the price or worth, valueSub the condition, sub the place or organizer. When something is not shown on its page, write unknown in that field." },
         "layout": { "type": "string", "enum": ["list", "tiles"] },
         "ranked": { "type": "boolean" },
         "label": { "type": "string" },
@@ -736,6 +777,34 @@ mod tests {
         assert_eq!(choices.len(), 2);
         assert_eq!(choices[0]["label"], "BA 977 on 5 May, return 9 May");
         assert_eq!(choices[0]["description"], "EUR 210 · 10:05 to 13:40");
+    }
+
+    #[test]
+    fn a_link_written_in_another_field_moves_to_url_or_is_refused_with_its_reason() {
+        let card = validate(&json!({
+            "type": "items",
+            "title": "Jobs",
+            "items": [{ "title": "Rust engineer", "sub": "Cairo, hybrid https://jobs.example.com/rust-1", "badge": "Ends 30 Jun" }]
+        }))
+        .unwrap();
+        assert_eq!(card["items"][0]["url"], "https://jobs.example.com/rust-1");
+        assert_eq!(card["items"][0]["sub"], "Cairo, hybrid");
+        assert_eq!(card["items"][0]["badge"], "Ends 30 Jun");
+        let only = validate(&json!({
+            "type": "items",
+            "title": "Offers",
+            "items": [{ "title": "Credits", "sub": "https://ai.example.com/credits." }]
+        }))
+        .unwrap();
+        assert_eq!(only["items"][0]["url"], "https://ai.example.com/credits");
+        assert!(only["items"][0].get("sub").is_none());
+        let error = validate(&json!({
+            "type": "items",
+            "title": "Offers",
+            "items": [{ "title": "Credits", "sub": "see http://127.0.0.1/credits" }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("card.items[0].sub: holds a link that is not a public HTTPS link"));
     }
 
     #[test]

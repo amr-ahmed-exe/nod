@@ -3230,7 +3230,7 @@ pub fn build_turn_tools_focused(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_write".to_string(),
-        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace. A path ending .docx or .pdf takes Markdown (headings, paragraphs, lists, bold, links, pipe tables) and Nod makes the finished file itself; a path ending .xlsx takes CSV, or several sheets each started by a line such as # sheet: Name. To change an .xlsx Nod made, read it with workspace_read and write all of it again; any other workbook is refused so nothing in it is lost. Right-to-left text stays right-to-left. The result says how many pages or rows the file has and its size. Never run a command to make these files, and never copy or rename a text file to a document name.".to_string(),
+        description: "Write a text file in this chat's private workspace. Creates parent folders and replaces an existing file. Cannot write outside the workspace. A path ending .docx or .pdf takes Markdown (headings, paragraphs, lists, bold, links, pipe tables) and Nod makes the finished file itself; a path ending .xlsx takes CSV, or several sheets each started by a line such as # sheet: Name. A cell that starts with = is a formula (for example =SUM(B2:B9)), so write totals as formulas, never as typed numbers. To change an .xlsx Nod made, read it with workspace_read and write all of it again; any other workbook is refused so nothing in it is lost. Right-to-left text stays right-to-left. The result says how many pages or rows the file has and its size. Never run a command to make these files, and never copy or rename a text file to a document name.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -3929,7 +3929,7 @@ where
         .join("\n");
     let (mut tools, mut mcp_aliases) =
         build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
-    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
+    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread, &focus) {
         tools.push(super::job_tool::spec());
     }
     let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);
