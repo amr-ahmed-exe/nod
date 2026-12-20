@@ -1354,7 +1354,7 @@ fn save_login(store: &Store, owner: &str, raw: &Value) -> Result<Value, VaultFai
         }
         let ciphertext = seal_login(
             ENTRIES,
-            &key,
+            key,
             &LoginSecret {
                 username: username.clone(),
                 password,

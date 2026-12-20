@@ -4882,6 +4882,13 @@ mod tests {
     fn a_phone_app_approval_lists_recipients_first_and_in_full() {
         let (store, _, _runtime) = approval_store();
         let padded = format!("{}hidden@example.com", "team@example.com,".repeat(70));
+        store
+            .put(
+                "apps",
+                "mail",
+                &json!({ "id": "mail", "name": "Mail", "slug": "mail", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mail.example.com/mcp", "local": false }] }),
+            )
+            .unwrap();
         crate::api::approvals::request_with_preview(
             &store,
             "thread-phone",
