@@ -134,14 +134,17 @@ mod dpapi {
     }
 }
 
+pub use super::vault_key::place;
+
 #[cfg(windows)]
-pub fn encrypt_secret(plain: &str) -> Result<String, String> {
+pub fn encrypt_secret(place: &str, plain: &str) -> Result<String, String> {
+    super::vault_key::registered(place)?;
     dpapi::protect(plain)
 }
 
 #[cfg(not(windows))]
-pub fn encrypt_secret(plain: &str) -> Result<String, String> {
-    super::vault_key::seal(plain)
+pub fn encrypt_secret(place: &str, plain: &str) -> Result<String, String> {
+    super::vault_key::seal(place, plain)
 }
 
 pub(crate) fn save_login_from_browser(
@@ -155,13 +158,13 @@ pub(crate) fn save_login_from_browser(
 }
 
 #[cfg(windows)]
-pub fn decrypt_secret(encoded: &str) -> Result<String, String> {
+pub fn decrypt_secret(_place: &str, encoded: &str) -> Result<String, String> {
     dpapi::unprotect(encoded)
 }
 
 #[cfg(not(windows))]
-pub fn decrypt_secret(encoded: &str) -> Result<String, String> {
-    super::vault_key::open(encoded)
+pub fn decrypt_secret(place: &str, encoded: &str) -> Result<String, String> {
+    super::vault_key::open(place, encoded)
 }
 
 const ENTRIES: &str = "vault_entries";
@@ -835,10 +838,10 @@ fn is_login(entry: &Value) -> bool {
     text_of(entry, "kind") != "card"
 }
 
-fn open_login(entry: &Value) -> Result<LoginSecret, VaultFailure> {
+fn open_login(collection: &str, id: &str, entry: &Value) -> Result<LoginSecret, VaultFailure> {
     let ciphertext = text_of(entry, "ciphertext");
     if !ciphertext.is_empty() {
-        let plain = decrypt_secret(&ciphertext)
+        let plain = decrypt_secret(&place(collection, id, "ciphertext"), &ciphertext)
             .map_err(|_| VaultFailure::new(500, "This saved login could not be opened."))?;
         let parsed: Value = serde_json::from_str(&plain)
             .map_err(|_| VaultFailure::new(500, "This saved login could not be opened."))?;
@@ -870,15 +873,18 @@ fn open_login(entry: &Value) -> Result<LoginSecret, VaultFailure> {
             authenticator,
         });
     }
-    let password = decrypt_secret(&text_of(entry, "passwordEnc"))
-        .map_err(|_| VaultFailure::new(500, "This saved login could not be opened."))?;
+    let password = decrypt_secret(
+        &place(collection, id, "passwordEnc"),
+        &text_of(entry, "passwordEnc"),
+    )
+    .map_err(|_| VaultFailure::new(500, "This saved login could not be opened."))?;
     let authenticator = {
         let encrypted = text_of(entry, "authenticatorEnc");
         if encrypted.is_empty() {
             None
         } else {
             Some(
-                decrypt_secret(&encrypted)
+                decrypt_secret(&place(collection, id, "authenticatorEnc"), &encrypted)
                     .map_err(|_| VaultFailure::new(500, "This saved login could not be opened."))?,
             )
         }
@@ -890,7 +896,7 @@ fn open_login(entry: &Value) -> Result<LoginSecret, VaultFailure> {
     })
 }
 
-fn seal_login(secret: &LoginSecret) -> Result<String, VaultFailure> {
+fn seal_login(collection: &str, id: &str, secret: &LoginSecret) -> Result<String, VaultFailure> {
     let mut value = json!({
         "username": secret.username,
         "password": secret.password,
@@ -901,14 +907,14 @@ fn seal_login(secret: &LoginSecret) -> Result<String, VaultFailure> {
     {
         object.insert("authenticator".to_string(), json!(authenticator));
     }
-    encrypt_secret(&value.to_string())
+    encrypt_secret(&place(collection, id, "ciphertext"), &value.to_string())
         .map_err(|_| VaultFailure::new(500, "The Vault could not save this login."))
 }
 
-fn open_card(entry: &Value) -> Result<CardSecret, VaultFailure> {
+fn open_card(id: &str, entry: &Value) -> Result<CardSecret, VaultFailure> {
     let ciphertext = text_of(entry, "ciphertext");
     if !ciphertext.is_empty() {
-        let plain = decrypt_secret(&ciphertext)
+        let plain = decrypt_secret(&place(ENTRIES, id, "ciphertext"), &ciphertext)
             .map_err(|_| VaultFailure::new(500, "This saved card could not be opened."))?;
         let parsed: Value = serde_json::from_str(&plain)
             .map_err(|_| VaultFailure::new(500, "This saved card could not be opened."))?;
@@ -955,8 +961,11 @@ fn open_card(entry: &Value) -> Result<CardSecret, VaultFailure> {
             expiry_year,
         });
     }
-    let card_number = decrypt_secret(&text_of(entry, "cardNumberEnc"))
-        .map_err(|_| VaultFailure::new(500, "This saved card could not be opened."))?;
+    let card_number = decrypt_secret(
+        &place(ENTRIES, id, "cardNumberEnc"),
+        &text_of(entry, "cardNumberEnc"),
+    )
+    .map_err(|_| VaultFailure::new(500, "This saved card could not be opened."))?;
     if !card_number
         .chars()
         .all(|character| character.is_ascii_digit())
@@ -979,8 +988,9 @@ fn open_card(entry: &Value) -> Result<CardSecret, VaultFailure> {
     })
 }
 
-fn seal_card(secret: &CardSecret) -> Result<String, VaultFailure> {
+fn seal_card(id: &str, secret: &CardSecret) -> Result<String, VaultFailure> {
     encrypt_secret(
+        &place(ENTRIES, id, "ciphertext"),
         &json!({
             "cardholder": secret.cardholder,
             "cardNumber": secret.card_number,
@@ -1153,7 +1163,7 @@ pub(crate) fn login_for_use(
     if !text_of(&entry, "origin").eq_ignore_ascii_case(origin) {
         return Err("That saved login belongs to a different website.".to_string());
     }
-    let secret = open_login(&entry).map_err(|failure| failure.message)?;
+    let secret = open_login(ENTRIES, &key, &entry).map_err(|failure| failure.message)?;
     Ok((
         saved_login(&key, &entry),
         SecretLogin {
@@ -1262,7 +1272,7 @@ fn list_entries(ctx: &Ctx) -> Result<Value, VaultFailure> {
     let mut entries = Vec::with_capacity(all.len());
     for (key, entry) in all {
         if is_login(&entry) {
-            match open_login(&entry) {
+            match open_login(ENTRIES, &key, &entry) {
                 Ok(secret) => {
                     let mut view = login_metadata(&key, &entry, Some(&secret.username));
                     if let Some(object) = view.as_object_mut() {
@@ -1318,7 +1328,7 @@ fn save_login(store: &Store, owner: &str, raw: &Value) -> Result<Value, VaultFai
         .into_iter()
         .filter(|(_, entry)| text_of(entry, "origin") == origin)
         .filter_map(|(key, entry)| {
-            let secret = open_login(&entry).ok()?;
+            let secret = open_login(ENTRIES, &key, &entry).ok()?;
             if secret.username == username {
                 Some((key, entry, secret))
             } else {
@@ -1342,11 +1352,15 @@ fn save_login(store: &Store, owner: &str, raw: &Value) -> Result<Value, VaultFai
         if password == secret.password && key_value == secret.authenticator {
             return Ok(login_metadata(key, entry, Some(&username)));
         }
-        let ciphertext = seal_login(&LoginSecret {
-            username: username.clone(),
-            password,
-            authenticator: key_value,
-        })?;
+        let ciphertext = seal_login(
+            ENTRIES,
+            &key,
+            &LoginSecret {
+                username: username.clone(),
+                password,
+                authenticator: key_value,
+            },
+        )?;
         let mut updated = entry.clone();
         if let Some(object) = updated.as_object_mut() {
             object.insert("kind".to_string(), json!("login"));
@@ -1374,11 +1388,15 @@ fn save_login(store: &Store, owner: &str, raw: &Value) -> Result<Value, VaultFai
         return Ok(login_metadata(key, &updated, Some(&username)));
     }
     let id = uuid();
-    let ciphertext = seal_login(&LoginSecret {
-        username: username.clone(),
-        password,
-        authenticator,
-    })?;
+    let ciphertext = seal_login(
+        ENTRIES,
+        &id,
+        &LoginSecret {
+            username: username.clone(),
+            password,
+            authenticator,
+        },
+    )?;
     let entry = json!({
         "id": id,
         "ownerId": owner,
@@ -1451,12 +1469,15 @@ fn save_card(ctx: &Ctx) -> Result<Value, VaultFailure> {
     validate_card_expiry(expiry_month, expiry_year)?;
     let number = normalized_card_number(&raw_number)?;
     let id = uuid();
-    let ciphertext = seal_card(&CardSecret {
-        cardholder: cardholder.clone(),
-        card_number: number.clone(),
-        expiry_month,
-        expiry_year,
-    })?;
+    let ciphertext = seal_card(
+        &id,
+        &CardSecret {
+            cardholder: cardholder.clone(),
+            card_number: number.clone(),
+            expiry_month,
+            expiry_year,
+        },
+    )?;
     let entry = json!({
         "id": id,
         "ownerId": ctx.owner,
@@ -1515,7 +1536,7 @@ fn get_entry(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
     }
     let (key, entry) = owned_entry(ctx.store, ctx.owner, id)?;
     if is_login(&entry) {
-        Ok(match open_login(&entry) {
+        Ok(match open_login(ENTRIES, &key, &entry) {
             Ok(secret) => {
                 let mut view = login_metadata(&key, &entry, Some(&secret.username));
                 if let Some(object) = view.as_object_mut() {
@@ -1549,14 +1570,14 @@ fn entry_details(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
     }
     let (key, entry) = owned_entry(ctx.store, ctx.owner, id)?;
     if !is_login(&entry) {
-        let secret = open_card(&entry)?;
+        let secret = open_card(&key, &entry)?;
         let mut view = card_metadata(&key, &entry);
         if let Some(object) = view.as_object_mut() {
             object.insert("cardholder".to_string(), json!(secret.cardholder));
         }
         return Ok(view);
     }
-    let secret = open_login(&entry)?;
+    let secret = open_login(ENTRIES, &key, &entry)?;
     let mut view = login_metadata(&key, &entry, Some(&secret.username));
     if let Some(object) = view.as_object_mut() {
         object.insert("username".to_string(), json!(secret.username));
@@ -1589,7 +1610,7 @@ fn reveal_password(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
             "This saved login could not be found.",
         ));
     }
-    let secret = open_login(&entry)?;
+    let secret = open_login(ENTRIES, &key, &entry)?;
     record_activity(
         ctx.store,
         ctx.owner,
@@ -1619,7 +1640,7 @@ fn reveal_card_number(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
             "This saved card could not be found.",
         ));
     }
-    let secret = open_card(&entry)?;
+    let secret = open_card(&key, &entry)?;
     record_activity(
         ctx.store,
         ctx.owner,
@@ -1676,7 +1697,7 @@ fn update_login(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
             "This saved login could not be found.",
         ));
     }
-    let secret = open_login(&entry)?;
+    let secret = open_login(ENTRIES, &key, &entry)?;
     if username.trim().is_empty()
         && password.as_deref().unwrap_or_default().is_empty()
         && secret.password.is_empty()
@@ -1701,11 +1722,15 @@ fn update_login(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
             .as_deref()
             .is_some_and(|value| !value.is_empty() && value != secret.password)
         || key_value != secret.authenticator;
-    let ciphertext = seal_login(&LoginSecret {
-        username: username.clone(),
-        password: password_value,
-        authenticator: key_value,
-    })?;
+    let ciphertext = seal_login(
+        ENTRIES,
+        &key,
+        &LoginSecret {
+            username: username.clone(),
+            password: password_value,
+            authenticator: key_value,
+        },
+    )?;
     let mut updated = entry.clone();
     if let Some(object) = updated.as_object_mut() {
         object.insert("kind".to_string(), json!("login"));
@@ -1769,19 +1794,22 @@ fn update_card(ctx: &Ctx, id: &str) -> Result<Value, VaultFailure> {
             "This saved card could not be found.",
         ));
     }
-    let secret = open_card(&entry)?;
+    let secret = open_card(&key, &entry)?;
     let number = replacement.unwrap_or_else(|| secret.card_number.clone());
     let changed = label != text_of(&entry, "label")
         || cardholder != secret.cardholder
         || number != secret.card_number
         || expiry_month != secret.expiry_month
         || expiry_year != secret.expiry_year;
-    let ciphertext = seal_card(&CardSecret {
-        cardholder: cardholder.clone(),
-        card_number: number.clone(),
-        expiry_month,
-        expiry_year,
-    })?;
+    let ciphertext = seal_card(
+        &key,
+        &CardSecret {
+            cardholder: cardholder.clone(),
+            card_number: number.clone(),
+            expiry_month,
+            expiry_year,
+        },
+    )?;
     let mut updated = entry.clone();
     if let Some(object) = updated.as_object_mut() {
         object.insert("kind".to_string(), json!("card"));
@@ -1891,7 +1919,7 @@ fn import_logins(ctx: &Ctx) -> Reply {
         }
         let mut known: HashMap<String, (String, LoginSecret)> = HashMap::new();
         for (key, entry) in login_pairs(ctx.store, ctx.owner) {
-            if let Ok(secret) = open_login(&entry) {
+            if let Ok(secret) = open_login(ENTRIES, &key, &entry) {
                 known.insert(
                     format!("{}\u{0}{}", text_of(&entry, "origin"), secret.username),
                     (key, secret),
@@ -1983,7 +2011,7 @@ fn import_logins(ctx: &Ctx) -> Reply {
                     && secret.authenticator.is_none()
                 {
                     secret.authenticator = Some(authenticator);
-                    if let Ok(ciphertext) = seal_login(secret) {
+                    if let Ok(ciphertext) = seal_login(ENTRIES, key, secret) {
                         let key = key.clone();
                         let mut doc = ctx.store.get(ENTRIES, &key).unwrap_or_else(|| json!({}));
                         if let Some(object) = doc.as_object_mut() {
@@ -2002,7 +2030,7 @@ fn import_logins(ctx: &Ctx) -> Reply {
                 password,
                 authenticator: authenticator.clone(),
             };
-            let Ok(ciphertext) = seal_login(&secret) else {
+            let Ok(ciphertext) = seal_login(ENTRIES, &id, &secret) else {
                 skipped += 1;
                 continue;
             };
@@ -2099,14 +2127,24 @@ fn use_status(store: &Store, owner: &str, request: &RequestRow) -> Option<String
         .filter(|status| !status.is_empty())
 }
 
+fn request_key_place() -> String {
+    place(
+        super::vault_key::REQUEST_KEY,
+        "",
+        super::vault_key::REQUEST_KEY_FIELD,
+    )
+}
+
 fn request_key(store: &Store) -> Option<Vec<u8>> {
     let existing = store.setting(REQUEST_KEY);
     let value = match existing {
-        Some(Value::String(value)) if !value.is_empty() => decrypt_secret(&value).ok()?,
+        Some(Value::String(value)) if !value.is_empty() => {
+            decrypt_secret(&request_key_place(), &value).ok()?
+        }
         Some(_) => return None,
         None => {
             let key = try_random_base64url(32).ok()?;
-            let encrypted = encrypt_secret(&key).ok()?;
+            let encrypted = encrypt_secret(&request_key_place(), &key).ok()?;
             store.set_setting(REQUEST_KEY, &json!(encrypted));
             key
         }
@@ -2284,7 +2322,9 @@ fn selection_username(selection: &Value) -> Option<String> {
     if expires <= Utc::now() {
         return None;
     }
-    open_login(selection).ok().map(|secret| secret.username)
+    open_login(SELECTIONS, &text_of(selection, "id"), selection)
+        .ok()
+        .map(|secret| secret.username)
 }
 
 fn inspection_fields(inspection: &Value) -> Vec<Value> {
@@ -2370,7 +2410,7 @@ fn saved_entries(store: &Store, owner: &str, row: &RequestRow) -> Vec<Value> {
     entries.truncate(MAX_SAVED);
     let mut out = Vec::new();
     for (key, entry) in entries {
-        let Ok(secret) = open_login(&entry) else {
+        let Ok(secret) = open_login(ENTRIES, &key, &entry) else {
             continue;
         };
         if row.kind == "password"
@@ -2561,12 +2601,17 @@ fn remember_selection(
     kind: &str,
     blocked: bool,
 ) -> Result<(), VaultFailure> {
-    let ciphertext = seal_login(&LoginSecret {
-        username: username.to_string(),
-        password: password.to_string(),
-        authenticator: None,
-    })?;
-    let id = uuid();
+    let existing = selection_for(store, owner, &row.root_turn_id, &row.origin);
+    let id = existing.map(|(key, _)| key).unwrap_or_else(uuid);
+    let ciphertext = seal_login(
+        SELECTIONS,
+        &id,
+        &LoginSecret {
+            username: username.to_string(),
+            password: password.to_string(),
+            authenticator: None,
+        },
+    )?;
     let doc = json!({
         "id": id,
         "rootTurnId": row.root_turn_id,
@@ -2580,10 +2625,8 @@ fn remember_selection(
         "credentialEnteredAt": iso_now(),
         "kind": kind,
     });
-    let existing = selection_for(store, owner, &row.root_turn_id, &row.origin);
-    let key = existing.map(|(key, _)| key).unwrap_or_else(|| id.clone());
     store
-        .put(SELECTIONS, &key, &doc)
+        .put(SELECTIONS, &id, &doc)
         .map_err(|error| VaultFailure::new(500, error))
 }
 
@@ -2769,7 +2812,7 @@ fn parse_credential_input(raw: &Value) -> Result<CredentialInput, VaultFailure> 
 }
 
 fn parse_selection(entry: &Value) -> Result<LoginSecret, VaultFailure> {
-    open_login(entry)
+    open_login(SELECTIONS, &text_of(entry, "id"), entry)
 }
 
 fn submit_saved(ctx: &Ctx, token: &str) -> Result<Value, VaultFailure> {
@@ -2811,7 +2854,7 @@ fn submit_saved(ctx: &Ctx, token: &str) -> Result<Value, VaultFailure> {
         }
         return Ok(body);
     };
-    let secret = open_login(&entry)?;
+    let secret = open_login(ENTRIES, &entry_id, &entry)?;
     let selection = selection_for(ctx.store, ctx.owner, &row.root_turn_id, &row.origin);
     if parsed.kind == "password"
         && let Some((_, selected)) = selection.as_ref()
@@ -3401,11 +3444,15 @@ mod tests {
     }
 
     fn seed_login(store: &Store, id: &str, origin: &str, username: &str, password: &str) -> Value {
-        let ciphertext = seal_login(&LoginSecret {
-            username: username.to_string(),
-            password: password.to_string(),
-            authenticator: None,
-        })
+        let ciphertext = seal_login(
+            ENTRIES,
+            id,
+            &LoginSecret {
+                username: username.to_string(),
+                password: password.to_string(),
+                authenticator: None,
+            },
+        )
         .unwrap();
         let entry = json!({
             "id": id,
@@ -3649,11 +3696,15 @@ mod tests {
         assert_eq!(missing.body["ok"], json!(true));
 
         let foreign_id = "10000000-0000-4000-8000-000000000077";
-        let foreign_secret = seal_login(&LoginSecret {
-            username: "someone@example.com".to_string(),
-            password: "foreign-password".to_string(),
-            authenticator: None,
-        })
+        let foreign_secret = seal_login(
+            ENTRIES,
+            foreign_id,
+            &LoginSecret {
+                username: "someone@example.com".to_string(),
+                password: "foreign-password".to_string(),
+                authenticator: None,
+            },
+        )
         .unwrap();
         store
             .put(

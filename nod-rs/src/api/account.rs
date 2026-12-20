@@ -300,11 +300,14 @@ fn model_key(ctx: &Ctx) -> Reply {
 
     let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
 
-    let encrypted = match super::vault::encrypt_secret(&key) {
+    let connection_id = uuid();
+    let encrypted = match super::vault::encrypt_secret(
+        &super::vault::place(super::vault_key::MODELS, &connection_id, "keyEnc"),
+        &key,
+    ) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let connection_id = uuid();
     let mut state = super::models_state(ctx.store);
     let connection = json!({
         "id": connection_id,
@@ -357,11 +360,14 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         Err(error) => return Reply::error(502, error),
     };
     let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
-    let encrypted = match super::vault::encrypt_secret(&key) {
+    let connection_id = uuid();
+    let encrypted = match super::vault::encrypt_secret(
+        &super::vault::place(super::vault_key::MODELS, &connection_id, "keyEnc"),
+        &key,
+    ) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let connection_id = uuid();
     let label = url
         .split("//")
         .nth(1)

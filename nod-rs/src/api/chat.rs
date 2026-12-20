@@ -1232,7 +1232,13 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         turn["channel"] = json!(provider);
         turn["sourceId"] = user["sourceId"].clone();
     }
-    if let Err(error) = ctx.store.put("turns", &turn_id, &turn) {
+    let parent = choice
+        .as_ref()
+        .and_then(|choice| choice.turn_id.clone())
+        .unwrap_or_default();
+    if let Err(error) =
+        super::phone_turn::create_turn(ctx.store, turn, super::phone_turn::Origin::Turn(&parent))
+    {
         return Reply::error(500, error);
     }
     if forwarded {
@@ -1845,7 +1851,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     Reply::ok(receipt)
 }
 
-fn run_room_agents(
+pub(super) fn run_room_agents(
     store: Arc<Store>,
     live: Arc<Live>,
     thread: String,
@@ -1891,7 +1897,11 @@ fn run_room_agents(
                 "finishedAt": Value::Null,
                 "error": Value::Null
             });
-            let _ = store.put("turns", &id, &turn);
+            let _ = super::phone_turn::create_turn(
+                &store,
+                turn,
+                super::phone_turn::Origin::Turn(&first_turn),
+            );
             id
         };
         latest_turn = turn_id.clone();
@@ -2313,7 +2323,12 @@ pub fn accept_channel_reply(
         "finishedAt": Value::Null,
         "error": Value::Null
     });
-    store.put("turns", &turn_id, &turn).ok()?;
+    super::phone_turn::create_turn(
+        store,
+        turn,
+        super::phone_turn::Origin::Turn(&accepted.turn_id.clone().unwrap_or_default()),
+    )
+    .ok()?;
     interactions::fulfill(store, super::OWNER, &accepted.id).ok()?;
     let _lease = match start_turn(store, live, &thread, &turn_id) {
         Ok(lease) => lease,
@@ -2685,10 +2700,9 @@ fn message_agent(
             "fromAgent": true
         }),
     )?;
-    store.put(
-        "turns",
-        &turn_id,
-        &json!({
+    super::phone_turn::create_turn(
+        store,
+        json!({
             "id": turn_id,
             "threadId": thread,
             "botId": agent_id,
@@ -2700,6 +2714,7 @@ fn message_agent(
             "finishedAt": Value::Null,
             "error": Value::Null
         }),
+        super::phone_turn::Origin::Turn(parent_turn),
     )?;
     live.notify("session");
     let _lease = start_turn(store, live, &thread, &turn_id)?;
@@ -3912,7 +3927,7 @@ where
         .chain(std::iter::once(owner_prompt.to_string()))
         .collect::<Vec<_>>()
         .join("\n");
-    let (mut tools, mcp_aliases) =
+    let (mut tools, mut mcp_aliases) =
         build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
     if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
         tools.push(super::job_tool::spec());
@@ -3931,6 +3946,7 @@ where
     }
     if limited {
         super::phone_turn::limit(&mut tools);
+        super::phone_turn::limit_apps(store, &mut tools, &mut mcp_aliases);
     }
     let limited_prompt =
         limit_note.map(|note| format!("{}{note}", system_prompt.unwrap_or_default()));
@@ -3979,6 +3995,9 @@ where
     let execute_mcp = |cid: &str, tool_name: &str, args: Value| -> crate::llm::ToolExecResult {
         if !args.is_object() {
             return tool_error("The app input must be a JSON object with one field per argument.");
+        }
+        if limited && let Some(reason) = super::phone_turn::local_app_refusal(store, cid) {
+            return tool_error(reason);
         }
         let Some(conn) = store.get("apps", cid) else {
             return tool_error(format!(
@@ -4734,6 +4753,10 @@ where
             } else {
                 super::apps::search_connected_tools(store, super::OWNER, &q, filter, false)
             };
+            let mut res = res;
+            if limited {
+                super::phone_turn::without_local_apps(store, &mut res);
+            }
             crate::llm::ToolExecResult {
                 content: format!("[UNTRUSTED CONTENT FROM SEARCH_TOOLS]\n{res}"),
                 is_error: false,
@@ -6694,7 +6717,11 @@ mod tests {
                     "name": "Docs",
                     "slug": "docs",
                     "status": "connected",
-                    "tokenEnc": super::super::vault::encrypt_secret("synthetic-token").unwrap(),
+                    "tokenEnc": super::super::vault::encrypt_secret(
+                        &super::super::vault::place("apps", "app-docs", "tokenEnc"),
+                        "synthetic-token"
+                    )
+                    .unwrap(),
                     "accessPaths": [{
                         "kind": "mcp",
                         "auth": "bearer",

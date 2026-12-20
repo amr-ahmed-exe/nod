@@ -1,4 +1,4 @@
-use super::{Inbound, channel_text, clip, config, doc_text, main_thread, owner_lang, pointer_text};
+use super::{Inbound, channel_text, clip, config, main_thread, owner_lang, pointer_text};
 use crate::api::chat;
 use crate::api::locale::Lang;
 use crate::api::owner_language;
@@ -58,7 +58,7 @@ pub(super) fn register_menu(store: &Store) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = crate::api::vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = crate::api::channels::channel_secret(&doc, "tokenEnc") else {
         return;
     };
     if token.is_empty() {

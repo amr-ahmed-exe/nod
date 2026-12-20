@@ -3,6 +3,8 @@ use crate::db::Store;
 use serde_json::{Map, Value, json};
 
 const SHOWN_CHARS: usize = 20_000;
+const ON_YOUR_COMPUTER: &str =
+    "Your own computer. This tool runs on this computer, so it can read or change your files.";
 const BODY_KEYS: [&str; 7] = [
     "body",
     "message",
@@ -165,6 +167,9 @@ pub fn describe(store: &Store, action: &Value) -> Value {
     keys.sort_by_key(|key| (rank(key), key.to_lowercase()));
 
     let mut fields = Vec::new();
+    if !app.is_null() && super::apps::runs_on_owner_computer(Some(&app)) {
+        fields.push(field("Runs on", ON_YOUR_COMPUTER));
+    }
     if !account.trim().is_empty() && !account.eq_ignore_ascii_case(&name) {
         fields.push(field("Account", &account));
     }

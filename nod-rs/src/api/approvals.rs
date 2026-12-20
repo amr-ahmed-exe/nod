@@ -8,7 +8,7 @@ const COLLECTION: &str = "approvals";
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
 const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
-const CHAT_APP_KINDS: [&str; 15] = [
+const CHAT_APP_KINDS: [&str; 16] = [
     "schedule_create",
     "schedule_update",
     "schedule_pause",
@@ -18,14 +18,14 @@ const CHAT_APP_KINDS: [&str; 15] = [
     "bot_update",
     "bot_archive",
     super::apps::APPROVED_TOOL_KIND,
-    super::memory::added::APPROVED_KIND,
     "job_apply_site",
     "job_limits",
-    "chrome_open",
-    "chrome_navigate",
-    "chrome_adopt",
+    "browser_open",
+    "browser_click",
+    "browser_type",
+    "browser_press",
+    "browser_select",
 ];
-const CHAT_APP_CHROME_STEPS: [&str; 3] = ["chrome_click", "chrome_type", "chrome_press"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Venue {
@@ -38,10 +38,7 @@ pub(super) fn venue(kind: &str) -> Venue {
     if CARD_ONLY.iter().any(|word| kind.contains(word)) {
         return Venue::CardOnly;
     }
-    let browser_step = kind
-        .strip_prefix("browser_")
-        .is_some_and(|action| super::browser::TOOL_ACTIONS.contains(&action));
-    if browser_step || CHAT_APP_KINDS.contains(&kind) || CHAT_APP_CHROME_STEPS.contains(&kind) {
+    if CHAT_APP_KINDS.contains(&kind) {
         Venue::ChatApp
     } else {
         Venue::NodClient
@@ -449,8 +446,25 @@ pub(super) fn card_only(kind: &str) -> bool {
     venue(kind) == Venue::CardOnly
 }
 
-pub(super) fn approvable_from_chat_app(kind: &str) -> bool {
-    venue(kind) == Venue::ChatApp
+pub(super) fn venue_of(store: &Store, id: &str) -> Venue {
+    let Some(approval) = store.get(COLLECTION, id) else {
+        return Venue::NodClient;
+    };
+    let kind = text(&approval, "kind");
+    let on_owner_computer = kind == super::apps::APPROVED_TOOL_KIND
+        && super::apps::runs_on_owner_computer(
+            store
+                .get("apps", &text(&approval["action"], "connectionId"))
+                .as_ref(),
+        );
+    match venue(&kind) {
+        Venue::ChatApp if on_owner_computer => Venue::NodClient,
+        found => found,
+    }
+}
+
+pub(super) fn approvable_from_chat_app(store: &Store, id: &str) -> bool {
+    venue_of(store, id) == Venue::ChatApp
 }
 
 fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {

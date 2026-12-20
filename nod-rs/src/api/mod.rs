@@ -461,7 +461,10 @@ pub fn model_connection_key(connection: &Value) -> Result<String, String> {
     if encrypted.is_empty() {
         return Ok(text(connection, "key"));
     }
-    vault::decrypt_secret(&encrypted)
+    vault::decrypt_secret(
+        &vault::place(vault_key::MODELS, &text(connection, "id"), "keyEnc"),
+        &encrypted,
+    )
 }
 
 pub fn models_internal(store: &Store) -> Value {
@@ -474,7 +477,10 @@ pub fn models_internal(store: &Store) -> Value {
         if encrypted.is_empty() {
             continue;
         }
-        match vault::decrypt_secret(&encrypted) {
+        match vault::decrypt_secret(
+            &vault::place(vault_key::MODELS, &text(connection, "id"), "keyEnc"),
+            &encrypted,
+        ) {
             Ok(key) => {
                 connection["key"] = Value::String(key);
             }
@@ -628,7 +634,14 @@ fn migrate_model_keys(store: &Store) {
         let Some(key) = object.get("key").and_then(Value::as_str) else {
             continue;
         };
-        let Ok(encrypted) = vault::encrypt_secret(key) else {
+        let own = object
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Ok(encrypted) =
+            vault::encrypt_secret(&vault::place(vault_key::MODELS, &own, "keyEnc"), key)
+        else {
             return;
         };
         object.insert("keyEnc".to_string(), Value::String(encrypted));

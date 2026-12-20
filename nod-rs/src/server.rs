@@ -2084,8 +2084,8 @@ mod tests {
             "channel_telegram",
             &json!({
                 "enabled": true,
-                "tokenEnc": crate::api::vault::encrypt_secret("123:token").unwrap(),
-                "webhookSecretEnc": crate::api::vault::encrypt_secret(secret).unwrap(),
+                "tokenEnc": crate::api::vault::encrypt_secret(&crate::api::vault::place("settings/channel_telegram", "", "tokenEnc"), "123:token").unwrap(),
+                "webhookSecretEnc": crate::api::vault::encrypt_secret(&crate::api::vault::place("settings/channel_telegram", "", "webhookSecretEnc"), secret).unwrap(),
                 "allowedUserId": "42"
             }),
         );

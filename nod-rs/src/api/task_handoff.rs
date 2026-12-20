@@ -450,7 +450,13 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         call.store.delete("tasks", &id);
         return error(failure);
     }
-    if let Err(failure) = call.store.put("turns", &turn_id, &turn) {
+    if let Err(failure) = super::phone_turn::create_turn(
+        call.store,
+        turn,
+        super::phone_turn::Origin::Work {
+            limited: call.limited,
+        },
+    ) {
         call.store.delete("tasks", &id);
         call.store.delete("messages", &message_id);
         return error(failure);

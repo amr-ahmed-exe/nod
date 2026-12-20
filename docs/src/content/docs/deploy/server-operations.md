@@ -148,7 +148,7 @@ Save the printed key in a password manager before you run the last two commands.
 docker compose up -d --wait server
 ```
 
-If a record can't be opened with the old key, the rotation stops and changes nothing. The old key stops working once the rotation finishes. An older backup keeps working with its own `.env`, which holds the old key. Take a new [backup](#back-up) after you update `.env`.
+The rotation re-seals only the fields that hold saved secrets, so text in a message or a tool result that looks like a sealed value can't block it. If a saved secret can't be opened with the old key, the rotation stops and changes nothing. The old key stops working once the rotation finishes. An older backup keeps working with its own `.env`, which holds the old key. Take a new [backup](#back-up) after you update `.env`.
 
 ## Related resources
 

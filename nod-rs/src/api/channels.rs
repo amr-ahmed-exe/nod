@@ -248,6 +248,19 @@ fn enabled(doc: &Value) -> bool {
     doc.get("enabled").and_then(Value::as_bool) == Some(true)
 }
 
+fn secret_place(field: &str) -> String {
+    let provider = if matches!(field, "tokenEnc" | "webhookSecretEnc") {
+        "telegram"
+    } else {
+        "whatsapp"
+    };
+    vault::place(&format!("settings/{}", setting_key(provider)), "", field)
+}
+
+pub(crate) fn channel_secret(doc: &Value, field: &str) -> Result<String, String> {
+    vault::decrypt_secret(&secret_place(field), &doc_text(doc, field))
+}
+
 fn doc_text(doc: &Value, key: &str) -> String {
     doc.get(key)
         .and_then(Value::as_str)
@@ -341,7 +354,7 @@ pub(crate) fn whatsapp_signature_matches(
     if !enabled(&doc) {
         return false;
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "appSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "appSecretEnc") else {
         return false;
     };
     if secret.is_empty() || body.len() > MAX_BODY_BYTES {
@@ -357,7 +370,7 @@ pub(crate) fn telegram_secret_matches(store: &Store, header: Option<&str>) -> bo
     if !enabled(&doc) {
         return false;
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "webhookSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "webhookSecretEnc") else {
         return false;
     };
     let Some(header) = header else {
@@ -947,9 +960,9 @@ fn telegram_verify(token: &str) -> Result<TelegramAccount, String> {
 }
 
 fn telegram_register(doc: &Value) -> Result<(), String> {
-    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+    let token = channel_secret(doc, "tokenEnc")
         .map_err(|_| "Could not decrypt the stored Telegram bot token.".to_string())?;
-    let secret = vault::decrypt_secret(&doc_text(doc, "webhookSecretEnc"))
+    let secret = channel_secret(doc, "webhookSecretEnc")
         .map_err(|_| "Could not decrypt the stored Telegram webhook secret.".to_string())?;
     let url = doc_text(doc, "webhookUrl");
     if !token.is_empty() && !secret.is_empty() && !url.is_empty() {
@@ -966,7 +979,7 @@ fn telegram_register(doc: &Value) -> Result<(), String> {
 }
 
 fn telegram_unregister(doc: &Value) {
-    if let Ok(token) = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+    if let Ok(token) = channel_secret(doc, "tokenEnc")
         && !token.is_empty()
         && !doc_text(doc, "webhookUrl").is_empty()
     {
@@ -1020,7 +1033,7 @@ fn save_telegram(ctx: &Ctx) -> Reply {
             "This bot already uses a webhook. Remove it before connecting here, or configure webhook delivery on your server.",
         );
     }
-    let access_token = match vault::encrypt_secret(&token) {
+    let access_token = match vault::encrypt_secret(&secret_place("tokenEnc"), &token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1030,7 +1043,7 @@ fn save_telegram(ctx: &Ctx) -> Reply {
             return Reply::error(500, format!("Could not generate webhook secret: {error}"));
         }
     };
-    let webhook_secret = match vault::encrypt_secret(&secret) {
+    let webhook_secret = match vault::encrypt_secret(&secret_place("webhookSecretEnc"), &secret) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1332,15 +1345,15 @@ fn save_whatsapp(ctx: &Ctx) -> Reply {
             );
         }
     };
-    let access_enc = match vault::encrypt_secret(&access_token) {
+    let access_enc = match vault::encrypt_secret(&secret_place("accessTokenEnc"), &access_token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let secret_enc = match vault::encrypt_secret(&app_secret) {
+    let secret_enc = match vault::encrypt_secret(&secret_place("appSecretEnc"), &app_secret) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let verify_enc = match vault::encrypt_secret(&verify_token) {
+    let verify_enc = match vault::encrypt_secret(&secret_place("verifyTokenEnc"), &verify_token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1559,7 +1572,7 @@ fn whatsapp_webhook_verify(ctx: &Ctx) -> Reply {
     if !enabled(&doc) || doc_text(&doc, "mode") == "linked" {
         return Reply::error(404, "Channel is not configured.");
     }
-    let Ok(expected) = vault::decrypt_secret(&doc_text(&doc, "verifyTokenEnc")) else {
+    let Ok(expected) = channel_secret(&doc, "verifyTokenEnc") else {
         return Reply::error(403, "Invalid webhook.");
     };
     let mode = ctx.param("hub.mode").unwrap_or_default();
@@ -1616,7 +1629,7 @@ fn telegram_webhook(ctx: &Ctx) -> Reply {
     if ctx.body_bytes.len() > MAX_BODY_BYTES {
         return Reply::error(413, "Request payload exceeds limit.");
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "webhookSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "webhookSecretEnc") else {
         return Reply::error(401, "Invalid webhook.");
     };
     let provided = ctx
@@ -1789,7 +1802,7 @@ fn accept_telegram_update(
             replayed: 1,
         });
     }
-    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc")).map_err(|_| {
+    let token = channel_secret(doc, "tokenEnc").map_err(|_| {
         (
             503,
             "Could not read the saved Telegram token. Reconnect the channel.".to_string(),
@@ -2643,7 +2656,7 @@ fn complete_pairing(store: &Store, inbound: &Inbound) -> bool {
         return false;
     }
     if inbound.provider == "telegram" {
-        let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+        let Ok(token) = channel_secret(&doc, "tokenEnc") else {
             return false;
         };
         if token.split(':').next().unwrap_or_default() != inbound.account_id.as_str() {
@@ -2779,11 +2792,7 @@ fn handle_approval(
 }
 
 fn phone_may_approve(store: &Store, approval_id: &str) -> bool {
-    let kind = store
-        .get("approvals", approval_id)
-        .map(|approval| pointer_text(&approval, "/kind"))
-        .unwrap_or_default();
-    super::approvals::approvable_from_chat_app(&kind)
+    super::approvals::approvable_from_chat_app(store, approval_id)
         && super::approvals::full_text(store, approval_id).is_some()
         && sent_in_full(store, approval_id)
 }
@@ -2864,7 +2873,7 @@ fn answer_callback(store: &Store, callback_id: &str, notice: &str) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     if token.is_empty() {
@@ -2887,7 +2896,7 @@ fn clear_telegram_reply_markup(store: &Store, provider_message_id: &str) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     if token.is_empty() {
@@ -2945,13 +2954,9 @@ fn answer_approval_text(
     let refused: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let decide = |id: &str, approved: bool| {
         if approved {
-            let found = store.get("approvals", id);
-            let kind = found
-                .as_ref()
-                .map(|approval| pointer_text(approval, "/kind"))
-                .unwrap_or_default();
-            if !super::approvals::approvable_from_chat_app(&kind) {
-                let title = found
+            if !super::approvals::approvable_from_chat_app(store, id) {
+                let title = store
+                    .get("approvals", id)
                     .map(|approval| channel_text(&pointer_text(&approval, "/title")).text)
                     .unwrap_or_default();
                 let said = lang.say("phone.app_only", &[("title", &title)]);
@@ -3169,7 +3174,7 @@ fn picture_agent(url: &str) -> Result<(String, ureq::Agent), String> {
 }
 
 fn telegram_picture_bytes(doc: &Value, file_id: &str) -> Result<Vec<u8>, String> {
-    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+    let token = channel_secret(doc, "tokenEnc")
         .map_err(|_| "Could not read the saved Telegram token.".to_string())?;
     if file_id.is_empty() {
         return Err("Telegram sent no file to download.".to_string());
@@ -3198,7 +3203,7 @@ fn telegram_picture_bytes(doc: &Value, file_id: &str) -> Result<Vec<u8>, String>
 }
 
 fn whatsapp_picture_bytes(doc: &Value, media_id: &str) -> Result<Vec<u8>, String> {
-    let token = vault::decrypt_secret(&doc_text(doc, "accessTokenEnc"))
+    let token = channel_secret(doc, "accessTokenEnc")
         .map_err(|_| "Could not read the saved WhatsApp token.".to_string())?;
     if media_id.is_empty() || !media_id.chars().all(|character| character.is_ascii_digit()) {
         return Err("WhatsApp sent no file to download.".to_string());
@@ -3363,8 +3368,9 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
             .iter()
             .find(|approval| pointer_text(approval, "/status") == "pending")
     {
-        let kind = pointer_text(approval, "/kind");
-        if super::approvals::venue(&kind) == super::approvals::Venue::NodClient {
+        if super::approvals::venue_of(store, &pointer_text(approval, "/id"))
+            == super::approvals::Venue::NodClient
+        {
             let title = channel_text(&pointer_text(approval, "/title")).text;
             extras.text = lang.say("phone.app_only", &[("title", &title)]);
             extras.approval_id = Some(pointer_text(approval, "/id"));
@@ -3966,7 +3972,7 @@ fn typing(store: &Store, inbound: &Inbound) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     let Some((chat_id, _)) = telegram_target(inbound) else {
@@ -4016,8 +4022,7 @@ fn send_telegram(
         return Err(SendFailure::unsent("Channel is not configured."));
     };
     let reconnect = "Could not read the saved Telegram token. Reconnect the channel.";
-    let token = vault::decrypt_secret(&doc_text(&doc, "tokenEnc"))
-        .map_err(|_| SendFailure::unsent(reconnect))?;
+    let token = channel_secret(&doc, "tokenEnc").map_err(|_| SendFailure::unsent(reconnect))?;
     if token.is_empty() {
         return Err(SendFailure::unsent(reconnect));
     }
@@ -4066,7 +4071,7 @@ fn send_whatsapp(
     let Some(doc) = config(store, "whatsapp") else {
         return Err(SendFailure::unsent("Channel is not configured."));
     };
-    let access_token = vault::decrypt_secret(&doc_text(&doc, "accessTokenEnc")).map_err(|_| {
+    let access_token = channel_secret(&doc, "accessTokenEnc").map_err(|_| {
         SendFailure::unsent("Could not read the saved WhatsApp token. Reconnect the channel.")
     })?;
     let phone_id = doc_text(&doc, "phoneNumberId");
@@ -4159,7 +4164,7 @@ fn poll_once(store: &Arc<Store>, live: &Arc<Live>) -> Poll {
         return Poll::Stop;
     }
     let reconnect = "Could not read the saved Telegram token. Reconnect the channel.";
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         set_error(store, live, "telegram", Some(reconnect));
         return Poll::Stop;
     };
@@ -4260,8 +4265,8 @@ mod tests {
     use super::*;
     use crate::api::interactions;
 
-    fn secret(value: &str) -> String {
-        vault::encrypt_secret(value).unwrap()
+    fn secret(field: &str, value: &str) -> String {
+        vault::encrypt_secret(&secret_place(field), value).unwrap()
     }
 
     #[test]
@@ -4315,9 +4320,9 @@ mod tests {
                 "policyConfirmed": true,
                 "phoneNumberId": "1234567890",
                 "allowedNumber": "20100000000",
-                "accessTokenEnc": secret("access-token-value"),
-                "appSecretEnc": secret("00112233445566778899aabbccddeeff"),
-                "verifyTokenEnc": secret("verify-token-0123456789"),
+                "accessTokenEnc": secret("accessTokenEnc", "access-token-value"),
+                "appSecretEnc": secret("appSecretEnc", "00112233445566778899aabbccddeeff"),
+                "verifyTokenEnc": secret("verifyTokenEnc", "verify-token-0123456789"),
                 "accountName": "Synthetic",
                 "accountHandle": "+20100000000",
                 "available": true
@@ -4332,8 +4337,8 @@ mod tests {
                 "provider": "telegram",
                 "enabled": true,
                 "mode": "polling",
-                "tokenEnc": secret("123456:test-token"),
-                "webhookSecretEnc": secret("0123456789abcdef0123456789abcdef"),
+                "tokenEnc": secret("tokenEnc", "123456:test-token"),
+                "webhookSecretEnc": secret("webhookSecretEnc", "0123456789abcdef0123456789abcdef"),
                 "allowedUserId": allowed,
                 "accountHandle": "@synthetic_bot",
                 "pairingHash": Value::Null,

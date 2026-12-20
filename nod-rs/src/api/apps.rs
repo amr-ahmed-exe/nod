@@ -244,8 +244,11 @@ fn load_or_create_proxy_identity(store: &Store) -> Result<ProxyIdentity, String>
             .ok_or_else(|| {
                 "The app connection identity is incomplete and was left unchanged.".to_string()
             })?;
-        let plain = vault::decrypt_secret(enc)
-            .map_err(|e| format!("Could not unlock the app connection identity: {e}"))?;
+        let plain = vault::decrypt_secret(
+            &vault::place("settings/composio_proxy_identity", "", "seedEnc"),
+            enc,
+        )
+        .map_err(|e| format!("Could not unlock the app connection identity: {e}"))?;
         let seed_bytes = decode_hex_32(plain.trim()).ok_or_else(|| {
             "The app connection identity is damaged and was left unchanged.".to_string()
         })?;
@@ -267,7 +270,10 @@ fn load_or_create_proxy_identity(store: &Store) -> Result<ProxyIdentity, String>
     let pk_bytes = keypair.pk.as_ref();
     let public_key = base64url_encode(pk_bytes);
     let user_id = format!("nod_{}", sha256_hex(pk_bytes));
-    let seed_enc = vault::encrypt_secret(&encode_hex_bytes(&seed_bytes))?;
+    let seed_enc = vault::encrypt_secret(
+        &vault::place("settings/composio_proxy_identity", "", "seedEnc"),
+        &encode_hex_bytes(&seed_bytes),
+    )?;
     store.set_setting(
         "composio_proxy_identity",
         &json!({
@@ -828,6 +834,54 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
 
 fn is_loopback_hostname(host: &str) -> bool {
     outbound::is_loopback_hostname(host)
+}
+
+fn endpoint_is_on_private_network(endpoint: &str) -> bool {
+    let Ok(parsed) = parse_url(endpoint) else {
+        return true;
+    };
+    let host = parsed
+        .host
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if outbound::is_loopback_hostname(&host) {
+        return true;
+    }
+    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+        return outbound::is_disallowed_ip(address);
+    }
+    !host.contains('.')
+        || [
+            ".local",
+            ".internal",
+            ".lan",
+            ".home",
+            ".home.arpa",
+            ".corp",
+        ]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+}
+
+pub(crate) fn runs_on_owner_computer(connection: Option<&Value>) -> bool {
+    let Some(connection) = connection else {
+        return true;
+    };
+    if text(connection, "kind") == "composio_proxy" {
+        return false;
+    }
+    connection
+        .get("accessPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|path| {
+            path.get("local").and_then(Value::as_bool) == Some(true)
+                || Some(text(path, "endpoint"))
+                    .filter(|endpoint| !endpoint.is_empty())
+                    .is_some_and(|endpoint| endpoint_is_on_private_network(&endpoint))
+        })
 }
 
 fn check_public_https_url(
@@ -3588,7 +3642,10 @@ fn start_mcp_oauth(
         "allowLocal": allow_local,
     })
     .to_string();
-    let grant_enc = vault::encrypt_secret(&grant_plain)?;
+    let grant_enc = vault::encrypt_secret(
+        &vault::place("app_discovery_grants", disc_id, "grantEnc"),
+        &grant_plain,
+    )?;
     ctx.store
         .put(
             "app_discovery_grants",
@@ -3902,7 +3959,6 @@ fn save_mcp_connection(
     is_manual_mcp: bool,
     replace: Option<&str>,
 ) -> Result<Value, String> {
-    let enc_token = vault::encrypt_secret(secret_payload)?;
     let connection_id = replace
         .and_then(|id| ctx.store.get("apps", id))
         .filter(|old| {
@@ -3912,6 +3968,10 @@ fn save_mcp_connection(
         })
         .map(|old| text(&old, "id"))
         .unwrap_or_else(uuid);
+    let enc_token = vault::encrypt_secret(
+        &vault::place("apps", &connection_id, "tokenEnc"),
+        secret_payload,
+    )?;
     let logo_url = if is_manual_mcp {
         "/logos/server.svg".to_string()
     } else if let Some(b) = bundled_app(slug) {
@@ -4272,7 +4332,10 @@ fn oauth_callback(ctx: &Ctx) -> Reply {
             .store
             .get("app_discovery_grants", &disc_id)
             .ok_or_else(|| "Sign-in state expired.".to_string())?;
-        let grant_plain = vault::decrypt_secret(&text(&grant_doc, "grantEnc"))?;
+        let grant_plain = vault::decrypt_secret(
+            &vault::place("app_discovery_grants", &disc_id, "grantEnc"),
+            &text(&grant_doc, "grantEnc"),
+        )?;
         let grant: Value = serde_json::from_str(&grant_plain)
             .map_err(|_| "Corrupted sign-in state.".to_string())?;
         if !iss.is_empty()
@@ -4787,7 +4850,7 @@ fn toggle_triggers(ctx: &Ctx, slug: &str) -> Reply {
 fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, String), String> {
     let conn_id = text(conn, "id");
     let enc = text(conn, "tokenEnc");
-    let raw_secret = vault::decrypt_secret(&enc)?;
+    let raw_secret = vault::decrypt_secret(&vault::place("apps", &conn_id, "tokenEnc"), &enc)?;
     let path_auth = conn
         .pointer("/accessPaths/0/auth")
         .and_then(Value::as_str)
@@ -4858,7 +4921,10 @@ fn access_token_for_connection(store: &Store, conn: &Value) -> Result<(String, S
             );
         }
     }
-    let next_enc = vault::encrypt_secret(&parsed.to_string())?;
+    let next_enc = vault::encrypt_secret(
+        &vault::place("apps", &conn_id, "tokenEnc"),
+        &parsed.to_string(),
+    )?;
     let mut updated_conn = conn.clone();
     if let Some(obj) = updated_conn.as_object_mut() {
         obj.insert("tokenEnc".to_string(), json!(next_enc));
@@ -6738,10 +6804,24 @@ pub(super) mod tests {
 
     #[test]
     fn strip_html_to_text_is_linear_and_handles_blocks() {
-        let big = "<p>word</p>".repeat(200_000);
-        let started = std::time::Instant::now();
-        let text = strip_html_to_text(&big, None);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        let fastest = |copies: usize| {
+            let page = "<p>word</p>".repeat(copies);
+            (0..3)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    std::hint::black_box(strip_html_to_text(std::hint::black_box(&page), None));
+                    started.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let small = fastest(100_000);
+        let large = fastest(400_000);
+        assert!(
+            large < small * 8.0,
+            "four times the input took {:.1} times as long",
+            large / small
+        );
+        let text = strip_html_to_text(&"<p>word</p>".repeat(1_000), None);
         assert!(text.starts_with("word word"));
         assert_eq!(
             strip_html_to_text("a<SCRIPT>x()</Script>b<style>p{}</STYLE>c", None),
@@ -9675,7 +9755,7 @@ pub(super) mod tests {
                     "name": "Docs",
                     "slug": "docs",
                     "status": "connected",
-                    "tokenEnc": vault::encrypt_secret("synthetic-token").unwrap(),
+                    "tokenEnc": vault::encrypt_secret(&vault::place("apps", id, "tokenEnc"), "synthetic-token").unwrap(),
                     "toolSchemas": [{ "name": "old_tool" }],
                     "accessPaths": [{ "kind": "mcp", "auth": "bearer", "local": true, "endpoint": format!("http://127.0.0.1:{port}/mcp") }],
                 }),

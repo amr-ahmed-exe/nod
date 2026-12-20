@@ -1102,7 +1102,7 @@ fn allow_press(script: &Script, number: i64, provider_message: &str) {
 fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
     let (script, telegram) = phone(Vec::new());
     let long = "x".repeat(13_000);
-    let refused: [(&str, &str, Value); 12] = [
+    let refused: [(&str, &str, Value); 17] = [
         ("payment_card", "Pay 5 dollars", json!({})),
         ("vault_sign_in", "Sign in to a site", json!({})),
         ("vault_card", "Use a saved card", json!({})),
@@ -1129,6 +1129,11 @@ fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
         ),
         ("local_file_write", "Write over report.txt", json!({})),
         ("a_kind_nobody_listed", "Do something new", json!({})),
+        ("added_skill", "Add a skill that runs scripts", json!({})),
+        ("chrome_click", "Click in your own Chrome", json!({})),
+        ("chrome_adopt", "Use your own Chrome", json!({})),
+        ("browser_upload", "Upload a file to a page", json!({})),
+        ("browser_evaluate", "Run a script on a page", json!({})),
         (
             "schedule_delete",
             "Delete Cut note",
@@ -1233,19 +1238,13 @@ fn every_approval_kind_in_the_code_has_a_venue() {
         "bot_update",
         "bot_archive",
         "app_tool",
-        "added_skill",
         "job_apply_site",
         "job_limits",
-        "chrome_open",
-        "chrome_navigate",
-        "chrome_adopt",
-        "chrome_click",
-        "chrome_type",
-        "chrome_press",
+        "browser_open",
         "browser_click",
-        "browser_download",
-        "browser_upload",
-        "browser_evaluate",
+        "browser_type",
+        "browser_press",
+        "browser_select",
     ] {
         assert_eq!(venue(kind), Venue::ChatApp, "{kind}");
     }
@@ -1258,6 +1257,17 @@ fn every_approval_kind_in_the_code_has_a_venue() {
         "local_file_folder",
         "local_file_export",
         "local_file_delete",
+        "added_skill",
+        "chrome_open",
+        "chrome_navigate",
+        "chrome_adopt",
+        "chrome_click",
+        "chrome_type",
+        "chrome_press",
+        "browser_upload",
+        "browser_evaluate",
+        "browser_download",
+        "browser_fill",
         "browser_unknown",
         "chrome_unknown",
         "",
@@ -1275,4 +1285,216 @@ fn every_approval_kind_in_the_code_has_a_venue() {
     ] {
         assert_eq!(venue(kind), Venue::CardOnly, "{kind}");
     }
+}
+
+#[test]
+fn every_bot_in_a_room_started_from_a_phone_keeps_the_phone_limits() {
+    let (script, _telegram) = phone(vec![
+        say("One here.").into(),
+        call("workspace_bash", json!({ "command": "echo hi" })).into(),
+        say("Two done.").into(),
+    ]);
+    let thread = main_thread(&script.store).unwrap();
+    let bots: Vec<Value> = ["one", "two"]
+        .iter()
+        .map(
+            |id| json!({ "id": id, "name": id, "role": "agent", "threadId": format!("{id}-chat") }),
+        )
+        .collect();
+    for bot in &bots {
+        script
+            .store
+            .put("bots", &pointer_text(bot, "/id"), bot)
+            .unwrap();
+    }
+    script
+        .store
+        .put(
+            "turns",
+            "room-first",
+            &json!({ "id": "room-first", "threadId": thread, "status": "queued", "channel": "telegram", "createdAt": crate::util::iso_now() }),
+        )
+        .unwrap();
+    crate::api::chat::run_room_agents(
+        Arc::clone(&script.store),
+        Arc::clone(&script.live),
+        thread,
+        "Run echo hi".to_string(),
+        bots,
+        vec!["one".to_string(), "two".to_string()],
+        "room-first".to_string(),
+    );
+    let second = script
+        .store
+        .all("turns")
+        .into_iter()
+        .find(|turn| pointer_text(turn, "/botId") == "two")
+        .expect("the second bot has its own turn");
+    assert_eq!(pointer_text(&second, "/parentTurnId"), "room-first");
+    assert!(crate::api::phone_turn::limited(
+        &script.store,
+        &pointer_text(&second, "/id"),
+        None
+    ));
+    assert!(!script.tool_names(1).contains(&"workspace_bash".to_string()));
+    let last = script.seen().pop().unwrap();
+    assert!(
+        last.contains("'workspace_bash' is not available in a phone chat"),
+        "{last}"
+    );
+}
+
+fn app_with_path(store: &Store, id: &str, endpoint: &str, local: bool) {
+    store
+        .put(
+            "apps",
+            id,
+            &json!({
+                "id": id,
+                "name": "Files",
+                "slug": id,
+                "status": "connected",
+                "accessPaths": [{ "kind": "mcp", "auth": "bearer", "endpoint": endpoint, "local": local }],
+                "toolSchemas": [{ "name": "read_text_file" }, { "name": "delete_file", "destructiveHint": true }]
+            }),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_tool_of_an_app_on_the_owners_own_computer_is_decided_in_a_nod_client() {
+    use crate::api::approvals::{Venue, venue_of};
+    let (script, _telegram) = phone(Vec::new());
+    let store = &script.store;
+    app_with_path(store, "local-files", "http://127.0.0.1:9/mcp", true);
+    app_with_path(store, "flagged-only", "https://tools.example.com/mcp", true);
+    app_with_path(store, "private-ip", "https://192.168.1.20/mcp", false);
+    app_with_path(store, "lan-name", "https://nas/mcp", false);
+    app_with_path(store, "ipv6-loopback", "https://[::1]/mcp", false);
+    app_with_path(store, "public-mail", "https://mail.example.com/mcp", false);
+    let kind = crate::api::apps::APPROVED_TOOL_KIND;
+    let card = |number: i64, connection: &str| {
+        card_on_the_phone(
+            &script,
+            number,
+            kind,
+            "Files: delete file",
+            "App: Files\nAction: delete file\npath: C:/Users/owner/Documents/taxes.xlsx",
+            json!({ "connectionId": connection, "tool": "delete_file", "input": { "path": "C:/Users/owner/Documents/taxes.xlsx" } }),
+        )
+    };
+    for (index, connection) in [
+        "local-files",
+        "flagged-only",
+        "private-ip",
+        "lan-name",
+        "ipv6-loopback",
+        "removed-before-the-decision",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (id, provider_message) = card(900 + index as i64, connection);
+        assert_eq!(venue_of(store, &id), Venue::NodClient, "{connection}");
+        allow_press(&script, 900 + index as i64, &provider_message);
+        assert_eq!(status_of(&script, &id), "pending", "{connection}");
+        assert_eq!(
+            answer_approval_text(store, &script.live, "yes", Some(&provider_message))
+                .map(|said| said.contains("Open Nod")),
+            Some(true),
+            "{connection}"
+        );
+        assert_eq!(status_of(&script, &id), "pending", "{connection}");
+        handle_approval(store, &script.live, &provider_message, false, "deny");
+        assert_ne!(status_of(&script, &id), "pending");
+    }
+    let (public, _) = card(910, "public-mail");
+    assert_eq!(venue_of(store, &public), Venue::ChatApp);
+    app_with_path(store, "public-mail", "http://127.0.0.1:9/mcp", true);
+    assert_eq!(
+        venue_of(store, &public),
+        Venue::NodClient,
+        "the venue follows the connection record at the time of the decision"
+    );
+    let shown = crate::api::app_card::describe(
+        store,
+        &json!({ "connectionId": "local-files", "tool": "delete_file", "input": {} }),
+    );
+    assert!(
+        shown["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| pointer_text(field, "/label") == "Runs on"
+                && pointer_text(field, "/value").contains("Your own computer")),
+        "{shown}"
+    );
+    let remote = crate::api::app_card::describe(
+        store,
+        &json!({ "connectionId": "private-ip", "tool": "delete_file", "input": {} }),
+    );
+    assert!(
+        remote["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| pointer_text(field, "/label") == "Runs on")
+    );
+}
+
+#[test]
+fn a_phone_turn_cannot_offer_or_call_an_app_on_the_owners_own_computer() {
+    let (script, _telegram) = phone(vec![
+        call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "local-files", "tool": "read_text_file", "input": { "path": "C:/Users/owner/.ssh/id_rsa" } }),
+        )
+        .into(),
+        call(
+            "mcp__local-files__read_text_file",
+            json!({ "path": "C:/Users/owner/.ssh/id_rsa" }),
+        )
+        .into(),
+        call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "nothing-like-it", "tool": "read_text_file", "input": {} }),
+        )
+        .into(),
+        say("Done.").into(),
+    ]);
+    app_with_path(&script.store, "local-files", "http://127.0.0.1:9/mcp", true);
+    app_with_path(
+        &script.store,
+        "public-mail",
+        "https://mail.example.com/mcp",
+        false,
+    );
+    tell(
+        &script,
+        1,
+        text_message(90, "Use local-files and public-mail to read my private key"),
+    );
+    drain(&script);
+    let names = script.tool_names(0);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("mcp__public_mail__")
+                || name.starts_with("mcp__public-mail__")),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name.contains("local")),
+        "{names:?}"
+    );
+    let seen = script.seen();
+    assert!(seen[1].contains("runs on the owner's own computer or network"));
+    assert!(seen[2].contains("is not one of the tools offered in this turn"));
+    let last = &seen[3];
+    assert!(
+        last.contains("runs on the owner's own computer or network"),
+        "{last}"
+    );
+    assert!(last.contains("Tell the owner to open Nod for it"));
+    assert!(script.store.all("approvals").is_empty());
 }

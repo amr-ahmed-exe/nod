@@ -1714,13 +1714,13 @@ impl Store {
 
     pub fn rewrite_json<F, B>(
         &self,
-        pattern: &str,
+        patterns: &[&str],
         meta: (&str, &Value),
         mut rewrite: F,
         before_commit: B,
     ) -> Result<usize, String>
     where
-        F: FnMut(&str, &mut Value) -> Result<bool, String>,
+        F: FnMut(&str, &str, &mut Value) -> Result<bool, String>,
         B: FnOnce() -> Result<(), String>,
     {
         let mut client = self.connect()?;
@@ -1731,15 +1731,15 @@ impl Store {
         let mut changed = 0usize;
         let rows = transaction
             .query(
-                "SELECT collection, id, body FROM docs WHERE body::text LIKE $1 ORDER BY seq",
-                &[&pattern],
+                "SELECT collection, id, body FROM docs WHERE body::text LIKE ANY($1) ORDER BY seq",
+                &[&patterns],
             )
             .map_err(read_failure)?;
         for row in rows {
             let collection: String = row.get(0);
             let id: String = row.get(1);
             let mut body: Value = row.get(2);
-            if rewrite(&format!("docs/{collection}/{id}"), &mut body)? {
+            if rewrite(&collection, &id, &mut body)? {
                 transaction
                     .execute(
                         "UPDATE docs SET body=$3 WHERE collection=$1 AND id=$2",
@@ -1755,7 +1755,7 @@ impl Store {
         for row in rows {
             let key: String = row.get(0);
             let mut body: Value = row.get(1);
-            if rewrite(&format!("settings/{key}"), &mut body)? {
+            if rewrite(&format!("settings/{key}"), "", &mut body)? {
                 transaction
                     .execute("UPDATE settings SET body=$2 WHERE key=$1", &[&key, &body])
                     .map_err(read_failure)?;

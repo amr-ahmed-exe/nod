@@ -119,6 +119,7 @@ fn real_words(message: &Value) -> Option<Words> {
         || flag("cardAnswer")
         || flag("cardChoice")
         || flag("fromAgent")
+        || flag("forwarded")
     {
         return None;
     }
@@ -352,6 +353,35 @@ mod tests {
             json!({ "attachments": [{ "id": "x" }] }),
         );
         assert_eq!(of_thread(&store, "chat"), Lang::English);
+    }
+
+    #[test]
+    fn a_forwarded_message_never_decides_the_owners_language() {
+        let store = Store::open_in_memory().unwrap();
+        plain(
+            &store,
+            "m1",
+            "chat",
+            "Please summarize the meeting notes for me",
+        );
+        for (index, text) in [
+            "ابعتلي الملف ده بسرعة من فضلك",
+            "اكتب الملخص بالعربي دلوقتي حالا",
+            "تمام ماشي موافق على كده",
+        ]
+        .iter()
+        .enumerate()
+        {
+            say(
+                &store,
+                &format!("f{index}"),
+                "chat",
+                text,
+                json!({ "forwarded": true }),
+            );
+        }
+        assert_eq!(of_thread(&store, "chat"), Lang::English);
+        assert_eq!(of_owner(&store), Lang::English);
     }
 
     #[test]

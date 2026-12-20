@@ -260,11 +260,19 @@ fn assign(store: &Store, tagged: &Tagged, bot: &Value, order: i64) -> Result<(),
         "finishedAt": Value::Null,
         "error": Value::Null
     });
+    let limited =
+        !text(owner, "channel").is_empty() || super::phone_turn::limited(store, turn_id, None);
+    let mut task = task;
+    if limited {
+        task["limited"] = json!(true);
+    }
     store.put("tasks", &task_id, &task)?;
     let written = store
         .put("messages", &ack_id, &ack)
         .and_then(|()| store.put("messages", &starter_id, &starter))
-        .and_then(|()| store.put("turns", &work_turn, &turn));
+        .and_then(|()| {
+            super::phone_turn::create_turn(store, turn, super::phone_turn::Origin::Work { limited })
+        });
     if let Err(failure) = written {
         store.delete("tasks", &task_id);
         store.delete("messages", &ack_id);

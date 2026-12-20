@@ -1,14 +1,17 @@
 use super::text;
 use crate::db::Store;
 use crate::llm::ToolSpec;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 static PROVIDERS: [(&str, &str); 2] = [("telegram", "Telegram"), ("whatsapp", "WhatsApp")];
 const NOT_OFFERED: [&str; 4] = ["workspace_bash", "workspace_job", "chrome", "sign_in"];
 
+pub(super) const LOCAL_APP_REFUSED: &str = "This connected app runs on the owner's own computer or network, so it is not available in a phone chat, or in work started from one. It did not run. Tell the owner to open Nod for it.";
+
 pub(super) const UPLOAD_REFUSED: &str = "Uploading a file to a page is not offered in a message from a phone chat. Tell the owner to open Nod for it.";
 
-pub(super) const NOTE: &str = "\n\n[Nod: this request comes from the owner's phone chat. It is the same conversation as in the Nod app. Commands in the private computer, the owner's local files, the owner's own Chrome, signing in with a saved login, handing the browser to the owner, uploading a file to a page and connecting an app are not available from a phone. When the owner needs one of them, say plainly that they need to open Nod for it. Keep replies short and in plain text, and never write a link to a Nod page.]";
+pub(super) const NOTE: &str = "\n\n[Nod: this request comes from the owner's phone chat. It is the same conversation as in the Nod app. Commands in the private computer, the owner's local files, the owner's own Chrome, signing in with a saved login, handing the browser to the owner, uploading a file to a page, connecting an app and any connected app whose server runs on the owner's own computer or network are not available from a phone. When the owner needs one of them, say plainly that they need to open Nod for it. Keep replies short and in plain text, and never write a link to a Nod page.]";
 
 fn entry(channel: &str) -> Option<&'static (&'static str, &'static str)> {
     let name = channel.split(':').next().unwrap_or_default();
@@ -64,8 +67,59 @@ pub(super) fn limited(store: &Store, turn_id: &str, schedule_id: Option<&str>) -
     false
 }
 
+pub(super) enum Origin<'a> {
+    Turn(&'a str),
+    Work { limited: bool },
+}
+
+pub(super) fn create_turn(store: &Store, mut turn: Value, origin: Origin) -> Result<(), String> {
+    let inherits = match origin {
+        Origin::Turn(parent) if !parent.is_empty() => {
+            if text(&turn, "parentTurnId").is_empty() {
+                turn["parentTurnId"] = json!(parent);
+            }
+            limited(store, parent, None)
+        }
+        Origin::Turn(_) => false,
+        Origin::Work { limited } => limited,
+    };
+    if inherits {
+        turn["limited"] = json!(true);
+    }
+    store.put("turns", &text(&turn, "id"), &turn)
+}
+
 pub(super) fn limit(tools: &mut Vec<ToolSpec>) {
     tools.retain(|tool| allows(&tool.name));
+}
+
+fn on_owner_computer(store: &Store, connection_id: &str) -> bool {
+    super::apps::runs_on_owner_computer(store.get("apps", connection_id).as_ref())
+}
+
+pub(super) fn limit_apps(
+    store: &Store,
+    tools: &mut Vec<ToolSpec>,
+    aliases: &mut HashMap<String, (String, String)>,
+) {
+    aliases.retain(|_, (connection_id, _)| !on_owner_computer(store, connection_id));
+    tools.retain(|tool| !tool.name.starts_with("mcp__") || aliases.contains_key(&tool.name));
+}
+
+pub(super) fn local_app_refusal(store: &Store, connection_id: &str) -> Option<&'static str> {
+    on_owner_computer(store, connection_id).then_some(LOCAL_APP_REFUSED)
+}
+
+pub(super) fn without_local_apps(store: &Store, result: &mut Value) {
+    for list in ["accounts", "tools"] {
+        if let Some(rows) = result.get_mut(list).and_then(Value::as_array_mut) {
+            rows.retain(|row| {
+                row.get("connectionId")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| !on_owner_computer(store, id))
+            });
+        }
+    }
 }
 
 pub(super) fn refusal(name: &str, arguments: &Value) -> Option<String> {
@@ -137,6 +191,112 @@ mod tests {
             );
         }
         assert!(refusal("web_search", &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_turn_created_from_a_limited_turn_carries_the_limit_and_its_parent() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "turns",
+                "phone",
+                &json!({ "id": "phone", "channel": "telegram" }),
+            )
+            .unwrap();
+        store
+            .put("turns", "app", &json!({ "id": "app", "channel": "" }))
+            .unwrap();
+        let made = |id: &str, origin: Origin| {
+            create_turn(&store, json!({ "id": id, "parentTurnId": null }), origin).unwrap();
+            store.get("turns", id).unwrap()
+        };
+        let from_phone = made("a", Origin::Turn("phone"));
+        assert_eq!(from_phone["parentTurnId"], json!("phone"));
+        assert_eq!(from_phone["limited"], json!(true));
+        let from_that = made("b", Origin::Turn("a"));
+        assert!(limited(&store, "b", None) && from_that["limited"] == json!(true));
+        let from_app = made("c", Origin::Turn("app"));
+        assert_eq!(from_app["parentTurnId"], json!("app"));
+        assert!(from_app.get("limited").is_none() && !limited(&store, "c", None));
+        assert!(made("d", Origin::Turn(""))["parentTurnId"].is_null());
+        assert_eq!(
+            made("e", Origin::Work { limited: true })["limited"],
+            json!(true)
+        );
+        assert!(
+            made("f", Origin::Work { limited: false })
+                .get("limited")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn apps_on_the_owners_own_machine_are_neither_offered_nor_searched_in_limited_work() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, endpoint, local) in [
+            ("local", "http://127.0.0.1:9/mcp", true),
+            ("private", "https://10.1.2.3/mcp", false),
+            ("public", "https://mail.example.com/mcp", false),
+        ] {
+            store
+                .put(
+                    "apps",
+                    id,
+                    &json!({ "id": id, "accessPaths": [{ "kind": "mcp", "endpoint": endpoint, "local": local }] }),
+                )
+                .unwrap();
+        }
+        store
+            .put(
+                "apps",
+                "proxy",
+                &json!({ "id": "proxy", "kind": "composio_proxy" }),
+            )
+            .unwrap();
+        let mut aliases: HashMap<String, (String, String)> =
+            ["local", "private", "public", "proxy", "gone"]
+                .iter()
+                .map(|id| {
+                    (
+                        format!("mcp__{id}__read"),
+                        (id.to_string(), "read".to_string()),
+                    )
+                })
+                .collect();
+        let mut tools: Vec<ToolSpec> = aliases
+            .keys()
+            .map(|name| spec(name))
+            .chain([spec("CONNECTED_MCP_CALL"), spec("web_search")])
+            .collect();
+        limit_apps(&store, &mut tools, &mut aliases);
+        let mut kept: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                "CONNECTED_MCP_CALL",
+                "mcp__proxy__read",
+                "mcp__public__read",
+                "web_search"
+            ]
+        );
+        assert_eq!(aliases.len(), 2);
+        assert!(local_app_refusal(&store, "local").is_some());
+        assert!(local_app_refusal(&store, "private").is_some());
+        assert!(local_app_refusal(&store, "gone").is_some());
+        assert!(local_app_refusal(&store, "").is_some());
+        assert!(local_app_refusal(&store, "public").is_none());
+        assert!(local_app_refusal(&store, "proxy").is_none());
+        let mut found = json!({
+            "accounts": [{ "connectionId": "local" }, { "connectionId": "public" }],
+            "tools": [{ "connectionId": "private", "name": "a" }, { "connectionId": "public", "name": "b" }, { "name": "hosted" }]
+        });
+        without_local_apps(&store, &mut found);
+        assert_eq!(found["accounts"], json!([{ "connectionId": "public" }]));
+        assert_eq!(
+            found["tools"],
+            json!([{ "connectionId": "public", "name": "b" }, { "name": "hosted" }])
+        );
     }
 
     #[test]
