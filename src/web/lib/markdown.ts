@@ -138,7 +138,8 @@ export function rehypeLocalLinks() {
   };
 }
 
-const crossBlock = /^ {0,3}\[[^\]]+\]:|\[\^|<(?:pre|script|style|textarea)\b|<!--/im;
+const crossBlock =
+  /^ {0,3}\[[^\]]+\]:|\[\^|<(?:pre|script|style|textarea)\b|<!--|^ {0,3}<\/?[a-z]/im;
 const listItem = /^(?:[-*+]|\d{1,9}[.)])\s/;
 
 export function markdownBlocks(text: string) {

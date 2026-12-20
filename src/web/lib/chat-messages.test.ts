@@ -93,4 +93,7 @@ test('a reply is split into blocks that never change once the next block starts'
   ]);
   expect(markdownBlocks(text + ' more').slice(0, -1)).toEqual(blocks.slice(0, -1));
   expect(markdownBlocks('[a][1]\n\n[1]: https://example.com')).toHaveLength(1);
+  expect(
+    markdownBlocks('<details>\n<summary>More</summary>\n\nHidden text\n\n</details>'),
+  ).toHaveLength(1);
 });

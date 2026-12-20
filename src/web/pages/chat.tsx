@@ -1415,7 +1415,7 @@ export function Chat({
     () => visiblePersistedMessages.some((message) => message.presentation),
     [visiblePersistedMessages],
   );
-  const presentations = usePresentations(hasPresentations);
+  const presentations = usePresentations(hasPresentations || working);
   const cardChoices = useMemo(() => {
     const optionTexts = new Map<string, Set<string>>();
     for (const message of visiblePersistedMessages) {
