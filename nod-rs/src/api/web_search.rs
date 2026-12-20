@@ -36,7 +36,7 @@ fn search_at(endpoint: &str, local: bool, query: &str, count: u64) -> Result<Str
         local,
         false,
         Duration::from_secs(6),
-        Duration::from_secs(25),
+        Duration::from_secs(14),
     )
     .map_err(|error| format!("The search service could not be reached: {error}"))?;
     let request = json!({
