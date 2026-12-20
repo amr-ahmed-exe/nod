@@ -9,6 +9,7 @@ const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const COMMAND_BYTES: usize = 4_000;
 const NAME_BYTES: usize = 255;
 const FAILURE_CHARS: usize = 4_000;
+const WORD_TAIL: usize = 40;
 const FIND_DEPTH: usize = 4;
 const FIND_LIMIT: usize = 200;
 const BASH_SECONDS: u64 = 55;
@@ -1223,6 +1224,11 @@ fn clip(value: &str, limit: usize) -> String {
         return value.to_string();
     }
     let mut clipped: String = value.chars().take(limit).collect();
+    if let Some(at) = clipped.rfind(char::is_whitespace)
+        && clipped[at..].chars().count() <= WORD_TAIL
+    {
+        clipped.truncate(at);
+    }
     clipped.push_str("\n[output truncated]");
     clipped
 }
@@ -1698,6 +1704,24 @@ mod tests {
         );
         assert!(attachment_path("../", "x").is_none());
         assert!(attachment_path("abc123", &"x".repeat(200)).unwrap().len() <= 99);
+    }
+
+    #[test]
+    fn a_failed_step_shows_the_cause_without_the_engine_warning_and_is_cut_at_a_word() {
+        let output = super::super::wsl::CommandOutput {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: "WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\nThe workspace file operation failed (no space left): disk full\n".to_string(),
+            timed_out: false,
+        };
+        let shown = failure_message(&WorkspaceQuery::List { path: "." }, &output);
+        assert_eq!(
+            shown,
+            "The workspace file operation failed (no space left): disk full"
+        );
+        let words = "alpha beta gamma ".repeat(10);
+        let cut = clip(&words, 30);
+        assert!(cut.starts_with("alpha beta gamma alpha beta\n"), "{cut}");
     }
 
     #[test]

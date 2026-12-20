@@ -11,6 +11,27 @@ const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 #[allow(dead_code)]
 const TAIL_LIMIT: usize = 32 * 1024;
 
+const ENGINE_WARNINGS: [&str; 6] = [
+    "swap limit",
+    "does not support",
+    "bridge-nf-call",
+    "IPv4 forwarding",
+    "cgroup",
+    "platform",
+];
+
+fn without_engine_warnings(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !(line.starts_with("WARNING:")
+                && ENGINE_WARNINGS.iter().any(|part| line.contains(part)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
     pub code: Option<i32>,
@@ -26,7 +47,8 @@ impl CommandOutput {
 
     pub fn combined(&self) -> String {
         let stdout = self.stdout.trim();
-        let stderr = self.stderr.trim();
+        let stderr = without_engine_warnings(&self.stderr);
+        let stderr = stderr.trim();
         match (stdout.is_empty(), stderr.is_empty()) {
             (true, true) => String::new(),
             (false, true) => stdout.to_string(),
