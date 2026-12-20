@@ -363,7 +363,10 @@
   "health.unseen": "{model} cannot see pictures, so the picture was not sent.",
   "health.no_backup": "No backup model is chosen, so Nod could not move to another one. Choose a backup in Settings > Models.",
   "health.skipped_recently": "It failed a moment ago, so Nod skipped it for now.",
-  "phone.pictures_over_limit": {"one":"{count} more picture was not read. Nod reads at most {limit} pictures with one message.","other":"{count} more pictures were not read. Nod reads at most {limit} pictures with one message."},
+  "phone.pictures_over_limit": {
+    "one": "{count} more picture was not read. Nod reads at most {limit} pictures with one message.",
+    "other": "{count} more pictures were not read. Nod reads at most {limit} pictures with one message."
+  },
   "phone.picture_failed": "The picture \"{name}\" could not be read: {reason}",
   "fixed.picture_heic": "This is a HEIC picture. This build of Nod has no HEIC reader, so no model can see it. Export it as JPEG or PNG and attach that.",
   "fixed.picture_unreadable": "Nod cannot read this file as a picture.",
