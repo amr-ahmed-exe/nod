@@ -84,7 +84,7 @@ import {
   suggestedTaskStatus,
 } from '../lib/chat-messages';
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
-import { Rise, prefersReducedMotion } from '../components/motion';
+import { Rise } from '../components/motion';
 import { LiveLine } from '../components/live-line';
 import { LivePlanBlock } from '../components/message-extras';
 const TaskChip = lazy(() =>
@@ -1287,33 +1287,18 @@ export function Chat({
     message.approval && message.work?.kind === 'task'
       ? state.tasks?.find((task) => task.id === message.work!.id)
       : undefined;
-  const labelOf = (
-    work: NonNullable<Message['work']>,
-    status: MessageWork['status'],
-    item: Activity | undefined,
-  ): MessageWork => {
-    const task =
-      work.kind === 'task' ? state.tasks?.find((entry) => entry.id === work.id) : undefined;
-    return {
-      title: work.title,
-      status,
-      ...(task?.status === 'done' ? { done: true } : {}),
-      live: item,
-      ...(task?.messageId ? { onOpen: () => openTask(task, chat?.id) } : {}),
-    };
-  };
   const [sentAt, setSentAt] = useState<{ at: number; seen?: string }>();
   const answeredId = persistedMessages.findLast((item) => item.role === 'assistant')?.id;
   const turnRunning = state.turns.some(
     (turn) => turn.status === 'queued' || turn.status === 'running',
   );
   useEffect(() => {
-    if (!sentAt || sending) return;
-    if (chatWork || answeredId !== sentAt.seen || error) return setSentAt(undefined);
-    if (turnRunning) return;
+    if (!sentAt) return;
+    if (chatWork || answeredId !== sentAt.seen) return setSentAt(undefined);
+    if (sending || turnRunning) return;
     const timer = window.setTimeout(() => setSentAt(undefined), 3000);
     return () => window.clearTimeout(timer);
-  }, [sentAt, sending, chatWork, answeredId, error, turnRunning]);
+  }, [sentAt, sending, chatWork, answeredId, turnRunning]);
   const lastChatWork = useRef<{ threadId: string; item: Activity } | null>(null);
   if (chatWork) lastChatWork.current = { threadId, item: chatWork };
   const finishing = lastChatWork.current?.threadId === threadId ? lastChatWork.current.item : null;
@@ -1430,7 +1415,7 @@ export function Chat({
     () => visiblePersistedMessages.some((message) => message.presentation),
     [visiblePersistedMessages],
   );
-  const presentations = usePresentations(hasPresentations || working);
+  const presentations = usePresentations(hasPresentations);
   const cardChoices = useMemo(() => {
     const optionTexts = new Map<string, Set<string>>();
     for (const message of visiblePersistedMessages) {
@@ -1561,7 +1546,6 @@ export function Chat({
   useEffect(() => {
     let frame = 0;
     const update = () => {
-      readReported.current = '';
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(reportRead);
     };
@@ -1628,7 +1612,6 @@ export function Chat({
     setReplyNotice('');
     composer.current?.clearText();
     setSending(false);
-    setSentAt(undefined);
     setError('');
     setStopping(false);
     stickToBottom.current = true;
@@ -2640,7 +2623,6 @@ export function Chat({
     unreadPositioned.current = currentUnreadVisit.current;
     setCanReturn(false);
   }
-  const readReported = useRef('');
   function reportRead() {
     const element = scroll.current;
     if (
@@ -2657,8 +2639,6 @@ export function Chat({
     )
       return;
     if (element.scrollHeight - element.scrollTop - element.clientHeight > 24) return;
-    const latest = `${threadId}:${persistedMessages.at(-1)?.id}`;
-    if (readReported.current === latest) return;
     if (
       Array.from(
         document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
@@ -2667,7 +2647,6 @@ export function Chat({
       )
     )
       return;
-    readReported.current = latest;
     onReadLatest?.(threadId);
   }
   function updateAway() {

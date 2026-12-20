@@ -77,9 +77,7 @@ function applyDelta(state: StreamState, action: StreamDelta): StreamState {
         ...state.active,
         [id]: { ...finished, text: finished.text + action.text, done: true },
       },
-      completed: [...state.completed.filter((item) => item !== id), id].slice(
-        -completedStreamLimit,
-      ),
+      completed: [...state.completed, id].slice(-completedStreamLimit),
     };
   }
   if (!action.text || state.completed.includes(id)) return state;

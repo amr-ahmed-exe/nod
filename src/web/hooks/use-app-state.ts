@@ -10,7 +10,14 @@ import { setChatLanguage } from '../lib/chat-language';
 import { feedbackClient } from '../lib/feedback-client';
 import { recordFeedbackError } from '../lib/feedback-errors';
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function paced(flush: (smooth: boolean) => void) {
+  const at = performance.now();
+  return requestAnimationFrame(() =>
+    flush(
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches && performance.now() - at < 34,
+    ),
+  );
+}
 
 export function useAppState(accountId?: string) {
   const [state, setState] = useState<AppState | null>(null);
@@ -44,8 +51,7 @@ export function useAppState(accountId?: string) {
       else delta.text = delta.text.slice(take);
     }
     if (items.length) dispatchStream({ type: 'deltas', items });
-    if (pendingDeltas.current.size)
-      flushFrame.current = requestAnimationFrame(() => flushDeltas(!reducedMotion()));
+    if (pendingDeltas.current.size) flushFrame.current = paced(flushDeltas);
   }, []);
   const cancelStateRead = useCallback(() => {
     stateRequest.current?.abort();
@@ -195,8 +201,7 @@ export function useAppState(accountId?: string) {
         }, 10_000);
         return;
       }
-      if (flushFrame.current === null)
-        flushFrame.current = requestAnimationFrame(() => flushDeltas(!reducedMotion()));
+      if (flushFrame.current === null) flushFrame.current = paced(flushDeltas);
     };
     revision.current = undefined;
     const initialRead = refresh();

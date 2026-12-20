@@ -198,16 +198,17 @@ function QuoteBlock({ children }: { children?: React.ReactNode }) {
 }
 
 type HtmlPlugin = typeof rehypeRaw;
-let htmlPlugin: { current: HtmlPlugin } | undefined;
+let htmlPlugin: HtmlPlugin | undefined;
 function useHtmlPlugin(needed: boolean) {
-  const [plugin, setPlugin] = useState(htmlPlugin);
+  const [, loaded] = useState(false);
   useEffect(() => {
-    if (needed && !plugin)
-      void import('rehype-raw').then((module) =>
-        setPlugin((htmlPlugin = { current: module.default })),
-      );
-  }, [needed, plugin]);
-  return needed ? plugin?.current : undefined;
+    if (needed && !htmlPlugin)
+      void import('rehype-raw').then((module) => {
+        htmlPlugin = module.default;
+        loaded(true);
+      });
+  }, [needed]);
+  return needed ? htmlPlugin : undefined;
 }
 
 type MarkdownPlugins = NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']>;

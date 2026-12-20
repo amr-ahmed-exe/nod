@@ -1,54 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Activity } from '../../shared/contracts';
+import { plainText } from '../../shared/plain-text';
 import { chatList, chatText, useChatLanguage, type ChatLanguage } from '../lib/chat-language';
 import { Check, ChevronDown } from './common-icons';
-
-const htmlEntities = new Map<string, string>([
-  ['amp', '&'],
-  ['lt', '<'],
-  ['gt', '>'],
-  ['quot', '"'],
-  ['apos', "'"],
-  ['nbsp', ' '],
-]);
-
-function decodeCodePoint(code: number, fallback: string) {
-  return Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
-    ? String.fromCodePoint(code)
-    : fallback;
-}
-
-function decodeEntity(match: string, body: string) {
-  if (body.startsWith('#x') || body.startsWith('#X')) {
-    return decodeCodePoint(Number.parseInt(body.slice(2), 16), match);
-  }
-  if (body.startsWith('#')) {
-    return decodeCodePoint(Number(body.slice(1)), match);
-  }
-  return htmlEntities.get(body.toLowerCase()) ?? match;
-}
-
-function plainText(value: string) {
-  const codeSpans: string[] = [];
-  const protectedCode = value.replace(/`([^`]+)`/g, (_match, inner: string) => {
-    const index = codeSpans.push(inner) - 1;
-    return `\u0000CODE${index}\u0000`;
-  });
-  return protectedCode
-    .replace(/!?\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g, '$1')
-    .replace(/^\s{0,3}(?:>\s?)+/gm, '')
-    .replace(/^\s{0,3}(?:[-*+]|\d+[.)])\s+/gm, '')
-    .replace(/\*\*([^*]+?)\*\*/g, '$1')
-    .replace(/__([^_]+?)__/g, '$1')
-    .replace(/~~([^~]+?)~~/g, '$1')
-    .replace(/(^|[\s(])\*([^\s*](?:[^*]*?[^\s*])?)\*(?=[\s).,!?:;]|$)/g, '$1$2')
-    .replace(/(^|[\s(])_([^\s_](?:[^_]*?[^\s_])?)_(?=[\s).,!?:;]|$)/g, '$1$2')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|&<>])/g, '$1')
-    .replace(/&([a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g, decodeEntity)
-    .replace(/\u0000CODE(\d+)\u0000/g, (_match, index: string) => codeSpans[Number(index)] ?? '')
-    .trim();
-}
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -69,11 +23,10 @@ function useSeconds(since?: number) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!since) return;
-    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [since]);
-  return since ? Math.max(0, Math.floor((now - since) / 1000)) : 0;
+  return since ? Math.floor((now - since) / 1000) : 0;
 }
 
 function useIdleWord(enabled: boolean, language: ChatLanguage) {
