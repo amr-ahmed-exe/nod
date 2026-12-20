@@ -83,6 +83,7 @@ fn blocked_formula(formula: &str, addresses: bool) -> Option<String> {
 fn check_csv(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "The CSV file is not valid UTF-8 text.".to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains('\0') {
         return Err("The CSV file contains a null character.".to_string());
     }
@@ -456,6 +457,14 @@ pub mod tests {
         );
         assert!(check(SheetKind::Csv, &[0x61, 0xFF, 0xFE]).is_err());
         assert!(check(SheetKind::Csv, b"a\0b").is_err());
+        assert!(check(SheetKind::Csv, "\u{feff}name,total\nAnna,10\n".as_bytes()).is_ok());
+        assert!(
+            check(
+                SheetKind::Csv,
+                "\u{feff}=HYPERLINK(\"https://example.com\"),b".as_bytes()
+            )
+            .is_err()
+        );
         for hostile in [
             "a,=HYPERLINK(\"https://example.com\",\"x\")",
             "a,\"=webservice(\"\"https://example.com\"\")\"",

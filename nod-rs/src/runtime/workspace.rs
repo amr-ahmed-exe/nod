@@ -25,6 +25,7 @@ const EXTRACT: &str = include_str!("../../assets/workspace-extract.py");
 const MAKE_BOOT: &str = "import io,sys;d=sys.stdin.buffer.read();h,_,c=d.partition(bytes(1)+b'INPUT'+bytes(1));sys.stdin=io.TextIOWrapper(io.BytesIO(c));exec(compile(h,'make','exec'))";
 const MAKE: &str = include_str!("../../assets/workspace-make.py");
 const MAKE_SECONDS: u64 = 100;
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 pub(super) const KEEP: &str = r#"set -e
 base=/var/tmp/nod-keep
 mkdir -p -- "$base"
@@ -68,7 +69,8 @@ const FILE: &str = r#"[ -e "$target" ] || { echo "No file exists at $target." >&
 const PATTERN: &str = r#"printf '\n' | grep -e "$3" >/dev/null 2>&1
 [ $? -le 1 ] || { echo "The pattern is not a valid regular expression. Escape its special characters to find them as text." >&2; exit 4; }"#;
 
-const READ_AWK: &str = r#"awk -v first="$3" -v last="$4" '
+const READ_AWK: &str = r#"awk -v first="$3" -v last="$4" -v bom="$(printf '\357\273\277')" '
+NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
 NR >= first && NR <= last { printf "%d\t%s\n", NR, $0 }
 END {
     if (NR < first) printf "[The file has %d lines, so there is nothing from line %d.]\n", NR, first
@@ -176,6 +178,8 @@ try:
         sys.stderr.write("The old text appears %d times; it must appear once.\n" % count)
         sys.exit(8 if count == 0 else 9)
     updated = text.replace(old, new, 1)
+    if name.lower().endswith(".csv") and not updated.isascii() and not updated.startswith("\ufeff"):
+        updated = "\ufeff" + updated
     tmp = ".nod-tmp-" + secrets.token_hex(8)
     tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), stat.S_IMODE(st.st_mode), dir_fd=fd)
     try:
@@ -655,7 +659,7 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
                 Some(if made_kind(path) {
                     made_input(content)
                 } else {
-                    content.as_bytes().to_vec()
+                    written_input(path, content)
                 }),
             )
         }
@@ -761,6 +765,18 @@ fn made_kind(path: &str) -> bool {
             .into_iter()
             .any(|kind| extension.eq_ignore_ascii_case(kind))
     })
+}
+
+fn written_input(path: &str, content: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(content.len() + UTF8_BOM.len());
+    if path.trim().to_ascii_lowercase().ends_with(".csv")
+        && !content.is_ascii()
+        && !content.starts_with('\u{feff}')
+    {
+        bytes.extend_from_slice(UTF8_BOM);
+    }
+    bytes.extend_from_slice(content.as_bytes());
+    bytes
 }
 
 fn made_input(content: &str) -> Vec<u8> {
@@ -1432,6 +1448,45 @@ mod tests {
         )
         .unwrap();
         assert!(!plain.script.contains("timeout"));
+    }
+
+    #[test]
+    fn a_csv_with_non_ascii_text_gets_one_byte_order_mark_so_excel_reads_it() {
+        let sent = |path: &str, content: &str| {
+            render(&WorkspaceQuery::Write { path, content }, "/workspace/t1")
+                .unwrap()
+                .input
+                .unwrap()
+        };
+        let mark = [0xEF, 0xBB, 0xBF];
+        assert_eq!(
+            sent("a.csv", "name\n\u{639}\u{644}\u{64a}\n"),
+            [&mark[..], "name\n\u{639}\u{644}\u{64a}\n".as_bytes()].concat()
+        );
+        assert_eq!(sent("Sales.CSV", "\u{e9}\n")[..3], mark);
+        assert_eq!(
+            sent("a.csv", "\u{feff}name\n\u{639}\u{644}\u{64a}\n")[..3],
+            mark
+        );
+        assert_ne!(
+            sent("a.csv", "\u{feff}name\n\u{639}\u{644}\u{64a}\n")[3..6],
+            mark
+        );
+        assert_eq!(sent("a.csv", "name,total\n"), b"name,total\n");
+        assert_eq!(
+            sent("a.md", "\u{639}\u{644}\u{64a}"),
+            "\u{639}\u{644}\u{64a}".as_bytes()
+        );
+        let read = render(
+            &WorkspaceQuery::Read {
+                path: "a.csv",
+                start: 1,
+                end: 400,
+            },
+            "/workspace/t1",
+        )
+        .unwrap();
+        assert!(read.script.contains("index($0, bom) == 1"));
     }
 
     #[test]
