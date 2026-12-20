@@ -23,6 +23,12 @@ pub struct RoundUsage {
     pub cache_read: u64,
     pub cache_write: u64,
     pub billed: Option<f64>,
+    pub bytes: u64,
+    pub headers_ms: u64,
+    pub first_ms: u64,
+    pub model_ms: u64,
+    pub tool_ms: u64,
+    pub calls: u64,
 }
 
 fn count(value: Option<&Value>) -> u64 {
@@ -55,6 +61,7 @@ impl RoundUsage {
             cache_read,
             cache_write,
             billed: billed(usage.get("cost")),
+            ..RoundUsage::default()
         }
     }
 
@@ -65,6 +72,7 @@ impl RoundUsage {
             cache_read: count(usage.get("cache_read_input_tokens")),
             cache_write: count(usage.get("cache_creation_input_tokens")),
             billed: None,
+            ..RoundUsage::default()
         }
     }
 
@@ -78,6 +86,7 @@ impl RoundUsage {
             cache_read,
             cache_write: 0,
             billed: None,
+            ..RoundUsage::default()
         }
     }
 
@@ -533,6 +542,7 @@ mod tests {
             cache_read: 1_000_000,
             cache_write: 1_000_000,
             billed: None,
+            ..Default::default()
         };
         assert_eq!(price_rounds(Some(&pricing), &[round]).unwrap().usd, 21.0);
     }

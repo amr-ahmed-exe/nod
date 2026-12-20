@@ -1,20 +1,10 @@
+use super::locale::Lang;
 use crate::llm::{ToolCallRequest, ToolExecResult};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const FINISH_AFTER: Duration = Duration::from_secs(150);
 const STOP_AFTER: Duration = Duration::from_secs(300);
-const LONG_RESEARCH: [&str; 9] = [
-    "deep research",
-    "deep dive",
-    "in depth",
-    "in-depth",
-    "thorough",
-    "comprehensive",
-    "exhaustive",
-    "take your time",
-    "as long as it takes",
-];
 const FINISH_NOTE: &str = "\n\n[Nod: reading time for this answer is almost used up. Finish with what you have and say what is still missing.]";
 const SPENT_RESULT: &str = "Reading time for this answer is used up, so web_search and web_fetch return nothing more. Answer now with what you have and say what is still missing. Other tools still work.";
 
@@ -37,15 +27,27 @@ pub struct ReadingBudget {
     spent: Mutex<Spent>,
 }
 
+fn asks_for_long_research(request: &str) -> bool {
+    let lower = request.to_lowercase();
+    [Lang::English, Lang::Arabic].into_iter().any(|lang| {
+        lang.say("research.long_words", &[])
+            .split('|')
+            .filter(|word| !word.is_empty())
+            .any(|word| lower.contains(word))
+    })
+}
+
 fn reads(call: &ToolCallRequest) -> bool {
     matches!(call.name.as_str(), "web_search" | "web_fetch")
 }
 
 impl ReadingBudget {
     pub fn new(enabled: bool, owner_prompt: &str) -> Self {
-        let lower = owner_prompt.to_lowercase();
-        let long = LONG_RESEARCH.iter().any(|words| lower.contains(words));
-        let scale = if long { 2 } else { 1 };
+        let scale = if asks_for_long_research(owner_prompt) {
+            2
+        } else {
+            1
+        };
         Self::starting(
             enabled,
             FINISH_AFTER * scale,
@@ -183,9 +185,16 @@ mod tests {
 
     #[test]
     fn long_research_doubles_the_limits_and_background_work_has_none() {
-        let long = ReadingBudget::new(true, "Do a deep research on hackathons");
-        assert_eq!(long.finish_after, FINISH_AFTER * 2);
-        assert_eq!(long.stop_after, STOP_AFTER * 2);
+        for request in [
+            "Do a deep research on hackathons",
+            "Take your time and be thorough",
+            "\u{639}\u{627}\u{64a}\u{632} \u{628}\u{62d}\u{62b} \u{639}\u{645}\u{64a}\u{642} \u{639}\u{646} \u{627}\u{644}\u{647}\u{627}\u{643}\u{627}\u{62b}\u{648}\u{646}\u{627}\u{62a}",
+            "\u{62f}\u{648}\u{631} \u{643}\u{648}\u{64a}\u{633} \u{648}\u{62e}\u{62f} \u{648}\u{642}\u{62a}\u{643}",
+        ] {
+            let long = ReadingBudget::new(true, request);
+            assert_eq!(long.finish_after, FINISH_AFTER * 2, "{request}");
+            assert_eq!(long.stop_after, STOP_AFTER * 2, "{request}");
+        }
         let plain = ReadingBudget::new(true, "find hackathons");
         assert_eq!(plain.stop_after, STOP_AFTER);
         let start = Instant::now();

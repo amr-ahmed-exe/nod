@@ -706,6 +706,7 @@ pub struct CompletionOutcome {
     pub output_tokens: u64,
     pub cost_usd: f64,
     pub usage: UsageNote,
+    pub rounds: Vec<RoundUsage>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1003,6 +1004,7 @@ fn run_calls<E, H, S>(
     on_tool: &mut H,
     stopped: &S,
     emitted_any: &mut bool,
+    mut usage: Option<&mut RoundUsage>,
 ) -> Result<Vec<ToolExecResult>, CandidateError>
 where
     E: FnMut(StreamEvent<'_>),
@@ -1049,7 +1051,12 @@ where
             for request in &batch {
                 on_event(StreamEvent::Step(tool_step(&request.name)));
             }
+            let began = Instant::now();
             let finished = on_tool(&batch);
+            if let Some(round) = usage.as_deref_mut() {
+                round.tool_ms += began.elapsed().as_millis() as u64;
+                round.calls += batch.len() as u64;
+            }
             if finished.len() != batch.len() {
                 return Err(CandidateError {
                     message: "The tool handler returned the wrong number of results.".to_string(),
@@ -2376,6 +2383,7 @@ fn spent_outcome(
             cache_write: rounds.iter().map(|round| round.cache_write).sum(),
             pricing,
         },
+        rounds: rounds.to_vec(),
     }
 }
 
@@ -3285,7 +3293,14 @@ where
                 }),
             })
             .collect();
-        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        let results = run_calls(
+            &calls,
+            on_event,
+            on_tool,
+            stopped,
+            &mut emitted_any,
+            spent.last_mut(),
+        )?;
         let mut shown = Vec::new();
         for (tc, res) in out.tool_calls.iter().zip(results) {
             let (content, pictures) = crate::images::tool_result_text(&res.content);
@@ -3348,15 +3363,24 @@ where
     F: FnMut(StreamEvent<'_>),
 {
     let url = openai.url;
-    let body = openai.body(messages, tools_json, choice, true);
+    let payload = openai.body(messages, tools_json, choice, true).to_string();
+    let bytes = payload.len() as u64;
+    let began = Instant::now();
     let mut headers = auth_headers(openai.key);
     headers.push(("Accept", "text/event-stream".to_string()));
     headers.push(("Cache-Control", "no-cache".to_string()));
     let client = stream_agent_for(url).map_err(|msg| RoundFailure::new(msg, false, false))?;
     let request = apply_headers(client.post(url), url, &headers);
-    let mut response =
-        crate::model_stream::open(request, body.to_string(), openai.patience, stopped)
-            .map_err(|failure| open_failure(url, openai.patience, failure))?;
+    let mut response = crate::model_stream::open(request, payload, openai.patience, stopped)
+        .map_err(|failure| open_failure(url, openai.patience, failure))?;
+    let headers_ms = began.elapsed().as_millis() as u64;
+    let clocked = |mut usage: RoundUsage, first_ms: u64| {
+        usage.bytes = bytes;
+        usage.headers_ms = headers_ms;
+        usage.first_ms = first_ms;
+        usage.model_ms = began.elapsed().as_millis() as u64;
+        usage
+    };
 
     let is_json = response
         .content_type
@@ -3383,9 +3407,13 @@ where
                 false,
             )
         })?;
-        return parse_openai_json_round(url, &raw_text, on_event);
+        return parse_openai_json_round(url, &raw_text, on_event).map(|mut out| {
+            out.usage = clocked(out.usage, began.elapsed().as_millis() as u64);
+            out
+        });
     }
 
+    let mut first_ms = 0;
     let mut reader = BufReader::new(response);
     let mut line = String::new();
     let mut splitter = ThinkStreamSplitter::default();
@@ -3408,6 +3436,9 @@ where
         stuck_thinking.check(&thinking, !answer.is_empty())?;
         if !answer.is_empty() || !thinking.is_empty() || !tool_calls_map.is_empty() {
             reader.get_mut().talking();
+            if first_ms == 0 {
+                first_ms = began.elapsed().as_millis() as u64;
+            }
         }
         line.clear();
         let read = match reader.read_line(&mut line) {
@@ -3667,7 +3698,7 @@ where
         text: final_answer,
         thinking: final_thinking,
         tool_calls,
-        usage,
+        usage: clocked(usage, first_ms),
     })
 }
 
@@ -3812,18 +3843,22 @@ where
             base: all_thinking.clone(),
             ..Live::default()
         };
+        let bytes = payload.to_string().len() as u64;
+        let began = Instant::now();
         let value = with_retries(stopped, emitted_any, limits.patience.is_some(), || {
             live.begin();
             post(&payload, &mut live, on_event)
         })?;
         emitted_any |= live.wrote;
 
-        spent.push(
-            value
+        spent.push(RoundUsage {
+            bytes,
+            model_ms: began.elapsed().as_millis() as u64,
+            ..value
                 .get("usage")
                 .map(RoundUsage::from_anthropic)
-                .unwrap_or_default(),
-        );
+                .unwrap_or_default()
+        });
 
         let parts = value
             .get("content")
@@ -3948,7 +3983,14 @@ where
                 }
             })
             .collect();
-        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        let results = run_calls(
+            &calls,
+            on_event,
+            on_tool,
+            stopped,
+            &mut emitted_any,
+            spent.last_mut(),
+        )?;
         let mut result_blocks = Vec::new();
         for (tc, res) in tool_uses.iter().zip(results) {
             result_blocks.push(json!({
@@ -4106,7 +4148,14 @@ where
 
         contents.push(json!({ "role": "model", "parts": parts }));
         let calls: Vec<Call> = fn_calls.iter().cloned().map(Call::Run).collect();
-        let results = run_calls(&calls, on_event, on_tool, stopped, &mut emitted_any)?;
+        let results = run_calls(
+            &calls,
+            on_event,
+            on_tool,
+            stopped,
+            &mut emitted_any,
+            spent.last_mut(),
+        )?;
         let mut resp_parts = Vec::new();
         let mut shown = Vec::new();
         for (fc, res) in fn_calls.iter().zip(results) {
@@ -4741,6 +4790,10 @@ mod tests {
         assert_eq!(called[0].0, "create_page");
         assert_eq!(called[0].1["title"], json!("Reading"));
         assert_eq!(outcome.text, "Created your page!");
+        assert_eq!(outcome.rounds.len(), 2);
+        assert_eq!(outcome.rounds[0].calls, 1);
+        assert!(outcome.rounds[0].bytes > 0 && outcome.rounds[1].bytes > outcome.rounds[0].bytes);
+        assert!(outcome.rounds[0].model_ms >= outcome.rounds[0].first_ms);
         handle.join().unwrap();
     }
 
