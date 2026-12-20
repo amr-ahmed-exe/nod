@@ -494,6 +494,7 @@ fn reserved_windows_name(name: &str) -> bool {
 }
 
 fn save_name(name: &str) -> Result<(), String> {
+    super::card_text::refuse_hidden(name)?;
     if !usable_name(name) {
         return Err("That file name is not valid.".to_string());
     }
@@ -2350,8 +2351,15 @@ fn request_approval_with_preview(
     note: &str,
     preview: Option<&str>,
 ) -> crate::llm::ToolExecResult {
+    let preview = preview.map(super::card_text::visible);
     match super::approvals::request_with_preview(
-        store, thread, kind, title, summary, action, preview,
+        store,
+        thread,
+        kind,
+        title,
+        &super::card_text::visible(summary),
+        action,
+        preview.as_deref(),
     ) {
         Ok(view) if text(&view, "status") == "pending" => crate::llm::ToolExecResult {
             content: json!({
@@ -6580,5 +6588,23 @@ mod expand_home_tests {
             expand_home(Path::new("/home/owner"), "~/Downloads"),
             PathBuf::from("/home/owner/Downloads"),
         );
+    }
+}
+
+#[cfg(test)]
+mod hidden_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_file_name_with_a_hidden_or_override_character_is_refused() {
+        for name in [
+            "report\u{202e}fdp.txt",
+            "note\u{200b}.txt",
+            "a\u{2066}b.txt",
+        ] {
+            let error = save_name(name).unwrap_err();
+            assert!(error.contains("hidden or direction-changing"), "{error}");
+        }
+        assert!(save_name("تقرير شهري.txt").is_ok());
     }
 }

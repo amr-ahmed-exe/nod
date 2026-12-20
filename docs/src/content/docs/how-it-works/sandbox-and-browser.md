@@ -173,6 +173,8 @@ A scheduled or background run may open pages, read, scroll, wait and take a scre
 
 ## Vault and secrets
 
+The server leaves page reading to the model and the browser driver. The one exception beside the reads named above is private entry. Before it types a saved login into a page, it checks the live element in the browser container: the element's type and visibility, the form or small sign-in step it belongs to, the submit control's form, and the address the form sends to. It decides nothing else about the page, and it refuses with the specific reason and fills nothing when a check fails. It then clears any box it had started to fill.
+
 The browser tool refuses selectors that look like a password, one-time code, card number or security code. It has no saved-login, saved-session or card entry action, and the model is told never to ask for a secret in chat. A website with a separate sign-in flow needs you to use your own browser.
 
 Known secret values are removed from tool output and masked in screenshots when the host recorded them, such as a value just revealed in Vault. An arbitrary secret the model never received is not known to that filter. Do not paste one into chat.

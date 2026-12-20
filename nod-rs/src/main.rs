@@ -20,6 +20,8 @@ mod runtime;
 mod server;
 mod speech;
 mod speech_local;
+#[cfg(test)]
+mod test_alloc;
 #[cfg(feature = "desktop")]
 mod tray;
 #[cfg(feature = "desktop")]

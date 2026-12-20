@@ -915,6 +915,11 @@ pub fn looks_like_access_secret(mail: &Mail) -> bool {
     )
     .to_ascii_lowercase();
     SECRET_WORDS.iter().any(|word| haystack.contains(word))
+        || super::secret_words::has_access_phrase(&format!(
+            "{} {}",
+            mail.subject,
+            mail.text.chars().take(8000).collect::<String>()
+        ))
 }
 
 pub fn label_input(mail: &Mail, company: &str) -> String {

@@ -28,6 +28,7 @@ import { runProcess, serviceEnvironment } from '../process.ts';
 import { createBrowserProxy, browserUrl } from './network.ts';
 import { credentialFields } from './credentials.ts';
 import { openDevtools, type BoundSignInControl } from './devtools.ts';
+import { entryRefusals, entryRequest, type EntryRole } from './entry-check.ts';
 import { watchBrowser } from './browser-watch.ts';
 import {
   createScreenStore,
@@ -1868,6 +1869,7 @@ export function createAgentBrowserComputer(options: {
     operation: (devtools: Awaited<ReturnType<typeof openDevtools>>, document: string) => Promise<T>,
     submitOrigins: string[] | undefined,
     signal?: AbortSignal,
+    beforeSubmit?: (devtools: Awaited<ReturnType<typeof openDevtools>>) => Promise<void>,
   ): Promise<T> {
     if (state.injecting) throw new BrowserLockedError();
     const assertOpen = () => {
@@ -1929,6 +1931,11 @@ export function createAgentBrowserComputer(options: {
                 )
                   throw new Error('The submit control is not on this page.');
               }
+              if (beforeSubmit) {
+                await beforeSubmit(devtools);
+                if ((await devtools.document()) !== document)
+                  throw new BrowserActionError('browser_card_changed');
+              }
               assertOpen();
               await command(
                 state,
@@ -1945,6 +1952,9 @@ export function createAgentBrowserComputer(options: {
           state.privateDocument = undefined;
           if (state.secrets.size) state.sealedDocument = document;
           return result;
+        } catch (error) {
+          await devtools.wipe().catch(() => {});
+          throw error;
         } finally {
           devtools.close();
         }
@@ -1964,24 +1974,54 @@ export function createAgentBrowserComputer(options: {
     if (browserUrl(input.origin).origin !== input.origin)
       throw new Error('An exact login origin is required.');
     const fields = credentialFields(input);
+    let frame: { session: string; context: number } | undefined;
+    const checked = async (
+      devtools: Awaited<ReturnType<typeof openDevtools>>,
+      selector: string,
+      role: EntryRole,
+      first: boolean,
+    ) => {
+      const field = await focusField(state, devtools, selector);
+      if (field.origin !== input.origin)
+        throw new Error('The login field is on a different origin. Nod filled nothing.');
+      const refused = await devtools.entry(
+        field,
+        entryRequest(role, input.origin, fields.length, first),
+      );
+      if (refused) throw new Error(`${entryRefusals[refused]} Nod filled nothing.`);
+      if (frame && (frame.session !== field.session || frame.context !== field.context))
+        throw new Error(`${entryRefusals.frames_differ} Nod filled nothing.`);
+      frame = { session: field.session, context: field.context };
+      return field;
+    };
     return privateEntry(
       state,
       input.submitSelector,
       async (devtools, document) => {
         if (new URL(await currentUrl(state)).origin !== input.origin)
           throw new Error('The page is not on the website for this login.');
+        for (const [index, step] of fields.entries()) {
+          signal?.throwIfAborted();
+          await checked(devtools, step.selector, step.role, index === 0);
+        }
+        if (input.submitSelector) await checked(devtools, input.submitSelector, 'submit', false);
         for (const step of fields) {
           signal?.throwIfAborted();
           const secret = input.kind === 'otp' ? input.code! : step.value;
           const identifier = input.kind === 'identifier' || step.value === input.username;
           if (!identifier) state.secrets.add(secret);
-          const field = await focusField(state, devtools, step.selector);
-          if (field.origin !== input.origin)
-            throw new Error('The login field is on a different origin.');
+          const field = await checked(devtools, step.selector, step.role, false);
           signal?.throwIfAborted();
           if (step.code) {
-            if (!(await devtools.code(field, step.selector, step.value)))
+            const refused = await devtools.code(
+              field,
+              step.selector,
+              step.value,
+              entryRequest(step.role, input.origin, fields.length, false),
+            );
+            if (refused === 'changed')
               throw new Error('The code fields changed during private entry.');
+            if (refused) throw new Error(`${entryRefusals[refused]} Nod filled nothing.`);
             continue;
           }
           if (!(await devtools.arm(field)))
@@ -1999,6 +2039,11 @@ export function createAgentBrowserComputer(options: {
       },
       undefined,
       signal,
+      input.submitSelector
+        ? async (devtools) => {
+            await checked(devtools, input.submitSelector!, 'submit', false);
+          }
+        : undefined,
     );
   }
 

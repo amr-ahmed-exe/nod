@@ -126,6 +126,23 @@ describe('what the page shows to Nod', () => {
     expect(result.controls.map((control) => control.label)).toEqual(['Search the store']);
   });
 
+  it('leaves out short numeric inputs whatever language the page is in and says a secret field is present', () => {
+    const code = new FakeInput({ inputmode: 'numeric', maxlength: '6', placeholder: 'ـــــــ' });
+    const quantity = new FakeInput({ inputmode: 'numeric', maxlength: '2', placeholder: 'الكمية' });
+    const search = new FakeInput({ placeholder: 'بحث', name: 'q' });
+    install({ elements: [code, quantity, search] });
+    const result = runInPage('snapshot', {});
+    expect(result.controls.map((control) => control.label)).toEqual(['الكمية', 'بحث']);
+    expect(result.secretField).toBe(true);
+    install({ elements: [search] });
+    expect(runInPage('snapshot', {}).secretField).toBe(false);
+  });
+
+  it('keeps the line breaks of the page text so a lone number stays on its own line', () => {
+    install({ elements: [], text: 'Sign in\n\n  482913  \nresend   code' });
+    expect(runInPage('snapshot', {}).text).toBe('Sign in\n482913\nresend code');
+  });
+
   it('cuts a long page at a large limit and says so', () => {
     install({ elements: [], text: 'word '.repeat(30000) });
     const result = runInPage('snapshot', {});

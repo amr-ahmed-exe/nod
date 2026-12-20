@@ -1347,7 +1347,50 @@ fn excluded(id: &str) -> bool {
     .any(|needle| id.contains(needle))
 }
 
+const MODEL_ID_CHARS: usize = 200;
+const MODEL_NAME_CHARS: usize = 120;
+
+fn plain_choices(choices: Vec<ModelChoiceMeta>) -> Vec<ModelChoiceMeta> {
+    choices
+        .into_iter()
+        .filter_map(|mut choice| {
+            if choice.id.is_empty()
+                || choice.id.chars().count() > MODEL_ID_CHARS
+                || choice.id.chars().any(crate::api::hidden_character)
+            {
+                return None;
+            }
+            let name: String = choice
+                .name
+                .chars()
+                .filter(|character| !crate::api::hidden_character(*character))
+                .collect();
+            let name: String = name
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MODEL_NAME_CHARS)
+                .collect();
+            choice.name = if name.is_empty() {
+                choice.id.clone()
+            } else {
+                name
+            };
+            Some(choice)
+        })
+        .collect()
+}
+
 pub fn list_model_choices(
+    provider: &str,
+    key: &str,
+    settings: &Value,
+) -> Result<Vec<ModelChoiceMeta>, String> {
+    list_model_choices_raw(provider, key, settings).map(plain_choices)
+}
+
+fn list_model_choices_raw(
     provider: &str,
     key: &str,
     settings: &Value,
@@ -1691,6 +1734,7 @@ fn choices_from(value: &Value, provider: &str, name_field: &str) -> Vec<ModelCho
             provider == "anthropic" || openai_chat && !excluded(id)
         })
         .collect();
+    choices = plain_choices(choices);
     choices.sort_by(|a, b| a.id.cmp(&b.id));
     choices.dedup_by(|a, b| a.id == b.id);
     choices.truncate(400);
@@ -6749,5 +6793,25 @@ mod tests {
             (anthropic[0].vision, anthropic[0].context_window),
             (Some(true), 1_000_000)
         );
+    }
+
+    #[test]
+    fn a_model_name_from_a_provider_loses_hidden_characters_and_is_capped_and_a_hidden_id_is_skipped()
+     {
+        let long = "x".repeat(100_000);
+        let listed = json!({ "data": [
+            { "id": "m1", "name": "Fast\u{202e}kO model" },
+            { "id": "m2", "name": long },
+            { "id": "m3\u{200b}", "name": "Hidden id" },
+            { "id": "m4", "name": "\u{200b}\u{202e}" }
+        ] });
+        let choices = choices_from(&listed, "compatible", "name");
+        let spoofed = choices.iter().find(|choice| choice.id == "m1").unwrap();
+        assert_eq!(spoofed.name, "FastkO model");
+        let huge = choices.iter().find(|choice| choice.id == "m2").unwrap();
+        assert_eq!(huge.name.chars().count(), MODEL_NAME_CHARS);
+        assert!(choices.iter().all(|choice| choice.id != "m3\u{200b}"));
+        let nameless = choices.iter().find(|choice| choice.id == "m4").unwrap();
+        assert_eq!(nameless.name, "m4");
     }
 }

@@ -1,5 +1,6 @@
 import { BrowserActionError } from '../../ports/computer.ts';
 import type { BrowserSignInGuard } from '../../shared/browser-errors.ts';
+import { entryPage, type EntryRefusal, type EntryRequest } from './entry-check.ts';
 type FrameNode = {
   frame: { id: string; loaderId?: string; securityOrigin?: string };
   childFrames?: FrameNode[];
@@ -49,6 +50,7 @@ const signInSnapshot = `function () {
   const references = ['aria-labelledby', 'aria-describedby'].map(name => (this.getAttribute(name) ?? '').split(/\\s+/).map(id => document.getElementById(id)?.textContent ?? ''));
   return JSON.stringify({ origin: location.origin, url: location.href, html: this.outerHTML, href: this instanceof HTMLAnchorElement ? this.href : null, references, submits: (${submitsScript}).call(this, false) });
 }`;
+const wipeScript = `(() => { for (const node of globalThis.__nodPrivateFields ?? []) { if (!node.isConnected || !(node.value || (node.isContentEditable && node.textContent))) continue; node.focus(); if (typeof node.select === 'function') node.select(); else document.execCommand('selectAll'); document.execCommand('delete'); if (node.value) node.value = ''; } globalThis.__nodPrivateFields?.clear(); globalThis.__nodEntry = undefined; return ''; })()`;
 const blurScript = `(() => { const node = document.activeElement; if (node && node !== document.body && typeof node.blur === 'function') node.blur(); return ''; })()`;
 const armScript = (privateValue: boolean) =>
   `(() => { const node = ${active}; if (!node || node !== globalThis.__nodFocused) return ''; globalThis.__nodField = node; if (${privateValue}) (globalThis.__nodPrivateFields ??= new Set()).add(node); node.setAttribute('autocomplete', 'off'); if (node.tagName !== 'SELECT') { if (typeof node.select === 'function') node.select(); else document.execCommand('selectAll'); document.execCommand('delete'); } return node.tagName; })()`;
@@ -155,6 +157,7 @@ export async function openDevtools(
       throw error;
     });
   let next = 0;
+  let cleaning = false;
   const pending = new Map<number, Waiter>();
   const sessions = new Set<string>();
   const following = new Set<Promise<unknown>>();
@@ -162,7 +165,7 @@ export async function openDevtools(
   const bindings = new Map<string, (payload: string) => void>();
   const send = (method: string, params: object = {}, sessionId?: string, cleanup = false) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
-      if (!cleanup) signal?.throwIfAborted();
+      if (!cleanup && !cleaning) signal?.throwIfAborted();
       const id = ++next;
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -905,6 +908,23 @@ export async function openDevtools(
         true,
       );
     },
+    async wipe() {
+      cleaning = true;
+      try {
+        await everyFrame(wipeScript);
+      } finally {
+        cleaning = false;
+      }
+    },
+    async entry(field: FocusedField, request: EntryRequest): Promise<EntryRefusal | ''> {
+      return String(
+        (await evaluate(
+          field.session,
+          field.context,
+          `(${entryPage})(${active}, ${JSON.stringify(request)})`,
+        )) ?? 'missing',
+      ) as EntryRefusal | '';
+    },
     async arm(field: FocusedField, privateValue = true) {
       return String((await evaluate(field.session, field.context, armScript(privateValue))) ?? '');
     },
@@ -917,14 +937,19 @@ export async function openDevtools(
         )) === true
       );
     },
-    async code(field: FocusedField, selector: string, value: string) {
-      return (
+    async code(
+      field: FocusedField,
+      selector: string,
+      value: string,
+      request: EntryRequest,
+    ): Promise<EntryRefusal | 'changed' | ''> {
+      return String(
         (await evaluate(
           field.session,
           field.context,
-          `(() => { const active = ${active}; const nodes = ${selector.startsWith('@') ? '[active]' : `Array.from(document.querySelectorAll(${JSON.stringify(selector)}))`}; if (!active || active !== globalThis.__nodFocused || !nodes.includes(active) || !nodes.length || nodes.length > ${value.length}) return false; const values = nodes.length === 1 ? [${JSON.stringify(value)}] : Array.from(${JSON.stringify(value)}); if (nodes.length !== values.length) return false; for (let index = 0; index < nodes.length; index++) { const node = nodes[index]; (globalThis.__nodPrivateFields ??= new Set()).add(node); node.setAttribute('autocomplete', 'off'); node.focus(); if (${active} !== node) return false; if (typeof node.select === 'function') node.select(); else document.execCommand('selectAll'); document.execCommand('delete'); for (const character of values[index]) { if (${active} !== node || !document.execCommand('insertText', false, character)) return false; } } return true; })()`,
-        )) === true
-      );
+          `(() => { const active = ${active}; const nodes = ${selector.startsWith('@') ? '[active]' : `Array.from(document.querySelectorAll(${JSON.stringify(selector)}))`}; if (!active || active !== globalThis.__nodFocused || !nodes.includes(active) || !nodes.length || nodes.length > ${value.length}) return 'changed'; const values = nodes.length === 1 ? [${JSON.stringify(value)}] : Array.from(${JSON.stringify(value)}); if (nodes.length !== values.length) return 'changed'; const check = ${entryPage}; for (const node of nodes) { const refused = check(node, ${JSON.stringify(request)}); if (refused) return refused; } for (let index = 0; index < nodes.length; index++) { const node = nodes[index]; (globalThis.__nodPrivateFields ??= new Set()).add(node); node.setAttribute('autocomplete', 'off'); node.focus(); if (${active} !== node) return 'changed'; if (typeof node.select === 'function') node.select(); else document.execCommand('selectAll'); document.execCommand('delete'); for (const character of values[index]) { if (${active} !== node || !document.execCommand('insertText', false, character)) return 'changed'; } } return ''; })()`,
+        )) ?? 'changed',
+      ) as EntryRefusal | 'changed' | '';
     },
     async choose(field: FocusedField, choices: string[]) {
       return (

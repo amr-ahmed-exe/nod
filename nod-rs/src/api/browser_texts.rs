@@ -19,6 +19,14 @@ pub fn sign_in_step_label(lang: Lang) -> String {
     lang.say("browser.sign_in.step", &[])
 }
 
+pub fn sign_in_checks_label(lang: Lang) -> String {
+    lang.say("browser.sign_in.checks", &[])
+}
+
+pub fn sign_in_checks(lang: Lang, host: &str) -> String {
+    lang.say("browser.sign_in.checks_value", &[("host", host)])
+}
+
 pub fn sign_in_submits(lang: Lang) -> String {
     lang.say("browser.sign_in.submits", &[])
 }
@@ -119,6 +127,14 @@ pub fn card_with_details(
     rows: Vec<(String, String)>,
     details: Vec<(String, String)>,
 ) -> (Value, String) {
+    let rows: Vec<(String, String)> = rows
+        .into_iter()
+        .map(|(label, value)| (label, super::card_text::visible(&value)))
+        .collect();
+    let details: Vec<(String, String)> = details
+        .into_iter()
+        .map(|(label, value)| (label, super::card_text::visible(&value)))
+        .collect();
     let preview = rows
         .iter()
         .map(|(label, value)| format!("{label}: {value}"))

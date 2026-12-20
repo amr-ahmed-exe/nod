@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::sync::{LazyLock, Mutex};
 
 pub const NOD_WSL_REQUIRED: &str = "NOD_WSL_REQUIRED";
 pub const RUNTIME_ARCHIVE_REQUIRED: &str = "RUNTIME_ARCHIVE_REQUIRED";
@@ -457,6 +458,7 @@ impl Redactor {
                 text = text.replace(needle, replacement);
             }
         }
+        text = mask_known_keys(&text);
         text = mask_secret_patterns(&text);
         text = mask_control(&text);
         truncate(&text, limit.min(DETAILS_LIMIT))
@@ -465,6 +467,79 @@ impl Redactor {
     pub fn message(&self, value: &str) -> String {
         self.redact(value, MESSAGE_LIMIT)
     }
+}
+
+const KEY_RING: usize = 64;
+const MIN_KEY_CHARS: usize = 8;
+const ECHO_PREFIX: usize = 8;
+const ECHO_SUFFIX: usize = 6;
+
+static KNOWN_KEYS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+pub fn remember_key(key: &str) {
+    let key = key.trim();
+    if key.chars().count() < MIN_KEY_CHARS {
+        return;
+    }
+    let mut keys = KNOWN_KEYS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if keys.iter().any(|known| known == key) {
+        return;
+    }
+    if keys.len() >= KEY_RING {
+        keys.remove(0);
+    }
+    keys.push(key.to_string());
+}
+
+fn percent_encoded(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn key_forms(key: &str) -> Vec<String> {
+    let standard = crate::util::base64_encode(key.as_bytes());
+    let url_safe = standard.replace('+', "-").replace('/', "_");
+    let mut forms = vec![
+        key.to_string(),
+        percent_encoded(key),
+        percent_encoded(key).to_ascii_lowercase(),
+        standard.clone(),
+        standard.trim_end_matches('=').to_string(),
+        url_safe.clone(),
+        url_safe.trim_end_matches('=').to_string(),
+    ];
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() >= 4 * ECHO_PREFIX {
+        forms.push(chars[..ECHO_PREFIX].iter().collect());
+        forms.push(chars[chars.len() - ECHO_SUFFIX..].iter().collect());
+    }
+    forms.retain(|form| form.chars().count() >= ECHO_SUFFIX);
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    forms.dedup();
+    forms
+}
+
+fn mask_known_keys(value: &str) -> String {
+    let keys = KNOWN_KEYS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let mut text = value.to_string();
+    for key in keys {
+        for form in key_forms(&key) {
+            text = text.replace(&form, "[redacted]");
+        }
+    }
+    text
 }
 
 fn truncate(value: &str, limit: usize) -> String {
@@ -797,5 +872,43 @@ mod tests {
         );
         assert!(!msi_denied.needs_wsl);
         assert!(msi_denied.message.contains("wsl.exe --update"));
+    }
+
+    #[test]
+    fn a_remembered_provider_key_is_hidden_in_every_form_a_provider_may_echo() {
+        let key = "pk_test_Zx81+/QmN4v7Ra02LsT9wEyCuHd35bFg";
+        remember_key(key);
+        let encoded = percent_encoded(key);
+        let base64 = crate::util::base64_encode(key.as_bytes());
+        let url_safe = base64.replace('+', "-").replace('/', "_");
+        for echo in [
+            format!("Invalid key {key}."),
+            format!("bad request ?key={encoded}"),
+            format!("auth {base64}"),
+            format!("auth {}", base64.trim_end_matches('=')),
+            format!("auth {url_safe}"),
+            format!(
+                "Incorrect API key provided: {}...{}",
+                &key[..8],
+                &key[key.len() - 6..]
+            ),
+        ] {
+            let shown = Redactor::default().message(&echo);
+            for form in [
+                key,
+                &encoded,
+                &base64,
+                &url_safe,
+                &key[..8],
+                &key[key.len() - 6..],
+            ] {
+                assert!(!shown.contains(form), "{form} survived in {shown}");
+            }
+            assert!(shown.contains("[redacted]"), "{shown}");
+        }
+        assert_eq!(
+            Redactor::default().message("Rate limit reached for model gpt"),
+            "Rate limit reached for model gpt"
+        );
     }
 }
