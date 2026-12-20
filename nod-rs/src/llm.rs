@@ -6535,6 +6535,7 @@ mod tests {
 
     #[test]
     fn a_primary_at_capacity_by_its_own_load_number_hands_the_turn_to_the_backup_the_owner_chose() {
+        let _alone = crate::api::model_load::isolate();
         let full = json!({ "object": "list", "data": [
             { "id": "busy-one", "utilization": 100, "state": "full", "partial": false }
         ]});
@@ -6556,6 +6557,7 @@ mod tests {
 
     #[test]
     fn a_busy_but_not_full_primary_keeps_the_turn_and_the_load_is_read_at_most_once_a_minute() {
+        let _alone = crate::api::model_load::isolate();
         let share = json!({ "data": [{ "id": "mostly", "utilization": 89.6, "state": "busy" }] });
         let primary = lab(|_| ok("Primary answered.".to_string()), Some(share));
         let backup = lab(|_| ok("Backup answered.".to_string()), None);
@@ -6577,6 +6579,7 @@ mod tests {
     #[test]
     fn a_slow_load_endpoint_never_delays_the_start_of_a_turn_and_a_turn_without_a_backup_never_asks()
      {
+        let _alone = crate::api::model_load::isolate();
         let full = json!({ "data": [{ "id": "slow-one", "utilization": 100, "state": "full" }] });
         let slow = lab_after(
             |_| ok("Slow answered.".to_string()),
@@ -6648,6 +6651,7 @@ mod tests {
 
     #[test]
     fn a_provider_without_a_load_endpoint_is_asked_once_and_costs_the_turn_nothing() {
+        let _alone = crate::api::model_load::isolate();
         let plain = lab(|_| ok("Plain answered.".to_string()), None);
         let backup = lab(|_| ok("Backup answered.".to_string()), None);
         let store = store_with(vec![

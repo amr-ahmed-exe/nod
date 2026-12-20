@@ -164,7 +164,43 @@ pub fn warm(connection: &Value) {
     }
 }
 
+#[cfg(test)]
+static ISOLATION: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static ISOLATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub struct Isolation {
+    _guard: MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for Isolation {
+    fn drop(&mut self) {
+        ISOLATING.with(|flag| flag.set(false));
+    }
+}
+
+#[cfg(test)]
+pub fn isolate() -> Isolation {
+    let guard = ISOLATION.lock().unwrap_or_else(PoisonError::into_inner);
+    ISOLATING.with(|flag| flag.set(true));
+    Isolation { _guard: guard }
+}
+
 pub fn forget_others(connections: &[Value]) {
+    #[cfg(test)]
+    if !ISOLATING.with(std::cell::Cell::get)
+        && matches!(
+            ISOLATION.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    {
+        return;
+    }
     let live: HashSet<&str> = connections
         .iter()
         .filter(|connection| base_of(connection).is_some())
@@ -303,6 +339,7 @@ mod tests {
         let old = compatible("load-old", "http://b/v1");
         assert!(at_capacity(&fresh, "M"));
         assert!(!at_capacity(&old, "M"));
+        let _alone = isolate();
         forget_others(&[fresh, old]);
         assert!(locked().get("load-gone").is_none());
         assert!(locked().get("load-fresh").is_some());
@@ -310,6 +347,7 @@ mod tests {
 
     #[test]
     fn a_read_that_panics_does_not_leave_the_slot_reading_for_ever() {
+        let _alone = isolate();
         put("load-panic", "http://p/v1", 100, false, "busy");
         let connection = compatible("load-panic", "http://p/v1");
         let result = std::panic::catch_unwind(|| {
