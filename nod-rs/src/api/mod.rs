@@ -459,7 +459,41 @@ pub fn models_view(store: &Store) -> Value {
     redact_models(&mut state);
     model_check::overlay(&mut state);
     model_health::overlay(store, &mut state);
+    if let Some(note) = shared_limit_note(store) {
+        state["limitNote"] = Value::String(note);
+    }
     state
+}
+
+fn shared_limit_note(store: &Store) -> Option<String> {
+    let state = models_internal(store);
+    let connections = state.get("connections")?.as_array()?;
+    let of = |selection: &Value| -> Option<String> {
+        let id = selection.get("connectionId")?.as_str()?;
+        let connection = connections
+            .iter()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))?;
+        Some(crate::rate_gate::connection_key(
+            &text(connection, "url"),
+            &text(connection, "key"),
+        ))
+    };
+    let own = of(state.get("selection")?)?;
+    let backups = state.get("backups")?.as_array()?;
+    if backups.is_empty()
+        || backups
+            .iter()
+            .any(|backup| of(backup).as_deref() != Some(own.as_str()))
+    {
+        return None;
+    }
+    let limit = crate::rate_gate::limit_of(&own)?;
+    let count = limit.map_or(String::new(), |count| {
+        format!(" ({count} requests a minute)")
+    });
+    Some(format!(
+        "Your backup uses the same provider key as your chat model, so it shares the limit{count}. A backup on another provider avoids waiting."
+    ))
 }
 
 pub fn model_connection_key(connection: &Value) -> Result<String, String> {

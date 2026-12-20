@@ -352,6 +352,7 @@ export interface ModelsResponse {
   selectionAlternative?: ModelSelection;
   routes: ModelRoutes;
   backups: ModelSelection[];
+  limitNote?: string;
   light: ModelSelection | null;
   unpricedPreparationModel?: string;
 }

@@ -396,13 +396,16 @@ fn ask_in_time(
     let instructions = instructions.to_string();
     let input = input.to_string();
     std::thread::spawn(move || {
-        let outcome = super::super::usage::background_call(
-            &store,
-            &live,
-            &super::super::usage::ModelCall::new("memory", "Recall memory for a message").light(),
-            &instructions,
-            &input,
-        );
+        let outcome = crate::rate_gate::as_class(crate::rate_gate::Class::Optional, || {
+            super::super::usage::background_call(
+                &store,
+                &live,
+                &super::super::usage::ModelCall::new("memory", "Recall memory for a message")
+                    .light(),
+                &instructions,
+                &input,
+            )
+        });
         let _ = send.send(outcome);
     });
     receive

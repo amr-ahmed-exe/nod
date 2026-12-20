@@ -726,6 +726,7 @@ function ModelSentences() {
             .
           </p>
         )}
+        {chat && data.limitNote && <p>{data.limitNote}</p>}
         <p>Schedules and work Nod starts on its own use {lane('schedule')}.</p>
         {ownSchedules.map((schedule) => (
           <p key={schedule.id}>

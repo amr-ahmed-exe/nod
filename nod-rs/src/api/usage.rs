@@ -184,7 +184,10 @@ pub fn background_call(
     input: &str,
 ) -> Result<String, String> {
     stop_at_limit(store)?;
-    recorded_call(store, live, call, system, input)
+    if call.turn_id.is_some() {
+        return recorded_call(store, live, call, system, input);
+    }
+    crate::rate_gate::background(|| recorded_call(store, live, call, system, input))
 }
 
 fn record_usage(

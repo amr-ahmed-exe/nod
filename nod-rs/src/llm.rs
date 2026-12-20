@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const DEMO: &str = "demo";
@@ -443,6 +444,10 @@ pub enum StreamEvent<'a> {
     Step(&'a str),
     Thinking(&'a str),
     Delta(&'a str),
+    Waiting {
+        until_ms: u64,
+        per_minute: Option<u32>,
+    },
 }
 
 pub fn normalize_tool_schema(value: &Value) -> Value {
@@ -991,7 +996,7 @@ const CUT_REPLY: &str = "[The reply reached the model's output limit and stops h
 const BROKEN_CALL: &str =
     "The arguments of this call were not valid JSON. It did not run. Send it again.";
 const NO_ANSWER: &str = "The model used all its steps without writing an answer.";
-const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(30);
+const LONGEST_RETRY_WAIT: Duration = crate::rate_gate::LONGEST_WAIT;
 
 enum Call {
     Run(ToolCallRequest),
@@ -1163,15 +1168,28 @@ fn with_retries<T, S: Fn() -> bool>(
         &[2]
     };
     let mut waits = waits.iter();
+    let mut short_waits = 0;
     loop {
         halt_if_stopped(stopped, emitted_any)?;
         let failure = match round() {
             Ok(value) => return Ok(value),
             Err(failure) => failure,
         };
-        let next = waits
+        let mut next = waits
             .next()
             .filter(|_| failure.transient && !failure.emitted);
+        if next.is_none()
+            && failure.transient
+            && !failure.emitted
+            && failure.kind == Some(Kind::RateLimited)
+            && failure.retry_after.is_some_and(|stated| {
+                stated <= crate::rate_gate::SWITCH_AFTER || !crate::rate_gate::elsewhere()
+            })
+            && short_waits < 2
+        {
+            short_waits += 1;
+            next = Some(&0);
+        }
         let Some(seconds) = next else {
             return Err(CandidateError {
                 message: failure.message,
@@ -2509,6 +2527,7 @@ where
             &model_health::key(&candidate.connection_id, &candidate.model_id),
         )
     };
+    let mut switch_said = false;
     for (index, candidate) in chain.iter().enumerate() {
         let health_key = model_health::key(&candidate.connection_id, &candidate.model_id);
         let next_ready = chain[index + 1..]
@@ -2523,6 +2542,7 @@ where
             on_event(StreamEvent::Step(&model_health::status_line(
                 &skip, &next.name,
             )));
+            switch_said = true;
             errors.push(format!(
                 "{}/{}: {} {}",
                 candidate.provider,
@@ -2547,7 +2567,9 @@ where
             provider_name(&candidate.provider),
             candidate.model_id
         );
-        on_event(StreamEvent::Step(&label));
+        if !std::mem::take(&mut switch_said) {
+            on_event(StreamEvent::Step(&label));
+        }
         let mut spent: Vec<RoundUsage> = Vec::new();
         let began = Instant::now();
         route.sent_at.get_or_insert(began);
@@ -2565,7 +2587,11 @@ where
         };
         let mut first_word: Option<Duration> = None;
         let mut tool_time = Duration::ZERO;
-        let attempt = {
+        let own_connection = crate::rate_gate::connection_key(&candidate.url, &candidate.key);
+        let elsewhere = chain[index + 1..]
+            .iter()
+            .any(|next| crate::rate_gate::connection_key(&next.url, &next.key) != own_connection);
+        let attempt = crate::rate_gate::other_connection_follows(elsewhere, || {
             let mut measured = |event: StreamEvent<'_>| {
                 if first_word.is_none()
                     && matches!(event, StreamEvent::Thinking(_) | StreamEvent::Delta(_))
@@ -2592,7 +2618,7 @@ where
                 limits,
                 &mut spent,
             )
-        }
+        })
         .and_then(|out| {
             if repeats_itself(&out.text) {
                 return Err(CandidateError {
@@ -2726,6 +2752,7 @@ where
                     on_event(StreamEvent::Step(&model_health::status_line(
                         &skip, &next.name,
                     )));
+                    switch_said = true;
                 }
                 route.skipped.push(skip);
             }
@@ -2922,6 +2949,38 @@ fn parse_openai_tool_calls_array(arr: &[Value]) -> Vec<RawToolCall> {
 const PLAIN_OUTPUT: u64 = 8_192;
 const REASONING_OUTPUT: u64 = 32_000;
 
+fn refused_efforts() -> &'static Mutex<HashSet<String>> {
+    static REFUSED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    REFUSED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn effort_refused(provider: &str, url: &str, key: &str, model_id: &str) -> bool {
+    provider == "compatible"
+        && refused_efforts()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&format!(
+                "{}|{model_id}",
+                crate::rate_gate::connection_key(url, key)
+            ))
+}
+
+fn refuse_effort(provider: &str, url: &str, key: &str, model_id: &str) {
+    if provider != "compatible" {
+        return;
+    }
+    let mut refused = refused_efforts()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if refused.len() >= 32 {
+        refused.clear();
+    }
+    refused.insert(format!(
+        "{}|{model_id}",
+        crate::rate_gate::connection_key(url, key)
+    ));
+}
+
 struct OpenAiRequest<'a> {
     url: &'a str,
     model_id: &'a str,
@@ -2956,6 +3015,8 @@ impl OpenAiRequest<'_> {
                 body["reasoning_effort"] = json!(effort);
             } else if self.provider == "openrouter" {
                 body["reasoning"] = json!({ "effort": effort });
+            } else if self.provider == "compatible" {
+                body["reasoning_effort"] = json!(effort);
             }
         }
         if stream {
@@ -3122,7 +3183,9 @@ where
         key,
         cache_key,
         provider,
-        effort: Some(limits.effort).filter(|effort| matches!(*effort, "low" | "medium" | "high")),
+        effort: Some(limits.effort)
+            .filter(|effort| matches!(*effort, "low" | "medium" | "high"))
+            .filter(|_| !effort_refused(provider, &url, key, model_id)),
         patience: None,
     };
     let keeps_tools = matches!(provider, "openai" | "openrouter" | "azure");
@@ -3200,6 +3263,7 @@ where
         let out = match out {
             Err(error) if request.effort.is_some() && error.message.contains("reasoning") => {
                 request.effort = None;
+                refuse_effort(provider, &url, key, model_id);
                 with_retries(stopped, emitted_any, limits.patience.is_some(), || {
                     complete_openai_round(
                         &request,
@@ -3359,6 +3423,95 @@ where
 }
 
 fn complete_openai_round<F>(
+    openai: &OpenAiRequest<'_>,
+    messages: &[Value],
+    tools_json: &[Value],
+    choice: &str,
+    on_event: &mut F,
+    stopped: &dyn Fn() -> bool,
+) -> Result<OpenAiRoundOutput, RoundFailure>
+where
+    F: FnMut(StreamEvent<'_>),
+{
+    let key = crate::rate_gate::connection_key(openai.url, openai.key);
+    let admitted = {
+        let mut announce = |wait: Duration, limit: Option<u32>| {
+            on_event(StreamEvent::Step(&limit_line(limit)));
+            on_event(StreamEvent::Waiting {
+                until_ms: epoch_ms() + wait.as_millis() as u64,
+                per_minute: limit,
+            });
+        };
+        crate::rate_gate::admit(&key, openai.patience.is_some(), stopped, &mut announce)
+    };
+    match admitted {
+        Err(crate::rate_gate::Refusal::Stopped) => {
+            Err(RoundFailure::new(TURN_STOPPED.to_string(), false, true))
+        }
+        Err(crate::rate_gate::Refusal::Optional) => {
+            let mut failure = RoundFailure::new(OPTIONAL_SKIPPED.to_string(), false, false);
+            failure.kind = Some(Kind::RateLimited);
+            Err(failure)
+        }
+        Err(crate::rate_gate::Refusal::TooLong(wait, limit)) => Err(limited_failure(wait, limit)),
+        Ok(()) => {
+            let out = complete_openai_round_inner(
+                openai, messages, tools_json, choice, on_event, stopped,
+            );
+            if let Err(failure) = &out
+                && failure.kind == Some(Kind::RateLimited)
+            {
+                let stated = failure
+                    .retry_after
+                    .map(|wait| if cfg!(test) { wait / 1000 } else { wait });
+                crate::rate_gate::learn(&key, stated, &failure.message);
+            }
+            out
+        }
+    }
+}
+
+const OPTIONAL_SKIPPED: &str =
+    "The provider is limiting requests, so this optional request was skipped.";
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn limit_line(limit: Option<u32>) -> String {
+    match limit {
+        Some(count) => format!(
+            "The provider allows {count} requests a minute, so Nod is waiting for a free slot."
+        ),
+        None => "The provider is limiting requests, so Nod is waiting for a free slot.".to_string(),
+    }
+}
+
+fn limited_failure(wait: Duration, limit: Option<u32>) -> RoundFailure {
+    let seconds = wait.as_secs() + 1;
+    let words = match limit {
+        Some(count) => format!("The provider allows {count} requests a minute for this connection"),
+        None => "The provider is limiting requests for this connection".to_string(),
+    };
+    let advice = if crate::rate_gate::elsewhere() {
+        String::new()
+    } else {
+        format!(" {}", model_health::LIMIT_ADVICE)
+    };
+    let mut failure = RoundFailure::new(
+        format!("{words}, and the next request can be sent in {seconds} seconds.{advice}"),
+        true,
+        false,
+    );
+    failure.kind = Some(Kind::RateLimited);
+    failure.retry_after = Some(wait);
+    failure
+}
+
+fn complete_openai_round_inner<F>(
     openai: &OpenAiRequest<'_>,
     messages: &[Value],
     tools_json: &[Value],
@@ -4582,7 +4735,9 @@ mod tests {
             &mut |evt| match evt {
                 StreamEvent::Delta(d) => streamed_text.push_str(d),
                 StreamEvent::Thinking(t) => seen_think = t.to_string(),
-                StreamEvent::Step(_) | StreamEvent::Unfinished { .. } => {}
+                StreamEvent::Step(_)
+                | StreamEvent::Unfinished { .. }
+                | StreamEvent::Waiting { .. } => {}
             },
         )
         .unwrap();
@@ -6008,6 +6163,76 @@ mod tests {
                 .unwrap()
                 .to_lowercase()
                 .contains("billing")
+        );
+    }
+
+    #[test]
+    fn a_short_stated_wait_is_waited_out_on_the_same_model_even_when_a_backup_is_set() {
+        let limited = r#"{"error":{"message":"Rate limit exceeded: maximum 4 requests per minute for this user. Please retry in 2 seconds."}}"#;
+        let primary = answering(vec![
+            (429, vec![("Retry-After", "2")], limited.to_string()),
+            says("Back on DeepSeek."),
+        ]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(outcome.text, "Back on DeepSeek.");
+        assert_eq!((primary.hits(), backup.hits()), (2, 0));
+        assert!(outcome.route.skipped.is_empty());
+    }
+
+    #[test]
+    fn a_long_stated_wait_moves_to_the_backup_at_once_and_the_limit_is_remembered() {
+        let limited = r#"{"error":{"message":"Rate limit exceeded: maximum 4 requests per minute for this user. Please retry in 44 seconds."}}"#;
+        let primary = answering(vec![(
+            429,
+            vec![("Retry-After", "44")],
+            limited.to_string(),
+        )]);
+        let backup = answering(vec![says("From MiMo.")]);
+        let store = named_models(primary.port, Some(backup.port));
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(outcome.text, "From MiMo.");
+        assert_eq!((primary.hits(), backup.hits()), (1, 1));
+        assert_eq!(outcome.route.skipped[0].kind, Kind::RateLimited);
+    }
+
+    #[test]
+    fn a_compatible_connection_gets_the_chosen_effort_and_a_refusal_is_remembered() {
+        let request = |effort| OpenAiRequest {
+            url: "http://127.0.0.1:1/v1/chat/completions",
+            model_id: "m",
+            key: "k",
+            cache_key: None,
+            provider: "compatible",
+            effort,
+            patience: None,
+        };
+        let sent = request(Some("low")).body(&[], &[], "auto", true);
+        assert_eq!(sent["reasoning_effort"], "low");
+        assert!(
+            request(None)
+                .body(&[], &[], "auto", true)
+                .get("reasoning_effort")
+                .is_none()
+        );
+
+        let refusal = r#"{"error":{"message":"Unknown parameter: reasoning_effort"}}"#;
+        let primary = answering(vec![
+            (400, Vec::new(), refusal.to_string()),
+            says("First."),
+            says("Second."),
+        ]);
+        let store = named_models(primary.port, None);
+        let first = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(first.text, "First.");
+        assert_eq!(primary.hits(), 2);
+        let second = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(second.text, "Second.");
+        assert_eq!(
+            primary.hits(),
+            3,
+            "the refusal is remembered, so no second retry"
         );
     }
 

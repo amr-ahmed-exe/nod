@@ -12,6 +12,8 @@
   "chat.model_alternative": "Your {connection} connection is also set up: you can switch to it in [Settings](/settings/models).",
   "chat.demo_reply": "Saved: \"{prompt}\"\n\nNo language model is connected, so this answer comes from the local Nod demo engine. It can keep the conversation, schedules, tasks and memory on this computer, but it cannot research or act for you yet.\n\nTo connect one, open Settings, then Models, and add a key for OpenAI, Anthropic, Google, DeepSeek, OpenRouter or a local OpenAI-compatible server.",
   "step.thinking": "Thinking…",
+  "step.rate_limit_count": "The provider allows {limit} requests a minute, so Nod is waiting for a free slot.",
+  "step.rate_limit": "The provider is limiting requests, so Nod is waiting for a free slot.",
   "step.writing": "Writing response…",
   "step.search": "Searching the web…",
   "step.page": "Reading a web page…",
@@ -376,6 +378,7 @@
   "health.own": "; Nod’s own part took {seconds} s",
   "health.unseen": "{model} cannot see pictures, so the picture was not sent.",
   "health.no_backup": "No backup model is chosen, so Nod could not move to another one. Choose a backup in Settings > Models.",
+  "health.limit_advice": "To avoid this limit, choose a backup model on another provider in Settings > Models.",
   "health.skipped_recently": "It failed a moment ago, so Nod skipped it for now.",
   "phone.pictures_over_limit": {
     "one": "{count} more picture was not read. Nod reads at most {limit} pictures with one message.",

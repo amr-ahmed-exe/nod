@@ -1043,6 +1043,8 @@ pub fn status_line(skip: &Skip, next: &str) -> String {
     format!("{}. Trying {next}.", skip.sentence())
 }
 
+pub const LIMIT_ADVICE: &str =
+    "To avoid this limit, choose a backup model on another provider in Settings > Models.";
 const NO_BACKUP_ADVICE: &str = "No backup model is chosen, so Nod could not move to another one. Choose a backup in Settings > Models.";
 const SKIPPED_RECENTLY: &str = "It failed a moment ago, so Nod skipped it for now.";
 
@@ -1063,6 +1065,7 @@ pub fn localize_error(error: &str, lang: Lang) -> String {
         return error.to_string();
     }
     error
+        .replace(LIMIT_ADVICE, &lang.say("health.limit_advice", &[]))
         .replace(NO_BACKUP_ADVICE, &lang.say("health.no_backup", &[]))
         .replace(SKIPPED_RECENTLY, &lang.say("health.skipped_recently", &[]))
 }

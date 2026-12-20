@@ -1415,6 +1415,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             current_step: String,
             latest_thinking: String,
             last_think_emit: Instant,
+            waiting: Option<(u64, Option<u32>)>,
         }
 
         impl<'a> ProcessTracker<'a> {
@@ -1434,6 +1435,11 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         },
                         "site": self.model,
                         "since": self.started,
+                        "waiting": self.waiting.map(|(until, per_minute)| json!({
+                            "kind": "rate_limit",
+                            "until": until,
+                            "perMinute": per_minute
+                        })),
                         "doing": "model",
                         "quietSince": iso_now(),
                         "model": self.model,
@@ -1449,6 +1455,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 if next_trim.is_empty() || next_trim == self.current_step {
                     return;
                 }
+                self.waiting = None;
                 if !self.current_step.is_empty() {
                     let idx = self.completed.len() + 1;
                     self.completed.push(json!({
@@ -1461,7 +1468,13 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 self.push_activity();
             }
 
+            fn wait_for_slot(&mut self, until: u64, per_minute: Option<u32>) {
+                self.waiting = Some((until, per_minute));
+                self.push_activity();
+            }
+
             fn update_thinking(&mut self, full_thinking: &str) {
+                self.waiting = None;
                 self.latest_thinking = full_thinking.to_string();
                 if self.current_step != self.lang.say("step.thinking", &[]) {
                     self.advance("Thinking…");
@@ -1488,6 +1501,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             current_step: initial_step,
             latest_thinking: String::new(),
             last_think_emit: Instant::now() - StdDuration::from_secs(1),
+            waiting: None,
         };
         let active_provider_label = model_override
             .as_ref()
@@ -1601,7 +1615,12 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 StreamEvent::Step(label) => tracker.advance(label),
                 StreamEvent::Thinking(full_think) => tracker.update_thinking(full_think),
                 StreamEvent::Unfinished { .. } => {}
+                StreamEvent::Waiting {
+                    until_ms,
+                    per_minute,
+                } => tracker.wait_for_slot(until_ms, per_minute),
                 StreamEvent::Delta(chunk) => {
+                    tracker.waiting = None;
                     let (visible, step_note) = directive_filter.push(chunk);
                     if let Some(step) = step_note {
                         tracker.advance(step);
