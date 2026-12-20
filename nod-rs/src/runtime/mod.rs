@@ -87,6 +87,12 @@ pub(crate) type BrowserScript = Arc<
     dyn Fn(&str, &Value, Option<&[u8]>) -> Result<Value, browser_bridge::BridgeError> + Send + Sync,
 >;
 
+pub enum BrowserEntryCheck {
+    Present,
+    Older,
+    Unchecked(browser_bridge::BridgeError),
+}
+
 pub struct BrowserFile {
     pub name: String,
     pub mime_type: String,
@@ -105,6 +111,7 @@ pub struct RuntimeManager {
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
     memory: Mutex<Option<String>>,
+    browser_older: Mutex<Option<bool>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
     #[cfg(test)]
@@ -140,6 +147,7 @@ impl RuntimeManager {
             bridge: Mutex::new(None),
             server,
             memory: Mutex::new(None),
+            browser_older: Mutex::new(None),
             #[cfg(test)]
             browser_script: Mutex::new(None),
             #[cfg(test)]
@@ -177,7 +185,21 @@ impl RuntimeManager {
     }
 
     pub fn status_json(&self) -> Value {
-        self.status().to_json()
+        let status = self.status();
+        let mut json = status.to_json();
+        let older = self
+            .browser_older
+            .lock()
+            .map(|older| *older)
+            .unwrap_or_else(|poisoned| *poisoned.into_inner());
+        if status.state == Phase::Ready
+            && let Some(older) = older
+        {
+            let image = if older { "older" } else { "current" };
+            json["browserImage"] = json!(image);
+            json["runtime"]["browserImage"] = json!(image);
+        }
+        json
     }
 
     pub fn is_ready(&self) -> bool {
@@ -242,6 +264,40 @@ impl RuntimeManager {
             browser_bridge::Transfer::None,
         )
         .map(|answer| answer.result)
+    }
+
+    pub fn browser_entry_check(&self, bot: &str, timeout: Duration) -> BrowserEntryCheck {
+        match self.browser_has_entry_check(bot, timeout) {
+            Ok(true) => BrowserEntryCheck::Present,
+            Ok(false) => BrowserEntryCheck::Older,
+            Err(error) if error.stopped_before_answering() => BrowserEntryCheck::Older,
+            Err(error) => BrowserEntryCheck::Unchecked(error),
+        }
+    }
+
+    pub fn refresh_browser_image(&self) {
+        let known = match self
+            .browser_entry_check(crate::api::bots::MAIN_BOT_ID, Duration::from_secs(10))
+        {
+            BrowserEntryCheck::Present => Some(false),
+            BrowserEntryCheck::Older => Some(true),
+            BrowserEntryCheck::Unchecked(_) => None,
+        };
+        *self
+            .browser_older
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = known;
+        self.broadcast_status();
+    }
+
+    fn check_browser_image_soon(&self) {
+        *self
+            .browser_older
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        if let Some(manager) = self.live.runtime() {
+            thread::spawn(move || manager.refresh_browser_image());
+        }
     }
 
     pub fn browser_has_entry_check(
@@ -1399,6 +1455,7 @@ impl RuntimeManager {
         }
         self.broadcast_status();
         self.log_line("Nod server runtime is ready.");
+        self.check_browser_image_soon();
     }
 
     fn docker_transport(&self, paths: &RuntimePaths) -> Option<DockerTransport> {
@@ -1567,6 +1624,7 @@ impl RuntimeManager {
             record_wsl_install_marker(&wsl_install_path, json!({ "readyAt": storage::now_iso() }));
         }
         self.log_line("Private computer is ready.");
+        self.check_browser_image_soon();
         Ok(())
     }
 
@@ -2239,6 +2297,7 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
+            browser_older: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
@@ -2326,6 +2385,7 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
+            browser_older: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });

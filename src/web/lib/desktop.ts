@@ -51,6 +51,7 @@ export type DesktopStatus = {
     needsStorage?: boolean;
     needsComputerReset?: boolean;
     needsRuntimeArchive?: boolean;
+    browserImage?: 'current' | 'older';
   };
 };
 

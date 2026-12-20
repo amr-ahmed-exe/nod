@@ -11,6 +11,8 @@ import {
   type DesktopStatus,
 } from '../lib/desktop';
 
+const olderBrowser = 'older-browser';
+
 export function ComputerNotice() {
   const [status, setStatus] = useState<DesktopStatus>();
   const [dismissed, setDismissed] = useState<string>();
@@ -33,6 +35,27 @@ export function ComputerNotice() {
 
   const runtime = status?.runtime;
   const message = runtime?.message ?? '';
+  if (status?.phase === 'ready' && runtime?.phase === 'ready' && runtime.browserImage === 'older')
+    return dismissed === olderBrowser ? null : (
+      <aside className="desktop-update-toast" role="status" aria-label="Private computer">
+        <div className="desktop-update-toast-content">
+          <strong>Nod’s private browser is out of date</strong>
+          <p>
+            Run the new nod-Setup-x64.exe once so saved-login sign-in can work. Your data stays.
+          </p>
+          <div className="desktop-update-toast-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setDismissed(olderBrowser)}
+            >
+              Not now
+            </Button>
+          </div>
+        </div>
+      </aside>
+    );
   if (status?.phase !== 'ready' || runtime?.phase !== 'error' || dismissed === message) return null;
 
   const [label, action] = runtime.needsWsl

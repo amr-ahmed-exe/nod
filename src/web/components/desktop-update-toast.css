@@ -1,7 +1,7 @@
 .desktop-toasts {
   --toast-top: calc(var(--page-top) + var(--shell-heading-height) + 16px);
   position: fixed;
-  z-index: 40;
+  z-index: 70;
   top: var(--toast-top);
   right: 24px;
   display: grid;
