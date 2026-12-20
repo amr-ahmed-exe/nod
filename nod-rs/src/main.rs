@@ -10,6 +10,7 @@ mod database;
 mod db;
 mod images;
 mod llm;
+mod model_facts;
 mod model_stream;
 mod multipart;
 mod prices;

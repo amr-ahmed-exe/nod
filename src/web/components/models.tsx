@@ -16,6 +16,7 @@ import {
   CircleAlert,
   FileAudio,
   FileImage,
+  FileText,
   KeyRound,
   Plus,
   Server,
@@ -1413,6 +1414,25 @@ function tokenPrice(pricing: ModelChoice['pricing']) {
         : `${modelPrice.format(pricing.input)} in · ${modelPrice.format(pricing.output)} out / 1M`;
 }
 
+function ImageMark({ vision, tried }: { vision?: boolean; tried?: boolean }) {
+  const sees = vision ?? tried;
+  const label =
+    sees === undefined
+      ? 'Images not checked yet'
+      : sees
+        ? vision === undefined
+          ? 'Reads images (tested)'
+          : 'Reads images'
+        : 'Text only';
+  return (
+    <Tooltip content={label}>
+      <span role="img" aria-label={label} data-sight={sees === undefined ? 'unknown' : sees}>
+        {sees === false ? <FileText size={14} /> : <FileImage size={14} />}
+      </span>
+    </Tooltip>
+  );
+}
+
 export function workPrice(usage: WorkUsage | undefined, model: ModelChoice | undefined) {
   const spent = usage ? usage.agentUsd + usage.otherUsd : 0;
   if (!usage || spent <= 0 || !model) return null;
@@ -1467,7 +1487,7 @@ export function ModelPicker({
   );
   const available = connections.flatMap((source) =>
     source.models
-      .filter((item) => !target || !item.audio)
+      .filter((item) => !item.purpose && (!target || !item.audio))
       .map((item) => ({
         source,
         item,
@@ -1816,13 +1836,10 @@ export function ModelPicker({
                               )}
                             </span>
                             <span className="model-option-capabilities">
-                              {item.images && (
-                                <Tooltip content="Reads images">
-                                  <span role="img" aria-label="Reads images">
-                                    <FileImage size={14} />
-                                  </span>
-                                </Tooltip>
-                              )}
+                              <ImageMark
+                                vision={item.vision}
+                                tried={models.data?.sight?.[key]?.sees}
+                              />
                               {item.audio && (
                                 <Tooltip content="Audio input">
                                   <span role="img" aria-label="Audio input">

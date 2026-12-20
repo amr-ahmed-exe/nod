@@ -45,6 +45,8 @@ mod mentions;
 pub mod misc;
 mod model_check;
 pub mod model_health;
+pub mod model_load;
+pub mod model_sight;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
@@ -374,7 +376,7 @@ pub fn demo_connection() -> Value {
             "id": "nod-demo",
             "name": "Nod Demo",
             "efforts": ["off"],
-            "images": false,
+            "vision": false,
             "contextWindow": 128000
         }],
         "managed": false

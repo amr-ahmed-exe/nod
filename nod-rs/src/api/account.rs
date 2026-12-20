@@ -225,7 +225,11 @@ fn select_if_needed(
     connection_id: &str,
     models: &[crate::llm::ModelChoiceMeta],
 ) -> bool {
-    let Some(first) = models.first().filter(|_| !selection_works(state)) else {
+    let Some(first) = models
+        .iter()
+        .find(|model| model.purpose.is_none())
+        .filter(|_| !selection_works(state))
+    else {
         return false;
     };
     let effort = if first.efforts.is_empty() || first.efforts.contains(&"high") {
@@ -486,6 +490,16 @@ fn save_models(ctx: &Ctx, state: &Value) -> Reply {
     Reply::ok(models_view(ctx.store))
 }
 
+fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
+    let connection_id = text(selection, "connectionId");
+    state
+        .get("connections")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|connection| text(connection, "id") == connection_id)
+        .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
+}
+
 fn model_selection(ctx: &Ctx) -> Reply {
     let selection = ctx
         .body
@@ -501,6 +515,9 @@ fn model_selection(ctx: &Ctx) -> Reply {
         return Reply::error(400, "Choose a model.");
     }
     let mut state = super::models_state(ctx.store);
+    if let Some(reason) = cannot_chat(&state, &selection) {
+        return Reply::error(400, reason);
+    }
     state["selection"] = selection.clone();
     ctx.store.set_setting("models", &state);
     super::model_check::start(ctx.store, &selection);
@@ -523,6 +540,9 @@ fn model_routes(ctx: &Ctx) -> Reply {
         state["routes"] = json!({});
     }
     let route = ctx.body.get("route").cloned().unwrap_or(Value::Null);
+    if let Some(reason) = cannot_chat(&state, &route) {
+        return Reply::error(400, reason);
+    }
     state["routes"][lane.as_str()] = route;
     save_models(ctx, &state)
 }
@@ -532,9 +552,14 @@ fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
         "id": choice.id,
         "name": choice.name,
         "efforts": choice.efforts,
-        "images": choice.images,
         "contextWindow": choice.context_window
     });
+    if let Some(vision) = choice.vision {
+        item["vision"] = json!(vision);
+    }
+    if let Some(purpose) = choice.purpose {
+        item["purpose"] = json!(purpose);
+    }
     if let Some(pricing) = &choice.pricing {
         item["pricing"] = pricing.clone();
     }
@@ -576,6 +601,9 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(reason) = cannot_chat(&state, item) {
+            return Reply::error(400, reason);
+        }
         if seen.insert(format!("{conn_id}:{model_id}")) {
             cleaned.push(item.clone());
         }
@@ -1017,7 +1045,8 @@ mod tests {
             id: "new-model".to_string(),
             name: "New".to_string(),
             efforts: vec!["low", "medium"],
-            images: false,
+            vision: None,
+            purpose: None,
             context_window: 1000,
             pricing: None,
         }];
@@ -1136,10 +1165,91 @@ mod tests {
         );
         let live = Arc::new(crate::server::Live::default());
         crate::api::model_health::check(&store, &live, "conn", "m").unwrap();
-        let rows = store.all("usage_entries");
+        let rows: Vec<Value> = store
+            .all("usage_entries")
+            .into_iter()
+            .filter(|row| row["source"] == "model_check")
+            .collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0]["source"], "model_check");
         assert_eq!(rows[0]["status"], "succeeded");
         assert_eq!(store.health.view_of(&store, "conn:m")["status"], "working");
+    }
+
+    fn models_call(
+        store: &Arc<Store>,
+        method: &'static str,
+        path: &'static str,
+        body: Value,
+    ) -> Reply {
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let ctx = Ctx {
+            method,
+            path,
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        };
+        handle(&ctx).expect("handled")
+    }
+
+    #[test]
+    fn a_model_that_cannot_chat_is_refused_as_the_chat_model_a_backup_and_a_route() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Provider",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [
+                        { "id": "chat", "name": "Chat", "efforts": ["off"] },
+                        { "id": "d3", "name": "d3", "efforts": ["off"], "purpose": "decision" }
+                    ], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "chat", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        let wrong = json!({ "connectionId": "conn", "modelId": "d3", "effort": "off" });
+        let reason = "d3 is a decision or classifier model and cannot chat. Choose a chat model.";
+        let chosen = models_call(&store, "PUT", "/api/models/selection", wrong.clone());
+        assert_eq!(chosen.status, 400);
+        assert_eq!(chosen.body["error"], reason);
+        let backup = models_call(
+            &store,
+            "PUT",
+            "/api/models/backups",
+            json!({ "backups": [wrong.clone()] }),
+        );
+        assert_eq!(backup.status, 400);
+        let route = models_call(
+            &store,
+            "PUT",
+            "/api/models/routes",
+            json!({ "lane": "schedule", "route": wrong }),
+        );
+        assert_eq!(route.status, 400);
+        let fine = json!({ "connectionId": "conn", "modelId": "chat", "effort": "off" });
+        assert_eq!(
+            models_call(
+                &store,
+                "PUT",
+                "/api/models/backups",
+                json!({ "backups": [fine] })
+            )
+            .status,
+            200
+        );
+        assert_eq!(
+            store.setting("models").unwrap()["selection"]["modelId"],
+            "chat"
+        );
     }
 }

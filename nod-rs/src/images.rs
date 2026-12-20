@@ -571,16 +571,6 @@ pub fn google_followup(pictures: &[Arc<Picture>]) -> Vec<Value> {
         .collect()
 }
 
-fn catalog_flag(connection: &Value, model_id: &str) -> Option<bool> {
-    connection
-        .get("models")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))?
-        .get("images")
-        .and_then(Value::as_bool)
-}
-
 const NAME_HINTS: [&str; 22] = [
     "vision",
     "-vl",
@@ -606,87 +596,105 @@ const NAME_HINTS: [&str; 22] = [
     "mistral-medium-3",
 ];
 
-pub fn model_sees(provider: &str, model_id: &str, catalog: Option<bool>) -> bool {
+pub fn name_hints_at_sight(model_id: &str) -> bool {
     let id = model_id.to_ascii_lowercase();
-    if catalog == Some(true) {
-        return true;
+    NAME_HINTS.iter().any(|hint| id.contains(hint))
+}
+
+const DIGIT_SEGMENTS: [&str; 10] = [
+    "abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg",
+];
+const CELL_WIDTH: u32 = 56;
+const CELL_HEIGHT: u32 = 104;
+const STROKE: u32 = 13;
+const MARGIN: u32 = 22;
+const TEST_NAME: &str = "nod-test-picture.png";
+const TEST_QUESTION: &str = "The picture below shows a three-digit number drawn in a plain style. Reply with only that number.";
+
+type Rectangle = (u32, u32, u32, u32);
+
+fn segment_box(segment: char) -> Rectangle {
+    let middle = (CELL_HEIGHT - STROKE) / 2;
+    let side = CELL_WIDTH - STROKE;
+    match segment {
+        'a' => (STROKE, 0, side, STROKE),
+        'b' => (side, 0, CELL_WIDTH, middle + STROKE),
+        'c' => (side, middle, CELL_WIDTH, CELL_HEIGHT),
+        'd' => (STROKE, CELL_HEIGHT - STROKE, side, CELL_HEIGHT),
+        'e' => (0, middle, STROKE, CELL_HEIGHT),
+        'f' => (0, 0, STROKE, middle + STROKE),
+        _ => (STROKE, middle, side, middle + STROKE),
     }
-    match provider {
-        "openrouter" | "hostinger" if catalog == Some(false) => false,
-        "google" => !id.contains("embedding") && !id.contains("aqa"),
-        "anthropic" => !id.contains("claude-2") && !id.contains("instant"),
-        "openai" | "azure" => {
-            let reasoner = id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4");
-            [
-                "gpt-4o",
-                "gpt-4.1",
-                "gpt-4.5",
-                "gpt-4-turbo",
-                "gpt-4-vision",
-                "gpt-5",
-                "chatgpt-4o",
-            ]
-            .iter()
-            .any(|hint| id.contains(hint))
-                || reasoner
-                    && (id.contains("o4-mini") || !(id.contains("mini") || id.contains("preview")))
-        }
-        _ => NAME_HINTS.iter().any(|hint| id.contains(hint)),
-    }
 }
 
-fn find_connection<'a>(connections: &'a [Value], id: &str) -> Option<&'a Value> {
-    connections.iter().find(|connection| {
-        connection.get("id").and_then(Value::as_str) == Some(id)
-            && connection.get("status").and_then(Value::as_str) == Some("connected")
-    })
+pub fn test_digit_boxes(digit: u32, index: u32) -> Vec<Rectangle> {
+    let left = MARGIN + index * (CELL_WIDTH + MARGIN);
+    DIGIT_SEGMENTS[digit as usize % 10]
+        .chars()
+        .map(|segment| {
+            let (x0, y0, x1, y1) = segment_box(segment);
+            (left + x0, MARGIN + y0, left + x1, MARGIN + y1)
+        })
+        .collect()
 }
 
-pub fn selection_sees(connections: &[Value], selection: &Value) -> bool {
-    let connection_id = selection
-        .get("connectionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let model_id = selection
-        .get("modelId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let Some(connection) = find_connection(connections, connection_id) else {
-        return false;
-    };
-    let provider = connection
-        .get("provider")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    model_sees(provider, model_id, catalog_flag(connection, model_id))
+pub fn test_code() -> u16 {
+    let seed = u32::from_str_radix(&crate::util::uuid().replace('-', "")[..8], 16).unwrap_or(417);
+    (seed % 900 + 100) as u16
 }
 
-pub fn connected_seeing_models(connections: &[Value]) -> Vec<String> {
-    let mut found = Vec::new();
-    for connection in connections {
-        if connection.get("status").and_then(Value::as_str) != Some("connected") {
-            continue;
-        }
-        let provider = connection
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let Some(models) = connection.get("models").and_then(Value::as_array) else {
-            continue;
-        };
-        for model in models {
-            let id = model.get("id").and_then(Value::as_str).unwrap_or_default();
-            if id.is_empty() || !model_sees(provider, id, catalog_flag(connection, id)) {
-                continue;
-            }
-            let name = model.get("name").and_then(Value::as_str).unwrap_or(id);
-            found.push(format!("{name} ({})", crate::api::provider_name(provider)));
-            if found.len() == 4 {
-                return found;
+pub fn test_picture(code: u16) -> Result<String, String> {
+    let digits: Vec<u32> = format!("{code:03}")
+        .chars()
+        .filter_map(|digit| digit.to_digit(10))
+        .collect();
+    let width = MARGIN + digits.len() as u32 * (CELL_WIDTH + MARGIN);
+    let height = CELL_HEIGHT + 2 * MARGIN;
+    let mut canvas = RgbImage::from_pixel(width, height, image::Rgb([250, 250, 246]));
+    for (index, digit) in digits.iter().enumerate() {
+        for (x0, y0, x1, y1) in test_digit_boxes(*digit, index as u32) {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    canvas.put_pixel(x, y, image::Rgb([20, 40, 140]));
+                }
             }
         }
     }
-    found
+    let bytes = encode_png(&DynamicImage::ImageRgb8(canvas))?;
+    let prepared = prepare(&bytes)?;
+    let caption = format!("Picture \"{TEST_NAME}\" Nod's built-in test picture");
+    let marker = register(&prepared, TEST_NAME, &caption);
+    Ok(format!("{TEST_QUESTION}\n{marker}"))
+}
+
+pub fn test_code_read(code: u16, reply: &str) -> bool {
+    let digits: String = reply.chars().filter(char::is_ascii_digit).collect();
+    digits.contains(&format!("{code:03}"))
+}
+
+#[cfg(test)]
+pub fn read_test_code(data: &[u8]) -> Option<u16> {
+    let decoded = image::load_from_memory(data).ok()?.to_rgb8();
+    if (decoded.width(), decoded.height())
+        != (MARGIN + 3 * (CELL_WIDTH + MARGIN), CELL_HEIGHT + 2 * MARGIN)
+    {
+        return None;
+    }
+    let mut code = 0u16;
+    for index in 0..3 {
+        let lit: String = "abcdefg"
+            .chars()
+            .filter(|segment| {
+                let (x0, y0, x1, y1) = segment_box(*segment);
+                let left = MARGIN + index * (CELL_WIDTH + MARGIN);
+                let (x, y) = (left + (x0 + x1) / 2, MARGIN + (y0 + y1) / 2);
+                decoded.get_pixel(x, y).0[0] < 128
+            })
+            .collect();
+        let digit = DIGIT_SEGMENTS.iter().position(|pattern| *pattern == lit)?;
+        code = code * 10 + digit as u16;
+    }
+    Some(code)
 }
 
 #[cfg(test)]
@@ -989,50 +997,22 @@ mod tests {
     }
 
     #[test]
-    fn vision_follows_the_catalog_then_the_provider_then_the_name() {
-        assert!(model_sees("openrouter", "vendor/anything", Some(true)));
-        assert!(!model_sees(
-            "openrouter",
-            "anthropic/claude-sonnet",
-            Some(false)
-        ));
-        assert!(model_sees("anthropic", "claude-sonnet-5-5", None));
-        assert!(!model_sees("anthropic", "claude-2.1", None));
-        assert!(model_sees("google", "gemini-3-pro", None));
-        assert!(model_sees("openai", "gpt-4o-mini", None));
-        assert!(model_sees("openai", "gpt-5", None));
-        assert!(model_sees("openai", "o3", None));
-        assert!(!model_sees("openai", "o3-mini", None));
-        assert!(!model_sees("openai", "gpt-3.5-turbo", None));
-        assert!(model_sees("ollama", "llava:13b", None));
-        assert!(model_sees("compatible", "qwen2.5vl-7b", None));
-        assert!(!model_sees("deepseek", "deepseek-chat", None));
-        assert!(!model_sees("compatible", "mystery-model", None));
-    }
-
-    #[test]
-    fn only_connected_models_are_offered_as_seeing_models() {
-        let connections = vec![
-            json!({ "id": "a", "provider": "anthropic", "status": "connected",
-                "models": [{ "id": "claude-sonnet-5-5", "name": "Claude Sonnet" }] }),
-            json!({ "id": "b", "provider": "openai", "status": "needs_reconnect",
-                "models": [{ "id": "gpt-5", "name": "GPT-5" }] }),
-            json!({ "id": "c", "provider": "deepseek", "status": "connected",
-                "models": [{ "id": "deepseek-chat", "name": "DeepSeek" }] }),
-        ];
-        let found = connected_seeing_models(&connections);
-        assert_eq!(found, vec!["Claude Sonnet (Anthropic)".to_string()]);
-        assert!(selection_sees(
-            &connections,
-            &json!({ "connectionId": "a", "modelId": "claude-sonnet-5-5" })
-        ));
-        assert!(!selection_sees(
-            &connections,
-            &json!({ "connectionId": "b", "modelId": "gpt-5" })
-        ));
-        assert!(!selection_sees(
-            &connections,
-            &json!({ "connectionId": "c", "modelId": "deepseek-chat" })
-        ));
+    fn the_built_in_test_picture_shows_its_number_and_the_judge_needs_that_number() {
+        for code in [100, 407, 986, 358, 721] {
+            let text = test_picture(code).unwrap();
+            assert!(text.contains("three-digit number"));
+            assert_eq!(count(&text), 1);
+            let id = ids(&text).next().unwrap();
+            assert_eq!(read_test_code(&lookup(id).unwrap().data), Some(code));
+            assert!(test_code_read(code, &format!("It reads {code}.")));
+            assert!(test_code_read(
+                code,
+                &format!("{} {} {}", code / 100, code / 10 % 10, code % 10)
+            ));
+            assert!(!test_code_read(code, "I cannot see any picture."));
+        }
+        assert!(!test_code_read(407, "Probably 470"));
+        let fresh = test_code();
+        assert!((100..=999).contains(&fresh));
     }
 }

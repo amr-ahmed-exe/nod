@@ -438,6 +438,9 @@
 .model-option-detail {
   display: block;
 }
+.model-option-capabilities [data-sight='unknown'] {
+  opacity: 0.45;
+}
 .model-option-capabilities {
   display: flex;
   align-items: center;

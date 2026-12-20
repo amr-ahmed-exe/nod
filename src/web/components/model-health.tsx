@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   describeModelHealth,
   modelHealthKey,
   type ModelHealth as Health,
 } from '../../shared/model-health';
-import { modelProviderNames, type ModelSelection } from '../../shared/models';
+import {
+  modelProviderNames,
+  type ModelChoice,
+  type ModelLoad,
+  type ModelSelection,
+} from '../../shared/models';
 import { useModels } from '../hooks/use-models';
 import { Button } from './ui';
 import { modelOf } from './model-targets';
@@ -14,10 +19,30 @@ import './model-health.css';
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+function loadLabel(load: ModelLoad | undefined) {
+  if (!load || load.state === 'unknown') return '';
+  if (load.state === 'full') return 'At capacity';
+  const percent = load.percent === null ? '' : ` ${Math.round(load.percent)} %`;
+  return load.state === 'busy' ? `Busy${percent}` : `Idle${percent}`;
+}
+
+function sightLabel(choice: ModelChoice | undefined, tried: boolean | undefined) {
+  const sees = choice?.vision ?? tried;
+  if (sees === undefined) return 'Images not checked yet';
+  if (!sees) return 'Text only';
+  return choice?.vision === undefined ? 'Reads images (tested)' : 'Reads images';
+}
+
 export function ModelHealthSection() {
   const models = useModels();
   const [checking, setChecking] = useState('');
   const data = models.data;
+  const refresh = useRef(models.refresh);
+  refresh.current = models.refresh;
+  useEffect(() => {
+    const timer = setInterval(() => void refresh.current(), 60000);
+    return () => clearInterval(timer);
+  }, []);
   if (!data?.selection) return null;
   const rows: ModelSelection[] = [data.selection];
   for (const backup of data.backups ?? [])
@@ -48,6 +73,7 @@ export function ModelHealthSection() {
           const connection = data.connections.find((item) => item.id === row.connectionId);
           const health: Health | undefined = data.health?.[key];
           const state = describeModelHealth(health, clock);
+          const load = loadLabel(data.load?.[key]);
           const failed = data.checked?.key === key ? data.checked.error : null;
           return (
             <li className="model-health-row" key={key} data-tone={state.tone}>
@@ -56,6 +82,10 @@ export function ModelHealthSection() {
                 <span>
                   {index === 0 ? 'Chat model' : `Backup ${index}`}
                   {connection ? ` · ${modelProviderNames[connection.provider]}` : ''}
+                </span>
+                <span>
+                  {sightLabel(choice, data.sight?.[key]?.sees)}
+                  {load && ` · ${load}`}
                 </span>
               </div>
               <div className="model-health-state">
@@ -94,7 +124,7 @@ export function ModelHealthSection() {
           one above.
         </p>
       )}
-      <p className="model-health-note">Check now sends one tiny request, only when you click it.</p>
+      <p className="model-health-note">Check now sends one tiny request, and a tiny test picture when Nod doesn’t know yet if the model reads pictures. It only runs when you click it.</p>
     </section>
   );
 }

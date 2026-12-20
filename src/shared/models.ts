@@ -92,7 +92,8 @@ export interface ModelChoice {
   id: string;
   name: string;
   efforts: ModelEffort[];
-  images: boolean;
+  vision?: boolean;
+  purpose?: string;
   audio?: boolean;
   textModelName?: string;
   contextWindow: number;
@@ -328,8 +329,15 @@ export interface ModelIssue {
   reason: string;
 }
 
+export interface ModelLoad {
+  percent: number | null;
+  state: 'idle' | 'busy' | 'full' | 'unknown';
+}
+
 export interface ModelsResponse {
   health?: Record<string, ModelHealth>;
+  sight?: Record<string, { sees: boolean; how: 'tested' | 'used' | 'refused' }>;
+  load?: Record<string, ModelLoad>;
   checked?: { key: string; error: string | null };
   connections: ModelConnection[];
   selection: ModelSelection | null;

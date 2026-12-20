@@ -429,6 +429,7 @@
   "step.health_other": "{name} فشل. بجرّب {next}.",
   "health.kind.no_pictures": "{name} مش بيشوف الصور",
   "step.health_no_pictures": "{name} مش بيشوف الصور. بجرّب {next}.",
+  "step.picture_test": "بتأكد إن {name} بيقدر يقرا الصور",
   "step.health_too_slow_limit": "{name} اتأخر أكتر من {seconds} ثانية عشان يبدأ. بجرّب {next}.",
   "health.too_slow_limit": "{name} اتأخر أكتر من {seconds} ثانية عشان يبدأ",
   "health.join": "، ",
