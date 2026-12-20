@@ -6476,9 +6476,10 @@ mod tests {
         handle.join().unwrap();
         assert_eq!(reply["receipt"]["line"], json!("1 step failed."));
         assert_eq!(reply["receipt"]["failed"], json!(1));
-        assert_eq!(
-            reply["receipt"]["items"][0]["text"],
-            json!("Could not look at a file: notes")
+        let item = reply["receipt"]["items"][0]["text"].as_str().unwrap();
+        assert!(
+            item.starts_with("Could not look at a file: notes. Reason: "),
+            "{item}"
         );
     }
 
