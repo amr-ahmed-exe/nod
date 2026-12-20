@@ -42,7 +42,7 @@ The workspace and browser cannot reach the host, the local network, another cont
 
 ## The workspace container
 
-The workspace tools (`workspace_ls`, `workspace_read`, `workspace_find`, `workspace_grep`, `workspace_write`, `workspace_edit` and `workspace_bash`) run inside the workspace through the restricted Docker proxy. Each thread works in `/workspace/<thread ID>`. The self-hosted server mounts the `workspace-data` volume there and keeps installed tools in `workspace-tools` at `/home/node`; the Windows runtime does the same in its private computer.
+The workspace tools (`workspace_ls`, `workspace_read`, `workspace_find`, `workspace_grep`, `workspace_write`, `workspace_edit` and `workspace_bash`) run inside the workspace through the restricted Docker proxy. Each thread works in `/workspace/<thread ID>`. The self-hosted server mounts the `workspace-data` volume there and keeps installed tools in `workspace-tools` at `/home/node`; the Windows runtime does the same in its private computer. The workspace image has Tesseract with Arabic and English data, so Nod can read scanned Arabic and English text with `pdftoppm` and `tesseract -l ara+eng`.
 
 When a step in the private computer fails, the error keeps the step's own output and drops the container engine's warning lines, such as the swap-limit notice, so a warning never stands in for the cause. A long error is cut at a word.
 

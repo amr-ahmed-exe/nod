@@ -20,8 +20,9 @@ When Nod finishes a file you should keep, it publishes it with **share_file**. T
 | Office files            | LibreOffice, to convert, render and recalculate documents and sheets                                  |
 | PDFs                    | qpdf, Ghostscript and pypdf, to fill forms and repair files                                           |
 | Text in any language    | Noto fonts for other scripts and emoji                                                                |
+| Scanned text            | Tesseract, with Arabic and English, to read the text in a scanned page or a picture                   |
 | Video from a link       | `save-video`, which saves a video as an MP4 of 50 MB or less to send, or the full video with `--full` |
-| Anything else in Python | `pip install`, which adds libraries to `~/.local`                                                     |
+| Anything else in Python | A virtual environment (`python3 -m venv .venv`), because the system Python refuses `pip install`      |
 
 `save-video` refuses live streams and videos too long to fit at a watchable quality. `save-video --full` keeps the whole video at full quality in the workspace instead, for example to transcribe or cut it.
 
