@@ -3929,7 +3929,7 @@ where
         .join("\n");
     let (mut tools, mut mcp_aliases) =
         build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
-    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
+    if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread, &focus) {
         tools.push(super::job_tool::spec());
     }
     let task_session = !owner_started && super::task_handoff::is_task_session(store, thread);

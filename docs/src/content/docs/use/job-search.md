@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-The **Jobs** page keeps your CVs, profile, postings, companies and people. Nod fills it for you in chat through one `jobs` tool, and the page shows the same records. A chat gets the `jobs` tool once you have a CV or profile saved, or after Nod has read the job-hunt skill in that chat.
+The **Jobs** page keeps your CVs, profile, postings, companies and people. Nod fills it for you in chat through one `jobs` tool, and the page shows the same records. A chat gets the `jobs` tool once you have a CV or profile saved, after Nod has read the job-hunt skill in that chat, or when your message asks for jobs, vacancies, hiring or your CV. A request to find jobs is answered from public postings even before you have a CV or profile, and Nod then offers to save your profile.
 
 ## Find postings
 
