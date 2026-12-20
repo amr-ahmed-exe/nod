@@ -107,8 +107,12 @@
 .receipt li[data-state='open'] {
   opacity: 0.65;
 }
+.receipt > ul:has(+ ul) {
+  margin-block-end: 0;
+}
 .receipt > ul + ul {
-  margin-block-start: 2px;
+  margin-block-start: 0;
+  padding-block-start: 4px;
 }
 .model-note {
   min-width: 0;
