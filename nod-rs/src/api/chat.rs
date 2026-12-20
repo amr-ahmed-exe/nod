@@ -4893,6 +4893,10 @@ where
                 ))
     };
     let mut tool_pictures_left = crate::images::FROM_TOOLS_PER_TURN;
+    let reading = super::reading_budget::ReadingBudget::new(
+        owner_started && !is_schedule_run && !task_session,
+        owner_prompt,
+    );
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
         let many = calls.len() > 1;
@@ -4900,6 +4904,11 @@ where
         let mut guarded = Vec::with_capacity(calls.len());
         let mut results: Vec<Option<crate::llm::ToolExecResult>> = Vec::with_capacity(calls.len());
         for req in calls {
+            if let Some(used_up) = reading.refusal(req) {
+                guarded.push(true);
+                results.push(Some(used_up));
+                continue;
+            }
             let refusal = tool_guard.refusal(req);
             guarded.push(refusal.is_some());
             results.push(match refusal {
@@ -4998,6 +5007,7 @@ where
             }
             finished.push(result);
         }
+        reading.charge(calls, &mut finished);
         if let Some(last) = finished.last_mut() {
             last.content.push_str(&reply_language_note(owner_prompt));
         }
