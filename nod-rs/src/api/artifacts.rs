@@ -45,7 +45,7 @@ fn strip_suffix(name: &str) -> &str {
     }
 }
 
-fn suffix_of(file: &str) -> &str {
+pub(super) fn suffix_of(file: &str) -> &str {
     let lower = file.to_ascii_lowercase();
     for suffix in [".n8n.json", ".tar.gz"] {
         if lower.ends_with(suffix) {

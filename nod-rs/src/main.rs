@@ -233,6 +233,8 @@ mod desktop_app {
         channel: String,
         #[serde(default)]
         args: Vec<Value>,
+        #[serde(default)]
+        key: String,
     }
 
     #[derive(Serialize)]
@@ -375,6 +377,13 @@ mod desktop_app {
 
     fn same_origin(url: &str, origin: &str) -> bool {
         matches!((origin_of(url), origin_of(origin)), (Some(a), Some(b)) if a == b)
+    }
+
+    fn download_allowed(uri: &str, origin: &str) -> bool {
+        same_origin(uri, origin)
+            || uri
+                .strip_prefix("blob:")
+                .is_some_and(|inner| same_origin(inner, origin))
     }
 
     fn removable_data_directory(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
@@ -614,6 +623,10 @@ mod desktop_app {
         let nav_origin = server.origin.clone();
         let popup_origin = server.origin.clone();
         let ipc_page_origin = server.origin.clone();
+        let ipc_key = server.auth_token.clone();
+        let download_origin = server.origin.clone();
+        let download_proxy = proxy.clone();
+        let finished_proxy = proxy.clone();
         let devtools = cfg!(debug_assertions) || std::env::var_os("NOD_DEVTOOLS").is_some();
 
         #[cfg(target_os = "linux")]
@@ -642,6 +655,34 @@ mod desktop_app {
                 | PermissionKind::ClipboardRead => PermissionResponse::Allow,
                 _ => PermissionResponse::Default,
             })
+            .with_download_started_handler(move |uri, path| {
+                if !download_allowed(&uri, &download_origin) {
+                    return false;
+                }
+                let started = api::file_save::downloads_dir()
+                    .and_then(|dir| api::file_save::start_download(&uri, path.as_path(), &dir));
+                match started {
+                    Ok(chosen) => {
+                        *path = chosen;
+                        true
+                    }
+                    Err(message) => {
+                        let _ = download_proxy.send_event(BridgeEvent::Push {
+                            channel: "nod:file-saved".to_string(),
+                            payload: json!({ "ok": false, "message": message }),
+                        });
+                        false
+                    }
+                }
+            })
+            .with_download_completed_handler(move |uri, path, success| {
+                if let Some(payload) = api::file_save::finish_download(&uri, path, success) {
+                    let _ = finished_proxy.send_event(BridgeEvent::Push {
+                        channel: "nod:file-saved".to_string(),
+                        payload,
+                    });
+                }
+            })
             .with_ipc_handler(move |req| {
                 if !same_origin(&req.uri().to_string(), &ipc_page_origin) {
                     return;
@@ -649,6 +690,9 @@ mod desktop_app {
                 let Ok(msg) = serde_json::from_str::<IpcMessage>(req.body()) else {
                     return;
                 };
+                if msg.key != ipc_key {
+                    return;
+                }
                 let runtime = Arc::clone(&ipc_runtime);
                 let store = Arc::clone(&ipc_store);
                 let live = Arc::clone(&ipc_live);
@@ -1102,6 +1146,11 @@ mod desktop_app {
                 let _ = proxy.send_event(BridgeEvent::QuitApp);
                 Ok(json!({ "ok": true }))
             }
+            "desktop:file" => {
+                let id = args.first().and_then(Value::as_str).unwrap_or_default();
+                let action = args.get(1).and_then(Value::as_str).unwrap_or_default();
+                api::file_save::act(store, owner, id, action)
+            }
             "desktop:noop" => Ok(json!({ "ok": true })),
             _ => Err(format!("Unknown desktop IPC channel: {channel}")),
         }
@@ -1205,7 +1254,8 @@ mod desktop_app {
     'nod:navigate': new Set(),
     'nod:focus-message': new Set(),
     'nod:startup-feedback': new Set(),
-    'nod:window-state': new Set()
+    'nod:window-state': new Set(),
+    'nod:file-saved': new Set()
   }};
 
   window.__nodIpcReply = function(id, ok, payload) {{
@@ -1237,7 +1287,7 @@ mod desktop_app {
       const id = nextId++;
       pending.set(id, {{ resolve: resolve, reject: reject }});
       try {{
-        window.ipc.postMessage(JSON.stringify({{ id: id, channel: channel, args: args || [] }}));
+        window.ipc.postMessage(JSON.stringify({{ id: id, channel: channel, args: args || [], key: DESKTOP_TOKEN }}));
       }} catch (err) {{
         pending.delete(id);
         reject(err);
@@ -1289,6 +1339,8 @@ mod desktop_app {
     openExternal: function(url) {{ return invoke('desktop:open-external', [url]); }},
     openSettings: function(section) {{ return invoke('desktop:open-settings', [section || 'general']); }},
     removeAllData: function() {{ return invoke('desktop:remove-all-data', []); }},
+    fileAction: function(id, action) {{ return invoke('desktop:file', [id, action]); }},
+    onFileSaved: function(fn) {{ return subscribe('nod:file-saved', fn); }},
     getChatReadCursor: function(ownerId, threadId) {{ return invoke('desktop:get-chat-cursor', [ownerId, threadId]); }},
     setChatReadCursor: function(ownerId, threadId, cursor) {{ return invoke('desktop:set-chat-cursor', [ownerId, threadId, cursor]); }},
     getFeedbackContext: function() {{ return invoke('desktop:feedback-context', []); }},
@@ -1347,6 +1399,26 @@ mod desktop_app {
             assert!(script.contains("updateStatus"));
             assert!(script.contains("onUpdateStatus"));
             assert!(script.contains("restartUpdate"));
+            assert!(script.contains("fileAction"));
+            assert!(script.contains("key: DESKTOP_TOKEN"));
+        }
+
+        #[test]
+        fn only_the_apps_own_pages_and_blobs_may_start_a_download() {
+            let app = "http://127.0.0.1:4321";
+            assert!(download_allowed(
+                "http://127.0.0.1:4321/api/artifacts/a1",
+                app
+            ));
+            assert!(download_allowed(
+                "blob:http://127.0.0.1:4321/6f1c1c0e-0000-4000-8000-000000000000",
+                app
+            ));
+            assert!(!download_allowed("blob:null/6f1c1c0e", app));
+            assert!(!download_allowed("blob:https://evil.example/6f1c1c0e", app));
+            assert!(!download_allowed("https://evil.example/file.exe", app));
+            assert!(!download_allowed("data:text/plain;base64,aGk=", app));
+            assert!(!download_allowed("about:srcdoc", app));
         }
 
         #[test]

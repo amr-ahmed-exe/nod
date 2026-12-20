@@ -27,6 +27,8 @@ mod compaction;
 pub mod computer_use;
 mod delegation;
 pub mod feedback;
+#[cfg(feature = "desktop")]
+pub mod file_save;
 pub mod interactions;
 pub mod job_apply;
 pub mod job_events;

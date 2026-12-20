@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { FileActions, fileDrag, prepareFile } from './file-actions';
+import { FileActions, fileDrag } from './file-actions';
 import type { Artifact } from '../../shared/contracts';
 import { messageFiles } from './attachment-files';
 import { attachmentKind, fileSize, fileType } from '../lib/attachment-kind';
@@ -206,7 +206,6 @@ function DocumentCard({
     <div
       draggable
       onDragStart={(event) => fileDrag(event, item)}
-      onPointerEnter={() => prepareFile(item)}
       className={`attachment-card is-${kind ?? 'file'}${wide ? ' is-page' : ''}${thumbnail || dataThumbnail ? ' has-preview' : ''}${selected ? ' is-selected' : ''}`}
     >
       {thumbnail && (

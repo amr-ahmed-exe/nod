@@ -11,6 +11,8 @@ Pages are part of [mohamed0s/nod](https://github.com/mohamed0s/nod), a fork of N
 
 **Artifacts** in the sidebar has two tabs. **Files** lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. **Pages** keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to.
 
+In the desktop app, a file's download button saves it to your Downloads folder and names the saved file, with **Open** and **Show in folder**. See [Saving and opening files](/deploy/desktop-app/#saving-and-opening-files).
+
 Nod updates the same page instead of sending a new file in chat each time, and each page keeps its last 10 versions.
 
 ## Ask for a page

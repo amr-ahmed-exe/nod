@@ -137,6 +137,14 @@ If an update check, download or preparation fails, Nod shows the failed step and
 
 Updating a connected desktop client does not update its server. Follow [Server operations](/deploy/server-operations/) to update the server separately.
 
+## Saving and opening files
+
+In the desktop app, the download button on a file in a chat or in **Artifacts**, and every other download link, saves into your real Downloads folder. That is the folder Windows (or your Linux desktop settings) names, so a Downloads folder you moved still works. Nod never replaces a file that is already there; a second copy is saved as `name (1).ext`. Characters Windows doesn't allow in a name are replaced, hidden or direction-changing characters are removed, a name such as `NUL` gets a leading underscore, and a very long name is shortened with its extension kept. The file is copied in pieces. If the save fails part way, Nod deletes the partial file and says why, for example that the disk is full or that it has no permission to write to the folder. On Windows the saved file is marked as downloaded from the internet, so SmartScreen and Office treat it like a browser download.
+
+The notice that follows names the saved file and offers **Open** and **Show in folder**. **Show in folder** opens Explorer with the file selected. **Open** uses the program Windows has for that type, but never runs a program or script (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.scr`, `.reg`, `.hta`, `.jar`, `.url` and similar), and never opens a file whose name has hidden characters. For those it shows the file in its folder and says so. A file you choose **Open** or **Show in folder** for before saving it is saved to Downloads first. The same menu has **Save to Downloads** and, for pictures, **Copy image**; right-click a file or select **More file actions**.
+
+Only Nod's own pages can start a download or use these actions, and only for your own files. A page inside a file preview can't. Dragging a file out of Nod into a folder isn't supported.
+
 ## Windows
 
 | Need    | Detail                                                                                      |

@@ -1124,6 +1124,28 @@ impl Store {
             .map_err(read_failure)
     }
 
+    pub fn blob_size(&self, id: &str) -> Result<Option<u64>, String> {
+        let mut client = self.connect()?;
+        client
+            .query_opt("SELECT octet_length(body) FROM blobs WHERE id=$1", &[&id])
+            .map(|row| row.map(|row| row.get::<_, i32>(0).max(0) as u64))
+            .map_err(read_failure)
+    }
+
+    pub fn blob_range(&self, id: &str, from: u64, length: u64) -> Result<Vec<u8>, String> {
+        let from = i32::try_from(from + 1).map_err(|_| "That file is too large.".to_string())?;
+        let length = i32::try_from(length).map_err(|_| "That file is too large.".to_string())?;
+        let mut client = self.connect()?;
+        client
+            .query_opt(
+                "SELECT substring(body from $2::int for $3::int) FROM blobs WHERE id=$1",
+                &[&id, &from, &length],
+            )
+            .map_err(read_failure)?
+            .map(|row| row.get(0))
+            .ok_or_else(|| "That file is no longer stored.".to_string())
+    }
+
     pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
         report("read", self.try_blob(id)).flatten()
     }
