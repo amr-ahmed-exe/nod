@@ -237,15 +237,33 @@ fn purpose_of(item: &Value) -> Option<&'static str> {
             return Some("other");
         }
     }
-    let outputs = lower_strings(item.pointer("/architecture/output_modalities"));
+    let outputs = lower_strings(
+        item.pointer("/architecture/output_modalities")
+            .or_else(|| item.get("output")),
+    );
     if !outputs.is_empty() && !outputs.iter().any(|word| word == "text") {
-        return Some(if outputs.iter().any(|word| word == "audio") {
-            "speech"
-        } else {
-            "image"
-        });
+        return Some(output_purpose(&outputs));
     }
     None
+}
+
+fn output_purpose(outputs: &[String]) -> &'static str {
+    let says = |parts: &[&str]| {
+        outputs
+            .iter()
+            .any(|word| parts.iter().any(|part| word.contains(part)))
+    };
+    if says(&["audio", "speech"]) {
+        "speech"
+    } else if says(&["decision", "label", "class"]) {
+        "decision"
+    } else if says(&["embedding", "vector"]) {
+        "embedding"
+    } else if says(&["image", "video"]) {
+        "image"
+    } else {
+        "other"
+    }
 }
 
 pub fn name_purpose(id: &str) -> Option<&'static str> {
@@ -380,6 +398,22 @@ mod tests {
         assert_eq!(
             purpose(json!({ "architecture": { "output_modalities": ["image"] } })),
             Some("image")
+        );
+        assert_eq!(
+            purpose(
+                json!({ "architecture": { "output_modalities": ["decision"] }, "output": ["decision"] })
+            ),
+            Some("decision")
+        );
+        assert_eq!(
+            purpose(json!({ "architecture": { "output_modalities": ["audio"] } })),
+            Some("speech")
+        );
+        assert_eq!(
+            purpose(
+                json!({ "architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] } })
+            ),
+            None
         );
         assert_eq!(
             purpose(json!({ "id": "nvidia/nemotron-3.5-decision-8b" })),

@@ -28,6 +28,13 @@ export interface ModelNote {
   kind: 'switched' | 'slow';
 }
 
+export function describeModelLoad(load: { percent: number | null; state: string } | undefined) {
+  if (!load || load.state === 'unknown') return '';
+  if (load.state === 'full') return 'At capacity';
+  const percent = load.percent === null ? '' : ` ${Math.round(load.percent)} %`;
+  return `${load.state === 'busy' ? 'Busy' : 'Idle'}${percent}`;
+}
+
 export const modelHealthKey = (connectionId: string, modelId: string) =>
   `${connectionId}:${modelId}`;
 

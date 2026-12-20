@@ -329,6 +329,11 @@ export interface ModelIssue {
   reason: string;
 }
 
+export interface ModelSight {
+  sees: boolean;
+  how: 'listed' | 'tested' | 'used' | 'refused';
+}
+
 export interface ModelLoad {
   percent: number | null;
   state: 'idle' | 'busy' | 'full' | 'unknown';
@@ -336,7 +341,7 @@ export interface ModelLoad {
 
 export interface ModelsResponse {
   health?: Record<string, ModelHealth>;
-  sight?: Record<string, { sees: boolean; how: 'tested' | 'used' | 'refused' }>;
+  sight?: Record<string, ModelSight>;
   load?: Record<string, ModelLoad>;
   checked?: { key: string; error: string | null };
   connections: ModelConnection[];

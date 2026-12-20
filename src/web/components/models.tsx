@@ -32,6 +32,7 @@ import type {
   ModelProvider,
   ModelRoute,
   ModelSelection,
+  ModelSight,
   ModelWorkspace,
   SignInModelProvider,
   WorkKind,
@@ -39,6 +40,7 @@ import type {
   WorkUsageResponse,
 } from '../../shared/models';
 import { describeModelFailure } from '../../shared/model-quota';
+import { describeModelLoad } from '../../shared/model-health';
 import { modelKeyError } from '../../shared/model-keys';
 import { ModelFailureInline } from './model-failure';
 import { appPages } from '../../shared/app-links';
@@ -1414,16 +1416,16 @@ function tokenPrice(pricing: ModelChoice['pricing']) {
         : `${modelPrice.format(pricing.input)} in · ${modelPrice.format(pricing.output)} out / 1M`;
 }
 
-function ImageMark({ vision, tried }: { vision?: boolean; tried?: boolean }) {
-  const sees = vision ?? tried;
+function ImageMark({ vision, sight }: { vision?: boolean; sight?: ModelSight }) {
+  const sees = vision ?? sight?.sees;
   const label =
     sees === undefined
       ? 'Images not checked yet'
-      : sees
-        ? vision === undefined
+      : !sees
+        ? 'Text only'
+        : vision === undefined && sight?.how !== 'listed'
           ? 'Reads images (tested)'
-          : 'Reads images'
-        : 'Text only';
+          : 'Reads images';
   return (
     <Tooltip content={label}>
       <span role="img" aria-label={label} data-sight={sees === undefined ? 'unknown' : sees}>
@@ -1836,10 +1838,12 @@ export function ModelPicker({
                               )}
                             </span>
                             <span className="model-option-capabilities">
-                              <ImageMark
-                                vision={item.vision}
-                                tried={models.data?.sight?.[key]?.sees}
-                              />
+                              <ImageMark vision={item.vision} sight={models.data?.sight?.[key]} />
+                              {models.data?.load?.[key] && (
+                                <span className="model-option-load">
+                                  {describeModelLoad(models.data.load[key])}
+                                </span>
+                              )}
                               {item.audio && (
                                 <Tooltip content="Audio input">
                                   <span role="img" aria-label="Audio input">

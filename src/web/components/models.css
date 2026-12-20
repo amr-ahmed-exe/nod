@@ -450,6 +450,10 @@
 .model-option-capabilities > span {
   display: flex;
 }
+.model-option-load {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .model-option-price {
   flex: 0 1 155px;
   color: var(--color-text-tertiary);

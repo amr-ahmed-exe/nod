@@ -207,6 +207,29 @@ pub fn overlay(store: &Store, state: &mut Value) {
             }
         }
     }
+    for connection in state
+        .get("connections")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let provider = text(connection, "provider");
+        for model in connection
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|model| model.get("vision").is_none())
+        {
+            let id = text(model, "id");
+            if let Some(sees) = first_party(provider, id) {
+                found.insert(
+                    entry_key(connection, id),
+                    json!({ "sees": sees, "how": "listed" }),
+                );
+            }
+        }
+    }
     state["sight"] = Value::Object(found);
 }
 
@@ -398,6 +421,10 @@ mod tests {
             "models": [{ "id": "claude-sonnet-5-5", "name": "Claude Sonnet" }, { "id": "claude-2.1" }] });
         assert_eq!(of(&store, &claude, "claude-sonnet-5-5").sight, Sight::Sees);
         assert_eq!(of(&store, &claude, "claude-2.1").sight, Sight::Blind);
+        let mut state = json!({ "connections": [claude.clone()] });
+        overlay(&store, &mut state);
+        assert_eq!(state["sight"]["a:claude-2.1"]["sees"], false);
+        assert_eq!(state["sight"]["a:claude-sonnet-5-5"]["how"], "listed");
         let connections = vec![
             claude,
             json!({ "id": "b", "provider": "openai", "status": "needs_reconnect",
