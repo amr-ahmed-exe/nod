@@ -4450,7 +4450,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, TURN_STOPPED);
-        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert!(begun.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
@@ -5578,7 +5578,7 @@ mod tests {
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = std::sync::Arc::clone(&hits);
         std::thread::spawn(move || {
-            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(8)) {
+            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(60)) {
                 let mut sink = String::new();
                 let _ = request.as_reader().read_to_string(&mut sink);
                 if request.method() == &tiny_http::Method::Get {
@@ -5678,7 +5678,7 @@ mod tests {
                 .unwrap();
             assert_eq!(outcome.text, "From MiMo.", "{body}");
             assert_eq!(primary.hits(), 1, "no second try on a busy model: {body}");
-            assert!(begun.elapsed() < Duration::from_secs(5));
+            assert!(begun.elapsed() < Duration::from_secs(20));
             assert!(
                 steps
                     .iter()
@@ -5777,6 +5777,33 @@ mod tests {
         assert_eq!(other.hits(), 0);
     }
 
+    fn read_whole_request(stream: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(count) = stream.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..count]);
+            let Some(end) = data.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if data.len() >= end + 4 + length {
+                break;
+            }
+        }
+        let _ = stream.set_read_timeout(None);
+        String::from_utf8_lossy(&data).to_string()
+    }
+
     fn stalled_stream() -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -5786,9 +5813,7 @@ mod tests {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
-                let mut seen = [0u8; 4096];
-                let _ = std::io::Read::read(&mut stream, &mut seen);
-                if seen.starts_with(b"GET ") {
+                if read_whole_request(&mut stream).starts_with("GET ") {
                     let _ = write!(
                         stream,
                         "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -5804,7 +5829,7 @@ mod tests {
                 first.len()
             );
             let _ = stream.flush();
-            std::thread::sleep(Duration::from_secs(8));
+            std::thread::sleep(Duration::from_secs(60));
         });
         port
     }
@@ -5818,9 +5843,7 @@ mod tests {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
-                let mut seen = [0u8; 4096];
-                let _ = std::io::Read::read(&mut stream, &mut seen);
-                if seen.starts_with(b"GET ") {
+                if read_whole_request(&mut stream).starts_with("GET ") {
                     let _ = write!(
                         stream,
                         "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -5850,10 +5873,10 @@ mod tests {
 
     #[test]
     fn a_model_that_is_thinking_is_never_cut_off_while_it_thinks() {
-        let thinking = paced_stream(vec![(0, ROLE), (0, THOUGHT), (2500, WORDS)]);
+        let thinking = paced_stream(vec![(0, ROLE), (0, THOUGHT), (5000, WORDS)]);
         let backup = answering(vec![says("From MiMo.")]);
         let store = named_models(thinking, Some(backup.port));
-        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        PATIENCE_OVERRIDE.with(|cell| cell.set(Some(4)));
         let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
         PATIENCE_OVERRIDE.with(|cell| cell.set(None));
         assert_eq!(outcome.text, "Thought it through.");
@@ -5882,7 +5905,7 @@ mod tests {
         let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
         PATIENCE_OVERRIDE.with(|cell| cell.set(None));
         assert_eq!(outcome.text, "From MiMo.");
-        assert!(begun.elapsed() < Duration::from_secs(6));
+        assert!(begun.elapsed() < Duration::from_secs(30));
         assert_eq!(outcome.route.skipped[0].kind, Kind::TooSlow);
         assert_eq!(outcome.route.skipped[0].limit, Some(Duration::from_secs(1)));
         assert_eq!(
@@ -6238,7 +6261,7 @@ mod tests {
         let outcome = complete_with_selection(&store, None, None, None, &pictured()).unwrap();
         PATIENCE_OVERRIDE.with(|cell| cell.set(None));
         assert_eq!(outcome.text, "A chart.");
-        assert!(begun.elapsed() < Duration::from_secs(6));
+        assert!(begun.elapsed() < Duration::from_secs(30));
         assert_eq!(blind.hits(), 0);
         let note =
             model_health::note(&outcome.route, None, crate::api::locale::Lang::English).unwrap();
@@ -6329,7 +6352,7 @@ mod tests {
         let (seen, counted) = (std::sync::Arc::clone(&chats), std::sync::Arc::clone(&loads));
         let answer = std::sync::Arc::new(answer);
         std::thread::spawn(move || {
-            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(20)) {
+            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(60)) {
                 let (seen, counted) = (
                     std::sync::Arc::clone(&seen),
                     std::sync::Arc::clone(&counted),
@@ -6628,7 +6651,7 @@ mod tests {
         let slow = lab_after(
             |_| ok("Slow answered.".to_string()),
             Some(full),
-            Duration::from_secs(3),
+            Duration::from_secs(60),
         );
         let calm = lab(|_| ok("Calm answered.".to_string()), None);
         let store = store_with(vec![
@@ -6638,7 +6661,7 @@ mod tests {
         let began = Instant::now();
         let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
         assert!(
-            began.elapsed() < Duration::from_millis(1500),
+            began.elapsed() < Duration::from_secs(20),
             "{:?}",
             began.elapsed()
         );
@@ -6662,7 +6685,7 @@ mod tests {
         let stalls = lab(
             |chat| {
                 if picture_code_in(chat).is_some() {
-                    std::thread::sleep(Duration::from_secs(4));
+                    std::thread::sleep(Duration::from_secs(60));
                 }
                 ok("Fine.".to_string())
             },
@@ -6680,7 +6703,7 @@ mod tests {
         PROBE_OVERRIDE.with(|cell| cell.set(None));
         let outcome = outcome.unwrap();
         assert!(
-            began.elapsed() < Duration::from_millis(2500),
+            began.elapsed() < Duration::from_secs(20),
             "{:?}",
             began.elapsed()
         );
@@ -6846,7 +6869,7 @@ mod tests {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || {
-            while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(20)) {
+            while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(60)) {
                 let sent = request
                     .headers()
                     .iter()

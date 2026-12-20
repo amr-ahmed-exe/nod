@@ -208,7 +208,7 @@ mod tests {
             .put(
                 "apps",
                 "mail",
-                &json!({ "id": "mail", "name": "Gmail", "slug": "gmail", "accountName": "work@example.com" }),
+                &json!({ "id": "mail", "name": "Gmail", "slug": "gmail", "accountName": "work@example.com", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mail.example.com/mcp" }] }),
             )
             .unwrap();
         let view = describe(
