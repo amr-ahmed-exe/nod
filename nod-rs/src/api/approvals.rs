@@ -8,7 +8,7 @@ const COLLECTION: &str = "approvals";
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
 const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
-const CHAT_APP_KINDS: [&str; 20] = [
+const CHAT_APP_KINDS: [&str; 15] = [
     "schedule_create",
     "schedule_update",
     "schedule_pause",
@@ -21,11 +21,6 @@ const CHAT_APP_KINDS: [&str; 20] = [
     super::memory::added::APPROVED_KIND,
     "job_apply_site",
     "job_limits",
-    "local_file_move",
-    "local_file_export",
-    "local_file_write",
-    "local_file_edit",
-    "local_file_folder",
     "chrome_open",
     "chrome_navigate",
     "chrome_adopt",

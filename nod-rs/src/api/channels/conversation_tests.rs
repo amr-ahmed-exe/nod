@@ -1102,7 +1102,7 @@ fn allow_press(script: &Script, number: i64, provider_message: &str) {
 fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
     let (script, telegram) = phone(Vec::new());
     let long = "x".repeat(13_000);
-    let refused: [(&str, &str, Value); 10] = [
+    let refused: [(&str, &str, Value); 12] = [
         ("payment_card", "Pay 5 dollars", json!({})),
         ("vault_sign_in", "Sign in to a site", json!({})),
         ("vault_card", "Use a saved card", json!({})),
@@ -1122,6 +1122,12 @@ fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
             json!({ "commands": ["make"], "background": true }),
         ),
         ("local_file_trash", "Move a file to the Trash", json!({})),
+        (
+            "local_file_move",
+            "Move notes.txt over report.txt",
+            json!({}),
+        ),
+        ("local_file_write", "Write over report.txt", json!({})),
         ("a_kind_nobody_listed", "Do something new", json!({})),
         (
             "schedule_delete",
@@ -1230,11 +1236,6 @@ fn every_approval_kind_in_the_code_has_a_venue() {
         "added_skill",
         "job_apply_site",
         "job_limits",
-        "local_file_move",
-        "local_file_export",
-        "local_file_write",
-        "local_file_edit",
-        "local_file_folder",
         "chrome_open",
         "chrome_navigate",
         "chrome_adopt",
@@ -1251,6 +1252,11 @@ fn every_approval_kind_in_the_code_has_a_venue() {
     for kind in [
         "workspace_command",
         "local_file_trash",
+        "local_file_move",
+        "local_file_write",
+        "local_file_edit",
+        "local_file_folder",
+        "local_file_export",
         "local_file_delete",
         "browser_unknown",
         "chrome_unknown",
