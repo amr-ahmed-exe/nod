@@ -8,6 +8,50 @@ const COLLECTION: &str = "approvals";
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
 const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
+const CHAT_APP_KINDS: [&str; 20] = [
+    "schedule_create",
+    "schedule_update",
+    "schedule_pause",
+    "schedule_resume",
+    "schedule_delete",
+    "bot_create",
+    "bot_update",
+    "bot_archive",
+    super::apps::APPROVED_TOOL_KIND,
+    super::memory::added::APPROVED_KIND,
+    "job_apply_site",
+    "job_limits",
+    "local_file_move",
+    "local_file_export",
+    "local_file_write",
+    "local_file_edit",
+    "local_file_folder",
+    "chrome_open",
+    "chrome_navigate",
+    "chrome_adopt",
+];
+const CHAT_APP_CHROME_STEPS: [&str; 3] = ["chrome_click", "chrome_type", "chrome_press"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Venue {
+    ChatApp,
+    NodClient,
+    CardOnly,
+}
+
+pub(super) fn venue(kind: &str) -> Venue {
+    if CARD_ONLY.iter().any(|word| kind.contains(word)) {
+        return Venue::CardOnly;
+    }
+    let browser_step = kind
+        .strip_prefix("browser_")
+        .is_some_and(|action| super::browser::TOOL_ACTIONS.contains(&action));
+    if browser_step || CHAT_APP_KINDS.contains(&kind) || CHAT_APP_CHROME_STEPS.contains(&kind) {
+        Venue::ChatApp
+    } else {
+        Venue::NodClient
+    }
+}
 const TTL_MINUTES: i64 = 10;
 const TITLE_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 500;
@@ -402,7 +446,11 @@ pub(super) fn decide_text(ctx: &Ctx, id: &str, allow: bool) -> Result<Value, (u1
 }
 
 pub(super) fn card_only(kind: &str) -> bool {
-    CARD_ONLY.iter().any(|word| kind.contains(word))
+    venue(kind) == Venue::CardOnly
+}
+
+pub(super) fn approvable_from_chat_app(kind: &str) -> bool {
+    venue(kind) == Venue::ChatApp
 }
 
 fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {

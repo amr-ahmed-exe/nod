@@ -1026,3 +1026,247 @@ fn a_schedule_created_from_a_phone_turn_runs_with_the_phone_limits() {
     .unwrap();
     assert_each_forbidden_tool_was_refused(&script, before);
 }
+
+fn card_on_the_phone(
+    script: &Script,
+    number: i64,
+    kind: &str,
+    title: &str,
+    preview: &str,
+    action: Value,
+) -> (String, String) {
+    let store = &script.store;
+    let thread = main_thread(store).unwrap();
+    let approval = crate::api::approvals::request_with_preview(
+        store,
+        &thread,
+        kind,
+        title,
+        title,
+        action,
+        Some(preview),
+    )
+    .unwrap();
+    let id = pointer_text(&approval, "/id");
+    let provider_message = format!("42:{number}");
+    store
+        .put(
+            OUTBOX,
+            &format!("row-{number}"),
+            &json!({
+                "id": format!("row-{number}"),
+                "owner": crate::api::OWNER,
+                "provider": "telegram",
+                "approvalId": id,
+                "providerMessageId": provider_message,
+                "state": "sent"
+            }),
+        )
+        .unwrap();
+    (id, provider_message)
+}
+
+fn status_of(script: &Script, id: &str) -> String {
+    pointer_text(&script.store.get("approvals", id).unwrap(), "/status")
+}
+
+fn allow_press(script: &Script, number: i64, provider_message: &str) {
+    let doc = config(&script.store, "telegram").unwrap();
+    let message = provider_message
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
+    let callback = json!({
+        "update_id": 9000 + number,
+        "callback_query": {
+            "id": format!("cb{number}"),
+            "data": "nod:approval:yes",
+            "from": { "id": 42, "is_bot": false },
+            "message": {
+                "message_id": message,
+                "date": now().timestamp(),
+                "from": { "id": 123456, "is_bot": true },
+                "chat": { "id": 42, "type": "private" }
+            }
+        }
+    });
+    let accepted =
+        accept_telegram_update(&script.store, crate::api::OWNER, &callback, &doc).unwrap();
+    assert_eq!(accepted.events.len(), 1);
+    run_events(&script.store, &script.live, &doc, accepted.events);
+}
+
+#[test]
+fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
+    let (script, telegram) = phone(Vec::new());
+    let long = "x".repeat(13_000);
+    let refused: [(&str, &str, Value); 10] = [
+        ("payment_card", "Pay 5 dollars", json!({})),
+        ("vault_sign_in", "Sign in to a site", json!({})),
+        ("vault_card", "Use a saved card", json!({})),
+        (
+            "workspace_command",
+            "Run echo hi",
+            json!({ "commands": ["echo hi"] }),
+        ),
+        (
+            "workspace_command",
+            "Run a plan",
+            json!({ "commands": ["echo hi", "rm -rf build"], "removesFiles": true }),
+        ),
+        (
+            "workspace_command",
+            "Run a background build",
+            json!({ "commands": ["make"], "background": true }),
+        ),
+        ("local_file_trash", "Move a file to the Trash", json!({})),
+        ("a_kind_nobody_listed", "Do something new", json!({})),
+        (
+            "schedule_delete",
+            "Delete Cut note",
+            json!({ "scheduleId": "none" }),
+        ),
+        (
+            "workspace_command",
+            "Delete files",
+            json!({ "commands": ["rm a"], "removesFiles": true }),
+        ),
+    ];
+    for (index, (kind, title, action)) in refused.iter().enumerate() {
+        let number = 700 + index as i64;
+        let preview = if *title == "Delete Cut note" {
+            long.as_str()
+        } else {
+            title
+        };
+        let (id, provider_message) =
+            card_on_the_phone(&script, number, kind, title, preview, action.clone());
+        allow_press(&script, number, &provider_message);
+        assert_eq!(status_of(&script, &id), "pending", "{kind} {title}: button");
+        let typed = answer_approval_text(&script.store, &script.live, "yes", None);
+        assert_eq!(
+            status_of(&script, &id),
+            "pending",
+            "{kind} {title}: typed yes"
+        );
+        if !crate::api::approvals::card_only(kind) && *title != "Delete Cut note" {
+            let said = typed.unwrap_or_default();
+            assert!(
+                said.contains(title) && said.contains("Open Nod"),
+                "{kind}: {said}"
+            );
+        }
+        handle_approval(
+            &script.store,
+            &script.live,
+            &provider_message,
+            false,
+            "deny",
+        );
+        assert_ne!(status_of(&script, &id), "pending", "{kind} {title}: deny");
+    }
+    assert!(telegram.calls("answerCallbackQuery").len() >= refused.len());
+
+    let (id, _) = card_on_the_phone(
+        &script,
+        750,
+        "workspace_command",
+        "Run echo again",
+        "Run echo again",
+        json!({ "commands": ["echo again"] }),
+    );
+    let said = answer_approval_text(&script.store, &script.live, "no", None).unwrap();
+    assert!(!said.is_empty());
+    assert_ne!(status_of(&script, &id), "pending");
+
+    let (id, _) = card_on_the_phone(
+        &script,
+        751,
+        "local_file_trash",
+        "Trash notes.txt",
+        "Trash notes.txt",
+        json!({ "path": "notes.txt" }),
+    );
+    decide_approval(&script.store, &script.live, &id, true).ok();
+    assert_ne!(status_of(&script, &id), "pending");
+
+    let kept = crate::api::schedules::create_from_chat(
+        &script.store,
+        &script.live,
+        "Evening note",
+        "0 18 * * *",
+        "Note",
+    )
+    .unwrap();
+    let schedule_id = pointer_text(&kept, "/id");
+    let (id, provider_message) = card_on_the_phone(
+        &script,
+        752,
+        "schedule_delete",
+        "Delete Evening note",
+        "Delete the schedule Evening note",
+        json!({ "scheduleId": schedule_id }),
+    );
+    handle_approval(&script.store, &script.live, &provider_message, true, "ok");
+    assert_ne!(status_of(&script, &id), "pending");
+    assert!(script.store.get("schedules", &schedule_id).is_none());
+}
+
+#[test]
+fn every_approval_kind_in_the_code_has_a_venue() {
+    use crate::api::approvals::{Venue, venue};
+    for kind in [
+        "schedule_create",
+        "schedule_update",
+        "schedule_pause",
+        "schedule_resume",
+        "schedule_delete",
+        "bot_create",
+        "bot_update",
+        "bot_archive",
+        "app_tool",
+        "added_skill",
+        "job_apply_site",
+        "job_limits",
+        "local_file_move",
+        "local_file_export",
+        "local_file_write",
+        "local_file_edit",
+        "local_file_folder",
+        "chrome_open",
+        "chrome_navigate",
+        "chrome_adopt",
+        "chrome_click",
+        "chrome_type",
+        "chrome_press",
+        "browser_click",
+        "browser_download",
+        "browser_upload",
+        "browser_evaluate",
+    ] {
+        assert_eq!(venue(kind), Venue::ChatApp, "{kind}");
+    }
+    for kind in [
+        "workspace_command",
+        "local_file_trash",
+        "local_file_delete",
+        "browser_unknown",
+        "chrome_unknown",
+        "",
+        "anything",
+    ] {
+        assert_eq!(venue(kind), Venue::NodClient, "{kind}");
+    }
+    for kind in [
+        "vault_sign_in",
+        "payment",
+        "payment_card",
+        "sign_in",
+        "signin",
+        "vault",
+    ] {
+        assert_eq!(venue(kind), Venue::CardOnly, "{kind}");
+    }
+}

@@ -2754,6 +2754,7 @@ fn handle_approval(
     let (notice, finished) = match approval {
         None => (REQUEST_EXPIRED, false),
         Some((id, row)) => match pointer_text(&row, "/status").as_str() {
+            "pending" if approved && !phone_may_approve(store, &id) => (REVIEW_IN_NOD, false),
             "pending" => match decide_approval(store, live, &id, approved) {
                 Ok(()) => (ANSWER_RECORDED, true),
                 Err(_) => {
@@ -2775,6 +2776,16 @@ fn handle_approval(
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
+}
+
+fn phone_may_approve(store: &Store, approval_id: &str) -> bool {
+    let kind = store
+        .get("approvals", approval_id)
+        .map(|approval| pointer_text(&approval, "/kind"))
+        .unwrap_or_default();
+    super::approvals::approvable_from_chat_app(&kind)
+        && super::approvals::full_text(store, approval_id).is_some()
+        && sent_in_full(store, approval_id)
 }
 
 fn handle_choice(
@@ -2931,9 +2942,25 @@ fn answer_approval_text(
         None => None,
     };
     let lang = owner_language::of_thread(store, &thread);
+    let refused: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let decide = |id: &str, approved: bool| {
-        if approved && !sent_in_full(store, id) {
-            return Err(lang.say(REVIEW_IN_NOD, &[]));
+        if approved {
+            let found = store.get("approvals", id);
+            let kind = found
+                .as_ref()
+                .map(|approval| pointer_text(approval, "/kind"))
+                .unwrap_or_default();
+            if !super::approvals::approvable_from_chat_app(&kind) {
+                let title = found
+                    .map(|approval| channel_text(&pointer_text(&approval, "/title")).text)
+                    .unwrap_or_default();
+                let said = lang.say("phone.app_only", &[("title", &title)]);
+                *refused.borrow_mut() = Some(said.clone());
+                return Err(said);
+            }
+            if !phone_may_approve(store, id) {
+                return Err(lang.say(REVIEW_IN_NOD, &[]));
+            }
         }
         decide_approval(store, live, id, approved)
     };
@@ -2945,6 +2972,9 @@ fn answer_approval_text(
         card.as_deref(),
         &decide,
     )?;
+    if let Some(said) = refused.into_inner() {
+        return Some(said);
+    }
     Some(match (answered.outcome, answered.allow) {
         (Ok(()), true) => lang.say("phone.approved", &[]),
         (Ok(()), false) => lang.say("phone.declined", &[]),
@@ -3333,7 +3363,12 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
             .iter()
             .find(|approval| pointer_text(approval, "/status") == "pending")
     {
-        if let Some(block) = approval_block(store, approval, buttons) {
+        let kind = pointer_text(approval, "/kind");
+        if super::approvals::venue(&kind) == super::approvals::Venue::NodClient {
+            let title = channel_text(&pointer_text(approval, "/title")).text;
+            extras.text = lang.say("phone.app_only", &[("title", &title)]);
+            extras.approval_id = Some(pointer_text(approval, "/id"));
+        } else if let Some(block) = approval_block(store, approval, buttons) {
             extras.text = block;
             extras.approval_id = Some(pointer_text(approval, "/id"));
             if buttons {
@@ -4783,7 +4818,7 @@ mod tests {
         let long = crate::api::approvals::request_with_preview(
             &store,
             "thread-phone",
-            crate::api::workspace_command::KIND,
+            "schedule_create",
             "Run command",
             "Nod asks to run this command.",
             json!({ "threadId": "thread-phone", "command": command }),
@@ -4825,7 +4860,7 @@ mod tests {
             crate::api::approvals::request_with_preview(
                 &store,
                 "thread-phone",
-                crate::api::workspace_command::KIND,
+                "schedule_create",
                 "Run command",
                 "Nod asks to run this command.",
                 json!({ "threadId": "thread-phone", "command": hidden }),

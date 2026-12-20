@@ -292,6 +292,7 @@
   "phone.already_answered": "This was already answered.",
   "phone.expired": "This request expired. Ask Nod again if you still want it.",
   "phone.no_answer": "No answer was recorded for this tap.",
+  "phone.app_only": "{title} needs your decision in Nod. Open Nod to allow it. You can decline it here by replying no.",
   "phone.review_in_nod": "Open Nod to review it and answer there.",
   "phone.approved": "Approved. Nod ran the action once.",
   "phone.declined": "Declined. Nod ran nothing.",
