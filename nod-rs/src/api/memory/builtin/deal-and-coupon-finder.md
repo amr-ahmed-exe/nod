@@ -1,9 +1,9 @@
 ---
 name: deal-and-coupon-finder
-description: Find verified discounts, coupons and cheaper sellers before the owner buys.
+description: Find verified deals, coupons, free AI credits, API free tiers and student offers before buying or applying.
 ---
 
-Use when the owner is about to buy something, renews a service, or asks for deals, offers or coupons.
+Use when the owner is about to buy something, renews a service, or asks for deals, offers, coupons, free AI credits, API free tiers, cloud credits or student and startup offers.
 
 Steps
 
@@ -11,13 +11,14 @@ Steps
 2. Look at official sources first with web_search and web_fetch: the store's own offers page, the brand's site, the owner's card or loyalty program pages the owner names, and student or other discounts the owner qualifies for.
 3. Then look at coupon pages and forums. Mark every code from them "unverified" unless the store page states it. Do not sign up for a newsletter or an account to get a code; say that this needs the owner.
 4. Read the terms of each deal: minimum spend, excluded items, end date, one use per customer, country.
+   For free AI credits, API free tiers and student or startup offers record the value, the condition (who qualifies, card needed, usage cap), the end date, where to apply and whether you read the provider's official page. Skip resold or shared keys and accounts. Each item keeps its own link.
 5. Compare the final price with shipping and tax for the best two sellers, using the same exact item.
 6. Offer a schedule only for a store the owner follows: weekly, instruction "find new verified offers for this store, reply NO_REPLY if none, end with a Seen line of offer names".
 7. Typing a code into a checkout field is a browser step with its own approval card; Nod never completes a payment, the owner pays.
 
 Output
 
-- A short table: deal, saving, conditions, end date, source address, verified or unverified.
+- A short table: deal, value or saving, conditions, end date, where to apply, source address, verified or unverified.
 - The final price of the best option with shipping and tax, and its seller.
 
 Checks before you answer
