@@ -1,58 +1,115 @@
+use super::locale::Lang;
+use serde_json::{Value, json};
+
 pub const RETURN_NOTE: &str = "[Note from Nod, not from the owner] The owner returned control of the private browser to you. Take a snapshot of the current page and check whether the step they did by hand is finished. Continue the earlier request from there. Do not assume it worked, and never ask for a password or a code in chat.";
 
-pub const SIGN_IN_TITLE: &str = "Sign in with a saved login";
-pub const SIGN_IN_SITE: &str = "Site";
-pub const SIGN_IN_LOGIN: &str = "Saved login";
-pub const SIGN_IN_STEP: &str = "Step";
-pub const SIGN_IN_SUBMITS: &str = "Submits the form";
-pub const YES: &str = "Yes";
-pub const NO: &str = "No";
-pub const NOTHING_TYPED: &str = "Nothing was typed.";
+pub fn sign_in_title(lang: Lang) -> String {
+    lang.say("browser.sign_in.title", &[])
+}
 
-pub fn sign_in_step(kind: &str, with_username: bool) -> String {
-    match kind {
-        "identifier" => "Type the saved username".to_string(),
-        "otp" => "Type the current one-time code from the saved authenticator key".to_string(),
-        _ if with_username => "Type the saved password and the saved username".to_string(),
-        _ => "Type the saved password".to_string(),
+pub fn sign_in_site(lang: Lang) -> String {
+    lang.say("browser.sign_in.site", &[])
+}
+
+pub fn sign_in_login(lang: Lang) -> String {
+    lang.say("browser.sign_in.login", &[])
+}
+
+pub fn sign_in_step_label(lang: Lang) -> String {
+    lang.say("browser.sign_in.step", &[])
+}
+
+pub fn sign_in_submits(lang: Lang) -> String {
+    lang.say("browser.sign_in.submits", &[])
+}
+
+pub fn yes_no(lang: Lang, yes: bool) -> String {
+    if yes {
+        lang.say("browser.yes", &[])
+    } else {
+        lang.say("browser.no", &[])
     }
 }
 
-pub fn sign_in_summary(host: &str, label: &str) -> String {
-    format!(
-        "Nod asks to sign in to {host} with your saved login \"{label}\". Allow once types the saved details into the page. Nod and the model never see them."
+pub fn sign_in_step(lang: Lang, kind: &str, with_username: bool) -> String {
+    let key = match kind {
+        "identifier" => "browser.sign_in.step_username",
+        "otp" => "browser.sign_in.step_code",
+        _ if with_username => "browser.sign_in.step_password_user",
+        _ => "browser.sign_in.step_password",
+    };
+    lang.say(key, &[])
+}
+
+pub fn sign_in_summary(lang: Lang, host: &str, label: &str) -> String {
+    lang.say(
+        "browser.sign_in.summary",
+        &[("host", host), ("label", label)],
     )
 }
 
-pub fn page_moved(host: &str) -> String {
-    format!("The page is no longer on {host}, so Nod did not sign in. {NOTHING_TYPED}")
-}
-
-pub const UPLOAD_TITLE: &str = "Upload a file to a page";
-pub const DOWNLOAD_TITLE: &str = "Download a file from a page";
-pub const OPEN_PAGE: &str = "the open page";
-pub const FIELD_PAGE: &str = "Page";
-pub const FIELD_CONTROL: &str = "Control";
-pub const FIELD_FILE: &str = "File";
-pub const FIELD_SIZE: &str = "Size";
-pub const FIELD_HASH: &str = "SHA-256";
-pub const FIELD_PATH: &str = "Workspace path";
-pub const FIELD_SAVE_AS: &str = "Save as";
-pub const FILE_CHANGED: &str = "The file changed after the owner saw it, so Nod did not upload it. Ask again to show the new file.";
-
-pub fn upload_summary(page: &str) -> String {
+pub fn not_typed(lang: Lang, reason_key: &str, args: &[(&str, &str)]) -> String {
     format!(
-        "Nod asks to put one file into a field on {page}. Allow once uploads exactly this file; it does not retry if the page or the file changed."
+        "{} {}",
+        lang.say(reason_key, args),
+        lang.say("browser.sign_in.nothing_typed", &[])
     )
 }
 
-pub fn download_summary(page: &str) -> String {
-    format!(
-        "Nod asks to click one control on {page} that downloads a file into the private workspace. Allow once runs this exact step; it does not retry if the page changed."
+pub fn upload_title(lang: Lang) -> String {
+    lang.say("browser.file.upload_title", &[])
+}
+
+pub fn download_title(lang: Lang) -> String {
+    lang.say("browser.file.download_title", &[])
+}
+
+pub fn open_page(lang: Lang) -> String {
+    lang.say("browser.file.open_page", &[])
+}
+
+pub fn upload_summary(lang: Lang, page: &str) -> String {
+    lang.say("browser.file.upload_summary", &[("page", page)])
+}
+
+pub fn download_summary(lang: Lang, page: &str) -> String {
+    lang.say("browser.file.download_summary", &[("page", page)])
+}
+
+pub fn file_changed(lang: Lang) -> String {
+    lang.say("browser.file.changed", &[])
+}
+
+pub struct FileLabels {
+    pub page: String,
+    pub control: String,
+    pub file: String,
+    pub size: String,
+    pub hash: String,
+    pub path: String,
+    pub save_as: String,
+}
+
+pub fn file_labels(lang: Lang) -> FileLabels {
+    FileLabels {
+        page: lang.say("browser.file.page", &[]),
+        control: lang.say("browser.file.control", &[]),
+        file: lang.say("browser.file.file", &[]),
+        size: lang.say("browser.file.size", &[]),
+        hash: lang.say("browser.file.hash", &[]),
+        path: lang.say("browser.file.path", &[]),
+        save_as: lang.say("browser.file.save_as", &[]),
+    }
+}
+
+pub fn size_with_bytes(lang: Lang, size: &str, bytes: u64) -> String {
+    lang.say(
+        "browser.file.size_bytes",
+        &[("size", size), ("bytes", &bytes.to_string())],
     )
 }
 
-pub fn card(rows: Vec<(&str, String)>) -> (serde_json::Value, String) {
+pub fn card(rows: Vec<(String, String)>) -> (Value, String) {
     let preview = rows
         .iter()
         .map(|(label, value)| format!("{label}: {value}"))
@@ -60,7 +117,18 @@ pub fn card(rows: Vec<(&str, String)>) -> (serde_json::Value, String) {
         .join("\n");
     let fields = rows
         .into_iter()
-        .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+        .map(|(label, value)| json!({ "label": label, "value": value }))
         .collect();
-    (serde_json::Value::Array(fields), preview)
+    (Value::Array(fields), preview)
+}
+
+pub fn nothing_typed_after(lang: Lang, reason: &str) -> String {
+    format!(
+        "{reason} {}",
+        lang.say("browser.sign_in.nothing_typed", &[])
+    )
+}
+
+pub fn size_small(lang: Lang, bytes: u64) -> String {
+    lang.say("browser.file.size_small", &[("bytes", &bytes.to_string())])
 }

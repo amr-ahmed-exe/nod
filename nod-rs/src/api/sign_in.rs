@@ -1,7 +1,8 @@
 use super::browser::{
     ACTION_TIMEOUT, READING_TIMEOUT, bridge_tool_failure, tool_failure, value_text,
 };
-use super::browser_texts::{self as texts, NOTHING_TYPED};
+use super::browser_texts as texts;
+use super::owner_language;
 use super::trust::{Gate, TrustCheckInput, TrustGuard, owner_names_site, sign_in_gate};
 use super::vault::{self, SavedLogin, SecretLogin};
 use super::{bots, text};
@@ -196,42 +197,51 @@ fn perform(
     runtime: &RuntimeManager,
     plan: &Plan,
 ) -> Result<(SavedLogin, bool), Failure> {
+    let lang = owner_language::of_thread(store, &plan.thread);
     plan_checks(plan).map_err(Failure::NotSent)?;
-    let (saved, secret) = vault::login_for_use(store, super::OWNER, &plan.login_id, &plan.origin)
-        .map_err(|error| Failure::NotSent(format!("{error} {NOTHING_TYPED}")))?;
+    let (saved, secret) =
+        vault::login_for_use(store, super::OWNER, &plan.login_id, &plan.origin)
+            .map_err(|error| Failure::NotSent(texts::nothing_typed_after(lang, &error)))?;
     let bot = bots::browser_bot(store, &plan.thread);
     let page = runtime
         .browser_request(&bot, &plan.thread, "currentPage", None, READING_TIMEOUT)
         .map_err(|error| {
-            Failure::NotSent(format!(
-                "The page could not be read, so Nod does not know where it would type: {} {NOTHING_TYPED}",
-                error.message
+            Failure::NotSent(texts::not_typed(
+                lang,
+                "browser.sign_in.page_unread",
+                &[("reason", &error.message)],
             ))
         })?;
     if !value_text(&page, "origin").eq_ignore_ascii_case(&plan.origin) {
-        return Err(Failure::NotSent(texts::page_moved(&host_of(&plan.origin))));
+        return Err(Failure::NotSent(texts::not_typed(
+            lang,
+            "browser.sign_in.page_moved",
+            &[("host", &host_of(&plan.origin))],
+        )));
     }
     let code = if plan.kind == "otp" {
         let key = secret.authenticator().ok_or_else(|| {
-            Failure::NotSent(format!(
-                "This saved login has no authenticator key, so Nod cannot make a code. Hand the browser to the owner. {NOTHING_TYPED}"
-            ))
+            Failure::NotSent(texts::not_typed(lang, "browser.sign_in.no_key", &[]))
         })?;
         Some(
             super::totp::code(key, crate::util::now().timestamp().max(0) as u64)
-                .map_err(|error| Failure::NotSent(format!("{error} {NOTHING_TYPED}")))?,
+                .map_err(|error| Failure::NotSent(texts::nothing_typed_after(lang, &error)))?,
         )
     } else {
         None
     };
     if plan.kind == "identifier" && secret.username().is_empty() {
-        return Err(Failure::NotSent(format!(
-            "This saved login has no username. {NOTHING_TYPED}"
+        return Err(Failure::NotSent(texts::not_typed(
+            lang,
+            "browser.sign_in.no_username",
+            &[],
         )));
     }
     if plan.kind == "password" && secret.password().is_empty() {
-        return Err(Failure::NotSent(format!(
-            "This saved login has no password. {NOTHING_TYPED}"
+        return Err(Failure::NotSent(texts::not_typed(
+            lang,
+            "browser.sign_in.no_password",
+            &[],
         )));
     }
     let fresh = vault::claim_sign_in(
@@ -242,12 +252,15 @@ fn perform(
         &plan.kind,
         &saved.id,
     )
-    .map_err(|error| Failure::NotSent(format!("{error} {NOTHING_TYPED}")))?;
+    .map_err(|error| Failure::NotSent(texts::nothing_typed_after(lang, &error)))?;
     if !fresh {
-        return Err(Failure::NotSent(format!(
-            "Nod already used this saved login for this step in this request, so it will not type it again. Hand the browser to the owner. {NOTHING_TYPED}"
+        return Err(Failure::NotSent(texts::not_typed(
+            lang,
+            "browser.sign_in.used_already",
+            &[],
         )));
     }
+    super::browser_handoff::mark_secret_screen(store, &plan.thread);
     let input = bridge_input(plan, &secret, code.as_deref());
     let secrets = [
         secret.username(),
@@ -439,24 +452,20 @@ fn card_words(value: &str) -> String {
 fn ask(call: &Call<'_>, plan: &Plan, login: &SavedLogin) -> ToolExecResult {
     let host = host_of(&plan.origin);
     let label = card_words(&login.label);
+    let lang = owner_language::of_thread(call.store, &plan.thread);
     let (fields, preview) = texts::card(vec![
-        (texts::SIGN_IN_SITE, host.clone()),
-        (texts::SIGN_IN_LOGIN, label.clone()),
+        (texts::sign_in_site(lang), host.clone()),
+        (texts::sign_in_login(lang), label.clone()),
         (
-            texts::SIGN_IN_STEP,
-            texts::sign_in_step(&plan.kind, plan.username_selector.is_some()),
+            texts::sign_in_step_label(lang),
+            texts::sign_in_step(lang, &plan.kind, plan.username_selector.is_some()),
         ),
         (
-            texts::SIGN_IN_SUBMITS,
-            if plan.submit_selector.is_some() {
-                texts::YES
-            } else {
-                texts::NO
-            }
-            .to_string(),
+            texts::sign_in_submits(lang),
+            texts::yes_no(lang, plan.submit_selector.is_some()),
         ),
     ]);
-    let summary = texts::sign_in_summary(&host, &label);
+    let summary = texts::sign_in_summary(lang, &host, &label);
     let action = json!({
         "cardFields": fields,
         "threadId": plan.thread,
@@ -472,7 +481,7 @@ fn ask(call: &Call<'_>, plan: &Plan, login: &SavedLogin) -> ToolExecResult {
         call.store,
         &plan.thread,
         KIND,
-        texts::SIGN_IN_TITLE,
+        &texts::sign_in_title(lang),
         &summary,
         action,
         Some(&preview),
@@ -641,6 +650,7 @@ mod tests {
         let body: Value = serde_json::from_str(&result.content).unwrap();
         assert_eq!(body["site"], json!("github.com"));
         assert_eq!(body["account"], json!("Work GitHub"));
+        assert!(rig.store.exists("browser_secret_screens", THREAD));
         let stored = rig.everything(&[
             "messages",
             "turns",
@@ -709,6 +719,42 @@ mod tests {
             "vault_activity",
             "vault_uses",
         ]));
+    }
+
+    #[test]
+    fn the_card_is_written_in_the_language_the_owner_writes() {
+        let rig = Rig::new("https://github.com");
+        save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        rig.store
+            .put(
+                "messages",
+                "arabic-1",
+                &json!({
+                    "id": "arabic-1", "threadId": THREAD, "role": "user",
+                    "text": "افتح الإشعارات بتاعتي من فضلك دلوقتي",
+                    "createdAt": crate::util::iso_now()
+                }),
+            )
+            .unwrap();
+        let turn = rig.turn(THREAD, json!({}));
+        let asked = run(&rig, &turn, "افتح الإشعارات", form());
+        let body: Value = serde_json::from_str(&asked.content).unwrap();
+        let approval = rig
+            .store
+            .get("approvals", body["approvalId"].as_str().unwrap())
+            .unwrap();
+        let fields = approval["action"]["cardFields"].to_string();
+        assert!(
+            fields.contains("الموقع") && fields.contains("الحساب المحفوظ"),
+            "{fields}"
+        );
+        assert!(
+            approval["summary"]
+                .as_str()
+                .unwrap()
+                .contains("Nod بيطلب إذنك")
+        );
+        assert!(approval["summary"].as_str().unwrap().contains("github.com"));
     }
 
     #[test]

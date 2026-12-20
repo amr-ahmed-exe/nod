@@ -1,7 +1,8 @@
 use super::compaction::{self, Row};
+use super::locale::Lang;
 use super::{
-    Ctx, Reply, bots, configuration_for_bot, delegation, flag, interactions, phone_offer,
-    provider_name, tasks, text,
+    Ctx, Reply, bots, configuration_for_bot, delegation, flag, interactions, owner_language,
+    phone_offer, provider_name, tasks, text,
 };
 use crate::db::Store;
 use crate::llm::StreamEvent;
@@ -50,6 +51,11 @@ fn thread_activity(thread_id: &str) -> Vec<Value> {
         .ok()
         .and_then(|guard| guard.get(thread_id).cloned())
         .unwrap_or_default()
+}
+
+pub(super) fn demo_reply(lang: Lang, prompt: &str) -> String {
+    let short: String = prompt.trim().chars().take(140).collect();
+    lang.say("chat.demo_reply", &[("prompt", &short)])
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -156,9 +162,6 @@ pub(super) fn set_thread_meta(store: &Store, thread: &str, patch: Value) {
     let _ = store.put("threads", thread, &meta);
 }
 
-pub const STRANDED_TURN_ERROR: &str =
-    "Nod was closed or restarted before this turn finished. It was not run again.";
-
 pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) -> usize {
     let mut swept = 0;
     let waiting = ["queued".to_string(), "running".to_string()];
@@ -172,7 +175,9 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
         let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
         turn["status"] = json!("failed");
         turn["finishedAt"] = json!(iso_now());
-        turn["error"] = json!(STRANDED_TURN_ERROR);
+        turn["error"] = json!(
+            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[])
+        );
         if store.put("turns", &id, &turn).is_ok() {
             swept += 1;
         }
@@ -342,6 +347,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "rooms": super::rooms::room_views(ctx.store),
         "roomId": room.room_id,
         "traces": super::traces::enabled(ctx.store),
+        "language": owner_language::of_thread(ctx.store, &room.thread_id).code(),
         "hasEarlierMessages": page["hasMore"],
         "hiddenMessageCount": 0,
         "hiddenMessageIds": [],
@@ -658,7 +664,7 @@ pub(super) fn continue_after_run(
     bots: &Value,
 ) {
     let mut body = json!({
-        "text": "The commands finished.",
+        "text": owner_language::of_thread(store, thread).say("chat.commands_finished", &[]),
         "threadId": thread,
         "approvalAnswer": { "approvalId": approval, "approved": true, "finished": true }
     });
@@ -717,6 +723,7 @@ pub(super) fn continue_after_handoff(
 
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let nod_note = ctx.body.get("handoffReturn").is_some_and(Value::is_object);
+    let received_at = Instant::now();
     let message_text = super::text(&ctx.body, "text").trim().to_string();
     let display_text = super::text(&ctx.body, "displayText");
     let audio_caption = ctx
@@ -1062,7 +1069,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             &thread,
             json!({ "chatClearedAt": now.clone(), "chatRestartedAt": now.clone() }),
         );
-        let notice = "Started a fresh chat. Your tasks, files, accounts and memory are still here. Previous messages are available in search.";
+        let notice = owner_language::of_thread(ctx.store, &thread).say("chat.cleared", &[]);
         let assistant_id = uuid();
         if let Err(error) = ctx.store.put("messages", &message_id, &user) {
             return Reply::error(500, error);
@@ -1174,11 +1181,15 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             })
         });
     let started_at = iso_now();
-    let initial_step = if room.is_group {
-        "Preparing context & bot memory…".to_string()
-    } else {
-        "Preparing memory & conversation…".to_string()
-    };
+    let lang = owner_language::of_thread(ctx.store, &thread);
+    let initial_step = lang.say(
+        if room.is_group {
+            "step.preparing_group"
+        } else {
+            "step.preparing"
+        },
+        &[],
+    );
     ctx.refresh();
 
     if room.room_id.is_some() {
@@ -1226,44 +1237,77 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     let worker_message_id = message_id.clone();
     let room_is_group = room.is_group;
     thread::spawn(move || {
-        let Ok(_lease) = start_turn(
-            &worker_store,
-            &worker_live,
+        set_thread_activity(
+            worker_live.as_ref(),
             &thread_for_worker,
-            &worker_turn,
-        ) else {
+            vec![json!({
+                "turnId": worker_turn,
+                "taskId": Value::Null,
+                "title": worker_bot_name,
+                "step": initial_step,
+                "thinking": Value::Null,
+                "site": active_model,
+                "since": started_at,
+                "doing": "model",
+                "quietSince": iso_now(),
+                "model": active_model,
+                "recent": [],
+                "plan": super::plan::current(&worker_turn)
+            })],
+        );
+        let (hold, built_prompt) = thread::scope(|scope| {
+            let prompt_task = scope.spawn(|| {
+                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group)
+            });
+            let hold = start_turn(
+                &worker_store,
+                &worker_live,
+                &thread_for_worker,
+                &worker_turn,
+            );
+            (hold, prompt_task.join().ok())
+        });
+        let Ok(_lease) = hold else {
+            set_thread_activity(worker_live.as_ref(), &thread_for_worker, Vec::new());
             return;
         };
         worker_live.broadcast(&json!({ "type": "refresh" }));
 
-        let history = if room_is_group {
-            bots::visible_group_history(
-                worker_store.as_ref(),
-                &thread_for_worker,
-                &worker_bot_id,
-                &worker_message_id,
-                &prompt,
-            )
-        } else {
-            conversation(
-                worker_store.as_ref(),
-                &thread_for_worker,
-                &worker_bot_id,
-                &worker_message_id,
-                &prompt,
-            )
-        };
+        let (history, brief) = thread::scope(|scope| {
+            let brief_task = scope.spawn(|| {
+                super::memory::brief::for_turn(
+                    &worker_store,
+                    &worker_live,
+                    &worker_bot_id,
+                    &thread_for_worker,
+                    &worker_message_id,
+                    &prompt,
+                )
+            });
+            let history = if room_is_group {
+                bots::visible_group_history(
+                    worker_store.as_ref(),
+                    &thread_for_worker,
+                    &worker_bot_id,
+                    &worker_message_id,
+                    &prompt,
+                )
+            } else {
+                conversation(
+                    worker_store.as_ref(),
+                    &thread_for_worker,
+                    &worker_bot_id,
+                    &worker_message_id,
+                    &prompt,
+                )
+            };
+            (history, brief_task.join().ok().flatten())
+        });
         let system_prompt = {
-            let base =
-                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group);
-            match super::memory::brief::for_turn(
-                &worker_store,
-                &worker_live,
-                &worker_bot_id,
-                &thread_for_worker,
-                &worker_message_id,
-                &prompt,
-            ) {
+            let base = built_prompt.unwrap_or_else(|| {
+                bots::build_system_prompt(worker_store.as_ref(), &worker_bot_id, room_is_group)
+            });
+            match brief {
                 Some(brief) => format!("{base}\n\n{brief}"),
                 None => base,
             }
@@ -1275,6 +1319,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             bot_name: &'a str,
             started: &'a str,
             model: &'a Option<String>,
+            lang: Lang,
             completed: Vec<Value>,
             current_step: String,
             latest_thinking: String,
@@ -1308,7 +1353,8 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             }
 
             fn advance(&mut self, next: &str) {
-                let next_trim = next.trim();
+                let shown = self.lang.localize(next.trim());
+                let next_trim = shown.as_str();
                 if next_trim.is_empty() || next_trim == self.current_step {
                     return;
                 }
@@ -1326,7 +1372,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
 
             fn update_thinking(&mut self, full_thinking: &str) {
                 self.latest_thinking = full_thinking.to_string();
-                if self.current_step != "Thinking…" {
+                if self.current_step != self.lang.say("step.thinking", &[]) {
                     self.advance("Thinking…");
                     self.last_think_emit = Instant::now();
                     return;
@@ -1346,6 +1392,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             bot_name: &worker_bot_name,
             started: &started_at,
             model: &active_model,
+            lang,
             completed: Vec::new(),
             current_step: initial_step,
             latest_thinking: String::new(),
@@ -1356,9 +1403,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
             .and_then(|s| s.get("provider").and_then(Value::as_str).map(provider_name))
             .unwrap_or_default();
         if !active_provider_label.is_empty() {
-            tracker.advance(&format!("Loaded context ({})", active_provider_label));
+            tracker.advance(&lang.say("step.loaded_with", &[("provider", &active_provider_label)]));
         } else {
-            tracker.advance("Loaded context & memory");
+            tracker.advance(&lang.say("step.loaded", &[]));
         }
 
         #[derive(Default)]
@@ -1524,10 +1571,17 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         }));
                     }
                 }
+                let own = outcome
+                    .route
+                    .sent_at
+                    .map(|sent| sent.saturating_duration_since(received_at));
+                if let Some(note) = super::model_health::note(&outcome.route, own, lang) {
+                    super::model_health::keep_note(&worker_turn, note);
+                }
                 if let Some(previous) = outcome.switched_from.as_deref() {
-                    tracker.advance(&format!(
-                        "Switched to backup model {} (from {previous})",
-                        outcome.model_id
+                    tracker.advance(&lang.say(
+                        "step.backup_model",
+                        &[("model", &outcome.model_id), ("previous", previous)],
                     ));
                 }
                 super::usage::record_llm_usage(
@@ -1552,7 +1606,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                 tracker.advance("Generating local demo response");
                 thread::sleep(StdDuration::from_millis(350));
                 Ok((
-                    crate::llm::demo_reply(&prompt),
+                    demo_reply(lang, &prompt),
                     String::new(),
                     Vec::new(),
                     Vec::new(),
@@ -1587,6 +1641,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                     apply_workspace_directives(
                         worker_store.as_ref(),
                         worker_live.as_ref(),
+                        lang,
                         &raw_answer,
                     );
                 let mut seen_att_ids: std::collections::HashSet<String> = tool_attachments
@@ -1615,9 +1670,9 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
                         .filter(|s| !s.is_empty())
                         .collect();
                     clean_answer = if names.is_empty() {
-                        "Created page.".to_string()
+                        lang.say("chat.created_page", &[])
                     } else {
-                        format!("Saved {}", names.join(", "))
+                        lang.say("chat.saved_files", &[("names", &names.join(", "))])
                     };
                 }
                 if !clean_answer.trim().is_empty()
@@ -1804,23 +1859,27 @@ fn run_room_agents(
                     &prompt,
                     &agent_run.outcome,
                 );
+                let lang = owner_language::of_thread(store.as_ref(), &thread);
                 let (answer, directive_attachments, _) = apply_workspace_directives(
                     store.as_ref(),
                     live.as_ref(),
+                    lang,
                     &agent_run.outcome.text,
                 );
                 let mut attachments = agent_run.attachments;
                 attachments.extend(directive_attachments);
                 let text = if answer.trim().is_empty() && !attachments.is_empty() {
-                    "Saved the result.".to_string()
+                    lang.say("chat.saved_result", &[])
                 } else {
                     answer
                 };
                 Ok((text, agent_run.outcome.thinking, attachments))
             }
-            Err(error) if error == crate::llm::DEMO => {
-                Ok((crate::llm::demo_reply(&prompt), String::new(), Vec::new()))
-            }
+            Err(error) if error == crate::llm::DEMO => Ok((
+                demo_reply(owner_language::of_thread(store.as_ref(), &thread), &prompt),
+                String::new(),
+                Vec::new(),
+            )),
             Err(error) => Err(error),
         };
         let reply = match &result {
@@ -1983,9 +2042,33 @@ fn conversation(
     prompt: &str,
 ) -> Vec<(String, String)> {
     let model = bots::model_of(store, bot_id);
-    let rows = chat_rows(store, thread, excluding);
+    let current = super::pictures::current(store, excluding);
+    let messages = spoken_messages(store, thread);
+    let earlier = super::pictures::earlier(store, &messages, excluding, current.len());
+    let rows = messages
+        .into_iter()
+        .filter(|message| text(message, "id") != excluding)
+        .map(|message| {
+            let id = text(&message, "id");
+            let mut body = text(&message, "text");
+            if let Some(pictures) = earlier.get(&id) {
+                body.push('\n');
+                body.push_str(pictures);
+            }
+            Row {
+                id,
+                role: text(&message, "role"),
+                body,
+            }
+        })
+        .collect();
     let mut history = compaction::shortened(store, thread, rows, model.as_ref());
-    history.push(("user".to_string(), prompt.to_string()));
+    let prompt = if current.is_empty() {
+        prompt.to_string()
+    } else {
+        format!("{prompt}\n{}", current.join("\n"))
+    };
+    history.push(("user".to_string(), prompt));
     history
 }
 
@@ -2102,6 +2185,7 @@ pub fn accept_channel_reply(
     if thread.is_empty() {
         return None;
     }
+    let lang = owner_language::of_thread(store, &thread);
     let accepted = interactions::match_reply(store, super::OWNER, &thread, reply)?;
     if accepted.already_selected {
         return None;
@@ -2150,7 +2234,7 @@ pub fn accept_channel_reply(
     interactions::fulfill(store, super::OWNER, &accepted.id).ok()?;
     let _lease = match start_turn(store, live, &thread, &turn_id) {
         Ok(lease) => lease,
-        Err(error) => return Some(format!("Could not answer right now: {error}")),
+        Err(error) => return Some(lang.say("chat.cannot_answer", &[("error", &error)])),
     };
     let history = conversation(store, &thread, &bot_id, &message_id, &accepted.text);
     let system_prompt = bots::build_system_prompt(store, &bot_id, false);
@@ -2184,26 +2268,24 @@ pub fn accept_channel_reply(
                 &accepted.text,
                 &outcome,
             );
-            let (answer, extra, _) = apply_workspace_directives(store, live, &outcome.text);
+            let (answer, extra, _) = apply_workspace_directives(store, live, lang, &outcome.text);
             let mut attachments = agent_run.attachments;
             attachments.extend(extra);
             let answer = if answer.trim().is_empty() && !attachments.is_empty() {
-                "Saved the result.".to_string()
+                lang.say("chat.saved_result", &[])
             } else {
                 answer
             };
             Ok((answer, outcome.thinking, attachments))
         }
-        Err(error) if error == crate::llm::DEMO => Ok((
-            crate::llm::demo_reply(&accepted.text),
-            String::new(),
-            Vec::new(),
-        )),
+        Err(error) if error == crate::llm::DEMO => {
+            Ok((demo_reply(lang, &accepted.text), String::new(), Vec::new()))
+        }
         Err(error) => Err(error),
     };
     let reply = match &result {
         Ok((answer, _, _)) => answer.clone(),
-        Err(error) => format!("Could not answer right now: {error}"),
+        Err(error) => lang.say("chat.cannot_answer", &[("error", error)]),
     };
     let bot_name = text(&bot, "name");
     let bot_role = text(&bot, "role");
@@ -2314,11 +2396,14 @@ fn single_line(value: &str, limit: usize) -> String {
 
 const SHOWN_ARGUMENT_CHARS: usize = 4_000;
 
-fn shown_argument(value: &str) -> String {
+fn shown_argument(lang: Lang, value: &str) -> String {
     let shown = single_line(value, SHOWN_ARGUMENT_CHARS);
     match value.chars().count().saturating_sub(SHOWN_ARGUMENT_CHARS) {
         0 => shown,
-        hidden => format!("{shown} [{hidden} more characters are not shown]"),
+        hidden => format!(
+            "{shown} {}",
+            lang.say_n("approval.app.hidden_characters", hidden, &[])
+        ),
     }
 }
 
@@ -2331,8 +2416,10 @@ fn request_app_approval(
     tool_name: &str,
     input: Value,
 ) -> crate::llm::ToolExecResult {
+    let lang = owner_language::of_thread(store, thread);
+    let fallback_app = lang.say("approval.app.fallback", &[]);
     let app = if app_name.trim().is_empty() {
-        "a connected app"
+        fallback_app.as_str()
     } else {
         app_name.trim()
     };
@@ -2341,22 +2428,32 @@ fn request_app_approval(
         Err(error) => return tool_error(error),
     };
     let step = super::app_card::step(app, tool_name);
-    let mut preview = vec![format!("App: {app}")];
+    let mut preview = vec![lang.say("approval.app.line_app", &[("app", app)])];
     if let Some(account) = store
         .get("apps", connection_id)
         .map(|conn| text(&conn, "accountName"))
         .filter(|name| !name.trim().is_empty())
     {
-        preview.push(format!("Account: {}", single_line(&account, 120)));
+        preview.push(lang.say(
+            "approval.app.line_account",
+            &[("account", &single_line(&account, 120))],
+        ));
     }
-    preview.push(format!("Action: {step}"));
+    preview.push(lang.say("approval.app.line_action", &[("step", &step)]));
     for file in &attached {
-        preview.push(format!(
-            "Attachment: {}, {}, {}",
-            single_line(&file.name, 120),
-            single_line(&file.mime, 100),
-            file.size
-                .map_or_else(|| "size unknown".to_string(), super::app_files::size_label)
+        preview.push(lang.say(
+            "approval.app.line_attachment",
+            &[
+                ("name", &single_line(&file.name, 120)),
+                ("type", &single_line(&file.mime, 100)),
+                (
+                    "size",
+                    &file.size.map_or_else(
+                        || lang.say("approval.app.size_unknown", &[]),
+                        super::app_files::size_label,
+                    ),
+                ),
+            ],
         ));
     }
     if let Some(fields) = input.as_object() {
@@ -2368,7 +2465,7 @@ fn request_app_approval(
             preview.push(format!(
                 "{}: {}",
                 single_line(key, 60),
-                shown_argument(&shown)
+                shown_argument(lang, &shown)
             ));
         }
     }
@@ -2384,9 +2481,7 @@ fn request_app_approval(
         thread,
         super::apps::APPROVED_TOOL_KIND,
         &format!("{app}: {step}"),
-        &format!(
-            "Nod asks to {step} in {app} with the details shown. Allow once runs this exact call one time; it is never retried."
-        ),
+        &lang.say("approval.app.summary", &[("step", &step), ("app", app)]),
         action,
         Some(&preview.join("\n")),
     );
@@ -2729,11 +2824,76 @@ pub(super) fn workspace_tool(
     }
 }
 
+#[cfg(test)]
 pub fn build_turn_tools(
     store: &Store,
     owner_started: bool,
     allow_question: bool,
     bot_id: &str,
+) -> (
+    Vec<crate::llm::ToolSpec>,
+    std::collections::HashMap<String, (String, String)>,
+) {
+    build_turn_tools_focused(store, owner_started, allow_question, bot_id, None)
+}
+
+const APP_WORDS: &[(&str, &[&str])] = &[
+    ("gmail", &["mail", "inbox", "بريد", "ايميل", "إيميل", "ميل"]),
+    (
+        "outlook",
+        &[
+            "mail",
+            "inbox",
+            "calendar",
+            "meeting",
+            "بريد",
+            "ايميل",
+            "إيميل",
+            "ميل",
+            "تقويم",
+            "اجتماع",
+        ],
+    ),
+    (
+        "calendar",
+        &["calendar", "meeting", "تقويم", "اجتماع", "موعد"],
+    ),
+    ("drive", &["drive", "document", "spreadsheet", "مستند"]),
+    ("sheets", &["spreadsheet", "sheet"]),
+    ("github", &["repo", "pull request", "commit", "issue"]),
+    ("linear", &["issue", "ticket"]),
+    ("slack", &["channel", "workspace"]),
+];
+
+fn relevant_mcp_tools(
+    tools: Vec<super::apps::ConnectedMcpToolSpec>,
+    focus: Option<&str>,
+) -> Vec<super::apps::ConnectedMcpToolSpec> {
+    let Some(focus) = focus else {
+        return tools;
+    };
+    let focus = focus.to_lowercase();
+    tools
+        .into_iter()
+        .filter(|tool| {
+            let service = tool.service.to_lowercase();
+            let app = tool.app_name.to_lowercase();
+            [&service, &app]
+                .iter()
+                .any(|label| label.chars().count() >= 3 && focus.contains(label.as_str()))
+                || APP_WORDS.iter().any(|(key, words)| {
+                    service.contains(key) && words.iter().any(|word| focus.contains(word))
+                })
+        })
+        .collect()
+}
+
+pub fn build_turn_tools_focused(
+    store: &Store,
+    owner_started: bool,
+    allow_question: bool,
+    bot_id: &str,
+    focus: Option<&str>,
 ) -> (
     Vec<crate::llm::ToolSpec>,
     std::collections::HashMap<String, (String, String)>,
@@ -2938,7 +3098,7 @@ pub fn build_turn_tools(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_read".to_string(),
-        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned.".to_string(),
+        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned. A PNG, JPEG, WebP, GIF (first frame) or BMP picture is shown to you as a picture when your model can see pictures; HEIC cannot be read.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -3333,7 +3493,7 @@ pub fn build_turn_tools(
                 "required": ["connectionId", "tool"]
             }),
         });
-        let mcp_tools = super::apps::connected_mcp_tools(store);
+        let mcp_tools = relevant_mcp_tools(super::apps::connected_mcp_tools(store), focus);
         for spec in spread_across_apps(mcp_tools, 12) {
             let full = sanitize_tool_ident(&format!("mcp__{}__{}", spec.service, spec.tool_name));
             if full.is_empty() {
@@ -3523,7 +3683,7 @@ fn skills_tool(
                 thread,
                 super::memory::added::APPROVED_KIND,
                 &draft.title,
-                "Nod asks to keep this skill as written. It never grants permission. Allow once adds it one time.",
+                &owner_language::of_thread(store, thread).say("approval.skill.summary", &[]),
                 draft.action,
                 Some(&draft.message),
             );
@@ -3633,6 +3793,13 @@ where
     E: FnMut(StreamEvent<'_>),
 {
     let mut on_event = on_event;
+    let blind_history = super::pictures::history_for_blind_chain(
+        store,
+        primary_override,
+        backups_override,
+        history,
+    );
+    let history = blind_history.as_deref().unwrap_or(history);
     let plain_prompt = super::schedules::owner_text(owner_prompt);
     let owner_prompt = plain_prompt.as_str();
     let limit_note = if owner_started {
@@ -3651,7 +3818,16 @@ where
     let trace_started = iso_now();
     let trace_enabled = super::traces::enabled(store);
     let mut trace_calls: Vec<Value> = Vec::new();
-    let (mut tools, mcp_aliases) = build_turn_tools(store, owner_started, allow_question, bot_id);
+    let focus: String = history
+        .iter()
+        .rev()
+        .take(4)
+        .map(|(_, text)| text.chars().take(1500).collect::<String>())
+        .chain(std::iter::once(owner_prompt.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (mut tools, mcp_aliases) =
+        build_turn_tools_focused(store, owner_started, allow_question, bot_id, Some(&focus));
     if bot_id == bots::MAIN_BOT_ID && super::job_tool::offered(store, thread) {
         tools.push(super::job_tool::spec());
     }
@@ -4520,6 +4696,7 @@ where
                     &text(&req.arguments, "connectionId"),
                 ))
     };
+    let mut tool_pictures_left = crate::images::FROM_TOOLS_PER_TURN;
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
         let many = calls.len() > 1;
@@ -4560,6 +4737,13 @@ where
                     note_outside();
                 }
                 result.content = bounded_result(result.content);
+                if req.name == "browser" && req.arguments["action"] == json!("screenshot") {
+                    super::browser_handoff::screen_for_model(store, thread, &mut result);
+                }
+                super::pictures::within_turn_budget(&mut result, &mut tool_pictures_left);
+                if crate::images::has_pictures(&result.content) {
+                    note_outside();
+                }
                 if !result.is_error {
                     match req.name.as_str() {
                         "web_search" => address_rules.saw_search(&result.content),
@@ -4705,7 +4889,15 @@ where
     };
 
     let outcome = crate::llm::CompletionOutcome {
-        text: super::manage_apps::attach(&outcome.text, &connect_cards),
+        text: super::manage_apps::attach(
+            super::owner_language::of_thread(store, thread),
+            &outcome.text,
+            &connect_cards,
+        ),
+        route: crate::api::model_health::Route {
+            pictures_unseen: outcome.route.pictures_unseen || blind_history.is_some(),
+            ..outcome.route.clone()
+        },
         ..outcome
     };
     let question = pending_question
@@ -4746,13 +4938,14 @@ struct TurnOutcomeTarget<'a> {
 fn apply_workspace_directives(
     store: &Store,
     live: &Live,
+    lang: Lang,
     raw: &str,
 ) -> (String, Vec<Value>, Vec<String>) {
     let (without_pages, mut attachments, saved_pages) =
         super::pages::extract_and_save_pages(store, live, raw, false, None);
     let mut notes: Vec<String> = saved_pages
         .iter()
-        .map(|p| format!("Saved page \"{}\"", text(p, "title")))
+        .map(|p| lang.say("chat.saved_page", &[("title", &text(p, "title"))]))
         .collect();
 
     let mut text_out = without_pages;
@@ -4785,7 +4978,7 @@ fn apply_workspace_directives(
                 {
                     let page_title = text(&page, "title");
                     attachments.push(artifact);
-                    notes.push(format!("Saved page \"{page_title}\""));
+                    notes.push(lang.say("chat.saved_page", &[("title", &page_title)]));
                     let before = text_out[..open].trim_end();
                     let after = after_open[end_fence + 4..].trim_start();
                     text_out = match (before.is_empty(), after.is_empty()) {
@@ -4801,7 +4994,10 @@ fn apply_workspace_directives(
 
     let mut clean = text_out.trim().to_string();
     if clean.is_empty() && !notes.is_empty() {
-        clean = format!("Done: {}.", notes.join(" and "));
+        clean = lang.say(
+            "chat.done_notes",
+            &[("notes", &notes.join(&lang.say("chat.and", &[])))],
+        );
     }
     (clean, attachments, notes)
 }
@@ -4816,12 +5012,16 @@ fn complete_turn_for_bot(
     let plan = super::plan::take(target.turn_id);
     let receipt = super::receipt::of(store, target.turn_id);
     let pause = super::turn_pause::take(target.turn_id);
+    let model_note = super::model_health::take_note(target.turn_id);
     let attach = |message: &mut Value| {
         if !plan.is_empty() {
             message["plan"] = json!(plan);
         }
         if let Some(receipt) = &receipt {
             message["receipt"] = receipt.clone();
+        }
+        if let Some(note) = &model_note {
+            message["modelNote"] = note.view();
         }
     };
     if store.exists("stopped-turns", target.turn_id) {
@@ -4912,7 +5112,11 @@ fn complete_turn_for_bot(
         Err(error) => {
             let _ = super::bot_pass::take_draft(target.turn_id);
             let assistant_id = uuid();
-            let error = with_model_alternative(store, error);
+            let error = with_model_alternative(
+                store,
+                owner_language::of_thread(store, target.thread),
+                error,
+            );
             let mut message = json!({
                 "id": assistant_id,
                 "owner": target.owner,
@@ -4936,7 +5140,7 @@ fn complete_turn_for_bot(
     }
 }
 
-pub fn model_alternative(models: &Value) -> Option<String> {
+pub fn model_alternative(models: &Value, lang: Lang) -> Option<String> {
     let selected = models
         .pointer("/selection/connectionId")
         .and_then(Value::as_str)
@@ -4955,20 +5159,24 @@ pub fn model_alternative(models: &Value) -> Option<String> {
                     .is_some_and(|list| !list.is_empty())
         })
         .map(|connection| {
-            format!(
-                "Your {} connection is also set up: you can switch to it in [Settings](/settings/models).",
-                text(connection, "label").replace(['.', '\n'], " ")
+            lang.say(
+                "chat.model_alternative",
+                &[(
+                    "connection",
+                    &text(connection, "label").replace(['.', '\n'], " "),
+                )],
             )
         })
 }
 
-fn with_model_alternative(store: &Store, error: String) -> String {
+fn with_model_alternative(store: &Store, lang: Lang, error: String) -> String {
+    let error = super::model_health::localize_error(&error, lang);
     if error.contains("connection is also set up") {
         return error;
     }
-    match model_alternative(&super::models_state(store)) {
-        Some(line) => format!("{}\n\n{line}", error.trim_end()),
-        None => error,
+    match model_alternative(&super::models_state(store), lang) {
+        Some(line) if !error.contains(&line) => format!("{}\n\n{line}", error.trim_end()),
+        _ => error,
     }
 }
 
@@ -5275,7 +5483,7 @@ mod tests {
         );
         assert_eq!(
             store.get("turns", "old-queued").unwrap()["error"],
-            json!(STRANDED_TURN_ERROR)
+            json!(Lang::English.say("chat.stranded", &[]))
         );
         assert_eq!(
             store.get("turns", "old-done").unwrap()["status"],
@@ -6645,7 +6853,8 @@ mod tests {
             "Update the Reading List page with today's picks.\n",
             "</nod-schedule>"
         );
-        let (clean, attachments, notes) = apply_workspace_directives(&store, &live, raw);
+        let (clean, attachments, notes) =
+            apply_workspace_directives(&store, &live, Lang::English, raw);
         assert!(clean.starts_with("Here is your reading tracker."));
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0]["name"], "reading-list.html");
@@ -7844,6 +8053,70 @@ mod tests {
         assert!(
             !last.contains("MAIN_CHAT_PRIVATE"),
             "a secondary bot read the main chat"
+        );
+    }
+
+    #[test]
+    fn app_tools_load_when_the_turn_is_about_them_and_stay_reachable_through_the_loader_otherwise()
+    {
+        let store = Store::open_in_memory().unwrap();
+        for (id, slug, name, tool) in [
+            ("app-gmail", "gmail", "Gmail", "search_threads"),
+            (
+                "app-cal",
+                "googlecalendar",
+                "Google Calendar",
+                "list_events",
+            ),
+        ] {
+            store
+                .put(
+                    "apps",
+                    id,
+                    &json!({ "id": id, "slug": slug, "name": name, "status": "connected",
+                        "accessPaths": [{ "kind": "mcp" }],
+                        "toolSchemas": [{ "name": tool, "description": "Works with the service.", "inputSchema": { "type": "object", "properties": {} } }] }),
+                )
+                .unwrap();
+        }
+        let names = |focus: Option<&str>| -> Vec<String> {
+            build_turn_tools_focused(&store, true, false, bots::MAIN_BOT_ID, focus)
+                .0
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect()
+        };
+        let everything = names(None);
+        assert!(everything.contains(&"mcp__gmail__search_threads".to_string()));
+        assert!(everything.contains(&"mcp__googlecalendar__list_events".to_string()));
+        for focus in [
+            "hello",
+            "thanks, that is all",
+            "check my email inbox",
+            "what is on my calendar",
+        ] {
+            let offered = names(Some(focus));
+            assert!(
+                offered.iter().all(|name| everything.contains(name)),
+                "{focus}"
+            );
+            assert!(offered.contains(&"SEARCH_TOOLS".to_string()), "{focus}");
+            assert!(
+                offered.contains(&"CONNECTED_MCP_CALL".to_string()),
+                "{focus}"
+            );
+        }
+        assert!(
+            !names(Some("hello"))
+                .iter()
+                .any(|name| name.starts_with("mcp__"))
+        );
+        let mail = names(Some("check my email inbox"));
+        assert!(mail.contains(&"mcp__gmail__search_threads".to_string()));
+        assert!(!mail.contains(&"mcp__googlecalendar__list_events".to_string()));
+        assert!(
+            names(Some("add it to the Google Calendar"))
+                .contains(&"mcp__googlecalendar__list_events".to_string())
         );
     }
 

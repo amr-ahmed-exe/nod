@@ -38,6 +38,7 @@ pub mod job_sources;
 pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
+pub mod locale;
 mod mail_hint;
 pub mod mail_screen;
 mod mail_verdicts;
@@ -46,12 +47,15 @@ pub mod memory;
 mod mentions;
 pub mod misc;
 mod model_check;
+pub mod model_health;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
+pub mod owner_language;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod pictures;
 mod plan;
 mod presentation;
 mod presentation_schema;
@@ -442,6 +446,7 @@ pub fn models_view(store: &Store) -> Value {
     let mut state = resolved_models(store);
     redact_models(&mut state);
     model_check::overlay(&mut state);
+    model_health::overlay(store, &mut state);
     state
 }
 

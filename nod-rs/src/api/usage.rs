@@ -68,6 +68,16 @@ fn normalize(mut value: Value) -> Value {
     value
 }
 
+pub fn record_check(store: &Store, live: &Live, outcome: &CompletionOutcome, error: Option<&str>) {
+    record_usage(
+        store,
+        live,
+        &ModelCall::new("model_check", "Check a model"),
+        outcome,
+        error,
+    );
+}
+
 pub fn record_llm_usage(
     store: &Store,
     live: &Live,
@@ -105,6 +115,7 @@ pub struct ModelCall<'a> {
     pub source: &'a str,
     pub title: &'a str,
     pub channel: &'a str,
+    pub light: bool,
 }
 
 impl<'a> ModelCall<'a> {
@@ -114,8 +125,28 @@ impl<'a> ModelCall<'a> {
             source,
             title,
             channel: "desktop",
+            light: false,
         }
     }
+
+    pub fn light(self) -> Self {
+        Self {
+            light: true,
+            ..self
+        }
+    }
+}
+
+fn light_model(store: &Store) -> Option<Value> {
+    let state = super::models_state(store);
+    let light = state.get("light").filter(|light| !light.is_null())?;
+    let connection = text(light, "connectionId");
+    state
+        .get("connections")
+        .and_then(Value::as_array)?
+        .iter()
+        .any(|item| text(item, "id") == connection && text(item, "status") == "connected")
+        .then(|| light.clone())
 }
 
 pub fn recorded_call(
@@ -125,12 +156,16 @@ pub fn recorded_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    let light = call.light.then(|| light_model(store)).flatten();
+    let history = [("user".to_string(), input.to_string())];
+    let blind = super::pictures::history_for_blind_chain(store, light.as_ref(), None, &history);
+    let history = blind.as_deref().unwrap_or(&history);
     let outcome = crate::llm::complete_with_selection_stream(
         store,
-        None,
+        light.as_ref(),
         None,
         Some(system),
-        &[("user".to_string(), input.to_string())],
+        history,
         |event| {
             if let StreamEvent::Unfinished { outcome, error } = event {
                 record_usage(store, live, call, outcome, Some(error));
@@ -164,6 +199,7 @@ fn record_usage(
         source,
         title,
         channel,
+        ..
     } = *call;
     let CompletionOutcome {
         provider,
@@ -374,15 +410,19 @@ pub fn task_check_in(
     }
     let recorded: f64 = usage.iter().filter(|doc| is_plan(doc)).map(estimate).sum();
     let plan = recorded + unrecorded_plan;
+    let lang = super::owner_language::of_owner(store);
     let plan = if plan > 0.0 {
-        format!(", {} of it covered by your plan", dollars(plan))
+        lang.say("task.check_in_plan", &[("plan", &dollars(plan))])
     } else {
         String::new()
     };
-    Ok(Some(format!(
-        "used {} since your last message{plan}. It paused at its {} check-in, before its next step. Reply to keep going, or tell me to stop it.",
-        dollars(spent),
-        dollars(limit)
+    Ok(Some(lang.say(
+        "task.check_in",
+        &[
+            ("spent", &dollars(spent)),
+            ("plan", &plan),
+            ("limit", &dollars(limit)),
+        ],
     )))
 }
 
@@ -3139,6 +3179,7 @@ mod tests {
                 provider: "openai".to_string(),
                 model_id: "gpt-4o-mini".to_string(),
                 switched_from: None,
+                route: Default::default(),
                 paused: None,
                 input_tokens: 120,
                 output_tokens: 45,
@@ -3784,5 +3825,75 @@ mod tests {
         assert_eq!(monthly_limit_reached(&store), Ok(false));
         test_support::reach_limit(&store);
         assert_eq!(monthly_limit_reached(&store), Ok(true));
+    }
+
+    #[test]
+    fn a_side_call_uses_the_light_model_when_the_owner_set_one_and_the_chat_model_otherwise() {
+        let answering = |text: &'static str| {
+            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let port = server.server_addr().to_ip().unwrap().port();
+            let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = Arc::clone(&hits);
+            std::thread::spawn(move || {
+                while let Ok(Some(mut request)) =
+                    server.recv_timeout(std::time::Duration::from_secs(5))
+                {
+                    let mut sink = String::new();
+                    let _ = std::io::Read::read_to_string(request.as_reader(), &mut sink);
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let reply = json!({ "choices": [{ "message": { "content": text } }] });
+                    let header =
+                        tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                    let _ = request.respond(
+                        tiny_http::Response::from_string(reply.to_string()).with_header(header),
+                    );
+                }
+            });
+            (port, hits)
+        };
+        let (chat_port, chat_hits) = answering("From chat.");
+        let (light_port, light_hits) = answering("From light.");
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let connection = |id: &str, port: u16| {
+            json!({
+                "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                "models": [{ "id": id, "name": id }], "key": "sk-test"
+            })
+        };
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [connection("chat", chat_port), connection("light", light_port)],
+                "selection": { "connectionId": "chat", "modelId": "chat", "effort": "high" },
+                "light": { "connectionId": "light", "modelId": "light", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let live = Arc::new(Live::default());
+        let plain = ModelCall::new("memory", "Plain");
+        assert_eq!(
+            recorded_call(&store, &live, &plain, "s", "i").unwrap(),
+            "From chat."
+        );
+        let side = ModelCall::new("mail_check", "Side").light();
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap(),
+            "From light."
+        );
+        assert_eq!(
+            (
+                chat_hits.load(std::sync::atomic::Ordering::SeqCst),
+                light_hits.load(std::sync::atomic::Ordering::SeqCst)
+            ),
+            (1, 1)
+        );
+        let mut state = store.setting("models").unwrap();
+        state["light"] = Value::Null;
+        store.set_setting("models", &state);
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap(),
+            "From chat."
+        );
     }
 }

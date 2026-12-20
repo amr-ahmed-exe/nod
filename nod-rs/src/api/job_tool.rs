@@ -218,17 +218,20 @@ fn limit_words(change: &Value) -> String {
 
 fn ask_limits(ctx: &ToolCtx, change: &Value) -> Result<Value, String> {
     let before = jobs::ops::limits_before(ctx.store, change);
-    let preview = format!(
-        "New:\n{}\nNow:\n{}",
-        limit_words(change),
-        limit_words(&before)
+    let lang = super::owner_language::of_thread(ctx.store, ctx.thread);
+    let preview = lang.say(
+        "approval.limits.preview",
+        &[
+            ("new", &limit_words(change)),
+            ("now", &limit_words(&before)),
+        ],
     );
     let view = approvals::request_with_preview(
         ctx.store,
         ctx.thread,
         "job_limits",
-        "Change the job search limits",
-        "Changes the invite, no-luck, wave or apply limits as listed. Approving changes nothing else.",
+        &lang.say("approval.limits.title", &[]),
+        &lang.say("approval.limits.summary", &[]),
         json!({ "change": change, "current": before }),
         Some(&preview),
     )?;

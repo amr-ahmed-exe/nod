@@ -57,13 +57,13 @@ Pressing **Start** in Telegram counts as writing, so the first scheduled run aft
 
 ## Before you start
 
-|                     | Telegram                                 | WhatsApp Cloud API                                   |
-| ------------------- | ---------------------------------------- | ---------------------------------------------------- |
-| You need            | A Telegram bot, made with BotFather      | A Meta app with WhatsApp and a sender number         |
-| Works on a laptop   | Yes, Nod polls Telegram                  | Only through a public HTTPS callback                 |
-| Who can message Nod | Only the Telegram account you pair       | Only the number you enter                            |
-| Files               | Text only; open Nod to send or get files | Text only; open Nod to send or get files             |
-| When Nod can write  | While Nod runs                           | While Nod runs, within 24 hours of your last message |
+|                     | Telegram                                        | WhatsApp Cloud API                                   |
+| ------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| You need            | A Telegram bot, made with BotFather             | A Meta app with WhatsApp and a sender number         |
+| Works on a laptop   | Yes, Nod polls Telegram                         | Only through a public HTTPS callback                 |
+| Who can message Nod | Only the Telegram account you pair              | Only the number you enter                            |
+| Files               | Pictures in, text out; open Nod for other files | Pictures in, text out; open Nod for other files      |
+| When Nod can write  | While Nod runs                                  | While Nod runs, within 24 hours of your last message |
 
 This build supports WhatsApp through Meta's Cloud API only. A WhatsApp QR or linked-device connection is not available. Nod only messages you. Check the WhatsApp terms before you connect.
 
@@ -133,19 +133,20 @@ Telegram messages are handled one at a time. If you send a second message or tap
 
 ## Files and voice messages
 
-Telegram and WhatsApp carry text only in this build, in both directions. To give Nod a file or a recording, use [Nod chat](/use/chat/#send-an-audio-message).
+Telegram and WhatsApp carry text and pictures in this build. A picture goes in only: replies are text. To give Nod a file or a recording, use [Nod chat](/use/chat/#send-an-audio-message).
 
-| You send                                                                     | What Nod does                                                         |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| A photo, file, voice message, sticker, location or contact without a caption | Replies that it can't read the file here yet, and to attach it in Nod |
-| A file without a caption that the service lists as larger than 50 MB         | Replies that the file is too large for the channel                    |
-| A photo, file or voice message with a caption                                | Answers the caption only                                              |
+| You send                                                              | What Nod does                                                                                                                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A photo or image file, with or without a caption                      | Downloads it, shrinks it and shows it to the model, which answers about it. A picture that can't be read, such as a HEIC, is named in the reply with the reason |
+| A file, voice message, sticker, location or contact without a caption | Replies that it can't read the file here yet, and to attach it in Nod                                                                                           |
+| A file without a caption that the service lists as larger than 50 MB  | Replies that the file is too large for the channel                                                                                                              |
+| A file or voice message with a caption                                | Answers the caption only                                                                                                                                        |
 
 :::caution[Nod skips a captioned file without saying so]
 When a file has a caption, Nod doesn't tell you that it ignored the file. Attach the file in Nod when the answer depends on it.
 :::
 
-Nod never downloads, transcribes or opens what you send in these apps. It saves only the file's name, type and listed size with your message. For a shared location or contact, it saves only that you sent one.
+Nod downloads only a picture, up to 20 MB, with the channel's own token, and only to show it to the model; it doesn't keep the file. It never downloads, transcribes or opens anything else you send in these apps, and it saves only that file's name, type and listed size with your message. If the model can't see pictures, Nod uses a backup that can or says so. For a shared location or contact, it saves only that you sent one.
 
 Use text to approve an action. A file or voice message doesn't approve it, but its caption counts as text.
 

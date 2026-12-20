@@ -2,6 +2,8 @@ use super::browser::{
     bind_mutation_to_page, bridge_tool_failure, element_words, http_url, tool_failure, value_text,
 };
 use super::browser_texts as texts;
+use super::locale::Lang;
+use super::owner_language;
 use super::trust::{TrustCheckInput, TrustGuard};
 use super::{bots, text};
 use crate::db::Store;
@@ -282,7 +284,8 @@ fn ask(
     if let Some(blocked) = super::job_apply::site_gate(call.store, call.live, call.thread, &page) {
         return blocked;
     }
-    let (fields, preview) = card_rows(action, &input, &seen, file.as_ref());
+    let lang = owner_language::of_thread(call.store, call.thread);
+    let (fields, preview) = card_rows(lang, action, &input, &seen, file.as_ref());
     let mut stored = json!({
         "threadId": call.thread,
         "input": input,
@@ -293,20 +296,26 @@ fn ask(
         stored["file"] = file.clone();
     }
     let shown = if page.is_empty() {
-        texts::OPEN_PAGE
+        texts::open_page(lang)
     } else {
-        &page
+        page.clone()
     };
     let (title, summary) = if action == "upload" {
-        (texts::UPLOAD_TITLE, texts::upload_summary(shown))
+        (
+            texts::upload_title(lang),
+            texts::upload_summary(lang, &shown),
+        )
     } else {
-        (texts::DOWNLOAD_TITLE, texts::download_summary(shown))
+        (
+            texts::download_title(lang),
+            texts::download_summary(lang, &shown),
+        )
     };
     match super::approvals::request_with_preview(
         call.store,
         call.thread,
         &format!("browser_{action}"),
-        title,
+        &title,
         &summary,
         stored,
         Some(&preview),
@@ -337,16 +346,23 @@ fn ask(
     }
 }
 
-fn card_rows(action: &str, input: &Value, seen: &Value, file: Option<&Value>) -> (Value, String) {
-    let mut rows: Vec<(&str, String)> = Vec::new();
+fn card_rows(
+    lang: Lang,
+    action: &str,
+    input: &Value,
+    seen: &Value,
+    file: Option<&Value>,
+) -> (Value, String) {
+    let labels = texts::file_labels(lang);
+    let mut rows: Vec<(String, String)> = Vec::new();
     let page = value_text(input, "expectUrl");
     if !page.is_empty() {
-        rows.push((texts::FIELD_PAGE, page));
+        rows.push((labels.page, page));
     }
     let element = element_words(&seen["controls"]);
     let selector = value_text(input, "selector");
     rows.push((
-        texts::FIELD_CONTROL,
+        labels.control,
         if element.is_empty() {
             selector
         } else {
@@ -355,35 +371,33 @@ fn card_rows(action: &str, input: &Value, seen: &Value, file: Option<&Value>) ->
     ));
     if let Some(file) = file {
         rows.push((
-            texts::FIELD_FILE,
+            labels.file,
             super::browser::page_words(&value_text(file, "name")),
         ));
         rows.push((
-            texts::FIELD_SIZE,
-            readable_size(file["size"].as_u64().unwrap_or(0)),
+            labels.size,
+            readable_size(lang, file["size"].as_u64().unwrap_or(0)),
         ));
-        rows.push((texts::FIELD_HASH, value_text(file, "sha256")));
-        rows.push((texts::FIELD_PATH, value_text(file, "path")));
+        rows.push((labels.hash, value_text(file, "sha256")));
+        rows.push((labels.path, value_text(file, "path")));
     } else if action == "download" {
         let name = value_text(input, "name");
         if !name.is_empty() {
-            rows.push((texts::FIELD_SAVE_AS, name));
+            rows.push((labels.save_as, name));
         }
     }
     texts::card(rows)
 }
 
-fn readable_size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!(
-            "{:.1} MiB ({bytes} bytes)",
-            bytes as f64 / (1024.0 * 1024.0)
-        )
+fn readable_size(lang: Lang, bytes: u64) -> String {
+    let size = if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
-        format!("{:.1} KiB ({bytes} bytes)", bytes as f64 / 1024.0)
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
     } else {
-        format!("{bytes} bytes")
-    }
+        return texts::size_small(lang, bytes);
+    };
+    texts::size_with_bytes(lang, &size, bytes)
 }
 
 pub fn execute_approved(
@@ -434,7 +448,9 @@ pub fn execute_approved(
     if sha256_hex(&bytes) != text(file, "sha256")
         || bytes.len() as u64 != file["size"].as_u64().unwrap_or(0)
     {
-        return Err(texts::FILE_CHANGED.to_string());
+        return Err(texts::file_changed(owner_language::of_thread(
+            store, &thread,
+        )));
     }
     match runtime.browser_upload(
         &bots::browser_bot(store, &thread),

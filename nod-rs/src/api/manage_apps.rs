@@ -1,4 +1,5 @@
 use super::apps::{self, StartRequest};
+use super::locale::Lang;
 use super::text;
 use crate::db::Store;
 use crate::llm::{ToolExecResult, ToolSpec};
@@ -49,17 +50,23 @@ pub fn spec() -> ToolSpec {
     }
 }
 
-pub fn attach(reply: &str, cards: &[Card]) -> String {
+pub fn attach(lang: Lang, reply: &str, cards: &[Card]) -> String {
     let missing: Vec<String> = cards
         .iter()
         .filter(|card| !reply.contains(&card.url))
-        .map(|card| format!("[Connect {}](<{}>)", card.name, card.url))
+        .map(|card| {
+            format!(
+                "[{}](<{}>)",
+                lang.say("connect.label", &[("name", &card.name)]),
+                card.url
+            )
+        })
         .collect();
     if missing.is_empty() {
         return reply.to_string();
     }
     let mut attached = match reply.trim_end() {
-        "" => "Sign in with the button below.".to_string(),
+        "" => lang.say("connect.sign_in", &[]),
         body => body.to_string(),
     };
     for line in missing {

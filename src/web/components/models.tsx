@@ -1,4 +1,13 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import {
   Brain,
@@ -89,6 +98,10 @@ import {
   SearchField,
 } from './ui';
 import Select from './select';
+
+const ModelHealthSection = lazy(() =>
+  import('./model-health').then((module) => ({ default: module.ModelHealthSection })),
+);
 
 const listsPrices = (provider: ModelProvider) =>
   provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
@@ -901,6 +914,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   return (
     <div className="model-settings">
       {available && <ModelSentences />}
+      {available && (
+        <Suspense fallback={null}>
+          <ModelHealthSection />
+        </Suspense>
+      )}
       <div className="model-section-heading">
         <h3>{connections.length ? 'Connections' : 'Connect a model'}</h3>
         {!!connections.length && (

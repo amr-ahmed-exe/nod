@@ -4,6 +4,7 @@ import type { TaskSuggestions } from './onboarding';
 import type { TrustBecause } from './trust';
 import type { AnswerChoices } from './answer-choices';
 import type { ModelIssue, ModelSelection, WorkKind } from './models';
+import type { ModelNote } from './model-health';
 import type { Bot } from './bots';
 export type TurnStatus = 'queued' | 'running' | 'succeeded' | 'waiting' | 'failed' | 'cancelled';
 export interface Artifact {
@@ -57,6 +58,7 @@ export interface Message {
   presentation?: Presentation;
   plan?: PlanItem[];
   receipt?: Receipt;
+  modelNote?: ModelNote;
   streamId?: string | null;
   reaction?: MessageReaction | null;
   reactions?: Array<{ actor: 'user' | 'assistant'; reaction: MessageReaction }>;
@@ -297,6 +299,7 @@ export interface AppState {
   eventRevision?: string;
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
+  language?: 'en' | 'ar';
   tasks?: Task[];
   rooms?: import('./rooms').Room[];
   bots?: Bot[];

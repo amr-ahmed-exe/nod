@@ -656,24 +656,23 @@ fn asked(view: &Value, kind: &str) -> ToolExecResult {
 
 fn title_for(kind: &str) -> &'static str {
     match kind {
-        "chrome_open" => "Open a page in your signed-in Chrome",
-        "chrome_navigate" => "Go to a page in your signed-in Chrome",
-        "chrome_adopt" => "Share a tab of your signed-in Chrome with Nod",
-        "chrome_click" => "Click in your signed-in Chrome",
-        "chrome_type" => "Type in your signed-in Chrome",
-        _ => "Press a key in your signed-in Chrome",
+        "chrome_open" => "approval.chrome.open",
+        "chrome_navigate" => "approval.chrome.navigate",
+        "chrome_adopt" => "approval.chrome.adopt",
+        "chrome_click" => "approval.chrome.click",
+        "chrome_type" => "approval.chrome.type",
+        _ => "approval.chrome.press",
     }
 }
 
 fn card(env: &Env, thread: &str, kind: &str, action: Value, lines: &[String]) -> ToolExecResult {
-    let summary = format!(
-        "Nod asks to do one step in {WHERE}, which holds your sign-ins. Allow once runs exactly this step and never retries it."
-    );
+    let lang = super::owner_language::of_thread(env.store, thread);
+    let summary = lang.say("approval.chrome.summary", &[]);
     match approvals::request_with_preview(
         env.store,
         thread,
         kind,
-        title_for(kind),
+        &lang.say(title_for(kind), &[]),
         &summary,
         action,
         Some(&lines.join("\n")),

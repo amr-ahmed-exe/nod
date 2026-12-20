@@ -35,3 +35,5 @@ export function fileType(name: string) {
 }
 
 export const textPreviewBytes = 4_000_000;
+
+export const pictureAlt = (name: string) => `Picture: ${name}`;

@@ -1,4 +1,5 @@
-use super::{Ctx, Reply, bots, chat, text, vault};
+use super::locale::Lang;
+use super::{Ctx, Reply, bots, chat, owner_language, text, vault};
 use crate::db::Store;
 use crate::runtime::storage;
 use crate::server::Live;
@@ -26,13 +27,13 @@ const RETRY_DELAY_SECONDS: i64 = 30;
 const INLINE_GRACE_SECONDS: i64 = 120;
 const SWEEP_SECONDS: u64 = 30;
 const TELEGRAM_CALLBACK_BYTES: usize = 64;
-const ANSWER_RECORDED: &str = "Answer recorded.";
-const ALREADY_ANSWERED: &str = "This was already answered.";
-const REQUEST_EXPIRED: &str = "This request expired. Ask Nod again if you still want it.";
+const ANSWER_RECORDED: &str = "phone.answer_recorded";
+const ALREADY_ANSWERED: &str = "phone.already_answered";
+const REQUEST_EXPIRED: &str = "phone.expired";
 const TELEGRAM_LIMIT: usize = 3500;
 const WHATSAPP_LIMIT: usize = 4096;
 const REPLY_ROOM: usize = 500;
-const REVIEW_IN_NOD: &str = "Open Nod to review it and answer there.";
+const REVIEW_IN_NOD: &str = "phone.review_in_nod";
 const INBOX: &str = "channel_inbox";
 const RECEIVED: &str = "received";
 const OUTBOX: &str = "channel_outbox";
@@ -2094,7 +2095,8 @@ fn whatsapp_attachments(raw: &Value, kind: &str) -> Vec<Value> {
     let mut attachment = json!({
         "name": name,
         "mimeType": mime,
-        "size": size
+        "size": size,
+        "mediaId": clip(&pointer_text(media, "/id"), 256)
     });
     if kind == "audio" {
         attachment["voice"] = json!(true);
@@ -2245,7 +2247,8 @@ fn telegram_file(
         "name": if file_name.is_empty() { name.to_string() } else { clip(&file_name, 255) },
         "mimeType": if mime_type.is_empty() { mime.to_string() } else { clip(&mime_type, 200) },
         "size": declared,
-        "voice": voice
+        "voice": voice,
+        "fileId": clip(&pointer_text(media, "/file_id"), 256)
     });
     if let Some(source) = source {
         attachment["source"] = json!(source);
@@ -2742,7 +2745,7 @@ fn handle_approval(
                     if expired {
                         (REQUEST_EXPIRED, true)
                     } else {
-                        ("No answer was recorded for this tap.", false)
+                        ("phone.no_answer", false)
                     }
                 }
             },
@@ -2750,7 +2753,7 @@ fn handle_approval(
             _ => (ALREADY_ANSWERED, true),
         },
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
@@ -2775,7 +2778,7 @@ fn handle_choice(
         },
         _ => (REQUEST_EXPIRED, false, false),
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
@@ -2887,6 +2890,13 @@ fn format_telegram_choice_label(index: usize, label: &str, max_chars: usize) -> 
     clipped
 }
 
+fn owner_lang(store: &Store) -> Lang {
+    match main_thread(store) {
+        Some(thread) => owner_language::of_thread(store, &thread),
+        None => owner_language::of_owner(store),
+    }
+}
+
 fn main_thread(store: &Store) -> Option<String> {
     bots::main_bot(store)
         .map(|bot| doc_text(&bot, "threadId"))
@@ -2904,9 +2914,10 @@ fn answer_approval_text(
         Some(provider_message) => Some(find_approval_id(store, provider_message)?),
         None => None,
     };
+    let lang = owner_language::of_thread(store, &thread);
     let decide = |id: &str, approved: bool| {
         if approved && !sent_in_full(store, id) {
-            return Err(REVIEW_IN_NOD.to_string());
+            return Err(lang.say(REVIEW_IN_NOD, &[]));
         }
         decide_approval(store, live, id, approved)
     };
@@ -2919,9 +2930,9 @@ fn answer_approval_text(
         &decide,
     )?;
     Some(match (answered.outcome, answered.allow) {
-        (Ok(()), true) => "Approved. Nod ran the action once.".to_string(),
-        (Ok(()), false) => "Declined. Nod ran nothing.".to_string(),
-        (Err(error), _) => format!("The answer was not recorded: {error}"),
+        (Ok(()), true) => lang.say("phone.approved", &[]),
+        (Ok(()), false) => lang.say("phone.declined", &[]),
+        (Err(error), _) => lang.say("phone.not_recorded", &[("error", &error)]),
     })
 }
 
@@ -2945,19 +2956,21 @@ fn answer_channel(
         .map(|bot| doc_text(&bot, "id"))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| bots::MAIN_BOT_ID.to_string());
+    let lang = owner_lang(store);
     let mut system = bots::build_system_prompt(store, &bot_id, false);
     match super::usage::chat_limit_note(store) {
         Ok(note) => system.push_str(&note.unwrap_or_default()),
-        Err(error) => return format!("Could not answer right now: {error}"),
+        Err(error) => return lang.say("chat.cannot_answer", &[("error", &error)]),
     }
+    let title = crate::images::text_only(text);
     let call = super::usage::ModelCall {
         channel: channel.split(':').next().unwrap_or_default(),
-        ..super::usage::ModelCall::new("chat", text)
+        ..super::usage::ModelCall::new("chat", &title)
     };
     match super::usage::recorded_call(store, live, &call, &system, text) {
         Ok(answer) => answer,
-        Err(error) if error == crate::llm::DEMO => crate::llm::demo_reply(text),
-        Err(error) => format!("Could not answer right now: {error}"),
+        Err(error) if error == crate::llm::DEMO => chat::demo_reply(lang, text),
+        Err(error) => lang.say("chat.cannot_answer", &[("error", &error)]),
     }
 }
 
@@ -3143,39 +3156,178 @@ fn channel_text(input: &str) -> ChannelText {
     }
 }
 
-fn media_note(inbound: &Inbound) -> String {
-    if inbound
-        .attachments
-        .iter()
-        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true))
-    {
-        return "That file is too large for the messaging channel. Attach a smaller file in Nod."
-            .to_string();
-    }
-    "I received the file, but Nod cannot read it here yet. Attach it in Nod to send it to a task."
-        .to_string()
+fn picture_agent(url: &str) -> Result<(String, ureq::Agent), String> {
+    pinned_channel_agent(url, SEND_TIMEOUT)
 }
 
-fn safe_reply_text(reply: &str) -> String {
+fn telegram_picture_bytes(doc: &Value, file_id: &str) -> Result<Vec<u8>, String> {
+    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+        .map_err(|_| "Could not read the saved Telegram token.".to_string())?;
+    if file_id.is_empty() {
+        return Err("Telegram sent no file to download.".to_string());
+    }
+    let file = telegram_request(&token, "getFile", &json!({ "file_id": file_id }))
+        .map_err(|error| safe_error(&error, std::slice::from_ref(&token)))?;
+    let path = pointer_text(&file, "/result/file_path");
+    if path.is_empty()
+        || path.contains("..")
+        || !path
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "/._-".contains(character))
+    {
+        return Err("Telegram returned an unusable file path.".to_string());
+    }
+    let url = format!("https://api.telegram.org/file/bot{}/{path}", token.trim());
+    let (pinned_url, agent) = picture_agent(&url)?;
+    let response = agent.get(&pinned_url).call().map_err(|error| {
+        safe_error(
+            &format!("Telegram did not send the picture: {error}"),
+            std::slice::from_ref(&token),
+        )
+    })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+fn whatsapp_picture_bytes(doc: &Value, media_id: &str) -> Result<Vec<u8>, String> {
+    let token = vault::decrypt_secret(&doc_text(doc, "accessTokenEnc"))
+        .map_err(|_| "Could not read the saved WhatsApp token.".to_string())?;
+    if media_id.is_empty() || !media_id.chars().all(|character| character.is_ascii_digit()) {
+        return Err("WhatsApp sent no file to download.".to_string());
+    }
+    let secrets = std::slice::from_ref(&token);
+    let lookup = format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{media_id}");
+    let (pinned_url, agent) = picture_agent(&lookup)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not find the picture: {error}"),
+                secrets,
+            )
+        })?;
+    let found = response_json(response, "WhatsApp")?;
+    let location = pointer_text(&found, "/url");
+    if !location.starts_with("https://") {
+        return Err("WhatsApp returned an unusable download address.".to_string());
+    }
+    let (pinned_url, agent) = picture_agent(&location)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not send the picture: {error}"),
+                secrets,
+            )
+        })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+struct InboundPictures {
+    markers: Vec<String>,
+    failures: Vec<String>,
+}
+
+fn inbound_pictures(doc: &Value, inbound: &Inbound, lang: Lang) -> InboundPictures {
+    let mut found = InboundPictures {
+        markers: Vec::new(),
+        failures: Vec::new(),
+    };
+    let service = if inbound.provider == "telegram" {
+        "Telegram"
+    } else {
+        "WhatsApp"
+    };
+    let pictures: Vec<&Value> = inbound
+        .attachments
+        .iter()
+        .filter(|file| {
+            super::pictures::is_picture(file)
+                && file.get("tooLarge").and_then(Value::as_bool) != Some(true)
+        })
+        .collect();
+    for (index, file) in pictures.iter().enumerate() {
+        if index >= crate::images::PER_MESSAGE {
+            found.failures.push(lang.say_n(
+                "phone.pictures_over_limit",
+                pictures.len() - index,
+                &[("limit", &crate::images::PER_MESSAGE.to_string())],
+            ));
+            break;
+        }
+        let name = crate::images::picture_name(&pointer_text(file, "/name"));
+        let bytes = if inbound.provider == "telegram" {
+            telegram_picture_bytes(doc, &pointer_text(file, "/fileId"))
+        } else {
+            whatsapp_picture_bytes(doc, &pointer_text(file, "/mediaId"))
+        };
+        match bytes.and_then(|bytes| crate::images::prepare(&bytes)) {
+            Ok(prepared) => {
+                let caption = format!("Picture \"{name}\" the owner sent from {service}");
+                found
+                    .markers
+                    .push(crate::images::register(&prepared, &name, &caption));
+            }
+            Err(reason) => found.failures.push(lang.say(
+                "phone.picture_failed",
+                &[("name", &name), ("reason", &lang.localize(&reason))],
+            )),
+        }
+    }
+    found
+}
+
+fn media_note(lang: Lang, inbound: &Inbound) -> String {
+    let too_large = inbound
+        .attachments
+        .iter()
+        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true));
+    lang.say(
+        if too_large {
+            "phone.file_too_large"
+        } else {
+            "phone.file_received"
+        },
+        &[],
+    )
+}
+
+fn safe_reply_text(store: &Store, reply: &str) -> String {
     let safe = channel_text(reply);
     if safe.secure_action {
-        "Open Nod to continue privately.".to_string()
+        owner_lang(store).say("phone.open_privately", &[])
     } else if safe.text.is_empty() && safe.artifact {
-        "Open Nod for the file.".to_string()
+        owner_lang(store).say("phone.open_for_file", &[])
     } else {
         safe.text
     }
 }
 
-fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: &Inbound) {
+fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, inbound: &Inbound) {
     let channel = conversation_for(inbound);
-    let reply = if inbound.text.trim().is_empty() && !inbound.attachments.is_empty() {
-        media_note(inbound)
+    let pictures = inbound_pictures(doc, inbound, owner_lang(store));
+    let mut body = vec![inbound.text.clone()];
+    body.extend(pictures.markers.iter().cloned());
+    body.extend(pictures.failures.iter().map(|line| format!("[{line}]")));
+    let reply = if inbound.text.trim().is_empty()
+        && pictures.markers.is_empty()
+        && !inbound.attachments.is_empty()
+    {
+        if pictures.failures.is_empty() {
+            media_note(owner_lang(store), inbound)
+        } else {
+            pictures.failures.join(" ")
+        }
     } else {
         answer_channel(
             store,
             live,
-            &inbound.text,
+            body.join("\n").trim(),
             &channel,
             inbound.reply_to.as_deref(),
             inbound.forwarded,
@@ -3194,8 +3346,6 @@ fn settle_inbound(store: &Store, id: &str, state: &str) {
     }
 }
 
-const UNANSWERED: &str =
-    "Nod was closed or restarted before it answered this message, and did not run it again:";
 const UNANSWERED_QUOTE_CHARS: usize = 120;
 
 fn recover_inbox(store: &Store) {
@@ -3206,7 +3356,7 @@ fn recover_inbox(store: &Store) {
             continue;
         }
         let quote = clip(&pointer_text(&row, "/text"), UNANSWERED_QUOTE_CHARS);
-        let body = format!("{UNANSWERED} \"{quote}\" Send it again if you still need it.");
+        let body = owner_lang(store).say("phone.unanswered", &[("quote", &quote)]);
         let queued = QueuedReply {
             text: &body,
             keyboard: &Value::Null,
@@ -3236,6 +3386,7 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
     let Some(thread) = thread else {
         return extras;
     };
+    let lang = owner_language::of_thread(store, thread);
     if let Ok(approvals) = super::approvals::list(store, Some(thread))
         && let Some(approval) = approvals
             .iter()
@@ -3246,13 +3397,17 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
             extras.approval_id = Some(pointer_text(approval, "/id"));
             if buttons {
                 extras.keyboard = json!([[
-                    { "text": "Allow once", "callback_data": "nod:approval:yes" },
-                    { "text": "Deny", "callback_data": "nod:approval:no" }
+                    { "text": lang.say("phone.allow_once", &[]), "callback_data": "nod:approval:yes" },
+                    { "text": lang.say("phone.deny", &[]), "callback_data": "nod:approval:no" }
                 ]]);
             }
         } else {
             let title = channel_text(&pointer_text(approval, "/title")).text;
-            extras.text = format!("Approval needed: {title}\n{REVIEW_IN_NOD}");
+            extras.text = format!(
+                "{}\n{}",
+                lang.say("phone.approval_needed", &[("title", &title)]),
+                lang.say(REVIEW_IN_NOD, &[])
+            );
         }
         return extras;
     }
@@ -3281,19 +3436,25 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
 
 fn approval_block(store: &Store, approval: &Value, buttons: bool) -> Option<String> {
     let details = super::approvals::full_text(store, &pointer_text(approval, "/id"))?;
-    let mut block = format!("Approval needed: {}", pointer_text(approval, "/title"));
+    let lang = owner_language::of_thread(store, &pointer_text(approval, "/threadId"));
+    let mut block = lang.say(
+        "phone.approval_needed",
+        &[("title", &pointer_text(approval, "/title"))],
+    );
     if !details.is_empty() {
         block.push('\n');
         block.push_str(&details);
     }
     if !buttons {
-        block.push_str(
+        block.push('\n');
+        block.push_str(&lang.say(
             if pointer_text(approval, "/kind") == super::apps::APPROVED_TOOL_KIND {
-                "\nReply to this message with yes to allow it once or no to decline."
+                "phone.reply_yes_card"
             } else {
-                "\nReply yes to allow it once or no to decline. Reply to this message when more than one approval is waiting."
+                "phone.reply_yes"
             },
-        );
+            &[],
+        ));
     }
     let limit = if buttons {
         TELEGRAM_LIMIT
@@ -3319,14 +3480,15 @@ fn sent_in_full(store: &Store, approval_id: &str) -> bool {
         })
 }
 
-const REPLY_CUT: &str = "\u{2026} Open Nod for the rest.";
+const REPLY_CUT: &str = "phone.reply_cut";
 
-fn fit_reply(reply: &str, limit: usize) -> String {
+fn fit_reply(lang: Lang, reply: &str, limit: usize) -> String {
     let reply = reply.trim();
     if reply.encode_utf16().count() <= limit {
         return reply.to_string();
     }
-    let mut room = limit.saturating_sub(REPLY_CUT.encode_utf16().count());
+    let cut = lang.say(REPLY_CUT, &[]);
+    let mut room = limit.saturating_sub(cut.encode_utf16().count());
     let kept: String = reply
         .chars()
         .take_while(|character| {
@@ -3335,20 +3497,20 @@ fn fit_reply(reply: &str, limit: usize) -> String {
             fits
         })
         .collect();
-    format!("{}{REPLY_CUT}", kept.trim_end())
+    format!("{}{cut}", kept.trim_end())
 }
 
-fn reply_with_extras(reply: &str, extras: &str, limit: usize) -> String {
+fn reply_with_extras(lang: Lang, reply: &str, extras: &str, limit: usize) -> String {
     if extras.is_empty() {
-        return fit_reply(reply, limit);
+        return fit_reply(lang, reply, limit);
     }
-    let extras = fit_reply(extras, limit - REPLY_ROOM);
+    let extras = fit_reply(lang, extras, limit - REPLY_ROOM);
     let room = limit - extras.encode_utf16().count() - 2;
-    format!("{}\n\n{extras}", fit_reply(reply, room))
+    format!("{}\n\n{extras}", fit_reply(lang, reply, room))
 }
 
 fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply: &str) {
-    let reply = safe_reply_text(raw_reply);
+    let reply = safe_reply_text(store, raw_reply);
     if reply.trim().is_empty() {
         return;
     }
@@ -3359,7 +3521,7 @@ fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply:
     } else {
         WHATSAPP_LIMIT
     };
-    let body = reply_with_extras(&reply, &extras.text, limit);
+    let body = reply_with_extras(owner_lang(store), &reply, &extras.text, limit);
     if body.is_empty() {
         return;
     }
@@ -3734,7 +3896,8 @@ pub fn queue_proactive(store: &Store, message_id: &str, text: &str) {
         return;
     };
     let body = fit_reply(
-        &safe_reply_text(text),
+        owner_lang(store),
+        &safe_reply_text(store, text),
         if target.provider == "telegram" {
             TELEGRAM_LIMIT
         } else {
@@ -4657,11 +4820,17 @@ mod tests {
             assert!(extras.keyboard.is_null());
             assert_eq!(
                 extras.text,
-                format!("Approval needed: Run command\n{REVIEW_IN_NOD}")
+                format!(
+                    "Approval needed: Run command\n{}",
+                    Lang::English.say(REVIEW_IN_NOD, &[])
+                )
             );
         }
         let reply = answer_channel(&store, &live, "yes", "telegram:x", None, false);
-        assert!(reply.contains(REVIEW_IN_NOD), "{reply}");
+        assert!(
+            reply.contains(&Lang::English.say(REVIEW_IN_NOD, &[])),
+            "{reply}"
+        );
         assert_eq!(
             store.get("approvals", &id).unwrap()["status"],
             json!("pending")
@@ -4716,7 +4885,12 @@ mod tests {
         assert!(at("hidden@example.com") < at("Plan"));
         assert!(at("Plan") < at("Hello there"));
         assert!(extras.text.contains("Reply to this message with yes"));
-        let body = reply_with_extras(&"word ".repeat(2_000), &extras.text, WHATSAPP_LIMIT);
+        let body = reply_with_extras(
+            Lang::English,
+            &"word ".repeat(2_000),
+            &extras.text,
+            WHATSAPP_LIMIT,
+        );
         assert!(body.ends_with(extras.text.trim()));
     }
 
@@ -5181,11 +5355,19 @@ mod tests {
     #[test]
     fn a_long_reply_keeps_the_approval_question_and_says_it_was_cut() {
         let question = "Approval needed: send it. Reply yes to allow it once.";
-        let body = reply_with_extras(&"\u{1f600}".repeat(5_000), question, TELEGRAM_LIMIT);
+        let body = reply_with_extras(
+            Lang::English,
+            &"\u{1f600}".repeat(5_000),
+            question,
+            TELEGRAM_LIMIT,
+        );
         assert!(body.encode_utf16().count() <= TELEGRAM_LIMIT);
         assert!(body.ends_with(question));
-        assert!(body.contains(REPLY_CUT));
-        assert_eq!(reply_with_extras("Short", "", TELEGRAM_LIMIT), "Short");
+        assert!(body.contains(&Lang::English.say(REPLY_CUT, &[])));
+        assert_eq!(
+            reply_with_extras(Lang::English, "Short", "", TELEGRAM_LIMIT),
+            "Short"
+        );
     }
 
     #[test]
@@ -5214,5 +5396,160 @@ mod tests {
         crate::api::usage::test_support::reach_limit(&store);
         assert_eq!(answer(), "A short answer.");
         assert!(requests.lock().unwrap()[1].contains("$25"));
+    }
+    fn synthetic_png() -> Vec<u8> {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(60, 40, |x, y| {
+            image::Rgb([x as u8, y as u8, 90])
+        }));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn mock_routes(
+        routes: Vec<(&'static str, &'static str, Vec<u8>)>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        PROVIDER_MOCK.with(|mock| *mock.borrow_mut() = Some(base));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        thread::spawn(move || {
+            for _ in 0..routes.len() {
+                let Ok(Some(request)) = server.recv_timeout(StdDuration::from_secs(5)) else {
+                    return;
+                };
+                let url = request.url().to_string();
+                log.lock().unwrap().push(url.clone());
+                let found = routes.iter().find(|(path, _, _)| url.contains(path));
+                let response = match found {
+                    Some((_, kind, body)) => tiny_http::Response::from_data(body.clone())
+                        .with_header(tiny_http::Header::from_bytes("Content-Type", *kind).unwrap()),
+                    None => tiny_http::Response::from_data(Vec::new()).with_status_code(404),
+                };
+                let _ = request.respond(response);
+            }
+        });
+        seen
+    }
+
+    fn picture_message(provider: &str, file: Value) -> Inbound {
+        Inbound {
+            provider: provider.to_string(),
+            attachments: vec![file],
+            ..queued_target()
+        }
+    }
+
+    #[test]
+    fn a_telegram_photo_is_downloaded_resized_and_handed_to_the_model_as_outside_content() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "photo.jpg", "mimeType": "image/jpeg", "size": 900, "fileId": "AgAD-1" }),
+        );
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.markers.len(), 1);
+        let picture = crate::images::openai_content(&found.markers[0]);
+        assert_eq!(picture[0]["type"], "text");
+        assert!(
+            picture[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("the owner sent from Telegram")
+        );
+        assert_eq!(picture[1]["type"], "image_url");
+        let urls = seen.lock().unwrap().clone();
+        assert!(urls[0].ends_with("/getFile"));
+        assert!(urls[1].contains("/file/bot") && urls[1].ends_with("photos/file_1.jpg"));
+    }
+
+    #[test]
+    fn a_whatsapp_image_is_looked_up_then_downloaded_with_the_saved_token() {
+        let store = Store::open_in_memory().unwrap();
+        configure_whatsapp(&store);
+        let doc = config(&store, "whatsapp").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/v25.0/9988",
+                "application/json",
+                br#"{"url":"https://graph.facebook.com/media/blob-9988"}"#.to_vec(),
+            ),
+            ("/media/blob-9988", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "whatsapp",
+            json!({ "name": "image.jpg", "mimeType": "image/jpeg", "size": 900, "mediaId": "9988" }),
+        );
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.markers.len(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_picture_the_channel_cannot_deliver_is_reported_with_its_reason_not_sent_blind() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let mut heic = vec![0, 0, 0, 24];
+        heic.extend_from_slice(b"ftypheic");
+        heic.extend_from_slice(&[0; 32]);
+        mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_2.heic"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/heic", heic),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "IMG_1.heic", "mimeType": "image/heic", "size": 900, "fileId": "AgAD-2" }),
+        );
+        let found = inbound_pictures(&doc, &inbound, Lang::English);
+        assert!(found.markers.is_empty());
+        assert!(
+            found.failures[0].contains("no HEIC reader"),
+            "{:?}",
+            found.failures
+        );
+        let arabic = Lang::Arabic.localize(crate::images::HEIC_NOTE);
+        assert!(
+            arabic.contains("HEIC") && arabic != crate::images::HEIC_NOTE,
+            "{arabic}"
+        );
+        let tiny = picture_message(
+            "telegram",
+            json!({ "name": "huge.png", "mimeType": "image/png", "size": 1, "tooLarge": true, "fileId": "x" }),
+        );
+        let skipped = inbound_pictures(&doc, &tiny, Lang::English);
+        assert!(skipped.markers.is_empty() && skipped.failures.is_empty());
+        let unsafe_path = mock_routes(vec![(
+            "/getFile",
+            "application/json",
+            br#"{"ok":true,"result":{"file_path":"../etc/passwd"}}"#.to_vec(),
+        )]);
+        let blocked = inbound_pictures(
+            &doc,
+            &picture_message(
+                "telegram",
+                json!({ "name": "a.png", "mimeType": "image/png", "size": 1, "fileId": "AgAD-3" }),
+            ),
+            Lang::English,
+        );
+        assert!(blocked.failures[0].contains("unusable file path"));
+        assert_eq!(unsafe_path.lock().unwrap().len(), 1);
     }
 }

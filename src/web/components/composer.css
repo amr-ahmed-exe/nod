@@ -163,3 +163,24 @@
     animation: none;
   }
 }
+
+.composer-file-thumbnail {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+@media (max-width: 480px), (pointer: coarse) {
+  .composer-file-thumbnail {
+    width: 32px;
+    height: 32px;
+  }
+
+  .composer-file-remove,
+  .composer-file-retry {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}

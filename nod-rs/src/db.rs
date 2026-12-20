@@ -15,6 +15,7 @@ pub struct Store {
     pub directory: PathBuf,
     schema: Option<String>,
     url: String,
+    pub health: crate::api::model_health::Book,
 }
 
 pub struct TurnLease {
@@ -165,9 +166,18 @@ impl Store {
             directory,
             schema,
             url: url.clone(),
+            health: Default::default(),
         };
         store.init_schema()?;
         Ok(store)
+    }
+
+    pub fn cache_scope(&self) -> String {
+        format!(
+            "{}|{}",
+            self.directory.display(),
+            self.schema.as_deref().unwrap_or_default()
+        )
     }
 
     fn connect(&self) -> Result<Client, String> {

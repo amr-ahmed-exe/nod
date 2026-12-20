@@ -10461,14 +10461,24 @@ pub(super) mod tests {
             text(&discoveries[0], "linkHash"),
             sha256_hex(url.as_bytes())
         );
-        let attached = crate::api::manage_apps::attach("Sign in with the button.", &cards);
+        let attached = crate::api::manage_apps::attach(
+            crate::api::locale::Lang::English,
+            "Sign in with the button.",
+            &cards,
+        );
         assert_eq!(
             attached,
             format!("Sign in with the button.\n\n[Connect Gmail](<{url}>)")
         );
         let said = format!("Use [Connect Gmail](<{url}>) please");
-        assert_eq!(crate::api::manage_apps::attach(&said, &cards), said);
-        assert!(crate::api::manage_apps::attach("", &cards).contains(&url));
+        assert_eq!(
+            crate::api::manage_apps::attach(crate::api::locale::Lang::English, &said, &cards),
+            said
+        );
+        assert!(
+            crate::api::manage_apps::attach(crate::api::locale::Lang::English, "", &cards)
+                .contains(&url)
+        );
 
         proxy_app(&store, MINE, "gmail");
         let (again, _, more) = app_call(

@@ -399,7 +399,7 @@ fn ask_in_time(
         let outcome = super::super::usage::background_call(
             &store,
             &live,
-            &super::super::usage::ModelCall::new("memory", "Recall memory for a message"),
+            &super::super::usage::ModelCall::new("memory", "Recall memory for a message").light(),
             &instructions,
             &input,
         );

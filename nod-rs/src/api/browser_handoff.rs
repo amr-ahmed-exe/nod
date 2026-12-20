@@ -19,6 +19,29 @@ pub const NOTE_TO_MODEL: &str = "The owner now has the private browser and sees 
 pub const TOO_LONG: &str = "The handoff instruction is longer than 600 characters. Shorten it.";
 pub const EMPTY_AFTER_CLEAN: &str = "The handoff instruction held only links, so nothing was left to show. Write it in plain words without addresses.";
 
+const SCREENS: &str = "browser_secret_screens";
+pub const SCREEN_WITHHELD: &str = "\n[The picture of the private browser screen was not sent to the model: a sign-in or a handoff may have left a password or code field in view. Take a snapshot instead, or open the page again.]";
+
+pub fn mark_secret_screen(store: &Store, thread: &str) {
+    let _ = store.put(SCREENS, thread, &json!({ "id": thread, "at": iso_now() }));
+}
+
+pub fn clear_secret_screen(store: &Store, thread: &str) {
+    if store.exists(SCREENS, thread) {
+        store.delete(SCREENS, thread);
+    }
+}
+
+pub fn screen_for_model(store: &Store, thread: &str, result: &mut ToolExecResult) {
+    if store.exists(SCREENS, thread) {
+        if !result.is_error {
+            result.content.push_str(SCREEN_WITHHELD);
+        }
+        return;
+    }
+    super::pictures::browser_screen(store, result);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ending {
     Superseded,
@@ -192,6 +215,7 @@ pub fn tool(call: &Call<'_>) -> ToolExecResult {
     if let Err(error) = runtime.browser_hold(&bot, call.thread, true) {
         return super::browser::bridge_tool_failure(error);
     }
+    mark_secret_screen(call.store, call.thread);
     turn_pause::set(
         call.turn_id,
         PendingPause {
@@ -620,6 +644,86 @@ mod tests {
                 .iter()
                 .all(|message| message["nodNote"] != json!(true))
         );
+    }
+
+    fn screen(rig: &Rig) -> ToolExecResult {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(60, 40, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, 7])
+        }));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let id = rig.store.put_blob(png.get_ref()).unwrap();
+        let artifact = json!({
+            "id": id, "name": "browser-ab12.png", "mimeType": "image/png",
+            "size": png.get_ref().len(), "url": format!("/api/artifacts/{id}")
+        });
+        rig.store.put("artifacts", &id, &artifact).unwrap();
+        ToolExecResult {
+            content: json!({ "ok": true, "attachment": artifact }).to_string(),
+            is_error: false,
+        }
+    }
+
+    #[test]
+    fn a_screen_after_a_handoff_or_a_sign_in_never_reaches_the_model_until_the_page_is_opened_again()
+     {
+        let rig = Rig::new("https://example.com");
+        let thread = main_thread(&rig);
+        let mut plain = screen(&rig);
+        screen_for_model(&rig.store, &thread, &mut plain);
+        assert_eq!(crate::images::count(&plain.content), 1);
+
+        let (_, _) = ask(&rig, &thread);
+        let mut during = screen(&rig);
+        screen_for_model(&rig.store, &thread, &mut during);
+        assert_eq!(
+            crate::images::count(&during.content),
+            0,
+            "{}",
+            during.content
+        );
+        assert!(during.content.contains("not sent to the model"));
+        assert!(during.content.contains("browser-ab12.png"));
+
+        let owner_done = rig
+            .store
+            .all("browser_handoffs")
+            .into_iter()
+            .next()
+            .unwrap();
+        let turn = text(&owner_done, "id");
+        assert_eq!(
+            rig.post("/api/browser-handoff/done", json!({ "turnId": turn }))
+                .status,
+            200
+        );
+        settled(&rig, &thread);
+        let mut after = screen(&rig);
+        screen_for_model(&rig.store, &thread, &mut after);
+        assert_eq!(crate::images::count(&after.content), 0);
+
+        let other = "another-thread";
+        let mut elsewhere = screen(&rig);
+        screen_for_model(&rig.store, other, &mut elsewhere);
+        assert_eq!(crate::images::count(&elsewhere.content), 1);
+
+        rig.runtime.force_ready_for_test();
+        let mut args = Vec::new();
+        let mut notes = Vec::new();
+        let opened = super::super::browser::tool(
+            &rig.live,
+            &rig.store,
+            &thread,
+            &json!({ "action": "open", "url": "https://example.com/next" }),
+            "open it",
+            false,
+            &mut args,
+            &mut notes,
+        );
+        assert!(!opened.is_error, "{}", opened.content);
+        let mut fresh = screen(&rig);
+        screen_for_model(&rig.store, &thread, &mut fresh);
+        assert_eq!(crate::images::count(&fresh.content), 1);
     }
 
     #[test]
