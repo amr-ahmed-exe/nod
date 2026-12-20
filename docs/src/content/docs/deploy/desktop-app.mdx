@@ -127,9 +127,9 @@ flowchart TD
 
 Restarting stops a running reply, scheduled task or background check. Queued messages, schedules and app checks resume. Nod reopens with the same window size and place, the same page, such as Chat or Usage, and any unsent text in the message box. If that place is no longer on a connected display, the window opens at its default size instead.
 
-An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database. If the runtime changed, Nod imports the new archive after restart; the private computer's data stays in its disk.
+An app update keeps the profile, keys and private computer. The in-app updater replaces only the Nod program. It never replaces the runtime archive, which holds both the workspace image and the private browser image, so a new Nod can run on the images you already have. They change only when you install Nod again with the new `nod-Setup-x64.exe`, which imports the new runtime archive without resetting the database; the private computer's data stays in its disk.
 
-An app update does not replace the private browser image you already have. Features that run inside that image reach you only when you install Nod again with the new `nod-Setup-x64.exe`, and your data stays. Until then Nod refuses a saved sign-in, types nothing, and says to install again; handoff, downloads and uploads keep working.
+Features that run inside an image reach you only after that install. The Arabic PDF fonts are in the workspace image. The check before a saved sign-in is in the browser image: until you install again, Nod refuses a saved sign-in, types nothing and says to install again, while handoff, downloads and uploads keep working.
 
 A newer Nod build shows an in-app notice when an update finishes downloading. It names the version and offers **Restart to update** or **Later**. **Release notes** opens that version's GitHub release page. **Later** hides the notice for that version during the current app session; **Restart to update** stays in the menu. During restart, Nod shows **Updating Nod…** and opens again where you left it.
 
