@@ -3892,6 +3892,7 @@ where
         Some(begin_turn(store, thread)?)
     };
     let phone = super::phone_turn::is_phone(store, turn_id);
+    let limited = super::phone_turn::limited(store, turn_id, schedule_id);
     let system_prompt = system_prompt.map(|system| {
         let mut state = super::turn_state::with_state(store, thread, turn_id, system);
         if phone {
@@ -3928,7 +3929,7 @@ where
     {
         tools.push(super::sign_in::spec());
     }
-    if phone {
+    if limited {
         super::phone_turn::limit(&mut tools);
     }
     let limited_prompt =
@@ -4113,14 +4114,14 @@ where
         thread,
     };
     let refused = |req: &crate::llm::ToolCallRequest, outside: bool| {
+        if limited && let Some(reason) = super::phone_turn::refusal(&req.name, &req.arguments) {
+            return Some(tool_error(reason));
+        }
         if !offered.contains(&req.name) {
             return Some(tool_error(format!(
                 "'{}' is not one of the tools offered in this turn. It did not run.",
                 req.name
             )));
-        }
-        if phone && req.name == "browser" && super::phone_turn::refuses_action(&req.arguments) {
-            return Some(tool_error(super::phone_turn::UPLOAD_REFUSED));
         }
         if req.name == "browser"
             && !req.arguments["action"]
@@ -4187,6 +4188,7 @@ where
             thread,
             bot_id,
             owner_prompt,
+            limited,
             args: &req.arguments,
         }),
         "task" if owner_started && !is_schedule_run => {
@@ -4196,6 +4198,7 @@ where
                 thread,
                 bot_id,
                 owner_prompt,
+                limited,
                 args: &req.arguments,
             });
             if super::task_handoff::started(&result) {
@@ -4453,10 +4456,11 @@ where
                     thread,
                     covered,
                     super::schedules::is_affirmative_reply(owner_prompt),
+                    limited,
                     &req.arguments,
                 ),
                 "schedule_update" => {
-                    super::schedules::update_tool(store, live, thread, covered, &req.arguments)
+                    super::schedules::update_tool(store, live, thread, covered, limited, &req.arguments)
                 }
                 "schedule_pause" => super::schedules::pause_tool(
                     store,

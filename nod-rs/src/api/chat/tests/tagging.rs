@@ -509,6 +509,7 @@ fn stop_stops_a_tagged_task_alone_or_by_bot_and_a_stopped_task_makes_no_model_ca
             thread: "chat-thread",
             bot_id,
             owner_prompt: "stop it",
+            limited: false,
             args: &json!({ "action": "stop", "botId": who }),
         })
     };

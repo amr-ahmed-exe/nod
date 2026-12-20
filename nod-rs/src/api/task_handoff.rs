@@ -305,6 +305,7 @@ pub struct Call<'a> {
     pub thread: &'a str,
     pub bot_id: &'a str,
     pub owner_prompt: &'a str,
+    pub limited: bool,
     pub args: &'a Value,
 }
 
@@ -427,6 +428,10 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         "createdAt": now,
         "updatedAt": now
     });
+    let mut task = task;
+    if call.limited {
+        task["limited"] = json!(true);
+    }
     let turn = json!({
         "id": turn_id,
         "owner": super::OWNER,
@@ -832,6 +837,9 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         };
         task["brief"] = json!(with_note(&text(&task, "brief"), &note));
         task["updatedAt"] = json!(iso_now());
+        if call.limited {
+            task["limited"] = json!(true);
+        }
         if busy {
             let earlier = text(&task, PENDING_REPLY);
             task[PENDING_REPLY] = json!(format!("{earlier}\n{request}").trim());
@@ -1322,6 +1330,7 @@ mod tests {
             thread: "chat-thread",
             bot_id: bots::MAIN_BOT_ID,
             owner_prompt: "Research the flight options",
+            limited: false,
             args: &args,
         })
     }

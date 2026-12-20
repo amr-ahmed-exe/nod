@@ -731,4 +731,28 @@ mod tests {
         assert!(!env.iter().any(|(key, _)| key == "NOD_AUTH_TOKEN"));
         assert!(!env.iter().any(|(key, _)| key == "COMPOSIO_API_KEY"));
     }
+
+    #[test]
+    fn the_vault_keys_never_reach_the_container_runtime_or_the_sandbox() {
+        let values = [
+            ("PATH".to_string(), "/usr/bin".to_string()),
+            (
+                "NOD_VAULT_KEY".to_string(),
+                "synthetic-vault-key".to_string(),
+            ),
+            (
+                "NOD_NEW_VAULT_KEY".to_string(),
+                "synthetic-new-vault-key".to_string(),
+            ),
+        ];
+        let env = server_environment_from(values.into_iter());
+        assert!(env.iter().all(|(key, _)| !key.contains("VAULT_KEY")));
+        assert!(
+            SERVER_ENVIRONMENT
+                .iter()
+                .all(|name| !name.starts_with("NOD_"))
+        );
+        let options = super::super::registries::container_options("synthetic").join(" ");
+        assert!(!options.contains("VAULT_KEY"));
+    }
 }

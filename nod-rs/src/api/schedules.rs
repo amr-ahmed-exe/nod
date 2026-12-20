@@ -1434,6 +1434,7 @@ pub struct NewSchedule<'a> {
     pub time_zone: Option<&'a str>,
     pub paused: bool,
     pub default_key: Option<&'a str>,
+    pub limited: bool,
 }
 
 pub struct Created {
@@ -1460,6 +1461,7 @@ pub fn create_from_chat(
             time_zone: None,
             paused: false,
             default_key: None,
+            limited: false,
         },
     )
     .map(|created| created.view)
@@ -1523,6 +1525,9 @@ pub fn create_scheduled(
     });
     if let Some(key) = input.default_key {
         schedule["defaultKey"] = json!(key);
+    }
+    if input.limited {
+        schedule["limited"] = json!(true);
     }
     schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
     store.put("schedules", &id, &schedule).ok()?;
@@ -1713,7 +1718,7 @@ impl ScheduleArgs {
         }
     }
 
-    fn new_schedule<'a>(&'a self, default_key: Option<&'a str>) -> NewSchedule<'a> {
+    fn new_schedule<'a>(&'a self, default_key: Option<&'a str>, limited: bool) -> NewSchedule<'a> {
         NewSchedule {
             title: &self.title,
             cron: &self.cron,
@@ -1722,6 +1727,7 @@ impl ScheduleArgs {
             time_zone: self.time_zone.as_deref(),
             paused: self.paused,
             default_key,
+            limited,
         }
     }
 }
@@ -1908,6 +1914,7 @@ pub fn create_tool(
     thread: &str,
     covered: bool,
     brief_reply: bool,
+    limited: bool,
     args: &Value,
 ) -> crate::llm::ToolExecResult {
     let parsed = match clean_schedule_args(args) {
@@ -1932,7 +1939,7 @@ pub fn create_tool(
             .then_some("morning-brief");
     let title = parsed.title.clone();
     if covered || (brief_reply && default_key.is_some()) {
-        return match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
+        return match create_scheduled(store, live, &parsed.new_schedule(default_key, limited)) {
             Some(created) => created_result(created),
             None => tool_error("The schedule was not saved."),
         };
@@ -1975,7 +1982,8 @@ pub fn create_tool(
             "runAt": parsed.run_at,
             "timeZone": zone_name,
             "paused": parsed.paused,
-            "defaultKey": default_key
+            "defaultKey": default_key,
+            "limited": limited
         }),
     )
 }
@@ -1989,7 +1997,8 @@ pub fn create_approved(store: &Store, live: &crate::server::Live, action: &Value
         && parsed.run_at.is_none()
         && is_daily(&parsed.cron))
     .then_some("morning-brief");
-    match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
+    let limited = action.get("limited").and_then(Value::as_bool) == Some(true);
+    match create_scheduled(store, live, &parsed.new_schedule(default_key, limited)) {
         Some(created) => json!({
             "ok": true,
             "reused": created.reused,
@@ -2279,6 +2288,7 @@ pub fn update_tool(
     live: &crate::server::Live,
     thread: &str,
     covered: bool,
+    limited: bool,
     args: &Value,
 ) -> crate::llm::ToolExecResult {
     let schedule = match find_schedule(store, &text(args, "schedule")) {
@@ -2313,7 +2323,7 @@ pub fn update_tool(
         let result = update_approved(
             store,
             live,
-            &json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+            &json!({ "scheduleId": id, "changes": Value::Object(changes), "limited": limited }),
         );
         let failed = result.get("ok").and_then(Value::as_bool) != Some(true);
         return tool_text(result, failed);
@@ -2345,7 +2355,7 @@ pub fn update_tool(
             summary: &lang.say("approval.schedule.update_summary", &[("title", &title)]),
             preview: &preview.join("\n"),
         },
-        json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+        json!({ "scheduleId": id, "changes": Value::Object(changes), "limited": limited }),
     )
 }
 
@@ -2370,6 +2380,9 @@ pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value
     };
     for (key, value) in &changes {
         schedule[key] = value.clone();
+    }
+    if action.get("limited").and_then(Value::as_bool) == Some(true) {
+        schedule["limited"] = json!(true);
     }
     if text(&schedule, "kind") == "recurring"
         && let Err(error) = validate_cron(&text(&schedule, "cron"), &text(&schedule, "timeZone"))
@@ -3071,7 +3084,7 @@ mod tests {
         seed(&store);
         let live = Live::default();
         let args = json!({ "title": "Morning", "prompt": "Brief me", "cron": "0 8 * * *" });
-        let first = create_tool(&store, &live, "t", true, false, &args);
+        let first = create_tool(&store, &live, "t", true, false, false, &args);
         let first: Value = serde_json::from_str(&first.content).unwrap();
         assert_eq!(first["reused"], json!(false));
         let again = create_tool(
@@ -3079,6 +3092,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             false,
             &json!({ "title": "morning", "prompt": "Other", "cron": "0 9 * * *" }),
         );
@@ -3109,6 +3123,7 @@ mod tests {
             "t",
             true,
             false,
+            false,
             &json!({ "title": "Invoice check", "prompt": "Check for a reply", "runAt": at }),
         );
         assert!(!saved.is_error, "{}", saved.content);
@@ -3124,13 +3139,14 @@ mod tests {
             json!({ "title": "Both", "prompt": "Check", "runAt": at, "cron": "0 9 * * *" }),
             json!({ "title": "Bad", "prompt": "Check", "runAt": "next tuesday" }),
         ] {
-            assert!(create_tool(&store, &live, "t", true, false, &args).is_error);
+            assert!(create_tool(&store, &live, "t", true, false, false, &args).is_error);
         }
 
         let asked = create_tool(
             &store,
             &live,
             "t",
+            false,
             false,
             false,
             &json!({ "title": "Follow up", "prompt": "Check again", "runAt": at }),
@@ -3160,7 +3176,7 @@ mod tests {
         let live = Live::default();
         for title in ["Morning", "Evening"] {
             let args = json!({ "title": title, "prompt": "Brief me", "cron": "0 8 * * *" });
-            create_tool(&store, &live, "t", true, false, &args);
+            create_tool(&store, &live, "t", true, false, false, &args);
         }
         let asked = pause_tool(&store, &live, "t", false, &json!({ "schedule": "Morning" }));
         let asked: Value = serde_json::from_str(&asked.content).unwrap();
@@ -3173,6 +3189,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             &json!({ "schedule": "Evening", "title": "morning" }),
         );
         assert!(duplicate.is_error, "{}", duplicate.content);
@@ -3181,6 +3198,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             &json!({ "schedule": "Evening", "prompt": "x".repeat(MAX_PROMPT + 1) }),
         );
         assert!(long.is_error, "{}", long.content);
@@ -3204,7 +3222,7 @@ mod tests {
         assert!(is_affirmative_reply("Yes please!"));
         assert!(!is_affirmative_reply("Delete everything"));
         let args = json!({ "title": "Morning brief", "prompt": "Brief me", "cron": "0 8 * * *" });
-        let saved = create_tool(&store, &live, "t", false, true, &args);
+        let saved = create_tool(&store, &live, "t", false, true, false, &args);
         let saved: Value = serde_json::from_str(&saved.content).unwrap();
         assert_eq!(saved["ok"], json!(true), "{saved}");
         assert_eq!(

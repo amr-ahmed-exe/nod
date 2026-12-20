@@ -916,7 +916,8 @@ mod tests {
             "prompt": "Check the price of the flight",
             "cron": "0 9,17 * * 1-5"
         });
-        let asked = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        let asked =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, false, &args);
         assert!(!asked.is_error, "{}", asked.content);
         let payload: Value = serde_json::from_str(&asked.content).unwrap();
         assert_eq!(payload["status"], "approval_required");
@@ -936,7 +937,8 @@ mod tests {
                 .contains("Every weekday at 9:00 AM and 5:00 PM")
         );
 
-        let again = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        let again =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, false, &args);
         let again: Value = serde_json::from_str(&again.content).unwrap();
         assert_eq!(again["approvalId"], payload["approvalId"]);
 
@@ -960,8 +962,15 @@ mod tests {
         assert_eq!(store.all("schedules").len(), 1);
 
         let declined_args = json!({ "title": "Declined", "prompt": "Never", "cron": "0 7 * * *" });
-        let declined =
-            schedules::create_tool(&store, &live, "thread-plain", false, false, &declined_args);
+        let declined = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            false,
+            false,
+            false,
+            &declined_args,
+        );
         let declined: Value = serde_json::from_str(&declined.content).unwrap();
         let decline_path = format!(
             "/api/approvals/{}/decision",
@@ -985,6 +994,7 @@ mod tests {
             "thread-plain",
             true,
             false,
+            false,
             &json!({ "title": "Two\nlines", "prompt": "x", "cron": "0 7 * * *" }),
         );
         assert!(multiline.is_error);
@@ -994,9 +1004,36 @@ mod tests {
             "thread-plain",
             true,
             false,
+            false,
             &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
         );
         assert!(hidden.is_error);
+    }
+
+    #[test]
+    fn a_schedule_approved_after_a_phone_request_keeps_the_phone_limits() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let args = json!({ "title": "Weekly", "prompt": "Run echo hi", "cron": "0 9 * * 1" });
+        let asked =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, true, &args);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let decided = dispatch(&request_ctx(
+            "POST",
+            &format!("/api/approvals/{approval_id}/decision"),
+            &HashMap::new(),
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(decided.status, 200, "{:?}", decided.body);
+        let saved = store.all("schedules");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["limited"], json!(true));
     }
 
     fn answer_text(ctx: &Ctx, thread: &str, message: &str) -> Option<Result<Value, (u16, String)>> {

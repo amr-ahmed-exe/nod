@@ -1,11 +1,9 @@
 use crate::db::Store;
-use crate::util::{base64_decode, base64_encode, iso_now, secure_random_bytes, uuid};
+use crate::util::{base64_decode, base64_encode, iso_now, secure_random_bytes};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 pub const KEY_VARIABLE: &str = "NOD_VAULT_KEY";
@@ -238,32 +236,57 @@ fn plain_secret(text: &str) -> bool {
     !text.is_empty() && !is_sealed(text) && !text.starts_with("dpapi:")
 }
 
-struct Found {
+struct Sealed {
     location: String,
-    field: String,
-    value: String,
+    plain: String,
+    sealed: String,
+}
+
+fn verify_sealed(key: &Key, entries: &[Sealed]) -> Result<(), String> {
+    for entry in entries {
+        match open_with(key, &entry.sealed) {
+            Ok(opened) if opened == entry.plain => {}
+            Ok(_) => {
+                return Err(format!(
+                    "A secret in {} opened to a different value than the one Nod sealed. Nod changed nothing.",
+                    entry.location
+                ));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "A secret in {} could not be opened again after sealing: {error} Nod changed nothing.",
+                    entry.location
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn seal_existing(store: &Store, key: &Key) -> Result<(), String> {
-    let found: RefCell<Vec<Found>> = RefCell::new(Vec::new());
+    let entries: RefCell<Vec<Sealed>> = RefCell::new(Vec::new());
     let record = record_for(key, 1)?;
+    let seal_plain = |location: &str, text: &mut String| -> Result<(), String> {
+        let sealed = seal_with(key, 1, text)?;
+        entries.borrow_mut().push(Sealed {
+            location: location.to_string(),
+            plain: std::mem::replace(text, sealed.clone()),
+            sealed,
+        });
+        Ok(())
+    };
     let sealed = store.rewrite_json(
         PLAIN_PATTERN,
         (RECORD, &record),
         |location, body| {
             if let Value::String(text) = body {
                 if location == REQUEST_KEY && plain_secret(text) {
-                    found.borrow_mut().push(Found {
-                        location: location.to_string(),
-                        field: String::new(),
-                        value: text.clone(),
-                    });
-                    *text = seal_with(key, 1, text)?;
+                    seal_plain(location, text)?;
                     return Ok(true);
                 }
                 return Ok(false);
             }
-            walk_encrypted(body, &mut |field, text| {
+            walk_encrypted(body, &mut |_, text| {
                 if is_sealed(text) {
                     open_with(key, text).map_err(|_| {
                         format!("{KEY_VARIABLE} cannot open a value already sealed in {location}. Nod changed nothing.")
@@ -273,105 +296,18 @@ fn seal_existing(store: &Store, key: &Key) -> Result<(), String> {
                 if !plain_secret(text) {
                     return Ok(false);
                 }
-                found.borrow_mut().push(Found {
-                    location: location.to_string(),
-                    field: field.to_string(),
-                    value: text.clone(),
-                });
-                *text = seal_with(key, 1, text)?;
+                seal_plain(location, text)?;
                 Ok(true)
             })
         },
-        || {
-            let entries = found.borrow();
-            if entries.is_empty() {
-                return Ok(());
-            }
-            let path = write_backup(&store.directory, &entries)?;
-            eprintln!(
-                "[Vault] Wrote a private backup of {} plain secrets to {}. Only the server account can read it. Nod seals them with {KEY_VARIABLE} (key version 1) when this start finishes. Keep {KEY_VARIABLE} apart from backups, and delete the file once you have checked that the server works.",
-                entries.len(),
-                path.display()
-            );
-            Ok(())
-        },
+        || verify_sealed(key, &entries.borrow()),
     )?;
     if sealed > 0 {
         eprintln!(
-            "[Vault] Sealed the saved secrets in {sealed} records with {KEY_VARIABLE} (key version 1)."
+            "[Vault] Sealed the saved secrets in {sealed} records with {KEY_VARIABLE} (key version 1). Every sealed value was opened again and matched its source before the change was saved. Database backups taken before this start still hold the plain values."
         );
     }
     Ok(())
-}
-
-fn write_backup(directory: &Path, entries: &[Found]) -> Result<PathBuf, String> {
-    let folder = directory.join("vault");
-    create_private_directory(&folder)?;
-    let stamp = iso_now().replace([':', '.'], "-");
-    let path = folder.join(format!(
-        "plain-secrets-backup-{stamp}-{}.json",
-        &uuid()[..8]
-    ));
-    let document = json!({
-        "createdAt": iso_now(),
-        "note": "Plain copies of the secrets Nod sealed with NOD_VAULT_KEY at its first start with a key. Keep this file private. Delete it once the server works.",
-        "secrets": entries.iter().map(|entry| json!({
-            "location": entry.location,
-            "field": entry.field,
-            "value": entry.value
-        })).collect::<Vec<Value>>()
-    });
-    let mut file = create_private_file(&path)?;
-    file.write_all(document.to_string().as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("Could not write the backup of the plain secrets: {error}"))?;
-    Ok(path)
-}
-
-#[cfg(unix)]
-fn create_private_directory(folder: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-        .map_err(|error| format!("Could not create the private Vault folder: {error}"))?;
-    let mode = std::fs::metadata(folder)
-        .map_err(|error| format!("Could not check the private Vault folder: {error}"))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).map_err(
-            |error| format!("The Vault folder is readable by other accounts and could not be made private: {error}"),
-        )?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn create_private_directory(folder: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(folder)
-        .map_err(|error| format!("Could not create the private Vault folder: {error}"))
-}
-
-#[cfg(unix)]
-fn create_private_file(path: &Path) -> Result<std::fs::File, String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|error| format!("Could not create the backup of the plain secrets: {error}"))
-}
-
-#[cfg(not(unix))]
-fn create_private_file(path: &Path) -> Result<std::fs::File, String> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| format!("Could not create the backup of the plain secrets: {error}"))
 }
 
 pub fn rotate(store: &Store, old: &str, new: &str) -> Result<usize, String> {
@@ -409,6 +345,8 @@ pub fn rotate(store: &Store, old: &str, new: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::uuid;
+    use std::path::PathBuf;
 
     const KEY_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
     const KEY_B: &str = "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=";
@@ -494,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_start_with_a_key_backs_up_then_seals_every_plain_secret_once() {
+    fn the_first_start_with_a_key_seals_every_plain_secret_once_and_writes_no_plain_copy() {
         let (store, _scratch) = secrets_store();
         let ready = prepare(&store, Some(KEY_A)).unwrap().unwrap();
         assert_eq!(ready.version, 1);
@@ -521,42 +459,7 @@ mod tests {
             open_with(&a, request.as_str().unwrap()).unwrap(),
             "request-key-plain"
         );
-        let backups: Vec<_> = std::fs::read_dir(store.directory.join("vault"))
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|file| {
-                file.file_name()
-                    .to_string_lossy()
-                    .starts_with("plain-secrets-backup-")
-            })
-            .collect();
-        assert!(!backups.is_empty());
-        let newest = backups
-            .iter()
-            .max_by_key(|file| file.metadata().unwrap().modified().unwrap())
-            .unwrap();
-        let saved = std::fs::read_to_string(newest.path()).unwrap();
-        for plain in [
-            "123:plain-token",
-            "sk-plain",
-            "sk-model",
-            "request-key-plain",
-        ] {
-            assert!(saved.contains(plain), "{plain}");
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(newest.metadata().unwrap().permissions().mode() & 0o077, 0);
-            assert_eq!(
-                std::fs::metadata(store.directory.join("vault"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o077,
-                0
-            );
-        }
+        assert!(!store.directory.join("vault").exists());
         let again = prepare(&store, Some(KEY_A)).unwrap().unwrap();
         assert_eq!(again.version, 1);
         assert_eq!(
@@ -661,5 +564,57 @@ mod tests {
                 .unwrap_err()
                 .contains("nothing to rotate")
         );
+    }
+
+    #[test]
+    fn a_sealed_value_that_does_not_open_to_its_source_stops_the_save() {
+        let a = key(KEY_A);
+        let good = Sealed {
+            location: "docs/channels/tg".to_string(),
+            plain: "token".to_string(),
+            sealed: seal_with(&a, 1, "token").unwrap(),
+        };
+        assert!(verify_sealed(&a, std::slice::from_ref(&good)).is_ok());
+        let different = Sealed {
+            location: "docs/channels/tg".to_string(),
+            plain: "other".to_string(),
+            sealed: good.sealed.clone(),
+        };
+        let error = verify_sealed(&a, &[different]).unwrap_err();
+        assert!(error.contains("docs/channels/tg") && error.contains("different value"));
+        let broken = Sealed {
+            location: "settings/vault_request_key".to_string(),
+            plain: "token".to_string(),
+            sealed: "nod:v1:k1:AAAA".to_string(),
+        };
+        assert!(
+            verify_sealed(&a, &[broken])
+                .unwrap_err()
+                .contains("could not be opened")
+        );
+    }
+
+    #[test]
+    fn a_failed_verification_rolls_every_change_back() {
+        let (store, _scratch) = secrets_store();
+        let before = store.get("channels", "tg").unwrap();
+        let record = json!({ "version": 1 });
+        let result = store.rewrite_json(
+            PLAIN_PATTERN,
+            (RECORD, &record),
+            |_, body| {
+                walk_encrypted(body, &mut |_, text| {
+                    if plain_secret(text) {
+                        *text = "changed".to_string();
+                        return Ok(true);
+                    }
+                    Ok(false)
+                })
+            },
+            || Err("verification failed".to_string()),
+        );
+        assert_eq!(result.unwrap_err(), "verification failed");
+        assert_eq!(store.get("channels", "tg").unwrap(), before);
+        assert!(store.try_setting(RECORD).unwrap().is_none());
     }
 }

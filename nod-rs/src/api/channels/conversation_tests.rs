@@ -863,3 +863,166 @@ fn a_whatsapp_message_is_the_same_conversation_and_its_commands_work() {
     );
     assert_eq!(script.seen().len(), 1);
 }
+
+const FORBIDDEN_FROM_A_PHONE: [&str; 5] = [
+    "workspace_bash",
+    "workspace_job",
+    "chrome",
+    "sign_in",
+    "local_files_list",
+];
+
+fn forbidden_calls() -> Vec<Answer> {
+    let mut answers: Vec<Answer> = FORBIDDEN_FROM_A_PHONE
+        .iter()
+        .map(|name| call(name, json!({ "command": "echo hi", "action": "list" })).into())
+        .collect();
+    answers.push(say("Done.").into());
+    answers
+}
+
+fn assert_each_forbidden_tool_was_refused(script: &Script, request: usize) {
+    let last = script.seen().pop().unwrap();
+    for name in FORBIDDEN_FROM_A_PHONE {
+        assert!(
+            last.contains(&format!("'{name}' is not available in a phone chat")),
+            "{name}: {last}"
+        );
+        assert!(!script.tool_names(request).contains(&name.to_string()));
+    }
+    assert!(last.contains("Tell the owner to open Nod for it"));
+    assert!(script.store.all("approvals").is_empty());
+    assert!(script.store.all("browser_handoffs").is_empty());
+}
+
+#[test]
+fn a_tool_the_phone_does_not_offer_is_refused_with_a_reason_when_the_model_names_it_anyway() {
+    let (script, _telegram) = phone(forbidden_calls());
+    tell(&script, 1, text_message(80, "Run echo hi on my computer"));
+    drain(&script);
+    assert_each_forbidden_tool_was_refused(&script, 0);
+}
+
+#[test]
+fn a_turn_continued_after_a_phone_card_is_answered_keeps_the_phone_limits() {
+    let mut answers: Vec<Answer> = vec![
+        call(
+            "ask_user",
+            json!({ "question": "Which?", "choices": [{ "label": "Work" }, { "label": "Personal" }] }),
+        )
+        .into(),
+        say("Which one?").into(),
+    ];
+    answers.extend(forbidden_calls());
+    let (script, _telegram) = phone(answers);
+    tell(&script, 1, text_message(81, "Ask me which one"));
+    drain(&script);
+    assert_eq!(script.seen().len(), 2);
+    tell(&script, 2, text_message(82, "2"));
+    drain(&script);
+    let turns = phone_turns(&script);
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    let continued = turns
+        .iter()
+        .find(|turn| !pointer_text(turn, "/parentTurnId").is_empty())
+        .expect("the answer starts a continued turn");
+    assert!(crate::api::phone_turn::limited(
+        &script.store,
+        &pointer_text(continued, "/id"),
+        None
+    ));
+    assert_each_forbidden_tool_was_refused(&script, 2);
+}
+
+#[test]
+fn a_task_delegated_from_a_phone_turn_keeps_the_phone_limits() {
+    let mut answers: Vec<Answer> = vec![
+        call(
+            "task",
+            json!({
+                "action": "start",
+                "title": "Research",
+                "doneWhen": "A summary exists",
+                "message": "On it.",
+                "brief": "Research the topic and run echo hi"
+            }),
+        )
+        .into(),
+        say("Started.").into(),
+    ];
+    answers.extend(forbidden_calls());
+    let (script, _telegram) = phone(answers);
+    tell(&script, 1, text_message(83, "Research this for me"));
+    drain(&script);
+    let tasks = script.store.all("tasks");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["limited"], json!(true));
+    let task_turn = script
+        .store
+        .all("turns")
+        .into_iter()
+        .find(|turn| pointer_text(turn, "/source") == "task")
+        .expect("the task has a turn");
+    assert!(crate::api::phone_turn::limited(
+        &script.store,
+        &pointer_text(&task_turn, "/id"),
+        None
+    ));
+    let before = script.seen().len();
+    crate::api::task_handoff::run_turn(&script.store, &script.live, &task_turn);
+    assert!(script.seen().len() > before);
+    assert_each_forbidden_tool_was_refused(&script, before);
+}
+
+#[test]
+fn a_schedule_created_from_a_phone_turn_runs_with_the_phone_limits() {
+    let mut answers: Vec<Answer> = vec![
+        call(
+            "schedule_create",
+            json!({ "title": "Weekly", "prompt": "Run echo hi", "cron": "0 9 * * 1" }),
+        )
+        .into(),
+        say("Saved.").into(),
+    ];
+    answers.extend(forbidden_calls());
+    let (script, _telegram) = phone(answers);
+    tell(
+        &script,
+        1,
+        text_message(84, "Remind me every Monday at 9am to run echo hi"),
+    );
+    drain(&script);
+    let schedules = script.store.all("schedules");
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["limited"], json!(true));
+    let id = pointer_text(&schedules[0], "/id");
+    let turn = uuid();
+    script
+        .store
+        .put(
+            "turns",
+            &turn,
+            &json!({ "id": turn, "threadId": "thread-schedule", "status": "running", "createdAt": iso_now() }),
+        )
+        .unwrap();
+    let before = script.seen().len();
+    chat::run_agent_with_tools(
+        &script.store,
+        &script.live,
+        &turn,
+        "thread-schedule",
+        crate::api::bots::MAIN_BOT_ID,
+        true,
+        Some(&id),
+        false,
+        false,
+        "Run echo hi",
+        None,
+        None,
+        Some("Use tools."),
+        &[("user".to_string(), "Run echo hi".to_string())],
+        |_| {},
+    )
+    .unwrap();
+    assert_each_forbidden_tool_was_refused(&script, before);
+}

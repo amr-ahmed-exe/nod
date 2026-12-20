@@ -29,14 +29,52 @@ pub(super) fn is_phone(store: &Store, turn_id: &str) -> bool {
         .is_some_and(|turn| !text(&turn, "channel").is_empty())
 }
 
-pub(super) fn limit(tools: &mut Vec<ToolSpec>) {
-    tools.retain(|tool| {
-        !NOT_OFFERED.contains(&tool.name.as_str()) && !tool.name.starts_with("local_files_")
-    });
+const ANCESTOR_DEPTH: usize = 8;
+
+fn allows(name: &str) -> bool {
+    !NOT_OFFERED.contains(&name) && !name.starts_with("local_files_")
 }
 
-pub(super) fn refuses_action(arguments: &Value) -> bool {
-    arguments["action"] == "upload"
+pub(super) fn limited(store: &Store, turn_id: &str, schedule_id: Option<&str>) -> bool {
+    let flagged = |collection: &str, id: &str| {
+        !id.is_empty()
+            && store
+                .get(collection, id)
+                .is_some_and(|doc| doc.get("limited").and_then(Value::as_bool) == Some(true))
+    };
+    if flagged("schedules", schedule_id.unwrap_or_default()) {
+        return true;
+    }
+    let mut next = turn_id.to_string();
+    for _ in 0..ANCESTOR_DEPTH {
+        let Some(turn) = store.get("turns", &next) else {
+            return false;
+        };
+        if !text(&turn, "channel").is_empty()
+            || turn.get("limited").and_then(Value::as_bool) == Some(true)
+            || flagged("tasks", &text(&turn, "taskId"))
+        {
+            return true;
+        }
+        next = text(&turn, "parentTurnId");
+        if next.is_empty() {
+            return false;
+        }
+    }
+    false
+}
+
+pub(super) fn limit(tools: &mut Vec<ToolSpec>) {
+    tools.retain(|tool| allows(&tool.name));
+}
+
+pub(super) fn refusal(name: &str, arguments: &Value) -> Option<String> {
+    if !allows(name) {
+        return Some(format!(
+            "'{name}' is not available in a phone chat, or in work started from one. It did not run. Tell the owner to open Nod for it."
+        ));
+    }
+    (name == "browser" && arguments["action"] == "upload").then(|| UPLOAD_REFUSED.to_string())
 }
 
 #[cfg(test)]
@@ -84,8 +122,21 @@ mod tests {
                 "schedule_create"
             ]
         );
-        assert!(refuses_action(&json!({ "action": "upload" })));
-        assert!(!refuses_action(&json!({ "action": "snapshot" })));
+        assert!(refusal("browser", &json!({ "action": "upload" })).is_some());
+        assert!(refusal("browser", &json!({ "action": "snapshot" })).is_none());
+        for name in [
+            "workspace_bash",
+            "workspace_job",
+            "chrome",
+            "sign_in",
+            "local_files_read",
+        ] {
+            assert!(
+                refusal(name, &json!({})).unwrap().contains("open Nod"),
+                "{name}"
+            );
+        }
+        assert!(refusal("web_search", &json!({})).is_none());
     }
 
     #[test]
@@ -96,5 +147,87 @@ mod tests {
         assert_eq!(provider_of(""), None);
         assert_eq!(label("telegram:42"), Some("Telegram"));
         assert_eq!(label("web"), None);
+    }
+
+    #[test]
+    fn work_that_descends_from_a_phone_turn_stays_limited() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "turns",
+                "phone",
+                &json!({ "id": "phone", "channel": "telegram" }),
+            )
+            .unwrap();
+        store
+            .put("turns", "app", &json!({ "id": "app", "channel": "" }))
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "child",
+                &json!({ "id": "child", "parentTurnId": "phone" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "grandchild",
+                &json!({ "id": "grandchild", "parentTurnId": "child" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "app-child",
+                &json!({ "id": "app-child", "parentTurnId": "app" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "tasks",
+                "task-limited",
+                &json!({ "id": "task-limited", "limited": true }),
+            )
+            .unwrap();
+        store
+            .put("tasks", "task-plain", &json!({ "id": "task-plain" }))
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "task-turn",
+                &json!({ "id": "task-turn", "taskId": "task-limited" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "plain-task-turn",
+                &json!({ "id": "plain-task-turn", "taskId": "task-plain" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "schedules",
+                "schedule-limited",
+                &json!({ "id": "schedule-limited", "limited": true }),
+            )
+            .unwrap();
+        store
+            .put(
+                "schedules",
+                "schedule-plain",
+                &json!({ "id": "schedule-plain" }),
+            )
+            .unwrap();
+        for turn in ["phone", "child", "grandchild", "task-turn"] {
+            assert!(limited(&store, turn, None), "{turn}");
+        }
+        for turn in ["app", "app-child", "plain-task-turn", "missing"] {
+            assert!(!limited(&store, turn, None), "{turn}");
+        }
+        assert!(limited(&store, "app", Some("schedule-limited")));
+        assert!(!limited(&store, "app", Some("schedule-plain")));
     }
 }
