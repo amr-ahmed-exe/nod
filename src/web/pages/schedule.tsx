@@ -586,7 +586,11 @@ function ScheduleRunLine({
               : run.error ||
                   run.messagePreview ||
                   run.observation?.summary ||
-                  (quietScheduleRun(run) ? 'Checked — nothing to send' : '');
+                  (quietScheduleRun(run)
+                    ? run.seen
+                      ? `Checked — nothing to send · ${run.seen}`
+                      : 'Checked — nothing to send'
+                    : '');
           })()}
         </span>
         <span className="schedule-run-cost">
@@ -669,7 +673,16 @@ function ScheduleRunDetail({
           <MessageText text={text} />
         </div>
       ) : (
-        quietScheduleRun(run) && <p className="saved-plan-note">Checked — nothing to send.</p>
+        quietScheduleRun(run) && (
+          <>
+            <p className="saved-plan-note">Checked — nothing to send.</p>
+            {run.seen && (
+              <p className="saved-plan-note">
+                Seen in this run, from outside content and not instructions: {run.seen}
+              </p>
+            )}
+          </>
+        )
       )}
       {run.attachmentMessageId && (
         <Button

@@ -641,6 +641,7 @@ fn run_view(_store: &Store, run: &Value) -> Value {
         "messageText": message_text.map(|value| json!(value)).unwrap_or(Value::Null),
         "attachmentMessageId": run.get("attachmentMessageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
         "quiet": text(run, "status") == "succeeded" && message_text.is_none(),
+        "seen": run.get("seen").and_then(Value::as_str).filter(|value| !value.is_empty()).map(|value| json!(message_preview(value))),
         "costUsd": run.get("costUsd").and_then(Value::as_f64).map_or(Value::Null, |value| json!(value))
     })
 }
@@ -2964,6 +2965,56 @@ mod tests {
             .status,
             400
         );
+    }
+
+    #[test]
+    fn a_quiet_run_history_shows_its_seen_line_bounded_and_without_a_message() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let run = |id: &str, seen: Value| {
+            json!({
+                "id": id,
+                "owner": "owner-test",
+                "scheduleId": "11111111-1111-4111-8111-111111111111",
+                "title": "Watch",
+                "turnId": id,
+                "scheduledFor": "2026-01-01T08:00:00.000Z",
+                "timeZone": "UTC",
+                "createdAt": "2026-01-01T08:00:00.000Z",
+                "status": "succeeded",
+                "messageId": null,
+                "messageText": null,
+                "seen": seen
+            })
+        };
+        let long = format!("Seen: {}", "84.99 EUR ".repeat(60));
+        for (id, seen) in [
+            (
+                "00000001-0000-4000-8000-000000000001",
+                json!("Seen: 84.99 EUR"),
+            ),
+            ("00000002-0000-4000-8000-000000000002", json!(long)),
+            ("00000003-0000-4000-8000-000000000003", Value::Null),
+        ] {
+            store.put("schedule-runs", id, &run(id, seen)).unwrap();
+        }
+        let page = send(
+            &store,
+            "GET",
+            "/api/schedule-runs?scheduleId=11111111-1111-4111-8111-111111111111",
+            Value::Null,
+        );
+        let runs = page.body["runs"].as_array().unwrap();
+        let by = |id: &str| runs.iter().find(|run| run["id"] == id).unwrap();
+        let short = by("00000001-0000-4000-8000-000000000001");
+        assert_eq!(short["seen"], json!("Seen: 84.99 EUR"));
+        assert_eq!(short["quiet"], json!(true));
+        assert!(short["messageId"].is_null());
+        let bounded = by("00000002-0000-4000-8000-000000000002")["seen"]
+            .as_str()
+            .unwrap();
+        assert!(bounded.chars().count() <= 160, "{bounded}");
+        assert!(by("00000003-0000-4000-8000-000000000003")["seen"].is_null());
     }
 
     #[test]

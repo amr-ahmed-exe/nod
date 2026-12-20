@@ -447,6 +447,7 @@ export interface ScheduleRun {
   messageText: string | null;
   attachmentMessageId: string | null;
   quiet?: boolean;
+  seen?: string | null;
   costUsd?: number | null;
 }
 export interface ScheduleHistory {
