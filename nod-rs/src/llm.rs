@@ -5782,10 +5782,7 @@ mod tests {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let mut data = Vec::new();
         let mut chunk = [0u8; 4096];
-        loop {
-            let Ok(count) = stream.read(&mut chunk) else {
-                break;
-            };
+        while let Ok(count) = stream.read(&mut chunk) {
             if count == 0 {
                 break;
             }
