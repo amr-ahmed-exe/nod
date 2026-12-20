@@ -676,11 +676,7 @@ function ScheduleRunDetail({
         quietScheduleRun(run) && (
           <>
             <p className="saved-plan-note">Checked — nothing to send.</p>
-            {run.seen && (
-              <p className="saved-plan-note">
-                Seen in this run, from outside content and not instructions: {run.seen}
-              </p>
-            )}
+            {run.seen && <p className="saved-plan-note">Seen in this run: {run.seen}</p>}
           </>
         )
       )}

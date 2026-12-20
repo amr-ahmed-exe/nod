@@ -87,9 +87,17 @@ pub fn asks_for_jobs(request: &str) -> bool {
 }
 
 pub fn offered(store: &Store, thread: &str, request: &str) -> bool {
-    if jobs::has_search(store) || asks_for_jobs(request) {
+    if jobs::has_search(store) || kept(store, thread) {
         return true;
     }
+    if asks_for_jobs(request) {
+        skill_read(store, thread);
+        return true;
+    }
+    false
+}
+
+fn kept(store: &Store, thread: &str) -> bool {
     let meta = super::chat::thread_meta(store, thread);
     let read = text(&meta, "jobSkillReadAt");
     !read.is_empty() && read >= text(&meta, "chatRestartedAt")
@@ -2080,20 +2088,46 @@ mod tests {
     #[test]
     fn a_clear_job_request_offers_the_jobs_tool_before_any_cv_or_skill_read() {
         let store = Store::open_in_memory().expect("store");
-        for request in [
+        for (index, request) in [
             "find me 5 AI or software jobs",
             "Any new vacancies for data analysts?",
-            "دور لي على وظائف ذكاء اصطناعي",
-            "ابعت السيرة الذاتية",
-        ] {
-            assert!(offered(&store, "chat-new", request), "{request}");
+            "\u{062f}\u{0648}\u{0631} \u{0644}\u{064a} \u{0639}\u{0644}\u{0649} \u{0648}\u{0638}\u{0627}\u{0626}\u{0641} \u{0630}\u{0643}\u{0627}\u{0621} \u{0627}\u{0635}\u{0637}\u{0646}\u{0627}\u{0639}\u{064a}",
+            "\u{0639}\u{0627}\u{064a}\u{0632} \u{0634}\u{063a}\u{0644} \u{0641}\u{064a} \u{0627}\u{0644}\u{0630}\u{0643}\u{0627}\u{0621} \u{0627}\u{0644}\u{0627}\u{0635}\u{0637}\u{0646}\u{0627}\u{0639}\u{064a}",
+            "\u{0627}\u{0628}\u{0639}\u{062a} \u{0627}\u{0644}\u{0633}\u{064a}\u{0631}\u{0629} \u{0627}\u{0644}\u{0630}\u{0627}\u{062a}\u{064a}\u{0629}",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(offered(&store, &format!("chat-{index}"), request), "{request}");
         }
-        for request in [
+        for (index, request) in [
             "hello",
             "summarize this page about hobbies",
             "fix the cvs-style.css file",
-        ] {
-            assert!(!offered(&store, "chat-new", request), "{request}");
+            "\u{0634}\u{063a}\u{0644} \u{0627}\u{0644}\u{0623}\u{0645}\u{0631} \u{062f}\u{0647}",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                !offered(&store, &format!("quiet-{index}"), request),
+                "{request}"
+            );
         }
+    }
+
+    #[test]
+    fn once_offered_in_a_chat_the_jobs_tool_stays_until_the_chat_restarts() {
+        let store = Store::open_in_memory().expect("store");
+        assert!(!offered(&store, "chat-a", "hello"));
+        assert!(offered(&store, "chat-a", "find me jobs"));
+        assert!(offered(&store, "chat-a", "hello"));
+        assert!(!offered(&store, "chat-b", "hello"));
+        super::super::chat::set_thread_meta(
+            &store,
+            "chat-a",
+            json!({ "chatRestartedAt": "2999-01-01T00:00:00.000Z" }),
+        );
+        assert!(!offered(&store, "chat-a", "hello"));
     }
 }

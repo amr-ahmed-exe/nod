@@ -11,13 +11,20 @@ const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 #[allow(dead_code)]
 const TAIL_LIMIT: usize = 32 * 1024;
 
-const ENGINE_WARNINGS: [&str; 6] = [
-    "swap limit",
-    "does not support",
-    "bridge-nf-call",
-    "IPv4 forwarding",
-    "cgroup",
-    "platform",
+const ENGINE_WARNINGS: [&str; 13] = [
+    "WARNING: Your kernel does not support ",
+    "WARNING: No swap limit support",
+    "WARNING: No memory limit support",
+    "WARNING: No kernel memory",
+    "WARNING: No oom kill disable support",
+    "WARNING: No cpu ",
+    "WARNING: No blkio ",
+    "WARNING: bridge-nf-call-",
+    "WARNING: IPv4 forwarding is disabled",
+    "WARNING: IPv6 forwarding is disabled",
+    "WARNING: The requested image's platform ",
+    "WARNING: Published ports are discarded",
+    "WARNING: Memory limited without swap",
 ];
 
 fn without_engine_warnings(stderr: &str) -> String {
@@ -25,8 +32,9 @@ fn without_engine_warnings(stderr: &str) -> String {
         .lines()
         .filter(|line| {
             let line = line.trim_start();
-            !(line.starts_with("WARNING:")
-                && ENGINE_WARNINGS.iter().any(|part| line.contains(part)))
+            !ENGINE_WARNINGS
+                .iter()
+                .any(|opening| line.starts_with(opening))
         })
         .collect::<Vec<_>>()
         .join("\n")

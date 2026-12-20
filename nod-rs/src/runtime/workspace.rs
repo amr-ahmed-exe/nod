@@ -1719,6 +1719,17 @@ mod tests {
             shown,
             "The workspace file operation failed (no space left): disk full"
         );
+        let program = super::super::wsl::CommandOutput {
+            code: Some(1),
+            stdout: String::new(),
+            stderr:
+                "WARNING: this platform is unsupported\nWARNING: X does not support Y\nfailed\n"
+                    .to_string(),
+            timed_out: false,
+        };
+        let shown = failure_message(&WorkspaceQuery::List { path: "." }, &program);
+        assert!(shown.contains("this platform is unsupported"), "{shown}");
+        assert!(shown.contains("X does not support Y"), "{shown}");
         let words = "alpha beta gamma ".repeat(10);
         let cut = clip(&words, 30);
         assert!(cut.starts_with("alpha beta gamma alpha beta\n"), "{cut}");
