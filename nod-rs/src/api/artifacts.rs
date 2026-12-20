@@ -823,6 +823,18 @@ mod tests {
         assert!(store.all("artifacts").is_empty());
         assert!(publish_at(&store, "notes.pdf", b"%PDF-1.7 body", None).is_ok());
         assert!(publish_at(&store, "letter.docx", b"PK\x03\x04 body", None).is_ok());
+        let ole = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 protected body";
+        for path in ["locked.docx", "locked.xlsx", "locked.pptx"] {
+            assert!(publish_at(&store, path, ole, None).is_ok(), "{path}");
+        }
+        let mut late = vec![b'x'; 1019];
+        late.extend_from_slice(b"%PDF-1.7 body");
+        assert!(publish_at(&store, "late.pdf", &late, None).is_ok());
+        let mut too_late = vec![b'x'; 1025];
+        too_late.extend_from_slice(b"%PDF-1.7 body");
+        let refused = publish_at(&store, "later.pdf", &too_late, None).unwrap_err();
+        assert!(refused.contains("does not match") && !refused.contains("copied"));
+        assert!(publish_at(&store, "notes.pdf", ole, None).is_err());
         assert!(publish_at(&store, "notes.md", notes, None).is_ok());
     }
 
