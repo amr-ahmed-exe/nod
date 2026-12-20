@@ -129,6 +129,8 @@ Restarting stops a running reply, scheduled task or background check. Queued mes
 
 An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database. If the runtime changed, Nod imports the new archive after restart; the private computer's data stays in its disk.
 
+An app update does not replace the private browser image you already have. Features that run inside that image reach you only when you install Nod again with the new `nod-Setup-x64.exe`, and your data stays. Until then Nod refuses a saved sign-in, types nothing, and says to install again; handoff, downloads and uploads keep working.
+
 A newer Nod build shows an in-app notice when an update finishes downloading. It names the version and offers **Restart to update** or **Later**. **Release notes** opens that version's GitHub release page. **Later** hides the notice for that version during the current app session; **Restart to update** stays in the menu. During restart, Nod shows **Updating Nod…** and opens again where you left it.
 
 If an update check, download or preparation fails, Nod shows the failed step and its reason. You can keep using Nod. **Try again** checks and downloads again. A restart retry checks for a newer release first and otherwise uses the downloaded update when it is still verified. **Download Nod** opens the official releases page and does not install or restart anything.

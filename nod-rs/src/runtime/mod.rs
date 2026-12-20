@@ -244,6 +244,15 @@ impl RuntimeManager {
         .map(|answer| answer.result)
     }
 
+    pub fn browser_has_entry_check(
+        &self,
+        bot: &str,
+        timeout: Duration,
+    ) -> Result<bool, browser_bridge::BridgeError> {
+        self.browser_request(bot, "", "hello", None, timeout)
+            .map(|answer| browser_bridge::has_entry_check(&answer))
+    }
+
     pub fn browser_download(
         &self,
         bot: &str,

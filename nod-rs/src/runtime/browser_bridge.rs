@@ -21,6 +21,7 @@ const METHODS: &[&str] = &[
     "control",
     "currentPage",
     "download",
+    "hello",
     "hold",
     "injectCredentials",
     "retire",
@@ -29,7 +30,27 @@ const METHODS: &[&str] = &[
     "upload",
 ];
 const NEWER_METHODS: &[&str] = &["download", "hold", "injectCredentials", "upload"];
+const STOPPED: &str = "The private browser stopped before it answered.";
 const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Reinstalling the private computer from Setup updates it.";
+
+static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| {
+    serde_json::from_str::<Value>(include_str!("../../../src/shared/browser-protocol.json"))
+        .ok()
+        .and_then(|file| file.get("entryCheck")?.as_u64())
+        .expect("browser-protocol.json names the entry check number")
+});
+
+#[cfg(test)]
+pub fn entry_check_number() -> u64 {
+    *ENTRY_CHECK
+}
+
+pub fn has_entry_check(hello: &Value) -> bool {
+    hello
+        .get("protocol")
+        .and_then(Value::as_u64)
+        .is_some_and(|number| number >= *ENTRY_CHECK)
+}
 
 static ERROR_MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../src/shared/browser-errors.json"))
@@ -78,6 +99,10 @@ impl BridgeError {
             detail,
             uncertain: false,
         }
+    }
+
+    pub fn stopped_before_answering(&self) -> bool {
+        self.uncertain && self.message == STOPPED
     }
 
     pub fn uncertain_download() -> Self {
@@ -139,8 +164,8 @@ fn request_frame(
     if !valid_identifier(bot) {
         return Err(BridgeError::unavailable("The browser bot ID is invalid."));
     }
-    let retiring = method == "retire";
-    if !retiring && !valid_identifier(thread) {
+    let threadless = matches!(method, "retire" | "hello");
+    if !threadless && !valid_identifier(thread) {
         return Err(BridgeError::unavailable(
             "The browser thread ID is invalid.",
         ));
@@ -189,7 +214,7 @@ fn request_frame(
     request.insert("namespace".to_string(), json!(namespace(data_dir)));
     request.insert("method".to_string(), json!(method));
     request.insert("botId".to_string(), json!(bot));
-    if !retiring && !inside {
+    if !threadless && !inside {
         request.insert("threadId".to_string(), json!(thread));
     }
     if let Some(since) = since {
@@ -330,7 +355,7 @@ fn wait_response(
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(BridgeError::uncertain(
-                    "The private browser stopped before it answered.",
+                    STOPPED,
                 ));
             }
         }
@@ -374,8 +399,7 @@ fn upload_frames(id: &str, bytes: &[u8]) -> Vec<String> {
 
 fn with_image_hint(method: &str, mut error: BridgeError) -> BridgeError {
     if NEWER_METHODS.contains(&method)
-        && error.uncertain
-        && error.message == "The private browser stopped before it answered."
+        && error.stopped_before_answering()
     {
         error.message.push_str(OLDER_IMAGE);
     }
@@ -514,11 +538,11 @@ mod tests {
         );
         assert_eq!(covered.known_message(), Some(covered.message.as_str()));
 
-        let uncertain = BridgeError::uncertain("The private browser stopped before it answered.");
+        let uncertain = BridgeError::uncertain(STOPPED);
         assert_eq!(uncertain.known_message(), None);
         assert_eq!(
             uncertain.message,
-            "The private browser stopped before it answered."
+            STOPPED
         );
     }
 
@@ -624,6 +648,33 @@ mod tests {
         assert_eq!(frame["request"]["since"], json!(1700000000000u64));
         assert!(frame["request"].get("input").is_none());
         assert!(request_frame(Path::new("/data"), "main", "thread", "typedLogin", None).is_err());
+    }
+
+    #[test]
+    fn hello_asks_for_the_worker_protocol_without_a_thread() {
+        let (_, frame) =
+            request_frame(Path::new("/data"), "bot-1", "", "hello", None).expect("hello");
+        assert_eq!(frame["request"]["method"], json!("hello"));
+        assert!(frame["request"].get("threadId").is_none());
+        assert!(frame["request"].get("input").is_none());
+    }
+
+    #[test]
+    fn only_a_whole_number_from_the_worker_at_or_above_the_needed_one_counts() {
+        assert!(has_entry_check(&json!({ "protocol": 1 })));
+        assert!(has_entry_check(&json!({ "protocol": 7 })));
+        for answer in [
+            json!({}),
+            Value::Null,
+            json!({ "protocol": 0 }),
+            json!({ "protocol": "9" }),
+            json!({ "protocol": 1.5 }),
+            json!({ "protocol": -3 }),
+            json!({ "result": { "protocol": 9 } }),
+            json!([{ "protocol": 9 }]),
+        ] {
+            assert!(!has_entry_check(&answer), "{answer}");
+        }
     }
 
     #[test]
@@ -838,13 +889,13 @@ mod tests {
 
     #[test]
     fn an_older_private_browser_fails_with_a_clear_message() {
-        let stopped = BridgeError::uncertain("The private browser stopped before it answered.");
+        let stopped = BridgeError::uncertain(STOPPED);
         let hinted = with_image_hint("upload", stopped);
         assert!(hinted.message.contains("older version"));
         assert!(hinted.message.contains("Setup"));
         let plain = with_image_hint(
             "act",
-            BridgeError::uncertain("The private browser stopped before it answered."),
+            BridgeError::uncertain(STOPPED),
         );
         assert!(!plain.message.contains("older version"));
         let coded = with_image_hint(

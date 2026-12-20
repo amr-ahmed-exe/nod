@@ -808,6 +808,9 @@ pub(super) mod rig {
                     }
                     Ok(match method {
                         "currentPage" => page(&origin),
+                        "hello" => json!({
+                            "protocol": crate::runtime::browser_bridge::entry_check_number()
+                        }),
                         "injectCredentials" => json!({ "status": "submitted" }),
                         "upload" => json!({ "url": format!("{origin}/done") }),
                         _ => Value::Null,

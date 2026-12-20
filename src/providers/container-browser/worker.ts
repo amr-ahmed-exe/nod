@@ -9,6 +9,7 @@ import { createAgentBrowserComputer } from '../agent-browser/index.ts';
 import { RuntimeTimeLimitError } from '../process.ts';
 import { containerBrowserOptions } from './config.ts';
 import {
+  browserEntryCheck,
   browserFrame,
   browserInputResult,
   browserMetadata,
@@ -119,6 +120,7 @@ async function dispatch(
       await computer.retire?.(request.botId);
       return null;
     case 'view':
+    case 'hello':
     case 'dispose':
     case 'quiesce':
       throw new Error();
@@ -240,7 +242,7 @@ export async function startContainerBrowserWorker(
     socket.on('close', () => {
       controller.abort();
       connections.delete(socket);
-      if (!terminal && request && !['quiesce', 'view'].includes(request.method))
+      if (!terminal && request && !['quiesce', 'view', 'hello'].includes(request.method))
         void dispose(request.namespace).catch(() => {});
     });
     const send = async (line: string) => {
@@ -277,6 +279,13 @@ export async function startContainerBrowserWorker(
         if (input.method === 'dispose') {
           await dispose(input.namespace);
           response = { id: input.id, ok: true, result: null, metadata: metadata() };
+        } else if (input.method === 'hello') {
+          response = {
+            id: input.id,
+            ok: true,
+            result: { protocol: browserEntryCheck },
+            metadata: metadata(),
+          };
         } else if (input.method === 'quiesce') {
           response = {
             id: input.id,

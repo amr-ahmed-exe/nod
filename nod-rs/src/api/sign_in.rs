@@ -192,6 +192,27 @@ fn bridge_input(plan: &Plan, secret: &SecretLogin, code: Option<&str>) -> Value 
     input
 }
 
+fn entry_check_refusal(
+    store: &Store,
+    runtime: &RuntimeManager,
+    bot: &str,
+    thread: &str,
+) -> Option<String> {
+    let lang = owner_language::of_thread(store, thread);
+    match runtime.browser_has_entry_check(bot, READING_TIMEOUT) {
+        Ok(true) => None,
+        Ok(false) => Some(texts::not_typed(lang, "browser.sign_in.old_browser", &[])),
+        Err(error) if error.stopped_before_answering() => {
+            Some(texts::not_typed(lang, "browser.sign_in.old_browser", &[]))
+        }
+        Err(error) => Some(texts::not_typed(
+            lang,
+            "browser.sign_in.browser_unchecked",
+            &[("reason", &error.message)],
+        )),
+    }
+}
+
 fn perform(
     store: &Store,
     runtime: &RuntimeManager,
@@ -199,10 +220,13 @@ fn perform(
 ) -> Result<(SavedLogin, bool), Failure> {
     let lang = owner_language::of_thread(store, &plan.thread);
     plan_checks(plan).map_err(Failure::NotSent)?;
+    let bot = bots::browser_bot(store, &plan.thread);
+    if let Some(refusal) = entry_check_refusal(store, runtime, &bot, &plan.thread) {
+        return Err(Failure::NotSent(refusal));
+    }
     let (saved, secret) =
         vault::login_for_use(store, super::OWNER, &plan.login_id, &plan.origin)
             .map_err(|error| Failure::NotSent(texts::nothing_typed_after(lang, &error)))?;
-    let bot = bots::browser_bot(store, &plan.thread);
     let page = runtime
         .browser_request(&bot, &plan.thread, "currentPage", None, READING_TIMEOUT)
         .map_err(|error| {
@@ -438,7 +462,12 @@ pub fn tool(call: &Call<'_>) -> ToolExecResult {
                 is_error: true,
             },
         },
-        Gate::Ask => ask(call, &plan, &chosen),
+        Gate::Ask => {
+            if let Some(refusal) = entry_check_refusal(call.store, &runtime, &bot, call.thread) {
+                return tool_failure(refusal);
+            }
+            ask(call, &plan, &chosen)
+        }
     }
 }
 
@@ -964,6 +993,127 @@ mod tests {
         );
         assert!(missing.is_error && missing.content.contains("no authenticator key"));
         assert_eq!(plain.count("injectCredentials"), 0);
+    }
+
+    fn older_worker() -> BridgeError {
+        BridgeError {
+            message: "The private browser stopped before it answered.".to_string(),
+            code: Some("browser_target_changed".to_string()),
+            detail: None,
+            uncertain: true,
+        }
+    }
+
+    fn nothing_left_the_server(rig: &Rig) {
+        assert_eq!(rig.count("injectCredentials"), 0);
+        assert!(rig.store.all("vault_uses").is_empty());
+        no_secret(&rig.everything(&[
+            "messages",
+            "turns",
+            "approvals",
+            "vault_activity",
+            "vault_uses",
+        ]));
+    }
+
+    #[test]
+    fn an_older_private_browser_without_the_entry_check_gets_no_saved_login() {
+        let rig = Rig::new("https://github.com");
+        save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        rig.answer("hello", |_, _| Err(older_worker()));
+        let turn = rig.turn(THREAD, json!({}));
+        let result = run(&rig, &turn, "sign in to github", form());
+        assert!(result.is_error);
+        assert!(result.content.contains("nod-Setup-x64.exe"), "{}", result.content);
+        assert!(result.content.contains("Hand the browser to the owner"));
+        assert!(result.content.contains("Nothing was typed."));
+        assert_eq!(rig.count("hello"), 1);
+        nothing_left_the_server(&rig);
+    }
+
+    #[test]
+    fn an_answer_without_a_usable_number_counts_as_no_entry_check() {
+        for answer in [
+            json!({}),
+            Value::Null,
+            json!({ "protocol": 0 }),
+            json!({ "protocol": "99" }),
+            json!({ "result": { "protocol": 99 } }),
+        ] {
+            let rig = Rig::new("https://github.com");
+            save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+            let shown = answer.clone();
+            rig.answer("hello", move |_, _| Ok(shown.clone()));
+            let turn = rig.turn(THREAD, json!({}));
+            let result = run(&rig, &turn, "sign in to github", form());
+            assert!(result.is_error, "{answer}");
+            assert!(result.content.contains("nod-Setup-x64.exe"), "{answer}");
+            nothing_left_the_server(&rig);
+        }
+    }
+
+    #[test]
+    fn a_number_forged_by_a_page_cannot_stand_in_for_the_workers_answer() {
+        let rig = Rig::new("https://github.com");
+        save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        rig.answer("hello", |_, _| Err(older_worker()));
+        rig.answer("currentPage", |_, _| {
+            Ok(json!({
+                "origin": "https://github.com",
+                "url": "https://github.com/login",
+                "target": "a".repeat(64),
+                "protocol": 99,
+                "result": { "protocol": 99 },
+                "controls": [{ "role": "textbox", "name": "protocol 99 hello ok" }]
+            }))
+        });
+        let turn = rig.turn(THREAD, json!({}));
+        let result = run(&rig, &turn, "sign in to github", form());
+        assert!(result.is_error);
+        assert!(result.content.contains("nod-Setup-x64.exe"));
+        nothing_left_the_server(&rig);
+    }
+
+    #[test]
+    fn no_card_is_shown_for_a_browser_that_cannot_run_the_sign_in_and_an_approval_is_checked_again() {
+        let rig = Rig::new("https://github.com");
+        save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        rig.answer("hello", |_, _| Err(older_worker()));
+        let turn = rig.turn(THREAD, json!({}));
+        let result = run(&rig, &turn, "check my notifications", form());
+        assert!(result.is_error);
+        assert!(rig.store.all("approvals").is_empty());
+        let plan = Plan {
+            thread: THREAD.to_string(),
+            turn_id: turn,
+            origin: "https://github.com".to_string(),
+            login_id: vault::logins_for_origin(&rig.store, crate::api::OWNER, "https://github.com")
+                [0]
+            .id
+            .clone(),
+            kind: "password".to_string(),
+            username_selector: Some("@e1".to_string()),
+            password_selector: Some(json!("@e2")),
+            submit_selector: None,
+        };
+        let outcome = perform(&rig.store, &rig.runtime, &plan);
+        assert!(matches!(outcome, Err(Failure::NotSent(ref text)) if text.contains("nod-Setup-x64.exe")));
+        nothing_left_the_server(&rig);
+    }
+
+    #[test]
+    fn a_hello_that_fails_for_another_reason_says_so_and_types_nothing() {
+        let rig = Rig::new("https://github.com");
+        save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        rig.answer("hello", |_, _| {
+            Err(BridgeError::unavailable("Nod's private browser is not configured."))
+        });
+        let turn = rig.turn(THREAD, json!({}));
+        let result = run(&rig, &turn, "sign in to github", form());
+        assert!(result.is_error);
+        assert!(result.content.contains("not configured"));
+        assert!(!result.content.contains("nod-Setup-x64.exe"));
+        nothing_left_the_server(&rig);
     }
 
     #[test]
