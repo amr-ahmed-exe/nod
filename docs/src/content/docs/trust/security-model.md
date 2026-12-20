@@ -51,7 +51,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Nod is told never to ask for a password, one-time code, card number or API key in chat, and never to type one into a page. The browser tool refuses a selector that looks like a password, one-time code, card or security-code field.
 - A saved login reaches the page only through the sign-in step. The server reads it from Vault and sends it straight to the private browser; it never goes to the model, a log, a snapshot or an error. The card names the website and the saved login. The login must be saved for the exact origin of the open page, and the browser refuses a field in a frame from another origin. It is used once for each turn, website and step. It works only in work you started in the Nod app, never in a schedule, a task, another bot or a Telegram or WhatsApp message. One-time codes are made on the server from the saved key and never shown. See [Vault](/trust/vault/#sign-in-with-a-saved-login).
 - A saved card is never entered in the browser in this build.
-- On Windows, Vault values are encrypted with Windows DPAPI for the current Windows user. On Linux, the database relies on its file ownership and permissions; see [Vault](/trust/vault/#how-vault-stores-secrets).
+- On Windows, Vault values are encrypted with Windows DPAPI for the current Windows user. On a Linux server with `NOD_VAULT_KEY`, they are sealed with AES-256-GCM, with a new random nonce for each value. Without that key, the database relies on its file ownership and permissions; see [Vault](/trust/vault/#how-vault-stores-secrets).
 - Provider keys never enter the workspace, the browser or a prompt.
 
 ### Browser
@@ -106,7 +106,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 :::caution[What these rules don't cover]
 
 - The Windows server process can read saved values after DPAPI decrypts them. There's no isolated key service or hardware-backed key release.
-- On a Linux server, saved values are not encrypted with a separate Vault key. The data volume, host account and backups are the boundary. Use full-disk encryption and restrict the volume.
+- On a Linux server without `NOD_VAULT_KEY`, saved values are not encrypted. The data volume, host account and backups are the boundary. Use full-disk encryption and restrict the volume. With the key, whoever holds both the database and the key (a self-hosting backup holds both) reads every saved secret.
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
 - A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
@@ -128,14 +128,14 @@ The team aims to acknowledge your report within 3 business days and to share a f
 
 ## Where this is enforced
 
-| Area                     | Source                                                                                                                                                                                                                  |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Owner scoping and access | [`server.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/server.rs)                                                                                                                                      |
-| Action approvals         | [`approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs), [`computer_use.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/computer_use.rs)                        |
-| Browser entry and bridge | [`browser.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/browser.rs), [`browser_bridge.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/browser_bridge.rs)                    |
-| Vault and Windows DPAPI  | [`vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs), [`db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs)                                                        |
-| Local files              | [`local_files.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/local_files.rs)                                                                                                                        |
-| File previews            | [`attachment-frame.tsx`](https://github.com/amr-ahmed-exe/nod/blob/main/src/web/components/attachment-frame.tsx), [`attachment-kind.ts`](https://github.com/amr-ahmed-exe/nod/blob/main/src/web/lib/attachment-kind.ts) |
+| Area                                         | Source                                                                                                                                                                                                                                                         |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner scoping and access                     | [`server.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/server.rs)                                                                                                                                                                             |
+| Action approvals                             | [`approvals.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/approvals.rs), [`computer_use.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/computer_use.rs)                                                               |
+| Browser entry and bridge                     | [`browser.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/browser.rs), [`browser_bridge.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/runtime/browser_bridge.rs)                                                           |
+| Vault, Windows DPAPI and the Linux Vault key | [`vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs), [`vault_key.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault_key.rs), [`db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) |
+| Local files                                  | [`local_files.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/local_files.rs)                                                                                                                                                               |
+| File previews                                | [`attachment-frame.tsx`](https://github.com/amr-ahmed-exe/nod/blob/main/src/web/components/attachment-frame.tsx), [`attachment-kind.ts`](https://github.com/amr-ahmed-exe/nod/blob/main/src/web/lib/attachment-kind.ts)                                        |
 
 ## Related resources
 

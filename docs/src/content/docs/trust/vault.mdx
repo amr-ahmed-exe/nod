@@ -54,35 +54,50 @@ Open **Settings > Vault**, select **Add**, then **Card**. Enter the name, number
 
 ## How Vault stores secrets
 
-Saved logins, their authenticator keys and cards are stored in Nod's PostgreSQL database. On Windows, DPAPI protects each secret before it is written. On Linux, the database's access controls, network exposure and backups protect it.
+Saved logins, their authenticator keys and cards, and the model keys, app grants and channel tokens that go with them, are stored in Nod's PostgreSQL database. On Windows, DPAPI protects each secret before it is written. On a Linux server, `NOD_VAULT_KEY` does.
 
 - The Windows desktop app encrypts it with Windows Data Protection API (DPAPI) for the current Windows account. Another Windows account or computer can't decrypt it.
-- The Linux desktop client and headless server store the value as entered. The database, `.env` and `NOD_DATA_DIR` rely on their file permissions. This build has no OS key store or separate Vault encryption key.
+- A Linux server, or a Linux source install, that has `NOD_VAULT_KEY` set seals each secret with AES-256-GCM before it is written. Every value gets a new random nonce and records the key version that sealed it, as `nod:v1:k1:…`. A tampered value fails to open instead of returning something wrong. The self-hosting setup generates this key for you.
+- A Linux desktop client, or a server without `NOD_VAULT_KEY`, stores the value as entered. The database, `.env` and `NOD_DATA_DIR` then rely on their file permissions.
 
 Vault fails closed. A record it can't decrypt shows **Can't be opened** and can still be deleted. A failed read doesn't return the stored value or overwrite the record. Windows DPAPI can't be moved to another Windows account by copying the database, so keep the profile with its data.
 
 <details>
 <summary>Where the key lives</summary>
 
-| Where Nod runs             | Key                                                                     |
-| -------------------------- | ----------------------------------------------------------------------- |
-| Windows desktop app        | Windows DPAPI for the current Windows user; no separate key file        |
-| Linux desktop client       | No separate key. Protect the local data folder and its file permissions |
-| From source or self-hosted | No separate key. Protect `NOD_DATA_DIR` or the `server-data` volume     |
+| Where Nod runs                 | Key                                                                        |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| Windows desktop app            | Windows DPAPI for the current Windows user; no separate key file           |
+| Linux server or source install | `NOD_VAULT_KEY`: 32 random bytes as base64, from `openssl rand -base64 32` |
+| Linux without `NOD_VAULT_KEY`  | No key. Protect `NOD_DATA_DIR` or the `server-data` volume                 |
 
-`NOD_VAULT_KEY` is reserved by the Compose setup but this Rust build does not read it.
+`NOD_VAULT_KEY` is read from the server's environment only. Nod never writes it to the database, a log, an error or a diagnostic report. The self-hosting backup copies `.env`, so it holds the key next to the database dump: encrypt the backup, and keep a second copy of the key in a password manager.
 
 </details>
 
+### The first start with a key
+
+The first time a Linux server starts with `NOD_VAULT_KEY` set, Nod seals every secret that is still stored as entered. This is one way: afterwards only the key opens them. So before it changes anything, Nod writes a backup of those plain secrets to `vault/plain-secrets-backup-….json` in the data folder. The file and its folder are readable by the server account only (`0600` and `0700`), and Nod says so in the log without printing any value. Check that the server works, then delete the file.
+
+### A wrong or missing key stops the start
+
+When sealed secrets exist and `NOD_VAULT_KEY` is missing, malformed or a different key, Nod doesn't start. It says which of the three it is and changes nothing. After the first start, a key written down wrongly can't destroy data, because Nod checks the key against a stored check value before it opens or writes anything. Write the key down when you generate it: the first start seals everything with whichever valid key it is given.
+
+### Rotate the key
+
+Stop the server first. Then run `nod --rotate-vault-key` with the key now in use in `NOD_VAULT_KEY` and the new one in `NOD_NEW_VAULT_KEY`. Both come from the environment, never from the command line. Nod re-seals every saved secret in one database transaction: either all of them change or none does. It prints only how many records changed. Then set `NOD_VAULT_KEY` to the new key and start the server. The old key stops working. See [Server operations](/deploy/server-operations/#rotate-the-vault-key) for the commands with the self-hosted stack.
+
+Losing the key makes saved logins, cards, model keys, app grants and channel tokens unreadable. Reconnect them in Nod. Nothing else is lost.
+
 A connected desktop client uses the server's Vault and key. Its operating system protects only the client's saved server token.
 
-:::caution[Windows only]
-Saved credentials are encrypted at rest only in the Windows desktop app. A Linux headless server keeps them in its private data volume, so restrict that volume to the server user and protect its backups.
+:::caution[Windows and a keyed server only]
+Saved credentials are encrypted at rest in the Windows desktop app, and on a Linux server that has `NOD_VAULT_KEY`. Without a key, a Linux server keeps them in its private data volume, so restrict that volume to the server user and protect its backups.
 :::
 
 ## Where this is enforced
 
-[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/api/sign_in.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/sign_in.rs) (sign-in with a saved login) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (PostgreSQL storage)
+[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/api/vault_key.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault_key.rs) (the Linux key, sealing and rotation) - [`nod-rs/src/api/sign_in.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/sign_in.rs) (sign-in with a saved login) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (PostgreSQL storage)
 
 ## Related resources
 

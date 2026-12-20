@@ -50,7 +50,7 @@ The command stops the server, browser, and workspace while it copies data. It re
 The destination must not exist. The command creates private files.
 
 :::danger[The backup contains secrets]
-Store it encrypted and restrict who can read it. On Linux the database contains saved Vault values, so anyone who can read the backup can read them. On Windows the values are tied to the Windows account through DPAPI.
+Store it encrypted and restrict who can read it. On Linux the database holds saved Vault values sealed with `NOD_VAULT_KEY`, and the backup copies `.env`, which holds that key, so anyone who can read the backup can read them. On Windows the values are tied to the Windows account through DPAPI.
 :::
 
 Copy the backup off the server. TLS certificates are not included; Caddy obtains new certificates when a restored HTTPS installation starts.
@@ -127,7 +127,28 @@ docker compose up -d --wait server
 
 Reconnect web clients with the new token. The previous token no longer grants access. Channel credentials are separate.
 
-`NOD_VAULT_KEY` is reserved and not read by this build. Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, protect the `postgres-data` volume and its backups.
+Rotate `NOD_AUTH_TOKEN` to change access. On Windows, saved values are tied to the Windows account through DPAPI; on Linux, `NOD_VAULT_KEY` seals them. Protect the `postgres-data` volume and its backups either way.
+
+## Rotate the Vault key
+
+Rotate `NOD_VAULT_KEY` when it may have leaked, or on a schedule you choose. Nod re-seals every saved secret under a new key in one database transaction, so either all of them change or none does. Before you start, [back up](#back-up). The server must be stopped while you rotate, and the database must run.
+
+```sh title="Terminal"
+docker compose stop server
+docker compose up -d --wait postgres
+export NOD_NEW_VAULT_KEY="$(openssl rand -base64 32)"
+printf '%s\n' "$NOD_NEW_VAULT_KEY"
+docker compose run --rm --no-deps -e NOD_NEW_VAULT_KEY server /usr/local/bin/nod --rotate-vault-key
+unset NOD_NEW_VAULT_KEY
+```
+
+Save the printed key in a password manager before you run the last two commands. The key passes through the environment, never the command line, and Nod prints only how many records it changed. The old key is still in `.env`. Replace the `NOD_VAULT_KEY` line there with the new key, then start the server:
+
+```sh title="Terminal"
+docker compose up -d --wait server
+```
+
+If a record can't be opened with the old key, the rotation stops and changes nothing. The old key stops working once the rotation finishes. An older backup keeps working with its own `.env`, which holds the old key. Take a new [backup](#back-up) after you update `.env`.
 
 ## Related resources
 

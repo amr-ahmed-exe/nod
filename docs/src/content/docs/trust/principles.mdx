@@ -72,7 +72,7 @@ Vault keeps a saved login or card for you. It doesn't hand the value to the mode
 - The model sees a Vault item's name and a short username hint. A password reveal or card number goes to the Vault window.
 - Nod's browser fills a saved login only on a sign-in card for the exact website, and the model never sees it. It never fills a saved card.
 - Model provider keys stay in the Rust server process. They never enter the workspace, the browser or a prompt.
-- On Windows, Vault values are encrypted with Windows DPAPI for the current user.
+- On Windows, Vault values are encrypted with Windows DPAPI for the current user. On a Linux server with `NOD_VAULT_KEY`, they are sealed with that key.
 
 A secret you type into chat, or one a page shows in a screenshot, is outside this protection.
 

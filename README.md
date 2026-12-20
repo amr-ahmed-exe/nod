@@ -332,7 +332,7 @@ The installed desktop app needs none of them on Windows. It uses WSL 2 and its o
 <summary><strong>Where is my data?</strong></summary>
 <br />
 
-In `NOD_DATA_DIR`: the `database` folder for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On Linux, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
+In `NOD_DATA_DIR`: the `database` folder for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On a Linux server, `NOD_VAULT_KEY` seals saved values (the first start with a key writes a private backup of the plain ones to `vault/` first). Without that key, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
 
 </details>
 

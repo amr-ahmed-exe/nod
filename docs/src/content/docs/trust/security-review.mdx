@@ -10,13 +10,13 @@ This page gives a security or IT team what it needs to assess Nod: where it runs
 
 ## Deployment options
 
-|                   | Windows desktop app                           | Linux graphical client                | Self-hosted server                                                         |
-| ----------------- | --------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------- |
-| Runs on           | Windows 11 x64                                | Linux x64                             | A Linux x64 machine with Docker and Compose v2                             |
-| Local assistant   | Yes, in a WSL 2 Alpine distribution           | No. It connects to a server           | Yes, in Linux containers                                                   |
-| Data stored       | `%APPDATA%\Nod` and the WSL distribution disk | The desktop app's own client settings | `server-data`, `workspace-data`, `workspace-tools`, `browser-data` volumes |
-| Secret protection | Windows DPAPI for the current user            | The server owns saved values          | File permissions on `server-data`; no Vault key                            |
-| Network exposure  | Loopback only, per-launch token               | The server address and token          | Access token and HTTPS for network access                                  |
+|                   | Windows desktop app                           | Linux graphical client                | Self-hosted server                                                                |
+| ----------------- | --------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------- |
+| Runs on           | Windows 11 x64                                | Linux x64                             | A Linux x64 machine with Docker and Compose v2                                    |
+| Local assistant   | Yes, in a WSL 2 Alpine distribution           | No. It connects to a server           | Yes, in Linux containers                                                          |
+| Data stored       | `%APPDATA%\Nod` and the WSL distribution disk | The desktop app's own client settings | `server-data`, `workspace-data`, `workspace-tools`, `browser-data` volumes        |
+| Secret protection | Windows DPAPI for the current user            | The server owns saved values          | `NOD_VAULT_KEY` seals saved values; without it, file permissions on `server-data` |
+| Network exposure  | Loopback only, per-launch token               | The server address and token          | Access token and HTTPS for network access                                         |
 
 A desktop app connected to a server is a client. The server holds the assistant's data and credentials; the client keeps its encrypted access token and device data. See [Your data and privacy](/trust/privacy/).
 

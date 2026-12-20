@@ -87,13 +87,13 @@ The service operator configures the Composio project and app authorization setti
 
 ## Vault
 
-| Variable        | What it does                                                                                                 | Default                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| `NOD_VAULT_KEY` | Reserved for a future Vault key. The self-hosting stack generates one, but this Rust build does not read it. | Unset for source installs |
+| Variable        | What it does                                                                                                                                                                                          | Default                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `NOD_VAULT_KEY` | The key that seals saved secrets on a Linux server: 32 random bytes as base64 (`openssl rand -base64 32`). The self-hosting stack generates one. Ignored on Windows, where DPAPI protects the values. | Unset for source installs |
 
-The Windows app protects saved values with Windows DPAPI before they are written to the PostgreSQL database. A Linux desktop or headless server has no OS key store in this build: saved values are stored as-is and rely on the PostgreSQL role, network exposure, volume permissions and database backups. Run the server as a dedicated account and restrict the database and its backups. `NOD_VAULT_KEY` is reserved and is not read by this Rust build.
+The Windows app protects saved values with Windows DPAPI before they are written to the PostgreSQL database. A Linux server seals them with AES-256-GCM under `NOD_VAULT_KEY`. The first start with a key seals the values that were stored as entered, after it writes a private backup of them to `vault/plain-secrets-backup-….json` in the data folder, readable by the server account only. If sealed values exist and the key is missing or wrong, Nod doesn't start and changes nothing. A Linux desktop or a server without the key stores values as entered and relies on the PostgreSQL role, network exposure, volume permissions and database backups. To change the key, see [Rotate the Vault key](/deploy/server-operations/#rotate-the-vault-key). See [Vault](/trust/vault/#how-vault-stores-secrets).
 
-Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup includes the saved values in plaintext inside the database dump; protect the backup as carefully as the server.
+Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup holds the saved values sealed with `NOD_VAULT_KEY`, or as entered when the server has no key. The self-hosting backup also copies `.env`, which holds the key, so protect the backup as carefully as the server.
 
 :::danger[Back up the database]
 On Windows, saved credentials can't be read on another Windows account. On Linux they sit in the database in plain form. Keep backups somewhere safe, outside the repository.
