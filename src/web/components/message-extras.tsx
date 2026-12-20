@@ -126,6 +126,7 @@ export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanI
     .join(' · ');
   if (!line) return null;
   const failed = receipt?.failed ?? 0;
+  const items = receipt?.items.filter((item) => item.text !== receipt.line) ?? [];
   return (
     <details className="receipt" dir="auto" data-failed={failed > 0 || undefined}>
       <summary>
@@ -148,9 +149,9 @@ export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanI
           ))}
         </ul>
       ) : null}
-      {receipt?.items.length ? (
+      {items.length ? (
         <ul aria-label="What Nod did">
-          {receipt.items.map((item, index) => (
+          {items.map((item, index) => (
             <li key={index} data-state={item.state}>
               <span dir="auto">{item.text}</span>
             </li>

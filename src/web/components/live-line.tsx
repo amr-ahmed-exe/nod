@@ -50,6 +50,8 @@ function plainText(value: string) {
     .trim();
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 const quietMinutes = (since: string) => Math.floor((Date.now() - Date.parse(since)) / 60_000);
 
 function useQuietMinutes(since: string, enabled: boolean) {
@@ -105,7 +107,7 @@ export function LiveLine({
     item?.doing === 'tool'
       ? item.tool
       : item?.doing === 'model' && minutes && item.model
-        ? chatText(language, 'live.waiting_for', { model: item.model })
+        ? chatText(language, 'live.waiting_for', { model: isolate(item.model) })
         : undefined;
   const described = step || (site && chatText(language, 'live.using', { site })) || work;
   const queued = item?.doing === 'queued';
@@ -115,6 +117,7 @@ export function LiveLine({
     minutes ? chatText(language, 'live.minutes', { count: minutes }) : null,
   ]
     .filter(Boolean)
+    .map((part) => isolate(String(part)))
     .join(' · ');
   useEffect(() => {
     if (label.current) label.current.title = described ? (label.current.textContent ?? '') : '';

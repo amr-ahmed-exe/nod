@@ -59,6 +59,7 @@
 }
 .receipt {
   min-width: 0;
+  text-align: start;
   margin-block-start: 6px;
   color: var(--color-text-tertiary);
   font-size: 12px;
