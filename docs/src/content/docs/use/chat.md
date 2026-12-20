@@ -7,7 +7,7 @@ sidebar:
 
 Chat is where you give Nod work, answer its questions and get the results.
 
-Nod keeps one ongoing conversation with you, shared by the desktop app and the web app. Telegram and WhatsApp are for quick questions: Nod answers each message there on its own, without this conversation's history. See [Telegram and WhatsApp](/use/channels/).
+Nod keeps one ongoing conversation with you, shared by the desktop app, the web app, and the Telegram or WhatsApp account you pair. A message from your phone is part of this conversation, and a small mark next to its time says where it came from. See [Telegram and WhatsApp](/use/channels/).
 
 Ask what Nod can do and it answers with four to six short lines, each with an example in your terms, says which need a connection or the desktop app, and offers one small task it can finish now. A bare greeting, a chat test or a first message that only sets a language or tone gets the same short offer in the same reply. The list covers only what this build does: research, files and pages in its workspace, connected apps, the browser, schedules and tasks, memory, Telegram and WhatsApp, voice, bots, and local files on the desktop. It says where a missing tool works instead of saying Nod can't.
 
@@ -313,7 +313,7 @@ Links stay inline in the reply. Hover over a link, or focus it with the keyboard
 
 ## Replies go back where you wrote
 
-Nod answers each message in the app you sent it from. A message from Telegram gets its reply on Telegram. Nod's reply also appears in the chat in Nod's own app, but your message from Telegram or WhatsApp doesn't. See [Telegram and WhatsApp](/use/channels/).
+Nod answers each message in the app you sent it from. A message from Telegram gets its reply on Telegram. Your message and Nod's reply also appear in the chat in Nod's own app, with a small **Telegram** or **WhatsApp** mark next to the time. See [Telegram and WhatsApp](/use/channels/).
 
 ## Report a bug
 

@@ -26,14 +26,14 @@ The thread ID is also the workspace folder: `/workspace/<thread ID>`. The browse
 
 A turn is one run of the Rust agent loop. The server creates a `turns` row with status `queued` and a source of `user`, then starts a worker thread.
 
-| Source     | Created by                                                      | What the turn does                                                                    |
-| ---------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `user`     | A message in chat, or a choice answered in Telegram or WhatsApp | Builds the system prompt from the bot and its memory, then runs the model and tools.  |
-| `schedule` | A due schedule                                                  | Uses the schedule's saved prompt as the question, with the schedule's chat and model. |
+| Source     | Created by                                                                                     | What the turn does                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `user`     | A message in chat, a message from your paired Telegram or WhatsApp, or a choice answered there | Builds the system prompt from the bot and its memory, then runs the model and tools.  |
+| `schedule` | A due schedule                                                                                 | Uses the schedule's saved prompt as the question, with the schedule's chat and model. |
 
 There is no separate task, observer or event turn in this build.
 
-A plain Telegram or WhatsApp message isn't a turn. `answer_channel` in [`nod-rs/src/api/channels.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/channels.rs) first checks whether the text answers a waiting approval or an open choice. If it doesn't, the server makes one model request with the main bot's system prompt and that message, without history or tools, and records no turn or usage. The incoming text stays in the channel inbox, and only Nod's reply is saved to the main thread.
+A message from your paired Telegram or WhatsApp is a turn in the main thread. `channels/turn.rs` in [`nod-rs/src/api/channels.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/channels.rs) first runs a command (`/clear`, `/stop`, `/tasks`, `/help`) or checks whether the text answers a waiting approval. Otherwise it queues the message, in order, and a worker sends it through the same path as a chat message, with `channel` set on the message and the turn. A phone turn has no commands in the private computer, local files, own Chrome, saved sign-in, handoff or upload, and it can't change a bot or a rule without a card. A forwarded message runs with none of your words and is marked as outside content. The reply is saved in the main thread and sent to the phone, split into parts when it is long. After a restart, a message that hadn't started runs once, in order; a started or old one is reported as missed.
 
 Before it loads the history or calls the model, every turn takes its thread's lease: a chat message, a Telegram or WhatsApp card answer, a brief from another bot, a scheduled run and a task turn alike. While another turn holds the lease, the new turn stays `queued` for up to 30 minutes, then fails with that cause. At most 8 turns can wait on one thread, and one more fails at once. A turn can't start a second turn on its own thread. A turn refused by the lease is never run again.
 
