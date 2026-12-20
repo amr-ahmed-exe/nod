@@ -50,7 +50,7 @@ The command stops the server, browser, and workspace while it copies data. It re
 The destination must not exist. The command creates private files.
 
 :::danger[The backup contains secrets]
-Store it encrypted and restrict who can read it. On Linux the database holds saved Vault values sealed with `NOD_VAULT_KEY`, and the backup copies `.env`, which holds that key, so anyone who can read the backup can read them. On Windows the values are tied to the Windows account through DPAPI.
+Store it encrypted and restrict who can read it. On Linux the database holds saved Vault values sealed with `NOD_VAULT_KEY`, and the backup copies `.env`, which holds that key, so anyone who can read the backup can read them. On Windows the values are tied to the Windows account through DPAPI. Take a backup before the first start with a key: backups from before it still hold the plain values.
 :::
 
 Copy the backup off the server. TLS certificates are not included; Caddy obtains new certificates when a restored HTTPS installation starts.

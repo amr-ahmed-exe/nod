@@ -70,7 +70,7 @@ Without `--port`, the headless server listens on port `3000`. The server starts,
 
 The Windows app encrypts a saved Vault value with Windows DPAPI for the current Windows user. Another Windows account or computer can't decrypt it, so keep the profile with its data.
 
-A Linux source or headless server has no Windows DPAPI. Set `NOD_VAULT_KEY` (`openssl rand -base64 32`) in its environment and Nod seals saved values with it, after a private backup of the plain ones in `vault/` in the data folder. Without the key they live in the PostgreSQL database as entered and rely on its access controls and backups. Run the server as a dedicated account, keep the data folder out of the repository, and restrict the volume and its backups. There is no separate `master-key` file.
+A Linux source or headless server has no Windows DPAPI. Set `NOD_VAULT_KEY` (`openssl rand -base64 32`) in its environment and Nod seals saved values with it, after checking each sealed value against its source in the same transaction. Take your normal database backup before that first start; older backups still hold the plain values. Without the key they live in the PostgreSQL database as entered and rely on its access controls and backups. Run the server as a dedicated account, keep the data folder out of the repository, and restrict the volume and its backups. There is no separate `master-key` file.
 
 See [Vault](/trust/vault/) and [Configuration](/deploy/configuration/#vault). Never commit the data folder or a secret.
 

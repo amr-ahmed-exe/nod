@@ -77,7 +77,9 @@ Vault fails closed. A record it can't decrypt shows **Can't be opened** and can 
 
 ### The first start with a key
 
-The first time a Linux server starts with `NOD_VAULT_KEY` set, Nod seals every secret that is still stored as entered. This is one way: afterwards only the key opens them. So before it changes anything, Nod writes a backup of those plain secrets to `vault/plain-secrets-backup-….json` in the data folder. The file and its folder are readable by the server account only (`0600` and `0700`), and Nod says so in the log without printing any value. Check that the server works, then delete the file.
+The first time a Linux server starts with `NOD_VAULT_KEY` set, Nod seals every secret that is still stored as entered. This is one way: afterwards only the key opens them. Nod writes no plain copy anywhere, because a readable copy next to the data would undo the sealing. Instead it seals everything in one database transaction and, before the transaction is saved, opens every newly sealed value and compares it with the value it came from. Any mismatch rolls everything back with an error that names where it happened.
+
+Take your normal database backup before the first start with a key. Older database backups still hold the plain values, so keep them as private as the database, and keep the key apart from backups.
 
 ### A wrong or missing key stops the start
 
