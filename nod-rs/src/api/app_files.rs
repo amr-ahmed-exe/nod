@@ -284,6 +284,7 @@ fn read_file(
     if size == 0 || size > UPLOAD_FILE_BYTES || *spent > CALL_BYTES {
         return Err(format!("{}: {FILE_LIMITS}", reference.path));
     }
+    super::document_format::check(&[&reference.name, &reference.path], &bytes)?;
     Ok(bytes)
 }
 
@@ -804,7 +805,7 @@ pub(super) mod tests {
     #[test]
     fn pinning_records_the_size_and_hash_the_owner_approves_and_limits_hold() {
         let files = Files::with(&[
-            ("reports/q3.pdf", b"quarterly numbers"),
+            ("reports/q3.pdf", b"%PDF-1.4 quarters"),
             ("empty.pdf", b""),
             ("big.pdf", &vec![7u8; UPLOAD_FILE_BYTES as usize + 1]),
         ]);
@@ -816,7 +817,7 @@ pub(super) mod tests {
         assert_eq!(input["file"]["size"], json!(17));
         assert_eq!(
             input["file"]["sha256"],
-            json!(sha256_hex(b"quarterly numbers"))
+            json!(sha256_hex(b"%PDF-1.4 quarters"))
         );
         assert_eq!(input["file"]["name"], json!("q3.pdf"));
         for path in ["empty.pdf", "big.pdf", "missing.pdf"] {
@@ -831,14 +832,13 @@ pub(super) mod tests {
                 .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
                 .collect::<Vec<_>>(),
         );
-        let mut input =
-            json!({ "files": (0..5).map(|n| reference(&format!("f{n}.bin"))).collect::<Vec<_>>() });
+        let mut input = json!({ "files": (0..5).map(|n| json!({ "workspaceFile": format!("f{n}.bin"), "mimeType": "application/octet-stream" })).collect::<Vec<_>>() });
         assert!(pin(&heavy, &mut input).unwrap_err().contains("60 MB"));
     }
 
     #[test]
     fn a_file_is_uploaded_only_as_approved_and_replaced_by_the_service_reference() {
-        let files = Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+        let files = Files::with(&[("reports/q3.pdf", b"%PDF-1.4 quarters")]);
         let mut input = json!({ "attachment": reference("reports/q3.pdf"), "subject": "Q3" });
         let unpinned = attach(&files, input.clone(), &mut |_| {
             panic!("uploaded without a pin")
@@ -856,7 +856,7 @@ pub(super) mod tests {
             vec![(
                 "q3.pdf".to_string(),
                 "application/pdf".to_string(),
-                b"quarterly numbers".to_vec()
+                b"%PDF-1.4 quarters".to_vec()
             )]
         );
         assert_eq!(
@@ -865,7 +865,7 @@ pub(super) mod tests {
         );
         files.held.borrow_mut().insert(
             "reports/q3.pdf".to_string(),
-            b"quarterly numbers, edited".to_vec(),
+            b"%PDF-1.4 quarters, edited".to_vec(),
         );
         let changed = attach(&files, input, &mut |_| panic!("uploaded a changed file"));
         assert!(changed.unwrap_err().contains(

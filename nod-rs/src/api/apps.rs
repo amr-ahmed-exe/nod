@@ -10719,7 +10719,7 @@ pub(super) mod tests {
         let store = Store::open_in_memory().unwrap();
         proxy_app(&store, "app-drive", "googledrive");
         let files =
-            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"%PDF-1.4 quarters")]);
         let input = pinned_input(&files);
         let service = fake_service(&store, drive_routes(accepted, completed()));
         let context = CallContext {
@@ -10741,7 +10741,7 @@ pub(super) mod tests {
         assert_eq!(uploads[0]["name"], json!("q3.pdf"));
         assert_eq!(
             uploads[0]["data"],
-            json!(crate::util::base64_encode(b"quarterly numbers"))
+            json!(crate::util::base64_encode(b"%PDF-1.4 quarters"))
         );
         assert_eq!(
             *service.hashes.lock().unwrap(),
@@ -10760,7 +10760,7 @@ pub(super) mod tests {
         let store = Store::open_in_memory().unwrap();
         proxy_app(&store, "app-drive", "googledrive");
         let files =
-            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"%PDF-1.4 quarters")]);
         let approved = pinned_input(&files);
         let service = fake_service(&store, drive_routes(accepted, completed()));
         let context = CallContext {
@@ -10795,7 +10795,7 @@ pub(super) mod tests {
         );
         files.held.borrow_mut().insert(
             "reports/q3.pdf".to_string(),
-            b"quarterly numbers, edited".to_vec(),
+            b"%PDF-1.4 quarters, edited".to_vec(),
         );
         let changed = call(approved, &context).unwrap_err();
         assert!(
@@ -10811,7 +10811,7 @@ pub(super) mod tests {
         let store = Store::open_in_memory().unwrap();
         proxy_app(&store, "app-drive", "googledrive");
         let files =
-            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"%PDF-1.4 quarters")]);
         let input = pinned_input(&files);
         let context = CallContext {
             files: Some(&files),
@@ -10871,7 +10871,7 @@ pub(super) mod tests {
             .put("apps", "app-mcp", &json!({ "id": "app-mcp", "slug": "n8n", "name": "n8n", "status": "connected", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mcp.n8n.test/mcp" }] }))
             .unwrap();
         let files =
-            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"quarterly numbers")]);
+            crate::api::app_files::tests::Files::with(&[("reports/q3.pdf", b"%PDF-1.4 quarters")]);
         let error = call_connected_mcp_tool_detailed(
             &store,
             "app-mcp",

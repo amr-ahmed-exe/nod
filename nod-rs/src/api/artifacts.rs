@@ -526,6 +526,7 @@ pub fn publish(
             PUBLISH_BYTES / (1024 * 1024)
         ));
     }
+    super::document_format::check(&[&resolved.file_name, &resolved.relative_path], bytes)?;
     let _guard = PUBLISH_LOCK
         .lock()
         .map_err(|_| "Publishing is unavailable.".to_string())?;
@@ -806,6 +807,23 @@ mod tests {
         assert_eq!(ok.relative_path, "reports/q1.n8n.json");
         assert_eq!(ok.file_name, "Flow.n8n.json");
         assert!(resolve_publication(THREAD, "contact.vcf", None, Some("x")).is_err());
+    }
+
+    #[test]
+    fn a_text_file_named_as_a_document_is_refused_and_a_real_one_is_published() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let notes = b"# Notes\nplain text";
+        for path in ["notes.pdf", "NOTES.DOCX", "sheet.xlsx", "deck.pptx"] {
+            let refused = publish_at(&store, path, notes, None).unwrap_err();
+            assert!(
+                refused.contains("is not a real") && refused.contains("workspace_write"),
+                "{path}: {refused}"
+            );
+        }
+        assert!(store.all("artifacts").is_empty());
+        assert!(publish_at(&store, "notes.pdf", b"%PDF-1.7 body", None).is_ok());
+        assert!(publish_at(&store, "letter.docx", b"PK\x03\x04 body", None).is_ok());
+        assert!(publish_at(&store, "notes.md", notes, None).is_ok());
     }
 
     #[test]

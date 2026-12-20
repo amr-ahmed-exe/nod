@@ -242,6 +242,9 @@ fn upload(call: &Call<'_>, runtime: &RuntimeManager) -> ToolExecResult {
         Ok(_) => return tool_failure("That file is empty, so there is nothing to upload."),
         Err(error) => return tool_failure(error),
     };
+    if let Err(error) = super::document_format::check(&[&name], &bytes) {
+        return tool_failure(error);
+    }
     let file = json!({
         "path": path,
         "name": name,
@@ -691,13 +694,13 @@ mod tests {
     #[test]
     fn an_upload_card_names_the_file_and_pins_it_by_hash() {
         let rig = Rig::new("https://example.com");
-        let id = upload_card(&rig, b"synthetic cv");
+        let id = upload_card(&rig, b"%PDF-1.4 synthetic cv");
         assert_eq!(rig.count("upload"), 0);
         let approval = rig.store.get("approvals", &id).unwrap();
         assert_eq!(approval["kind"], json!("browser_upload"));
-        let hash = crate::util::sha256_hex(b"synthetic cv");
+        let hash = crate::util::sha256_hex(b"%PDF-1.4 synthetic cv");
         assert_eq!(approval["action"]["file"]["sha256"], json!(hash));
-        assert_eq!(approval["action"]["file"]["size"], json!(12));
+        assert_eq!(approval["action"]["file"]["size"], json!(21));
         assert_eq!(approval["action"]["file"]["name"], json!("cv.pdf"));
         let fields = approval["action"]["cardFields"].to_string();
         for needed in ["cv.pdf", &hash, "example.com", "@e7", "attachments/cv.pdf"] {
@@ -717,17 +720,20 @@ mod tests {
     #[test]
     fn an_approved_upload_sends_the_exact_file_once() {
         let rig = Rig::new("https://example.com");
-        let id = upload_card(&rig, b"synthetic cv");
+        let id = upload_card(&rig, b"%PDF-1.4 synthetic cv");
         let first = approve(&rig, &id);
         assert_eq!(first.body["status"], json!("done"), "{:?}", first.body);
         assert_eq!(approve(&rig, &id).status, 409);
         let sent = rig.sent.lock().unwrap();
         let uploads: Vec<_> = sent.iter().filter(|call| call.method == "upload").collect();
         assert_eq!(uploads.len(), 1);
-        assert_eq!(uploads[0].bytes.as_deref(), Some(&b"synthetic cv"[..]));
+        assert_eq!(
+            uploads[0].bytes.as_deref(),
+            Some(&b"%PDF-1.4 synthetic cv"[..])
+        );
         let input = &uploads[0].input;
         assert_eq!(input["name"], json!("cv.pdf"));
-        assert_eq!(input["size"], json!(12));
+        assert_eq!(input["size"], json!(21));
         assert_eq!(input["selector"], json!("@e7"));
         assert!(
             input.get("sha256").is_none()
@@ -740,7 +746,7 @@ mod tests {
     #[test]
     fn a_file_that_changed_after_the_owner_saw_it_is_not_uploaded() {
         let rig = Rig::new("https://example.com");
-        let id = upload_card(&rig, b"synthetic cv");
+        let id = upload_card(&rig, b"%PDF-1.4 synthetic cv");
         rig.runtime
             .fake_workspace_for_test(vec![("attachments/cv.pdf", b"another file".to_vec())]);
         let reply = approve(&rig, &id);
@@ -757,8 +763,20 @@ mod tests {
     #[test]
     fn an_upload_path_stays_inside_the_workspace_and_away_from_secrets() {
         let rig = Rig::new("https://example.com");
-        rig.runtime
-            .fake_workspace_for_test(vec![("notes.txt", b"x".to_vec())]);
+        rig.runtime.fake_workspace_for_test(vec![
+            ("notes.txt", b"x".to_vec()),
+            ("notes.pdf", b"# Notes".to_vec()),
+        ]);
+        let fake = run(
+            &rig,
+            false,
+            json!({ "action": "upload", "selector": "@e1", "path": "notes.pdf" }),
+        );
+        assert!(
+            fake.is_error && fake.content.contains("is not a real PDF"),
+            "{}",
+            fake.content
+        );
         for path in [
             "../notes.txt",
             "/etc/passwd",
