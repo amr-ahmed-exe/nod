@@ -1184,10 +1184,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     }
 
     let prompt = match &answered {
-        Some((id, _)) => format!(
-            "I allowed the step \"{}\". How it ended is in [APPROVALS IN THIS CHAT]. Continue my earlier request from there, and do not run that step again.",
-            super::approvals::title_of(ctx.store, id)
-        ),
+        Some((id, _)) => super::approvals::answered_prompt(ctx.store, id),
         None if forwarded => format!(
             "{FROM_FORWARDED}\n{}",
             user_prompt(&message_text, &attachments)
@@ -3273,7 +3270,7 @@ pub fn build_turn_tools_focused(
     });
     specs.push(crate::llm::ToolSpec {
         name: "workspace_read".to_string(),
-        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned. A PNG, JPEG, WebP, GIF (first frame) or BMP picture is shown to you as a picture when your model can see pictures; HEIC cannot be read.".to_string(),
+        description: "Read a file from this chat's private workspace. Read-only. It reads text files and also PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files directly as text, so never use a command to read those. Returns each line as its number, a tab and the text, 400 lines from start unless end is given, and says when the file goes on. A PDF without a text layer is reported as scanned; read it with pdftoppm and tesseract -l ara+eng. A PNG, JPEG, WebP, GIF (first frame) or BMP picture is shown to you as a picture when your model can see pictures; HEIC cannot be read.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -6585,7 +6582,7 @@ mod tests {
         assert_eq!(reply["receipt"]["failed"], json!(1));
         let item = reply["receipt"]["items"][0]["text"].as_str().unwrap();
         assert!(
-            item.starts_with("Could not look at a file: notes. Reason: "),
+            item.starts_with("Could not look at a file: \u{2068}notes\u{2069}. Reason: "),
             "{item}"
         );
     }

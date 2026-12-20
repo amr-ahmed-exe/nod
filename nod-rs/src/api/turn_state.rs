@@ -222,6 +222,11 @@ fn failure_cause(tool: &str, result: &ToolExecResult) -> String {
     else {
         return String::new();
     };
+    if matches!(tool, "browser" | "sign_in") {
+        return crate::runtime::browser_bridge::known_cause(&error)
+            .unwrap_or_default()
+            .to_string();
+    }
     let shown = if own_error(tool) {
         one_line(&error, CAUSE_CHARS)
     } else {
@@ -565,6 +570,64 @@ mod tests {
             item.contains("Reason: The old text appears 0 times"),
             "{item}"
         );
+    }
+
+    #[test]
+    fn a_browser_or_sign_in_failure_shows_the_text_nod_wrote_never_what_the_page_or_the_login_held()
+    {
+        let cause_of = |tool: &str, error: &str| {
+            called(
+                &ToolCallRequest {
+                    id: "c".to_string(),
+                    name: tool.to_string(),
+                    arguments: json!({ "kind": "otp" }),
+                },
+                &ToolExecResult {
+                    content: json!({ "ok": false, "error": error }).to_string(),
+                    is_error: true,
+                },
+            )
+        };
+        let fixed = crate::runtime::browser_bridge::error_message("entry_hidden").unwrap();
+        let record = cause_of(
+            "sign_in",
+            &format!(
+                "{fixed} The browser said: code 482913 on https://site.test/a?token=private-1"
+            ),
+        );
+        assert_eq!(record["cause"], json!(fixed));
+        assert!(!record.to_string().contains("482913"));
+        assert!(!record.to_string().contains("private-1"));
+        assert!(
+            cause_of(
+                "browser",
+                "The private browser could not complete this action."
+            )
+            .get("cause")
+            .is_none()
+        );
+        assert!(
+            cause_of("browser", "Element not found: Delete everything")
+                .get("cause")
+                .is_none()
+        );
+
+        let english = crate::api::receipt::from_calls(
+            crate::api::locale::Lang::English,
+            std::slice::from_ref(&record),
+        )
+        .unwrap();
+        assert!(
+            english["items"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("Reason: {fixed}")),
+            "{english}"
+        );
+        let arabic =
+            crate::api::receipt::from_calls(crate::api::locale::Lang::Arabic, &[record]).unwrap();
+        let item = arabic["items"][0]["text"].as_str().unwrap();
+        assert!(item.contains("السبب:") && !item.contains(fixed), "{item}");
     }
 
     #[test]

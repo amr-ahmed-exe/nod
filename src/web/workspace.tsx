@@ -1,3 +1,4 @@
+import type { Bot } from '../shared/bots';
 import { plainText } from '../shared/plain-text';
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from './components/common-icons';
@@ -82,6 +83,8 @@ const PreparedWork = lazy(() =>
   import('./pages/prepared').then((m) => ({ default: m.PreparedWork })),
 );
 const MeetNods = lazy(() => import('./components/meet-nods'));
+
+const noBots: Bot[] = [];
 
 function useSavedDateFormat() {
   const { data } = usePageData<AccountPreferences>('/api/preferences');
@@ -181,7 +184,7 @@ export default function WorkspaceView({
   const [chatCursors, setChatCursors] = useState<Record<string, string>>(() =>
     readChatCursors(ownerId),
   );
-  const bots = state?.bots ?? [];
+  const bots = state?.bots ?? noBots;
   const selectChat = (path: string) => {
     void (async () => {
       try {

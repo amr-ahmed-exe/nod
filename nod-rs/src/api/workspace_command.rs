@@ -336,7 +336,7 @@ fn command_words(server: bool, when: &str) -> String {
         ", all with the same internet setting"
     };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading, writing and changing files, such as adding a row or a total to a sheet: read the file, add up the numbers yourself and write or edit the result, and run code for totals only when the data is too long to add up by hand. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading, writing and changing files, such as adding a row or a total to a sheet: read the file, add up the numbers yourself and write or edit the result, and run code for totals only when the data is too long to add up by hand. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. System Python refuses pip, so packages go in a virtual environment (python3 -m venv .venv). Not available to scheduled runs."
     )
 }
 
@@ -1486,6 +1486,9 @@ mod tests {
         }
         let desktop = command_words(false, "It waits on a card.");
         assert!(desktop.contains("background to true") && desktop.contains("workspace_job"));
+        for words in [&server, &desktop] {
+            assert!(words.contains("python3 -m venv .venv"), "{words}");
+        }
     }
 
     #[test]

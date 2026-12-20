@@ -1,4 +1,4 @@
-import type { CredentialInput } from '../../ports/computer.ts';
+import { BrowserActionError, type CredentialInput } from '../../ports/computer.ts';
 
 export interface CredentialField {
   selector: string;
@@ -11,7 +11,7 @@ export function credentialFields(input: CredentialInput): CredentialField[] {
   const kind = input.kind ?? 'password';
   const value =
     kind === 'identifier' ? input.username : kind === 'otp' ? input.code : input.password;
-  if (!value) throw new Error('A valid credential value is required.');
+  if (!value) throw new BrowserActionError('entry_value_missing');
   const target = (kind === 'identifier' ? input.usernameSelector : input.passwordSelector) ?? '';
   const role: CredentialField['role'] =
     kind === 'identifier' ? 'username' : kind === 'otp' ? 'code' : 'password';
@@ -23,7 +23,7 @@ export function credentialFields(input: CredentialInput): CredentialField[] {
       target.some((selector) => !/^@e\d+$/.test(selector)) ||
       new Set(target).size !== target.length)
   )
-    throw new Error('Choose one distinct field for each code character, in code order.');
+    throw new BrowserActionError('entry_code_fields');
   const fields = [
     ...(kind === 'password' && input.username && input.usernameSelector
       ? [
@@ -51,6 +51,6 @@ export function credentialFields(input: CredentialInput): CredentialField[] {
       (/^[\s@-]/.test(selector) && !/^@e\d+$/.test(selector)) ||
       selector.includes('\0')
     )
-      throw new Error('Secure entry requires a page field selector or browser reference.');
+      throw new BrowserActionError('entry_selector');
   return fields;
 }

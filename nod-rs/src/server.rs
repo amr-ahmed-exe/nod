@@ -2247,7 +2247,8 @@ mod tests {
             .unwrap();
         assert_eq!(cu_get.status(), 200);
         let cu_body: Value = serde_json::from_str(&cu_get.into_string().unwrap()).unwrap();
-        assert_eq!(cu_body["status"], json!("setup_required"));
+        assert_eq!(cu_body["status"], json!("unavailable"));
+        assert_eq!(cu_body["available"], json!(false));
         assert_eq!(cu_body["ready"], json!(false));
         assert_eq!(cu_body["allowAutomaticRetry"], json!(false));
 
@@ -2263,6 +2264,9 @@ mod tests {
             .into_response()
             .unwrap();
         assert_eq!(cu_patch.status(), 409);
+        let cu_patch_body: Value = serde_json::from_str(&cu_patch.into_string().unwrap()).unwrap();
+        assert!(cu_patch_body["error"].as_str().unwrap().contains("0.5.0"));
+        assert_eq!(cu_patch_body["state"]["enabled"], json!(false));
 
         let events_unauth = agent
             .get(&format!("http://127.0.0.1:{port}/api/events"))

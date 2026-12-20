@@ -44,12 +44,7 @@ export function ComputerUseSettings() {
         </Button>
       </section>
     ) : null;
-  if (!data.available)
-    return (
-      <section className="account-region">
-        <p className="field-hint">Computer use works in the Nod desktop app.</p>
-      </section>
-    );
+  if (!data.available) return null;
 
   async function save(request: () => Promise<Status>) {
     setBusy(true);

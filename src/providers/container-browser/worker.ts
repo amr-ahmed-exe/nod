@@ -127,6 +127,20 @@ async function dispatch(
   }
 }
 
+export function browserFailure(error: unknown, cancelled: boolean) {
+  if (cancelled) return { error: 'cancelled' as const };
+  if (error instanceof BrowserActionError)
+    return { error: error.code, ...(error.detail ? { detail: error.detail } : {}) };
+  if (error instanceof RuntimeTimeLimitError)
+    return { error: 'unavailable' as const, detail: error.message };
+  return {
+    error:
+      error instanceof Error && 'statusCode' in error && error.statusCode === 423
+        ? ('locked' as const)
+        : ('unavailable' as const),
+  };
+}
+
 async function prepareSocket(path: string) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await chmod(dirname(path), 0o700);
@@ -326,18 +340,7 @@ export async function startContainerBrowserWorker(
         response = {
           id: input.id,
           ok: false,
-          error: controller.signal.aborted
-            ? 'cancelled'
-            : error instanceof BrowserActionError
-              ? error.code
-              : error instanceof Error && 'statusCode' in error && error.statusCode === 423
-                ? 'locked'
-                : 'unavailable',
-          ...(error instanceof BrowserActionError && error.detail
-            ? { detail: error.detail }
-            : error instanceof RuntimeTimeLimitError
-              ? { detail: error.message }
-              : {}),
+          ...browserFailure(error, controller.signal.aborted),
           ...(guard ? { signInGuard: guard } : {}),
           metadata: metadata(await entry?.computer.catch(() => undefined), input),
         };

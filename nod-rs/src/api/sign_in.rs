@@ -8,7 +8,7 @@ use super::vault::{self, SavedLogin, SecretLogin};
 use super::{bots, text};
 use crate::db::Store;
 use crate::llm::{ToolExecResult, ToolSpec};
-use crate::runtime::RuntimeManager;
+use crate::runtime::{BrowserEntryCheck, RuntimeManager};
 use crate::server::Live;
 use serde_json::{Value, json};
 
@@ -199,13 +199,12 @@ fn entry_check_refusal(
     thread: &str,
 ) -> Option<String> {
     let lang = owner_language::of_thread(store, thread);
-    match runtime.browser_has_entry_check(bot, READING_TIMEOUT) {
-        Ok(true) => None,
-        Ok(false) => Some(texts::not_typed(lang, "browser.sign_in.old_browser", &[])),
-        Err(error) if error.stopped_before_answering() => {
+    match runtime.browser_entry_check(bot, READING_TIMEOUT) {
+        BrowserEntryCheck::Present => None,
+        BrowserEntryCheck::Older => {
             Some(texts::not_typed(lang, "browser.sign_in.old_browser", &[]))
         }
-        Err(error) => Some(texts::not_typed(
+        BrowserEntryCheck::Unchecked(error) => Some(texts::not_typed(
             lang,
             "browser.sign_in.browser_unchecked",
             &[("reason", &error.message)],
@@ -431,12 +430,30 @@ pub fn tool(call: &Call<'_>) -> ToolExecResult {
             }
         }
     } else {
-        match logins.iter().find(|login| login.id == wanted.trim()) {
+        let wanted = wanted.trim();
+        let same_label: Vec<&SavedLogin> = logins
+            .iter()
+            .filter(|login| login.label == wanted)
+            .collect();
+        match logins
+            .iter()
+            .find(|login| login.id == wanted)
+            .or_else(|| (same_label.len() == 1).then(|| same_label[0]))
+        {
             Some(login) => login.clone(),
             None => {
-                return tool_failure(format!(
-                    "That saved login is not one of the logins saved for {host}. Nothing was typed."
-                ));
+                return ToolExecResult {
+                    content: json!({
+                        "ok": false,
+                        "error": format!("That saved login is not one of the logins saved for {host}. Nothing was typed. Pass the id of one of these."),
+                        "logins": logins
+                            .iter()
+                            .map(|login| json!({ "id": login.id, "label": login.label }))
+                            .collect::<Vec<_>>()
+                    })
+                    .to_string(),
+                    is_error: true,
+                };
             }
         }
     };
@@ -897,6 +914,73 @@ mod tests {
             rig.inputs("injectCredentials")[0]["username"],
             json!("someone-else-synthetic")
         );
+    }
+
+    #[test]
+    fn the_desktop_status_says_when_the_private_browser_is_older_than_sign_in_needs() {
+        let rig = Rig::new("https://github.com");
+        let image = |rig: &Rig| rig.runtime.status_json()["runtime"]["browserImage"].clone();
+        assert_eq!(image(&rig), Value::Null);
+        rig.runtime.refresh_browser_image();
+        assert_eq!(image(&rig), json!("current"));
+        assert_eq!(rig.runtime.status_json()["browserImage"], json!("current"));
+
+        rig.answer("hello", |_, _| Err(older_worker()));
+        rig.runtime.refresh_browser_image();
+        assert_eq!(image(&rig), json!("older"));
+        assert_eq!(rig.runtime.status_json()["browserImage"], json!("older"));
+
+        rig.answer("hello", |_, _| {
+            Err(BridgeError::unavailable("Docker is not answering."))
+        });
+        rig.runtime.refresh_browser_image();
+        assert_eq!(image(&rig), Value::Null);
+    }
+
+    #[test]
+    fn a_label_picks_the_one_login_it_names_and_a_wrong_name_lists_the_valid_ids() {
+        let rig = Rig::new("https://github.com");
+        let personal = save(
+            &rig,
+            "Personal",
+            "https://github.com",
+            "someone-else-synthetic",
+            None,
+        );
+        let work = save(&rig, "Work GitHub", "https://github.com", USERNAME, None);
+        let turn = rig.turn(THREAD, json!({}));
+        let with = |wanted: &str| {
+            let mut args = form();
+            args["savedLoginId"] = json!(wanted);
+            args
+        };
+        let wrong = run(&rig, &turn, "sign in to github", with("Work"));
+        assert!(wrong.is_error);
+        assert!(wrong.content.contains("not one of the logins saved"));
+        assert!(wrong.content.contains(&personal) && wrong.content.contains(&work));
+        assert!(wrong.content.contains("Work GitHub") && wrong.content.contains("Personal"));
+        no_secret(&wrong.content);
+        assert!(!wrong.content.contains("someone-else-synthetic"));
+        assert_eq!(rig.count("injectCredentials"), 0);
+        assert!(!run(&rig, &turn, "sign in to github", with("Work GitHub")).is_error);
+        assert_eq!(
+            rig.inputs("injectCredentials")[0]["username"],
+            json!(USERNAME)
+        );
+
+        let twins = Rig::new("https://github.com");
+        save(&twins, "Same", "https://github.com", USERNAME, None);
+        save(
+            &twins,
+            "Same",
+            "https://github.com",
+            "someone-else-synthetic",
+            None,
+        );
+        let turn = twins.turn(THREAD, json!({}));
+        let unclear = run(&twins, &turn, "sign in to github", with("Same"));
+        assert!(unclear.is_error && unclear.content.contains("not one of the logins saved"));
+        assert_eq!(twins.count("injectCredentials"), 0);
     }
 
     #[test]

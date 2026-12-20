@@ -122,20 +122,6 @@
 .chat-page .thinking > .av {
   margin: -2px 0;
 }
-.chat-page .message-arriving {
-  animation: chat-message-arrive 260ms ease-out;
-}
-@keyframes chat-message-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-page .message-arriving {
-    animation: none;
-  }
-}
 .composer-editor {
   min-height: 40px;
   max-height: 240px;

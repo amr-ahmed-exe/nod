@@ -1,3 +1,5 @@
+import { BrowserActionError } from '../../ports/computer.ts';
+
 export type EntryRole = 'password' | 'username' | 'code' | 'submit';
 
 export interface EntryRequest {
@@ -7,30 +9,28 @@ export interface EntryRequest {
   reset: boolean;
 }
 
-export const entryRefusals = {
-  missing: 'There is no field in focus to fill.',
-  frame: 'The field is in a frame that is not on the same website as the page, or that is hidden.',
-  hidden: 'The field is not visible on the page.',
-  covered: 'Something else covers the field on the page.',
-  not_input: 'The page element is not an input box.',
-  not_editable: 'The input box is disabled or read-only.',
-  not_password: 'The password would go into an input box that is not a password field.',
-  wrong_type: 'The input box is not a kind that takes this detail.',
-  no_step: 'The field is not in a form or a small sign-in step.',
-  split: 'The sign-in fields are not in the same form or the same sign-in step.',
-  action_missing: 'The form has no address to send to.',
-  action_origin: 'The form sends its details to a different website than the page.',
-  submit_not_control: 'The submit element is not a button.',
-  submit_elsewhere: 'The submit button is not in the same form as the fields.',
-  frames_differ: 'The sign-in fields and the submit button are in different frames.',
-} as const;
+export const entryRefusals = [
+  'missing',
+  'frame',
+  'hidden',
+  'covered',
+  'not_input',
+  'not_editable',
+  'not_password',
+  'wrong_type',
+  'no_step',
+  'split',
+  'action_missing',
+  'action_origin',
+  'submit_not_control',
+  'submit_elsewhere',
+  'frames_differ',
+] as const;
 
-export type EntryRefusal = keyof typeof entryRefusals;
+export type EntryRefusal = (typeof entryRefusals)[number];
 
-export function entryRefusal(code: unknown): string | undefined {
-  return typeof code === 'string' && Object.hasOwn(entryRefusals, code)
-    ? entryRefusals[code as EntryRefusal]
-    : undefined;
+export function entryRefusalError(refusal: EntryRefusal): BrowserActionError {
+  return new BrowserActionError(`entry_${refusal}`);
 }
 
 export function entryRequest(
@@ -42,7 +42,7 @@ export function entryRequest(
   const address = new URL(origin);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname);
   if (address.protocol !== 'https:' && !(address.protocol === 'http:' && local))
-    throw new Error('Private entry works only on an https page. Nod filled nothing.');
+    throw new BrowserActionError('entry_https');
   return {
     role,
     origin: address.origin,
