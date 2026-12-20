@@ -17,7 +17,9 @@ BLOCKS = 5000
 CONVERT_SECONDS = 60
 RTL = re.compile("[֐-ࣿיִ-﷿ﹰ-﻿]")
 LATIN = re.compile("[A-Za-z]")
-NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
+NUMBER = re.compile(r"^-?(0|[1-9][0-9]{0,14})(\.[0-9]+)?$")
+NOD_PART = re.compile(r"^(\[Content_Types\]\.xml|_rels/\.rels|docProps/app\.xml|xl/(workbook|styles)\.xml|xl/_rels/workbook\.xml\.rels|xl/worksheets/sheet[0-9]+\.xml)$")
+NOD_MARK = b"<Application>Nod</Application>"
 INLINE = re.compile(r"(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\))")
 LINK = re.compile(r"^\[([^\]]+)\]\(([^)\s]+)\)$")
 NAMESPACES = (
@@ -354,7 +356,7 @@ def make_xlsx(text):
     count = len(names)
     parts["[Content_Types].xml"] = (
         HEAD
-        + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
+        + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
         + "".join(
             "<Override PartName=\"/xl/worksheets/sheet%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" % index
             for index in range(1, count + 1)
@@ -363,7 +365,11 @@ def make_xlsx(text):
     )
     parts["_rels/.rels"] = (
         HEAD
-        + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
+        + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>"
+    )
+    parts["docProps/app.xml"] = (
+        HEAD
+        + "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Nod</Application></Properties>"
     )
     parts["xl/workbook.xml"] = (
         HEAD
@@ -384,6 +390,31 @@ def make_xlsx(text):
         + "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Noto Sans\"/></font><font><b/><sz val=\"11\"/><name val=\"Noto Sans\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs></styleSheet>"
     )
     return zipped(parts), "%d rows in %d sheets (%s)" % (total, count, ", ".join(counts)), text
+
+
+def refuse_to_lose(path):
+    if os.path.islink(path) or not os.path.isfile(path):
+        return
+    shown = os.path.basename(path)
+    with open(path, "rb") as handle:
+        head = handle.read(512)
+    try:
+        archive = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError):
+        if b"\0" in head:
+            fail("%s already exists and is not a workbook Nod can read, so it was not replaced. Write the new workbook under another name." % shown)
+        return
+    with archive:
+        names = archive.namelist()
+        outside = [name for name in names if not NOD_PART.match(name)]
+        if outside or "docProps/app.xml" not in names or NOD_MARK not in archive.read("docProps/app.xml"):
+            what = ("it holds %s" % ", ".join(outside[:3])) if outside else "it was not made by Nod"
+            fail("%s already exists and %s, so writing it again would lose its formulas, formatting or other content. Write the new workbook under another name; the original stays as it is." % (shown, what))
+        for name in names:
+            if name.startswith("xl/worksheets/"):
+                info = archive.getinfo(name)
+                if info.file_size > OUTPUT_BYTES or re.search(rb"<t[^>]*>[^<]*[\n\t]", archive.read(name)):
+                    fail("%s already exists and a cell in it holds a line break or tab, which the text form cannot carry, so it was not replaced. Write the new workbook under another name." % shown)
 
 
 def pdf_pages(data):
@@ -431,13 +462,15 @@ def make_pdf(text):
 
 
 def main():
-    if len(sys.argv) != 4:
-        fail("Usage: kind output summary.")
+    if len(sys.argv) not in (4, 5):
+        fail("Usage: kind output summary existing.")
     path, output, info = sys.argv[1:4]
     extension = path.rsplit(".", 1)[-1].lower() if "." in path else ""
     maker = {"docx": make_docx, "xlsx": make_xlsx, "pdf": make_pdf}.get(extension)
     if maker is None:
         fail("Only .docx, .pdf and .xlsx files are made from text.")
+    if extension == "xlsx" and len(sys.argv) == 5:
+        refuse_to_lose(sys.argv[4])
     raw = sys.stdin.buffer.read(INPUT_BYTES + 1)
     if len(raw) > INPUT_BYTES:
         fail("The text is longer than %d bytes. Split it into smaller files." % INPUT_BYTES)

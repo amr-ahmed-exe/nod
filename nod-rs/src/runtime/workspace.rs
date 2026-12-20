@@ -788,7 +788,7 @@ fn made_input(content: &str) -> Vec<u8> {
 
 fn make_script() -> String {
     format!(
-        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c \"{MAKE_BOOT}\" \"$2\" \"$out\" \"$info\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
+        "out=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ninfo=$(mktemp) || {{ echo \"Could not prepare a temporary file.\" >&2; exit 5; }}\ntrap 'rm -f \"$out\" \"$info\"' EXIT\ntimeout {} python3 -I -c \"{MAKE_BOOT}\" \"$2\" \"$out\" \"$info\" \"$1/$2\" || exit $?\n{WRITE} < \"$out\"\ncat \"$info\"",
         MAKE_SECONDS - 5
     )
 }
@@ -1487,6 +1487,91 @@ mod tests {
         )
         .unwrap();
         assert!(read.script.contains("index($0, bom) == 1"));
+    }
+
+    fn python() -> Option<&'static str> {
+        ["python3", "python"].into_iter().find(|name| {
+            std::process::Command::new(name)
+                .args(["-I", "-c", "print(7)"])
+                .output()
+                .is_ok_and(|output| output.stdout.starts_with(b"7"))
+        })
+    }
+
+    fn run_python(python: &str, args: &[&str], input: &[u8]) -> std::process::Output {
+        use std::io::Write;
+        let mut child = std::process::Command::new(python)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn a_workbook_nod_made_is_rewritten_with_its_formulas_and_any_other_workbook_is_refused() {
+        let Some(python) = python() else {
+            return;
+        };
+        let folder = std::env::temp_dir().join(format!("nod-xlsx-{}", crate::util::uuid()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = |name: &str| folder.join(name).to_string_lossy().to_string();
+        let make = |content: &str, target: &str, existing: &str| {
+            let (out, info) = (path(target), path("info.txt"));
+            let mut args = vec!["-I", "-c", MAKE_BOOT, "book.xlsx", &out, &info];
+            if !existing.is_empty() {
+                args.push(existing);
+            }
+            run_python(python, &args, &made_input(content))
+        };
+        let read = |target: &str| {
+            let output = run_python(
+                python,
+                &["-I", "-", "xlsx", &path(target)],
+                EXTRACT.as_bytes(),
+            );
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+        };
+
+        assert!(
+            make("name,total\n007,=B1*2\n\n9,1\n", "made.xlsx", "")
+                .status
+                .success()
+        );
+        assert_eq!(
+            read("made.xlsx"),
+            "[Sheet: Sheet1]\nname\ttotal\n007\t=B1*2\n\n9\t1\n"
+        );
+
+        let again = make("name,total\n007,=B1*3\n", "again.xlsx", &path("made.xlsx"));
+        assert!(again.status.success(), "{again:?}");
+        assert!(read("again.xlsx").contains("=B1*3"));
+
+        let tampered = path("chart.xlsx");
+        let added = run_python(
+            python,
+            &[
+                "-I",
+                "-c",
+                "import shutil, sys, zipfile; shutil.copy(sys.argv[1], sys.argv[2]); zipfile.ZipFile(sys.argv[2], 'a').writestr('xl/charts/chart1.xml', '<c/>')",
+                &path("made.xlsx"),
+                &tampered,
+            ],
+            b"",
+        );
+        assert!(added.status.success(), "{added:?}");
+        let refused = make("a,b\n1,2\n", "never.xlsx", &tampered);
+        assert!(!refused.status.success());
+        let reason = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(
+            reason.contains("xl/charts/chart1.xml") && reason.contains("under another name"),
+            "{reason}"
+        );
+        assert!(!folder.join("never.xlsx").exists());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
