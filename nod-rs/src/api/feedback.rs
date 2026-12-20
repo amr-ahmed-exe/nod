@@ -2247,6 +2247,7 @@ fn report_redactor(store: &Store, owner: &str) -> Redactor {
     }
     for name in [
         "NOD_VAULT_KEY",
+        "NOD_NEW_VAULT_KEY",
         "NOD_AUTH_TOKEN",
         "NOD_TRACES_TOKEN",
         "NOD_FEEDBACK_TOKEN",

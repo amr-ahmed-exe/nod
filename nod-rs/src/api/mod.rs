@@ -55,6 +55,7 @@ pub mod owner_language;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod phone_turn;
 mod pictures;
 mod plan;
 mod presentation;
@@ -66,6 +67,8 @@ mod result_bounds;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;
+#[cfg(test)]
+mod script_model;
 mod sheet_guard;
 mod sign_in;
 pub mod sleep_notice;
@@ -80,6 +83,7 @@ mod turn_pause;
 mod turn_state;
 pub mod usage;
 pub mod vault;
+pub mod vault_key;
 mod web_search;
 mod workspace_command;
 

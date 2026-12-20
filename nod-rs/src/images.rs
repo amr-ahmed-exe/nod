@@ -366,17 +366,6 @@ impl<'a> Iterator for Pieces<'a> {
     }
 }
 
-pub fn text_only(text: &str) -> String {
-    Pieces { rest: text }
-        .filter_map(|piece| match piece {
-            Piece::Text(text) => Some(text),
-            Piece::Picture(_) => None,
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
 pub fn has_pictures(text: &str) -> bool {
     ids(text).next().is_some()
 }

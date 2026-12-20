@@ -76,6 +76,7 @@ export interface Message {
   };
   approval?: MessageApproval;
   cardAnswer?: true;
+  via?: string;
   cardChoice?: true;
   retryable?: boolean;
   work?: { kind: 'task' | 'schedule'; id: string; title: string; turnId?: string };

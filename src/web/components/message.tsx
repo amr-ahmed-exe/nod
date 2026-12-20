@@ -1420,6 +1420,7 @@ export const MessageBubble = memo(function MessageBubble({
                 <TooltipTrigger content={formatFullDateTime(message.createdAt, dateFormat)}>
                   <time className="message-time" dateTime={message.createdAt}>
                     {formatTime(message.createdAt, dateFormat)}
+                    {message.via ? ` · ${message.via}` : ''}
                   </time>
                 </TooltipTrigger>
                 <div className="message-actions" role="group" aria-label="Message actions">

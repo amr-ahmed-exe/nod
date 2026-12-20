@@ -134,19 +134,14 @@ mod dpapi {
     }
 }
 
-#[cfg(not(windows))]
-mod dpapi {
-    pub fn protect(plain: &str) -> Result<String, String> {
-        Ok(plain.to_string())
-    }
-
-    pub fn unprotect(encoded: &str) -> Result<String, String> {
-        Ok(encoded.to_string())
-    }
-}
-
+#[cfg(windows)]
 pub fn encrypt_secret(plain: &str) -> Result<String, String> {
     dpapi::protect(plain)
+}
+
+#[cfg(not(windows))]
+pub fn encrypt_secret(plain: &str) -> Result<String, String> {
+    super::vault_key::seal(plain)
 }
 
 pub(crate) fn save_login_from_browser(
@@ -159,8 +154,14 @@ pub(crate) fn save_login_from_browser(
         .map_err(|failure| (failure.status, failure.message))
 }
 
+#[cfg(windows)]
 pub fn decrypt_secret(encoded: &str) -> Result<String, String> {
     dpapi::unprotect(encoded)
+}
+
+#[cfg(not(windows))]
+pub fn decrypt_secret(encoded: &str) -> Result<String, String> {
+    super::vault_key::open(encoded)
 }
 
 const ENTRIES: &str = "vault_entries";

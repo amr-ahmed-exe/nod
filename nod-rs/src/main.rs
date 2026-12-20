@@ -70,6 +70,19 @@ fn parse_cli_options() -> Result<CliOptions, String> {
                 std::process::exit(1);
             }
             std::process::exit(0);
+        } else if arg == "--rotate-vault-key" {
+            match rotate_vault_key() {
+                Ok(records) => {
+                    println!(
+                        "Re-sealed the saved secrets in {records} records with the new key. Set NOD_VAULT_KEY to the new key before the next start."
+                    );
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
         } else if arg == "--prepare-database" {
             let url = crate::database::start()?;
             println!("{url}");
@@ -119,6 +132,17 @@ fn parse_cli_options() -> Result<CliOptions, String> {
         host,
         port,
     })
+}
+
+fn rotate_vault_key() -> Result<usize, String> {
+    let variable = |name: &str, meaning: &str| {
+        std::env::var(name).map_err(|_| format!("Set {name} to {meaning}, then run this again."))
+    };
+    let old = variable(api::vault_key::KEY_VARIABLE, "the key now in use")?;
+    let new = variable(api::vault_key::NEW_KEY_VARIABLE, "the new key")?;
+    let store =
+        db::Store::open().map_err(|error| format!("Could not open local storage: {error}"))?;
+    api::vault_key::rotate(&store, &old, &new)
 }
 
 fn quit_running_nod() -> bool {

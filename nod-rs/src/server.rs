@@ -259,12 +259,13 @@ impl LocalServer {
             .clone()
             .unwrap_or_else(|| format!("http://{origin_host}:{port}"));
 
+        api::vault_key::install(&store)?;
         api::seed(store.as_ref());
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
         api::chrome_browser::start_if_enabled(&store, &live);
-        api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let runtime = RuntimeManager::new(Arc::clone(&live));
+        api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let owner_id = api::OWNER.to_string();
 
         let shared = Arc::new(ServerContext {

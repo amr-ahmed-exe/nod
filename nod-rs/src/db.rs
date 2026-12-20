@@ -1712,6 +1712,68 @@ impl Store {
         Ok(next)
     }
 
+    pub fn rewrite_json<F, B>(
+        &self,
+        pattern: &str,
+        meta: (&str, &Value),
+        mut rewrite: F,
+        before_commit: B,
+    ) -> Result<usize, String>
+    where
+        F: FnMut(&str, &mut Value) -> Result<bool, String>,
+        B: FnOnce() -> Result<(), String>,
+    {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(read_failure)?;
+        transaction
+            .batch_execute("LOCK TABLE docs, settings IN EXCLUSIVE MODE")
+            .map_err(read_failure)?;
+        let mut changed = 0usize;
+        let rows = transaction
+            .query(
+                "SELECT collection, id, body FROM docs WHERE body::text LIKE $1 ORDER BY seq",
+                &[&pattern],
+            )
+            .map_err(read_failure)?;
+        for row in rows {
+            let collection: String = row.get(0);
+            let id: String = row.get(1);
+            let mut body: Value = row.get(2);
+            if rewrite(&format!("docs/{collection}/{id}"), &mut body)? {
+                transaction
+                    .execute(
+                        "UPDATE docs SET body=$3 WHERE collection=$1 AND id=$2",
+                        &[&collection, &id, &body],
+                    )
+                    .map_err(read_failure)?;
+                changed += 1;
+            }
+        }
+        let rows = transaction
+            .query("SELECT key, body FROM settings", &[])
+            .map_err(read_failure)?;
+        for row in rows {
+            let key: String = row.get(0);
+            let mut body: Value = row.get(1);
+            if rewrite(&format!("settings/{key}"), &mut body)? {
+                transaction
+                    .execute("UPDATE settings SET body=$2 WHERE key=$1", &[&key, &body])
+                    .map_err(read_failure)?;
+                changed += 1;
+            }
+        }
+        transaction
+            .execute(
+                "INSERT INTO settings(key,body) VALUES($1,$2)
+                 ON CONFLICT(key) DO UPDATE SET body=EXCLUDED.body",
+                &[&meta.0, meta.1],
+            )
+            .map_err(read_failure)?;
+        before_commit()?;
+        transaction.commit().map_err(read_failure)?;
+        Ok(changed)
+    }
+
     pub fn record_approval_progress(&self, id: &str, progress: &Value) -> Result<u64, String> {
         self.execute(
             "UPDATE docs SET body = jsonb_set(body, '{progress}', $2::jsonb), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'status' = 'executing'",
