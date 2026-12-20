@@ -2609,12 +2609,19 @@ where
                 let sys_chars: u64 = system_prompt.map(estimate_tokens).unwrap_or(0);
                 let hist_tokens: u64 = history.iter().map(|(_, m)| estimate_tokens(m)).sum();
                 if spent.iter().all(RoundUsage::is_empty) {
-                    spent = vec![RoundUsage {
+                    let estimated = RoundUsage {
                         input: (sys_chars + hist_tokens).max(1),
                         output: (estimate_tokens(&out.text) + estimate_tokens(&out.thinking))
                             .max(1),
                         ..RoundUsage::default()
-                    }];
+                    };
+                    match spent.first_mut() {
+                        Some(first) => {
+                            first.input = estimated.input;
+                            first.output = estimated.output;
+                        }
+                        None => spent.push(estimated),
+                    }
                 }
                 let outcome = spent_outcome(&connections, candidate, &spent);
                 if out.paused.is_none() {
