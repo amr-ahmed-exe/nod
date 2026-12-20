@@ -48,6 +48,12 @@ async function post<T = unknown>(path: string, body: unknown, signal?: AbortSign
   }
 }
 
+function withBrand(text: string) {
+  return text
+    .split('Nod')
+    .flatMap((part, index) => (index ? [<bdi key={index}>Nod</bdi>, part] : [part]));
+}
+
 export function BrowserHandoff({
   turnId,
   paused = false,
@@ -854,7 +860,9 @@ export function BrowserHandoff({
             </Button>
           )}
         </div>
-        <span dir="auto">{paused ? t('handoff.paused_reply') : t('handoff.paused')}</span>
+        <span dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          {withBrand(paused ? t('handoff.paused_reply') : t('handoff.paused'))}
+        </span>
         <div className="browser-handoff-actions">
           <Button variant="ghost" onClick={() => void cancel()} disabled={busy}>
             {cancelling ? t('handoff.cancelling') : t('handoff.cancel')}
@@ -862,9 +870,10 @@ export function BrowserHandoff({
           <Button
             onClick={() => void done()}
             disabled={busy || paused}
+            dir={language === 'ar' ? 'rtl' : 'ltr'}
             title={paused ? t('handoff.spending') : undefined}
           >
-            {returning ? t('handoff.returning') : t('handoff.return')}
+            {withBrand(returning ? t('handoff.returning') : t('handoff.return'))}
           </Button>
         </div>
       </div>

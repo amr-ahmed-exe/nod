@@ -355,6 +355,7 @@ fn card_rows(
 ) -> (Value, String) {
     let labels = texts::file_labels(lang);
     let mut rows: Vec<(String, String)> = Vec::new();
+    let mut details: Vec<(String, String)> = Vec::new();
     let page = value_text(input, "expectUrl");
     if !page.is_empty() {
         rows.push((labels.page, page));
@@ -378,15 +379,21 @@ fn card_rows(
             labels.size,
             readable_size(lang, file["size"].as_u64().unwrap_or(0)),
         ));
-        rows.push((labels.hash, value_text(file, "sha256")));
+        rows.push((
+            labels.kind,
+            super::local_files::mime_for_name(&value_text(file, "name"))
+                .unwrap_or("application/octet-stream")
+                .to_string(),
+        ));
         rows.push((labels.path, value_text(file, "path")));
+        details.push((labels.hash, value_text(file, "sha256")));
     } else if action == "download" {
         let name = value_text(input, "name");
         if !name.is_empty() {
             rows.push((labels.save_as, name));
         }
     }
-    texts::card(rows)
+    texts::card_with_details(rows, details)
 }
 
 fn readable_size(lang: Lang, bytes: u64) -> String {
@@ -696,7 +703,15 @@ mod tests {
         for needed in ["cv.pdf", &hash, "example.com", "@e7", "attachments/cv.pdf"] {
             assert!(fields.contains(needed), "{needed} in {fields}");
         }
-        assert!(approval["preview"].as_str().unwrap().contains(&hash));
+        assert!(!approval["preview"].as_str().unwrap().contains(&hash));
+        let hidden = approval["action"]["cardFields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["value"] == json!(hash))
+            .unwrap();
+        assert_eq!(hidden["more"], json!(true));
+        assert!(fields.contains("application/pdf"));
     }
 
     #[test]

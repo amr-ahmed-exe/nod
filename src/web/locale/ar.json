@@ -21,6 +21,7 @@
   "plan.summary": "خلصت {done} من {total} خطوات",
   "plan.now": ". دلوقتي: {current}",
   "plan.label": "الخطة، خلصت {done} من {total}",
+  "card.details": "التفاصيل",
   "card.cut": "الظاهر هو البداية بس، والباقي متضمّن برضه.",
   "card.sending": "بيتبعت…",
   "card.working": "بيشتغل…",

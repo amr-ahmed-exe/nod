@@ -785,6 +785,7 @@ fn is_local_host(host: &str) -> bool {
 #[cfg(test)]
 thread_local! {
     static SILENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static PROBE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static PATIENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
@@ -1283,15 +1284,6 @@ fn bearer_detailed(url: &str, key: &str) -> Result<Value, HttpFailure> {
             ("Content-Type", "application/json".to_string()),
         ],
     )
-}
-
-pub(crate) fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
-    if key.trim().is_empty() {
-        nothing_detailed(url)
-    } else {
-        bearer_detailed(url, key)
-    }
-    .map_err(|failure| failure.message)
 }
 
 fn nothing_detailed(url: &str) -> Result<Value, HttpFailure> {
@@ -1862,7 +1854,16 @@ fn build_candidate(
     })
 }
 
-const PROBE_LIMIT: Duration = Duration::from_secs(40);
+const TURN_PROBE_LIMIT: Duration = Duration::from_secs(15);
+const CHECK_PROBE_LIMIT: Duration = Duration::from_secs(40);
+
+fn probe_limit(limit: Duration) -> Duration {
+    #[cfg(test)]
+    if let Some(seconds) = PROBE_OVERRIDE.with(|cell| cell.get()) {
+        return Duration::from_secs(seconds);
+    }
+    limit
+}
 
 fn connection_of<'a>(connections: &'a [Value], candidate: &ModelCandidate) -> Option<&'a Value> {
     connections
@@ -1877,7 +1878,13 @@ enum Probe {
     Failed(String),
 }
 
-fn probe_sight(store: &Store, connections: &[Value], candidate: &ModelCandidate) -> Probe {
+fn probe_sight(
+    store: &Store,
+    connections: &[Value],
+    candidate: &ModelCandidate,
+    limit: Duration,
+) -> Probe {
+    let deadline = Instant::now() + probe_limit(limit);
     let mut forced = candidate.clone();
     forced.sight = crate::api::model_sight::Known {
         sight: Sight::Unknown,
@@ -1891,7 +1898,6 @@ fn probe_sight(store: &Store, connections: &[Value], candidate: &ModelCandidate)
         };
         let history = vec![("user".to_string(), ask)];
         let mut spent: Vec<RoundUsage> = Vec::new();
-        let began = Instant::now();
         let limits = RoundLimits {
             effort: "low",
             window: candidate.context_window,
@@ -1907,7 +1913,7 @@ fn probe_sight(store: &Store, connections: &[Value], candidate: &ModelCandidate)
             1,
             &mut |_: StreamEvent<'_>| {},
             &mut |_: &[ToolCallRequest]| Vec::new(),
-            &|| began.elapsed() > PROBE_LIMIT,
+            &|| Instant::now() >= deadline,
             limits,
             &mut spent,
         );
@@ -1941,10 +1947,11 @@ fn learn_sight(
     store: &Store,
     connections: &[Value],
     candidate: &ModelCandidate,
+    limit: Duration,
 ) -> Result<Known, String> {
     let connection = connection_of(connections, candidate)
         .ok_or_else(|| "The model connection no longer exists.".to_string())?;
-    let (sees, basis) = match probe_sight(store, connections, candidate) {
+    let (sees, basis) = match probe_sight(store, connections, candidate, limit) {
         Probe::Read => (true, Basis::Tested),
         Probe::Missed => (false, Basis::Tested),
         Probe::Refused => (false, Basis::Refused),
@@ -1971,7 +1978,7 @@ pub fn check_sight(store: &Store, selection: &Value) -> Result<Known, String> {
     if candidate.sight.basis == Basis::Listed {
         return Ok(candidate.sight);
     }
-    learn_sight(store, &connections, &candidate)
+    learn_sight(store, &connections, &candidate, CHECK_PROBE_LIMIT)
 }
 
 fn settle_sight<E: FnMut(StreamEvent<'_>)>(
@@ -1989,7 +1996,7 @@ fn settle_sight<E: FnMut(StreamEvent<'_>)>(
                 "Checking whether {} can read pictures",
                 candidate.name
             )));
-            if let Ok(known) = learn_sight(store, connections, candidate) {
+            if let Ok(known) = learn_sight(store, connections, candidate, TURN_PROBE_LIMIT) {
                 candidate.sight = known;
             }
         }
@@ -2010,9 +2017,20 @@ fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
             crate::api::model_load::at_capacity(connection, &candidate.model_id)
         })
     };
-    if chain.len() < 2 || !full(&chain[0]) {
+    if chain.len() < 2 {
         return;
     }
+    crate::api::model_load::forget_others(connections);
+    let warm = |candidate: &ModelCandidate| {
+        if let Some(connection) = connection_of(connections, candidate) {
+            crate::api::model_load::warm(connection);
+        }
+    };
+    warm(&chain[0]);
+    if !full(&chain[0]) {
+        return;
+    }
+    chain[1..].iter().for_each(warm);
     let Some(next) = (1..chain.len()).find(|index| !full(&chain[*index])) else {
         return;
     };
@@ -6248,34 +6266,76 @@ mod tests {
         crate::images::read_test_code(&bytes)
     }
 
-    fn lab(answer: impl Fn(&Value) -> (u16, String) + Send + 'static, load: Option<Value>) -> Lab {
+    fn lab(
+        answer: impl Fn(&Value) -> (u16, String) + Send + Sync + 'static,
+        load: Option<Value>,
+    ) -> Lab {
+        lab_after(answer, load, Duration::ZERO)
+    }
+
+    fn lab_after(
+        answer: impl Fn(&Value) -> (u16, String) + Send + Sync + 'static,
+        load: Option<Value>,
+        load_delay: Duration,
+    ) -> Lab {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let chats = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (seen, counted) = (std::sync::Arc::clone(&chats), std::sync::Arc::clone(&loads));
+        let answer = std::sync::Arc::new(answer);
         std::thread::spawn(move || {
             while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(20)) {
-                let mut body = String::new();
-                let _ = request.as_reader().read_to_string(&mut body);
-                let (status, text) = if request.url().ends_with("/models/utilization") {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    match &load {
-                        Some(load) => (200, load.to_string()),
-                        None => (404, r#"{"detail":"Not found"}"#.to_string()),
-                    }
-                } else {
-                    let chat: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                    let reply = answer(&chat);
-                    seen.lock().unwrap().push(chat);
-                    reply
-                };
-                let mut reply = Response::from_string(text).with_status_code(StatusCode(status));
-                reply.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(reply);
+                let (seen, counted) = (
+                    std::sync::Arc::clone(&seen),
+                    std::sync::Arc::clone(&counted),
+                );
+                let (answer, load) = (std::sync::Arc::clone(&answer), load.clone());
+                std::thread::spawn(move || {
+                    let mut body = String::new();
+                    let _ = request.as_reader().read_to_string(&mut body);
+                    let (status, text) = if request.url().ends_with("/models/utilization") {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(load_delay);
+                        match &load {
+                            Some(load) => (200, load.to_string()),
+                            None => (404, r#"{"detail":"Not found"}"#.to_string()),
+                        }
+                    } else {
+                        let chat: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        seen.lock().unwrap().push(chat.clone());
+                        answer(&chat)
+                    };
+                    let mut reply =
+                        Response::from_string(text).with_status_code(StatusCode(status));
+                    reply.add_header(
+                        Header::from_bytes("Content-Type", "application/json").unwrap(),
+                    );
+                    let _ = request.respond(reply);
+                });
             }
         });
         Lab { port, chats, loads }
+    }
+
+    fn loads_asked(lab: &Lab) -> usize {
+        let began = Instant::now();
+        while lab.loads.load(std::sync::atomic::Ordering::SeqCst) == 0
+            && began.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        lab.loads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn prime_load(store: &Store) {
+        for connection in crate::api::models_internal(store)["connections"]
+            .as_array()
+            .unwrap()
+        {
+            crate::api::model_load::refresh(connection);
+        }
     }
 
     fn ok(text: String) -> (u16, String) {
@@ -6484,6 +6544,7 @@ mod tests {
             silent_model("busy-one", "Busy One", busy.port, json!({})),
             silent_model("calm-one", "Calm One", calm.port, json!({})),
         ]);
+        prime_load(&store);
         let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
         assert_eq!(outcome.text, "Calm answered.");
         assert_eq!(busy.requests(), 0);
@@ -6502,12 +6563,87 @@ mod tests {
             silent_model("mostly", "Mostly", primary.port, json!({})),
             silent_model("spare", "Spare", backup.port, json!({})),
         ]);
-        for _ in 0..3 {
+        for turn in 0..3 {
             let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
             assert_eq!(outcome.text, "Primary answered.");
+            if turn == 0 {
+                assert_eq!(loads_asked(&primary), 1);
+            }
         }
         assert_eq!(primary.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(backup.requests(), 0);
+    }
+
+    #[test]
+    fn a_slow_load_endpoint_never_delays_the_start_of_a_turn_and_a_turn_without_a_backup_never_asks()
+     {
+        let full = json!({ "data": [{ "id": "slow-one", "utilization": 100, "state": "full" }] });
+        let slow = lab_after(
+            |_| ok("Slow answered.".to_string()),
+            Some(full),
+            Duration::from_secs(3),
+        );
+        let calm = lab(|_| ok("Calm answered.".to_string()), None);
+        let store = store_with(vec![
+            silent_model("slow-one", "Slow One", slow.port, json!({})),
+            silent_model("calm-one", "Calm One", calm.port, json!({})),
+        ]);
+        let began = Instant::now();
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(outcome.text, "Slow answered.");
+        assert_eq!(loads_asked(&slow), 1);
+
+        let alone = lab(|_| ok("Alone answered.".to_string()), None);
+        let store = store_with(vec![silent_model(
+            "alone-one",
+            "Alone",
+            alone.port,
+            json!({}),
+        )]);
+        complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(alone.loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_picture_test_that_stalls_gives_up_at_its_limit_and_the_real_picture_is_still_sent() {
+        let stalls = lab(
+            |chat| {
+                if picture_code_in(chat).is_some() {
+                    std::thread::sleep(Duration::from_secs(4));
+                }
+                ok("Fine.".to_string())
+            },
+            None,
+        );
+        let store = store_with(vec![silent_model(
+            "stalled",
+            "Stalled",
+            stalls.port,
+            json!({}),
+        )]);
+        PROBE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let began = Instant::now();
+        let outcome = picture_turn(&store);
+        PROBE_OVERRIDE.with(|cell| cell.set(None));
+        let outcome = outcome.unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(outcome.text, "Fine.");
+        let sent = stalls.chats.lock().unwrap().last().unwrap().clone();
+        assert!(has_picture(&sent) && picture_code_in(&sent).is_none());
+        assert_eq!(
+            crate::api::models_view(&store)["sight"]["stalled:stalled"]["how"],
+            "used"
+        );
     }
 
     #[test]
@@ -6518,9 +6654,12 @@ mod tests {
             silent_model("plain-one", "Plain", plain.port, json!({})),
             silent_model("plain-two", "Backup", backup.port, json!({})),
         ]);
-        for _ in 0..2 {
+        for turn in 0..2 {
             let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
             assert_eq!(outcome.text, "Plain answered.");
+            if turn == 0 {
+                assert_eq!(loads_asked(&plain), 1);
+            }
         }
         assert_eq!(plain.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

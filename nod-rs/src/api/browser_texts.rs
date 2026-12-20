@@ -85,6 +85,7 @@ pub struct FileLabels {
     pub control: String,
     pub file: String,
     pub size: String,
+    pub kind: String,
     pub hash: String,
     pub path: String,
     pub save_as: String,
@@ -96,6 +97,7 @@ pub fn file_labels(lang: Lang) -> FileLabels {
         control: lang.say("browser.file.control", &[]),
         file: lang.say("browser.file.file", &[]),
         size: lang.say("browser.file.size", &[]),
+        kind: lang.say("browser.file.type", &[]),
         hash: lang.say("browser.file.hash", &[]),
         path: lang.say("browser.file.path", &[]),
         save_as: lang.say("browser.file.save_as", &[]),
@@ -110,6 +112,13 @@ pub fn size_with_bytes(lang: Lang, size: &str, bytes: u64) -> String {
 }
 
 pub fn card(rows: Vec<(String, String)>) -> (Value, String) {
+    card_with_details(rows, Vec::new())
+}
+
+pub fn card_with_details(
+    rows: Vec<(String, String)>,
+    details: Vec<(String, String)>,
+) -> (Value, String) {
     let preview = rows
         .iter()
         .map(|(label, value)| format!("{label}: {value}"))
@@ -118,6 +127,11 @@ pub fn card(rows: Vec<(String, String)>) -> (Value, String) {
     let fields = rows
         .into_iter()
         .map(|(label, value)| json!({ "label": label, "value": value }))
+        .chain(
+            details
+                .into_iter()
+                .map(|(label, value)| json!({ "label": label, "value": value, "more": true })),
+        )
         .collect();
     (Value::Array(fields), preview)
 }

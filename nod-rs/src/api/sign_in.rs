@@ -755,6 +755,11 @@ mod tests {
                 .contains("Nod بيطلب إذنك")
         );
         assert!(approval["summary"].as_str().unwrap().contains("github.com"));
+        let card = super::super::approvals::card_view(&rig.store, &approval);
+        let arabic = crate::api::locale::Lang::Arabic;
+        assert_eq!(card["approve"], json!(arabic.say("phone.allow_once", &[])));
+        assert_eq!(card["decline"], json!(arabic.say("card.deny", &[])));
+        assert_ne!(card["approve"], json!("Allow once"));
     }
 
     #[test]

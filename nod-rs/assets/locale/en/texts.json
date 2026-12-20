@@ -412,6 +412,7 @@
   "browser.file.control": "Control",
   "browser.file.file": "File",
   "browser.file.size": "Size",
+  "browser.file.type": "Type",
   "browser.file.hash": "SHA-256",
   "browser.file.path": "Workspace path",
   "browser.file.save_as": "Save as",

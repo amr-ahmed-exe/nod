@@ -490,6 +490,7 @@
   "browser.file.control": "العنصر",
   "browser.file.file": "الملف",
   "browser.file.size": "الحجم",
+  "browser.file.type": "النوع",
   "browser.file.hash": "SHA-256",
   "browser.file.path": "مكانه في مساحة الشغل",
   "browser.file.save_as": "يتحفظ باسم",
