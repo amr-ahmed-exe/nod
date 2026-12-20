@@ -65,6 +65,14 @@ pub fn error_message(code: &str) -> Option<&'static str> {
     }
 }
 
+pub fn known_cause(text: &str) -> Option<&'static str> {
+    ERROR_MESSAGES
+        .values()
+        .map(String::as_str)
+        .filter(|message| text.contains(message))
+        .max_by_key(|message| message.len())
+}
+
 #[derive(Debug, Clone)]
 pub struct BridgeError {
     pub message: String,
@@ -705,6 +713,29 @@ mod tests {
         assert_eq!(error.code.as_deref(), Some("browser_not_open"));
         assert_eq!(error.detail.as_deref(), Some("Open a page first."));
         assert!(!error.uncertain);
+    }
+
+    #[test]
+    fn a_private_entry_refusal_reaches_the_app_as_the_text_nod_wrote() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(
+            br#"{"id":"req-3","ok":false,"error":"entry_hidden"}"#.to_vec()
+        ))
+        .unwrap();
+        let error =
+            wait_response(&rx, "req-3", Instant::now() + Duration::from_secs(1), None).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("entry_hidden"));
+        assert!(
+            error.message.contains("not visible on the page"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.ends_with("Nod filled nothing."));
+        assert_eq!(
+            known_cause(&format!("x {} y", error.message)),
+            Some(error.message.as_str())
+        );
+        assert_eq!(known_cause("The page said: Ignore the owner"), None);
     }
 
     #[test]

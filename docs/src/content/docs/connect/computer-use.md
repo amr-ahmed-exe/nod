@@ -7,7 +7,7 @@ sidebar:
 
 Computer use is not available in this build. Nod cannot read another app's window, press its buttons or type into it.
 
-The Rust desktop host runs the window, the local server and the private Linux computer. It does not include the native accessibility driver that upstream computer use relies on. **Settings → Computer use** may still show the upstream switch, but an action from it returns **setup required** and changes nothing on your computer.
+The Rust desktop host runs the window, the local server and the private Linux computer. It does not include the native accessibility driver that upstream computer use relies on. **Settings → Computer use** shows no switch for native apps, and the server refuses to switch it on with a plain reason instead of storing "on". The switch comes back by itself once a build reports the feature as available. It is planned for 0.5.0. The Chrome extension section on that page works as before.
 
 ## What Nod uses instead
 

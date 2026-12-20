@@ -53,6 +53,7 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
+const FAILED_STEP: &str = "That step did not succeed. Before anything else, tell me in one or two plain sentences, in the language of my own messages and not the language of the result, what failed and why, using its Result. If the next step needs my approval, say what failed before you ask.";
 const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -415,6 +416,22 @@ pub(super) fn title_of(store: &Store, id: &str) -> String {
         .get(COLLECTION, id)
         .map(|approval| text(&approval, "title"))
         .unwrap_or_default()
+}
+
+pub(super) fn answered_prompt(store: &Store, id: &str) -> String {
+    let allowed = format!(
+        "I allowed the step \"{}\". How it ended is in [APPROVALS IN THIS CHAT]. Continue my earlier request from there, and do not run that step again.",
+        title_of(store, id)
+    );
+    let ended = store
+        .get(COLLECTION, id)
+        .map(|approval| text(&approval, "status"))
+        .unwrap_or_default();
+    if matches!(ended.as_str(), "failed" | "uncertain") {
+        format!("{allowed} {FAILED_STEP}")
+    } else {
+        allowed
+    }
 }
 
 pub(super) fn decide_card(
@@ -781,6 +798,34 @@ mod tests {
             );
         }
         assert!(executing(&store, "busy") && !executing(&store, "ran"));
+    }
+
+    #[test]
+    fn the_turn_after_an_allowed_step_that_failed_is_told_to_say_what_failed_first() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, status) in [
+            ("ok", "done"),
+            ("bad", "failed"),
+            ("lost", "uncertain"),
+            ("no", "denied"),
+        ] {
+            store
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({ "id": id, "owner": crate::api::OWNER, "threadId": "t1", "title": "Run command", "status": status }),
+                )
+                .unwrap();
+        }
+        let said = |id: &str| answered_prompt(&store, id);
+        for id in ["ok", "no", "missing"] {
+            assert!(!said(id).contains(FAILED_STEP), "{id}");
+        }
+        for id in ["bad", "lost"] {
+            assert!(said(id).contains(FAILED_STEP), "{id}");
+            assert!(said(id).contains("do not run that step again"), "{id}");
+        }
+        assert!(said("bad").contains("Run command"));
     }
 
     #[test]

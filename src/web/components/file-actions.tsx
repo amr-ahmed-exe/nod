@@ -396,7 +396,9 @@ export function FileActions({
           <Popover.Popup
             ref={noticePanel}
             role="status"
-            className="file-action-notice"
+            className={
+              followUp ? 'file-action-notice file-action-notice-saved' : 'file-action-notice'
+            }
             data-analytics-private
             initialFocus={() => {
               noticeTabTarget.current = null;
@@ -449,7 +451,7 @@ export function FileActions({
               );
             }}
           >
-            {notice}
+            <span title={notice}>{notice}</span>
             {followUp && (
               <>
                 <Button type="button" variant="ghost" size="sm" onClick={() => void run('open')}>
