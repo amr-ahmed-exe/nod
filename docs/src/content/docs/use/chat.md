@@ -40,6 +40,8 @@ Select **Search chat** to search stored messages in the current conversation. Se
 
 Nod loads earlier messages automatically as you scroll toward the top and keeps your reading position. Select **Back to latest** above the message box to return to the newest message.
 
+A reply grows in place while Nod writes it. The same message stays on screen from its first word until it is saved, so your text selection and scroll position survive the end of the reply, and nothing flashes or fades in again. Only the paragraph, list or code block being written is laid out again as text arrives. Text that comes in bursts is released over a few frames; with reduced motion on, it appears as it arrives. If you scrolled up to read, the reply keeps growing below you and you stay where you are.
+
 Action confirmation cards show the action status after you answer. [Usage](/use/spending/) shows the recorded action results.
 
 ### Commands and files
