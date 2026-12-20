@@ -15,6 +15,8 @@ These run without an approval card:
 
 - A chat reply, question or [task](/use/tasks/) update.
 - Reading a public web page: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
+- Handing the private browser to you for a step only you can do. It isn't an action on a page, so it has no card. You press **Return to Nod** or **Cancel**, and what you do there never reaches the model as text. See [Nod's browser](/use/browser/#hand-the-browser-to-you).
+- Saving a public file into the workspace when you wrote its address or a search or page showed it. The file counts as outside content.
 - Reading a workspace file: `workspace_ls`, `workspace_read`, `workspace_find` and `workspace_grep`.
 - Listing or reading a file in Desktop, Documents or Downloads when [local files](/connect/local-files/) are on and the owner names it with its extension.
 - Searching your connected app accounts for a tool, or running a tool that only reads.
@@ -27,6 +29,9 @@ The workspace has no provider keys and no host files. A read there can't act in 
 | Action                                    | What the card shows                                                                         | Who can approve it         |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------- |
 | Change a web page                         | The public page, the control and the exact click, text, key, option, script, drag or dialog | You, in chat or in the app |
+| Click a control that downloads a file     | The page, the control and the name the file will be saved under                             | You, in chat or in the app |
+| Upload a workspace file to a page         | The page, the field, the file name, its size and SHA-256 hash                               | You, in chat or in the app |
+| Sign in with a saved login                | The website and the name of the saved login                                                 | You, in the app only       |
 | Save, write or edit a file on this PC     | The destination and the complete new text or every exact replacement                        | You, in the desktop app    |
 | Move, trash or create a folder on this PC | The source and destination, or the new folder name                                          | You, in the desktop app    |
 | Run a command in the private computer     | The whole command, or every command of a plan, and the internet setting it uses             | You, in chat or in the app |
@@ -68,10 +73,8 @@ A draft that one bot shows for another is a card, not an action. Selecting **Sen
 
 ## What this build doesn't do
 
-- It doesn't fill a saved password, card or code into the browser.
-- It doesn't save a sign-in session, or hand a page to you to control.
+- It doesn't fill a saved card into the browser. A saved login goes in only on a sign-in card, on the exact website it was saved for, and never in a schedule, a background run, a helper bot or a phone chat. The card is skipped only when your own message in this request names the website.
 - It doesn't drive native apps. See [Computer use](/connect/computer-use/).
-- It doesn't upload or download a file in the browser.
 - It doesn't turn an approval into a lasting rule. Each proposed step gets its own card.
 
 ## Scheduled and background runs
@@ -79,6 +82,7 @@ A draft that one bot shows for another is a card, not an action. Selecting **Sen
 A scheduled or background run may read public pages, scroll, wait, take a screenshot, run workspace read tools and read a connected app. It may not:
 
 - click, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
+- click a download control, upload a file, hand the browser to you, or sign in with a saved login;
 - run `workspace_bash`;
 - read or change a file on your computer;
 - change data in a connected app;

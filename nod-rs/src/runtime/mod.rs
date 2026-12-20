@@ -82,6 +82,17 @@ echo 0 > "$cg/docker/memory.swap.max" 2>/dev/null || { echo not-writable; exit 0
 
 type BridgeCallback = Box<dyn Fn(&str, Value) + Send + Sync>;
 
+#[cfg(test)]
+pub(crate) type BrowserScript = Arc<
+    dyn Fn(&str, &Value, Option<&[u8]>) -> Result<Value, browser_bridge::BridgeError> + Send + Sync,
+>;
+
+pub struct BrowserFile {
+    pub name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
 pub struct RuntimeManager {
     paths: RwLock<RuntimePaths>,
     status: Mutex<Status>,
@@ -94,6 +105,10 @@ pub struct RuntimeManager {
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
     memory: Mutex<Option<String>>,
+    #[cfg(test)]
+    browser_script: Mutex<Option<BrowserScript>>,
+    #[cfg(test)]
+    workspace_files: Mutex<Option<std::collections::HashMap<String, Vec<u8>>>>,
 }
 
 impl RuntimeManager {
@@ -125,6 +140,10 @@ impl RuntimeManager {
             bridge: Mutex::new(None),
             server,
             memory: Mutex::new(None),
+            #[cfg(test)]
+            browser_script: Mutex::new(None),
+            #[cfg(test)]
+            workspace_files: Mutex::new(None),
         });
         manager.live.set_runtime(Arc::downgrade(&manager));
         manager.log_line("Nod runtime manager initialized.");
@@ -214,6 +233,126 @@ impl RuntimeManager {
         input: Option<Value>,
         timeout: Duration,
     ) -> Result<Value, browser_bridge::BridgeError> {
+        self.browser_call(
+            bot,
+            thread,
+            method,
+            input,
+            timeout,
+            browser_bridge::Transfer::None,
+        )
+        .map(|answer| answer.result)
+    }
+
+    pub fn browser_download(
+        &self,
+        bot: &str,
+        thread: &str,
+        input: Value,
+        timeout: Duration,
+    ) -> Result<BrowserFile, browser_bridge::BridgeError> {
+        let answer = self.browser_call(
+            bot,
+            thread,
+            "download",
+            Some(input),
+            timeout,
+            browser_bridge::Transfer::Download,
+        )?;
+        let text = |key: &str| {
+            answer
+                .result
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let size = answer.result.get("size").and_then(Value::as_u64);
+        if answer.bytes.is_empty() || size.is_some_and(|size| size != answer.bytes.len() as u64) {
+            return Err(browser_bridge::BridgeError::uncertain_download());
+        }
+        Ok(BrowserFile {
+            name: text("name"),
+            mime_type: text("mimeType"),
+            bytes: answer.bytes,
+        })
+    }
+
+    pub fn browser_upload(
+        &self,
+        bot: &str,
+        thread: &str,
+        input: Value,
+        bytes: &[u8],
+        timeout: Duration,
+    ) -> Result<Value, browser_bridge::BridgeError> {
+        if bytes.is_empty() || bytes.len() > browser_bridge::FILE_LIMIT {
+            return Err(browser_bridge::BridgeError::unavailable(
+                "A browser upload takes a file of 1 byte up to 32 MiB.",
+            ));
+        }
+        self.browser_call(
+            bot,
+            thread,
+            "upload",
+            Some(input),
+            timeout,
+            browser_bridge::Transfer::Upload(bytes),
+        )
+        .map(|answer| answer.result)
+    }
+
+    pub fn browser_hold(
+        &self,
+        bot: &str,
+        thread: &str,
+        held: bool,
+    ) -> Result<(), browser_bridge::BridgeError> {
+        self.browser_request(
+            bot,
+            thread,
+            "hold",
+            Some(serde_json::json!({ "held": held })),
+            Duration::from_secs(15),
+        )
+        .map(|_| ())
+    }
+
+    fn browser_call(
+        &self,
+        bot: &str,
+        thread: &str,
+        method: &str,
+        input: Option<Value>,
+        timeout: Duration,
+        transfer: browser_bridge::Transfer<'_>,
+    ) -> Result<browser_bridge::Answer, browser_bridge::BridgeError> {
+        #[cfg(test)]
+        if let Some(script) = self
+            .browser_script
+            .lock()
+            .ok()
+            .and_then(|script| script.clone())
+        {
+            let empty = Value::Null;
+            let sent = match &transfer {
+                browser_bridge::Transfer::Upload(bytes) => Some(*bytes),
+                _ => None,
+            };
+            let result = script(method, input.as_ref().unwrap_or(&empty), sent)?;
+            if matches!(transfer, browser_bridge::Transfer::Download) {
+                let bytes = result
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .and_then(crate::util::base64_decode)
+                    .unwrap_or_default();
+                return Ok(browser_bridge::Answer { result, bytes });
+            }
+            return Ok(browser_bridge::Answer {
+                result,
+                bytes: Vec::new(),
+            });
+        }
         let paths = self
             .paths
             .read()
@@ -232,7 +371,46 @@ impl RuntimeManager {
             method,
             input.as_ref(),
             timeout,
+            transfer,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fake_workspace_for_test(&self, files: Vec<(&str, Vec<u8>)>) {
+        if let Ok(mut slot) = self.workspace_files.lock() {
+            *slot = Some(
+                files
+                    .into_iter()
+                    .map(|(path, bytes)| (path.to_string(), bytes))
+                    .collect(),
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fake_workspace_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.workspace_files
+            .lock()
+            .ok()?
+            .as_ref()?
+            .get(path)
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fake_workspace_paths(&self) -> Vec<String> {
+        self.workspace_files
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|files| files.keys().cloned().collect()))
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn script_browser_for_test(&self, script: BrowserScript) {
+        if let Ok(mut slot) = self.browser_script.lock() {
+            *slot = Some(script);
+        }
     }
 
     pub fn warmup(self: &Arc<Self>) {
@@ -2052,6 +2230,8 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
+            browser_script: Mutex::new(None),
+            workspace_files: Mutex::new(None),
         });
         for (theme, resolved) in [
             ("light", "light"),
@@ -2137,6 +2317,8 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
+            browser_script: Mutex::new(None),
+            workspace_files: Mutex::new(None),
         });
 
         assert!(!manager.is_ready());

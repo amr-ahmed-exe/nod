@@ -12,7 +12,7 @@ Nod keeps your data on your computer, or on your server if you self-host.
 - **Nod sends no usage analytics in this build.** The **Share usage data** switch stays off and does nothing. There is no PostHog project, survey, feature flag or session replay.
 - **Conversation traces are local.** They stay off until a developer sets `NOD_DEVTOOLS` and turns them on, and they are stored only in Nod's PostgreSQL database for at most 14 days. Nod does not send them to n8n or LangSmith.
 - **Connected services process content.** Your model services receive the conversation and what Nod reads for your work. Managed app calls pass through the connection service, which n8n hosts by default, and Composio; this includes email content when Nod reads mail through a managed Gmail connection. Connecting an account grants access, and a connected app tool that changes data runs only after you allow its card.
-- **Saved passwords and cards are in Vault.** The Windows app encrypts them with Windows DPAPI for the current Windows user. A Linux desktop or headless server stores them in its private data folder, protected by file ownership and permissions. Nod's browser never fills a saved value.
+- **Saved passwords and cards are in Vault.** The Windows app encrypts them with Windows DPAPI for the current Windows user. A Linux desktop or headless server stores them in its private data folder, protected by file ownership and permissions. Nod's browser types a saved login only on a sign-in card, on the exact website it was saved for; the model never sees it, and a saved card is never entered.
 - **Feedback is off by default.** It leaves only when an operator configures a collector and you send a report. See [Feedback](#feedback).
 
 ## What leaves your computer

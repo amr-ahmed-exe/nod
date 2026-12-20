@@ -9,7 +9,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 **Settings > Vault** keeps your website logins and cards. The model receives a name, website and a short username hint. A password reveal or card number reveal returns the value to the Vault window, not to a chat reply.
 
-Nod's browser does not fill Vault values, sign in for you, enter one-time codes or complete a payment. It refuses passwords, codes, card numbers and other secrets. Use your own browser or enter the value yourself.
+Nod can type a saved login into its own private browser, but only when you allow it and only on the exact website the login was saved for. See [Sign in with a saved login](#sign-in-with-a-saved-login). Nod's browser still refuses passwords, codes, card numbers and other secrets that the model tries to type itself, and it never fills a card or completes a payment.
 
 ## Add a login
 
@@ -18,7 +18,7 @@ Nod's browser does not fill Vault values, sign in for you, enter one-time codes 
 1. Open **Settings > Vault**, select **Add**, then **Login**.
 2. Enter a **Name** you'll recognize, such as "Work reports", and the **Website domain**.
 3. Enter the username or email and the **Password**.
-4. If the website asks for a code from an authenticator app, paste its setup key or `otpauth://` link into **Authenticator key**. Nod stores the setup key but does not generate codes for the browser in this build.
+4. If the website asks for a code from an authenticator app, paste its setup key or `otpauth://` link into **Authenticator key**. Nod stores the setup key and can make the current one-time code from it when it signs in for you.
 5. Select **Save**.
 
 </Steps>
@@ -29,9 +29,22 @@ If the website address or authenticator key is not valid, the error explains wha
 
 **Import from a password manager.** Select **Add → Import passwords** and choose a CSV exported from Chrome, 1Password or another password manager. Nod imports website logins and skips archived items. Authenticator keys come along when the export has them, and a login you already saved gets its missing key. Passkeys, cookies and other items aren't imported. Delete the exported file afterwards, because it isn't encrypted.
 
+## Sign in with a saved login
+
+When a task needs a website you have a login for, Nod can sign in with it. The model never sees the username, password or code: Nod reads the saved login on the server and sends it straight to the private browser, which types it into the page.
+
+- **A card each time.** The card names the website and the saved login's name. **Allow once** types it. Nod skips the card only when your own message in this request names the website.
+- **Exact website.** The login must be saved for the same scheme, host and port as the open page. A lookalike address, a different subdomain or a login form inside a frame from another site is refused, and nothing is typed.
+- **One-time codes.** If the login has an authenticator key, Nod can type the current code. The code is never shown or kept.
+- **Once per step.** A saved login is used once for each website and step in a request. If a step fails, Nod hands the browser to you.
+- **Only in the app, only in work you started.** A schedule, a background task, a helper bot, or a message from Telegram or WhatsApp can't use a saved login. A passkey can't be used.
+- **Recorded.** Each use appears under **Usage** with the website and login. The record holds no secret.
+
+If no login is saved for the website, or you'd rather type it yourself, Nod can [hand its browser to you](/use/browser/#hand-the-browser-to-you).
+
 ## Add a card
 
-Open **Settings > Vault**, select **Add**, then **Card**. Enter the name, number, expiry and security code. Nod keeps the last four digits and brand for the list, and stores the full number encrypted with the other saved values. Nod doesn't submit the card at a checkout or show the number to the model.
+Open **Settings > Vault**, select **Add**, then **Card**. Enter the name, number, expiry and security code. Nod keeps the last four digits and brand for the list, and stores the full number encrypted with the other saved values. Nod doesn't submit the card at a checkout or show the number to the model. Nod doesn't enter a card in its browser in this build.
 
 ## Review and change access
 
@@ -69,7 +82,7 @@ Saved credentials are encrypted at rest only in the Windows desktop app. A Linux
 
 ## Where this is enforced
 
-[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (PostgreSQL storage)
+[`nod-rs/src/api/vault.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/vault.rs) (saved entries and Windows DPAPI) - [`nod-rs/src/api/sign_in.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/api/sign_in.rs) (sign-in with a saved login) - [`nod-rs/src/db.rs`](https://github.com/amr-ahmed-exe/nod/blob/main/nod-rs/src/db.rs) (PostgreSQL storage)
 
 ## Related resources
 

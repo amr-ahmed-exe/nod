@@ -27,7 +27,7 @@ flowchart LR
   you([You]):::accent --> server[Nod server<br/>keys and policy]:::accent
   server <--> model[Model provider]
   server --> sandbox[Workspace<br/>no keys]:::muted
-  server --> browser[Browser<br/>no Vault fill]
+  server --> browser[Browser<br/>Vault login only on a sign-in card]
   server --> db[(PostgreSQL<br/>DPAPI on Windows)]
   browser --> sites[Websites]
   server --> apps[Connected apps]
@@ -49,7 +49,8 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 - No tool returns a saved password, card number or security code to the model.
 - Nod is told never to ask for a password, one-time code, card number or API key in chat, and never to type one into a page. The browser tool refuses a selector that looks like a password, one-time code, card or security-code field.
-- Vault stores saved values for you. It does not fill them into Nod's browser, and this build has no private sign-in form.
+- A saved login reaches the page only through the sign-in step. The server reads it from Vault and sends it straight to the private browser; it never goes to the model, a log, a snapshot or an error. The card names the website and the saved login. The login must be saved for the exact origin of the open page, and the browser refuses a field in a frame from another origin. It is used once for each turn, website and step. It works only in work you started in the Nod app, never in a schedule, a task, another bot or a Telegram or WhatsApp message. One-time codes are made on the server from the saved key and never shown. See [Vault](/trust/vault/#sign-in-with-a-saved-login).
+- A saved card is never entered in the browser in this build.
 - On Windows, Vault values are encrypted with Windows DPAPI for the current Windows user. On Linux, the database relies on its file ownership and permissions; see [Vault](/trust/vault/#how-vault-stores-secrets).
 - Provider keys never enter the workspace, the browser or a prompt.
 
@@ -58,9 +59,11 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - `open` accepts public HTTP and HTTPS addresses. It refuses a URL with embedded credentials, a non-HTTP scheme, and an invalid host.
 - Reading runs directly: `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
 - A screenshot shows the page as it was at that moment. An arbitrary secret the model didn't already know can still appear in page text or a screenshot.
-- The browser arrives with no cookie jar of yours and with no Vault value. A site that needs your own session must be visited in your own browser.
+- The browser arrives with no cookie jar of yours and with no Vault value. A site that needs a session is signed in with a saved login or by you, through a [handoff](/use/browser/#hand-the-browser-to-you).
+- A handoff gives you the private browser for one step. What you do there goes only to the page. The model gets a snapshot afterwards, and the note that resumes it is Nod's own, never your words. It works only in work you started in the app, and it ends when you return the browser, cancel, press Stop, send a message, start a new chat or after 30 minutes. Nod never solves or bypasses a CAPTCHA.
 - Each mutation asks for one attempt: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
-- The container has its own profile volume. It is not a browser you can take over, and this build has no saved-session, download or upload action.
+- The container has its own profile volume. Each bot has its own profile; this build has no saved-session action.
+- A file saved from a download goes to the chat workspace under `attachments/` as outside content and private data, at most 32 MiB, with a safe name and no execute permission. A download control and an upload each wait on a card; an upload card pins the file by its SHA-256 hash and sends nothing if the file changed. A scheduled or background run can download from an address but can't click a download control or upload.
 
 ### Your Chrome
 
@@ -106,7 +109,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - On a Linux server, saved values are not encrypted with a separate Vault key. The data volume, host account and backups are the boundary. Use full-disk encryption and restrict the volume.
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
-- Nod's browser can't sign in to a page for you. A page behind a password, a one-time code or a saved session is out of scope.
+- A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
 - A page's own scripts are not covered by Nod's URL check. Treat a public page as code from a stranger.
 - Browser approval binds to the page and control Nod saw. A deceptive site can change what the control does through page scripts after the check, or show different text on the card than it shows you.
 - A command the owner asked for can do anything the workspace user can do. The check is membership in your latest message, not a judgement that the command is safe.

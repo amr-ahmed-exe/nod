@@ -4,7 +4,8 @@ use std::time::Duration;
 const OUTPUT_CHARS: usize = 200_000;
 const WRITE_BYTES: usize = 200_000;
 const EDIT_CHARS: usize = 100_000;
-const COPY_BYTES: usize = 16 * 1024 * 1024;
+const COPY_BYTES: usize = 32 * 1024 * 1024;
+const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const COMMAND_BYTES: usize = 4_000;
 const NAME_BYTES: usize = 255;
 const FAILURE_CHARS: usize = 4_000;
@@ -272,6 +273,11 @@ pub enum WorkspaceQuery<'a> {
         path: &'a str,
         max_bytes: u64,
     },
+    Chunk {
+        path: &'a str,
+        offset: u64,
+        length: u64,
+    },
     Remove {
         path: &'a str,
     },
@@ -441,9 +447,9 @@ impl RuntimeManager {
             WorkspaceQuery::Write { path, .. } if made_kind(path) => {
                 Duration::from_secs(MAKE_SECONDS)
             }
-            WorkspaceQuery::Copy { .. } | WorkspaceQuery::Export { .. } => {
-                timeout.min(Duration::from_secs(60))
-            }
+            WorkspaceQuery::Copy { .. }
+            | WorkspaceQuery::Export { .. }
+            | WorkspaceQuery::Chunk { .. } => timeout.min(Duration::from_secs(60)),
             _ => timeout.min(Duration::from_secs(20)),
         };
         let ran = docker.run_with_input(&refs, input.as_deref(), timeout, false);
@@ -470,7 +476,10 @@ impl RuntimeManager {
         if !output.success() {
             return Err(with_restored(failure_message(&query, &output), &restored));
         }
-        if matches!(query, WorkspaceQuery::Export { .. }) {
+        if matches!(
+            query,
+            WorkspaceQuery::Export { .. } | WorkspaceQuery::Chunk { .. }
+        ) {
             return Ok(output.stdout);
         }
         if matches!(
@@ -485,6 +494,73 @@ impl RuntimeManager {
         Ok(with_restored(clip(&output.stdout, OUTPUT_CHARS), &restored))
     }
 
+    pub fn read_workspace_file(
+        &self,
+        thread: &str,
+        path: &str,
+        most: usize,
+    ) -> Result<Vec<u8>, String> {
+        #[cfg(test)]
+        if let Some(files) = self
+            .workspace_files
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+        {
+            let bytes = files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("No file exists at {path}."))?;
+            if bytes.len() > most {
+                return Err(format!(
+                    "The file is {} bytes, larger than the limit of {most}.",
+                    bytes.len()
+                ));
+            }
+            return Ok(bytes);
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut size: Option<u64> = None;
+        loop {
+            let offset = bytes.len() as u64;
+            let answer = self.run_workspace(
+                thread,
+                WorkspaceQuery::Chunk {
+                    path,
+                    offset,
+                    length: CHUNK_BYTES,
+                },
+                Duration::from_secs(60),
+            )?;
+            let (first, rest) = answer
+                .split_once('\n')
+                .ok_or_else(|| "The workspace answered with an unreadable file.".to_string())?;
+            let total: u64 = first
+                .trim()
+                .parse()
+                .map_err(|_| "The workspace answered with an unreadable file size.".to_string())?;
+            if size.is_some_and(|known| known != total) {
+                return Err("The file changed while it was being read.".to_string());
+            }
+            if total as usize > most {
+                return Err(format!(
+                    "The file is {total} bytes, larger than the limit of {most}."
+                ));
+            }
+            size = Some(total);
+            let piece = crate::util::base64_decode(rest.trim())
+                .ok_or_else(|| "The workspace answered with an unreadable file.".to_string())?;
+            if piece.is_empty() && offset < total {
+                return Err("The workspace stopped before the whole file was read.".to_string());
+            }
+            bytes.extend_from_slice(&piece);
+            if bytes.len() as u64 >= total {
+                bytes.truncate(total as usize);
+                return Ok(bytes);
+            }
+        }
+    }
+
     pub fn store_attachment(
         &self,
         thread: &str,
@@ -494,6 +570,13 @@ impl RuntimeManager {
     ) -> Result<String, String> {
         let path = attachment_path(id, name)
             .ok_or_else(|| "The attachment name is invalid.".to_string())?;
+        #[cfg(test)]
+        if let Ok(mut slot) = self.workspace_files.lock()
+            && let Some(files) = slot.as_mut()
+        {
+            files.insert(path.clone(), content.to_vec());
+            return Ok(path);
+        }
         self.run_workspace(
             thread,
             WorkspaceQuery::Copy {
@@ -612,6 +695,21 @@ fn render(query: &WorkspaceQuery<'_>, root: &str) -> Result<WorkspaceInvocation,
             vec![
                 format!("{root}/{}", file_path(path)?),
                 max_bytes.to_string(),
+            ],
+            None,
+        ),
+        WorkspaceQuery::Chunk {
+            path,
+            offset,
+            length,
+        } => (
+            format!(
+                "{GUARD}\n{FILE}\nprintf '%s\\n' \"$(wc -c < \"$target\" | tr -d ' ')\"\ntail -c +$(( $3 + 1 )) \"$target\" | head -c \"$4\" | base64 -w0"
+            ),
+            vec![
+                format!("{root}/{}", file_path(path)?),
+                offset.to_string(),
+                length.to_string(),
             ],
             None,
         ),
@@ -1010,6 +1108,7 @@ fn query_path<'a>(query: &WorkspaceQuery<'a>) -> Option<&'a str> {
         | WorkspaceQuery::Edit { path, .. }
         | WorkspaceQuery::Copy { path, .. }
         | WorkspaceQuery::Export { path, .. }
+        | WorkspaceQuery::Chunk { path, .. }
         | WorkspaceQuery::Remove { path } => Some(path),
         WorkspaceQuery::Bash { .. } => None,
     }

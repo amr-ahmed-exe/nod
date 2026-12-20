@@ -1070,6 +1070,42 @@ pub fn own_settings_gate(what: &str, owner_started: bool, scheduled: bool, cover
     if covered { Gate::Run } else { Gate::Ask }
 }
 
+pub const SIGN_IN_ONLY_IN_APP: &str = "Signing in with a saved login works only in work the owner started in the Nod app. A schedule, a background task, a helper bot or a message from a phone chat cannot use it. Hand the browser to the owner with the browser handoff action instead.";
+
+pub fn sign_in_gate(owner_started: bool, scheduled: bool, in_app: bool, covered: bool) -> Gate {
+    if scheduled || !owner_started || !in_app {
+        return Gate::Refuse(SIGN_IN_ONLY_IN_APP.to_string());
+    }
+    if covered { Gate::Run } else { Gate::Ask }
+}
+
+const GENERIC_SITE_WORDS: [&str; 14] = [
+    "mail", "email", "bank", "shop", "store", "cloud", "login", "secure", "account", "news",
+    "work", "home", "online", "portal",
+];
+
+pub fn owner_names_site(prompt: &str, host: &str) -> bool {
+    let words = words_of(prompt);
+    let host = host.to_ascii_lowercase();
+    let bare = host.strip_prefix("www.").unwrap_or(&host);
+    if has_phrase(&words, bare) {
+        return true;
+    }
+    let labels: Vec<&str> = bare.split('.').collect();
+    let brand = match labels.as_slice() {
+        [.., name, second, _]
+            if matches!(*second, "co" | "com" | "org" | "net" | "gov" | "ac" | "edu") =>
+        {
+            *name
+        }
+        [.., name, _] => *name,
+        _ => "",
+    };
+    brand.chars().count() >= 5
+        && !GENERIC_SITE_WORDS.contains(&brand)
+        && words.iter().any(|word| word == brand)
+}
+
 const LIMIT_CUES: [(&str, &str, &[&str]); 8] = [
     ("inviteLimits", "daily", &["daily", "day"]),
     ("inviteLimits", "weekly", &["weekly", "week"]),

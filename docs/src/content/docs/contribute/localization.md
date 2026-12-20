@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-Nod writes some texts itself, not the model: the reply to `/clear`, the line when a task starts, live status steps, the receipt and the model line under a reply (who answered and why a model was skipped), approval cards, schedule and background notes and the messages sent to Telegram and WhatsApp, including why a picture could not be read. These follow the language of the owner. This page is for contributors who add or change one.
+Nod writes some texts itself, not the model: the reply to `/clear`, the line when a task starts, live status steps, the receipt and the model line under a reply (who answered and why a model was skipped), approval cards (including the sign-in, upload and download cards and what they say when they fail), the browser handoff panel, schedule and background notes and the messages sent to Telegram and WhatsApp, including why a picture could not be read. These follow the language of the owner. This page is for contributors who add or change one.
 
 ## How the language is chosen
 

@@ -76,6 +76,24 @@ See [Workspace and files](/use/workspace/) and [Sandbox and browser isolation](/
 
 See [Approvals](/trust/approvals/) and [Security model](/trust/security-model/).
 
+### Handoff, saved sign-in, downloads and uploads
+
+Both versions can hand the private browser to you, sign in with a saved login, and move files in the browser. The differences are on purpose:
+
+|                                  | Original                                                              | This version                                                                                                                               |
+| -------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Handoff text                     | The model's own words, links included                                 | One short plain instruction, 600 characters at most, with links and addresses removed                                                      |
+| After you return the browser     | A new turn that continues under your earlier words                    | A new turn with a note from Nod that is not your words, so a later step that needs your say-so asks again on a card                        |
+| Handoff limits                   | Not documented                                                        | 30 minutes. **Cancel**, Stop, a new message or a new chat ends it, and **Return to Nod** twice resumes once                                |
+| Saved sign-in, who decides       | A model reviews the request, then a card if your words don't cover it | A fixed rule. A card every time, unless your own message names the website                                                                 |
+| Saved sign-in in background work | A schedule may sign in automatically                                  | Refused in schedules, tasks, other bots and Telegram or WhatsApp                                                                           |
+| Saved sign-in, which page        | The login's origin                                                    | The exact origin only, once for each turn, website and step. A frame from another origin is refused                                        |
+| One-time codes                   | Made on the server from the saved key                                 | The same, made on the server and never shown                                                                                               |
+| Download size                    | Up to 90 MiB, and the file is attached to the chat                    | Up to 32 MiB, saved in the workspace under `attachments/` as outside content                                                               |
+| Download and upload cards        | A click on a download control is checked first                        | A download control and every upload wait on a card. An upload card names the file and its SHA-256, and nothing is sent if the file changed |
+
+See [Nod's browser](/use/browser/) and [Vault](/trust/vault/#sign-in-with-a-saved-login).
+
 ### Your own Chrome
 
 Both versions have a Nod for Chrome extension. They work differently.
@@ -130,26 +148,26 @@ Both versions also have bots, artifacts, a Claude plan through Claude Code, buil
 
 ## What the original has that this version doesn't
 
-| The original has                                                                                        | This version                                                                                      | Status                                                                             |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Computer use: native apps on your computer                                                              | Not available. **Settings → Computer use** still shows the original's switch, and it does nothing | No plan yet                                                                        |
-| A saved login or card used in the browser (`sign_in`, `pay`), and handing the browser to you to sign in | Nod's browser never enters a saved secret                                                         | Left out for now. No plan yet                                                      |
-| Browser file downloads and uploads                                                                      | Not available                                                                                     | No plan yet                                                                        |
-| Background work Nod starts on its own: reading apps on a timer, prepared drafts and nudges              | Only your schedules start work without a message                                                  | No plan yet                                                                        |
-| Telegram and WhatsApp as the same conversation, and a WhatsApp QR link                                  | One answer for each message, Cloud API only                                                       | No plan yet. The original's link retry and resume fixes don't apply without a link |
-| A Vault key with rotation                                                                               | Windows DPAPI on Windows, and file permissions on Linux                                           | No plan yet                                                                        |
-| Analytics and a usage-data choice at setup                                                              | Sends none                                                                                        | Left out on purpose. This version sends no analytics                               |
-| The email-updates step in setup                                                                         | The step's route answers that it isn't available                                                  | Left out                                                                           |
-| A landing page and website                                                                              | Docs only, built from `docs/`                                                                     | No plan yet                                                                        |
-| An evaluation harness with published task, safety and memory scores                                     | Not included. See [Capability evals](/contribute/evals/)                                          | No plan yet                                                                        |
-| macOS, Flatpak and RPM builds                                                                           | Not built and not supported                                                                       | No plan yet                                                                        |
-| Private repository access with a stored key                                                             | The connected GitHub app only                                                                     | Planned, later                                                                     |
+| The original has                                                                           | This version                                                                                      | Status                                                                             |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Computer use: native apps on your computer                                                 | Not available. **Settings → Computer use** still shows the original's switch, and it does nothing | No plan yet                                                                        |
+| A saved card paid in the browser (`pay`)                                                   | Nod's browser never enters a saved card                                                           | Left out for now. No plan yet                                                      |
+| Background work Nod starts on its own: reading apps on a timer, prepared drafts and nudges | Only your schedules start work without a message                                                  | No plan yet                                                                        |
+| Telegram and WhatsApp as the same conversation, and a WhatsApp QR link                     | One answer for each message, Cloud API only                                                       | No plan yet. The original's link retry and resume fixes don't apply without a link |
+| A Vault key with rotation                                                                  | Windows DPAPI on Windows, and file permissions on Linux                                           | No plan yet                                                                        |
+| Analytics and a usage-data choice at setup                                                 | Sends none                                                                                        | Left out on purpose. This version sends no analytics                               |
+| The email-updates step in setup                                                            | The step's route answers that it isn't available                                                  | Left out                                                                           |
+| A landing page and website                                                                 | Docs only, built from `docs/`                                                                     | No plan yet                                                                        |
+| An evaluation harness with published task, safety and memory scores                        | Not included. See [Capability evals](/contribute/evals/)                                          | No plan yet                                                                        |
+| macOS, Flatpak and RPM builds                                                              | Not built and not supported                                                                       | No plan yet                                                                        |
+| Private repository access with a stored key                                                | The connected GitHub app only                                                                     | Planned, later                                                                     |
 
 ## Known problems
 
 This list is current for 0.4.9. Items marked _live test_ are watched in the live runs before a release.
 
 - **The private browser needs a reinstall to update.** New private browser images, including its Arabic PDF fonts, reach you only through **Setup**. Until then, some steps fail on the old image. A key press with nothing focused is one, and Nod explains why in the chat.
+- **A handoff, a saved sign-in or a file step on an older image.** These use methods the private browser already knows, so they need no new image. If an older image doesn't answer one, Nod says so and points to **Setup**, and never fails silently.
 - **Your own Chrome is Windows only.** Chrome shows a developer-mode notice each time it starts, because the extension isn't in the Chrome Web Store yet.
 - **Redaction in pages is best effort.** Nod removes card numbers, passwords and codes from a page before the model sees it, and it can miss one. Close a tab with private content.
 - **Some app tools look like reads.** Nod treats a connected-app tool as a read from its name. A small number of tools have read-like names and can still change something. Six were known at the last check.
