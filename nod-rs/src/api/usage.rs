@@ -3907,4 +3907,52 @@ mod tests {
             "From chat."
         );
     }
+
+    #[test]
+    fn a_provider_that_echoes_the_key_back_does_not_put_it_in_the_error() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(20)) {
+                let sent = request
+                    .headers()
+                    .iter()
+                    .find(|header| {
+                        header
+                            .field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("authorization")
+                    })
+                    .map(|header| header.value.as_str().to_string())
+                    .unwrap_or_default();
+                let body = json!({ "error": { "message": format!("Invalid API key: {}", sent.trim_start_matches("Bearer ")) } });
+                let _ = request.respond(
+                    tiny_http::Response::from_string(body.to_string()).with_status_code(401),
+                );
+            }
+        });
+        let key = "hk_live_9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "echo", "provider": "compatible", "method": "api_key", "label": "echo",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "echo", "name": "echo" }], "key": key
+                }],
+                "selection": { "connectionId": "echo", "modelId": "echo", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        let live = Live::default();
+        let call = ModelCall::new("memory", "Plain");
+        let error = recorded_call(&store, &live, &call, "s", "i").unwrap_err();
+        assert!(
+            !error.contains(key),
+            "the provider key is in the error: {error}"
+        );
+        assert!(error.contains("Invalid API key"), "{error}");
+    }
 }

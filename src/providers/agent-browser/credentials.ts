@@ -1,9 +1,10 @@
 import type { CredentialInput } from '../../ports/computer.ts';
 
-interface CredentialField {
+export interface CredentialField {
   selector: string;
   value: string;
   code: boolean;
+  role: 'username' | 'password' | 'code';
 }
 
 export function credentialFields(input: CredentialInput): CredentialField[] {
@@ -12,6 +13,8 @@ export function credentialFields(input: CredentialInput): CredentialField[] {
     kind === 'identifier' ? input.username : kind === 'otp' ? input.code : input.password;
   if (!value) throw new Error('A valid credential value is required.');
   const target = (kind === 'identifier' ? input.usernameSelector : input.passwordSelector) ?? '';
+  const role: CredentialField['role'] =
+    kind === 'identifier' ? 'username' : kind === 'otp' ? 'code' : 'password';
   const characters = Array.from(value);
   if (
     Array.isArray(target) &&
@@ -23,15 +26,23 @@ export function credentialFields(input: CredentialInput): CredentialField[] {
     throw new Error('Choose one distinct field for each code character, in code order.');
   const fields = [
     ...(kind === 'password' && input.username && input.usernameSelector
-      ? [{ selector: input.usernameSelector, value: input.username, code: false }]
+      ? [
+          {
+            selector: input.usernameSelector,
+            value: input.username,
+            code: false,
+            role: 'username' as const,
+          },
+        ]
       : []),
     ...(Array.isArray(target)
       ? target.map((selector, index) => ({
           selector,
           value: characters[index]!,
           code: false,
+          role,
         }))
-      : [{ selector: target, value, code: kind === 'otp' }]),
+      : [{ selector: target, value, code: kind === 'otp', role }]),
   ];
   for (const { selector } of fields)
     if (

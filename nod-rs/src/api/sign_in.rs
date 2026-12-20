@@ -464,6 +464,10 @@ fn ask(call: &Call<'_>, plan: &Plan, login: &SavedLogin) -> ToolExecResult {
             texts::sign_in_submits(lang),
             texts::yes_no(lang, plan.submit_selector.is_some()),
         ),
+        (
+            texts::sign_in_checks_label(lang),
+            texts::sign_in_checks(lang, &host),
+        ),
     ]);
     let summary = texts::sign_in_summary(lang, &host, &label);
     let action = json!({

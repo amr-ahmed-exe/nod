@@ -68,7 +68,7 @@ Stop does not retry a model request or a tool. The next message starts a new tur
 
 A failed model request is posted as a normal assistant message with the provider and model, the service's reason, its HTTP status when present, and useful details after known secrets are removed. The turn is `failed`. The next message can try again.
 
-When a turn fails or is stopped after it made tool calls, or is stopped at all, the chat state carries a ready-made request for the newest turn. The **Continue** button sends it as an ordinary owner message, one short sentence that reads the same in any chat: continue where you left off without repeating what finished, and check first anything that failed partway or whose result is uncertain. It names a step by its plain description, never with an address or a command, so it counts as no one's permission for an action.
+When a turn fails or is stopped after it made tool calls, or is stopped at all, the chat state carries a ready-made request for the newest turn. The **Continue** button sends it as an ordinary owner message, one short sentence that reads the same in any chat: continue where you left off without repeating what finished, and check first anything that failed partway or whose result is uncertain. It names no step, address or command, so it counts as no one's permission for an action. What failed or is uncertain reaches the model in its notes for the next request, marked as untrusted data from the earlier turn.
 
 A tool result that arrives after Stop is not added to the reply. A browser step that may have run becomes **uncertain**; Nod doesn't retry it. See [One use, one result](/trust/outcomes/).
 

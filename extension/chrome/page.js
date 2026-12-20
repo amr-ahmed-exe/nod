@@ -12,6 +12,12 @@ export function runInPage(kind, data) {
     String(text || '')
       .replace(/\s+/g, ' ')
       .trim();
+  const blocks = (text) =>
+    String(text || '')
+      .split('\n')
+      .map((line) => line.replace(/[ \t\f\v\u00a0]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
   const visibleText = (node) => {
     const text = node ? Reflect.get(node, 'innerText') : '';
     return typeof text === 'string' ? text : '';
@@ -29,6 +35,14 @@ export function runInPage(kind, data) {
   const isSensitive = (el) => {
     if (el instanceof HTMLInputElement && el.type.toLowerCase() === 'password') return true;
     if (sensitiveAutocomplete.test(el.getAttribute('autocomplete') || '')) return true;
+    const length = Number(el.getAttribute('maxlength'));
+    if (
+      isField(el) &&
+      ['numeric', 'decimal'].includes((el.getAttribute('inputmode') || '').toLowerCase()) &&
+      length >= 4 &&
+      length <= 8
+    )
+      return true;
     const names = [
       el.getAttribute('name'),
       el.id,
@@ -57,9 +71,14 @@ export function runInPage(kind, data) {
   if (kind === 'snapshot') {
     registry.clear();
     const controls = [];
+    let secretField = false;
     for (const el of document.querySelectorAll(controlSelector)) {
       if (controls.length >= 120) break;
-      if (!(el instanceof HTMLElement) || !isShown(el) || isSensitive(el)) continue;
+      if (!(el instanceof HTMLElement) || !isShown(el)) continue;
+      if (isSensitive(el)) {
+        secretField = true;
+        continue;
+      }
       const ref = `@c:e${controls.length + 1}`;
       registry.set(ref, new WeakRef(el));
       const field =
@@ -73,13 +92,14 @@ export function runInPage(kind, data) {
         value: field ? String(el.value || '').slice(0, 120) : undefined,
       });
     }
-    const pageText = clean(visibleText(document.body));
+    const pageText = blocks(visibleText(document.body));
     return {
       title: document.title || '',
       url: location.href,
       origin: location.origin,
       text: pageText.slice(0, pageTextLimit),
       textCutOff: pageText.length > pageTextLimit,
+      secretField,
       controls,
     };
   }

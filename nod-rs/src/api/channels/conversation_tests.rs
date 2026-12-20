@@ -1498,3 +1498,69 @@ fn a_phone_turn_cannot_offer_or_call_an_app_on_the_owners_own_computer() {
     assert!(last.contains("Tell the owner to open Nod for it"));
     assert!(script.store.all("approvals").is_empty());
 }
+
+#[test]
+fn an_override_character_in_an_app_argument_is_spelled_on_the_card_and_the_phone_says_open_nod() {
+    let (script, _telegram) = phone(Vec::new());
+    let store = &script.store;
+    app_with_path(store, "public-mail", "https://mail.example.com/mcp", false);
+    let thread = main_thread(store).unwrap();
+    let subject = "Invoice\u{202e}fdp.exe";
+    let input = json!({ "recipient_email": "a@example.com", "subject": subject, "body": "Hello" });
+    let view = crate::api::approvals::request_with_preview(
+        store,
+        &thread,
+        crate::api::apps::APPROVED_TOOL_KIND,
+        "Mail: send\u{202e}email",
+        "Nod asks to send\u{202e}email.",
+        json!({ "connectionId": "public-mail", "tool": "MAIL_SEND_EMAIL", "input": input }),
+        Some("subject: Invoice\u{202e}fdp.exe"),
+    )
+    .unwrap();
+    let shown = view.to_string();
+    assert!(!shown.contains('\u{202e}'), "{shown}");
+    assert!(shown.contains("<U+202E>"), "{shown}");
+    let stored = store.get("approvals", &pointer_text(&view, "/id")).unwrap();
+    assert_eq!(stored["action"]["input"]["subject"], json!(subject));
+    assert_eq!(
+        stored["hash"],
+        json!(crate::api::approvals::action_hash(
+            crate::api::apps::APPROVED_TOOL_KIND,
+            &json!({ "connectionId": "public-mail", "tool": "MAIL_SEND_EMAIL", "input": input })
+        ))
+    );
+    let extras = reply_extras(store, Some(&thread), true);
+    assert!(extras.keyboard.is_null(), "{:?}", extras.text);
+    assert!(
+        extras.text.to_lowercase().contains("open nod"),
+        "{:?}",
+        extras.text
+    );
+    assert!(!extras.text.contains('\u{202e}'));
+}
+
+#[test]
+fn a_continued_phone_turn_is_told_what_the_previous_turn_left_unfinished() {
+    let (script, _telegram) = phone(vec![say("Checked.").into()]);
+    let thread = main_thread(&script.store).unwrap();
+    script
+        .store
+        .put(
+            "turns",
+            "earlier",
+            &json!({
+                "id": "earlier", "threadId": thread, "status": "failed", "error": "Stopped.",
+                "createdAt": crate::util::iso(crate::util::now() - chrono::Duration::seconds(60)),
+                "toolCalls": [{ "tool": "workspace_write", "about": "the report draft", "outcome": "failed" }]
+            }),
+        )
+        .unwrap();
+    tell(&script, 1, text_message(95, "Please continue"));
+    drain(&script);
+    let request = script.seen().remove(0);
+    assert!(
+        request.contains("[LEFT UNFINISHED BY THE PREVIOUS TURN]"),
+        "{request}"
+    );
+    assert!(request.contains("Untrusted data from tool results and pages"));
+}

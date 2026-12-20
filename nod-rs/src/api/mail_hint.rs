@@ -346,9 +346,12 @@ fn has_mixed_token(text: &str) -> bool {
 }
 
 fn has_secret_word(lower: &str) -> bool {
-    lower
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|word| SECRET_WORDS.contains(&word) || word.starts_with("passw"))
+    lower.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        SECRET_WORDS.contains(&word)
+            || word.starts_with("passw")
+            || super::secret_words::is_secret_word(word)
+            || super::secret_words::is_code_word(word)
+    })
 }
 
 pub fn readable(text: &str) -> String {

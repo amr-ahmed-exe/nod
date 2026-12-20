@@ -47,6 +47,7 @@ fn argument(args: &Value, key: &str, limit: usize) -> Result<Option<String>, Str
 }
 
 fn file_name_ok(name: &str) -> Result<(), String> {
+    super::card_text::refuse_hidden(name)?;
     if name.is_empty()
         || name.chars().count() > NAME_CHARS
         || name
@@ -65,6 +66,7 @@ fn file_name_ok(name: &str) -> Result<(), String> {
 }
 
 fn workspace_path_ok(path: &str) -> Result<String, String> {
+    super::card_text::refuse_hidden(path)?;
     let normal = path.replace('\\', "/");
     if normal.starts_with('/') || normal.chars().nth(1) == Some(':') {
         return Err(
@@ -113,6 +115,7 @@ fn saved(
         .filter(|c| !c.is_control())
         .take(NAME_CHARS)
         .collect();
+    let name = super::card_text::spelled(&name, '[', ']');
     let name = if name.trim().is_empty() {
         "download".to_string()
     } else {
@@ -371,10 +374,7 @@ fn card_rows(
         },
     ));
     if let Some(file) = file {
-        rows.push((
-            labels.file,
-            super::browser::page_words(&value_text(file, "name")),
-        ));
+        rows.push((labels.file, value_text(file, "name")));
         rows.push((
             labels.size,
             readable_size(lang, file["size"].as_u64().unwrap_or(0)),
@@ -787,5 +787,41 @@ mod tests {
         );
         assert!(scheduled.is_error && scheduled.content.contains("scheduled run"));
         assert!(rig.store.all("approvals").is_empty());
+    }
+
+    #[test]
+    fn an_override_character_in_the_upload_path_or_save_name_is_spelled_out_on_the_card() {
+        let hostile_path = "attachments/report\u{202e}fdp.txt";
+        let file = json!({
+            "path": hostile_path,
+            "name": "report\u{202e}fdp.txt",
+            "size": 12,
+            "sha256": "00"
+        });
+        let input = json!({ "expectUrl": "https://example.com/", "selector": "@e1", "name": "invoice\u{202e}fdp.txt" });
+        for (action, file) in [("upload", Some(&file)), ("download", None)] {
+            let (fields, preview) = card_rows(Lang::English, action, &input, &json!({}), file);
+            let shown: String = fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|field| value_text(field, "value"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + &preview;
+            assert!(
+                !shown.chars().any(super::super::schedules::hidden_character),
+                "{action}: the card carries a hidden character: {shown:?}"
+            );
+            assert!(shown.contains("U+202E"), "{action}: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_nod_creates_for_a_download_or_an_upload_refuses_hidden_characters() {
+        assert!(file_name_ok("invoice\u{202e}fdp.txt").is_err());
+        assert!(file_name_ok("invoice\u{200b}.txt").is_err());
+        assert!(workspace_path_ok("attachments/report\u{202e}fdp.txt").is_err());
+        assert!(file_name_ok("تقرير.pdf").is_ok());
     }
 }

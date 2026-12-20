@@ -16,6 +16,7 @@ pub mod browser;
 mod browser_files;
 mod browser_handoff;
 mod browser_texts;
+mod card_text;
 pub mod channels;
 pub mod chat;
 pub mod chrome_browser;
@@ -71,6 +72,7 @@ mod schedule_runner;
 pub mod schedules;
 #[cfg(test)]
 mod script_model;
+mod secret_words;
 mod sheet_guard;
 mod sign_in;
 pub mod sleep_notice;
@@ -467,12 +469,17 @@ pub fn model_connection_key(connection: &Value) -> Result<String, String> {
     )
 }
 
+pub(crate) fn hidden_character(character: char) -> bool {
+    schedules::hidden_character(character)
+}
+
 pub fn models_internal(store: &Store) -> Value {
     let mut state = resolved_models(store);
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
     };
     for connection in connections {
+        crate::runtime::errors::remember_key(&text(connection, "key"));
         let encrypted = text(connection, "keyEnc");
         if encrypted.is_empty() {
             continue;
@@ -482,6 +489,7 @@ pub fn models_internal(store: &Store) -> Value {
             &encrypted,
         ) {
             Ok(key) => {
+                crate::runtime::errors::remember_key(&key);
                 connection["key"] = Value::String(key);
             }
             Err(_) => {

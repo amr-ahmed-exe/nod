@@ -159,7 +159,15 @@ pub fn request_with_preview(
     if kind == super::apps::APPROVED_TOOL_KIND && !super::app_card::shows_all(&action) {
         return Err(NOT_SHOWN_IN_FULL.to_string());
     }
-    let preview = preview.unwrap_or_default();
+    let hidden_characters = [title, summary, preview.unwrap_or_default()]
+        .iter()
+        .any(|shown| shown.chars().any(super::schedules::hidden_character))
+        || action
+            .to_string()
+            .chars()
+            .any(super::schedules::hidden_character);
+    let preview = super::card_text::visible(preview.unwrap_or_default());
+    let preview = preview.as_str();
     let preview_cut = preview.chars().count() > PREVIEW_CHARS;
     let preview = if preview_cut {
         format!(
@@ -212,10 +220,11 @@ pub fn request_with_preview(
         "owner": crate::api::OWNER,
         "threadId": thread,
         "kind": kind,
-        "title": clip(title, TITLE_CHARS),
-        "summary": clip(summary, SUMMARY_CHARS),
+        "title": clip(&super::card_text::visible(title), TITLE_CHARS),
+        "summary": clip(&super::card_text::visible(summary), SUMMARY_CHARS),
         "preview": if preview.is_empty() { Value::Null } else { json!(preview) },
         "previewCut": preview_cut,
+        "hiddenCharacters": hidden_characters,
         "action": action,
         "hash": hash,
         "status": "pending",
@@ -345,7 +354,7 @@ pub(super) fn full_text(store: &Store, id: &str) -> Option<String> {
     let approval = store.get(COLLECTION, id)?;
     let kind = text(&approval, "kind");
     let action = &approval["action"];
-    if card_only(&kind) {
+    if card_only(&kind) || approval["hiddenCharacters"] == json!(true) {
         return None;
     }
     if kind == super::apps::APPROVED_TOOL_KIND {

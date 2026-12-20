@@ -55,13 +55,14 @@ Nod can sign in with a login you saved in [Vault](/trust/vault/). It takes a sna
 
 - **A card every time.** A card names the site and the saved login. **Allow once** types the details once. The card is skipped only when your own message in this request names the site, such as "sign in to GitHub".
 - **Exact address only.** The login is used only on a page whose address matches the saved one exactly, with the same scheme, host and port. A lookalike address, another subdomain or a field inside a frame from another site is refused, and nothing is typed.
+- **Only into the right boxes.** The card says what will be typed. Right before typing, Nod checks that a password goes into a password box, a username or a code into a visible text, email or phone box, that the boxes and the submit button belong to the same form or sign-in step, and that the form sends to the same website over https. If a check fails, nothing is typed, the reason is shown, and any box already started is cleared.
 - **Once per step.** Nod uses a login once for each step in a request. If it fails, Nod hands the browser to you instead of trying again.
 - **Only in the app.** It works only in work you started in the Nod app. A schedule, a background task, a helper bot or a phone chat can't sign in. A passkey can't be used.
 
 ## Download and upload files
 
 - **Download.** Nod saves a public file into the chat's private workspace under `attachments/` and tells the model its name, type and size. A control that downloads a file asks on a card first; a plain address needs no card, but it must be an address you wrote or a search or page showed. The file counts as outside content and private data. Nod can't run it, and it is not attached to the chat until Nod shares it.
-- **Upload.** Nod puts one file from the workspace into a file field after a card names the file, its size, its type, its workspace path and the field. The SHA-256 hash is under **Details**. If the file changed after you saw the card, nothing is sent. Hidden files, key files and executables are refused.
+- **Upload.** Nod puts one file from the workspace into a file field after a card names the file, its size, its type, its workspace path and the field. The SHA-256 hash is under **Details**. If the file changed after you saw the card, nothing is sent. Hidden files, key files and executables are refused, and so is a name with a hidden or direction-changing character. A card spells out such a character, for example `<U+202E>`, so the name on it is the real one.
 - Each file can be up to 32 MiB. A scheduled or background run can download from an address but can't click a download control or upload.
 
 ## What this build doesn't do

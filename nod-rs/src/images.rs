@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
 pub const MAX_SIDE: u32 = 1568;
 pub const MAX_ENCODED_BYTES: usize = 1_500_000;
@@ -16,8 +16,11 @@ pub const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 pub const PER_MESSAGE: usize = 6;
 pub const IN_REQUEST: usize = 8;
 pub const FROM_TOOLS_PER_TURN: usize = 6;
-const MAX_DIMENSION: u32 = 12_000;
-const MAX_ALLOC: u64 = 600 * 1024 * 1024;
+const MAX_DIMENSION: u32 = 30_000;
+const MAX_PIXELS: u64 = 25_000_000;
+const MAX_JPEG_PIXELS: u64 = 56_000_000;
+const MAX_ALLOC: u64 = 400 * 1024 * 1024;
+const DECODES_AT_ONCE: usize = 2;
 const PNG_KEEP_BYTES: usize = 800_000;
 const BOOK_PICTURES: usize = 48;
 const BOOK_BYTES: usize = 96 * 1024 * 1024;
@@ -156,6 +159,47 @@ fn encode_once(
     encode_jpeg(image, quality).map(|data| (data, "image/jpeg"))
 }
 
+struct Decoding;
+
+static DECODING: LazyLock<(Mutex<usize>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+impl Decoding {
+    fn begin() -> Decoding {
+        let (running, changed) = &*DECODING;
+        let mut count = running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *count >= DECODES_AT_ONCE {
+            count = changed
+                .wait(count)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *count += 1;
+        Decoding
+    }
+}
+
+impl Drop for Decoding {
+    fn drop(&mut self) {
+        let (running, changed) = &*DECODING;
+        *running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) -= 1;
+        changed.notify_one();
+    }
+}
+
+fn swaps_sides(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
 pub fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
     if bytes.is_empty() {
         return Err("The picture is empty.".to_string());
@@ -192,17 +236,39 @@ pub fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
     let mut decoder = reader
         .into_decoder()
         .map_err(|error| format!("The picture could not be read: {error}"))?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder)
-        .map_err(|error| format!("The picture could not be read: {error}"))?;
-    image.apply_orientation(orientation);
-    let (source_width, source_height) = (image.width(), image.height());
-    if source_width == 0 || source_height == 0 {
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
         return Err("The picture is empty.".to_string());
     }
-    if source_width.max(source_height) > MAX_SIDE {
-        image = image.resize(MAX_SIDE, MAX_SIDE, FilterType::Lanczos3);
+    let pixels = u64::from(width) * u64::from(height);
+    let jpeg = format == ImageFormat::Jpeg;
+    let limit = if jpeg { MAX_JPEG_PIXELS } else { MAX_PIXELS };
+    if pixels > limit {
+        let (size, limit) = (pixels.div_ceil(1_000_000), limit / 1_000_000);
+        return Err(if jpeg {
+            format!(
+                "The JPEG picture is {size} megapixels. Nod reads JPEG pictures up to {limit} megapixels."
+            )
+        } else {
+            format!(
+                "The picture is {size} megapixels. Nod reads PNG, WebP, GIF and BMP pictures up to {limit} megapixels. Export it smaller or as a JPEG."
+            )
+        });
     }
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let decoding = Decoding::begin();
+    let mut image = DynamicImage::from_decoder(decoder)
+        .map_err(|error| format!("The picture could not be read: {error}"))?;
+    if width.max(height) > MAX_SIDE {
+        image = image.thumbnail(MAX_SIDE, MAX_SIDE);
+    }
+    drop(decoding);
+    image.apply_orientation(orientation);
+    let (source_width, source_height) = if swaps_sides(orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    };
     let source_jpeg = format == ImageFormat::Jpeg;
     for attempt in 0..5 {
         let (data, mime) = encode_once(&image, source_jpeg, attempt)?;
@@ -1003,5 +1069,102 @@ mod tests {
         assert!(!test_code_read(407, "Probably 470"));
         let fresh = test_code();
         assert!((100..=999).contains(&fresh));
+    }
+
+    fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        out.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+
+    fn solid_png(width: u32, height: u32) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut header = Vec::new();
+        header.extend_from_slice(&width.to_be_bytes());
+        header.extend_from_slice(&height.to_be_bytes());
+        header.extend_from_slice(&[8, 2, 0, 0, 0]);
+        png_chunk(&mut out, b"IHDR", &header);
+        let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        let row = vec![0u8; 1 + width as usize * 3];
+        for _ in 0..height {
+            zlib.write_all(&row).unwrap();
+        }
+        png_chunk(&mut out, b"IDAT", &zlib.finish().unwrap());
+        png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn solid_jpeg(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let row = vec![90u8; width as usize * 3];
+        let mut encoder = JpegEncoder::new_with_quality(&mut out, 60);
+        let image = RgbImage::from_raw(width, height, row.repeat(height as usize)).unwrap();
+        encoder.encode_image(&image).unwrap();
+        out
+    }
+
+    const MIB: usize = 1024 * 1024;
+
+    #[test]
+    fn a_small_file_with_a_huge_pixel_count_is_refused_from_its_header_before_any_decoding() {
+        let bytes = solid_png(12_000, 12_000);
+        assert!(bytes.len() < 2 * MIB);
+        let (result, peak) = crate::test_alloc::peak_of(|| prepare(&bytes));
+        let error = result.err().unwrap();
+        assert!(error.contains("144 megapixels"), "{error}");
+        assert!(error.contains("up to 25 megapixels"), "{error}");
+        assert!(peak < 8 * MIB, "refusing used {} MiB", peak / MIB);
+    }
+
+    #[test]
+    fn the_largest_accepted_picture_stays_under_the_stated_memory_peak() {
+        for (name, bytes, limit) in [
+            ("png", solid_png(5_000, 5_000), 260 * MIB),
+            ("jpeg", solid_jpeg(7_500, 7_400), 340 * MIB),
+        ] {
+            let (result, peak) = crate::test_alloc::peak_of(|| prepare(&bytes));
+            let prepared = result.unwrap();
+            assert_eq!(prepared.width.max(prepared.height), MAX_SIDE, "{name}");
+            assert!(peak < limit, "{name} peaked at {} MiB", peak / MIB);
+        }
+    }
+
+    #[test]
+    fn a_jpeg_over_its_own_pixel_limit_is_refused_and_a_phone_sized_one_is_not() {
+        let phone = solid_jpeg(8_000, 6_000);
+        assert!(prepare(&phone).is_ok());
+        let error = prepare(&solid_jpeg(8_200, 7_000)).err().unwrap();
+        assert!(
+            error.contains("JPEG") && error.contains("56 megapixels"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn only_a_few_pictures_decode_at_once() {
+        let first = Decoding::begin();
+        let second = Decoding::begin();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            let third = Decoding::begin();
+            sender.send(()).unwrap();
+            drop(third);
+        });
+        assert!(
+            receiver
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err()
+        );
+        drop(first);
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        waiting.join().unwrap();
+        drop(second);
     }
 }

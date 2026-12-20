@@ -1,5 +1,5 @@
 use super::browser::page_words;
-use super::chrome_redact::{mentions_code, screen, screen_control};
+use super::chrome_redact::{mentions_code, screen, screen_control, screen_page, sign_in_address};
 use super::trust::{self, Gate, TrustCheckInput, TrustGuard};
 use super::{OWNER, approvals, text};
 use crate::db::Store;
@@ -544,7 +544,8 @@ fn snapshot(env: &Env, thread: &str, tab_id: i64, offset: usize) -> ToolExecResu
         })
         .collect();
     let page_text = text(&result, "text");
-    let page_codes = mentions_code(&page_text);
+    let page_hint = result["secretField"] == json!(true) || sign_in_address(address.as_str());
+    let page_codes = page_hint || mentions_code(&page_text);
     let shown_text = |value: &str| -> String {
         screen_control(value, page_codes)
             .chars()
@@ -581,7 +582,7 @@ fn snapshot(env: &Env, thread: &str, tab_id: i64, offset: usize) -> ToolExecResu
             controls,
         },
     );
-    let screened = screen(&page_text);
+    let screened = screen_page(&page_text, page_hint);
     let total = screened.chars().count();
     let window: String = screened
         .chars()

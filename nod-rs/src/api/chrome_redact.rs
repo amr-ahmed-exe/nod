@@ -1,39 +1,7 @@
+use super::secret_words::{is_code_word, is_joiner, is_secret_word, is_sign_in_word};
 use crate::runtime::errors::redact_url_queries;
 
 const REMOVED: &str = "[removed]";
-const CODE_WORDS: &[&str] = &[
-    "code",
-    "codes",
-    "otp",
-    "passcode",
-    "verification",
-    "verify",
-    "one-time",
-    "onetime",
-    "2fa",
-    "mfa",
-    "pin",
-    "cvv",
-    "cvc",
-    "security",
-];
-const SIGN_IN_WORDS: &[&str] = &[
-    "sign",
-    "signin",
-    "login",
-    "authenticate",
-    "authentication",
-    "auth",
-];
-const SECRET_WORDS: &[&str] = &[
-    "password",
-    "passwd",
-    "passphrase",
-    "token",
-    "secret",
-    "apikey",
-];
-const JOINERS: &[&str] = &[":", "=", "is", "was", "-"];
 const CODE_REACH: usize = 8;
 const SHORTEST_CODE: usize = 4;
 const LONGEST_CODE: usize = 10;
@@ -65,10 +33,6 @@ fn number_separator(character: char) -> bool {
 
 fn core(word: &str) -> &str {
     word.trim_matches(|character: char| !character.is_alphanumeric())
-}
-
-fn lower_core(word: &str) -> String {
-    core(word).to_lowercase()
 }
 
 fn luhn(digits: &[u8]) -> bool {
@@ -235,17 +199,16 @@ fn remove_tokens_and_codes(text: &str, as_code: bool) -> String {
         mut words,
         gaps,
     } = split_words(text);
-    let lowered: Vec<String> = words.iter().map(|word| lower_core(word)).collect();
+    let marks: Vec<bool> = words
+        .iter()
+        .map(|word| is_code_word(word) || is_sign_in_word(word))
+        .collect();
     let near_code: Vec<bool> = (0..words.len())
         .map(|at| {
             as_code || {
                 let from = at.saturating_sub(CODE_REACH);
                 let to = (at + CODE_REACH + 1).min(words.len());
-                (from..to).any(|other| {
-                    other != at
-                        && (CODE_WORDS.contains(&lowered[other].as_str())
-                            || SIGN_IN_WORDS.contains(&lowered[other].as_str()))
-                })
+                (from..to).any(|other| other != at && marks[other])
             }
         })
         .collect();
@@ -256,18 +219,15 @@ fn remove_tokens_and_codes(text: &str, as_code: bool) -> String {
         {
             hide[at] = true;
         }
-        if !SECRET_WORDS.contains(&lowered[at].as_str()) {
+        if !is_secret_word(&words[at]) {
             continue;
         }
-        let joined = words[at].ends_with([':', '='])
-            || words
-                .get(at + 1)
-                .is_some_and(|next| JOINERS.contains(&next.to_lowercase().as_str()));
+        let joined = words[at].ends_with([':', '=', '\u{ff1a}', '\u{ff1d}'])
+            || words.get(at + 1).is_some_and(|next| is_joiner(next));
         if !joined {
             continue;
         }
-        let value = (at + 1..words.len().min(at + 4))
-            .find(|other| !JOINERS.contains(&words[*other].to_lowercase().as_str()));
+        let value = (at + 1..words.len().min(at + 4)).find(|other| !is_joiner(&words[*other]));
         if let Some(value) = value {
             hide[value] = true;
         }
@@ -286,7 +246,65 @@ fn remove_tokens_and_codes(text: &str, as_code: bool) -> String {
     out
 }
 
-fn cleaned(text: &str, as_code: bool) -> String {
+fn unspaced_script(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x3000..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xFF00..=0xFF0F | 0xFF1A..=0xFFEF
+    )
+}
+
+fn separated(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous: Option<char> = None;
+    for character in text.chars() {
+        if let Some(before) = previous
+            && !before.is_whitespace()
+            && !character.is_whitespace()
+            && unspaced_script(before) != unspaced_script(character)
+        {
+            out.push(' ');
+        }
+        out.push(character);
+        previous = Some(character);
+    }
+    out
+}
+
+fn lone_digit_group(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || !trimmed.chars().all(|character| {
+            digit(character).is_some() || matches!(character, ' ' | '-' | '\u{a0}')
+        })
+    {
+        return false;
+    }
+    let groups: Vec<usize> = trimmed
+        .split([' ', '-', '\u{a0}'])
+        .filter(|group| !group.is_empty())
+        .map(|group| group.chars().count())
+        .collect();
+    let total: usize = groups.iter().sum();
+    (SHORTEST_CODE..=LONGEST_DIGIT_CODE).contains(&total)
+        && groups.len() <= 6
+        && !(groups.len() >= 3 && groups.contains(&4))
+}
+
+fn remove_lone_codes(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if lone_digit_group(line) {
+                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                format!("{indent}{REMOVED}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn cleaned(text: &str, as_code: bool, page_hint: bool) -> String {
     let visible: String = text
         .chars()
         .filter(|character| !super::schedules::hidden_character(*character))
@@ -297,20 +315,67 @@ fn cleaned(text: &str, as_code: bool) -> String {
         .map(remove_card_numbers)
         .collect::<Vec<_>>()
         .join("\n");
-    remove_tokens_and_codes(&without_cards, as_code)
+    let spaced = separated(&without_cards);
+    let signed_in = as_code || page_hint || mentions_sign_in(&spaced);
+    let without_lone = if signed_in {
+        remove_lone_codes(&spaced)
+    } else {
+        spaced
+    };
+    remove_tokens_and_codes(&without_lone, as_code)
 }
 
 pub fn screen(text: &str) -> String {
-    cleaned(text, false)
+    cleaned(text, false, false)
+}
+
+pub fn screen_page(text: &str, page_hint: bool) -> String {
+    cleaned(text, false, page_hint)
 }
 
 pub fn mentions_code(text: &str) -> bool {
-    text.split_whitespace()
-        .any(|word| CODE_WORDS.contains(&lower_core(word).as_str()))
+    separated(text).split_whitespace().any(is_code_word)
+}
+
+fn mentions_sign_in(text: &str) -> bool {
+    separated(text)
+        .split_whitespace()
+        .any(|word| is_code_word(word) || is_sign_in_word(word))
+}
+
+pub fn sign_in_address(address: &str) -> bool {
+    let after_host = address
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .splitn(4, '/')
+        .nth(3)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    after_host
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| {
+            matches!(
+                token,
+                "login"
+                    | "signin"
+                    | "sign"
+                    | "verify"
+                    | "verification"
+                    | "otp"
+                    | "2fa"
+                    | "mfa"
+                    | "auth"
+                    | "challenge"
+                    | "password"
+                    | "passcode"
+                    | "code"
+            )
+        })
 }
 
 pub fn screen_control(text: &str, page_mentions_code: bool) -> String {
-    cleaned(text, page_mentions_code)
+    cleaned(text, page_mentions_code, false)
 }
 
 #[cfg(test)]
@@ -408,5 +473,110 @@ mod tests {
         assert_eq!(screen_control("G-482913", true), "[removed]");
         assert_eq!(screen_control("482913", false), "482913");
         assert_eq!(screen_control("Search", true), "Search");
+    }
+
+    #[test]
+    fn codes_and_passwords_next_to_words_in_other_languages_are_removed() {
+        let mut leaks = Vec::new();
+        for (page, secret) in [
+            ("رمز التحقق الخاص بك هو 482913", "482913"),
+            ("رمز التحقق الخاص بك هو ٤٨٢٩١٣", "٤٨٢٩١٣"),
+            ("کد تایید شما ۴۸۲۹۱۳ است", "۴۸۲۹۱۳"),
+            ("Su código de verificación es 482913", "482913"),
+            ("Votre code de vérification est 482913", "482913"),
+            ("Ihr Bestätigungscode lautet 482913", "482913"),
+            ("Il tuo codice di verifica è 482913", "482913"),
+            ("Seu código de verificação é 482913", "482913"),
+            ("Doğrulama kodunuz 482913", "482913"),
+            ("Ваш код подтверждения 482913", "482913"),
+            ("您的验证码是482913", "482913"),
+            ("您的验证码：482913", "482913"),
+            ("認証コードは482913です", "482913"),
+            ("인증번호는 482913 입니다", "482913"),
+            ("आपका सत्यापन कोड 482913 है", "482913"),
+            ("كلمة المرور: hunter22xyz", "hunter22xyz"),
+            ("Passwort: hunter22xyz", "hunter22xyz"),
+            ("contraseña: hunter22xyz", "hunter22xyz"),
+            ("mot de passe : hunter22xyz", "hunter22xyz"),
+            ("Пароль: hunter22xyz", "hunter22xyz"),
+            ("密码：hunter22xyz", "hunter22xyz"),
+            ("パスワード：hunter22xyz", "hunter22xyz"),
+        ] {
+            let clean = screen(page);
+            if clean.contains(secret) {
+                leaks.push(format!("{page:?} -> {clean:?}"));
+            }
+        }
+        assert!(leaks.is_empty(), "leaked:\n{}", leaks.join("\n"));
+    }
+
+    #[test]
+    fn prices_years_dates_phones_orders_and_counts_stay_readable_in_english_and_arabic() {
+        for page in [
+            "Total $1,299.00 for 3 items on 2024-05-12.\nCall 555-1234 or +1 (555) 010-9999.\nOrder 20240512 shipped, 1.5 kg, founded in 1998.",
+            "الإجمالي 1299 جنيه لـ 3 قطع بتاريخ 2024-05-12.\nاتصل على 01234567890 أو 0123 456 789.\nرقم الطلب 20240512 اتشحن سنة 1998.",
+            "السعر ١٢٩٩ جنيه والكمية ٣ قطع ورقم الطلب ٢٠٢٤٠٥١٢",
+            "El total es 1299 euros por 3 artículos desde 2024. Pedido 20240512.",
+            "合计 1299 元，共 3 件，订单 20240512，2024年5月12日发货。",
+        ] {
+            let clean = screen(page);
+            let kept = |text: &str| text.split_whitespace().collect::<Vec<_>>().join("");
+            assert_eq!(kept(&clean), kept(page), "{page:?} -> {clean:?}");
+        }
+    }
+
+    #[test]
+    fn a_digit_group_alone_on_its_line_is_removed_only_on_a_sign_in_or_verification_page() {
+        let sign_in = "تسجيل الدخول\nأدخل الرمز المرسل إليك\n482913\nإعادة الإرسال";
+        let clean = screen(sign_in);
+        assert!(!clean.contains("482913"), "{clean}");
+        assert!(clean.contains("إعادة الإرسال"), "{clean}");
+        let unrelated = "Weekly report\n2024\n1299\nTotal items";
+        assert_eq!(screen(unrelated), unrelated);
+        let hinted = screen_page("Welcome\n482913\nthanks", true);
+        assert!(!hinted.contains("482913"), "{hinted}");
+        assert_eq!(
+            screen_page("Welcome\n482913\nthanks", false),
+            "Welcome\n482913\nthanks"
+        );
+        assert!(!screen("Verify it is you\n4 8 2 9 1 3").contains("4 8 2 9 1 3"));
+        assert!(!lone_digit_group("2024-05-12"));
+        assert!(!lone_digit_group("12 05 2024"));
+        assert!(lone_digit_group("482 913"));
+        assert!(sign_in_address("https://example.com/account/verify?next=1"));
+        assert!(!sign_in_address("https://example.com/authors/list"));
+    }
+
+    #[test]
+    fn the_page_mentions_a_code_in_other_languages_too() {
+        assert!(mentions_code("أدخل رمز التحقق"));
+        assert!(mentions_code("Ingrese el código de verificación"));
+        assert!(mentions_code("请输入验证码"));
+        assert!(!mentions_code("البحث في الكتالوج"));
+        assert_eq!(
+            screen_control("482913", mentions_code("请输入验证码")),
+            "[removed]"
+        );
+    }
+
+    #[test]
+    fn codes_and_passwords_in_a_page_that_is_not_in_english_never_reach_the_model() {
+        let mut leaks = Vec::new();
+        for (page, secret) in [
+            ("رمز التحقق الخاص بك هو 482913", "482913"),
+            ("Su código de verificación es 482913", "482913"),
+            ("Ihr Bestätigungscode lautet 482913", "482913"),
+            ("Ваш код подтверждения 482913", "482913"),
+            ("您的验证码是 482913", "482913"),
+            ("كلمة المرور: hunter22xyz", "hunter22xyz"),
+            ("Passwort: hunter22xyz", "hunter22xyz"),
+            ("contraseña: hunter22xyz", "hunter22xyz"),
+        ] {
+            let clean = screen(page);
+            if clean.contains(secret) {
+                leaks.push(format!("{page:?} -> {clean:?}"));
+            }
+        }
+        assert!(leaks.is_empty(), "leaked:\n{}", leaks.join("\n"));
     }
 }
