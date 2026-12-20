@@ -20,7 +20,7 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 - its owner-written instructions;
 - the connected apps and skills the bot may use, when the bot limits them.
 
-A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.rs` sends it at the start of the newest message instead of in the system prompt, labelled as written by the server, so the system prompt and the earlier messages stay the same from turn to turn:
+A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.rs` sends it after the owner's text in the newest message instead of in the system prompt, labelled as written by the server. The owner's text itself stays exactly as it is saved, so the system prompt, the tools and every earlier message are byte-for-byte what the previous turn sent and a provider’s prompt cache keeps working across turns:
 
 - its memory notes, and shared notes when the bot uses `own_and_shared`;
 - for the main bot, a read-only list of secondary bots and their saved summaries;
@@ -35,7 +35,7 @@ A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.
 
 `nod-rs/src/llm.rs` asks providers to reuse the unchanged start of a request:
 
-- **Anthropic API:** Nod marks up to four cache breakpoints: the system prompt, which also covers the tools before it, the last message before this turn, the previous tool round and the latest message. The next turn reads the tools, the system prompt and the earlier chat from the cache, and each tool round reads the earlier rounds. The last round keeps the tools in the request and tells the model not to call them; a local or other OpenAI-compatible server gets no tools then, because some ignore that setting. Anthropic skips caching a prefix below the model's minimum length.
+- **Anthropic API:** Nod marks up to four cache breakpoints: the system prompt, which also covers the tools before it, the last message before this turn, the previous tool round and the latest message. The next turn reads the tools, the system prompt and the earlier chat from the cache, and each tool round reads the earlier rounds. On the newest message the breakpoint sits on the owner's text and never on the `[CURRENT CONTEXT]` section after it, which changes every turn. The last round keeps the tools in the request and tells the model not to call them; a local or other OpenAI-compatible server gets no tools then, because some ignore that setting. Anthropic skips caching a prefix below the model's minimum length.
 - **Claude models through OpenRouter:** the same breakpoints on the system prompt, the last message before this turn and the newest message.
 - **Claude plan:** Claude Code sends the request and manages its own cache.
 - **OpenAI:** each request carries a `prompt_cache_key` of `nod-` and a hash of the fixed text, never an ID or prompt text. Other OpenAI-compatible providers don't get the field, because some reject fields they don't know. Their automatic caching still gains because only the end of each request changes.

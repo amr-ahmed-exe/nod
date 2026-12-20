@@ -5445,6 +5445,7 @@ fn reaction(ctx: &Ctx, id: &str) -> Reply {
 mod tests {
     use super::*;
 
+    mod prefix;
     mod tagging;
 
     const REFUSED: &str =
