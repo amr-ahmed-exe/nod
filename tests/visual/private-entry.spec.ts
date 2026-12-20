@@ -23,6 +23,15 @@ const pages: Record<string, string> = {
   '/step': `<div><input id="user" type="text"><input id="pass" type="password"><button id="go">Sign in</button></div>`,
   '/split-steps': `<div id="a"><input id="user" type="text"></div><div id="b"><input id="pass" type="password"><button id="go">Sign in</button></div><div><input type="text"><input type="text"><input type="text"><input type="text"><input type="text"></div>`,
   '/code-boxes': `<form action="/verify"><input class="c" type="text" maxlength="1"><input class="c" type="text" maxlength="1"><input class="c" type="text" maxlength="1"><input class="c" type="text" maxlength="1"><input class="c" type="text" maxlength="1"><input class="c" type="text" maxlength="1"><button id="go">Verify</button></form>`,
+  '/one-form-code':
+    '<form action="/totp" method="post"><input id="user" type="email"><input id="pass" type="password"><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"><button id="go" type="submit">Log in</button></form>',
+  '/code-step-no-form':
+    '<main><h1>Verify</h1><div class="card"><label>Code <input id="code" type="text" inputmode="numeric"></label><label><input type="checkbox"> Remember this device</label><button id="go">Verify</button></div></main>',
+  '/code-step-number': '<div><input id="code" type="number"><button id="go">Verify</button></div>',
+  '/code-boxes-no-form':
+    '<header><input type="search"></header><div class="card"><div class="otp"><input class="c" type="tel" maxlength="1"><input class="c" type="tel" maxlength="1"><input class="c" type="tel" maxlength="1"><input class="c" type="tel" maxlength="1"><input class="c" type="tel" maxlength="1"><input class="c" type="tel" maxlength="1"></div><button id="go">Verify</button></div><footer><input type="email"><input type="text"><input type="text"></footer>',
+  '/code-invisible-input':
+    '<div><div class="boxes"></div><input id="code" type="text" style="position:absolute;opacity:0;width:200px;height:40px"><button id="go">Verify</button></div>',
   '/frame-host': `<iframe id="frame" src="/good" style="width:600px;height:300px"></iframe>`,
   '/hidden-frame-host': `<iframe id="frame" src="/good" style="display:none"></iframe>`,
   '/foreign-frame-host': `<iframe id="frame" src="https://other.test/good" style="width:600px;height:300px"></iframe>`,
@@ -153,6 +162,49 @@ test.describe('private entry checks the element before a secret goes in', () => 
     expect(await check(page, [...steps, { role: 'submit', selector: '#go' }])).toEqual(
       Array(7).fill(''),
     );
+  });
+
+  test('a code step passes on a page that keeps the earlier fields, has no form, or splits the code', async ({
+    page,
+  }) => {
+    await page.goto(`${origin}/one-form-code`);
+    expect(
+      await check(page, [
+        { role: 'username', selector: '#user' },
+        { role: 'password', selector: '#pass' },
+      ]),
+    ).toEqual(['', '']);
+    expect(
+      await check(page, [
+        { role: 'code', selector: '#code' },
+        { role: 'submit', selector: '#go' },
+      ]),
+    ).toEqual(['', '']);
+    for (const path of ['/code-step-no-form', '/code-step-number']) {
+      await page.goto(`${origin}${path}`);
+      expect(
+        await check(page, [
+          { role: 'code', selector: '#code' },
+          { role: 'submit', selector: '#go' },
+        ]),
+        path,
+      ).toEqual(['', '']);
+    }
+    await page.goto(`${origin}/code-boxes-no-form`);
+    const steps = Array.from({ length: 6 }, (_, index) => ({
+      role: 'code' as const,
+      selector: `.c:nth-of-type(${index + 1})`,
+    }));
+    expect(await check(page, [...steps, { role: 'submit', selector: '#go' }])).toEqual(
+      Array(7).fill(''),
+    );
+  });
+
+  test('a code input drawn invisible over styled boxes is refused as not visible', async ({
+    page,
+  }) => {
+    await page.goto(`${origin}/code-invisible-input`);
+    expect(await check(page, [{ role: 'code', selector: '#code' }])).toEqual(['hidden']);
   });
 
   test('a visible same-origin frame passes and a hidden or foreign frame is refused', async ({

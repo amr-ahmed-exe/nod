@@ -28,7 +28,7 @@ import { runProcess, serviceEnvironment } from '../process.ts';
 import { createBrowserProxy, browserUrl } from './network.ts';
 import { credentialFields } from './credentials.ts';
 import { openDevtools, type BoundSignInControl } from './devtools.ts';
-import { entryRefusals, entryRequest, type EntryRole } from './entry-check.ts';
+import { entryRefusalError, entryRequest, type EntryRole } from './entry-check.ts';
 import { watchBrowser } from './browser-watch.ts';
 import {
   createScreenStore,
@@ -1929,7 +1929,7 @@ export function createAgentBrowserComputer(options: {
                   (field.origin !== origin && !submitOrigins.includes(field.origin)) ||
                   (await devtools.document()) !== document
                 )
-                  throw new Error('The submit control is not on this page.');
+                  throw new BrowserActionError('entry_submit_gone');
               }
               if (beforeSubmit) {
                 await beforeSubmit(devtools);
@@ -1970,7 +1970,7 @@ export function createAgentBrowserComputer(options: {
   ): Promise<CredentialSubmission> {
     signal?.throwIfAborted();
     const state = browsers.get(threadIdentity(input.threadId));
-    if (!state?.started) throw new Error('The browser session has expired. Reopen the login page.');
+    if (!state?.started) throw new BrowserActionError('entry_session_expired');
     if (browserUrl(input.origin).origin !== input.origin)
       throw new Error('An exact login origin is required.');
     const fields = credentialFields(input);
@@ -1982,15 +1982,14 @@ export function createAgentBrowserComputer(options: {
       first: boolean,
     ) => {
       const field = await focusField(state, devtools, selector);
-      if (field.origin !== input.origin)
-        throw new Error('The login field is on a different origin. Nod filled nothing.');
+      if (field.origin !== input.origin) throw new BrowserActionError('entry_origin');
       const refused = await devtools.entry(
         field,
         entryRequest(role, input.origin, fields.length, first),
       );
-      if (refused) throw new Error(`${entryRefusals[refused]} Nod filled nothing.`);
+      if (refused) throw entryRefusalError(refused);
       if (frame && (frame.session !== field.session || frame.context !== field.context))
-        throw new Error(`${entryRefusals.frames_differ} Nod filled nothing.`);
+        throw entryRefusalError('frames_differ');
       frame = { session: field.session, context: field.context };
       return field;
     };
@@ -1999,7 +1998,7 @@ export function createAgentBrowserComputer(options: {
       input.submitSelector,
       async (devtools, document) => {
         if (new URL(await currentUrl(state)).origin !== input.origin)
-          throw new Error('The page is not on the website for this login.');
+          throw new BrowserActionError('entry_page_origin');
         for (const [index, step] of fields.entries()) {
           signal?.throwIfAborted();
           await checked(devtools, step.selector, step.role, index === 0);
@@ -2019,20 +2018,16 @@ export function createAgentBrowserComputer(options: {
               step.value,
               entryRequest(step.role, input.origin, fields.length, false),
             );
-            if (refused === 'changed')
-              throw new Error('The code fields changed during private entry.');
-            if (refused) throw new Error(`${entryRefusals[refused]} Nod filled nothing.`);
+            if (refused === 'changed') throw new BrowserActionError('entry_code_changed');
+            if (refused) throw entryRefusalError(refused);
             continue;
           }
-          if (!(await devtools.arm(field)))
-            throw new Error('The login field is no longer available.');
+          if (!(await devtools.arm(field))) throw new BrowserActionError('entry_field_gone');
           if (
             (await devtools.document()) !== document ||
             !(await devtools.insert(field, step.value))
           )
-            throw new Error(
-              'The login field changed during entry. Check the result before another attempt.',
-            );
+            throw new BrowserActionError('entry_field_changed');
         }
         await saveState(state);
         return { status: 'submitted' as const };

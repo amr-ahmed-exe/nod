@@ -177,7 +177,7 @@ fn grouped(tool: &str, about: &str, read: Option<bool>) -> Option<&'static str> 
         | "local_files_move"
         | "local_files_trash" => "local",
         "workspace_bash" => "command",
-        "browser" => "browser",
+        "browser" | "sign_in" => "browser",
         "bots" | "task" => "setting",
         "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
         "jobs" | "agent_send" => "helper",
@@ -295,6 +295,9 @@ fn entries(calls: &[Value]) -> Vec<Entry> {
         .collect()
 }
 
+const ISOLATE: char = '\u{2068}';
+const END_ISOLATE: char = '\u{2069}';
+
 fn describe(lang: Lang, entry: &Entry) -> String {
     let app = Some(entry.app.as_str()).filter(|app| !app.is_empty());
     let action = match (entry.group.named, app) {
@@ -310,12 +313,15 @@ fn describe(lang: Lang, entry: &Entry) -> String {
     let line = if entry.about.is_empty() {
         what
     } else {
-        format!("{what}: {}", entry.about)
+        format!("{what}: {ISOLATE}{}{END_ISOLATE}", entry.about)
     };
     if entry.state == "failed" && !entry.cause.is_empty() {
         format!(
             "{line}. {}",
-            lang.say("receipt.reason", &[("reason", &entry.cause)])
+            lang.say(
+                "receipt.reason",
+                &[("reason", &lang.localize(&entry.cause))]
+            )
         )
     } else {
         line
@@ -495,7 +501,7 @@ mod tests {
         ] {
             assert!(!shown.contains(private), "{private} in {shown}");
         }
-        assert!(shown.contains("Could not read a web page: shop.test/other"));
+        assert!(shown.contains("Could not read a web page: \u{2068}shop.test/other\u{2069}"));
         assert!(shown.contains("Waiting for your approval to change something in LinkedIn"));
         assert!(
             from_calls(
@@ -504,6 +510,18 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_file_name_in_the_other_script_stays_in_its_own_isolate_inside_the_line() {
+        let name = "تقرير_المبيعات.xlsx";
+        let receipt = from_calls(Lang::Arabic, &[call("workspace_write", name, "failed")]).unwrap();
+        let text = receipt["items"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("\u{2068}{name}\u{2069}")), "{text}");
+        let english =
+            from_calls(Lang::English, &[call("workspace_write", name, "failed")]).unwrap();
+        let text = english["items"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("\u{2068}{name}\u{2069}")), "{text}");
     }
 
     #[test]
