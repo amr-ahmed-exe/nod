@@ -22,6 +22,8 @@ export const chatLanguageReady = Promise.all([
   announce();
 });
 
+export const currentChatLanguage = () => current;
+
 export function setChatLanguage(next: unknown) {
   const language: ChatLanguage = next === 'ar' ? 'ar' : 'en';
   if (language === current) return;

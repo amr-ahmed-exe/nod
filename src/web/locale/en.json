@@ -2,6 +2,8 @@
   "live.waiting_for": "Waiting for {model}",
   "live.using": "Using {site}",
   "live.minutes": "{count} min",
+  "live.seconds": "{count} s",
+  "live.sent": "Message sent. Waiting for the model",
   "live.working": "Working…",
   "live.recent": "Recent completed activity",
   "live.idle": [

@@ -2,6 +2,8 @@
   "live.waiting_for": "مستني {model}",
   "live.using": "بستخدم {site}",
   "live.minutes": "{count} دقيقة",
+  "live.seconds": "{count} ث",
+  "live.sent": "الرسالة اتبعتت. مستني الموديل",
   "live.working": "بشتغل…",
   "live.recent": "آخر الخطوات اللي خلصت",
   "live.idle": [

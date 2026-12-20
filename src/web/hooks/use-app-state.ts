@@ -3,11 +3,21 @@ import type { Activity, AppState } from '../../shared/contracts';
 import { api, errorMessage, post } from '../lib/api';
 import { initialStreamState, streamReducer, type StreamDelta } from '../lib/streams';
 import { sessionStore } from '../lib/session';
+import { shareState } from '../lib/share-state';
 import { pageDataCache } from '../lib/page-data-cache';
 import { subscribeAppEvents } from '../lib/app-events';
 import { setChatLanguage } from '../lib/chat-language';
 import { feedbackClient } from '../lib/feedback-client';
 import { recordFeedbackError } from '../lib/feedback-errors';
+
+function paced(flush: (smooth: boolean) => void) {
+  const at = performance.now();
+  return requestAnimationFrame(() =>
+    flush(
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches && performance.now() - at < 34,
+    ),
+  );
+}
 
 export function useAppState(accountId?: string) {
   const [state, setState] = useState<AppState | null>(null);
@@ -26,15 +36,22 @@ export function useAppState(accountId?: string) {
   const nextRefresh = useRef<Promise<void> | null>(null);
   const pendingDeltas = useRef(new Map<string, StreamDelta>());
   const flushFrame = useRef<number | null>(null);
-  const flushDeltas = useCallback(() => {
+  const flushDeltas = useCallback((smooth = false) => {
     if (flushFrame.current !== null) {
       cancelAnimationFrame(flushFrame.current);
       flushFrame.current = null;
     }
-    if (!pendingDeltas.current.size) return;
-    const items = [...pendingDeltas.current.values()];
-    pendingDeltas.current.clear();
-    dispatchStream({ type: 'deltas', items });
+    const items: StreamDelta[] = [];
+    for (const [key, delta] of pendingDeltas.current) {
+      let take = smooth && !delta.done ? Math.ceil(delta.text.length / 4) : delta.text.length;
+      const code = delta.text.charCodeAt(take - 1);
+      if (code >= 0xd800 && code < 0xdc00) take++;
+      items.push({ ...delta, text: delta.text.slice(0, take) });
+      if (take >= delta.text.length) pendingDeltas.current.delete(key);
+      else delta.text = delta.text.slice(take);
+    }
+    if (items.length) dispatchStream({ type: 'deltas', items });
+    if (pendingDeltas.current.size) flushFrame.current = paced(flushDeltas);
   }, []);
   const cancelStateRead = useCallback(() => {
     stateRequest.current?.abort();
@@ -109,7 +126,12 @@ export function useAppState(accountId?: string) {
           activeBotIds: (next.bots ?? []).map((bot) => bot.id),
         });
         setState((current) =>
-          current && activitySeen.current !== seen ? { ...next, activity: current.activity } : next,
+          shareState(
+            current,
+            current && activitySeen.current !== seen
+              ? { ...next, activity: current.activity }
+              : next,
+          ),
         );
         setError('');
       } catch (cause) {
@@ -170,9 +192,16 @@ export function useAppState(accountId?: string) {
       }
       if (delta.done) {
         flushDeltas();
+        window.setTimeout(() => {
+          dispatchStream({
+            type: 'persisted',
+            threadId: delta.threadId,
+            streamIds: [delta.streamId || `turn:${delta.turnId}`],
+          });
+        }, 10_000);
         return;
       }
-      if (flushFrame.current === null) flushFrame.current = requestAnimationFrame(flushDeltas);
+      if (flushFrame.current === null) flushFrame.current = paced(flushDeltas);
     };
     revision.current = undefined;
     const initialRead = refresh();
