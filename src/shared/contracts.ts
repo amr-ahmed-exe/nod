@@ -93,10 +93,11 @@ export interface MessageApproval {
   state: ApprovalState;
   failure?: string;
   title: string;
+  approve?: string;
   decline?: string;
   app: string;
   slug: string;
-  fields?: Array<{ label: string; value: string }>;
+  fields?: Array<{ label: string; value: string; more?: true }>;
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;

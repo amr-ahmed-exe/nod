@@ -1,4 +1,5 @@
 use crate::api::model_health::{self, Cause, Kind};
+use crate::api::model_sight::{Basis, Known, Sight};
 use crate::api::{provider_name, text};
 use crate::db::Store;
 use crate::prices::{self, RoundUsage};
@@ -391,7 +392,8 @@ pub struct ModelChoiceMeta {
     pub id: String,
     pub name: String,
     pub efforts: Vec<&'static str>,
-    pub images: bool,
+    pub vision: Option<bool>,
+    pub purpose: Option<&'static str>,
     pub context_window: u64,
     pub pricing: Option<Value>,
 }
@@ -783,6 +785,7 @@ fn is_local_host(host: &str) -> bool {
 #[cfg(test)]
 thread_local! {
     static SILENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static PROBE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static PATIENCE_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
@@ -1353,7 +1356,8 @@ pub fn list_model_choices(
         id,
         name,
         efforts: vec!["off", "low", "medium", "high"],
-        images: false,
+        vision: None,
+        purpose: None,
         context_window: 200_000,
         pricing: None,
     };
@@ -1367,10 +1371,7 @@ pub fn list_model_choices(
                 ],
             )
             .map_err(|e| e.message)?;
-            Ok(rows(&value, "data", "id", "display_name")
-                .into_iter()
-                .map(default_choice)
-                .collect())
+            Ok(choices_from(&value, provider, "display_name"))
         }
         "google" => {
             let value = get_json_detailed(
@@ -1418,7 +1419,8 @@ pub fn list_model_choices(
                         id,
                         name,
                         efforts: vec!["off", "low", "medium", "high"],
-                        images: true,
+                        vision: Some(true),
+                        purpose: None,
                         context_window: ctx,
                         pricing: None,
                     })
@@ -1448,10 +1450,7 @@ pub fn list_model_choices(
             if url.trim().is_empty() {
                 return Err("Enter the server address.".to_string());
             }
-            let mut choices: Vec<ModelChoiceMeta> = list_compatible(url, key)?
-                .into_iter()
-                .map(default_choice)
-                .collect();
+            let mut choices = list_compatible(url, key)?;
             if provider == "bifrost" {
                 let sheet = settings
                     .get("priceSheet")
@@ -1509,14 +1508,14 @@ pub fn list_model_choices(
                     err.message
                 }
             })?;
-            let models = models_from(&value, other);
+            let models = choices_from(&value, other, "name");
             if models.is_empty() {
                 return Err(format!(
                     "{} returned no language models for this key.",
                     provider_name(other)
                 ));
             }
-            Ok(models.into_iter().map(default_choice).collect())
+            Ok(models)
         }
     }
 }
@@ -1602,16 +1601,7 @@ fn router_models_from(value: &Value, provider: &str) -> Vec<ModelChoiceMeta> {
             .and_then(Value::as_str)
             .unwrap_or(id)
             .to_string();
-        let images = item
-            .pointer("/architecture/input_modalities")
-            .and_then(Value::as_array)
-            .map(|mods| mods.iter().any(|m| m.as_str() == Some("image")))
-            .unwrap_or(false);
-        let context_window = item
-            .get("context_length")
-            .and_then(Value::as_u64)
-            .filter(|v| *v > 0)
-            .unwrap_or(200_000);
+        let facts = crate::model_facts::read(item);
         let pricing = item.get("pricing").and_then(|p| {
             let prompt = p
                 .get("prompt")
@@ -1645,75 +1635,69 @@ fn router_models_from(value: &Value, provider: &str) -> Vec<ModelChoiceMeta> {
             id: id.to_string(),
             name,
             efforts: vec!["off", "low", "medium", "high"],
-            images,
-            context_window,
+            vision: facts.vision,
+            purpose: facts.purpose,
+            context_window: facts.context.unwrap_or(200_000),
             pricing,
         });
     }
     if out.is_empty() {
-        return models_from(value, provider)
-            .into_iter()
-            .map(|(id, name)| ModelChoiceMeta {
-                id,
-                name,
-                efforts: vec!["off", "low", "medium", "high"],
-                images: false,
-                context_window: 200_000,
-                pricing: None,
-            })
-            .collect();
+        return choices_from(value, provider, "name");
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.truncate(400);
     out
 }
 
-fn rows(value: &Value, array: &str, id_key: &str, name_key: &str) -> Vec<(String, String)> {
-    value
-        .get(array)
+fn choices_from(value: &Value, provider: &str, name_field: &str) -> Vec<ModelChoiceMeta> {
+    let items = value
+        .get("data")
         .and_then(Value::as_array)
-        .map(|items| {
-            items
+        .or_else(|| value.get("models").and_then(Value::as_array))
+        .or_else(|| value.as_array());
+    let mut choices: Vec<ModelChoiceMeta> = items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = ["id", "key", "name"]
                 .iter()
-                .filter_map(|item| {
-                    let id = item.get(id_key).and_then(Value::as_str)?.to_string();
-                    let name = item
-                        .get(name_key)
-                        .and_then(Value::as_str)
-                        .unwrap_or(&id)
-                        .to_string();
-                    Some((id, name))
-                })
-                .collect()
+                .find_map(|field| item.get(*field).and_then(Value::as_str))?
+                .trim_start_matches("models/")
+                .to_string();
+            let name = [name_field, "display_name", "displayName", "name"]
+                .iter()
+                .find_map(|field| item.get(*field).and_then(Value::as_str))
+                .unwrap_or(&id)
+                .to_string();
+            let facts = crate::model_facts::read(item);
+            Some(ModelChoiceMeta {
+                id,
+                name,
+                efforts: vec!["off", "low", "medium", "high"],
+                vision: facts.vision,
+                purpose: facts.purpose,
+                context_window: facts.context.unwrap_or(200_000),
+                pricing: None,
+            })
         })
-        .unwrap_or_default()
-}
-
-fn models_from(value: &Value, provider: &str) -> Vec<(String, String)> {
-    let mut models = rows(value, "data", "id", "name");
-    if models.is_empty() {
-        models = rows(value, "models", "name", "displayName")
-            .into_iter()
-            .map(|(id, name)| (id.trim_start_matches("models/").to_string(), name))
-            .collect();
-    }
-    if provider == "openai" {
-        models.retain(|(id, _)| {
-            id.starts_with("gpt-")
+        .filter(|choice| {
+            let id = choice.id.as_str();
+            let openai_chat = provider != "openai"
+                || id.starts_with("gpt-")
                 || id.starts_with("o1")
                 || id.starts_with("o3")
                 || id.starts_with("o4")
-                || id.starts_with("chatgpt")
-        });
-    }
-    models.retain(|(id, _)| !excluded(id));
-    models.sort();
-    models.dedup();
-    models.truncate(400);
-    models
+                || id.starts_with("chatgpt");
+            provider == "anthropic" || openai_chat && !excluded(id)
+        })
+        .collect();
+    choices.sort_by(|a, b| a.id.cmp(&b.id));
+    choices.dedup_by(|a, b| a.id == b.id);
+    choices.truncate(400);
+    choices
 }
 
-fn normalize_base(url: &str) -> String {
+pub(crate) fn normalize_base(url: &str) -> String {
     let mut base = url.trim().trim_end_matches('/').to_string();
     for suffix in ["/chat/completions", "/models"] {
         if let Some(stripped) = base.strip_suffix(suffix) {
@@ -1723,7 +1707,7 @@ fn normalize_base(url: &str) -> String {
     base
 }
 
-pub fn list_compatible(url: &str, key: &str) -> Result<Vec<(String, String)>, String> {
+pub fn list_compatible(url: &str, key: &str) -> Result<Vec<ModelChoiceMeta>, String> {
     let base = normalize_base(url);
     if base.is_empty() {
         return Err("Enter the server address.".to_string());
@@ -1742,7 +1726,7 @@ pub fn list_compatible(url: &str, key: &str) -> Result<Vec<(String, String)>, St
             bearer_detailed(&versioned, key)
         };
     }
-    let models = models_from(&attempt.map_err(|e| e.message)?, "compatible");
+    let models = choices_from(&attempt.map_err(|e| e.message)?, "compatible", "name");
     if models.is_empty() {
         return Err("The server returned no models. Check the address.".to_string());
     }
@@ -1755,7 +1739,7 @@ struct ModelCandidate {
     model_id: String,
     name: String,
     provider: String,
-    sees: bool,
+    sight: crate::api::model_sight::Known,
     key: String,
     url: String,
     claude: Option<ClaudePlan>,
@@ -1769,7 +1753,11 @@ struct ClaudePlan {
     config_dir: Option<String>,
 }
 
-fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCandidate, String> {
+fn build_candidate(
+    store: &Store,
+    connections: &[Value],
+    selection: &Value,
+) -> Result<ModelCandidate, String> {
     let connection_id = selection
         .get("connectionId")
         .and_then(Value::as_str)
@@ -1798,6 +1786,9 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
         .to_string();
     if model_id.is_empty() {
         return Err("Choose a model in Settings.".to_string());
+    }
+    if let Some(reason) = crate::api::model_sight::refusal(connection, &model_id) {
+        return Err(reason);
     }
     let provider = text(connection, "provider");
     let known = connection
@@ -1848,18 +1839,213 @@ fn build_candidate(connections: &[Value], selection: &Value) -> Result<ModelCand
             provider_name(&provider)
         ));
     }
+    let sight = crate::api::model_sight::of(store, connection, &model_id);
     Ok(ModelCandidate {
         connection_id: connection_id.to_string(),
         model_id,
         name,
         provider,
-        sees: crate::images::selection_sees(std::slice::from_ref(connection), selection),
+        sight,
         key,
         url: text(connection, "url"),
         claude,
         effort: text(selection, "effort"),
         context_window,
     })
+}
+
+const TURN_PROBE_LIMIT: Duration = Duration::from_secs(15);
+const CHECK_PROBE_LIMIT: Duration = Duration::from_secs(40);
+
+fn probe_limit(limit: Duration) -> Duration {
+    #[cfg(test)]
+    if let Some(seconds) = PROBE_OVERRIDE.with(|cell| cell.get()) {
+        return Duration::from_secs(seconds);
+    }
+    limit
+}
+
+fn connection_of<'a>(connections: &'a [Value], candidate: &ModelCandidate) -> Option<&'a Value> {
+    connections
+        .iter()
+        .find(|item| text(item, "id") == candidate.connection_id)
+}
+
+enum Probe {
+    Read,
+    Missed,
+    Refused,
+    Failed(String),
+}
+
+fn probe_sight(
+    store: &Store,
+    connections: &[Value],
+    candidate: &ModelCandidate,
+    limit: Duration,
+) -> Probe {
+    let deadline = Instant::now() + probe_limit(limit);
+    let mut forced = candidate.clone();
+    forced.sight = crate::api::model_sight::Known {
+        sight: Sight::Unknown,
+        basis: Basis::Nothing,
+    };
+    for attempt in 0..2 {
+        let code = crate::images::test_code();
+        let ask = match crate::images::test_picture(code) {
+            Ok(ask) => ask,
+            Err(error) => return Probe::Failed(error),
+        };
+        let history = vec![("user".to_string(), ask)];
+        let mut spent: Vec<RoundUsage> = Vec::new();
+        let limits = RoundLimits {
+            effort: "low",
+            window: candidate.context_window,
+            patience: None,
+            pause: &|_: &[RoundUsage]| None,
+            followup: &|_: &str| None,
+        };
+        let result = run_candidate_with_tools(
+            &forced,
+            &history,
+            None,
+            &[],
+            1,
+            &mut |_: StreamEvent<'_>| {},
+            &mut |_: &[ToolCallRequest]| Vec::new(),
+            &|| Instant::now() >= deadline,
+            limits,
+            &mut spent,
+        );
+        if result.is_ok() && spent.iter().all(RoundUsage::is_empty) {
+            spent = vec![RoundUsage {
+                input: estimate_tokens(&history[0].1).max(1),
+                output: 1,
+                ..RoundUsage::default()
+            }];
+        }
+        let outcome = spent_outcome(connections, candidate, &spent);
+        let call = crate::api::usage::ModelCall::new("picture_test", "Test picture reading");
+        crate::api::usage::write_usage(
+            store,
+            &call,
+            &outcome,
+            result.as_ref().err().map(|error| error.message.as_str()),
+        );
+        match result {
+            Ok(out) if crate::images::test_code_read(code, &out.text) => return Probe::Read,
+            Ok(_) if attempt == 0 => {}
+            Ok(_) => return Probe::Missed,
+            Err(error) if error.cause.kind == Some(Kind::NoPictures) => return Probe::Refused,
+            Err(error) => return Probe::Failed(error.message),
+        }
+    }
+    Probe::Missed
+}
+
+fn learn_sight(
+    store: &Store,
+    connections: &[Value],
+    candidate: &ModelCandidate,
+    limit: Duration,
+) -> Result<Known, String> {
+    let connection = connection_of(connections, candidate)
+        .ok_or_else(|| "The model connection no longer exists.".to_string())?;
+    let (sees, basis) = match probe_sight(store, connections, candidate, limit) {
+        Probe::Read => (true, Basis::Tested),
+        Probe::Missed => (false, Basis::Tested),
+        Probe::Refused => (false, Basis::Refused),
+        Probe::Failed(error) => {
+            crate::api::model_sight::note_tried(connection, &candidate.model_id);
+            return Err(error);
+        }
+    };
+    crate::api::model_sight::remember(store, connection, &candidate.model_id, sees, basis);
+    Ok(Known {
+        sight: if sees { Sight::Sees } else { Sight::Blind },
+        basis,
+    })
+}
+
+pub fn check_sight(store: &Store, selection: &Value) -> Result<Known, String> {
+    let state = crate::api::models_internal(store);
+    let connections = state
+        .get("connections")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let candidate = build_candidate(store, &connections, selection)?;
+    if candidate.sight.basis == Basis::Listed {
+        return Ok(candidate.sight);
+    }
+    learn_sight(store, &connections, &candidate, CHECK_PROBE_LIMIT)
+}
+
+fn settle_sight<E: FnMut(StreamEvent<'_>)>(
+    store: &Store,
+    connections: &[Value],
+    chain: &mut [ModelCandidate],
+    on_event: &mut E,
+) {
+    for candidate in chain.iter_mut() {
+        let untried = connection_of(connections, candidate).is_some_and(|connection| {
+            !crate::api::model_sight::tried_lately(connection, &candidate.model_id)
+        });
+        if candidate.sight.sight == Sight::Unknown && untried {
+            on_event(StreamEvent::Step(&format!(
+                "Checking whether {} can read pictures",
+                candidate.name
+            )));
+            if let Ok(known) = learn_sight(store, connections, candidate, TURN_PROBE_LIMIT) {
+                candidate.sight = known;
+            }
+        }
+        if candidate.sight.sight == Sight::Sees {
+            break;
+        }
+    }
+}
+
+fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
+    connections: &[Value],
+    chain: &mut Vec<ModelCandidate>,
+    route: &mut model_health::Route,
+    on_event: &mut E,
+) {
+    let full = |candidate: &ModelCandidate| {
+        connection_of(connections, candidate).is_some_and(|connection| {
+            crate::api::model_load::at_capacity(connection, &candidate.model_id)
+        })
+    };
+    if chain.len() < 2 {
+        return;
+    }
+    crate::api::model_load::forget_others(connections);
+    let warm = |candidate: &ModelCandidate| {
+        if let Some(connection) = connection_of(connections, candidate) {
+            crate::api::model_load::warm(connection);
+        }
+    };
+    warm(&chain[0]);
+    if !full(&chain[0]) {
+        return;
+    }
+    chain[1..].iter().for_each(warm);
+    let Some(next) = (1..chain.len()).find(|index| !full(&chain[*index])) else {
+        return;
+    };
+    let skip = model_health::Skip {
+        name: chain[0].name.clone(),
+        kind: Kind::AtCapacity,
+        limit: None,
+    };
+    on_event(StreamEvent::Step(&model_health::status_line(
+        &skip,
+        &chain[next].name,
+    )));
+    route.skipped.push(skip);
+    let moved = chain.remove(next);
+    chain.insert(0, moved);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1880,10 +2066,10 @@ where
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
-    let history = crate::images::for_model(history, candidate.sees);
+    let history = crate::images::for_model(history, candidate.sight.sends_pictures());
     let mut screened = |calls: &[ToolCallRequest]| {
         let mut results = on_tool(calls);
-        if !candidate.sees {
+        if !candidate.sight.sends_pictures() {
             for result in &mut results {
                 result.content = crate::images::without_pictures(&result.content);
             }
@@ -2180,7 +2366,7 @@ where
         .filter(|v| !v.is_null())
         .cloned()
         .unwrap_or_else(|| state.get("selection").cloned().unwrap_or(Value::Null));
-    let primary = build_candidate(&connections, &primary_sel)?;
+    let primary = build_candidate(store, &connections, &primary_sel)?;
 
     let mut chain = vec![primary.clone()];
     let mut seen = HashSet::from([format!("{}:{}", primary.connection_id, primary.model_id)]);
@@ -2190,7 +2376,7 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(&connections, &item) {
+        if let Ok(cand) = build_candidate(store, &connections, &item) {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);
@@ -2205,7 +2391,14 @@ where
     let has_pictures = history
         .iter()
         .any(|(_, text)| crate::images::has_pictures(text));
-    if has_pictures && let Some(first_seeing) = chain.iter().position(|candidate| candidate.sees) {
+    if has_pictures {
+        settle_sight(store, &connections, &mut chain, &mut on_event);
+    }
+    if has_pictures
+        && let Some(first_seeing) = chain
+            .iter()
+            .position(|candidate| candidate.sight.sends_pictures())
+    {
         for blind in &chain[..first_seeing] {
             route.skipped.push(model_health::Skip {
                 name: blind.name.clone(),
@@ -2219,8 +2412,9 @@ where
                 &chain[first_seeing].name,
             )));
         }
-        chain.retain(|candidate| candidate.sees);
+        chain.retain(|candidate| candidate.sight.sends_pictures());
     }
+    prefer_idle(&connections, &mut chain, &mut route, &mut on_event);
     let waiting = |candidate: &ModelCandidate| {
         store.health.resting(
             store,
@@ -2340,8 +2534,20 @@ where
                     let writing = first_word
                         .map(|word| generated.saturating_sub(word))
                         .filter(|time| spent.len() == 1 && time.as_millis() > 200);
+                    if has_pictures
+                        && candidate.sight.sight == Sight::Unknown
+                        && let Some(connection) = connection_of(&connections, candidate)
+                    {
+                        crate::api::model_sight::remember(
+                            store,
+                            connection,
+                            &candidate.model_id,
+                            true,
+                            Basis::Used,
+                        );
+                    }
                     route.answered_by.clone_from(&candidate.name);
-                    route.pictures_unseen = has_pictures && !candidate.sees;
+                    route.pictures_unseen = has_pictures && !candidate.sight.sends_pictures();
                     route.first_word = first_word;
                     route.tokens_per_second =
                         writing.map(|time| outcome.output_tokens as f64 / time.as_secs_f64());
@@ -2375,6 +2581,17 @@ where
                 }
                 if err.message == TURN_STOPPED {
                     return Err(err.message);
+                }
+                if err.cause.kind == Some(Kind::NoPictures)
+                    && let Some(connection) = connection_of(&connections, candidate)
+                {
+                    crate::api::model_sight::remember(
+                        store,
+                        connection,
+                        &candidate.model_id,
+                        false,
+                        Basis::Refused,
+                    );
                 }
                 errors.push(format!(
                     "{}/{}: {}",
@@ -5320,6 +5537,11 @@ mod tests {
             while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(8)) {
                 let mut sink = String::new();
                 let _ = request.as_reader().read_to_string(&mut sink);
+                if request.method() == &tiny_http::Method::Get {
+                    let _ = request
+                        .respond(Response::from_string("{}").with_status_code(StatusCode(404)));
+                    continue;
+                }
                 let at = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let (status, headers, body) = replies[at.min(replies.len() - 1)].clone();
                 let mut reply = Response::from_string(body).with_status_code(StatusCode(status));
@@ -5516,11 +5738,21 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             use std::io::Write;
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
+            let mut stream = loop {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut seen = [0u8; 4096];
+                let _ = std::io::Read::read(&mut stream, &mut seen);
+                if seen.starts_with(b"GET ") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    continue;
+                }
+                break stream;
             };
-            let mut seen = [0u8; 4096];
-            let _ = std::io::Read::read(&mut stream, &mut seen);
             let first = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
             let _ = write!(
                 stream,
@@ -5538,11 +5770,21 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             use std::io::Write;
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
+            let mut stream = loop {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut seen = [0u8; 4096];
+                let _ = std::io::Read::read(&mut stream, &mut seen);
+                if seen.starts_with(b"GET ") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    continue;
+                }
+                break stream;
             };
-            let mut seen = [0u8; 4096];
-            let _ = std::io::Read::read(&mut stream, &mut seen);
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -5860,7 +6102,7 @@ mod tests {
                     "connections": [{
                         "id": "c", "provider": "compatible", "method": "api_key", "label": "M",
                         "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
-                        "models": [{ "id": "mystery", "name": "Mystery", "images": images }],
+                        "models": [{ "id": "mystery", "name": "Mystery", "vision": images }],
                         "key": "sk-mock"
                     }],
                     "selection": { "connectionId": "c", "modelId": "mystery", "effort": "high" },
@@ -5884,7 +6126,7 @@ mod tests {
                 json!({
                     "id": id, "provider": "compatible", "method": "api_key", "label": id,
                     "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
-                    "models": [{ "id": id, "name": name, "images": images }], "key": "sk-test"
+                    "models": [{ "id": id, "name": name, "vision": images }], "key": "sk-test"
                 })
             })
             .collect();
@@ -5990,6 +6232,522 @@ mod tests {
         assert_eq!(
             note.line,
             "Blind cannot see pictures, so the picture was not sent."
+        );
+    }
+
+    struct Lab {
+        port: u16,
+        chats: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+        loads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Lab {
+        fn pictures(&self) -> usize {
+            self.chats
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|chat| chat.to_string().contains("image_url"))
+                .count()
+        }
+
+        fn requests(&self) -> usize {
+            self.chats.lock().unwrap().len()
+        }
+    }
+
+    fn picture_code_in(chat: &Value) -> Option<u16> {
+        let url = chat["messages"]
+            .as_array()?
+            .iter()
+            .flat_map(|message| message["content"].as_array().cloned().unwrap_or_default())
+            .find_map(|part| part["image_url"]["url"].as_str().map(str::to_string))?;
+        let bytes = crate::util::base64_decode(url.split_once("base64,")?.1)?;
+        crate::images::read_test_code(&bytes)
+    }
+
+    fn lab(
+        answer: impl Fn(&Value) -> (u16, String) + Send + Sync + 'static,
+        load: Option<Value>,
+    ) -> Lab {
+        lab_after(answer, load, Duration::ZERO)
+    }
+
+    fn lab_after(
+        answer: impl Fn(&Value) -> (u16, String) + Send + Sync + 'static,
+        load: Option<Value>,
+        load_delay: Duration,
+    ) -> Lab {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let chats = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, counted) = (std::sync::Arc::clone(&chats), std::sync::Arc::clone(&loads));
+        let answer = std::sync::Arc::new(answer);
+        std::thread::spawn(move || {
+            while let Ok(Some(mut request)) = server.recv_timeout(Duration::from_secs(20)) {
+                let (seen, counted) = (
+                    std::sync::Arc::clone(&seen),
+                    std::sync::Arc::clone(&counted),
+                );
+                let (answer, load) = (std::sync::Arc::clone(&answer), load.clone());
+                std::thread::spawn(move || {
+                    let mut body = String::new();
+                    let _ = request.as_reader().read_to_string(&mut body);
+                    let (status, text) = if request.url().ends_with("/models/utilization") {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(load_delay);
+                        match &load {
+                            Some(load) => (200, load.to_string()),
+                            None => (404, r#"{"detail":"Not found"}"#.to_string()),
+                        }
+                    } else {
+                        let chat: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        seen.lock().unwrap().push(chat.clone());
+                        answer(&chat)
+                    };
+                    let mut reply =
+                        Response::from_string(text).with_status_code(StatusCode(status));
+                    reply.add_header(
+                        Header::from_bytes("Content-Type", "application/json").unwrap(),
+                    );
+                    let _ = request.respond(reply);
+                });
+            }
+        });
+        Lab { port, chats, loads }
+    }
+
+    fn loads_asked(lab: &Lab) -> usize {
+        let began = Instant::now();
+        while lab.loads.load(std::sync::atomic::Ordering::SeqCst) == 0
+            && began.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        lab.loads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn prime_load(store: &Store) {
+        for connection in crate::api::models_internal(store)["connections"]
+            .as_array()
+            .unwrap()
+        {
+            crate::api::model_load::refresh(connection);
+        }
+    }
+
+    fn ok(text: String) -> (u16, String) {
+        (
+            200,
+            json!({ "choices": [{ "message": { "content": text } }] }).to_string(),
+        )
+    }
+
+    fn reads_pictures(chat: &Value) -> (u16, String) {
+        match picture_code_in(chat) {
+            Some(code) => ok(format!("The number is {code}.")),
+            None => ok("Fine.".to_string()),
+        }
+    }
+
+    fn guesses_wrong(chat: &Value) -> (u16, String) {
+        match picture_code_in(chat) {
+            Some(_) => ok("I see the number 000.".to_string()),
+            None => ok("Fine.".to_string()),
+        }
+    }
+
+    fn has_picture(chat: &Value) -> bool {
+        chat.to_string().contains("image_url")
+    }
+
+    fn refuses_pictures(chat: &Value) -> (u16, String) {
+        match has_picture(chat) {
+            true => (
+                400,
+                r#"{"error":{"message":"image_url is only supported by certain models.","type":"invalid_request_error"}}"#.to_string(),
+            ),
+            false => ok("Fine.".to_string()),
+        }
+    }
+
+    fn breaks_on_pictures(chat: &Value) -> (u16, String) {
+        match has_picture(chat) {
+            true => (500, "Something broke.".to_string()),
+            false => ok("Fine.".to_string()),
+        }
+    }
+
+    fn silent_model(id: &str, name: &str, port: u16, extra: Value) -> Value {
+        let mut model = json!({ "id": id, "name": name });
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            model[key] = value;
+        }
+        json!({
+            "id": id, "provider": "compatible", "method": "api_key", "label": id,
+            "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+            "models": [model], "key": "sk-test"
+        })
+    }
+
+    fn store_with(connections: Vec<Value>) -> Store {
+        let choice = |connection: &Value| {
+            let id = connection["id"].as_str().unwrap().to_string();
+            json!({ "connectionId": id, "modelId": id, "effort": "high" })
+        };
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "selection": choice(&connections[0]),
+                "backups": connections[1..].iter().map(choice).collect::<Vec<_>>(),
+                "connections": connections,
+                "routes": {}
+            }),
+        );
+        store
+    }
+
+    fn picture_turn(store: &Store) -> Result<CompletionOutcome, String> {
+        complete_with_selection(store, None, None, None, &pictured())
+    }
+
+    fn tests_logged(store: &Store) -> Vec<Value> {
+        store
+            .all("usage_entries")
+            .into_iter()
+            .filter(|row| row["source"] == "picture_test")
+            .collect()
+    }
+
+    #[test]
+    fn an_unknown_model_that_reads_the_test_picture_gets_the_real_picture_and_is_asked_only_once() {
+        let eyes = lab(reads_pictures, None);
+        let store = store_with(vec![silent_model("mimo", "MiMo", eyes.port, json!({}))]);
+        let outcome = picture_turn(&store).unwrap();
+        assert_eq!(outcome.text, "Fine.");
+        assert_eq!(eyes.requests(), 2);
+        assert_eq!(eyes.pictures(), 2);
+        let logged = tests_logged(&store);
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0]["status"], "succeeded");
+        picture_turn(&store).unwrap();
+        assert_eq!(eyes.requests(), 3, "the second picture needs no new test");
+        let state = crate::api::models_view(&store);
+        assert_eq!(state["sight"]["mimo:mimo"]["sees"], true);
+        assert_eq!(state["sight"]["mimo:mimo"]["how"], "tested");
+    }
+
+    #[test]
+    fn a_model_that_cannot_read_the_test_picture_never_gets_the_real_one_and_is_not_asked_again() {
+        let blind = lab(guesses_wrong, None);
+        let store = store_with(vec![silent_model(
+            "deepseek",
+            "DeepSeek",
+            blind.port,
+            json!({}),
+        )]);
+        let outcome = picture_turn(&store).unwrap();
+        assert_eq!(outcome.text, "Fine.");
+        assert_eq!(blind.pictures(), 2, "two test pictures, never the real one");
+        let sent = blind.chats.lock().unwrap().last().unwrap().to_string();
+        assert!(!sent.contains("image_url") && sent.contains("cannot see pictures"));
+        assert_eq!(tests_logged(&store).len(), 2);
+        picture_turn(&store).unwrap();
+        assert_eq!(blind.pictures(), 2);
+        let state = crate::api::models_view(&store);
+        assert_eq!(state["sight"]["deepseek:deepseek"]["sees"], false);
+        assert_eq!(state["sight"]["deepseek:deepseek"]["how"], "tested");
+    }
+
+    #[test]
+    fn a_provider_error_about_images_marks_the_model_blind_and_any_other_error_does_not() {
+        let refuses = lab(refuses_pictures, None);
+        let backup = lab(reads_pictures, None);
+        let store = store_with(vec![
+            silent_model("first", "First", refuses.port, json!({})),
+            silent_model("second", "Second", backup.port, json!({ "vision": true })),
+        ]);
+        let outcome = picture_turn(&store).unwrap();
+        assert_eq!(outcome.model_id, "second");
+        assert_eq!(refuses.requests(), 1, "{:?}", refuses.chats.lock().unwrap());
+        let state = crate::api::models_view(&store);
+        assert_eq!(state["sight"]["first:first"]["sees"], false);
+        assert_eq!(state["sight"]["first:first"]["how"], "refused");
+
+        let broken = lab(breaks_on_pictures, None);
+        let store = store_with(vec![silent_model("flaky", "Flaky", broken.port, json!({}))]);
+        let error = picture_turn(&store).unwrap_err();
+        assert!(error.contains("Something broke"), "{error}");
+        assert!(
+            crate::api::models_view(&store)["sight"]
+                .get("flaky:flaky")
+                .is_none()
+        );
+        assert!(picture_turn(&store).is_err());
+        assert_eq!(
+            tests_logged(&store).len(),
+            1,
+            "an inconclusive test is not repeated at once"
+        );
+    }
+
+    #[test]
+    fn a_model_the_provider_lists_as_seeing_or_blind_is_never_tested() {
+        let eyes = lab(reads_pictures, None);
+        let blind = lab(guesses_wrong, None);
+        let store = store_with(vec![
+            silent_model(
+                "listed-blind",
+                "Listed blind",
+                blind.port,
+                json!({ "vision": false }),
+            ),
+            silent_model(
+                "listed-eyes",
+                "Listed eyes",
+                eyes.port,
+                json!({ "vision": true }),
+            ),
+        ]);
+        let outcome = picture_turn(&store).unwrap();
+        assert_eq!(outcome.model_id, "listed-eyes");
+        assert_eq!((blind.requests(), eyes.requests()), (0, 1));
+        assert!(tests_logged(&store).is_empty());
+    }
+
+    #[test]
+    fn a_model_that_cannot_chat_is_refused_with_a_plain_reason() {
+        let store = store_with(vec![silent_model(
+            "clef",
+            "Clef",
+            1,
+            json!({ "purpose": "decision" }),
+        )]);
+        let error = complete_with_selection(&store, None, None, None, &hello()).unwrap_err();
+        assert_eq!(
+            error,
+            "Clef is a decision or classifier model and cannot chat. Choose a chat model."
+        );
+    }
+
+    #[test]
+    fn a_primary_at_capacity_by_its_own_load_number_hands_the_turn_to_the_backup_the_owner_chose() {
+        let full = json!({ "object": "list", "data": [
+            { "id": "busy-one", "utilization": 100, "state": "full", "partial": false }
+        ]});
+        let busy = lab(|_| ok("Busy answered.".to_string()), Some(full));
+        let calm = lab(|_| ok("Calm answered.".to_string()), None);
+        let store = store_with(vec![
+            silent_model("busy-one", "Busy One", busy.port, json!({})),
+            silent_model("calm-one", "Calm One", calm.port, json!({})),
+        ]);
+        prime_load(&store);
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert_eq!(outcome.text, "Calm answered.");
+        assert_eq!(busy.requests(), 0);
+        assert_eq!(busy.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let note =
+            model_health::note(&outcome.route, None, crate::api::locale::Lang::English).unwrap();
+        assert_eq!(note.line, "Busy One is at capacity. Answered by Calm One.");
+    }
+
+    #[test]
+    fn a_busy_but_not_full_primary_keeps_the_turn_and_the_load_is_read_at_most_once_a_minute() {
+        let share = json!({ "data": [{ "id": "mostly", "utilization": 89.6, "state": "busy" }] });
+        let primary = lab(|_| ok("Primary answered.".to_string()), Some(share));
+        let backup = lab(|_| ok("Backup answered.".to_string()), None);
+        let store = store_with(vec![
+            silent_model("mostly", "Mostly", primary.port, json!({})),
+            silent_model("spare", "Spare", backup.port, json!({})),
+        ]);
+        for turn in 0..3 {
+            let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+            assert_eq!(outcome.text, "Primary answered.");
+            if turn == 0 {
+                assert_eq!(loads_asked(&primary), 1);
+            }
+        }
+        assert_eq!(primary.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(backup.requests(), 0);
+    }
+
+    #[test]
+    fn a_slow_load_endpoint_never_delays_the_start_of_a_turn_and_a_turn_without_a_backup_never_asks()
+     {
+        let full = json!({ "data": [{ "id": "slow-one", "utilization": 100, "state": "full" }] });
+        let slow = lab_after(
+            |_| ok("Slow answered.".to_string()),
+            Some(full),
+            Duration::from_secs(3),
+        );
+        let calm = lab(|_| ok("Calm answered.".to_string()), None);
+        let store = store_with(vec![
+            silent_model("slow-one", "Slow One", slow.port, json!({})),
+            silent_model("calm-one", "Calm One", calm.port, json!({})),
+        ]);
+        let began = Instant::now();
+        let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(outcome.text, "Slow answered.");
+        assert_eq!(loads_asked(&slow), 1);
+
+        let alone = lab(|_| ok("Alone answered.".to_string()), None);
+        let store = store_with(vec![silent_model(
+            "alone-one",
+            "Alone",
+            alone.port,
+            json!({}),
+        )]);
+        complete_with_selection(&store, None, None, None, &hello()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(alone.loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_picture_test_that_stalls_gives_up_at_its_limit_and_the_real_picture_is_still_sent() {
+        let stalls = lab(
+            |chat| {
+                if picture_code_in(chat).is_some() {
+                    std::thread::sleep(Duration::from_secs(4));
+                }
+                ok("Fine.".to_string())
+            },
+            None,
+        );
+        let store = store_with(vec![silent_model(
+            "stalled",
+            "Stalled",
+            stalls.port,
+            json!({}),
+        )]);
+        PROBE_OVERRIDE.with(|cell| cell.set(Some(1)));
+        let began = Instant::now();
+        let outcome = picture_turn(&store);
+        PROBE_OVERRIDE.with(|cell| cell.set(None));
+        let outcome = outcome.unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(outcome.text, "Fine.");
+        let sent = stalls.chats.lock().unwrap().last().unwrap().clone();
+        assert!(has_picture(&sent) && picture_code_in(&sent).is_none());
+        assert_eq!(
+            crate::api::models_view(&store)["sight"]["stalled:stalled"]["how"],
+            "used"
+        );
+    }
+
+    #[test]
+    fn a_provider_without_a_load_endpoint_is_asked_once_and_costs_the_turn_nothing() {
+        let plain = lab(|_| ok("Plain answered.".to_string()), None);
+        let backup = lab(|_| ok("Backup answered.".to_string()), None);
+        let store = store_with(vec![
+            silent_model("plain-one", "Plain", plain.port, json!({})),
+            silent_model("plain-two", "Backup", backup.port, json!({})),
+        ]);
+        for turn in 0..2 {
+            let outcome = complete_with_selection(&store, None, None, None, &hello()).unwrap();
+            assert_eq!(outcome.text, "Plain answered.");
+            if turn == 0 {
+                assert_eq!(loads_asked(&plain), 1);
+            }
+        }
+        assert_eq!(plain.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn model_lists_in_each_common_shape_give_pictures_and_purpose_and_unknown_stays_unknown() {
+        let pick = |value: Value, id: &str| {
+            choices_from(&value, "compatible", "name")
+                .into_iter()
+                .find(|choice| choice.id == id)
+                .unwrap_or_else(|| panic!("{id} missing"))
+        };
+        let radeon = json!({ "data": [
+            { "id": "DeepSeek-V4.1-Flash", "name": "DeepSeek V4.1 Flash", "context_length": 1048576,
+              "architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] } },
+            { "id": "DeepSeek-V4-Flash", "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] } },
+            { "id": "MiMo-V2.6-Flash", "providers": [{ "providerId": "a", "vision": true }] },
+            { "id": "Plain", "object": "model" }
+        ]});
+        let seen = pick(radeon.clone(), "DeepSeek-V4.1-Flash");
+        assert_eq!((seen.vision, seen.context_window), (Some(true), 1_048_576));
+        assert_eq!(
+            pick(radeon.clone(), "DeepSeek-V4-Flash").vision,
+            Some(false)
+        );
+        assert_eq!(pick(radeon.clone(), "MiMo-V2.6-Flash").vision, Some(true));
+        assert_eq!(pick(radeon, "Plain").vision, None);
+
+        let together = json!([
+            { "id": "BAAI/bge-base-en", "type": "embedding" },
+            { "id": "meta/vision-chat", "type": "chat", "context_length": 32768 },
+            { "id": "vendor/ranker", "type": "rerank" }
+        ]);
+        let listed = choices_from(&together, "compatible", "name");
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert_eq!(
+            pick(together.clone(), "BAAI/bge-base-en").purpose,
+            Some("embedding")
+        );
+        assert_eq!(pick(together.clone(), "meta/vision-chat").purpose, None);
+        assert_eq!(pick(together, "vendor/ranker").purpose, Some("reranking"));
+
+        let mistral = json!({ "data": [
+            { "id": "pixtral-large", "max_context_length": 131072, "capabilities": { "completion_chat": true, "vision": true } },
+            { "id": "mistral-classifier", "capabilities": { "completion_chat": false, "classification": true } }
+        ]});
+        assert_eq!(pick(mistral.clone(), "pixtral-large").vision, Some(true));
+        assert_eq!(
+            pick(mistral, "mistral-classifier").purpose,
+            Some("decision")
+        );
+
+        let studio = json!({ "models": [
+            { "type": "llm", "key": "qwen/qwen3-vl-8b", "display_name": "Qwen3 VL", "max_context_length": 8192, "capabilities": { "vision": true } },
+            { "type": "llm", "key": "qwen/qwen3-4b", "display_name": "Qwen3 4B", "capabilities": { "vision": false } },
+            { "type": "embedding", "key": "nomic", "display_name": "Nomic" }
+        ]});
+        let studio_choice = pick(studio.clone(), "qwen/qwen3-vl-8b");
+        assert_eq!(
+            (studio_choice.name.as_str(), studio_choice.vision),
+            ("Qwen3 VL", Some(true))
+        );
+        assert_eq!(pick(studio.clone(), "qwen/qwen3-4b").vision, Some(false));
+        assert_eq!(pick(studio, "nomic").purpose, Some("embedding"));
+
+        let nvidia = json!({ "data": [
+            { "id": "moonshotai/kimi-k3.1-pro", "model_type": "vlm", "context_window": 1048576 },
+            { "id": "nvidia/nemotron-3.5-decision-8b" },
+            { "id": "google/gemma-3-12b-it" }
+        ]});
+        assert_eq!(
+            pick(nvidia.clone(), "moonshotai/kimi-k3.1-pro").vision,
+            Some(true)
+        );
+        assert_eq!(
+            pick(nvidia.clone(), "nvidia/nemotron-3.5-decision-8b").purpose,
+            Some("decision")
+        );
+        assert_eq!(pick(nvidia, "google/gemma-3-12b-it").vision, None);
+
+        let claude = json!({ "data": [
+            { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "max_input_tokens": 1000000,
+              "capabilities": { "image_input": { "supported": true } } }
+        ]});
+        let anthropic = choices_from(&claude, "anthropic", "display_name");
+        assert_eq!(
+            (anthropic[0].vision, anthropic[0].context_window),
+            (Some(true), 1_000_000)
         );
     }
 }

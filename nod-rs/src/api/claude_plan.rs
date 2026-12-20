@@ -49,7 +49,7 @@ fn model_entry(id: &str, name: &str) -> Value {
         "id": id,
         "name": name,
         "efforts": ["low", "medium", "high"],
-        "images": false,
+        "vision": true,
         "contextWindow": 200_000
     })
 }

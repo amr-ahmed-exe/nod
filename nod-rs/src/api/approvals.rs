@@ -295,7 +295,7 @@ pub fn attach_card(store: &Store, message: &mut Value) {
     }
 }
 
-fn card_view(store: &Store, approval: &Value) -> Value {
+pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
         "pending" if is_expired(approval) => "expired",
@@ -306,11 +306,13 @@ fn card_view(store: &Store, approval: &Value) -> Value {
         "uncertain" => "uncertain",
         _ => "expired",
     };
+    let lang = super::owner_language::of_thread(store, &text(approval, "threadId"));
+    let kind = text(approval, "kind");
     let mut view = json!({
         "id": text(approval, "id"),
         "state": state,
         "title": text(approval, "title"),
-        "decline": super::owner_language::of_thread(store, &text(approval, "threadId")).say("card.deny", &[]),
+        "decline": lang.say("card.deny", &[]),
         "app": "",
         "slug": "",
         "fields": [],
@@ -328,6 +330,9 @@ fn card_view(store: &Store, approval: &Value) -> Value {
         if approval["previewCut"] == json!(true) {
             view["bodyCut"] = json!(true);
         }
+    }
+    if kind == super::sign_in::KIND || kind.starts_with("browser_") {
+        view["approve"] = json!(lang.say("phone.allow_once", &[]));
     }
     if status == "failed" {
         view["failure"] = json!(

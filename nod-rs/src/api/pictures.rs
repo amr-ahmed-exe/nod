@@ -182,13 +182,15 @@ pub fn history_for_blind_chain(
         .unwrap_or_default();
     if std::iter::once(&primary)
         .chain(backups.iter().take(3))
-        .any(|selection| images::selection_sees(&connections, selection))
+        .any(|selection| {
+            super::model_sight::selection_known(store, &connections, selection).sends_pictures()
+        })
     {
         return None;
     }
     let reason = cannot_see(
         &label(&primary, &connections),
-        &images::connected_seeing_models(&connections),
+        &super::model_sight::seeing_models(store, &connections),
     );
     Some(
         history
@@ -383,7 +385,7 @@ mod tests {
         json!({
             "id": id, "provider": "compatible", "method": "api_key", "label": id,
             "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"), "key": "sk-mock",
-            "models": [{ "id": model, "name": model, "contextWindow": 1_000_000, "images": images }]
+            "models": [{ "id": model, "name": model, "contextWindow": 1_000_000, "vision": images }]
         })
     }
 

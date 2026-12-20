@@ -807,6 +807,9 @@ button.message-work:is(:hover, :focus-visible) {
 .chat-page .message .message-text p {
   margin: 0 0 10px;
 }
+.chat-page .message .message-text :is(p, li, blockquote, h1, h2, h3, h4)[dir='rtl'] {
+  text-align: right;
+}
 .chat-page .message .message-text > :first-child {
   margin-top: 0;
 }

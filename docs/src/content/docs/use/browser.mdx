@@ -61,7 +61,7 @@ Nod can sign in with a login you saved in [Vault](/trust/vault/). It takes a sna
 ## Download and upload files
 
 - **Download.** Nod saves a public file into the chat's private workspace under `attachments/` and tells the model its name, type and size. A control that downloads a file asks on a card first; a plain address needs no card, but it must be an address you wrote or a search or page showed. The file counts as outside content and private data. Nod can't run it, and it is not attached to the chat until Nod shares it.
-- **Upload.** Nod puts one file from the workspace into a file field after a card names the file, its size, its SHA-256 hash and the field. If the file changed after you saw the card, nothing is sent. Hidden files, key files and executables are refused.
+- **Upload.** Nod puts one file from the workspace into a file field after a card names the file, its size, its type, its workspace path and the field. The SHA-256 hash is under **Details**. If the file changed after you saw the card, nothing is sent. Hidden files, key files and executables are refused.
 - Each file can be up to 32 MiB. A scheduled or background run can download from an address but can't click a download control or upload.
 
 ## What this build doesn't do

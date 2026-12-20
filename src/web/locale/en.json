@@ -27,6 +27,7 @@
   "plan.summary": "{done} of {total} steps done",
   "plan.now": ". Now: {current}",
   "plan.label": "Plan, {done} of {total} done",
+  "card.details": "Details",
   "card.cut": "Only the start is shown. The rest is included too.",
   "card.sending": "Sending…",
   "card.working": "Working…",

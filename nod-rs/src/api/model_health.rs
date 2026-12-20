@@ -251,10 +251,54 @@ const RATE: &[&str] = &[
     "throttl",
 ];
 
+const PICTURES: &[&str] = &[
+    "does not support image",
+    "doesn't support image",
+    "do not support image",
+    "not support images",
+    "not support image input",
+    "image input is not supported",
+    "image inputs are not supported",
+    "images are not supported",
+    "image is not supported",
+    "image_url is only supported",
+    "does not support vision",
+    "doesn't support vision",
+    "vision is not supported",
+    "does not accept image",
+    "cannot process images",
+    "not a multimodal",
+    "not multimodal",
+    "does not support multimodal",
+    "multimodal input is not",
+    "only supports text",
+    "unknown part type",
+    "unsupported content type",
+    "unsupported content part",
+    "invalid content part type",
+];
+
+const PICTURE_WORDS: &[&str] = &[
+    "unsupported",
+    "not supported",
+    "only supported",
+    "not allowed",
+];
+const STRING_ONLY: &[&str] = &["must be a string", "expected string", "valid string"];
+
+fn rejects_pictures(lower: &str) -> bool {
+    PICTURES.iter().any(|phrase| lower.contains(phrase))
+        || lower.contains("image_url") && PICTURE_WORDS.iter().any(|word| lower.contains(word))
+        || lower.contains("content") && STRING_ONLY.iter().any(|word| lower.contains(word))
+}
+
 pub fn classify(status: Option<u16>, body: &str) -> Kind {
     let scanned: String = body.chars().take(BODY_SCAN).collect();
     let lower = scanned.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if matches!(status, None | Some(400 | 415 | 422 | 500)) && rejects_pictures(&lower) {
+        return Kind::NoPictures;
+    }
     match status {
         Some(401) => return Kind::KeyRefused,
         Some(402) => return Kind::QuotaUsed,
@@ -894,6 +938,8 @@ pub fn take_note(turn_id: &str) -> Option<Note> {
 
 pub fn overlay(store: &Store, state: &mut Value) {
     state["health"] = store.health.view(store);
+    super::model_sight::overlay(store, state);
+    super::model_load::overlay(store, state);
 }
 
 pub fn check(
@@ -931,7 +977,11 @@ pub fn check(
         |_| None,
     );
     match outcome {
-        Ok(outcome) => super::usage::record_check(store, live, &outcome, None),
+        Ok(outcome) => {
+            super::usage::record_check(store, live, &outcome, None);
+            let _ = crate::llm::check_sight(store, &selection);
+            live.notify("usage");
+        }
         Err(error) if error == crate::llm::TURN_STOPPED => {
             store.health.failed(
                 store,
@@ -1079,6 +1129,52 @@ mod tests {
             assert_eq!(classify(status, body), expected, "{body}");
         }
         assert_eq!(classify(Some(500), "internal error"), Kind::ServerError);
+    }
+
+    #[test]
+    fn only_a_provider_that_says_images_are_not_supported_marks_a_model_blind() {
+        let refused = [
+            (
+                400,
+                r#"{"error":{"message":"Invalid content type. image_url is only supported by certain models.","type":"invalid_request_error"}}"#,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"This model does not support image input"}}"#,
+            ),
+            (
+                422,
+                r#"{"detail":[{"loc":["body","messages",0,"content"],"msg":"Input should be a valid string"}]}"#,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"messages[0].content must be a string"}}"#,
+            ),
+            (400, "Model is not multimodal"),
+        ];
+        for (status, body) in refused {
+            assert_eq!(classify(Some(status), body), Kind::NoPictures, "{body}");
+        }
+        let other = [
+            (
+                Some(400),
+                r#"{"error":{"message":"Unsupported parameter: temperature"}}"#,
+                Kind::Other,
+            ),
+            (
+                Some(429),
+                "image_url rate limit reached, slow down",
+                Kind::RateLimited,
+            ),
+            (Some(503), "image service overloaded", Kind::AtCapacity),
+            (Some(401), "Incorrect API key", Kind::KeyRefused),
+            (None, "connection reset by peer", Kind::Other),
+        ];
+        for (status, body, kind) in other {
+            assert_eq!(classify(status, body), kind, "{body}");
+        }
+        assert!(Kind::NoPictures.moves_on());
+        assert!(!Kind::NoPictures.permanent());
     }
 
     #[test]

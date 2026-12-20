@@ -194,6 +194,17 @@ fn record_usage(
     outcome: &CompletionOutcome,
     error: Option<&str>,
 ) {
+    if write_usage(store, call, outcome, error) {
+        live.notify("usage");
+    }
+}
+
+pub fn write_usage(
+    store: &Store,
+    call: &ModelCall<'_>,
+    outcome: &CompletionOutcome,
+    error: Option<&str>,
+) -> bool {
     let ModelCall {
         turn_id,
         source,
@@ -212,7 +223,7 @@ fn record_usage(
     } = outcome;
     let (input_tokens, output_tokens, cost_usd) = (*input_tokens, *output_tokens, *cost_usd);
     if outcome.paused.is_some() && input_tokens + output_tokens == 0 {
-        return;
+        return false;
     }
     let (cost, estimate) = charge(outcome);
     let id = uuid();
@@ -282,7 +293,7 @@ fn record_usage(
     }
     let doc = Value::Object(doc);
     let _ = store.put(USAGE, &id, &doc);
-    live.notify("usage");
+    true
 }
 
 fn charge(outcome: &CompletionOutcome) -> (Option<f64>, f64) {

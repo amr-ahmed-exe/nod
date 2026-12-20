@@ -50,21 +50,32 @@ export function ApprovalFields({
   body,
   bodyCut = false,
 }: {
-  fields: Array<{ label: string; value: string }>;
+  fields: Array<{ label: string; value: string; more?: true }>;
   body?: string;
   bodyCut?: boolean;
 }) {
   const language = useChatLanguage();
+  const shown = fields.filter((field) => !field.more);
+  const more = fields.filter((field) => field.more);
+  const list = (items: typeof fields, className: string) => (
+    <dl className={className}>
+      {items.map((field) => (
+        <Fragment key={field.label}>
+          <dt>{field.label}</dt>
+          <dd dir="auto">{field.value}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
   return (
     <>
-      <dl className="action-card-fields">
-        {fields.map((field) => (
-          <Fragment key={field.label}>
-            <dt>{field.label}</dt>
-            <dd dir="auto">{field.value}</dd>
-          </Fragment>
-        ))}
-      </dl>
+      {list(shown, 'action-card-fields')}
+      {more.length > 0 && (
+        <details className="action-card-more">
+          <summary>{chatText(language, 'card.details')}</summary>
+          {list(more, 'action-card-fields')}
+        </details>
+      )}
       {body && (
         <div className="action-card-content" dir="auto">
           {body}
@@ -208,7 +219,7 @@ export function ApprovalChoiceCard({
   const task = Boolean(onStopTask);
   const rows = task
     ? [approval.title, chatText(language, 'card.skip'), chatText(language, 'card.stop_task')]
-    : [approval.title, declineLabel(approval, language)];
+    : [approval.approve ?? approval.title, declineLabel(approval, language)];
   const ended =
     task &&
     (stopped || taskStopped) &&
@@ -307,6 +318,7 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
   const { state, locked, error, answer } = useApproval(approval, disabled, onAnswer);
   const language = useChatLanguage();
   const action = approval.title.trim() || chatText(language, 'card.approve');
+  const allow = approval.approve ?? action;
   const refusal = declineLabel(approval, language);
   return (
     <ActionCard
@@ -334,9 +346,9 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
               type="button"
               variant={/^(delete|remove|trash)\b/i.test(action) ? 'destructive' : 'default'}
               aria-disabled={locked}
-              onClick={() => void answer(true, action)}
+              onClick={() => void answer(true, allow)}
             >
-              {action}
+              {allow}
             </Button>
           </div>
         ) : state === 'uncertain' ? (

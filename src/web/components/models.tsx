@@ -16,6 +16,7 @@ import {
   CircleAlert,
   FileAudio,
   FileImage,
+  FileText,
   KeyRound,
   Plus,
   Server,
@@ -31,6 +32,7 @@ import type {
   ModelProvider,
   ModelRoute,
   ModelSelection,
+  ModelSight,
   ModelWorkspace,
   SignInModelProvider,
   WorkKind,
@@ -38,6 +40,7 @@ import type {
   WorkUsageResponse,
 } from '../../shared/models';
 import { describeModelFailure } from '../../shared/model-quota';
+import { describeModelLoad } from '../../shared/model-health';
 import { modelKeyError } from '../../shared/model-keys';
 import { ModelFailureInline } from './model-failure';
 import { appPages } from '../../shared/app-links';
@@ -1413,6 +1416,25 @@ function tokenPrice(pricing: ModelChoice['pricing']) {
         : `${modelPrice.format(pricing.input)} in · ${modelPrice.format(pricing.output)} out / 1M`;
 }
 
+function ImageMark({ vision, sight }: { vision?: boolean; sight?: ModelSight }) {
+  const sees = vision ?? sight?.sees;
+  const label =
+    sees === undefined
+      ? 'Images not checked yet'
+      : !sees
+        ? 'Text only'
+        : vision === undefined && sight?.how !== 'listed'
+          ? 'Reads images (tested)'
+          : 'Reads images';
+  return (
+    <Tooltip content={label}>
+      <span role="img" aria-label={label} data-sight={sees === undefined ? 'unknown' : sees}>
+        {sees === false ? <FileText size={14} /> : <FileImage size={14} />}
+      </span>
+    </Tooltip>
+  );
+}
+
 export function workPrice(usage: WorkUsage | undefined, model: ModelChoice | undefined) {
   const spent = usage ? usage.agentUsd + usage.otherUsd : 0;
   if (!usage || spent <= 0 || !model) return null;
@@ -1467,7 +1489,7 @@ export function ModelPicker({
   );
   const available = connections.flatMap((source) =>
     source.models
-      .filter((item) => !target || !item.audio)
+      .filter((item) => !item.purpose && (!target || !item.audio))
       .map((item) => ({
         source,
         item,
@@ -1816,12 +1838,11 @@ export function ModelPicker({
                               )}
                             </span>
                             <span className="model-option-capabilities">
-                              {item.images && (
-                                <Tooltip content="Reads images">
-                                  <span role="img" aria-label="Reads images">
-                                    <FileImage size={14} />
-                                  </span>
-                                </Tooltip>
+                              <ImageMark vision={item.vision} sight={models.data?.sight?.[key]} />
+                              {models.data?.load?.[key] && (
+                                <span className="model-option-load">
+                                  {describeModelLoad(models.data.load[key])}
+                                </span>
                               )}
                               {item.audio && (
                                 <Tooltip content="Audio input">
