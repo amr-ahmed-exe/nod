@@ -11,6 +11,35 @@ const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 #[allow(dead_code)]
 const TAIL_LIMIT: usize = 32 * 1024;
 
+const ENGINE_WARNINGS: [&str; 13] = [
+    "WARNING: Your kernel does not support ",
+    "WARNING: No swap limit support",
+    "WARNING: No memory limit support",
+    "WARNING: No kernel memory",
+    "WARNING: No oom kill disable support",
+    "WARNING: No cpu ",
+    "WARNING: No blkio ",
+    "WARNING: bridge-nf-call-",
+    "WARNING: IPv4 forwarding is disabled",
+    "WARNING: IPv6 forwarding is disabled",
+    "WARNING: The requested image's platform ",
+    "WARNING: Published ports are discarded",
+    "WARNING: Memory limited without swap",
+];
+
+fn without_engine_warnings(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !ENGINE_WARNINGS
+                .iter()
+                .any(|opening| line.starts_with(opening))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
     pub code: Option<i32>,
@@ -26,7 +55,8 @@ impl CommandOutput {
 
     pub fn combined(&self) -> String {
         let stdout = self.stdout.trim();
-        let stderr = self.stderr.trim();
+        let stderr = without_engine_warnings(&self.stderr);
+        let stderr = stderr.trim();
         match (stdout.is_empty(), stderr.is_empty()) {
             (true, true) => String::new(),
             (false, true) => stdout.to_string(),

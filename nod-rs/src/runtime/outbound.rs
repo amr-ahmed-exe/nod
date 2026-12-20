@@ -116,6 +116,19 @@ pub struct OutboundTarget {
 
 impl OutboundTarget {
     pub fn pinned_agent(&self, connect_timeout: Duration, read_timeout: Duration) -> ureq::Agent {
+        self.pinned_agent_within(
+            connect_timeout,
+            read_timeout,
+            connect_timeout + read_timeout,
+        )
+    }
+
+    pub fn pinned_agent_within(
+        &self,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        total: Duration,
+    ) -> ureq::Agent {
         ureq::AgentBuilder::new()
             .resolver(PinnedResolver {
                 addrs: Arc::new(self.resolved_ips.clone()),
@@ -123,7 +136,7 @@ impl OutboundTarget {
             .redirects(0)
             .timeout_connect(connect_timeout)
             .timeout_read(read_timeout)
-            .timeout(connect_timeout + read_timeout)
+            .timeout(total)
             .user_agent("nod")
             .build()
     }
@@ -738,6 +751,23 @@ pub fn open_get_with_redirects(
     ))
 }
 
+fn transport_cause(failure: &ureq::Transport) -> String {
+    let timed_out = std::error::Error::source(failure)
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .is_some_and(|error| {
+            matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            )
+        });
+    let kind = failure.kind().to_string().to_lowercase();
+    match (timed_out, failure.message()) {
+        (true, _) => format!("{kind}, timed out"),
+        (false, Some(message)) => format!("{kind}, {message}"),
+        (false, None) => kind,
+    }
+}
+
 pub fn get_with_redirects(
     raw_url: &str,
     class: RequestClass,
@@ -747,11 +777,49 @@ pub fn get_with_redirects(
     allow_local_loopback: bool,
     resolver: &dyn DnsResolver,
 ) -> Result<(OutboundTarget, u16, String, Vec<u8>), OutboundError> {
+    get_with_redirects_within(
+        raw_url,
+        class,
+        max_redirects,
+        max_bytes,
+        accept,
+        allow_local_loopback,
+        resolver,
+        Duration::from_secs(92),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn get_with_redirects_within(
+    raw_url: &str,
+    class: RequestClass,
+    max_redirects: usize,
+    max_bytes: usize,
+    accept: &str,
+    allow_local_loopback: bool,
+    resolver: &dyn DnsResolver,
+    total: Duration,
+) -> Result<(OutboundTarget, u16, String, Vec<u8>), OutboundError> {
     let hops = max_redirects.min(3);
+    let deadline = Instant::now() + total;
     let mut current =
         resolve_and_validate_with(raw_url, class, allow_local_loopback, true, resolver)?;
     for _ in 0..=hops {
-        let agent = current.pinned_agent(Duration::from_secs(8), Duration::from_secs(15));
+        let left = remaining(deadline).map_err(|_| {
+            OutboundError::new(
+                OutboundErrorClass::TransportFailed,
+                format!(
+                    "{} did not finish within {} seconds.",
+                    current.host,
+                    total.as_secs()
+                ),
+            )
+        })?;
+        let agent = current.pinned_agent_within(
+            Duration::from_secs(8).min(left),
+            Duration::from_secs(15).min(left),
+            left,
+        );
         let resp = agent
             .get(&current.normalized_url)
             .set("Accept", accept)
@@ -790,10 +858,14 @@ pub fn get_with_redirects(
                 let body = read_bounded_bytes(r, max_bytes.min(64 * 1024))?;
                 return Ok((current, code, ctype, body));
             }
-            Err(ureq::Error::Transport(_)) => {
+            Err(ureq::Error::Transport(failure)) => {
                 return Err(OutboundError::new(
                     OutboundErrorClass::TransportFailed,
-                    "Could not reach remote host.",
+                    format!(
+                        "Could not reach {}: {}.",
+                        current.host,
+                        transport_cause(&failure)
+                    ),
                 ));
             }
         }
@@ -1093,6 +1165,37 @@ mod tests {
         .unwrap_err();
         assert_eq!(big_err.class, OutboundErrorClass::ResponseTooLarge);
         big_server.join().unwrap();
+    }
+
+    #[test]
+    fn one_total_deadline_cuts_a_silent_page_and_names_the_cause() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = std::thread::spawn(move || {
+            let held = listener.accept().map(|(stream, _)| stream);
+            std::thread::sleep(Duration::from_secs(3));
+            drop(held);
+        });
+        let began = Instant::now();
+        let error = get_with_redirects_within(
+            &format!("http://127.0.0.1:{port}/slow"),
+            RequestClass::AppCatalog,
+            3,
+            1024,
+            "*/*",
+            true,
+            &SystemDnsResolver,
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(error.class, OutboundErrorClass::TransportFailed);
+        assert!(error.message.contains("timed out"), "{}", error.message);
+        silent.join().unwrap();
     }
 
     #[test]

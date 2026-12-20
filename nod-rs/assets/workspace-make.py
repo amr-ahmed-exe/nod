@@ -432,7 +432,7 @@ def has_rtl_font():
 def make_pdf(text):
     if RTL.search(text) and not has_rtl_font():
         fail(
-            "This private computer has no Arabic or Hebrew font, so a PDF of this text would show empty boxes. Make a .docx instead, which opens in Word with its own fonts.",
+            "This private computer has no Arabic or Hebrew font, so a PDF of this text would show empty boxes. Make the .docx now, which opens in Word with its own fonts, and do not try other ways.",
             4,
         )
     data, summary, _ = make_docx(text)

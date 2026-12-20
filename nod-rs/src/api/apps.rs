@@ -6533,6 +6533,7 @@ fn strip_html_to_text(raw: &str, base: Option<&str>) -> String {
 }
 
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
+const PAGE_DEADLINE: Duration = Duration::from_secs(20);
 const FOUND_AROUND: usize = 300;
 const FOUND_LIMIT: usize = 12;
 
@@ -6639,7 +6640,7 @@ fn page_matches(page: &[char], find: &str) -> String {
 }
 
 fn public_page_text(raw_url: &str) -> Result<(String, String), String> {
-    let (final_target, status, ctype, buf) = outbound::get_with_redirects(
+    let (final_target, status, ctype, buf) = outbound::get_with_redirects_within(
         raw_url,
         RequestClass::AppCatalog,
         3,
@@ -6647,6 +6648,7 @@ fn public_page_text(raw_url: &str) -> Result<(String, String), String> {
         "text/html,application/json,text/plain,*/*;q=0.8",
         false,
         &SystemDnsResolver,
+        PAGE_DEADLINE,
     )
     .map_err(|err| err.to_string())?;
     if status >= 400 {

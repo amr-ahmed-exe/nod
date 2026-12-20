@@ -274,6 +274,15 @@ pub fn write_usage(
     if !note.pricing.is_empty() {
         doc.insert("pricing".to_string(), json!(note.pricing));
     }
+    if !outcome.rounds.is_empty() {
+        let rounds: Vec<Value> = outcome
+            .rounds
+            .iter()
+            .take(MOST_ROUNDS)
+            .map(round_row)
+            .collect();
+        doc.insert("rounds".to_string(), Value::Array(rounds));
+    }
     if estimate > 0.0 {
         doc.insert("estimateUsd".to_string(), json!(estimate));
     }
@@ -294,6 +303,22 @@ pub fn write_usage(
     let doc = Value::Object(doc);
     let _ = store.put(USAGE, &id, &doc);
     true
+}
+
+const MOST_ROUNDS: usize = 60;
+
+fn round_row(round: &crate::prices::RoundUsage) -> Value {
+    json!({
+        "input": round.input,
+        "cached": round.cache_read,
+        "output": round.output,
+        "bytes": round.bytes,
+        "headersMs": round.headers_ms,
+        "firstMs": round.first_ms,
+        "modelMs": round.model_ms,
+        "toolMs": round.tool_ms,
+        "calls": round.calls
+    })
 }
 
 fn charge(outcome: &CompletionOutcome) -> (Option<f64>, f64) {
@@ -3173,6 +3198,56 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_keeps_the_numbers_of_each_model_call_and_nothing_else() {
+        let store = Store::open_in_memory().unwrap();
+        let round = crate::prices::RoundUsage {
+            input: 500,
+            output: 40,
+            cache_read: 9_000,
+            bytes: 61_000,
+            headers_ms: 700,
+            first_ms: 6_100,
+            model_ms: 9_300,
+            tool_ms: 2_500,
+            calls: 3,
+            ..Default::default()
+        };
+        let outcome = CompletionOutcome {
+            text: String::new(),
+            thinking: String::new(),
+            provider: "compatible".to_string(),
+            model_id: "m".to_string(),
+            switched_from: None,
+            route: Default::default(),
+            paused: None,
+            input_tokens: 500,
+            output_tokens: 40,
+            cost_usd: 0.0,
+            usage: crate::llm::UsageNote::default(),
+            rounds: vec![round; 2],
+        };
+        assert!(write_usage(
+            &store,
+            &ModelCall::new("chat", "Say hello"),
+            &outcome,
+            None
+        ));
+        let doc = store.all(USAGE).pop().unwrap();
+        let rounds = doc["rounds"].as_array().unwrap();
+        assert_eq!(rounds.len(), 2);
+        assert_eq!(rounds[0]["cached"], json!(9_000));
+        assert_eq!(rounds[0]["firstMs"], json!(6_100));
+        assert_eq!(rounds[0]["calls"], json!(3));
+        assert!(
+            rounds[0]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(Value::is_number)
+        );
+    }
+
+    #[test]
     fn usage_records_accumulate_across_trust_export_and_lanes() {
         let store = Arc::new(Store::open_in_memory().expect("store"));
         let live = Arc::new(Live::default());
@@ -3196,6 +3271,7 @@ mod tests {
                 output_tokens: 45,
                 cost_usd: 0.0025,
                 usage: crate::llm::UsageNote::default(),
+                rounds: Vec::new(),
             },
         );
 

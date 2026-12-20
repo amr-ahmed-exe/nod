@@ -1051,6 +1051,7 @@ mod tests {
             cache_read: 1_000_000,
             cache_write: 1_000_000,
             billed: None,
+            ..Default::default()
         };
         let costed = crate::prices::price_rounds(Some(&priced["pricing"]), &[round]).unwrap();
         assert_eq!(costed.usd, 13.5);
