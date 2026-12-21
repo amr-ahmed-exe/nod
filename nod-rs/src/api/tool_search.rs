@@ -235,6 +235,28 @@ pub fn keep(store: &Store, thread: &str, before: &[String], loaded: &[String]) {
 }
 
 #[cfg(test)]
+pub fn keep_everything(store: &Store, thread: &str) {
+    let (catalog, _) = super::chat::build_turn_tools_focused(
+        store,
+        true,
+        true,
+        super::bots::MAIN_BOT_ID,
+        None,
+        &[],
+    );
+    let names: Vec<String> = catalog
+        .into_iter()
+        .map(|tool| tool.name)
+        .filter(|name| !name.starts_with("mcp__"))
+        .collect();
+    set_thread_meta(
+        store,
+        thread,
+        json!({ "loadedTools": names, "loadedToolsAt": crate::util::iso_now() }),
+    );
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

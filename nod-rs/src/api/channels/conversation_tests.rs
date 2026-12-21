@@ -75,6 +75,7 @@ impl Telegram {
 fn phone(answers: Vec<Answer>) -> (Script, Telegram) {
     let script = script_model::serve(answers);
     configure_telegram(&script.store, "42");
+    crate::api::tool_search::keep_everything(&script.store, &main_thread(&script.store).unwrap());
     let telegram = Telegram::start(Vec::new());
     (script, telegram)
 }

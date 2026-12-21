@@ -64,7 +64,7 @@ pub fn allowed_after_handoff(tool: &str) -> bool {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "task".to_string(),
-        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission. nextCheck (an ISO time with offset) wakes the task for one planned check; it grants no permission. reply with retry true reopens the one task whose result is the latest message, only when the owner asked to try it again. In the main chat, stop with botId stops every open task of that bot, such as when the owner says to stop one bot.".to_string(),
+        description: "Hand long read-only work to a task with its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat, and after a start you do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional. nextCheck (an ISO time with offset) wakes the task once. reply with retry true reopens the task whose result is the latest message, only when the owner asked to try again. stop with botId stops every open task of that bot. None of it grants permission.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
