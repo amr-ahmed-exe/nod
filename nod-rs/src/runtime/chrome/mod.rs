@@ -3,12 +3,14 @@ pub mod bridge;
 pub mod extension;
 mod frame;
 pub mod host;
+#[cfg(windows)]
 pub mod register;
 
 use bridge::{BridgeEvent, ChromeBridge};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(windows)]
 pub const HOST_NAME: &str = "com.nodrs.chrome";
 pub const EXTENSION_ID: &str = "ginhjibgfaphffallppgciiffionmdno";
 pub const EXTENSION_ORIGIN: &str = "chrome-extension://ginhjibgfaphffallppgciiffionmdno/";
@@ -28,6 +30,7 @@ pub fn disconnected_flag_path(bridge_dir: &Path) -> PathBuf {
     bridge_dir.join("disconnected")
 }
 
+#[cfg(windows)]
 pub fn manifest_path(bridge_dir: &Path) -> PathBuf {
     bridge_dir.join(format!("{HOST_NAME}.json"))
 }
