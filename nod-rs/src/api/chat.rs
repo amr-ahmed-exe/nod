@@ -8490,4 +8490,103 @@ mod tests {
         assert!(!last.contains("hidden characters"), "{last}");
         assert!(store.all("approvals").is_empty(), "{last}");
     }
+
+    fn counting_model(store: &Store) -> Arc<Mutex<Vec<String>>> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                sink.lock().unwrap().push(body);
+                let _ = request.respond(tiny_http::Response::from_string(MODEL_DONE));
+            }
+        });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn-count",
+                    "provider": "compatible",
+                    "method": "api_key",
+                    "label": "Count Model",
+                    "status": "connected",
+                    "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M" }],
+                    "key": "sk-count"
+                }],
+                "selection": { "connectionId": "conn-count", "modelId": "m", "effort": "high" },
+                "routes": {}
+            }),
+        );
+        seen
+    }
+
+    fn run_posted_turn(store: &Arc<Store>, text_in: &str) {
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let query = std::collections::HashMap::new();
+        let reply = crate::api::dispatch(&Ctx {
+            method: "POST",
+            path: "/api/messages",
+            query: &query,
+            body: json!({ "threadId": "thread-measure", "text": text_in, "clientMessageId": format!("m-{}", uuid()) }),
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: "owner-test",
+        });
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        let turn = text(&reply.body, "turnId");
+        for _ in 0..1500 {
+            if store.get("turns", &turn).unwrap()["status"] == json!("succeeded") {
+                break;
+            }
+            std::thread::sleep(StdDuration::from_millis(20));
+        }
+        std::thread::sleep(StdDuration::from_millis(1500));
+    }
+
+    #[test]
+    fn a_turn_sends_one_request_and_no_side_call_to_the_connection_it_answers_on() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-measure");
+        let seen = counting_model(&store);
+        let stamp = iso_now();
+        for note in 0..40 {
+            store
+                .put(
+                    "memories",
+                    &format!("preferences/note{note}"),
+                    &json!({
+                        "path": format!("preferences/note{note}"),
+                        "owner": "owner",
+                        "area": "preferences",
+                        "slug": format!("note{note}"),
+                        "text": format!("The owner follows topic number {note} closely. {}", "x".repeat(400)),
+                        "origin": "stated",
+                        "updated": stamp,
+                        "edited": stamp,
+                        "sources": []
+                    }),
+                )
+                .unwrap();
+        }
+        assert!(!bots::notes_fit(&store, bots::MAIN_BOT_ID));
+        for prompt in [
+            "hello",
+            "Which AI hackathons are open for registration this month and what are the prizes?",
+        ] {
+            let before = seen.lock().unwrap().len();
+            run_posted_turn(&store, prompt);
+            let bodies = seen.lock().unwrap()[before..].to_vec();
+            assert_eq!(bodies.len(), 1, "{prompt}: {} requests", bodies.len());
+            assert!(bodies[0].contains("\"tools\""), "{prompt}");
+        }
+    }
 }

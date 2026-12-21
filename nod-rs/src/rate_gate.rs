@@ -13,6 +13,7 @@ const MARGIN: Duration = if cfg!(test) {
     Duration::from_millis(1500)
 };
 const MOST_PER_MINUTE: u32 = 600;
+const CHAT_RESERVE: usize = 3;
 const LONGEST_STATED_WAIT: Duration = Duration::from_secs(120);
 pub const LONGEST_WAIT: Duration = Duration::from_secs(60);
 pub const SWITCH_AFTER: Duration = Duration::from_secs(8);
@@ -205,8 +206,14 @@ impl Gate {
         }
         if let Some(count) = limit.per_minute {
             let count = count as usize;
-            if limit.sent.len() >= count {
-                let frees = limit.sent[limit.sent.len() - count] + WINDOW + MARGIN;
+            let kept_for_chat = if class == Class::Chat {
+                0
+            } else {
+                CHAT_RESERVE.min(count - 1)
+            };
+            let allowed = count - kept_for_chat;
+            if limit.sent.len() >= allowed {
+                let frees = limit.sent[limit.sent.len() - allowed] + WINDOW + MARGIN;
                 wait = wait.max(frees.saturating_duration_since(now));
             }
         }
@@ -360,11 +367,39 @@ mod tests {
         gate.learn("a", None, "maximum 4 requests per minute", start);
         assert_eq!(gate.ask("a", Class::Chat, start + secs(1)), Verdict::Go);
         match gate.ask("a", Class::Background, start + secs(20)) {
-            Verdict::Wait(wait, _) => assert!(wait >= secs(40) && wait <= secs(41), "{wait:?}"),
+            Verdict::Wait(wait, _) => assert!(wait >= secs(40) && wait <= secs(42), "{wait:?}"),
             other => panic!("{other:?}"),
         }
         assert_eq!(
             gate.ask("a", Class::Background, start + secs(62)),
+            Verdict::Go
+        );
+    }
+
+    #[test]
+    fn background_work_leaves_the_last_slots_of_a_limited_minute_to_the_chat() {
+        let start = Instant::now();
+        let mut gate = Gate::default();
+        gate.learn("a", None, "maximum 4 requests per minute", start);
+        assert_eq!(
+            gate.ask("a", Class::Background, start + secs(1)),
+            Verdict::Go
+        );
+        assert!(matches!(
+            gate.ask("a", Class::Background, start + secs(2)),
+            Verdict::Wait(..)
+        ));
+        assert!(matches!(
+            gate.ask("a", Class::Optional, start + secs(2)),
+            Verdict::Wait(..)
+        ));
+        for step in 3..6 {
+            assert_eq!(gate.ask("a", Class::Chat, start + secs(step)), Verdict::Go);
+        }
+        let mut single = Gate::default();
+        single.learn("b", None, "maximum 1 requests per minute", start);
+        assert_eq!(
+            single.ask("b", Class::Background, start + secs(1)),
             Verdict::Go
         );
     }
