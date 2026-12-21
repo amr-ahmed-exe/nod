@@ -46,6 +46,7 @@ impl Drop for StreamSlot {
         ACTIVE_STREAMS.fetch_sub(1, Ordering::Relaxed);
     }
 }
+const PAGE_CONTENT_POLICY: &str = "img-src 'self' data: blob: https://logos.composio.dev/api/ https://assets.composio.dev/logos/; media-src 'self' data: blob:";
 const AUTH_COOKIE_NAME: &str = "nod_desktop";
 const AUTH_HEADER_NAME: &str = "x-nod-desktop-token";
 
@@ -258,11 +259,13 @@ impl LocalServer {
             .clone()
             .unwrap_or_else(|| format!("http://{origin_host}:{port}"));
 
+        api::vault_key::install(&store)?;
         api::seed(store.as_ref());
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
-        api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
+        api::chrome_browser::start_if_enabled(&store, &live);
         let runtime = RuntimeManager::new(Arc::clone(&live));
+        api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let owner_id = api::OWNER.to_string();
 
         let shared = Arc::new(ServerContext {
@@ -1445,13 +1448,20 @@ fn embedded_gzip(name: &str, data: &[u8]) -> Option<Arc<Vec<u8>>> {
 fn serve_brotli(request: tiny_http::Request, name: &str, data: &[u8], cors_origin: Option<&str>) {
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
-    push_header(&mut headers, "Content-Type", mime.as_ref());
+    push_content_type(&mut headers, mime.as_ref());
     push_header(&mut headers, "Content-Encoding", "br");
     push_header(&mut headers, "Vary", "Accept-Encoding");
     push_header(&mut headers, "Cache-Control", cache_control(name));
     let mut response = Response::new(StatusCode(200), headers, data, Some(data.len()), None);
     add_security_headers(&mut response, cors_origin);
     let _ = request.respond(response);
+}
+
+fn push_content_type(headers: &mut Vec<Header>, mime: &str) {
+    push_header(headers, "Content-Type", mime);
+    if mime == "text/html" {
+        push_header(headers, "Content-Security-Policy", PAGE_CONTENT_POLICY);
+    }
 }
 
 fn cache_control(name: &str) -> &'static str {
@@ -1471,7 +1481,7 @@ fn serve_bytes(
 ) {
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let mut headers = Vec::new();
-    push_header(&mut headers, "Content-Type", mime.as_ref());
+    push_content_type(&mut headers, mime.as_ref());
     let accepts = request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip);
     let packed = if !accepts || !is_compressible(mime.as_ref()) {
         None
@@ -2074,8 +2084,8 @@ mod tests {
             "channel_telegram",
             &json!({
                 "enabled": true,
-                "tokenEnc": crate::api::vault::encrypt_secret("123:token").unwrap(),
-                "webhookSecretEnc": crate::api::vault::encrypt_secret(secret).unwrap(),
+                "tokenEnc": crate::api::vault::encrypt_secret(&crate::api::vault::place("settings/channel_telegram", "", "tokenEnc"), "123:token").unwrap(),
+                "webhookSecretEnc": crate::api::vault::encrypt_secret(&crate::api::vault::place("settings/channel_telegram", "", "webhookSecretEnc"), secret).unwrap(),
                 "allowedUserId": "42"
             }),
         );
@@ -2237,7 +2247,8 @@ mod tests {
             .unwrap();
         assert_eq!(cu_get.status(), 200);
         let cu_body: Value = serde_json::from_str(&cu_get.into_string().unwrap()).unwrap();
-        assert_eq!(cu_body["status"], json!("setup_required"));
+        assert_eq!(cu_body["status"], json!("unavailable"));
+        assert_eq!(cu_body["available"], json!(false));
         assert_eq!(cu_body["ready"], json!(false));
         assert_eq!(cu_body["allowAutomaticRetry"], json!(false));
 
@@ -2253,6 +2264,9 @@ mod tests {
             .into_response()
             .unwrap();
         assert_eq!(cu_patch.status(), 409);
+        let cu_patch_body: Value = serde_json::from_str(&cu_patch.into_string().unwrap()).unwrap();
+        assert!(cu_patch_body["error"].as_str().unwrap().contains("0.5.0"));
+        assert_eq!(cu_patch_body["state"]["enabled"], json!(false));
 
         let events_unauth = agent
             .get(&format!("http://127.0.0.1:{port}/api/events"))
@@ -2447,6 +2461,33 @@ mod tests {
             .into_response()
             .unwrap();
         assert_eq!(callback_no_state.status(), 401);
+    }
+
+    #[test]
+    fn app_pages_are_sent_with_a_policy_against_remote_images_and_media() {
+        let http = Server::http("127.0.0.1:0").unwrap();
+        let port = http.server_addr().to_ip().unwrap().port();
+        let serving = thread::spawn(move || {
+            let page = b"<!doctype html>";
+            serve_bytes(http.recv().unwrap(), "index.html", page, false, None);
+            serve_brotli(http.recv().unwrap(), "src/web/chat.html", page, None);
+        });
+        for _ in 0..2 {
+            let response = ureq::get(&format!("http://127.0.0.1:{port}/"))
+                .call()
+                .unwrap();
+            let policy = response.header("Content-Security-Policy").unwrap();
+            for directive in ["img-src 'self'", "media-src 'self'"] {
+                assert!(policy.contains(directive), "{policy}");
+            }
+            assert!(
+                !policy
+                    .split([' ', ';'])
+                    .any(|source| ["*", "https:", "http:"].contains(&source)),
+                "{policy}"
+            );
+        }
+        serving.join().unwrap();
     }
 
     #[test]

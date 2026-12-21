@@ -37,7 +37,7 @@ If `DOCKER_BUILDKIT=0` is set in your environment, remove it or set it to `1`, t
 
 On Windows, DPAPI is tied to the Windows account that saved the value. Sign in to that account and retry; another account or computer can't decrypt it.
 
-On a Linux source or self-hosted server, check that the server user owns and can read the PostgreSQL database or the `server-data` volume. This build doesn't use a separate Vault key, and `NOD_VAULT_KEY` is reserved but not read.
+On a Linux source or self-hosted server, check that the server user owns and can read the PostgreSQL database or the `server-data` volume. If the server doesn't start and says `NOD_VAULT_KEY` is not set or is not the key that sealed the saved secrets, set the original key in `.env` and start again. Nod changed nothing. A key lost for good leaves saved logins, cards, model keys, app grants and channel tokens unreadable: reconnect them. See [Vault](/trust/vault/#how-vault-stores-secrets).
 
 ### The port is in use
 

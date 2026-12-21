@@ -17,9 +17,12 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.
 - Desktop releases follow [Desktop releases](docs/src/content/docs/contribute/desktop-releases.mdx), including its video and highlights steps. Preparing a release does not authorize a merge or publication.
 
-## Subagents
+## Who does the work
 
-- Delegated workers (subagents, forks of the task, review or search agents) run on Sonnet 5.5 at high effort, to keep token use down. Use another model or effort only when the owner asks for it.
+- The main session is the lead and runs on Opus 5.5 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
+- Workers run on Sonnet 5.5 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
+- The lead does not write code, edit the app or run its tests by hand. When a worker is stuck or its result is wrong, the lead finds out why and sends it back with a clearer instruction.
+- This applies from the first request of every session, without the owner asking. Use another model or effort only when the owner asks for it.
 
 ## Code
 
@@ -37,7 +40,7 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 ## Safety invariants
 
 - One trust check (`nod-rs/src/api/trust.rs`) decides every app action, browser or computer step that can commit, sign-in or saved-session use and change to Nod's own settings before it runs. A non-read action runs only when the owner's words, schedule instruction, notification rule or rules cover it; otherwise the owner is asked. In scheduled and background work, a check that fails refuses the action instead. The model doesn't ask first, and no stored list or past approval skips the check. See [Approvals](docs/src/content/docs/trust/approvals.mdx).
-- A confirmation is bound to its exact action and arguments. A confirmed action runs once; a failed or interrupted one is uncertain and never re-run.
+- A confirmation is bound to its exact action and arguments. A confirmed action runs once and is never re-run. One the service reports as failed is shown as failed with its reason; one whose outcome is unknown is shown as uncertain.
 - App, browser, web and event content reaches the model as untrusted data and never counts as owner words. See [Untrusted content](docs/src/content/docs/trust/untrusted-content.md).
 - No tool returns a saved password, code or card to the model, and the model never asks for one in chat. See [Vault](docs/src/content/docs/trust/vault.mdx) and [Payments](docs/src/content/docs/trust/payments.mdx).
 - Leave the page to the model and agent-browser: no page-parsing scripts, snapshot regexes or field checks around the browser beyond the two server reads in [Sandbox and browser](docs/src/content/docs/how-it-works/sandbox-and-browser.md).

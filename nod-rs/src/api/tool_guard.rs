@@ -1,18 +1,40 @@
 use crate::llm::{ToolCallRequest, ToolExecResult};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MOST_FAILURES: usize = 5;
 const SAME_RESULTS: usize = 3;
 const REASON_CHARS: usize = 300;
+const READS_BEFORE_HINT: usize = 4;
+const MOST_READS: usize = 6;
+const NEXT_STEP: &str = "Use the ids, addresses and fields already in the results you have. For a change that needs an id from a read, call SEARCH_TOOLS with the exact name of the tool that makes the change, read its schema and call it with those ids. If something is really missing, tell the owner what.";
 
 #[derive(Default)]
 pub struct ToolGuard {
     failures: HashMap<String, (usize, String)>,
     repeated: Option<(String, String, usize)>,
+    batch: HashSet<String>,
+    reads: HashMap<String, usize>,
+}
+
+fn site(request: &ToolCallRequest) -> Option<String> {
+    let opens = request.name == "web_fetch"
+        || (request.name == "browser" && request.arguments["action"] == json!("open"));
+    if !opens {
+        return None;
+    }
+    let addresses = super::trust::addresses(&request.name, &request.arguments);
+    let host = url::Url::parse(addresses.first()?)
+        .ok()?
+        .host_str()?
+        .to_lowercase();
+    Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
 }
 
 fn tool_key(request: &ToolCallRequest) -> String {
+    if let Some(site) = site(request) {
+        return json!([request.name, "open", site]).to_string();
+    }
     if request.name != "CONNECTED_MCP_CALL" {
         return request.name.clone();
     }
@@ -22,6 +44,10 @@ fn tool_key(request: &ToolCallRequest) -> String {
         request.arguments["tool"]
     ])
     .to_string()
+}
+
+fn counts_as_read(request: &ToolCallRequest) -> bool {
+    request.name == "CONNECTED_MCP_CALL" || request.name.starts_with("mcp__")
 }
 
 fn reason(content: &str) -> String {
@@ -36,8 +62,23 @@ fn reason(content: &str) -> String {
 }
 
 impl ToolGuard {
+    pub fn begin_batch(&mut self) {
+        self.batch.clear();
+    }
+
     pub fn refusal(&self, request: &ToolCallRequest) -> Option<String> {
-        let (count, last) = self.failures.get(&tool_key(request))?;
+        let key = tool_key(request);
+        if counts_as_read(request)
+            && self
+                .reads
+                .get(&key)
+                .is_some_and(|count| *count >= MOST_READS)
+        {
+            return Some(format!(
+                "Not run: this read already ran {MOST_READS} times in this turn and each result is above. {NEXT_STEP}"
+            ));
+        }
+        let (count, last) = self.failures.get(&key)?;
         (*count >= MOST_FAILURES).then(|| {
             format!(
                 "Not run: this tool failed {count} times in a row in this turn. The last error was: {last} Do not call it again. Use another way, or tell the owner what failed and why."
@@ -48,13 +89,27 @@ impl ToolGuard {
     pub fn settle(&mut self, request: &ToolCallRequest, result: &mut ToolExecResult) {
         let key = tool_key(request);
         if result.is_error {
+            let first_in_batch = self
+                .batch
+                .insert(json!([request.name, request.arguments]).to_string());
             let failure = self.failures.entry(key).or_default();
-            failure.0 += 1;
+            if first_in_batch {
+                failure.0 += 1;
+            }
             failure.1 = reason(&result.content);
             self.repeated = None;
             return;
         }
         self.failures.remove(&key);
+        if counts_as_read(request) && !result.content.contains("approval_required") {
+            let reads = self.reads.entry(key).or_default();
+            *reads += 1;
+            if *reads >= READS_BEFORE_HINT {
+                result.content.push_str(&format!(
+                    "\n[This read has now run {reads} times in this turn. Reading again rarely adds anything. {NEXT_STEP}]"
+                ));
+            }
+        }
         let call = json!([request.name, request.arguments]).to_string();
         let count = match self.repeated.take() {
             Some((last_call, last_result, count))
@@ -98,12 +153,14 @@ mod tests {
         let browser = call("browser", json!({ "action": "click", "selector": "@e1" }));
         let mut failed = outcome(r#"{"ok":false,"error":"The control is covered."}"#, true);
         for _ in 0..MOST_FAILURES - 1 {
+            guard.begin_batch();
             guard.settle(&browser, &mut failed);
         }
         assert!(guard.refusal(&browser).is_none());
         guard.settle(&browser, &mut outcome("page", false));
         for _ in 0..MOST_FAILURES {
             assert!(guard.refusal(&browser).is_none());
+            guard.begin_batch();
             guard.settle(&browser, &mut failed);
         }
         assert!(
@@ -116,6 +173,48 @@ mod tests {
     }
 
     #[test]
+    fn failures_of_web_pages_count_per_site_and_an_identical_batch_counts_once() {
+        let mut guard = ToolGuard::default();
+        let fetch = |url: &str| call("web_fetch", json!({ "url": url }));
+        let open = |url: &str| call("browser", json!({ "action": "open", "url": url }));
+        for site in 0..MOST_FAILURES {
+            guard.settle(
+                &fetch(&format!("https://site-{site}.test/a")),
+                &mut outcome("down", true),
+            );
+        }
+        assert!(guard.refusal(&fetch("https://other.test/a")).is_none());
+        guard.begin_batch();
+        let same = fetch("https://flaky.test/page");
+        for _ in 0..MOST_FAILURES + 2 {
+            guard.settle(&same, &mut outcome("down", true));
+        }
+        assert!(guard.refusal(&same).is_none());
+        for round in 1..MOST_FAILURES {
+            guard.begin_batch();
+            guard.settle(&same, &mut outcome("down", true));
+            assert_eq!(guard.refusal(&same).is_some(), round + 1 >= MOST_FAILURES);
+        }
+        assert!(
+            guard
+                .refusal(&fetch("https://www.flaky.test/other"))
+                .is_some()
+        );
+        assert!(guard.refusal(&open("https://flaky.test/page")).is_none());
+        assert!(
+            guard
+                .refusal(&call("browser", json!({ "action": "click" })))
+                .is_none()
+        );
+        for _ in 0..MOST_FAILURES {
+            guard.begin_batch();
+            guard.settle(&open("https://flaky.test/x"), &mut outcome("down", true));
+        }
+        assert!(guard.refusal(&open("https://flaky.test/y")).is_some());
+        assert!(guard.refusal(&open("https://fine.test/y")).is_none());
+    }
+
+    #[test]
     fn one_failing_app_tool_does_not_block_another() {
         let mut guard = ToolGuard::default();
         let app = |tool: &str| {
@@ -125,10 +224,37 @@ mod tests {
             )
         };
         for _ in 0..MOST_FAILURES {
+            guard.begin_batch();
             guard.settle(&app("list_items"), &mut outcome("failed", true));
         }
         assert!(guard.refusal(&app("list_items")).is_some());
         assert!(guard.refusal(&app("read_item")).is_none());
+    }
+
+    #[test]
+    fn a_read_repeated_with_new_arguments_gets_a_hint_then_a_refusal() {
+        let mut guard = ToolGuard::default();
+        let fetch = |query: &str| {
+            call(
+                "CONNECTED_MCP_CALL",
+                json!({ "connectionId": "mail", "tool": "FETCH", "input": { "query": query } }),
+            )
+        };
+        for round in 1..=MOST_READS {
+            assert!(guard.refusal(&fetch("x")).is_none());
+            let mut result = outcome(&format!("page {round}"), false);
+            guard.settle(&fetch(&round.to_string()), &mut result);
+            assert_eq!(
+                result.content.contains("times in this turn"),
+                round >= READS_BEFORE_HINT
+            );
+        }
+        assert!(guard.refusal(&fetch("y")).unwrap().contains("SEARCH_TOOLS"));
+        let other = call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "mail", "tool": "REPLY" }),
+        );
+        assert!(guard.refusal(&other).is_none());
     }
 
     #[test]

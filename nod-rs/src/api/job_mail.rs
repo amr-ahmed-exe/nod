@@ -522,9 +522,10 @@ fn ping(store: &Store, live: &crate::server::Live, notices: &[String]) {
     }
     let mut lines: Vec<String> = notices.iter().take(MOST_PINGS).cloned().collect();
     if notices.len() > MOST_PINGS {
-        lines.push(format!(
-            "{} more accepts and replies were recorded on the Jobs page.",
-            notices.len() - MOST_PINGS
+        lines.push(super::owner_language::of_thread(store, &thread).say_n(
+            "jobmail.more",
+            notices.len() - MOST_PINGS,
+            &[],
         ));
     }
     for body in lines {

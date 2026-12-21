@@ -31,7 +31,7 @@ The switch is not a consent record for a future build. If analytics returns, thi
 
 ## Conversation traces
 
-Traces are separate from analytics. They stay off until you turn on **Share conversation traces** and configure a service. When on, the server sends model requests and replies for verification, after best-effort redaction. See [Conversation traces](/trust/conversation-traces/).
+Traces are separate from analytics. They need developer mode and the **Keep local traces** switch, and they stay in the local database; nothing is sent. See [Conversation traces](/trust/conversation-traces/).
 
 ## Related resources
 

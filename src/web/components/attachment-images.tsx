@@ -1,10 +1,10 @@
 import { Maximize2, Play } from './icons';
 import { useEffect, useRef } from 'react';
-import { FileActions, fileDrag, prepareFile } from './file-actions';
+import { FileActions, fileDrag } from './file-actions';
 import type { Artifact } from '../../shared/contracts';
 import type { Presentation } from '../../shared/presentation';
 import { ownedArtifactUrl } from '../lib/attachment-url';
-import { attachmentKind, previewableImage, vectorImage } from '../lib/attachment-kind';
+import { attachmentKind, pictureAlt, previewableImage, vectorImage } from '../lib/attachment-kind';
 import { FileGlyph } from './attachment-glyph';
 import { useArtifactDrawer } from './artifact-context';
 import { StickerPlayer } from './media-players';
@@ -22,6 +22,7 @@ export interface ImagePreview {
   version?: Artifact['version'];
   presentation?: Presentation;
   page?: boolean;
+  readOnly?: boolean;
 }
 
 export interface AttachmentTrigger {
@@ -37,7 +38,7 @@ function AttachmentThumbnail({ image }: { image: ImagePreview }) {
     return (
       <img
         src={image.url}
-        alt=""
+        alt={pictureAlt(image.name)}
         loading="lazy"
         className={vectorImage(image.mimeType ?? '', image.name) ? 'is-vector' : undefined}
       />
@@ -129,7 +130,6 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
                 <Button
                   draggable
                   onDragStart={(event) => fileDrag(event, image)}
-                  onPointerEnter={() => prepareFile(image)}
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -165,11 +165,10 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
               <button
                 draggable
                 onDragStart={(event) => fileDrag(event, image)}
-                onPointerEnter={() => prepareFile(image)}
                 type="button"
                 className={`attachment-image-tile is-${attachmentKind(image.mimeType ?? 'image/png', image.name)}${image.source === 'sticker' ? ' is-sticker' : ''}${drawer.selectedId === image.id ? ' is-selected' : ''}`}
                 key={image.id}
-                aria-label={`View ${itemLabel} ${index + 1} of ${images.length}`}
+                aria-label={`View ${itemLabel} ${index + 1} of ${images.length}: ${image.name}`}
                 aria-current={drawer.selectedId === image.id || undefined}
                 onClick={(event) =>
                   drawer.open(image.id, {

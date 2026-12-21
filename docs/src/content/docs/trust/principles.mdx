@@ -58,10 +58,10 @@ Web pages, emails, files and app results are data. Only your messages and saved 
 
 - A chat reply, a read-only app call and a workspace file read run directly.
 - A browser mutation needs your approval of its exact arguments. A scheduled run can't approve one.
-- `workspace_bash` runs only a command that your latest message names or that you allow on a card showing it in full. A scheduled run can't use it.
-- A write, edit, move, trash or save on your computer needs a card or your words in the desktop app.
+- `workspace_bash` by default runs only a command that your latest message names or that you allow on a card showing it in full. A scheduled run can't use it. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet or with package registries only, until the request reads outside content.
+- A write, edit or trash on your computer needs a card in the desktop app. A move or save needs a card or your words.
 - A schedule delete asks when your latest message doesn't cover it.
-- There are no app write, sign-in or payment actions in this build.
+- There are no app write or payment actions in this build, and a saved login is typed only on a sign-in card.
 
 [How approvals work →](/trust/approvals/)
 
@@ -70,9 +70,9 @@ Web pages, emails, files and app results are data. Only your messages and saved 
 Vault keeps a saved login or card for you. It doesn't hand the value to the model.
 
 - The model sees a Vault item's name and a short username hint. A password reveal or card number goes to the Vault window.
-- Nod's browser never fills a saved login, code or card.
+- Nod's browser fills a saved login only on a sign-in card for the exact website, and the model never sees it. It never fills a saved card.
 - Model provider keys stay in the Rust server process. They never enter the workspace, the browser or a prompt.
-- On Windows, Vault values are encrypted with Windows DPAPI for the current user.
+- On Windows, Vault values are encrypted with Windows DPAPI for the current user. On a Linux server with `NOD_VAULT_KEY`, they are sealed with that key.
 
 A secret you type into chat, or one a page shows in a screenshot, is outside this protection.
 
@@ -113,8 +113,8 @@ With the Windows app, Nod's server, PostgreSQL database, workspace and browser r
 You shouldn't have to trust a security claim you can't check.
 
 - Nod is open source under the Apache License 2.0, including the server, browser bridge, Vault and their tests.
-- Usage analytics are on by default for new owners, existing saved choices stay as they are, and they stop when you turn off **Share usage data**. Usage analytics never capture screen recordings or session replays.
-- Conversation traces stay off until you turn on **Share conversation traces**, and Nod removes personal details before any leave.
+- Nod sends no usage analytics in this build. The **Share usage data** switch does nothing, and there are no screen recordings or session replays.
+- Conversation traces exist only in developer mode, stay on this computer for 14 days and never leave it.
 - Feedback reaches its configured recipient only when you send it. A diagnostic report is selected by default, with an exact preview and options to leave it out. Redaction can miss personal details, so review it first.
 
 [Analytics →](/deploy/analytics/)

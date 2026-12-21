@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Nod for Chrome",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArXhybSXxYc8yxrXj9zM6yXcbyzGA713pMu1VuMppnai9/q6tFQfhNGz7UXjYf6S7LdpMrKW9OOiA92VykaZZJP+az3KcjuorFvtOsW/+br4m/ee8gP79Rp5vzqj5Ki2nZ8vK1BEq1mdibVhcHsHbEvlJwZfPmPMVidmDSTfcx48TK19AN0iG3mTxnMO8X4MR56C++ucUPxqut4y4O+XbpLRrDQVBM9rNGsoU9/QvJu+Jcdd5jpkkff80OwmgpoOv95xgWMOdAcP9goGQEbc9LvRS5m/mCAACawFfMYNWqPS+0fCn55/9ljbjyQwZn/mTOco5noE6KONRJsN+Tg7YAwIDAQAB",
+  "description": "Lets Nod work in tabs it opens in your Chrome, with your approval.",
+  "permissions": [
+    "nativeMessaging",
+    "tabGroups",
+    "scripting",
+    "storage",
+    "webNavigation",
+    "webRequest",
+    "alarms"
+  ],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Nod for Chrome",
+    "default_popup": "popup.html"
+  }
+}

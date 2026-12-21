@@ -36,6 +36,7 @@ const FULL_SKILL: &str = "Memory is full. Forget a note or a skill first.";
 
 pub(crate) mod added;
 pub(crate) mod brief;
+pub(crate) mod builtin;
 pub(crate) mod learning;
 pub(crate) mod recall;
 pub(crate) mod skills;
@@ -193,6 +194,11 @@ fn shared_routes(ctx: &Ctx, rest: &str) -> Reply {
         ("GET", "added-skills/local") => added::local_route(ctx),
         ("POST", "added-skills") => added::add_route(ctx),
         _ => {
+            if let Some(name) = rest.strip_prefix("builtin-skills/")
+                && ctx.method == "PUT"
+            {
+                return builtin::switch(ctx, &crate::util::percent_decode(name));
+            }
             if let Some(tail) = rest.strip_prefix("added-skills/")
                 && !tail.is_empty()
             {
@@ -1724,7 +1730,8 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
                 "name": item.skill.name,
                 "description": item.skill.description,
                 "body": item.skill.body,
-                "archived": item.archived
+                "archived": item.archived,
+                "builtInName": builtin::is_on(store, &item.skill.name)
             })
         })
         .collect();
@@ -1741,6 +1748,11 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
         "skills": skill_views,
         "skillArchive": skill_archive,
         "addedSkills": added,
+        "builtInSkills": if agent.is_some() {
+            Vec::new()
+        } else {
+            builtin::list(store, &skills.iter().map(|skill| skill.name.clone()).collect::<Vec<_>>())
+        },
         "maintenanceFailure": if agent.is_some() {
             Value::Null
         } else {
@@ -3221,6 +3233,13 @@ mod tests {
         )
     }
 
+    fn without_built_in(store: &Store) -> Vec<Value> {
+        skills::index(store)
+            .into_iter()
+            .filter(|row| row.get("builtIn") != Some(&json!(true)))
+            .collect()
+    }
+
     fn keep_as_is() -> impl Fn(&str, &str, &str, bool) -> skills::Prepared {
         |_, description, body, _| Ok(Some((description.to_string(), body.to_string())))
     }
@@ -3357,6 +3376,71 @@ mod tests {
             &keep_as_is(),
         );
         assert_eq!(refused.err().unwrap().reason, "owner_edited");
+    }
+
+    #[test]
+    fn a_built_in_skill_turns_off_and_copies_to_one_the_owner_can_change() {
+        let (store, live, runtime) = env();
+        let view = call(&store, &live, &runtime, "GET", "/api/memory", json!({})).body;
+        assert_eq!(
+            view["builtInSkills"].as_array().unwrap().len(),
+            builtin::all().len()
+        );
+        assert!(view["builtInSkills"][0]["enabled"].as_bool().unwrap());
+        let first = view["builtInSkills"][0].clone();
+        let copy = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills",
+            json!({ "title": format!("{} copy", text(&first, "name")), "description": text(&first, "description"), "body": text(&first, "body") }),
+        );
+        assert_eq!(copy.status, 200, "{}", copy.body);
+        assert_eq!(copy.body["skills"][0]["body"], first["body"]);
+        let taken = call(
+            &store,
+            &live,
+            &runtime,
+            "POST",
+            "/api/memory/skills",
+            json!({ "title": text(&first, "name"), "description": "Mine", "body": "1. Do it." }),
+        );
+        assert_eq!(taken.status, 409);
+        let path = format!("/api/memory/builtin-skills/{}", text(&first, "name"));
+        let off = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            &path,
+            json!({ "enabled": false }),
+        );
+        assert!(!off.body["builtInSkills"][0]["enabled"].as_bool().unwrap());
+        assert_eq!(
+            call(
+                &store,
+                &live,
+                &runtime,
+                "PUT",
+                &path,
+                json!({ "enabled": "no" })
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            call(
+                &store,
+                &live,
+                &runtime,
+                "PUT",
+                "/api/memory/builtin-skills/pay-bills",
+                json!({ "enabled": true })
+            )
+            .status,
+            404
+        );
     }
 
     #[test]
@@ -3571,6 +3655,136 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_saved_skill_named_like_a_built_in_shows_once_and_an_archived_one_comes_back_renamed_or_after_the_built_in_is_off()
+     {
+        let (store, live, runtime) = env();
+        seed_skill(&store, "morning-brief", &stamp(1), true, "1. mine");
+        let named = |rows: &[Value]| {
+            rows.iter()
+                .filter(|row| text(row, "name") == "morning-brief")
+                .count()
+        };
+        assert_eq!(named(&skills::index(&store)), 1);
+        assert!(
+            !skills::index(&store)
+                .iter()
+                .any(|row| text(row, "name") == "morning-brief"
+                    && row.get("builtIn") == Some(&json!(true)))
+        );
+        let view = call(&store, &live, &runtime, "GET", "/api/memory", json!({}));
+        let shown = |key: &str| named(view.body[key].as_array().unwrap());
+        assert_eq!((shown("skills"), shown("builtInSkills")), (1, 0));
+
+        store.delete(MEMORY_SKILLS, "morning-brief");
+        let archived_at = stamp(30);
+        store
+            .put(
+                MEMORY_SKILL_ARCHIVE,
+                &archived_skill_key("morning-brief", &archived_at),
+                &json!({
+                    "owner": OWNER,
+                    "name": "morning-brief",
+                    "description": "Use when testing",
+                    "body": "1. mine",
+                    "learned": stamp(1),
+                    "updated": stamp(1),
+                    "archived": archived_at
+                }),
+            )
+            .unwrap();
+        let restore = |extra: Value| {
+            let mut body = json!({ "name": "morning-brief", "archived": archived_at });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            call(
+                &store,
+                &live,
+                &runtime,
+                "POST",
+                "/api/memory/skill-archive/restore",
+                body,
+            )
+        };
+        let listed = call(&store, &live, &runtime, "GET", "/api/memory", json!({}));
+        assert_eq!(listed.body["skillArchive"][0]["builtInName"], json!(true));
+        let blocked = restore(json!({}));
+        assert_eq!(blocked.status, 409);
+        assert!(
+            blocked.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("Turn that built-in skill off")
+        );
+        assert_eq!(restore(json!({ "as": "morning-brief" })).status, 409);
+        let renamed = restore(json!({ "as": "My morning brief" }));
+        assert_eq!(renamed.status, 200, "{:?}", renamed.body);
+        assert!(
+            renamed.body["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|skill| skill["name"] == json!("my-morning-brief"))
+        );
+        assert!(renamed.body["skillArchive"].as_array().unwrap().is_empty());
+
+        store
+            .put(
+                MEMORY_SKILL_ARCHIVE,
+                &archived_skill_key("morning-brief", &archived_at),
+                &json!({
+                    "owner": OWNER,
+                    "name": "morning-brief",
+                    "description": "Use when testing",
+                    "body": "1. mine",
+                    "learned": stamp(1),
+                    "updated": stamp(1),
+                    "archived": archived_at
+                }),
+            )
+            .unwrap();
+        let off = call(
+            &store,
+            &live,
+            &runtime,
+            "PUT",
+            "/api/memory/builtin-skills/morning-brief",
+            json!({ "enabled": false }),
+        );
+        assert_eq!(off.status, 200);
+        let back = restore(json!({}));
+        assert_eq!(back.status, 200, "{:?}", back.body);
+        assert_eq!(named(&skills::index(&store)), 1);
+    }
+
+    #[test]
+    fn the_prompt_lists_every_owner_skill_before_all_the_built_in_ones() {
+        let (store, _live, _runtime) = env();
+        for index in 0..60 {
+            seed_skill(
+                &store,
+                &format!("zz-skill-{index:02}"),
+                &stamp(index),
+                false,
+                "1. mine",
+            );
+        }
+        let section = crate::api::bots::skills_section(&store).unwrap();
+        let built_in_at = section.find("Built in:").unwrap();
+        for index in 0..60 {
+            let at = section.find(&format!("zz-skill-{index:02}:")).unwrap();
+            assert!(at < built_in_at, "{index}");
+        }
+        for skill in builtin::all() {
+            let at = section.find(&format!("\n{}: ", skill.name)).unwrap();
+            assert!(at > built_in_at, "{}", skill.name);
+        }
+        let rows = skills::index(&store);
+        assert_eq!(rows.len(), 60 + builtin::all().len());
+        assert!(rows[..60].iter().all(|row| row.get("builtIn").is_none()));
     }
 
     #[test]
@@ -3984,11 +4198,11 @@ mod tests {
             .ok()
             .unwrap();
         assert!(draft.message.contains("Add this skill?"));
-        assert!(skills::index(&store).is_empty());
+        assert!(without_built_in(&store).is_empty());
         let action = draft.action.clone();
         let done = added::execute_approved(&store, &action).unwrap();
         assert_eq!(done["status"], json!("added"));
-        assert_eq!(skills::index(&store)[0]["name"], json!("water-plants"));
+        assert_eq!(without_built_in(&store)[0]["name"], json!("water-plants"));
         assert_eq!(read_added_source(&store), "Pasted in chat");
         assert!(added::execute_approved(&store, &action).is_err());
         let forged = json!({ "draftId": action["draftId"], "hash": "0".repeat(64) });

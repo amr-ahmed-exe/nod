@@ -9,9 +9,9 @@ Conversation traces are a local development aid in this Rust build. Nod never se
 
 ## Turn traces on or off
 
-Set `NOD_DEVTOOLS` in the environment Nod starts from. Then open **Settings → Privacy & data** and turn on **Share conversation traces**.
+Set `NOD_DEVTOOLS` in the environment Nod starts from. Then open **Settings → Privacy & data** and turn on **Keep local traces**.
 
-- Without `NOD_DEVTOOLS`, the switch has no effect and `/api/traces` returns nothing.
+- Without `NOD_DEVTOOLS`, the switch is hidden and `/api/traces` returns nothing.
 - A source install or server reads the variable from its process environment. The desktop app reads it when it launches.
 - Turning the switch off stops new traces. Existing rows stay until they expire or you delete the database.
 

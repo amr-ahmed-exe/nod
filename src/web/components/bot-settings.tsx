@@ -27,6 +27,7 @@ import {
 } from './ui';
 import { Tabs } from './tabs';
 import { PanelWork, type WorkView } from './bot-work';
+import { RemoveBotDialog } from './remove-bot-dialog';
 
 const EmojiCatalog = lazy(() => import('./emoji-catalog'));
 const BotModel = lazy(() =>
@@ -761,6 +762,18 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   );
 }
 
+function RemoveBotLink({ bot }: { bot: Bot }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="panel-remove" onClick={() => setOpen(true)}>
+        Remove {bot.name}
+      </button>
+      {open && <RemoveBotDialog bot={bot} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function BotPanelContent({
   bot,
   tasks,
@@ -849,6 +862,7 @@ export function BotPanelContent({
                 <AdvancedRow key={bot.id} bot={bot} />
               </div>
             </div>
+            <RemoveBotLink key={bot.id} bot={bot} />
           </>
         ) : (
           <>

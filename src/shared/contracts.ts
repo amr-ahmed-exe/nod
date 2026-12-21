@@ -4,6 +4,7 @@ import type { TaskSuggestions } from './onboarding';
 import type { TrustBecause } from './trust';
 import type { AnswerChoices } from './answer-choices';
 import type { ModelIssue, ModelSelection, WorkKind } from './models';
+import type { ModelNote } from './model-health';
 import type { Bot } from './bots';
 export type TurnStatus = 'queued' | 'running' | 'succeeded' | 'waiting' | 'failed' | 'cancelled';
 export interface Artifact {
@@ -32,7 +33,20 @@ export type AgentReactionResult =
       status: 'skipped';
       reason: 'already_reacted' | 'unavailable' | 'unsupported' | 'delivery_failed';
     };
+export interface PlanItem {
+  text: string;
+  status: 'open' | 'doing' | 'done' | 'blocked';
+}
+export interface Receipt {
+  line: string;
+  failed: number;
+  waiting: number;
+  items: Array<{ text: string; state: 'done' | 'failed' | 'waiting' }>;
+}
 export interface Message {
+  speakerBotId?: string | null;
+  speakerName?: string | null;
+  mentions?: BotMention[] | null;
   id: string;
   role: 'user' | 'assistant';
   text: string;
@@ -42,6 +56,9 @@ export interface Message {
   createdAt: string;
   attachments: Artifact[];
   presentation?: Presentation;
+  plan?: PlanItem[];
+  receipt?: Receipt;
+  modelNote?: ModelNote;
   streamId?: string | null;
   reaction?: MessageReaction | null;
   reactions?: Array<{ actor: 'user' | 'assistant'; reaction: MessageReaction }>;
@@ -59,6 +76,7 @@ export interface Message {
   };
   approval?: MessageApproval;
   cardAnswer?: true;
+  via?: string;
   cardChoice?: true;
   retryable?: boolean;
   work?: { kind: 'task' | 'schedule'; id: string; title: string; turnId?: string };
@@ -75,10 +93,11 @@ export interface MessageApproval {
   state: ApprovalState;
   failure?: string;
   title: string;
+  approve?: string;
   decline?: string;
   app: string;
   slug: string;
-  fields?: Array<{ label: string; value: string }>;
+  fields?: Array<{ label: string; value: string; more?: true }>;
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;
@@ -110,6 +129,7 @@ export interface Turn {
   createdAt: string;
   finishedAt?: string | null;
   error?: string | null;
+  resume?: string;
   botId?: string | null;
 }
 export interface Activity {
@@ -129,6 +149,7 @@ export interface Activity {
   runId?: string;
   scheduleId?: string;
   recent?: Array<{ id: string; summary: string; site: string | null }>;
+  plan?: PlanItem[];
 }
 export interface VaultLoginEntry {
   kind: 'login';
@@ -234,7 +255,9 @@ export interface Connection {
   name: string;
   logoUrl?: string;
   categories?: string[];
-  status: 'not_configured' | 'disconnected' | 'connected';
+  status: 'not_configured' | 'disconnected' | 'connected' | 'unsupported';
+  unsupportedReason?: string;
+  stale?: boolean;
   accountId?: string;
   connectionId?: string;
   direct?: boolean;
@@ -248,6 +271,7 @@ export interface Connection {
   supportsTriggers?: boolean;
   accessPaths?: Array<{ id: string; kind: 'http' | 'mcp' | 'browser' | 'cli'; endpoint: string }>;
   checkedAt?: string;
+  lastError?: string;
   browserUrl?: string;
 }
 export interface AppSetupStatus {
@@ -277,6 +301,7 @@ export interface AppState {
   eventRevision?: string;
   chatRecovery?: { turnId: string };
   chatClearedAt?: string;
+  language?: 'en' | 'ar';
   tasks?: Task[];
   rooms?: import('./rooms').Room[];
   bots?: Bot[];
@@ -318,7 +343,14 @@ export interface TaskWait {
   who: string;
   via: string;
 }
+export type BotMention = { botId: string; name: string; offset: number; displayOffset?: number };
 export interface Task {
+  delegation?: {
+    messageId: string;
+    resultId: string | null;
+    name: string;
+    parentId: string | null;
+  };
   id: string;
   title: string;
   doneWhen: string;
@@ -415,6 +447,7 @@ export interface ScheduleRun {
   messageText: string | null;
   attachmentMessageId: string | null;
   quiet?: boolean;
+  seen?: string | null;
   costUsd?: number | null;
 }
 export interface ScheduleHistory {
@@ -436,6 +469,8 @@ export interface Preferences {
   quietEnd: string;
   proactivePaused: boolean;
   localFilesEnabled: boolean;
+  commandsWithoutAsking?: boolean;
+  commandsAvailable?: boolean;
 }
 export type ChannelProvider = 'telegram' | 'whatsapp';
 export interface ChannelLinkStatus {

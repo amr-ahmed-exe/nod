@@ -1,6 +1,8 @@
+use super::text;
 use super::{
     Ctx, Reply, configuration, models_view, preferences_state, session_state, session_view,
 };
+use crate::db::Store;
 use crate::runtime::state::Phase;
 use crate::util::{local_zone, uuid};
 use serde_json::{Map, Value, json};
@@ -83,7 +85,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(Reply::ok(json!({ "ok": true })));
     }
     if method == "GET" && path == "/api/preferences" {
-        return Some(Reply::ok(preferences_state(ctx.store)));
+        return Some(Reply::ok(preferences_view(ctx.store)));
     }
     if method == "PATCH" && path == "/api/preferences" {
         return Some(preferences_update(ctx));
@@ -111,6 +113,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if method == "PUT" && path == "/api/models/backups" {
         return Some(model_backups(ctx));
+    }
+    if method == "POST" && path == "/api/models/health" {
+        return Some(model_health_check(ctx));
     }
     if method == "GET" && path == "/api/models/azure" {
         return Some(Reply::ok(json!({ "models": azure_models() })));
@@ -220,7 +225,11 @@ fn select_if_needed(
     connection_id: &str,
     models: &[crate::llm::ModelChoiceMeta],
 ) -> bool {
-    let Some(first) = models.first().filter(|_| !selection_works(state)) else {
+    let Some(first) = models
+        .iter()
+        .find(|model| model.purpose.is_none())
+        .filter(|_| !selection_works(state))
+    else {
         return false;
     };
     let effort = if first.efforts.is_empty() || first.efforts.contains(&"high") {
@@ -291,11 +300,14 @@ fn model_key(ctx: &Ctx) -> Reply {
 
     let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
 
-    let encrypted = match super::vault::encrypt_secret(&key) {
+    let connection_id = uuid();
+    let encrypted = match super::vault::encrypt_secret(
+        &super::vault::place(super::vault_key::MODELS, &connection_id, "keyEnc"),
+        &key,
+    ) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let connection_id = uuid();
     let mut state = super::models_state(ctx.store);
     let connection = json!({
         "id": connection_id,
@@ -348,11 +360,14 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
         Err(error) => return Reply::error(502, error),
     };
     let choices: Vec<Value> = models.iter().map(model_choice_json).collect();
-    let encrypted = match super::vault::encrypt_secret(&key) {
+    let connection_id = uuid();
+    let encrypted = match super::vault::encrypt_secret(
+        &super::vault::place(super::vault_key::MODELS, &connection_id, "keyEnc"),
+        &key,
+    ) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let connection_id = uuid();
     let label = url
         .split("//")
         .nth(1)
@@ -429,12 +444,32 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
             ));
         }
     }
-    for key in ["quietHoursEnabled", "localFilesEnabled", "proactivePaused"] {
+    for key in [
+        "quietHoursEnabled",
+        "localFilesEnabled",
+        "proactivePaused",
+        "commandsWithoutAsking",
+    ] {
         if patch.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(format!("{key} must be true or false."));
         }
     }
+    if patch.get("commandsWithoutAsking") == Some(&Value::Bool(true))
+        && !super::workspace_command::available()
+    {
+        return Err("Run commands without asking is not available on a self-hosted server, because a command there can use the internet and always needs a card.".to_string());
+    }
     Ok(())
+}
+
+fn preferences_view(store: &Store) -> Value {
+    let mut view = preferences_state(store);
+    let available = super::workspace_command::available();
+    view["commandsAvailable"] = Value::Bool(available);
+    if !available {
+        view["commandsWithoutAsking"] = Value::Bool(false);
+    }
+    view
 }
 
 fn preferences_update(ctx: &Ctx) -> Reply {
@@ -452,7 +487,7 @@ fn preferences_update(ctx: &Ctx) -> Reply {
     }
     ctx.store.set_setting("preferences", &current);
     ctx.refresh();
-    Reply::ok(current)
+    Reply::ok(preferences_view(ctx.store))
 }
 
 fn save_models(ctx: &Ctx, state: &Value) -> Reply {
@@ -461,21 +496,63 @@ fn save_models(ctx: &Ctx, state: &Value) -> Reply {
     Reply::ok(models_view(ctx.store))
 }
 
+fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
+    let connection_id = text(selection, "connectionId");
+    state
+        .get("connections")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|connection| text(connection, "id") == connection_id)
+        .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
+}
+
+fn unknown_choice(state: &Value, selection: &Value) -> Option<String> {
+    let connection_id = text(selection, "connectionId");
+    let model_id = text(selection, "modelId");
+    if connection_id.trim().is_empty() || model_id.trim().is_empty() {
+        return Some("Choose a model.".to_string());
+    }
+    let Some(connection) =
+        state
+            .get("connections")
+            .and_then(Value::as_array)
+            .and_then(|connections| {
+                connections
+                    .iter()
+                    .find(|connection| text(connection, "id") == connection_id)
+            })
+    else {
+        return Some(
+            "That connection is not set up. Choose a model from a connected provider.".to_string(),
+        );
+    };
+    let listed = connection
+        .get("models")
+        .and_then(Value::as_array)
+        .is_some_and(|models| models.iter().any(|model| text(model, "id") == model_id));
+    if listed {
+        None
+    } else {
+        Some(format!(
+            "{model_id} is not a model of {}. Choose a model from its list.",
+            text(connection, "label")
+        ))
+    }
+}
+
 fn model_selection(ctx: &Ctx) -> Reply {
     let selection = ctx
         .body
         .get("selection")
         .cloned()
         .unwrap_or_else(|| ctx.body.clone());
-    if selection
-        .get("connectionId")
-        .and_then(Value::as_str)
-        .is_none()
-        || selection.get("modelId").and_then(Value::as_str).is_none()
-    {
-        return Reply::error(400, "Choose a model.");
+    if let Some(reason) = unknown_choice(&super::resolved_models(ctx.store), &selection) {
+        return Reply::error(400, reason);
     }
     let mut state = super::models_state(ctx.store);
+    if let Some(reason) = cannot_chat(&state, &selection) {
+        return Reply::error(400, reason);
+    }
     state["selection"] = selection.clone();
     ctx.store.set_setting("models", &state);
     super::model_check::start(ctx.store, &selection);
@@ -498,6 +575,9 @@ fn model_routes(ctx: &Ctx) -> Reply {
         state["routes"] = json!({});
     }
     let route = ctx.body.get("route").cloned().unwrap_or(Value::Null);
+    if let Some(reason) = cannot_chat(&state, &route) {
+        return Reply::error(400, reason);
+    }
     state["routes"][lane.as_str()] = route;
     save_models(ctx, &state)
 }
@@ -507,13 +587,38 @@ fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
         "id": choice.id,
         "name": choice.name,
         "efforts": choice.efforts,
-        "images": choice.images,
         "contextWindow": choice.context_window
     });
+    if let Some(vision) = choice.vision {
+        item["vision"] = json!(vision);
+    }
+    if let Some(purpose) = choice.purpose {
+        item["purpose"] = json!(purpose);
+    }
     if let Some(pricing) = &choice.pricing {
         item["pricing"] = pricing.clone();
     }
     item
+}
+
+fn model_health_check(ctx: &Ctx) -> Reply {
+    let connection_id = text(&ctx.body, "connectionId");
+    let model_id = text(&ctx.body, "modelId");
+    if connection_id.is_empty() || model_id.is_empty() {
+        return Reply::error(400, "Choose a model to check.");
+    }
+    let model = super::model_health::key(&connection_id, &model_id);
+    let error = super::model_health::check(ctx.store, ctx.live, &connection_id, &model_id).err();
+    if let Some(connection) = super::models_internal(ctx.store)
+        .get("connections")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().find(|item| text(item, "id") == connection_id))
+    {
+        super::model_load::refresh(connection);
+    }
+    let mut state = models_view(ctx.store);
+    state["checked"] = json!({ "key": model, "error": error });
+    Reply::ok(state)
 }
 
 fn model_backups(ctx: &Ctx) -> Reply {
@@ -538,6 +643,9 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(reason) = cannot_chat(&state, item) {
+            return Reply::error(400, reason);
+        }
         if seen.insert(format!("{conn_id}:{model_id}")) {
             cleaned.push(item.clone());
         }
@@ -847,6 +955,7 @@ mod tests {
         assert!(validate_preferences_patch(&json!({ "quietHoursEnabled": "yes" })).is_err());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": false })).is_ok());
         assert!(validate_preferences_patch(&json!({ "localFilesEnabled": 0 })).is_err());
+        assert!(validate_preferences_patch(&json!({ "commandsWithoutAsking": "yes" })).is_err());
         assert!(validate_preferences_patch(&json!([])).is_err());
         assert!(validate_preferences_patch(&json!({ "rules": "Apply when no luck." })).is_ok());
         assert!(validate_preferences_patch(&json!({ "rules": 5 })).is_err());
@@ -942,6 +1051,7 @@ mod tests {
             cache_read: 1_000_000,
             cache_write: 1_000_000,
             billed: None,
+            ..Default::default()
         };
         let costed = crate::prices::price_rounds(Some(&priced["pricing"]), &[round]).unwrap();
         assert_eq!(costed.usd, 13.5);
@@ -978,7 +1088,8 @@ mod tests {
             id: "new-model".to_string(),
             name: "New".to_string(),
             efforts: vec!["low", "medium"],
-            images: false,
+            vision: None,
+            purpose: None,
             context_window: 1000,
             pricing: None,
         }];
@@ -994,6 +1105,236 @@ mod tests {
         assert_eq!(
             state["selection"],
             json!({ "connectionId": "new", "modelId": "new-model", "effort": "low" })
+        );
+    }
+
+    #[test]
+    fn check_now_sends_one_tiny_request_and_reports_the_providers_reason() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&hits);
+        std::thread::spawn(move || {
+            while let Ok(Some(mut request)) = server.recv_timeout(std::time::Duration::from_secs(5))
+            {
+                let mut sink = String::new();
+                let _ = std::io::Read::read_to_string(request.as_reader(), &mut sink);
+                if !request.url().ends_with("/models/utilization") {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let _ = request.respond(
+                    tiny_http::Response::from_string(
+                        r#"{"error":{"message":"The server is overloaded or not ready yet."}}"#,
+                    )
+                    .with_status_code(tiny_http::StatusCode(503)),
+                );
+            }
+        });
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Busy",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let ctx = |body: Value| Ctx {
+            method: "POST",
+            path: "/api/models/health",
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        };
+        assert_eq!(handle(&ctx(json!({}))).unwrap().status, 400);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let reply = handle(&ctx(json!({ "connectionId": "conn", "modelId": "m" }))).unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(hits.load(std::sync::atomic::Ordering::SeqCst) <= 2);
+        let health = &reply.body["health"]["conn:m"];
+        assert_eq!(health["status"], "capacity");
+        assert_eq!(health["kind"], "at_capacity");
+        assert!(health["reason"].as_str().unwrap().contains("overloaded"));
+        assert!(
+            reply.body["checked"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("overloaded")
+        );
+        assert!(reply.body["connections"][0].get("key").is_none());
+    }
+
+    #[test]
+    fn a_check_that_succeeds_is_recorded_in_the_usage_ledger() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok(Some(mut request)) = server.recv_timeout(std::time::Duration::from_secs(10)) {
+                let mut sink = String::new();
+                let _ = std::io::Read::read_to_string(request.as_reader(), &mut sink);
+                let body = json!({
+                    "choices": [{ "message": { "content": "ok" } }],
+                    "usage": { "prompt_tokens": 12, "completion_tokens": 2 }
+                });
+                let header =
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = request.respond(
+                    tiny_http::Response::from_string(body.to_string()).with_header(header),
+                );
+            }
+        });
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Fine",
+                    "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                    "models": [{ "id": "m", "name": "M", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        let live = Arc::new(crate::server::Live::default());
+        crate::api::model_health::check(&store, &live, "conn", "m").unwrap();
+        let rows: Vec<Value> = store
+            .all("usage_entries")
+            .into_iter()
+            .filter(|row| row["source"] == "model_check")
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["status"], "succeeded");
+        assert_eq!(store.health.view_of(&store, "conn:m")["status"], "fast");
+    }
+
+    fn models_call(
+        store: &Arc<Store>,
+        method: &'static str,
+        path: &'static str,
+        body: Value,
+    ) -> Reply {
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let ctx = Ctx {
+            method,
+            path,
+            query: &query,
+            body,
+            body_bytes: &[],
+            content_type: "application/json",
+            store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        };
+        handle(&ctx).expect("handled")
+    }
+
+    #[test]
+    fn an_empty_or_unknown_connection_or_model_is_refused_and_the_stored_selection_stays() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        let kept = json!({ "connectionId": "conn", "modelId": "chat", "effort": "off" });
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Provider",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [{ "id": "chat", "name": "Chat", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": kept.clone(),
+                "routes": {}
+            }),
+        );
+        for (connection, model) in [
+            ("conn", ""),
+            ("conn", "  "),
+            ("", "chat"),
+            ("conn", "missing"),
+            ("gone", "chat"),
+        ] {
+            let body = json!({ "connectionId": connection, "modelId": model, "effort": "off" });
+            let refused = models_call(&store, "PUT", "/api/models/selection", body);
+            assert_eq!(refused.status, 400, "{connection}/{model}");
+            assert!(
+                refused.body["error"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+        }
+        let absent = models_call(&store, "PUT", "/api/models/selection", json!({}));
+        assert_eq!(absent.status, 400);
+        assert_eq!(store.setting("models").unwrap()["selection"], kept);
+        let state = crate::api::resolved_models(&store);
+        assert!(unknown_choice(&state, &kept).is_none());
+        assert!(unknown_choice(&state, &crate::api::demo_selection()).is_none());
+    }
+
+    #[test]
+    fn a_model_that_cannot_chat_is_refused_as_the_chat_model_a_backup_and_a_route() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Provider",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [
+                        { "id": "chat", "name": "Chat", "efforts": ["off"] },
+                        { "id": "d3", "name": "d3", "efforts": ["off"], "purpose": "decision" }
+                    ], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "chat", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        let wrong = json!({ "connectionId": "conn", "modelId": "d3", "effort": "off" });
+        let reason = "d3 is a decision or classifier model and cannot chat. Choose a chat model.";
+        let chosen = models_call(&store, "PUT", "/api/models/selection", wrong.clone());
+        assert_eq!(chosen.status, 400);
+        assert_eq!(chosen.body["error"], reason);
+        let backup = models_call(
+            &store,
+            "PUT",
+            "/api/models/backups",
+            json!({ "backups": [wrong.clone()] }),
+        );
+        assert_eq!(backup.status, 400);
+        let route = models_call(
+            &store,
+            "PUT",
+            "/api/models/routes",
+            json!({ "lane": "schedule", "route": wrong }),
+        );
+        assert_eq!(route.status, 400);
+        let fine = json!({ "connectionId": "conn", "modelId": "chat", "effort": "off" });
+        assert_eq!(
+            models_call(
+                &store,
+                "PUT",
+                "/api/models/backups",
+                json!({ "backups": [fine] })
+            )
+            .status,
+            200
+        );
+        assert_eq!(
+            store.setting("models").unwrap()["selection"]["modelId"],
+            "chat"
         );
     }
 }

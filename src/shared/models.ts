@@ -1,3 +1,5 @@
+import type { ModelHealth, ModelHealthRule } from './model-health.ts';
+
 export const apiKeyModelProviders = [
   'openai',
   'anthropic',
@@ -90,7 +92,8 @@ export interface ModelChoice {
   id: string;
   name: string;
   efforts: ModelEffort[];
-  images: boolean;
+  vision?: boolean;
+  purpose?: string;
   audio?: boolean;
   textModelName?: string;
   contextWindow: number;
@@ -326,7 +329,22 @@ export interface ModelIssue {
   reason: string;
 }
 
+export interface ModelSight {
+  sees: boolean;
+  how: 'listed' | 'tested' | 'used' | 'refused';
+}
+
+export interface ModelLoad {
+  percent: number | null;
+  state: 'idle' | 'busy' | 'full' | 'unknown';
+}
+
 export interface ModelsResponse {
+  health?: Record<string, ModelHealth>;
+  healthRule?: ModelHealthRule;
+  sight?: Record<string, ModelSight>;
+  load?: Record<string, ModelLoad>;
+  checked?: { key: string; error: string | null };
   connections: ModelConnection[];
   selection: ModelSelection | null;
   selectionIssue?: ModelIssue;
@@ -334,6 +352,7 @@ export interface ModelsResponse {
   selectionAlternative?: ModelSelection;
   routes: ModelRoutes;
   backups: ModelSelection[];
+  limitNote?: string;
   light: ModelSelection | null;
   unpricedPreparationModel?: string;
 }

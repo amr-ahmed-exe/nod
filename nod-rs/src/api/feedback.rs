@@ -2247,6 +2247,7 @@ fn report_redactor(store: &Store, owner: &str) -> Redactor {
     }
     for name in [
         "NOD_VAULT_KEY",
+        "NOD_NEW_VAULT_KEY",
         "NOD_AUTH_TOKEN",
         "NOD_TRACES_TOKEN",
         "NOD_FEEDBACK_TOKEN",
@@ -2499,7 +2500,7 @@ fn model_connections(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
                             json!({
                                 "id": model_identifier(model.get("id").and_then(Value::as_str)),
                                 "contextWindow": amount(model.get("contextWindow").and_then(Value::as_f64)),
-                                "images": model.get("images").and_then(Value::as_bool).unwrap_or(false),
+                                "images": model.get("vision").and_then(Value::as_bool).unwrap_or(false),
                                 "efforts": model
                                     .get("efforts")
                                     .and_then(Value::as_array)

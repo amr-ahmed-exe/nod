@@ -315,7 +315,12 @@ pub(crate) fn redactor(store: &Store) -> Redactor {
             }
         }
     }
-    for name in ["NOD_VAULT_KEY", "NOD_AUTH_TOKEN", "NOD_TRACES_TOKEN"] {
+    for name in [
+        "NOD_VAULT_KEY",
+        "NOD_NEW_VAULT_KEY",
+        "NOD_AUTH_TOKEN",
+        "NOD_TRACES_TOKEN",
+    ] {
         if let Ok(value) = std::env::var(name) {
             redactor = redactor.secret(value);
         }

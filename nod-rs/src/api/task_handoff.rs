@@ -1,4 +1,4 @@
-use super::{bots, chat, pages, text, usage};
+use super::{bots, chat, delegation, pages, text, usage};
 use crate::db::Store;
 use crate::llm::{Pause, ToolExecResult, ToolSpec};
 use crate::server::Live;
@@ -9,12 +9,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 
-const TITLE_CHARS: usize = 120;
+pub(super) const TITLE_CHARS: usize = 120;
 const TEXT_CHARS: usize = 600;
-const BRIEF_CHARS: usize = 8_000;
+pub(super) const BRIEF_CHARS: usize = 8_000;
 const BRIEF_GAP: &str = "\n[Part of this brief was left out to make room for newer replies.]\n";
 const RESULT_CHARS: usize = 12_000;
-const OPEN_LIMIT: usize = 12;
+pub(super) const OPEN_LIMIT: usize = 12;
 const MAX_WORKERS: usize = 3;
 const ALLOWED_AFTER_HANDOFF: [&str; 6] = [
     "task",
@@ -64,7 +64,7 @@ pub fn allowed_after_handoff(tool: &str) -> bool {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "task".to_string(),
-        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission. nextCheck (an ISO time with offset) wakes the task for one planned check; it grants no permission. reply with retry true reopens the one task whose result is the latest message, only when the owner asked to try it again.".to_string(),
+        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission. nextCheck (an ISO time with offset) wakes the task for one planned check; it grants no permission. reply with retry true reopens the one task whose result is the latest message, only when the owner asked to try it again. In the main chat, stop with botId stops every open task of that bot, such as when the owner says to stop one bot.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -83,6 +83,7 @@ pub fn spec() -> ToolSpec {
                 "nextCheck": { "type": "string", "description": "ISO time with offset for one planned check; an empty string clears it" },
                 "request": { "type": "string" },
                 "retry": { "type": "boolean" },
+                "botId": { "type": "string", "description": "With stop: a bot id, name or handle; stops all of that bot's open tasks" },
                 "result": { "type": "string" }
             },
             "required": ["action"]
@@ -144,7 +145,7 @@ fn reply(value: Value) -> ToolExecResult {
     }
 }
 
-fn clip(value: &str, limit: usize) -> String {
+pub(super) fn clip(value: &str, limit: usize) -> String {
     value.trim().chars().take(limit).collect()
 }
 
@@ -166,7 +167,7 @@ fn owned(task: &Value) -> bool {
         .is_none_or(|owner| owner == super::OWNER)
 }
 
-fn open_tasks(store: &Store) -> Vec<Value> {
+pub(super) fn open_tasks(store: &Store) -> Vec<Value> {
     store
         .matching_field("tasks", "state", &["open".to_string()])
         .into_iter()
@@ -304,6 +305,7 @@ pub struct Call<'a> {
     pub thread: &'a str,
     pub bot_id: &'a str,
     pub owner_prompt: &'a str,
+    pub limited: bool,
     pub args: &'a Value,
 }
 
@@ -426,6 +428,10 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         "createdAt": now,
         "updatedAt": now
     });
+    let mut task = task;
+    if call.limited {
+        task["limited"] = json!(true);
+    }
     let turn = json!({
         "id": turn_id,
         "owner": super::OWNER,
@@ -444,7 +450,13 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         call.store.delete("tasks", &id);
         return error(failure);
     }
-    if let Err(failure) = call.store.put("turns", &turn_id, &turn) {
+    if let Err(failure) = super::phone_turn::create_turn(
+        call.store,
+        turn,
+        super::phone_turn::Origin::Work {
+            limited: call.limited,
+        },
+    ) {
         call.store.delete("tasks", &id);
         call.store.delete("messages", &message_id);
         return error(failure);
@@ -629,16 +641,27 @@ fn finish(call: &Call<'_>) -> ToolExecResult {
 fn close_task(store: &Store, live: &Live, id: &str, result: &str) -> Result<(), String> {
     let mut task = find_open(store, id)?;
     let message_id = uuid();
+    let main_result = delegation::is_delegated(&task).then(uuid);
     let now = iso_now();
     let open = task.clone();
     task["state"] = json!("done");
     task["nextCheck"] = Value::Null;
     task["result"] = json!(clip(result, TEXT_CHARS));
     task["finishMessageId"] = json!(message_id);
+    if let Some(copy) = &main_result {
+        task["mainResultId"] = json!(copy);
+    }
     task["closedAt"] = json!(now);
     task["updatedAt"] = json!(now);
     store.save_changes("tasks", id, &open, &task)?;
-    if let Err(failure) = write_task_message(store, &task, &message_id, result, &now) {
+    if let Err(failure) = write_task_message(
+        store,
+        &task,
+        &message_id,
+        main_result.as_deref(),
+        result,
+        &now,
+    ) {
         let _ = store.save_changes("tasks", id, &task, &open);
         return Err(failure);
     }
@@ -651,35 +674,41 @@ fn write_task_message(
     store: &Store,
     task: &Value,
     message_id: &str,
+    main_copy: Option<&str>,
     body: &str,
     now: &str,
 ) -> Result<(), String> {
     let bot = bots::get_bot(store, &text(task, "botId"));
-    store.put(
-        "messages",
-        message_id,
-        &json!({
-            "id": message_id,
-            "owner": super::OWNER,
-            "threadId": text(task, "threadId"),
-            "botId": text(task, "botId"),
-            "botName": bot.as_ref().map(|bot| text(bot, "name")).unwrap_or_default(),
-            "botRole": bot.as_ref().map(|bot| text(bot, "role")).unwrap_or_default(),
-            "role": "assistant",
-            "text": body,
-            "processSteps": [],
-            "taskId": text(task, "id"),
-            "createdAt": now,
-            "attachments": [],
-            "reaction": Value::Null
-        }),
-    )
+    let mut message = json!({
+        "id": message_id,
+        "owner": super::OWNER,
+        "threadId": text(task, "threadId"),
+        "botId": text(task, "botId"),
+        "botName": bot.as_ref().map(|bot| text(bot, "name")).unwrap_or_default(),
+        "botRole": bot.as_ref().map(|bot| text(bot, "role")).unwrap_or_default(),
+        "role": "assistant",
+        "text": body,
+        "processSteps": [],
+        "taskId": text(task, "id"),
+        "createdAt": now,
+        "attachments": [],
+        "reaction": Value::Null
+    });
+    let Some(copy) = main_copy else {
+        return store.put("messages", message_id, &message);
+    };
+    message["quiet"] = json!(true);
+    store.put("messages", message_id, &message)?;
+    delegation::mirror(store, task, copy, body, now).inspect_err(|_| {
+        store.delete("messages", message_id);
+    })
 }
 
-fn post_task_message(store: &Store, task: &Value, body: &str) {
+pub(super) fn post_task_message(store: &Store, task: &Value, body: &str) {
     let id = uuid();
     let body = clip(body, RESULT_CHARS);
-    if write_task_message(store, task, &id, &body, &iso_now()).is_ok() {
+    let copy = delegation::is_delegated(task).then(uuid);
+    if write_task_message(store, task, &id, copy.as_deref(), &body, &iso_now()).is_ok() {
         super::channels::queue_proactive(store, &id, &body);
     }
 }
@@ -814,6 +843,9 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         };
         task["brief"] = json!(with_note(&text(&task, "brief"), &note));
         task["updatedAt"] = json!(iso_now());
+        if call.limited {
+            task["limited"] = json!(true);
+        }
         if busy {
             let earlier = text(&task, PENDING_REPLY);
             task[PENDING_REPLY] = json!(format!("{earlier}\n{request}").trim());
@@ -884,7 +916,28 @@ pub fn stop_task(store: &Store, id: &str) {
     }
 }
 
+fn stop_bot(call: &Call<'_>, who: &str) -> ToolExecResult {
+    if !text(call.args, "id").trim().is_empty() {
+        return error("Stop a task by its id or a bot's tasks by botId, not both.");
+    }
+    if call.bot_id != bots::MAIN_BOT_ID {
+        return error("Only the main chat can stop a bot's tasks by botId.");
+    }
+    let Some(bot) = delegation::bot_named(call.store, who) else {
+        return error(format!(
+            "No bot has the id, name or handle {}.",
+            clip(who, 80)
+        ));
+    };
+    let stopped = delegation::stop_bot(call.store, call.live, &text(&bot, "id"));
+    reply(json!({ "ok": true, "stopped": stopped }))
+}
+
 fn stop(call: &Call<'_>) -> ToolExecResult {
+    let who = text(call.args, "botId");
+    if !who.trim().is_empty() {
+        return stop_bot(call, &who);
+    }
     let id = text(call.args, "id");
     let targets: Vec<String> = if id.trim().is_empty() {
         open_tasks(call.store)
@@ -944,9 +997,10 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             }
         };
         let stopped = if capped {
-            Some(format!(
-                "is still open. It stopped planning checks after {MAX_PLANNED_WAKES} in a row; reply to continue."
-            ))
+            Some(
+                super::owner_language::of_task(store, &task)
+                    .say("task.capped", &[("count", &MAX_PLANNED_WAKES.to_string())]),
+            )
         } else {
             check_in
         };
@@ -1024,11 +1078,11 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
 
 fn fail_turn(store: &Store, task: &Value, turn: &Value, failure: &str) {
     settle_turn(store, turn, "failed", Some(failure));
-    let reason = super::schedules::redact_failure(failure);
-    let body = format!(
-        "\u{201c}{}\u{201d} didn't finish. {}",
-        text(task, "title"),
-        reason.trim()
+    let lang = super::owner_language::of_task(store, task);
+    let reason = lang.localize(&super::schedules::redact_failure(failure));
+    let body = lang.say(
+        "task.failed",
+        &[("title", &text(task, "title")), ("reason", reason.trim())],
     );
     post_task_message(store, task, &body);
 }
@@ -1077,7 +1131,8 @@ fn run_once(
     prompt: &str,
     system: &str,
 ) -> Result<String, Halt> {
-    let model = super::schedule_runner::work_route_model(store);
+    let (bot_model, bot_backups) = delegation::model(store, task);
+    let model = bot_model.or_else(|| super::schedule_runner::work_route_model(store));
     let run = chat::run_agent_with_tools(
         store,
         live,
@@ -1090,7 +1145,7 @@ fn run_once(
         false,
         prompt,
         model.as_ref(),
-        None,
+        bot_backups.as_deref(),
         Some(system),
         history,
         |_| {},
@@ -1121,7 +1176,7 @@ fn run_once(
     Ok(trimmed.to_string())
 }
 
-fn run_turn(store: &Store, live: &Live, turn: &Value) {
+pub(super) fn run_turn(store: &Store, live: &Live, turn: &Value) {
     let turn_id = text(turn, "id");
     take_pending_reply(store, &text(turn, "taskId"));
     let Some(task) = store
@@ -1238,10 +1293,8 @@ fn run_turn(store: &Store, live: &Live, turn: &Value) {
             post_task_message(
                 store,
                 &task,
-                &format!(
-                    "\u{201c}{}\u{201d} is still open, but its planned check ended with no result and no next check.",
-                    text(&task, "title")
-                ),
+                &super::owner_language::of_task(store, &task)
+                    .say("task.no_result", &[("title", &text(&task, "title"))]),
             );
             settle_turn(store, turn, "succeeded", None);
         }
@@ -1283,6 +1336,7 @@ mod tests {
             thread: "chat-thread",
             bot_id: bots::MAIN_BOT_ID,
             owner_prompt: "Research the flight options",
+            limited: false,
             args: &args,
         })
     }

@@ -1,4 +1,4 @@
-use super::{Ctx, Reply, preferences_state, text};
+use super::{Ctx, Reply, owner_language, preferences_state, text};
 use crate::runtime::confined::{self, WorkspaceError, WorkspaceRoot};
 use crate::util::{iso_now, sha256_hex, uuid};
 use serde_json::{Value, json};
@@ -149,6 +149,8 @@ const TRASH_LIMIT: usize = 200;
 const LIST_LIMIT: usize = 500;
 const MAX_PATH_CHARS: usize = 4_096;
 const KEEP_OUT_LIMIT: usize = 100;
+const ROOT_NAMES: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+const OUTSIDE_ROOTS: &str = "That path is outside Desktop, Documents and Downloads.";
 
 const IMPORT_TYPES: &[(&str, &str)] = &[
     ("png", "image/png"),
@@ -279,7 +281,7 @@ fn allowed_roots() -> Vec<PathBuf> {
     let Some(home) = home_directory() else {
         return Vec::new();
     };
-    ["Desktop", "Documents", "Downloads"]
+    ROOT_NAMES
         .iter()
         .filter_map(|name| {
             let p = home.join(name);
@@ -288,7 +290,7 @@ fn allowed_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_secret_name(name: &str) -> bool {
+pub(super) fn is_secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with('.')
         || SECRET_NAMES.iter().any(|secret| lower == *secret)
@@ -304,7 +306,7 @@ fn is_binary_name(name: &str) -> bool {
         .any(|suffix| lower.ends_with(&format!(".{suffix}")))
 }
 
-fn is_program_name(name: &str) -> bool {
+pub(super) fn is_program_name(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, suffix)| PROGRAM_SUFFIXES.contains(&suffix.to_ascii_lowercase().as_str()))
 }
@@ -399,29 +401,31 @@ fn shown_path(path: &Path) -> String {
     }
 }
 
-fn keep_out_root(home: &Path, requested: &str) -> Result<PathBuf, String> {
-    let requested = requested.trim();
-    if requested.is_empty() {
-        return Err("Name the folder to keep Nod out of.".to_string());
-    }
+fn local_path(
+    roots: &[PathBuf],
+    home: &Path,
+    requested: &str,
+    relative: &str,
+) -> Result<PathBuf, String> {
     if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
         return Err("That path is not valid.".to_string());
     }
-    let path = if requested.starts_with('~') {
-        expand_home(home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
+    let path = expand_home(home, requested);
     if !path.is_absolute() {
-        return Err("Use the full folder path.".to_string());
+        return Err(relative.to_string());
     }
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| "That folder no longer exists.".to_string())?;
-    if !canonical.is_dir() {
-        return Err("Keep out a folder, not a file.".to_string());
+    let under_root = !path.components().any(|part| part == Component::ParentDir)
+        && (roots
+            .iter()
+            .any(|root| inside(&path, root) || inside(&path, &canonical_or(root)))
+            || ROOT_NAMES.iter().any(|name| {
+                let plain = home.join(name);
+                inside(&path, &plain) && roots.contains(&canonical_or(&plain))
+            }));
+    if !under_root {
+        return Err(OUTSIDE_ROOTS.to_string());
     }
-    Ok(canonical)
+    Ok(path)
 }
 
 fn keep_out_directory(
@@ -430,17 +434,33 @@ fn keep_out_directory(
     home: &Path,
     requested: &str,
 ) -> Result<PathBuf, String> {
-    let canonical = keep_out_root(home, requested)?;
+    const ONLY_ROOTS: &str = "Only a folder in Desktop, Documents or Downloads can be kept out.";
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Err("Name the folder to keep Nod out of.".to_string());
+    }
     if roots.is_empty() {
         return Err("Local files are not available in this build.".to_string());
+    }
+    let path =
+        local_path(roots, home, requested, "Use the full folder path.").map_err(|error| {
+            if error == OUTSIDE_ROOTS {
+                ONLY_ROOTS.to_string()
+            } else {
+                error
+            }
+        })?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "That folder no longer exists.".to_string())?;
+    if !canonical.is_dir() {
+        return Err("Keep out a folder, not a file.".to_string());
     }
     if !roots
         .iter()
         .any(|root| inside(&canonical, &canonical_or(root)))
     {
-        return Err(
-            "Only a folder in Desktop, Documents or Downloads can be kept out.".to_string(),
-        );
+        return Err(ONLY_ROOTS.to_string());
     }
     if inside(&canonical, &canonical_or(data)) {
         return Err("Nod's own data folder is always kept out.".to_string());
@@ -474,6 +494,7 @@ fn reserved_windows_name(name: &str) -> bool {
 }
 
 fn save_name(name: &str) -> Result<(), String> {
+    super::card_text::refuse_hidden(name)?;
     if !usable_name(name) {
         return Err("That file name is not valid.".to_string());
     }
@@ -510,19 +531,12 @@ fn export_destination(
     if requested.is_empty() {
         return Err("Name where to save the file.".to_string());
     }
-    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
-        return Err("That path is not valid.".to_string());
-    }
-    let path = if requested.starts_with('~') {
-        expand_home(home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
-    if !path.is_absolute() {
-        return Err(
-            "Use the full path, starting with Desktop, Documents or Downloads.".to_string(),
-        );
-    }
+    let path = local_path(
+        roots,
+        home,
+        requested,
+        "Use the full path, starting with Desktop, Documents or Downloads.",
+    )?;
     let folder_request = path.is_dir();
     let name = if folder_request {
         source_name.to_string()
@@ -612,7 +626,7 @@ fn confine_under_roots(
         }
     }
     let Some((root, rel)) = matched else {
-        return Err("That path is outside Desktop, Documents and Downloads.".to_string());
+        return Err(OUTSIDE_ROOTS.to_string());
     };
     if inside(&compare_path, data) || inside(&compare_path, &canonical_or(data)) {
         return Err("Nod's own data folder is not open to the model.".to_string());
@@ -679,19 +693,12 @@ fn write_destination(
     if requested.is_empty() {
         return Err("Name the file to write.".to_string());
     }
-    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
-        return Err("That path is not valid.".to_string());
-    }
-    let path = if requested.starts_with('~') {
-        expand_home(home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
-    if !path.is_absolute() {
-        return Err(
-            "Use the full path, starting with Desktop, Documents or Downloads.".to_string(),
-        );
-    }
+    let path = local_path(
+        roots,
+        home,
+        requested,
+        "Use the full path, starting with Desktop, Documents or Downloads.",
+    )?;
     if path.is_dir() {
         return Err("Name a file, not a folder.".to_string());
     }
@@ -719,19 +726,12 @@ fn folder_destination(
     if requested.is_empty() {
         return Err("Name the folder to create.".to_string());
     }
-    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
-        return Err("That path is not valid.".to_string());
-    }
-    let path = if requested.starts_with('~') {
-        expand_home(home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
-    if !path.is_absolute() {
-        return Err(
-            "Use the full path, starting with Desktop, Documents or Downloads.".to_string(),
-        );
-    }
+    let path = local_path(
+        roots,
+        home,
+        requested,
+        "Use the full path, starting with Desktop, Documents or Downloads.",
+    )?;
     if fs::symlink_metadata(&path).is_ok() {
         return Err("There is already a file or folder with that name.".to_string());
     }
@@ -759,19 +759,12 @@ fn resolve(
     if requested.is_empty() {
         return Err("Name a file in Desktop, Documents or Downloads.".to_string());
     }
-    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
-        return Err("That path is not valid.".to_string());
-    }
-    let path = if requested.starts_with('~') {
-        expand_home(home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
-    if !path.is_absolute() {
-        return Err(
-            "Use the full path, starting from Desktop, Documents or Downloads.".to_string(),
-        );
-    }
+    let path = local_path(
+        roots,
+        home,
+        requested,
+        "Use the full path, starting from Desktop, Documents or Downloads.",
+    )?;
     let (ws_root, rel, resolved) = confine_under_roots(roots, keep_out, data, &path)?;
     if rel.is_empty() {
         ws_root
@@ -831,6 +824,7 @@ pub fn tool(
     args: &Value,
     files: &mut TurnFiles<'_>,
 ) -> crate::llm::ToolExecResult {
+    let lang = owner_language::of_thread(store, thread);
     if !matches!(
         name,
         "local_files_list"
@@ -886,7 +880,9 @@ pub fn tool(
             paths.push(shown.clone());
             store.set_setting(&keep_out_key(crate::api::OWNER), &json!(paths));
         }
-        files.notes.push(format!("Kept Nod out of \"{shown}\""));
+        files
+            .notes
+            .push(lang.say("localfiles.kept_out", &[("path", &shown)]));
         return crate::llm::ToolExecResult {
             content: json!({ "ok": true, "keptOut": shown }).to_string(),
             is_error: false,
@@ -940,11 +936,18 @@ pub fn tool(
                     let achieved = value.get("ok").and_then(Value::as_bool) == Some(true);
                     if achieved {
                         files.notes.push(if plan.source_name == plan.name {
-                            format!("Saved \"{}\" to \"{}\"", plan.source_name, plan.folder)
+                            lang.say(
+                                "localfiles.saved",
+                                &[("source", &plan.source_name), ("folder", &plan.folder)],
+                            )
                         } else {
-                            format!(
-                                "Saved \"{}\" as \"{}\" in \"{}\"",
-                                plan.source_name, plan.name, plan.folder
+                            lang.say(
+                                "localfiles.saved_as",
+                                &[
+                                    ("source", &plan.source_name),
+                                    ("name", &plan.name),
+                                    ("folder", &plan.folder),
+                                ],
                             )
                         });
                     }
@@ -957,18 +960,27 @@ pub fn tool(
             };
         }
         let title = if plan.source_name == plan.name {
-            format!("Save \"{}\" to \"{}\"", plan.source_name, plan.folder)
+            lang.say(
+                "localfiles.export.title",
+                &[("source", &plan.source_name), ("folder", &plan.folder)],
+            )
         } else {
-            format!(
-                "Save \"{}\" as \"{}\" in \"{}\"",
-                plan.source_name, plan.name, plan.folder
+            lang.say(
+                "localfiles.export.title_as",
+                &[
+                    ("source", &plan.source_name),
+                    ("name", &plan.name),
+                    ("folder", &plan.folder),
+                ],
             )
         };
-        let summary = format!(
-            "Copies \"{}\" ({} bytes) from this chat to \"{}\". The original stays in the chat, and Nod won't overwrite a file.",
-            plan.source_name,
-            plan.bytes.len(),
-            shown_path(&plan.target)
+        let summary = lang.say(
+            "localfiles.export.summary",
+            &[
+                ("source", &plan.source_name),
+                ("bytes", &plan.bytes.len().to_string()),
+                ("path", &shown_path(&plan.target)),
+            ],
         );
         *files.exports += 1;
         return request_approval(
@@ -1013,7 +1025,7 @@ pub fn tool(
                     if achieved {
                         files
                             .notes
-                            .push(format!("Created folder \"{}\"", plan.name));
+                            .push(lang.say("localfiles.folder.note", &[("name", &plan.name)]));
                     }
                     crate::llm::ToolExecResult {
                         content: value.to_string(),
@@ -1023,12 +1035,15 @@ pub fn tool(
                 Err(error) => refused(error),
             };
         }
-        let title = format!("Create folder \"{}\"", plan.name);
-        let summary = format!(
-            "Creates \"{}\" in \"{}\". Nothing is created until you allow it.",
-            plan.name, plan.folder
+        let title = lang.say("localfiles.folder.title", &[("name", &plan.name)]);
+        let summary = lang.say(
+            "localfiles.folder.summary",
+            &[("name", &plan.name), ("folder", &plan.folder)],
         );
-        let preview = format!("Folder:\n{}", shown_path(&plan.target));
+        let preview = lang.say(
+            "localfiles.folder.preview",
+            &[("path", &shown_path(&plan.target))],
+        );
         *files.changes += 1;
         return request_approval_with_preview(
             store,
@@ -1062,23 +1077,33 @@ pub fn tool(
             Err(error) => return refused(error),
         };
         let replaced = plan.before.is_some();
-        let title = if replaced {
-            format!("Replace \"{}\"", plan.name)
-        } else {
-            format!("Write \"{}\"", plan.name)
-        };
+        let title = lang.say(
+            if replaced {
+                "localfiles.write.title_replace"
+            } else {
+                "localfiles.write.title"
+            },
+            &[("name", &plan.name)],
+        );
         let summary = if replaced {
-            format!(
-                "Replaces \"{}\" in \"{}\" ({} bytes). Its current contents go to Trash first. The card shows the complete new text.",
-                plan.name, plan.folder, plan.before_size
+            lang.say(
+                "localfiles.write.summary_replace",
+                &[
+                    ("name", &plan.name),
+                    ("folder", &plan.folder),
+                    ("bytes", &plan.before_size.to_string()),
+                ],
             )
         } else {
-            format!(
-                "Creates \"{}\" in \"{}\". The card shows the complete text.",
-                plan.name, plan.folder
+            lang.say(
+                "localfiles.write.summary",
+                &[("name", &plan.name), ("folder", &plan.folder)],
             )
         };
-        let preview = format!("New text for \"{}\":\n\n{}", plan.name, plan.text);
+        let preview = lang.say(
+            "localfiles.write.preview",
+            &[("name", &plan.name), ("text", &plan.text)],
+        );
         let action = json!({
             "path": shown_path(&plan.target),
             "name": plan.name,
@@ -1119,12 +1144,11 @@ pub fn tool(
             Ok(plan) => plan,
             Err(error) => return refused(error),
         };
-        let title = format!("Edit \"{}\"", plan.name);
-        let summary = format!(
-            "Applies {} replacements to \"{}\" in \"{}\". The previous file goes to Trash first; the card shows the exact changes.",
+        let title = lang.say("localfiles.edit.title", &[("name", &plan.name)]);
+        let summary = lang.say_n(
+            "localfiles.edit.summary",
             plan.edits.len(),
-            plan.name,
-            plan.folder
+            &[("name", &plan.name), ("folder", &plan.folder)],
         );
         let action = json!({
             "path": shown_path(&plan.target),
@@ -1169,36 +1193,22 @@ pub fn tool(
         if trash_forbidden(owner_prompt) && owner_names_file(owner_prompt, &path) {
             return refused("The owner asked not to trash that file.");
         }
-        if trash_requested(owner_prompt) && owner_names_file(owner_prompt, &path) {
-            return match trash_file(store, &path.to_string_lossy()) {
-                Ok(value) => {
-                    let achieved = value.get("ok").and_then(Value::as_bool) == Some(true);
-                    if achieved {
-                        files.notes.push(format!("Moved \"{file_name}\" to Trash"));
-                    }
-                    crate::llm::ToolExecResult {
-                        content: value.to_string(),
-                        is_error: !achieved,
-                    }
-                }
-                Err(error) => refused(error),
-            };
-        }
-        let summary = format!(
-            "Moves \"{file_name}\" from \"{folder_name}\" to Nod's trash. It stays restorable in Settings until you delete it forever."
+        let summary = lang.say(
+            "localfiles.trash.summary",
+            &[("name", &file_name), ("folder", &folder_name)],
         );
         return request_approval_with_preview(
             store,
             thread,
             "local_file_trash",
-            &format!("Move \"{file_name}\" to Trash"),
+            &lang.say("localfiles.trash.title", &[("name", &file_name)]),
             &summary,
             json!({
                 "source": source,
                 "name": file_name
             }),
             "Nothing has been trashed yet. Ask the owner to approve the card.",
-            Some(&format!("File: {source}")),
+            Some(&lang.say("localfiles.trash.preview", &[("path", &source)])),
         );
     }
     if name == "local_files_move" {
@@ -1257,7 +1267,9 @@ pub fn tool(
                 Ok(value) => {
                     let achieved = value.get("ok").and_then(Value::as_bool) == Some(true);
                     if achieved {
-                        files.notes.push(format!("Moved \"{file_name}\""));
+                        files
+                            .notes
+                            .push(lang.say("localfiles.move.note", &[("name", &file_name)]));
                     }
                     crate::llm::ToolExecResult {
                         content: value.to_string(),
@@ -1267,14 +1279,22 @@ pub fn tool(
                 Err(error) => refused(error),
             };
         }
-        let summary = format!(
-            "Moves \"{file_name}\" from \"{source_folder}\" to \"{folder_name}\". Nothing is deleted; if \"{file_name}\" is already in \"{folder_name}\", Nod stops."
+        let summary = lang.say(
+            "localfiles.move.summary",
+            &[
+                ("name", &file_name),
+                ("from", &source_folder),
+                ("to", &folder_name),
+            ],
         );
         return request_approval_with_preview(
             store,
             thread,
             "local_file_move",
-            &format!("Move \"{file_name}\" to \"{folder_name}\""),
+            &lang.say(
+                "localfiles.move.title",
+                &[("name", &file_name), ("to", &folder_name)],
+            ),
             &summary,
             json!({
                 "source": source_path.to_string_lossy().to_string(),
@@ -1283,10 +1303,12 @@ pub fn tool(
                 "summary": summary
             }),
             "Nothing has moved yet. Ask the owner to approve the card.",
-            Some(&format!(
-                "File: {}\nTo: {}",
-                shown_path(&source_path),
-                shown_path(&destination_path)
+            Some(&lang.say(
+                "localfiles.move.preview",
+                &[
+                    ("source", &shown_path(&source_path)),
+                    ("destination", &shown_path(&destination_path)),
+                ],
             )),
         );
     }
@@ -1396,7 +1418,10 @@ fn copy_file(
     store.put("artifacts", &blob_id, &artifact)?;
     Ok((
         artifact,
-        format!("Copied \"{name}\" ({} bytes)", bytes.len()),
+        owner_language::of_thread(store, thread).say(
+            "localfiles.copied",
+            &[("name", &name), ("bytes", &bytes.len().to_string())],
+        ),
     ))
 }
 
@@ -1580,15 +1605,16 @@ pub fn move_file(
     destination: &str,
 ) -> Result<Value, String> {
     let home = home_directory().unwrap_or_default();
-    let source_input = if source.starts_with('~') {
-        expand_home(&home, source)
-    } else {
-        PathBuf::from(source)
-    };
+    let roots = allowed_roots();
+    let source_input = local_path(
+        &roots,
+        &home,
+        source,
+        "Use the full path, starting from Desktop, Documents or Downloads.",
+    )?;
     if fs::symlink_metadata(&source_input).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err("Move the file itself, not a link to it.".to_string());
     }
-    let roots = allowed_roots();
     let data = store.directory.clone();
     let keep_out: Vec<PathBuf> = kept_out_paths(store, crate::api::OWNER)
         .iter()
@@ -2062,11 +2088,12 @@ fn plan_edit(
         .iter()
         .map(|value| canonical_or(&expand_home(&home, value)))
         .collect();
-    let requested_path = if requested.starts_with('~') {
-        expand_home(&home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
+    let requested_path = local_path(
+        &roots,
+        &home,
+        requested,
+        "Use the full path, starting from Desktop, Documents or Downloads.",
+    )?;
     if fs::symlink_metadata(&requested_path).is_ok_and(|metadata| metadata.file_type().is_symlink())
     {
         return Err("Edit the file itself, not a link to it.".to_string());
@@ -2324,8 +2351,15 @@ fn request_approval_with_preview(
     note: &str,
     preview: Option<&str>,
 ) -> crate::llm::ToolExecResult {
+    let preview = preview.map(super::card_text::visible);
     match super::approvals::request_with_preview(
-        store, thread, kind, title, summary, action, preview,
+        store,
+        thread,
+        kind,
+        title,
+        &super::card_text::visible(summary),
+        action,
+        preview.as_deref(),
     ) {
         Ok(view) if text(&view, "status") == "pending" => crate::llm::ToolExecResult {
             content: json!({
@@ -2381,23 +2415,6 @@ fn trash_forbidden(prompt: &str) -> bool {
         "not move",
         "not put",
         "keep",
-    ]
-    .iter()
-    .any(|cue| lower.contains(cue))
-}
-
-fn trash_requested(prompt: &str) -> bool {
-    if trash_forbidden(prompt) {
-        return false;
-    }
-    let lower = prompt.to_ascii_lowercase();
-    [
-        "delete",
-        "trash",
-        "remove",
-        "get rid of",
-        "throw away",
-        "discard",
     ]
     .iter()
     .any(|cue| lower.contains(cue))
@@ -2473,12 +2490,13 @@ pub fn trash_file(store: &crate::db::Store, requested: &str) -> Result<Value, St
         return Err("Name a file to move to the trash.".to_string());
     }
     let home = home_directory().unwrap_or_default();
-    let source_input = if requested.starts_with('~') {
-        expand_home(&home, requested)
-    } else {
-        PathBuf::from(requested)
-    };
     let roots = allowed_roots();
+    let source_input = local_path(
+        &roots,
+        &home,
+        requested,
+        "Use the full path, starting from Desktop, Documents or Downloads.",
+    )?;
     let data = store.directory.clone();
     let keep_out: Vec<PathBuf> = kept_out_paths(store, crate::api::OWNER)
         .iter()
@@ -2948,26 +2966,27 @@ fn list_dir(ctx: &Ctx) -> Reply {
         .map(String::as_str)
         .filter(|p| !p.is_empty())
     {
-        let requested_path = if requested.starts_with('~') {
-            expand_home(&home, requested)
-        } else {
-            PathBuf::from(requested)
-        };
-        let (ws_root, rel, resolved) =
-            match confine_under_roots(&roots, &keep_out, &ctx.store.directory, &requested_path) {
-                Ok(triple) => triple,
-                Err(error) => {
-                    if error.contains("keeps Nod out") {
-                        return Reply::error(403, "This folder is kept out of local files.");
-                    }
-                    let status = if error.contains("no longer exists") {
-                        404
-                    } else {
-                        403
-                    };
-                    return Reply::error(status, &error);
+        let confined_path = local_path(
+            &roots,
+            &home,
+            requested,
+            "Use the full path, starting from Desktop, Documents or Downloads.",
+        )
+        .and_then(|path| confine_under_roots(&roots, &keep_out, &ctx.store.directory, &path));
+        let (ws_root, rel, resolved) = match confined_path {
+            Ok(triple) => triple,
+            Err(error) => {
+                if error.contains("keeps Nod out") {
+                    return Reply::error(403, "This folder is kept out of local files.");
                 }
-            };
+                let status = if error.contains("no longer exists") {
+                    404
+                } else {
+                    403
+                };
+                return Reply::error(status, &error);
+            }
+        };
         if resolved
             .file_name()
             .and_then(|n| n.to_str())
@@ -3119,11 +3138,15 @@ fn handle_keep_out(ctx: &Ctx, enabled: bool) -> Reply {
             return Reply::error(400, "Name the folder to let Nod into.");
         }
         let home = home_directory().unwrap_or_default();
-        let target_path = canonical_or(&expand_home(&home, target));
+        let target_path = local_path(&allowed_roots(), &home, target, "Use the full folder path.")
+            .ok()
+            .map(|path| canonical_or(&path));
         let mut paths = kept_out_paths(ctx.store, ctx.owner);
         paths.retain(|item| {
             !item.eq_ignore_ascii_case(target)
-                && canonical_or(&expand_home(&home, item)) != target_path
+                && target_path
+                    .as_ref()
+                    .is_none_or(|path| canonical_or(&expand_home(&home, item)) != *path)
         });
         ctx.store.set_setting(&key, &json!(paths));
         ctx.refresh();
@@ -3701,16 +3724,51 @@ mod tests {
 
         let scheduled = run("Please read invoice.txt.", false, true);
         assert!(
-            scheduled.contains("Only work the owner started"),
+            scheduled.contains("not one of the tools offered"),
             "{scheduled}"
         );
 
         store.set_setting("preferences", &json!({ "localFilesEnabled": false }));
         assert!(!names(true).iter().any(|name| name == "local_files_read"));
         let disabled = run("Please read invoice.txt.", true, false);
-        assert!(disabled.contains("off or unavailable"), "{disabled}");
+        assert!(
+            disabled.contains("not one of the tools offered"),
+            "{disabled}"
+        );
 
         drop(restore);
+    }
+
+    #[test]
+    fn network_device_and_escaping_paths_are_refused_before_any_file_access() {
+        let home = Home::new();
+        let roots = home.canonical();
+        for requested in [
+            r"\\nod-test.invalid\share\a.txt",
+            "//nod-test.invalid/share/a.txt",
+            r"\\?\UNC\nod-test.invalid\share\a.txt",
+            r"\\.\pipe\nod-test",
+            r"\??\UNC\nod-test.invalid\share",
+            &home.shown("Documents/../other/out.txt"),
+            &home.shown("other/out.txt"),
+        ] {
+            assert!(
+                local_path(&roots, &home.home, requested, "relative").is_err(),
+                "{requested}"
+            );
+            let kept = keep_out_directory(&roots, &home.data, &home.home, requested).unwrap_err();
+            assert!(
+                kept.starts_with("Only a folder") || kept.starts_with("Use the full"),
+                "{requested}: {kept}"
+            );
+        }
+        let canonical = home.home.join("Documents").canonicalize().unwrap();
+        for requested in [home.shown("Documents/a.txt"), shown_path(&canonical)] {
+            assert!(
+                local_path(&roots, &home.home, &requested, "relative").is_ok(),
+                "{requested}"
+            );
+        }
     }
 
     #[test]
@@ -4675,20 +4733,27 @@ mod tests {
         assert_eq!(denied.body["reason"], "keep it");
         assert!(home.home.join("Downloads/reject.txt").exists());
 
-        let covered = tool(
-            &store,
-            "thread-trash",
-            true,
-            "Please trash song.txt.",
-            "local_files_trash",
-            &json!({ "path": home.shown("Downloads/song.txt") }),
-            &mut files,
-        );
-        assert!(!covered.is_error, "{}", covered.content);
-        assert!(!home.home.join("Downloads/song.txt").exists());
-        assert_eq!(files.notes.len(), 1);
-        assert_eq!(trash_list(&store).len(), 1);
-        assert_eq!(trash_list(&store)[0]["folder"], json!("Downloads"));
+        fs::write(home.shown("Downloads/contacts.csv"), "name\nA\nA\n").unwrap();
+        for (prompt, name) in [
+            ("Please trash song.txt.", "song.txt"),
+            ("remove duplicates from contacts.csv", "contacts.csv"),
+        ] {
+            let asked = tool(
+                &store,
+                "thread-trash",
+                true,
+                prompt,
+                "local_files_trash",
+                &json!({ "path": home.shown(&format!("Downloads/{name}")) }),
+                &mut files,
+            );
+            assert!(!asked.is_error, "{}", asked.content);
+            let asked: Value = serde_json::from_str(&asked.content).unwrap();
+            assert_eq!(asked["status"], "approval_required", "{prompt}");
+            assert!(home.home.join("Downloads").join(name).exists(), "{prompt}");
+        }
+        assert_eq!(files.notes.len(), 0);
+        assert!(trash_list(&store).is_empty());
 
         let scheduled = tool(
             &store,
@@ -6523,5 +6588,23 @@ mod expand_home_tests {
             expand_home(Path::new("/home/owner"), "~/Downloads"),
             PathBuf::from("/home/owner/Downloads"),
         );
+    }
+}
+
+#[cfg(test)]
+mod hidden_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_file_name_with_a_hidden_or_override_character_is_refused() {
+        for name in [
+            "report\u{202e}fdp.txt",
+            "note\u{200b}.txt",
+            "a\u{2066}b.txt",
+        ] {
+            let error = save_name(name).unwrap_err();
+            assert!(error.contains("hidden or direction-changing"), "{error}");
+        }
+        assert!(save_name("تقرير شهري.txt").is_ok());
     }
 }

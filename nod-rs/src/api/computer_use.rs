@@ -20,6 +20,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
 }
 
+const NATIVE_APPS_AVAILABLE: bool = false;
+const NATIVE_APPS_UNAVAILABLE: &str = "Computer use for apps on this computer is not available in this build of Nod. It is planned for 0.5.0. Nothing was switched on.";
+
 fn settings_key(owner: &str) -> String {
     format!("computer_use:{owner}")
 }
@@ -27,11 +30,12 @@ fn settings_key(owner: &str) -> String {
 fn computer_use_state(ctx: &Ctx) -> Value {
     let key = settings_key(ctx.owner);
     let saved = ctx.store.setting(&key).unwrap_or_else(|| json!({}));
-    let enabled = saved
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let runtime_ready = ctx.runtime.is_ready();
+    let enabled = NATIVE_APPS_AVAILABLE
+        && saved
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let runtime_ready = NATIVE_APPS_AVAILABLE && ctx.runtime.is_ready();
     let keep_out = keep_out_list(ctx.store, ctx.owner);
     let pending: Vec<Value> = ctx
         .store
@@ -49,7 +53,9 @@ fn computer_use_state(ctx: &Ctx) -> Value {
         })
         .collect();
 
-    let status = if !runtime_ready {
+    let status = if !NATIVE_APPS_AVAILABLE {
+        "unavailable"
+    } else if !runtime_ready {
         "setup_required"
     } else if enabled {
         "ready"
@@ -69,9 +75,10 @@ fn computer_use_state(ctx: &Ctx) -> Value {
         "owner": ctx.owner,
         "platform": platform,
         "enabled": enabled,
-        "available": runtime_ready,
+        "available": NATIVE_APPS_AVAILABLE,
         "ready": runtime_ready,
         "status": status,
+        "reason": if NATIVE_APPS_AVAILABLE { Value::Null } else { json!(NATIVE_APPS_UNAVAILABLE) },
         "allowAutomaticRetry": false,
         "trustedActionsOnly": true,
         "blockSensitiveActionsWithoutApproval": true,
@@ -102,6 +109,17 @@ fn patch_state(ctx: &Ctx) -> Reply {
         .unwrap_or_default();
 
     if let Some(enabled) = ctx.body.get("enabled").and_then(Value::as_bool) {
+        if enabled && !NATIVE_APPS_AVAILABLE {
+            return Reply::json(
+                409,
+                json!({
+                    "error": NATIVE_APPS_UNAVAILABLE,
+                    "status": "unavailable",
+                    "ready": false,
+                    "state": computer_use_state(ctx)
+                }),
+            );
+        }
         if enabled && !ctx.runtime.is_ready() {
             return Reply::json(
                 409,
@@ -194,6 +212,16 @@ fn remove_keep_out(ctx: &Ctx) -> Reply {
 }
 
 fn execute_action(ctx: &Ctx) -> Reply {
+    if !NATIVE_APPS_AVAILABLE {
+        return Reply::json(
+            501,
+            json!({
+                "error": NATIVE_APPS_UNAVAILABLE,
+                "status": "unavailable",
+                "retryable": false
+            }),
+        );
+    }
     if !ctx.runtime.is_ready() {
         return Reply::json(
             503,

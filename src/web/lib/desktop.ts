@@ -51,6 +51,7 @@ export type DesktopStatus = {
     needsStorage?: boolean;
     needsComputerReset?: boolean;
     needsRuntimeArchive?: boolean;
+    browserImage?: 'current' | 'older';
   };
 };
 
@@ -95,8 +96,15 @@ type DesktopAppOpening = {
   sinceBoot?: 'under_5m' | 'under_1h' | 'over_1h';
 };
 
+export type DesktopFileResult = { name: string; saved: boolean; note?: string };
+
+export type DesktopFileSaved =
+  { ok: true; key: string; name: string } | { ok: false; message: string };
+
 type DesktopWindow = Window & {
   nodDesktop?: {
+    fileAction?(id: string, action: 'save' | 'open' | 'show'): Promise<DesktopFileResult>;
+    onFileSaved?(listener: (saved: DesktopFileSaved) => void): () => void;
     protocolVersion?: number;
     mode?: 'local' | 'remote';
     localRuntime?: LocalRuntime;
@@ -406,30 +414,19 @@ export const chooseDesktopComputerFolder = () => runtimeAction('chooseComputerDi
 export const resetDesktopComputer = () => runtimeAction('resetComputer');
 
 export function desktopFilesAvailable() {
-  return (
-    typeof (window as DesktopWindow & { nodDesktop?: { fileAction?: unknown } }).nodDesktop
-      ?.fileAction === 'function'
-  );
+  const bridge = (window as DesktopWindow).nodDesktop;
+  return typeof bridge?.fileAction === 'function' && bridge.mode !== 'remote';
 }
 
-export function desktopFileAction(
-  id: string,
-  action: 'prepare' | 'drag' | 'save' | 'open' | 'show',
-) {
-  const bridge = (
-    window as unknown as { nodDesktop?: { fileAction(id: string, action: string): Promise<void> } }
-  ).nodDesktop;
+export function desktopFileAction(id: string, action: 'save' | 'open' | 'show') {
+  const bridge = (window as DesktopWindow).nodDesktop;
   if (!bridge?.fileAction)
     return Promise.reject(new Error('This file action needs the desktop app.'));
   return bridge.fileAction(id, action);
 }
 
-export function nativeFileMenu(id: string, image: boolean): Promise<string | null> {
-  return (
-    window as unknown as {
-      nodDesktop: { fileMenu(id: string, image: boolean): Promise<string | null> };
-    }
-  ).nodDesktop.fileMenu(id, image);
+export function subscribeDesktopFileSaved(listener: (saved: DesktopFileSaved) => void) {
+  return (window as DesktopWindow).nodDesktop?.onFileSaved?.(listener) ?? (() => {});
 }
 
 export type DesktopResizeDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';

@@ -1,49 +1,56 @@
 ---
 title: Telegram and WhatsApp
-description: Ask Nod quick questions from Telegram or WhatsApp, get schedule and task results there, and answer approvals from your phone.
+description: Talk to Nod from Telegram or WhatsApp as the same conversation as the app, with its history and tools, and answer approvals from your phone.
 sidebar:
   order: 7
 ---
 
 import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 
-Connect Telegram or WhatsApp to ask Nod quick questions, get schedule and task results, and answer approvals from your phone.
-
-:::caution[Not the same conversation as the Nod app]
-In this build, Nod answers each Telegram or WhatsApp message on its own. It doesn't see your chat history or your earlier messages there, and it can't use tools such as apps, the browser, files, schedules or tasks. For real work, use [Nod chat](/use/chat/).
-:::
+Connect Telegram or WhatsApp to talk to Nod from your phone. It is the same conversation as in the app: your messages and Nod's replies appear in both places. You also get schedule and task results there and can answer approvals.
 
 ## What happens to your message
 
-Nod checks whether your message answers something that is waiting in your main chat. If not, your model answers that one message.
+A message from the Telegram account or WhatsApp number you paired is your own message in your main chat. Nod answers it with the same history, memory and tools as in the Nod app, and the reply goes back to your phone and shows in the app, with a small **Telegram** or **WhatsApp** mark next to its time.
 
 ```mermaid
 flowchart TD
-  msg[Your message]:::accent --> approval{{Answers a waiting approval?}}
+  msg[Your message]:::accent --> who{{From your paired account, in a private chat?}}
+  who -- no --> drop[Ignored]:::muted
+  who -- yes --> command{{A command?}}
+  command -- yes --> run[Runs it at once]:::go
+  command -- no --> approval{{Answers a waiting approval?}}
   approval -- yes --> act[Runs or declines that action]:::go
-  approval -- no --> choice{{Picks an open choice?}}
-  choice -- yes --> turn[Continues your main chat<br/>with its history and tools]:::go
-  choice -- no --> once[One model answer<br/>no history, no tools]:::muted
+  approval -- no --> queue[Waits its turn in the queue]:::go
+  queue --> chat[Your main chat, with its history and tools]:::go
+  chat --> reply[Reply to your phone and to the app]:::accent
 ```
 
-| Nod uses                              | For a plain message | For a choice you pick |
-| ------------------------------------- | ------------------- | --------------------- |
-| Your saved memory notes               | Yes                 | Yes                   |
-| Your selected model and backup models | Yes                 | Yes                   |
-| Earlier messages                      | No                  | Yes, your main chat   |
-| Apps, browser, files and other tools  | No                  | Yes                   |
+| Nod uses                                                                                       | From your phone | Notes                                                                                |
+| ---------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------ |
+| Earlier messages and your saved memory notes                                                   | Yes             | The same conversation as the app                                                     |
+| Web search and reading web pages                                                               | Yes             | The same address rule as in the app                                                  |
+| Connected-app reads                                                                            | Yes             | A change waits on a card, as in the app                                              |
+| Schedules, tasks and files already in the chat                                                 | Yes             | Your words ask for them, as in the app                                               |
+| Nod's private browser, for reading                                                             | Yes             | A click or a typed value still waits on a card                                       |
+| Commands in the private computer                                                               | No              | Open Nod                                                                             |
+| Your local files, your own Chrome, and connected apps that run on your own computer or network | No              | Open Nod                                                                             |
+| Signing in with a saved login, handing the browser to you, uploading a file, connecting an app | No              | Open Nod. Nod says so plainly in its reply                                           |
+| Creating, changing or archiving a bot, and your rules                                          | A card          | Your phone message never counts as asking for these. The card shows the exact change |
 
-The model may still offer to do work from a plain message. Nod can't carry it out from there.
+These limits hold when a tool is called, not only when it is offered: if a model names a tool that a phone message cannot use, Nod refuses the call with that reason and nothing runs. They carry on to what the message starts. A turn continued after you answer a card on your phone, a bot the message asks, a task it delegates, a bot you tag in a room and a schedule it creates keep the same limits, so a message from your phone cannot reach the private computer, your files or your Chrome by way of one of them. Open Nod to do that work.
 
-Nod's replies also appear in your main chat in the Nod app. A plain message you send from Telegram or WhatsApp doesn't, so you see the answer there without your question. Nod doesn't learn [memory](/use/memory/) from those messages, and their model requests aren't recorded in [Usage](/use/spending/). A choice you pick does appear in the main chat and in Usage.
+Spending counts like any other message, in [Usage](/use/spending/) and against your monthly limit. Nod answers in the language you write in, and its own fixed texts follow it too: Arabic or English.
 
-Nod answers in your conversation language. Pairing notices, approval guidance and the reply to a file Nod can't read are always in English.
+A message does not become yours when it only passes through your phone. A **forwarded message** (also its caption, when it carries a file), **quoted text** and an **edited message** are never your words. A forwarded message is read as outside content: Nod can read and summarise it, but it can't act on it as if you had asked, it never answers an approval, it can't run `/clear` or `/stop` and it never decides which language Nod answers in. Nod doesn't accept messages from a group, from a bot or from anyone but your paired account.
 
 ## When Nod receives messages
 
 With the desktop app's local assistant, Nod must run on an awake computer with an internet connection. Closing the window keeps Nod running. Quitting Nod or sleeping the computer stops replies. With a [self-hosted server](/deploy/self-host/), channels work while the server runs, and you can close the web or desktop app.
 
-Messages you send while Nod is stopped may arrive after it restarts. Nod skips a message that is more than 24 hours old when it arrives. If Nod closes while it works on your message, it doesn't run the message again: after it restarts, it tells you in that chat app which message was left unanswered.
+Messages you send while Nod is stopped may arrive after it restarts. Nod skips a message that is more than 24 hours old when it arrives. A message that Nod had accepted but not yet started when it closed is answered once after it restarts, in the order you sent it, when it is less than 30 minutes old. A message whose work had already started, or that is older, is not run again: Nod tells you in that chat app which message it missed, and you can send it again. A message the service delivers twice, or a webhook it replays, runs once.
+
+If the connection to Telegram drops, Nod keeps asking from the last update it handled, so no message is lost or handled twice once it is back.
 
 ## Results on your phone
 
@@ -57,13 +64,13 @@ Pressing **Start** in Telegram counts as writing, so the first scheduled run aft
 
 ## Before you start
 
-|                     | Telegram                                 | WhatsApp Cloud API                                   |
-| ------------------- | ---------------------------------------- | ---------------------------------------------------- |
-| You need            | A Telegram bot, made with BotFather      | A Meta app with WhatsApp and a sender number         |
-| Works on a laptop   | Yes, Nod polls Telegram                  | Only through a public HTTPS callback                 |
-| Who can message Nod | Only the Telegram account you pair       | Only the number you enter                            |
-| Files               | Text only; open Nod to send or get files | Text only; open Nod to send or get files             |
-| When Nod can write  | While Nod runs                           | While Nod runs, within 24 hours of your last message |
+|                     | Telegram                                        | WhatsApp Cloud API                                   |
+| ------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| You need            | A Telegram bot, made with BotFather             | A Meta app with WhatsApp and a sender number         |
+| Works on a laptop   | Yes, Nod polls Telegram                         | Only through a public HTTPS callback                 |
+| Who can message Nod | Only the Telegram account you pair              | Only the number you enter                            |
+| Files               | Pictures in, text out; open Nod for other files | Pictures in, text out; open Nod for other files      |
+| When Nod can write  | While Nod runs                                  | While Nod runs, within 24 hours of your last message |
 
 This build supports WhatsApp through Meta's Cloud API only. A WhatsApp QR or linked-device connection is not available. Nod only messages you. Check the WhatsApp terms before you connect.
 
@@ -73,7 +80,7 @@ Open **Channels** in the sidebar, then select **Connect** on Telegram or WhatsAp
 
 If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. Submitted tokens and secrets are replaced with `[redacted]`.
 
-Channel settings are saved in Nod's database. Their secrets are encrypted on Windows; on Linux they rely on the [data folder's permissions](/deploy/configuration/). A self-hosted server doesn't read channel settings from `.env`.
+Channel settings are saved in Nod's database. Their secrets are encrypted on Windows with DPAPI and on a Linux server with its [Vault key](/trust/vault/#how-vault-stores-secrets). A self-hosted server doesn't read channel settings from `.env`.
 
 <Tabs syncKey="channel">
 <TabItem label="Telegram">
@@ -121,31 +128,36 @@ Cloud API mode needs a [self-hosted server](/deploy/self-host/) with public HTTP
 
 Replies are plain text. Nod doesn't convert Markdown for either app, so bold markers, tables, code fences and links can show as typed, such as `**Total**`. WhatsApp formats only text that happens to match its own markers. Web addresses stay tappable, with link previews turned off.
 
-Visual cards, files and images stay in the Nod app. Nod leaves out a link to one of its files. A reply that contains a private link, such as one to Vault, is replaced by **Open Nod to continue privately.**
+Visual cards, files and images stay in the Nod app. Nod leaves out a link to one of its files, and when a reply carries a file it adds **Open Nod for the file.** A reply that contains a private link, such as one to Vault, is replaced by **Open Nod to continue privately.**
 
-A reply has room for 3,500 characters on Telegram and 4,096 on WhatsApp. A longer one is shortened and ends with **Open Nod for the rest.** An approval question or numbered choices after it stay, within half of that room.
+A reply has room for 3,500 characters on Telegram and 4,096 on WhatsApp. A longer one is sent as several messages in order, split at a paragraph, a line, a sentence or a space, up to six. A reply past that ends with **Open Nod for the rest.** The approval question or numbered choices come last, and they stay whole.
+
+If one part of a long reply can't be sent, the parts after it wait. A part that certainly didn't arrive is tried again before them. If one may have arrived, the rest is not sent, so you never get parts out of order.
 
 ## While Nod works
 
-Nod shows no progress in Telegram or WhatsApp. Telegram shows **typing…** only for a moment, just before the reply arrives. WhatsApp shows nothing until the reply.
+Telegram shows **typing…** while Nod works on a message. WhatsApp shows nothing until the reply.
 
-Telegram messages are handled one at a time. If you send a second message or tap a button while Nod answers the first, it waits its turn, without a sign that it's queued.
+Messages are handled one at a time and in the order you sent them. If you send a second message or tap a button while Nod answers the first, it waits its turn and runs afterwards. Send `/stop` to drop the work in progress and every message still waiting.
+
+A long reply is split into several messages at paragraph, line or sentence breaks, up to six. Beyond that it ends with **Open Nod for the rest.**
 
 ## Files and voice messages
 
-Telegram and WhatsApp carry text only in this build, in both directions. To give Nod a file or a recording, use [Nod chat](/use/chat/#send-an-audio-message).
+Telegram and WhatsApp carry text and pictures in this build. A picture goes in only: replies are text, and a file Nod made shows in the app. To give Nod a file or a recording, use [Nod chat](/use/chat/#send-an-audio-message).
 
-| You send                                                                     | What Nod does                                                         |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| A photo, file, voice message, sticker, location or contact without a caption | Replies that it can't read the file here yet, and to attach it in Nod |
-| A file without a caption that the service lists as larger than 50 MB         | Replies that the file is too large for the channel                    |
-| A photo, file or voice message with a caption                                | Answers the caption only                                              |
+| You send                                                              | What Nod does                                                                                                                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A photo or image file, with or without a caption                      | Downloads it, shrinks it and shows it to the model, which answers about it. A picture that can't be read, such as a HEIC, is named in the reply with the reason |
+| A file, voice message, sticker, location or contact without a caption | Replies that it can't read the file here yet, and to attach it in Nod                                                                                           |
+| A file without a caption that the service lists as larger than 50 MB  | Replies that the file is too large for the channel                                                                                                              |
+| A file or voice message with a caption                                | Answers the caption only                                                                                                                                        |
 
 :::caution[Nod skips a captioned file without saying so]
 When a file has a caption, Nod doesn't tell you that it ignored the file. Attach the file in Nod when the answer depends on it.
 :::
 
-Nod never downloads, transcribes or opens what you send in these apps. It saves only the file's name, type and listed size with your message. For a shared location or contact, it saves only that you sent one.
+Nod downloads only a picture, up to 20 MB, with the channel's own token. It keeps a resized copy as an attachment of your message in the main chat, so you see it in the app and Nod can look at it again, and a picture counts as outside content for that request. It never downloads, transcribes or opens anything else you send in these apps, and it saves only that file's name, type and listed size with your message. If the model can't see pictures, Nod uses a backup that can or says so. For a shared location or contact, it saves only that you sent one.
 
 Use text to approve an action. A file or voice message doesn't approve it, but its caption counts as text.
 
@@ -158,7 +170,11 @@ An approval waiting in your main chat reaches your phone with Nod's next reply t
 | Telegram | Tap **Allow once** or **Deny** under the message, or type yes or no. The buttons are in English. |
 | WhatsApp | Reply yes or no.                                                                                 |
 
-When more than one approval is waiting, a typed answer must reply directly to the message that carries the question.
+Commands in the private computer, a plan that contains one, a background job and any change to a file on your computer (moving, writing over, editing, exporting or trashing it) can't be allowed from Telegram or WhatsApp. The message says what is waiting, tells you to open Nod and has no Allow button. Allow it in the desktop app or the web app. You can still decline it from the phone by replying no. A card Nod does not recognise is treated the same way. See [how approvals work](/trust/approvals/).
+
+When more than one approval is waiting, a typed answer must reply directly to the message that carries the question. The same goes for a connected app action, such as sending an email, even when it's the only one waiting.
+
+The message shows the whole action, with recipients, copies and the subject first. When Nod can't show all of it on your phone, it says to open Nod, offers no buttons and accepts no yes. A forwarded message never answers an approval or a question.
 
 The approval names the exact action, such as one browser step on a public page. It runs once. After a typed answer, Nod tells you whether it ran. After a tap, Telegram shows "Answer recorded.", "This was already answered." or "This request expired. Ask Nod again if you still want it.", and the result appears in the Nod app. An expired approval never runs. See [how approvals work](/trust/approvals/).
 
@@ -174,15 +190,22 @@ Nod doesn't react to your messages.
 
 ## Commands
 
-`/usage`, `/memory`, `/context`, `/tasks`, `/status`, `/stop` and `/clear` do nothing special in Telegram or WhatsApp. Nod sends them to your model like any other message. `/start` is only for pairing in Telegram.
+Four commands run at once in Telegram and WhatsApp. They work only as your own plain message, never forwarded, and they are not saved in the chat. In Telegram, typing `/` lists them in their own menu, in English and in Arabic.
 
-| To                       | Use in Nod                                        |
-| ------------------------ | ------------------------------------------------- |
-| Check spending           | **Settings → Usage**                              |
-| Read or export memory    | **Settings → Memory**                             |
-| See tasks and schedules  | **Scheduled** in the sidebar                      |
-| Stop work                | [**Stop** in chat](/use/chat/#stop-nod)           |
-| Start with fresh context | [`/clear` in chat](/use/chat/#start-a-fresh-chat) |
+| Command  | What it does                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `/clear` | Starts a fresh chat, as [`/clear` in chat](/use/chat/#start-a-fresh-chat) does. Messages still waiting are dropped |
+| `/stop`  | Stops the work in progress and drops every message still waiting                                                   |
+| `/tasks` | Lists your open tasks, ten at most                                                                                 |
+| `/help`  | Says what works from your phone and what needs the app                                                             |
+
+The answer comes in the language you write in. `/start` is only for pairing in Telegram. `/usage`, `/memory`, `/context` and `/status` do nothing special: Nod sends them to your model like any other message.
+
+| To                      | Use in Nod                   |
+| ----------------------- | ---------------------------- |
+| Check spending          | **Settings → Usage**         |
+| Read or export memory   | **Settings → Memory**        |
+| See tasks and schedules | **Scheduled** in the sidebar |
 
 ## Connection and delivery
 

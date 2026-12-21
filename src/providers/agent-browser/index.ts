@@ -28,6 +28,7 @@ import { runProcess, serviceEnvironment } from '../process.ts';
 import { createBrowserProxy, browserUrl } from './network.ts';
 import { credentialFields } from './credentials.ts';
 import { openDevtools, type BoundSignInControl } from './devtools.ts';
+import { entryRefusalError, entryRequest, type EntryRole } from './entry-check.ts';
 import { watchBrowser } from './browser-watch.ts';
 import {
   createScreenStore,
@@ -1393,6 +1394,8 @@ export function createAgentBrowserComputer(options: {
         state.saved.resumeUrl = resumeUrl.href;
         state.saved.fenced = false;
         await reserveBrowser(state, signal);
+        if (state.socket && !mode?.reopen && (await openDialog(state, signal)))
+          await command(state, { action: 'dialog', response: 'dismiss' }, { signal });
         if (!state.socket) {
           state.saved.timeZone = browserTimeZone(input.timeZone);
           state.saved.locale = browserLocale(input.locale);
@@ -1866,6 +1869,7 @@ export function createAgentBrowserComputer(options: {
     operation: (devtools: Awaited<ReturnType<typeof openDevtools>>, document: string) => Promise<T>,
     submitOrigins: string[] | undefined,
     signal?: AbortSignal,
+    beforeSubmit?: (devtools: Awaited<ReturnType<typeof openDevtools>>) => Promise<void>,
   ): Promise<T> {
     if (state.injecting) throw new BrowserLockedError();
     const assertOpen = () => {
@@ -1925,7 +1929,12 @@ export function createAgentBrowserComputer(options: {
                   (field.origin !== origin && !submitOrigins.includes(field.origin)) ||
                   (await devtools.document()) !== document
                 )
-                  throw new Error('The submit control is not on this page.');
+                  throw new BrowserActionError('entry_submit_gone');
+              }
+              if (beforeSubmit) {
+                await beforeSubmit(devtools);
+                if ((await devtools.document()) !== document)
+                  throw new BrowserActionError('browser_card_changed');
               }
               assertOpen();
               await command(
@@ -1943,6 +1952,9 @@ export function createAgentBrowserComputer(options: {
           state.privateDocument = undefined;
           if (state.secrets.size) state.sealedDocument = document;
           return result;
+        } catch (error) {
+          await devtools.wipe().catch(() => {});
+          throw error;
         } finally {
           devtools.close();
         }
@@ -1958,45 +1970,75 @@ export function createAgentBrowserComputer(options: {
   ): Promise<CredentialSubmission> {
     signal?.throwIfAborted();
     const state = browsers.get(threadIdentity(input.threadId));
-    if (!state?.started) throw new Error('The browser session has expired. Reopen the login page.');
+    if (!state?.started) throw new BrowserActionError('entry_session_expired');
     if (browserUrl(input.origin).origin !== input.origin)
       throw new Error('An exact login origin is required.');
     const fields = credentialFields(input);
+    let frame: { session: string; context: number } | undefined;
+    const checked = async (
+      devtools: Awaited<ReturnType<typeof openDevtools>>,
+      selector: string,
+      role: EntryRole,
+      first: boolean,
+    ) => {
+      const field = await focusField(state, devtools, selector);
+      if (field.origin !== input.origin) throw new BrowserActionError('entry_origin');
+      const refused = await devtools.entry(
+        field,
+        entryRequest(role, input.origin, fields.length, first),
+      );
+      if (refused) throw entryRefusalError(refused);
+      if (frame && (frame.session !== field.session || frame.context !== field.context))
+        throw entryRefusalError('frames_differ');
+      frame = { session: field.session, context: field.context };
+      return field;
+    };
     return privateEntry(
       state,
       input.submitSelector,
       async (devtools, document) => {
         if (new URL(await currentUrl(state)).origin !== input.origin)
-          throw new Error('The page is not on the website for this login.');
+          throw new BrowserActionError('entry_page_origin');
+        for (const [index, step] of fields.entries()) {
+          signal?.throwIfAborted();
+          await checked(devtools, step.selector, step.role, index === 0);
+        }
+        if (input.submitSelector) await checked(devtools, input.submitSelector, 'submit', false);
         for (const step of fields) {
           signal?.throwIfAborted();
           const secret = input.kind === 'otp' ? input.code! : step.value;
           const identifier = input.kind === 'identifier' || step.value === input.username;
           if (!identifier) state.secrets.add(secret);
-          const field = await focusField(state, devtools, step.selector);
-          if (field.origin !== input.origin)
-            throw new Error('The login field is on a different origin.');
+          const field = await checked(devtools, step.selector, step.role, false);
           signal?.throwIfAborted();
           if (step.code) {
-            if (!(await devtools.code(field, step.selector, step.value)))
-              throw new Error('The code fields changed during private entry.');
+            const refused = await devtools.code(
+              field,
+              step.selector,
+              step.value,
+              entryRequest(step.role, input.origin, fields.length, false),
+            );
+            if (refused === 'changed') throw new BrowserActionError('entry_code_changed');
+            if (refused) throw entryRefusalError(refused);
             continue;
           }
-          if (!(await devtools.arm(field)))
-            throw new Error('The login field is no longer available.');
+          if (!(await devtools.arm(field))) throw new BrowserActionError('entry_field_gone');
           if (
             (await devtools.document()) !== document ||
             !(await devtools.insert(field, step.value))
           )
-            throw new Error(
-              'The login field changed during entry. Check the result before another attempt.',
-            );
+            throw new BrowserActionError('entry_field_changed');
         }
         await saveState(state);
         return { status: 'submitted' as const };
       },
       undefined,
       signal,
+      input.submitSelector
+        ? async (devtools) => {
+            await checked(devtools, input.submitSelector!, 'submit', false);
+          }
+        : undefined,
     );
   }
 
@@ -2254,7 +2296,13 @@ export function createAgentBrowserComputer(options: {
       return { controls: [], identity: { kind: 'page' } };
     const devtools = await inspector(state).catch(() => undefined);
     try {
-      const resolved = await devtools?.target(target).catch(() => undefined);
+      const resolved = await devtools
+        ?.target(target)
+        .then(
+          (found) =>
+            found ?? (target.focused ? { controls: [], identity: { kind: 'unfocused' } } : found),
+        )
+        .catch(() => undefined);
       return {
         controls: (resolved?.controls ?? []).map((control) => ({
           role: control.role,
@@ -2369,7 +2417,7 @@ export function createAgentBrowserComputer(options: {
       input.expectTarget === undefined
     )
       return;
-    const dialog = input.action === 'accept_dialog' ? await openDialog(state, signal) : undefined;
+    const dialog = answersDialog(input.action) ? await openDialog(state, signal) : undefined;
     const at = dialog
       ? await dialogPageUrl(state, signal).catch(() => '')
       : await currentUrl(state, signal).catch(() => '');
@@ -2398,6 +2446,10 @@ export function createAgentBrowserComputer(options: {
       throw new BrowserActionError('browser_target_changed');
   }
 
+  function answersDialog(action: BrowserAction['action'] | undefined) {
+    return action === 'accept_dialog' || action === 'dismiss_dialog';
+  }
+
   async function dialogPageUrl(state: BrowserState, signal?: AbortSignal) {
     const active = (await browserTabs(state, signal)).find((tab) => tab.active);
     if (!active?.url) throw new BrowserActionError('browser_target_changed');
@@ -2421,7 +2473,7 @@ export function createAgentBrowserComputer(options: {
     return serialize(state, async () => {
       if (state.injecting) throw new BrowserLockedError();
       if (await privateDocumentOpen(state)) throw new BrowserLockedError();
-      const dialog = step?.action === 'accept_dialog' ? await openDialog(state) : undefined;
+      const dialog = answersDialog(step?.action) ? await openDialog(state) : undefined;
       const url = dialog ? await dialogPageUrl(state) : await currentUrl(state);
       const page = { origin: browserUrl(url).origin, url: redactBrowserUrl(url, state.secrets) };
       const { target, details } = await targetDetails(

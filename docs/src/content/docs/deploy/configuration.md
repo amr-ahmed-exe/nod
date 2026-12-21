@@ -75,26 +75,25 @@ You connect models in **Models**, not through environment variables. Nod saves e
 
 ## Apps and Composio
 
-Nod routes Composio connections through n8n's connection service by default, because managed app sign-in needs a service that holds the Composio project. Set `NOD_COMPOSIO_PROXY_URL` to use your own, or set `COMPOSIO_API_KEY` to call Composio directly. Users connect each app directly from onboarding or **Apps**.
+Nod routes Composio connections through n8n's connection service by default, because managed app sign-in needs a service that holds the Composio project. Set `NOD_COMPOSIO_PROXY_URL` to use your own. Users connect each app directly from onboarding or **Apps**.
 
 | Variable                 | What it does                                                                                      | Default                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------- |
 | `NOD_COMPOSIO_PROXY_URL` | Selects a trusted connection service for source/server installs and isolated desktop development. | `https://composio.n8n.cloud` |
-| `COMPOSIO_API_KEY`       | Calls Composio directly with your own project key, without a connection service.                  | Unset                        |
 
-Use an HTTPS origin without a path, query, fragment or user credentials. HTTP is allowed only for `localhost`, `127.0.0.1` or `[::1]` during local development. `composio.n8n.cloud` is a service hosted by n8n and is the only n8n-hosted service this build contacts by default, and only when you connect or use a managed app. Set `COMPOSIO_API_KEY` to call Composio with your own project instead.
+Use an HTTPS origin without a path, query, fragment or user credentials. HTTP is allowed only for `localhost`, `127.0.0.1` or `[::1]` during local development. `composio.n8n.cloud` is a service hosted by n8n and is the only n8n-hosted service this build contacts by default, and only when you connect or use a managed app.
 
 The service operator configures the Composio project and app authorization settings. Those credentials never enter Nod's client configuration. Notion, Linear and n8n connect through their own MCP servers. See [Apps](/connect/apps/).
 
 ## Vault
 
-| Variable        | What it does                                                                                                 | Default                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| `NOD_VAULT_KEY` | Reserved for a future Vault key. The self-hosting stack generates one, but this Rust build does not read it. | Unset for source installs |
+| Variable        | What it does                                                                                                                                                                                          | Default                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `NOD_VAULT_KEY` | The key that seals saved secrets on a Linux server: 32 random bytes as base64 (`openssl rand -base64 32`). The self-hosting stack generates one. Ignored on Windows, where DPAPI protects the values. | Unset for source installs |
 
-The Windows app protects saved values with Windows DPAPI before they are written to the PostgreSQL database. A Linux desktop or headless server has no OS key store in this build: saved values are stored as-is and rely on the PostgreSQL role, network exposure, volume permissions and database backups. Run the server as a dedicated account and restrict the database and its backups. `NOD_VAULT_KEY` is reserved and is not read by this Rust build.
+The Windows app protects saved values with Windows DPAPI before they are written to the PostgreSQL database. A Linux server seals them with AES-256-GCM under `NOD_VAULT_KEY`. The first start with a key seals the values that were stored as entered, after it opens every sealed value again and checks it against the value it came from, all in one transaction that is rolled back on any mismatch. Take your normal database backup before that first start: older backups still hold the plain values, so treat them as secret, and keep the key apart from backups. If sealed values exist and the key is missing or wrong, Nod doesn't start and changes nothing. A Linux desktop or a server without the key stores values as entered and relies on the PostgreSQL role, network exposure, volume permissions and database backups. To change the key, see [Rotate the Vault key](/deploy/server-operations/#rotate-the-vault-key). See [Vault](/trust/vault/#how-vault-stores-secrets).
 
-Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup includes the saved values in plaintext inside the database dump; protect the backup as carefully as the server.
+Windows DPAPI cannot be moved to another Windows account by copying the database, so keep the profile with its data. A Linux backup holds the saved values sealed with `NOD_VAULT_KEY`, or as entered when the server has no key. The self-hosting backup also copies `.env`, which holds the key, so protect the backup as carefully as the server.
 
 :::danger[Back up the database]
 On Windows, saved credentials can't be read on another Windows account. On Linux they sit in the database in plain form. Keep backups somewhere safe, outside the repository.

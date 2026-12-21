@@ -8,6 +8,42 @@ const COLLECTION: &str = "approvals";
 const CLAIMS: &str = "approval_claims";
 const PENDING_LIMIT: usize = 20;
 const CARD_ONLY: [&str; 4] = ["payment", "sign_in", "signin", "vault"];
+const CHAT_APP_KINDS: [&str; 16] = [
+    "schedule_create",
+    "schedule_update",
+    "schedule_pause",
+    "schedule_resume",
+    "schedule_delete",
+    "bot_create",
+    "bot_update",
+    "bot_archive",
+    super::apps::APPROVED_TOOL_KIND,
+    "job_apply_site",
+    "job_limits",
+    "browser_open",
+    "browser_click",
+    "browser_type",
+    "browser_press",
+    "browser_select",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Venue {
+    ChatApp,
+    NodClient,
+    CardOnly,
+}
+
+pub(super) fn venue(kind: &str) -> Venue {
+    if CARD_ONLY.iter().any(|word| kind.contains(word)) {
+        return Venue::CardOnly;
+    }
+    if CHAT_APP_KINDS.contains(&kind) {
+        Venue::ChatApp
+    } else {
+        Venue::NodClient
+    }
+}
 const TTL_MINUTES: i64 = 10;
 const TITLE_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 500;
@@ -17,6 +53,8 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
+const FAILED_STEP: &str = "That step did not succeed. Before anything else, tell me in one or two plain sentences, in the language of my own messages and not the language of the result, what failed and why, using its Result. If the next step needs my approval, say what failed before you ask.";
+const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if !ctx.path.starts_with("/api/approvals") {
@@ -97,6 +135,16 @@ pub fn request(
     request_with_preview(store, thread, kind, title, summary, action, None)
 }
 
+fn same_request(approval: &Value, kind: &str, action: &Value, hash: &str) -> bool {
+    if text(approval, "hash") == hash {
+        return true;
+    }
+    kind == super::workspace_command::KIND
+        && text(approval, "kind") == kind
+        && text(approval, "status") == "denied"
+        && approval["action"]["commands"] == action["commands"]
+}
+
 pub fn request_with_preview(
     store: &Store,
     thread: &str,
@@ -109,7 +157,18 @@ pub fn request_with_preview(
     if thread.is_empty() || kind.is_empty() || !action.is_object() {
         return Err("The approval request is incomplete.".to_string());
     }
-    let preview = preview.unwrap_or_default();
+    if kind == super::apps::APPROVED_TOOL_KIND && !super::app_card::shows_all(&action) {
+        return Err(NOT_SHOWN_IN_FULL.to_string());
+    }
+    let hidden_characters = [title, summary, preview.unwrap_or_default()]
+        .iter()
+        .any(|shown| shown.chars().any(super::schedules::hidden_character))
+        || action
+            .to_string()
+            .chars()
+            .any(super::schedules::hidden_character);
+    let preview = super::card_text::visible(preview.unwrap_or_default());
+    let preview = preview.as_str();
     let preview_cut = preview.chars().count() > PREVIEW_CHARS;
     let preview = if preview_cut {
         format!(
@@ -130,15 +189,15 @@ pub fn request_with_preview(
     for approval in in_thread.iter() {
         if text(approval, "owner") != crate::api::OWNER
             || text(approval, "threadId") != thread
-            || text(approval, "hash") != hash
+            || !same_request(approval, kind, &action, &hash)
         {
             continue;
         }
-        let settled = matches!(
-            text(approval, "status").as_str(),
-            "done" | "denied" | "expired" | "failed"
-        );
-        if settled && text(approval, "createdAt") <= asked_at {
+        let status = text(approval, "status");
+        let settled = matches!(status.as_str(), "done" | "denied" | "expired" | "failed");
+        let run_again =
+            kind == super::workspace_command::KIND && matches!(status.as_str(), "done" | "failed");
+        if run_again || (settled && text(approval, "createdAt") <= asked_at) {
             continue;
         }
         return Ok(public_view(approval));
@@ -162,10 +221,11 @@ pub fn request_with_preview(
         "owner": crate::api::OWNER,
         "threadId": thread,
         "kind": kind,
-        "title": clip(title, TITLE_CHARS),
-        "summary": clip(summary, SUMMARY_CHARS),
+        "title": clip(&super::card_text::visible(title), TITLE_CHARS),
+        "summary": clip(&super::card_text::visible(summary), SUMMARY_CHARS),
         "preview": if preview.is_empty() { Value::Null } else { json!(preview) },
         "previewCut": preview_cut,
+        "hiddenCharacters": hidden_characters,
         "action": action,
         "hash": hash,
         "status": "pending",
@@ -183,7 +243,7 @@ pub fn request_with_preview(
     Ok(public_view(&approval))
 }
 
-fn newest_request(store: &Store, thread: &str) -> String {
+pub fn newest_request(store: &Store, thread: &str) -> String {
     store
         .newest_in_thread("messages", thread, CARD_LOOKBACK)
         .iter()
@@ -227,7 +287,7 @@ pub fn attach_card(store: &Store, message: &mut Value) {
         return;
     }
     if let Some(approval) = store.get(COLLECTION, &id) {
-        let mut card = card_view(&approval);
+        let mut card = card_view(store, &approval);
         if text(&approval, "kind") == super::apps::APPROVED_TOOL_KIND
             && let Some(object) = card.as_object_mut()
         {
@@ -242,7 +302,7 @@ pub fn attach_card(store: &Store, message: &mut Value) {
     }
 }
 
-fn card_view(approval: &Value) -> Value {
+pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
         "pending" if is_expired(approval) => "expired",
@@ -253,21 +313,33 @@ fn card_view(approval: &Value) -> Value {
         "uncertain" => "uncertain",
         _ => "expired",
     };
+    let lang = super::owner_language::of_thread(store, &text(approval, "threadId"));
+    let kind = text(approval, "kind");
     let mut view = json!({
         "id": text(approval, "id"),
         "state": state,
         "title": text(approval, "title"),
-        "decline": "Deny",
+        "decline": lang.say("card.deny", &[]),
         "app": "",
         "slug": "",
         "fields": [],
         "cardQuestion": text(approval, "summary")
     });
-    if let Some(preview) = approval["preview"].as_str() {
-        view["body"] = json!(preview);
+    if let Some(fields) = approval["action"]
+        .get("cardFields")
+        .filter(|fields| fields.is_array())
+    {
+        view["fields"] = fields.clone();
+    } else {
+        if let Some(preview) = approval["preview"].as_str() {
+            view["body"] = json!(preview);
+        }
+        if approval["previewCut"] == json!(true) {
+            view["bodyCut"] = json!(true);
+        }
     }
-    if approval["previewCut"] == json!(true) {
-        view["bodyCut"] = json!(true);
+    if kind == super::sign_in::KIND || kind.starts_with("browser_") {
+        view["approve"] = json!(lang.say("phone.allow_once", &[]));
     }
     if status == "failed" {
         view["failure"] = json!(
@@ -279,11 +351,64 @@ fn card_view(approval: &Value) -> Value {
     view
 }
 
+pub(super) fn full_text(store: &Store, id: &str) -> Option<String> {
+    let approval = store.get(COLLECTION, id)?;
+    let kind = text(&approval, "kind");
+    let action = &approval["action"];
+    if card_only(&kind) || approval["hiddenCharacters"] == json!(true) {
+        return None;
+    }
+    if kind == super::apps::APPROVED_TOOL_KIND {
+        if !super::app_card::shows_all(action) {
+            return None;
+        }
+        let view = super::app_card::describe(store, action);
+        let mut lines: Vec<String> = view["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|field| format!("{}: {}", text(field, "label"), text(field, "value")))
+            .collect();
+        if let Some(body) = view["body"].as_str() {
+            lines.push(format!("Message:\n{body}"));
+        }
+        return Some(lines.join("\n"));
+    }
+    let preview = text(&approval, "preview");
+    let instructions_cut = kind.starts_with("bot_")
+        && action["instructions"]
+            .as_str()
+            .is_some_and(|whole| !preview.contains(whole));
+    if approval["previewCut"] == json!(true) || instructions_cut {
+        return None;
+    }
+    let mut lines = vec![text(&approval, "summary"), preview];
+    lines.retain(|line| !line.is_empty());
+    Some(lines.join("\n"))
+}
+
 pub(super) fn waiting(store: &Store, thread: &str) -> bool {
     store
         .newest_in_thread(COLLECTION, thread, LIST_LIMIT as i64)
         .iter()
         .any(|approval| text(approval, "status") == "pending" && !is_expired(approval))
+}
+
+pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> bool {
+    store
+        .newest_in_thread("messages", thread, CARD_LOOKBACK)
+        .iter()
+        .filter(|message| text(message, "turnId") == turn_id)
+        .map(|message| text(message, "approvalId"))
+        .filter(|id| !id.is_empty())
+        .filter_map(|id| store.get(COLLECTION, &id))
+        .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
+}
+
+pub(super) fn executing(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "status") == "executing")
 }
 
 pub(super) fn title_of(store: &Store, id: &str) -> String {
@@ -293,17 +418,42 @@ pub(super) fn title_of(store: &Store, id: &str) -> String {
         .unwrap_or_default()
 }
 
+pub(super) fn answered_prompt(store: &Store, id: &str) -> String {
+    let allowed = format!(
+        "I allowed the step \"{}\". How it ended is in [APPROVALS IN THIS CHAT]. Continue my earlier request from there, and do not run that step again.",
+        title_of(store, id)
+    );
+    let ended = store
+        .get(COLLECTION, id)
+        .map(|approval| text(&approval, "status"))
+        .unwrap_or_default();
+    if matches!(ended.as_str(), "failed" | "uncertain") {
+        format!("{allowed} {FAILED_STEP}")
+    } else {
+        allowed
+    }
+}
+
 pub(super) fn decide_card(
     ctx: &Ctx,
     thread: &str,
     id: &str,
     allow: bool,
 ) -> Result<(), (u16, String)> {
-    let known = ctx.store.get(COLLECTION, id).is_some_and(|approval| {
-        text(&approval, "owner") == ctx.owner && text(&approval, "threadId") == thread
+    let known = ctx.store.get(COLLECTION, id).filter(|approval| {
+        text(approval, "owner") == ctx.owner && text(approval, "threadId") == thread
     });
-    if !known {
+    let Some(approval) = known else {
         return Err((404, "Approval not found.".to_string()));
+    };
+    if allow
+        && ctx.body["approvalAnswer"]["finished"] == json!(true)
+        && matches!(
+            text(&approval, "status").as_str(),
+            "done" | "failed" | "uncertain"
+        )
+    {
+        return Ok(());
     }
     decide_text(ctx, id, allow).map(|_| ())
 }
@@ -319,7 +469,28 @@ pub(super) fn decide_text(ctx: &Ctx, id: &str, allow: bool) -> Result<Value, (u1
 }
 
 pub(super) fn card_only(kind: &str) -> bool {
-    CARD_ONLY.iter().any(|word| kind.contains(word))
+    venue(kind) == Venue::CardOnly
+}
+
+pub(super) fn venue_of(store: &Store, id: &str) -> Venue {
+    let Some(approval) = store.get(COLLECTION, id) else {
+        return Venue::NodClient;
+    };
+    let kind = text(&approval, "kind");
+    let on_owner_computer = kind == super::apps::APPROVED_TOOL_KIND
+        && super::apps::runs_on_owner_computer(
+            store
+                .get("apps", &text(&approval["action"], "connectionId"))
+                .as_ref(),
+        );
+    match venue(&kind) {
+        Venue::ChatApp if on_owner_computer => Venue::NodClient,
+        found => found,
+    }
+}
+
+pub(super) fn approvable_from_chat_app(store: &Store, id: &str) -> bool {
+    venue_of(store, id) == Venue::ChatApp
 }
 
 fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value, (u16, String)> {
@@ -354,7 +525,54 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
             Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
             Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
         };
+    if super::workspace_command::is_plan(receipt.action()) {
+        let id = receipt.id().to_string();
+        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action()));
+        super::workspace_command::start_plan(
+            std::sync::Arc::clone(ctx.store),
+            std::sync::Arc::clone(ctx.live),
+            std::sync::Arc::clone(ctx.runtime),
+            receipt,
+            after,
+        );
+        ctx.refresh();
+        return ctx
+            .store
+            .get(COLLECTION, &id)
+            .map(|approval| public_view(&approval))
+            .ok_or_else(|| (404, "Approval not found.".to_string()));
+    }
     let result = execute(ctx.store, ctx.runtime.as_ref(), ctx.live.as_ref(), &receipt);
+    finish(ctx.store, receipt, result).inspect(|_| ctx.refresh())
+}
+
+fn from_chat(ctx: &Ctx) -> bool {
+    ctx.path == "/api/messages" || ctx.path == "/api/group/messages"
+}
+
+fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send> {
+    let store = std::sync::Arc::clone(ctx.store);
+    let live = std::sync::Arc::clone(ctx.live);
+    let runtime = std::sync::Arc::clone(ctx.runtime);
+    let thread = text(action, "threadId");
+    let id = id.to_string();
+    let mut bots = json!({});
+    for key in ["botId", "targetBotId"] {
+        let value = text(&ctx.body, key);
+        if !value.is_empty() {
+            bots[key] = json!(value);
+        }
+    }
+    Box::new(move || {
+        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots);
+    })
+}
+
+pub(super) fn finish(
+    store: &Store,
+    receipt: ApprovalReceipt,
+    result: Result<Value, String>,
+) -> Result<Value, (u16, String)> {
     let achieved = result
         .as_ref()
         .is_ok_and(|value| value.get("ok").and_then(Value::as_bool).unwrap_or(false));
@@ -375,11 +593,9 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
         Ok(value) => value.clone(),
         Err(error) => json!({ "ok": false, "error": error }),
     };
-    let next = ctx
-        .store
+    let next = store
         .finish_approval_tx(receipt, status, result_json)
         .map_err(|error| (500, error))?;
-    ctx.refresh();
     Ok(public_view(&next))
 }
 
@@ -424,12 +640,19 @@ fn execute(
                 _ => super::local_files::trash_approved(store, action),
             })
         }
+        super::sign_in::KIND => super::sign_in::execute_approved(store, runtime, live, action),
         "job_apply_site" => super::job_apply::approve_site(store, action),
         "job_limits" => super::jobs::ops::limits_approved(store, action),
+        super::apps::APPROVED_TOOL_KIND if !super::app_card::shows_all(action) => {
+            Err(NOT_SHOWN_IN_FULL.to_string())
+        }
         super::apps::APPROVED_TOOL_KIND => super::apps::execute_approved_tool(store, live, action),
-        super::workspace_command::KIND => super::workspace_command::run(runtime, action),
+        super::workspace_command::KIND => super::workspace_command::run(store, runtime, action),
         super::memory::added::APPROVED_KIND => {
             super::memory::added::execute_approved(store, action)
+        }
+        kind if kind.starts_with("chrome_") => {
+            super::chrome_tool::execute_approved(store, kind, action)
         }
         kind if kind.starts_with("browser_") => {
             super::browser::execute_approved(store, runtime, live, kind, action)
@@ -471,7 +694,8 @@ fn public_view(approval: &Value) -> Value {
         "expiresAt": text(approval, "expiresAt"),
         "decidedAt": approval.get("decidedAt").cloned().unwrap_or(Value::Null),
         "reason": approval.get("reason").cloned().unwrap_or(Value::Null),
-        "result": approval.get("result").cloned().unwrap_or(Value::Null)
+        "result": approval.get("result").cloned().unwrap_or(Value::Null),
+        "progress": approval.get("progress").cloned().unwrap_or(Value::Null)
     })
 }
 
@@ -524,6 +748,84 @@ mod tests {
             runtime,
             owner: crate::api::OWNER,
         }
+    }
+
+    #[test]
+    fn a_finished_plan_is_answered_again_only_to_continue_the_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let query = HashMap::new();
+        for (id, status) in [
+            ("ran", "done"),
+            ("refused", "denied"),
+            ("busy", "executing"),
+        ] {
+            store
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({ "id": id, "owner": crate::api::OWNER, "threadId": "t1", "kind": "workspace_command", "status": status }),
+                )
+                .unwrap();
+        }
+        let answer = |finished: bool| json!({ "approvalAnswer": { "approvalId": "x", "approved": true, "finished": finished } });
+        let ctx = |body: Value| {
+            request_ctx(
+                "POST",
+                "/api/messages",
+                &query,
+                body,
+                &store,
+                &live,
+                &runtime,
+            )
+        };
+        assert!(decide_card(&ctx(answer(true)), "t1", "ran", true).is_ok());
+        assert_eq!(
+            decide_card(&ctx(answer(false)), "t1", "ran", true)
+                .unwrap_err()
+                .0,
+            409
+        );
+        for id in ["refused", "busy"] {
+            assert_eq!(
+                decide_card(&ctx(answer(true)), "t1", id, true)
+                    .unwrap_err()
+                    .0,
+                409,
+                "{id}"
+            );
+        }
+        assert!(executing(&store, "busy") && !executing(&store, "ran"));
+    }
+
+    #[test]
+    fn the_turn_after_an_allowed_step_that_failed_is_told_to_say_what_failed_first() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, status) in [
+            ("ok", "done"),
+            ("bad", "failed"),
+            ("lost", "uncertain"),
+            ("no", "denied"),
+        ] {
+            store
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({ "id": id, "owner": crate::api::OWNER, "threadId": "t1", "title": "Run command", "status": status }),
+                )
+                .unwrap();
+        }
+        let said = |id: &str| answered_prompt(&store, id);
+        for id in ["ok", "no", "missing"] {
+            assert!(!said(id).contains(FAILED_STEP), "{id}");
+        }
+        for id in ["bad", "lost"] {
+            assert!(said(id).contains(FAILED_STEP), "{id}");
+            assert!(said(id).contains("do not run that step again"), "{id}");
+        }
+        assert!(said("bad").contains("Run command"));
     }
 
     #[test]
@@ -582,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_app_approval_is_uncertain_and_never_runs_again() {
+    fn a_failed_app_approval_never_runs_again() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed_all(&store);
         let live = Arc::new(Live::default());
@@ -624,7 +926,7 @@ mod tests {
             &runtime,
         ));
         assert_eq!(first.status, 200, "{:?}", first.body);
-        assert_eq!(first.body["status"], json!("uncertain"), "{:?}", first.body);
+        assert_eq!(first.body["status"], json!("failed"), "{:?}", first.body);
 
         let second = dispatch(&request_ctx(
             "POST",
@@ -636,6 +938,66 @@ mod tests {
             &runtime,
         ));
         assert_eq!(second.status, 409, "{:?}", second.body);
+    }
+
+    #[test]
+    fn an_app_action_that_cannot_be_shown_in_full_is_neither_queued_nor_run() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let thread = "thread-app-unshown";
+        let kind = super::super::apps::APPROVED_TOOL_KIND;
+        let action = json!({
+            "connectionId": "app-closed",
+            "tool": "MAIL_SEND_EMAIL",
+            "input": ["someone@example.com"]
+        });
+        let refused = request(
+            &store,
+            thread,
+            kind,
+            "Mail: send",
+            "Allow one call.",
+            action.clone(),
+        );
+        assert_eq!(refused.unwrap_err(), NOT_SHOWN_IN_FULL);
+        assert!(store.all(COLLECTION).is_empty());
+
+        store
+            .put(
+                COLLECTION,
+                "stored-before",
+                &json!({
+                    "id": "stored-before",
+                    "owner": crate::api::OWNER,
+                    "threadId": thread,
+                    "kind": kind,
+                    "action": action,
+                    "hash": action_hash(kind, &action),
+                    "status": "pending",
+                    "createdAt": iso_now(),
+                    "expiresAt": "2999-01-01T00:00:00.000Z"
+                }),
+            )
+            .unwrap();
+        let query = HashMap::new();
+        let decided = dispatch(&request_ctx(
+            "POST",
+            "/api/approvals/stored-before/decision",
+            &query,
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(
+            decided.body["status"],
+            json!("failed"),
+            "{:?}",
+            decided.body
+        );
+        assert_eq!(decided.body["result"]["error"], json!(NOT_SHOWN_IN_FULL));
     }
 
     #[test]
@@ -670,7 +1032,8 @@ mod tests {
             "prompt": "Check the price of the flight",
             "cron": "0 9,17 * * 1-5"
         });
-        let asked = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        let asked =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, false, &args);
         assert!(!asked.is_error, "{}", asked.content);
         let payload: Value = serde_json::from_str(&asked.content).unwrap();
         assert_eq!(payload["status"], "approval_required");
@@ -678,10 +1041,10 @@ mod tests {
         let approval_id = payload["approvalId"].as_str().unwrap().to_string();
         let stored = store.get(COLLECTION, &approval_id).unwrap();
         assert!(
-            !stored["preview"]
+            stored["preview"]
                 .as_str()
                 .unwrap()
-                .contains("Check the price")
+                .contains("Instruction: Check the price")
         );
         assert!(
             stored["preview"]
@@ -690,7 +1053,8 @@ mod tests {
                 .contains("Every weekday at 9:00 AM and 5:00 PM")
         );
 
-        let again = schedules::create_tool(&store, &live, "thread-plain", false, false, &args);
+        let again =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, false, &args);
         let again: Value = serde_json::from_str(&again.content).unwrap();
         assert_eq!(again["approvalId"], payload["approvalId"]);
 
@@ -714,8 +1078,15 @@ mod tests {
         assert_eq!(store.all("schedules").len(), 1);
 
         let declined_args = json!({ "title": "Declined", "prompt": "Never", "cron": "0 7 * * *" });
-        let declined =
-            schedules::create_tool(&store, &live, "thread-plain", false, false, &declined_args);
+        let declined = schedules::create_tool(
+            &store,
+            &live,
+            "thread-plain",
+            false,
+            false,
+            false,
+            &declined_args,
+        );
         let declined: Value = serde_json::from_str(&declined.content).unwrap();
         let decline_path = format!(
             "/api/approvals/{}/decision",
@@ -739,6 +1110,7 @@ mod tests {
             "thread-plain",
             true,
             false,
+            false,
             &json!({ "title": "Two\nlines", "prompt": "x", "cron": "0 7 * * *" }),
         );
         assert!(multiline.is_error);
@@ -748,9 +1120,36 @@ mod tests {
             "thread-plain",
             true,
             false,
+            false,
             &json!({ "title": "Hidden", "prompt": "a\u{200B}b", "cron": "0 7 * * *" }),
         );
         assert!(hidden.is_error);
+    }
+
+    #[test]
+    fn a_schedule_approved_after_a_phone_request_keeps_the_phone_limits() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed_all(&store);
+        let live = Arc::new(Live::default());
+        let runtime = Arc::new(RuntimeManager::new(live.clone()));
+        let args = json!({ "title": "Weekly", "prompt": "Run echo hi", "cron": "0 9 * * 1" });
+        let asked =
+            schedules::create_tool(&store, &live, "thread-plain", false, false, true, &args);
+        let payload: Value = serde_json::from_str(&asked.content).unwrap();
+        let approval_id = payload["approvalId"].as_str().unwrap().to_string();
+        let decided = dispatch(&request_ctx(
+            "POST",
+            &format!("/api/approvals/{approval_id}/decision"),
+            &HashMap::new(),
+            json!({ "decision": "allow" }),
+            &store,
+            &live,
+            &runtime,
+        ));
+        assert_eq!(decided.status, 200, "{:?}", decided.body);
+        let saved = store.all("schedules");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["limited"], json!(true));
     }
 
     fn answer_text(ctx: &Ctx, thread: &str, message: &str) -> Option<Result<Value, (u16, String)>> {

@@ -252,6 +252,7 @@ fn post_multipart_transcription(
         Err(ureq::Error::Status(status, response)) => {
             let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
                 .unwrap_or_default();
+            let detail = crate::runtime::errors::Redactor::default().message(&detail);
             return Err(format!(
                 "The recording could not be transcribed ({status}): {detail}"
             ));
@@ -391,6 +392,7 @@ fn fetch_elevenlabs_voices(conn: &Connection, force_refresh: bool) -> Result<Vec
         Err(ureq::Error::Status(status, res)) => {
             let detail =
                 crate::runtime::outbound::read_bounded_string(res, 8 * 1024).unwrap_or_default();
+            let detail = crate::runtime::errors::Redactor::default().message(&detail);
             return Err(format!(
                 "Could not load ElevenLabs voices ({status}): {detail}"
             ));
@@ -611,6 +613,7 @@ pub fn synthesize(
             Err(ureq::Error::Status(status, response)) => {
                 let body = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
                     .unwrap_or_default();
+                let body = crate::runtime::errors::Redactor::default().message(&body);
                 return Err(format!("Voice preview failed ({status}): {body}"));
             }
             Err(error) => return Err(format!("Voice preview failed: {error}")),
@@ -669,6 +672,7 @@ pub fn synthesize(
             Err(ureq::Error::Status(status, response)) => {
                 let body = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
                     .unwrap_or_default();
+                let body = crate::runtime::errors::Redactor::default().message(&body);
                 return Err(format!("Voice preview failed ({status}): {body}"));
             }
             Err(error) => return Err(format!("Voice preview failed: {error}")),

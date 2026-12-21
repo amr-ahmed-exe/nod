@@ -10,20 +10,18 @@ export function Privacy({ arrived, onNext, onBack, nextLabel, traces, usageShare
   const items = [
     ...(traces
       ? [
-          <Bubble>Will you help the Nod team make me better?</Bubble>,
+          <Bubble>Developer mode is on. Should I keep local traces?</Bubble>,
           <Bubble>
-            I can send our conversations, including what I read and do, to the Nod team at n8n so
-            they can see where I go wrong. I remove the personal details I can recognize first. Kept
-            14 days, never used to train AI.
+            A trace keeps what I read and do in a turn in the local database for 14 days, after I
+            remove the secrets I know. It never leaves this computer.
           </Bubble>,
         ]
       : []),
     ...(usageShared
       ? [
           <Bubble>
-            {traces ? 'I also share' : 'I share'} basic usage data, including your About you choices
-            and the screens you open, but never your messages or screen recordings. You can turn it
-            off in Settings.
+            I share basic usage data, including your About you choices and the screens you open, but
+            never your messages or screen recordings. You can turn it off in Settings.
           </Bubble>,
         ]
       : []),
@@ -75,7 +73,7 @@ export function Privacy({ arrived, onNext, onBack, nextLabel, traces, usageShare
               aria-busy={saving === true}
               onClick={() => void choose(true)}
             >
-              Share traces
+              Keep traces
             </Button>
           </>
         ) : (

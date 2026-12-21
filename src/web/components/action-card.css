@@ -422,6 +422,20 @@ button.choice-card-row[data-readonly] {
 .action-card-fields :is(dt:nth-last-child(2), dd:last-child) {
   border-bottom: 0;
 }
+.action-card-more {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.action-card-more summary {
+  width: fit-content;
+  padding: 6px 0;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.action-card-more .action-card-fields {
+  padding-bottom: 4px;
+}
 .action-card-content {
   padding-top: 12px;
   border-top: 1px solid var(--color-border-quaternary);

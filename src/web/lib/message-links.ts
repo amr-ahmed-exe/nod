@@ -11,7 +11,7 @@ import { isConnectionBridge } from './connection-url';
 import { safeMessageLink, type SafeLink, type SetupKind } from './safe-link';
 export { safeMessageLink, type SetupKind } from './safe-link';
 
-const appLabel = /^Connect [\p{L}\p{N}][\p{L}\p{N} .&()+-]{0,79}$/u;
+const appLabel = /^(?:Connect|اربط) [\p{L}\p{N}][\p{L}\p{N} .&()+-]{0,79}$/u;
 
 export function setupLink(
   link: SafeLink,

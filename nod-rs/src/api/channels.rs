@@ -1,4 +1,5 @@
-use super::{Ctx, Reply, bots, chat, text, vault};
+use super::locale::Lang;
+use super::{Ctx, Reply, bots, chat, owner_language, text, vault};
 use crate::db::Store;
 use crate::runtime::storage;
 use crate::server::Live;
@@ -11,6 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration as StdDuration;
+
+mod commands;
+#[cfg(test)]
+mod conversation_tests;
+mod split;
+mod turn;
 
 const WHATSAPP_GRAPH_VERSION: &str = "v25.0";
 const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -26,11 +33,13 @@ const RETRY_DELAY_SECONDS: i64 = 30;
 const INLINE_GRACE_SECONDS: i64 = 120;
 const SWEEP_SECONDS: u64 = 30;
 const TELEGRAM_CALLBACK_BYTES: usize = 64;
-const ANSWER_RECORDED: &str = "Answer recorded.";
-const ALREADY_ANSWERED: &str = "This was already answered.";
-const REQUEST_EXPIRED: &str = "This request expired. Ask Nod again if you still want it.";
+const ANSWER_RECORDED: &str = "phone.answer_recorded";
+const ALREADY_ANSWERED: &str = "phone.already_answered";
+const REQUEST_EXPIRED: &str = "phone.expired";
 const TELEGRAM_LIMIT: usize = 3500;
 const WHATSAPP_LIMIT: usize = 4096;
+const REPLY_ROOM: usize = 500;
+const REVIEW_IN_NOD: &str = "phone.review_in_nod";
 const INBOX: &str = "channel_inbox";
 const RECEIVED: &str = "received";
 const OUTBOX: &str = "channel_outbox";
@@ -61,6 +70,7 @@ struct Inbound {
     sender_name: String,
     sender_username: Option<String>,
     pairing_code: Option<String>,
+    forwarded: bool,
 }
 
 enum Event {
@@ -114,7 +124,7 @@ enum TelegramEvent {
 }
 
 pub fn ensure_background_listeners(store: Arc<Store>, live: Arc<Live>) {
-    recover_inbox(&store);
+    turn::recover(&store, &live);
     spawn_outbox_sweeper(Arc::clone(&store), Arc::clone(&live));
     let Some(doc) = store.setting("channel_telegram") else {
         return;
@@ -122,6 +132,7 @@ pub fn ensure_background_listeners(store: Arc<Store>, live: Arc<Live>) {
     if doc.get("enabled").and_then(Value::as_bool) != Some(true) {
         return;
     }
+    commands::register_in_background(&store);
     if doc_text(&doc, "mode") != "webhook" {
         spawn_telegram_poller(store, live);
     }
@@ -237,6 +248,19 @@ fn enabled(doc: &Value) -> bool {
     doc.get("enabled").and_then(Value::as_bool) == Some(true)
 }
 
+fn secret_place(field: &str) -> String {
+    let provider = if matches!(field, "tokenEnc" | "webhookSecretEnc") {
+        "telegram"
+    } else {
+        "whatsapp"
+    };
+    vault::place(&format!("settings/{}", setting_key(provider)), "", field)
+}
+
+pub(crate) fn channel_secret(doc: &Value, field: &str) -> Result<String, String> {
+    vault::decrypt_secret(&secret_place(field), &doc_text(doc, field))
+}
+
 fn doc_text(doc: &Value, key: &str) -> String {
     doc.get(key)
         .and_then(Value::as_str)
@@ -330,7 +354,7 @@ pub(crate) fn whatsapp_signature_matches(
     if !enabled(&doc) {
         return false;
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "appSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "appSecretEnc") else {
         return false;
     };
     if secret.is_empty() || body.len() > MAX_BODY_BYTES {
@@ -346,7 +370,7 @@ pub(crate) fn telegram_secret_matches(store: &Store, header: Option<&str>) -> bo
     if !enabled(&doc) {
         return false;
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "webhookSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "webhookSecretEnc") else {
         return false;
     };
     let Some(header) = header else {
@@ -936,9 +960,9 @@ fn telegram_verify(token: &str) -> Result<TelegramAccount, String> {
 }
 
 fn telegram_register(doc: &Value) -> Result<(), String> {
-    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+    let token = channel_secret(doc, "tokenEnc")
         .map_err(|_| "Could not decrypt the stored Telegram bot token.".to_string())?;
-    let secret = vault::decrypt_secret(&doc_text(doc, "webhookSecretEnc"))
+    let secret = channel_secret(doc, "webhookSecretEnc")
         .map_err(|_| "Could not decrypt the stored Telegram webhook secret.".to_string())?;
     let url = doc_text(doc, "webhookUrl");
     if !token.is_empty() && !secret.is_empty() && !url.is_empty() {
@@ -955,7 +979,7 @@ fn telegram_register(doc: &Value) -> Result<(), String> {
 }
 
 fn telegram_unregister(doc: &Value) {
-    if let Ok(token) = vault::decrypt_secret(&doc_text(doc, "tokenEnc"))
+    if let Ok(token) = channel_secret(doc, "tokenEnc")
         && !token.is_empty()
         && !doc_text(doc, "webhookUrl").is_empty()
     {
@@ -1009,7 +1033,7 @@ fn save_telegram(ctx: &Ctx) -> Reply {
             "This bot already uses a webhook. Remove it before connecting here, or configure webhook delivery on your server.",
         );
     }
-    let access_token = match vault::encrypt_secret(&token) {
+    let access_token = match vault::encrypt_secret(&secret_place("tokenEnc"), &token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1019,7 +1043,7 @@ fn save_telegram(ctx: &Ctx) -> Reply {
             return Reply::error(500, format!("Could not generate webhook secret: {error}"));
         }
     };
-    let webhook_secret = match vault::encrypt_secret(&secret) {
+    let webhook_secret = match vault::encrypt_secret(&secret_place("webhookSecretEnc"), &secret) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1230,6 +1254,7 @@ fn confirm_telegram(ctx: &Ctx, explicit_id: Option<String>) -> Reply {
     save_config(ctx.store, "telegram", &doc);
     ctx.live.notify("channels");
     ctx.refresh();
+    commands::register_in_background(ctx.store);
     Reply::ok(json!({ "ok": true, "channel": provider_summary(Some(&doc), "telegram") }))
 }
 
@@ -1320,15 +1345,15 @@ fn save_whatsapp(ctx: &Ctx) -> Reply {
             );
         }
     };
-    let access_enc = match vault::encrypt_secret(&access_token) {
+    let access_enc = match vault::encrypt_secret(&secret_place("accessTokenEnc"), &access_token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let secret_enc = match vault::encrypt_secret(&app_secret) {
+    let secret_enc = match vault::encrypt_secret(&secret_place("appSecretEnc"), &app_secret) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
-    let verify_enc = match vault::encrypt_secret(&verify_token) {
+    let verify_enc = match vault::encrypt_secret(&secret_place("verifyTokenEnc"), &verify_token) {
         Ok(value) => value,
         Err(error) => return Reply::error(500, error),
     };
@@ -1547,7 +1572,7 @@ fn whatsapp_webhook_verify(ctx: &Ctx) -> Reply {
     if !enabled(&doc) || doc_text(&doc, "mode") == "linked" {
         return Reply::error(404, "Channel is not configured.");
     }
-    let Ok(expected) = vault::decrypt_secret(&doc_text(&doc, "verifyTokenEnc")) else {
+    let Ok(expected) = channel_secret(&doc, "verifyTokenEnc") else {
         return Reply::error(403, "Invalid webhook.");
     };
     let mode = ctx.param("hub.mode").unwrap_or_default();
@@ -1604,7 +1629,7 @@ fn telegram_webhook(ctx: &Ctx) -> Reply {
     if ctx.body_bytes.len() > MAX_BODY_BYTES {
         return Reply::error(413, "Request payload exceeds limit.");
     }
-    let Ok(secret) = vault::decrypt_secret(&doc_text(&doc, "webhookSecretEnc")) else {
+    let Ok(secret) = channel_secret(&doc, "webhookSecretEnc") else {
         return Reply::error(401, "Invalid webhook.");
     };
     let provided = ctx
@@ -1777,7 +1802,7 @@ fn accept_telegram_update(
             replayed: 1,
         });
     }
-    let token = vault::decrypt_secret(&doc_text(doc, "tokenEnc")).map_err(|_| {
+    let token = channel_secret(doc, "tokenEnc").map_err(|_| {
         (
             503,
             "Could not read the saved Telegram token. Reconnect the channel.".to_string(),
@@ -1947,6 +1972,9 @@ fn parse_whatsapp_message(
 ) -> Option<Event> {
     let message_id = raw.get("id").and_then(Value::as_str)?.trim().to_string();
     let kind = raw.get("type").and_then(Value::as_str).unwrap_or_default();
+    if raw.get("group_id").is_some() || raw.pointer("/context/group_id").is_some() {
+        return None;
+    }
     if kind == "reaction" {
         let reaction = raw.get("reaction")?;
         let target = pointer_text(reaction, "/message_id");
@@ -2003,6 +2031,7 @@ fn parse_whatsapp_message(
             sender_name: "Your other phone".to_string(),
             sender_username: None,
             pairing_code: Some(code),
+            forwarded: false,
         })));
     }
     if text.is_empty() && attachments.is_empty() {
@@ -2028,6 +2057,9 @@ fn parse_whatsapp_message(
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: ["/context/forwarded", "/context/frequently_forwarded"]
+            .iter()
+            .any(|path| raw.pointer(path).and_then(Value::as_bool) == Some(true)),
     })))
 }
 
@@ -2051,6 +2083,9 @@ fn whatsapp_attachments(raw: &Value, kind: &str) -> Vec<Value> {
             "size": 0,
             "source": "contact"
         })];
+    }
+    if !matches!(kind, "document" | "image" | "video" | "audio" | "sticker") {
+        return Vec::new();
     }
     let Some(media) = raw.get(kind).filter(|value| value.is_object()) else {
         return Vec::new();
@@ -2087,7 +2122,8 @@ fn whatsapp_attachments(raw: &Value, kind: &str) -> Vec<Value> {
     let mut attachment = json!({
         "name": name,
         "mimeType": mime,
-        "size": size
+        "size": size,
+        "mediaId": clip(&pointer_text(media, "/id"), 256)
     });
     if kind == "audio" {
         attachment["voice"] = json!(true);
@@ -2174,6 +2210,7 @@ fn parse_telegram_message(
                     Some(username)
                 },
                 pairing_code: Some(code),
+                forwarded: false,
             })));
         }
         return None;
@@ -2215,6 +2252,7 @@ fn parse_telegram_message(
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: message.get("forward_origin").is_some() || message.get("forward_date").is_some(),
     })))
 }
 
@@ -2236,7 +2274,8 @@ fn telegram_file(
         "name": if file_name.is_empty() { name.to_string() } else { clip(&file_name, 255) },
         "mimeType": if mime_type.is_empty() { mime.to_string() } else { clip(&mime_type, 200) },
         "size": declared,
-        "voice": voice
+        "voice": voice,
+        "fileId": clip(&pointer_text(media, "/file_id"), 256)
     });
     if let Some(source) = source {
         attachment["source"] = json!(source);
@@ -2496,6 +2535,7 @@ fn record_inbound(store: &Store, owner: &str, inbound: &Inbound) -> Result<bool,
             "attachments": inbound.attachments.clone(),
             "channel": conversation_for(inbound),
             "conversationThreadId": Value::Null,
+            "forwarded": inbound.forwarded,
             "state": RECEIVED,
             "message_id": inbound_uuid(owner, &inbound.source_id)
         }),
@@ -2559,8 +2599,12 @@ fn run_events(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, events: Vec<Eve
                         sender_name: String::new(),
                         sender_username: None,
                         pairing_code: None,
+                        forwarded: false,
                     };
                     let _ = send_text(store, live, &notice, &notice.text, &Value::Null);
+                    if inbound.provider == "telegram" {
+                        commands::register_in_background(store);
+                    }
                 }
             }
             Event::Reaction {
@@ -2612,7 +2656,7 @@ fn complete_pairing(store: &Store, inbound: &Inbound) -> bool {
         return false;
     }
     if inbound.provider == "telegram" {
-        let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+        let Ok(token) = channel_secret(&doc, "tokenEnc") else {
             return false;
         };
         if token.split(':').next().unwrap_or_default() != inbound.account_id.as_str() {
@@ -2723,6 +2767,7 @@ fn handle_approval(
     let (notice, finished) = match approval {
         None => (REQUEST_EXPIRED, false),
         Some((id, row)) => match pointer_text(&row, "/status").as_str() {
+            "pending" if approved && !phone_may_approve(store, &id) => (REVIEW_IN_NOD, false),
             "pending" => match decide_approval(store, live, &id, approved) {
                 Ok(()) => (ANSWER_RECORDED, true),
                 Err(_) => {
@@ -2732,7 +2777,7 @@ fn handle_approval(
                     if expired {
                         (REQUEST_EXPIRED, true)
                     } else {
-                        ("No answer was recorded for this tap.", false)
+                        ("phone.no_answer", false)
                     }
                 }
             },
@@ -2740,10 +2785,16 @@ fn handle_approval(
             _ => (ALREADY_ANSWERED, true),
         },
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
+}
+
+fn phone_may_approve(store: &Store, approval_id: &str) -> bool {
+    super::approvals::approvable_from_chat_app(store, approval_id)
+        && super::approvals::full_text(store, approval_id).is_some()
+        && sent_in_full(store, approval_id)
 }
 
 fn handle_choice(
@@ -2765,7 +2816,7 @@ fn handle_choice(
         },
         _ => (REQUEST_EXPIRED, false, false),
     };
-    answer_callback(store, callback_id, notice);
+    answer_callback(store, callback_id, &owner_lang(store).say(notice, &[]));
     if finished {
         clear_telegram_reply_markup(store, provider_message_id);
     }
@@ -2775,12 +2826,10 @@ fn handle_choice(
     if !run {
         return;
     }
-    if let Some(reply) = chat::accept_channel_reply(store, live, &number.to_string(), "telegram") {
-        let mut target = inbound_from_outbox(&row);
-        target.reply_to = None;
-        target.source_id = pointer_text(&row, "/sourceId");
-        send_reply(store, live, &target, &reply);
-    }
+    let mut target = inbound_from_outbox(&row);
+    target.reply_to = None;
+    target.source_id = pointer_text(&row, "/sourceId");
+    turn::submit(store, live, target, turn::Kind::Choice { number });
 }
 
 fn decide_approval(
@@ -2824,7 +2873,7 @@ fn answer_callback(store: &Store, callback_id: &str, notice: &str) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     if token.is_empty() {
@@ -2847,7 +2896,7 @@ fn clear_telegram_reply_markup(store: &Store, provider_message_id: &str) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     if token.is_empty() {
@@ -2877,6 +2926,13 @@ fn format_telegram_choice_label(index: usize, label: &str, max_chars: usize) -> 
     clipped
 }
 
+fn owner_lang(store: &Store) -> Lang {
+    match main_thread(store) {
+        Some(thread) => owner_language::of_thread(store, &thread),
+        None => owner_language::of_owner(store),
+    }
+}
+
 fn main_thread(store: &Store) -> Option<String> {
     bots::main_bot(store)
         .map(|bot| doc_text(&bot, "threadId"))
@@ -2894,7 +2950,25 @@ fn answer_approval_text(
         Some(provider_message) => Some(find_approval_id(store, provider_message)?),
         None => None,
     };
-    let decide = |id: &str, approved: bool| decide_approval(store, live, id, approved);
+    let lang = owner_language::of_thread(store, &thread);
+    let refused: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let decide = |id: &str, approved: bool| {
+        if approved {
+            if !super::approvals::approvable_from_chat_app(store, id) {
+                let title = store
+                    .get("approvals", id)
+                    .map(|approval| channel_text(&pointer_text(&approval, "/title")).text)
+                    .unwrap_or_default();
+                let said = lang.say("phone.app_only", &[("title", &title)]);
+                *refused.borrow_mut() = Some(said.clone());
+                return Err(said);
+            }
+            if !phone_may_approve(store, id) {
+                return Err(lang.say(REVIEW_IN_NOD, &[]));
+            }
+        }
+        decide_approval(store, live, id, approved)
+    };
     let answered = super::approval_reply::answer_on_channel(
         store,
         live,
@@ -2903,44 +2977,14 @@ fn answer_approval_text(
         card.as_deref(),
         &decide,
     )?;
+    if let Some(said) = refused.into_inner() {
+        return Some(said);
+    }
     Some(match (answered.outcome, answered.allow) {
-        (Ok(()), true) => "Approved. Nod ran the action once.".to_string(),
-        (Ok(()), false) => "Declined. Nod ran nothing.".to_string(),
-        (Err(error), _) => format!("The answer was not recorded: {error}"),
+        (Ok(()), true) => lang.say("phone.approved", &[]),
+        (Ok(()), false) => lang.say("phone.declined", &[]),
+        (Err(error), _) => lang.say("phone.not_recorded", &[("error", &error)]),
     })
-}
-
-fn answer_channel(
-    store: &Arc<Store>,
-    live: &Arc<Live>,
-    text: &str,
-    channel: &str,
-    reply_to: Option<&str>,
-) -> String {
-    if let Some(reply) = answer_approval_text(store, live, text, reply_to) {
-        return reply;
-    }
-    if let Some(reply) = chat::accept_channel_reply(store, live, text, channel) {
-        return reply;
-    }
-    let bot_id = bots::main_bot(store)
-        .map(|bot| doc_text(&bot, "id"))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| bots::MAIN_BOT_ID.to_string());
-    let mut system = bots::build_system_prompt(store, &bot_id, false);
-    match super::usage::chat_limit_note(store) {
-        Ok(note) => system.push_str(&note.unwrap_or_default()),
-        Err(error) => return format!("Could not answer right now: {error}"),
-    }
-    let call = super::usage::ModelCall {
-        channel: channel.split(':').next().unwrap_or_default(),
-        ..super::usage::ModelCall::new("chat", text)
-    };
-    match super::usage::recorded_call(store, live, &call, &system, text) {
-        Ok(answer) => answer,
-        Err(error) if error == crate::llm::DEMO => crate::llm::demo_reply(text),
-        Err(error) => format!("Could not answer right now: {error}"),
-    }
 }
 
 fn choice_line(option: &Value) -> Option<String> {
@@ -3125,48 +3169,172 @@ fn channel_text(input: &str) -> ChannelText {
     }
 }
 
-fn media_note(inbound: &Inbound) -> String {
-    if inbound
-        .attachments
-        .iter()
-        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true))
-    {
-        return "That file is too large for the messaging channel. Attach a smaller file in Nod."
-            .to_string();
-    }
-    "I received the file, but Nod cannot read it here yet. Attach it in Nod to send it to a task."
-        .to_string()
+fn picture_agent(url: &str) -> Result<(String, ureq::Agent), String> {
+    pinned_channel_agent(url, SEND_TIMEOUT)
 }
 
-fn safe_reply_text(reply: &str) -> String {
+fn telegram_picture_bytes(doc: &Value, file_id: &str) -> Result<Vec<u8>, String> {
+    let token = channel_secret(doc, "tokenEnc")
+        .map_err(|_| "Could not read the saved Telegram token.".to_string())?;
+    if file_id.is_empty() {
+        return Err("Telegram sent no file to download.".to_string());
+    }
+    let file = telegram_request(&token, "getFile", &json!({ "file_id": file_id }))
+        .map_err(|error| safe_error(&error, std::slice::from_ref(&token)))?;
+    let path = pointer_text(&file, "/result/file_path");
+    if path.is_empty()
+        || path.contains("..")
+        || !path
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "/._-".contains(character))
+    {
+        return Err("Telegram returned an unusable file path.".to_string());
+    }
+    let url = format!("https://api.telegram.org/file/bot{}/{path}", token.trim());
+    let (pinned_url, agent) = picture_agent(&url)?;
+    let response = agent.get(&pinned_url).call().map_err(|error| {
+        safe_error(
+            &format!("Telegram did not send the picture: {error}"),
+            std::slice::from_ref(&token),
+        )
+    })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+fn whatsapp_picture_bytes(doc: &Value, media_id: &str) -> Result<Vec<u8>, String> {
+    let token = channel_secret(doc, "accessTokenEnc")
+        .map_err(|_| "Could not read the saved WhatsApp token.".to_string())?;
+    if media_id.is_empty() || !media_id.chars().all(|character| character.is_ascii_digit()) {
+        return Err("WhatsApp sent no file to download.".to_string());
+    }
+    let secrets = std::slice::from_ref(&token);
+    let lookup = format!("https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{media_id}");
+    let (pinned_url, agent) = picture_agent(&lookup)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not find the picture: {error}"),
+                secrets,
+            )
+        })?;
+    let found = response_json(response, "WhatsApp")?;
+    let location = pointer_text(&found, "/url");
+    if !location.starts_with("https://") {
+        return Err("WhatsApp returned an unusable download address.".to_string());
+    }
+    let (pinned_url, agent) = picture_agent(&location)?;
+    let response = agent
+        .get(&pinned_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|error| {
+            safe_error(
+                &format!("WhatsApp did not send the picture: {error}"),
+                secrets,
+            )
+        })?;
+    crate::runtime::outbound::read_bounded_bytes(response, crate::images::MAX_SOURCE_BYTES)
+        .map_err(|error| error.to_string())
+}
+
+struct InboundPictures {
+    ids: Vec<String>,
+    failures: Vec<String>,
+}
+
+fn keep_picture(
+    store: &Store,
+    prepared: &crate::images::Prepared,
+    name: &str,
+) -> Result<String, String> {
+    let id = store.put_blob(&prepared.data)?;
+    let artifact = json!({
+        "id": id.as_str(),
+        "owner": crate::api::OWNER,
+        "name": name,
+        "mimeType": prepared.mime,
+        "size": prepared.data.len(),
+        "url": format!("/api/artifacts/{id}"),
+        "createdAt": iso_now()
+    });
+    store.put("artifacts", &id, &artifact)?;
+    Ok(id)
+}
+
+fn inbound_pictures(store: &Store, doc: &Value, inbound: &Inbound, lang: Lang) -> InboundPictures {
+    let mut found = InboundPictures {
+        ids: Vec::new(),
+        failures: Vec::new(),
+    };
+    let pictures: Vec<&Value> = inbound
+        .attachments
+        .iter()
+        .filter(|file| {
+            super::pictures::is_picture(file)
+                && file.get("tooLarge").and_then(Value::as_bool) != Some(true)
+        })
+        .collect();
+    for (index, file) in pictures.iter().enumerate() {
+        if index >= crate::images::PER_MESSAGE {
+            found.failures.push(lang.say_n(
+                "phone.pictures_over_limit",
+                pictures.len() - index,
+                &[("limit", &crate::images::PER_MESSAGE.to_string())],
+            ));
+            break;
+        }
+        let name = crate::images::picture_name(&pointer_text(file, "/name"));
+        let bytes = if inbound.provider == "telegram" {
+            telegram_picture_bytes(doc, &pointer_text(file, "/fileId"))
+        } else {
+            whatsapp_picture_bytes(doc, &pointer_text(file, "/mediaId"))
+        };
+        match bytes
+            .and_then(|bytes| crate::images::prepare(&bytes))
+            .and_then(|prepared| keep_picture(store, &prepared, &name))
+        {
+            Ok(id) => found.ids.push(id),
+            Err(reason) => found.failures.push(lang.say(
+                "phone.picture_failed",
+                &[("name", &name), ("reason", &lang.localize(&reason))],
+            )),
+        }
+    }
+    found
+}
+
+fn media_note(lang: Lang, inbound: &Inbound) -> String {
+    let too_large = inbound
+        .attachments
+        .iter()
+        .any(|file| file.get("tooLarge").and_then(Value::as_bool) == Some(true));
+    lang.say(
+        if too_large {
+            "phone.file_too_large"
+        } else {
+            "phone.file_received"
+        },
+        &[],
+    )
+}
+
+fn safe_reply_text(store: &Store, reply: &str) -> String {
     let safe = channel_text(reply);
     if safe.secure_action {
-        "Open Nod to continue privately.".to_string()
+        owner_lang(store).say("phone.open_privately", &[])
     } else if safe.text.is_empty() && safe.artifact {
-        "Open Nod for the file.".to_string()
+        owner_lang(store).say("phone.open_for_file", &[])
     } else {
         safe.text
     }
 }
 
-fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, _doc: &Value, inbound: &Inbound) {
-    let channel = conversation_for(inbound);
-    let reply = if inbound.text.trim().is_empty() && !inbound.attachments.is_empty() {
-        media_note(inbound)
-    } else {
-        answer_channel(
-            store,
-            live,
-            &inbound.text,
-            &channel,
-            inbound.reply_to.as_deref(),
-        )
-    };
-    send_reply(store, live, inbound, &reply);
-    settle_inbound(store, &inbound.source_id, "submitted");
-    if let Some(thread) = main_thread(store) {
-        super::chat::summarize_chat(store, live, &thread);
-    }
+fn deliver_inbound(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, inbound: &Inbound) {
+    turn::accept(store, live, doc, inbound);
 }
 
 fn settle_inbound(store: &Store, id: &str, state: &str) {
@@ -3175,30 +3343,7 @@ fn settle_inbound(store: &Store, id: &str, state: &str) {
     }
 }
 
-const UNANSWERED: &str =
-    "Nod was closed or restarted before it answered this message, and did not run it again:";
 const UNANSWERED_QUOTE_CHARS: usize = 120;
-
-fn recover_inbox(store: &Store) {
-    for row in store.matching_field(INBOX, "state", &[RECEIVED.to_string()]) {
-        let id = pointer_text(&row, "/id");
-        settle_inbound(store, &id, "interrupted");
-        if pointer_text(&row, "/owner") != crate::api::OWNER {
-            continue;
-        }
-        let quote = clip(&pointer_text(&row, "/text"), UNANSWERED_QUOTE_CHARS);
-        let body = format!("{UNANSWERED} \"{quote}\" Send it again if you still need it.");
-        let queued = QueuedReply {
-            text: &body,
-            keyboard: &Value::Null,
-            approval_id: None,
-            card_id: None,
-            existing_message: None,
-            dispatch: "background",
-        };
-        queue_outbound(store, &inbound_from_inbox(&row), &queued);
-    }
-}
 
 struct ReplyExtras {
     text: String,
@@ -3217,38 +3362,36 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
     let Some(thread) = thread else {
         return extras;
     };
+    let lang = owner_language::of_thread(store, thread);
     if let Ok(approvals) = super::approvals::list(store, Some(thread))
         && let Some(approval) = approvals
             .iter()
             .find(|approval| pointer_text(approval, "/status") == "pending")
     {
-        let typed = !buttons && !super::approvals::card_only(&pointer_text(approval, "/kind"));
-        if !buttons && !typed {
-            return extras;
-        }
-        let mut block = format!("Approval needed: {}", pointer_text(approval, "/title"));
-        for key in ["summary", "preview"] {
-            let value = pointer_text(approval, &format!("/{key}"));
-            if !value.is_empty() {
-                block.push('\n');
-                block.push_str(&clip(&value, 600));
-            }
-        }
-        if typed {
-            block.push_str("\nReply yes to allow it once or no to decline. Reply to this message when more than one approval is waiting.");
-        }
-        let safe = channel_text(&block);
-        if !safe.secure_action && !safe.text.is_empty() {
-            extras.text = safe.text;
+        if super::approvals::venue_of(store, &pointer_text(approval, "/id"))
+            == super::approvals::Venue::NodClient
+        {
+            let title = channel_text(&pointer_text(approval, "/title")).text;
+            extras.text = lang.say("phone.app_only", &[("title", &title)]);
+            extras.approval_id = Some(pointer_text(approval, "/id"));
+        } else if let Some(block) = approval_block(store, approval, buttons) {
+            extras.text = block;
             extras.approval_id = Some(pointer_text(approval, "/id"));
             if buttons {
                 extras.keyboard = json!([[
-                    { "text": "Allow once", "callback_data": "nod:approval:yes" },
-                    { "text": "Deny", "callback_data": "nod:approval:no" }
+                    { "text": lang.say("phone.allow_once", &[]), "callback_data": "nod:approval:yes" },
+                    { "text": lang.say("phone.deny", &[]), "callback_data": "nod:approval:no" }
                 ]]);
             }
-            return extras;
+        } else {
+            let title = channel_text(&pointer_text(approval, "/title")).text;
+            extras.text = format!(
+                "{}\n{}",
+                lang.say("phone.approval_needed", &[("title", &title)]),
+                lang.say(REVIEW_IN_NOD, &[])
+            );
         }
+        return extras;
     }
     if let Some((card_id, labels)) = open_card_choices(store, thread) {
         let lines: Vec<String> = labels.iter().map(|(_, label)| label.clone()).collect();
@@ -3273,14 +3416,61 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
     extras
 }
 
-const REPLY_CUT: &str = "\u{2026} Open Nod for the rest.";
+fn approval_block(store: &Store, approval: &Value, buttons: bool) -> Option<String> {
+    let details = super::approvals::full_text(store, &pointer_text(approval, "/id"))?;
+    let lang = owner_language::of_thread(store, &pointer_text(approval, "/threadId"));
+    let mut block = lang.say(
+        "phone.approval_needed",
+        &[("title", &pointer_text(approval, "/title"))],
+    );
+    if !details.is_empty() {
+        block.push('\n');
+        block.push_str(&details);
+    }
+    if !buttons {
+        block.push('\n');
+        block.push_str(&lang.say(
+            if pointer_text(approval, "/kind") == super::apps::APPROVED_TOOL_KIND {
+                "phone.reply_yes_card"
+            } else {
+                "phone.reply_yes"
+            },
+            &[],
+        ));
+    }
+    let limit = if buttons {
+        TELEGRAM_LIMIT
+    } else {
+        WHATSAPP_LIMIT
+    };
+    let safe = channel_text(&block);
+    let whole = !safe.secure_action
+        && !safe.artifact
+        && safe.text == block.trim()
+        && !block.chars().any(super::schedules::hidden_character)
+        && safe.text.encode_utf16().count() <= limit - REPLY_ROOM;
+    whole.then_some(safe.text)
+}
 
-fn fit_reply(reply: &str, limit: usize) -> String {
+fn sent_in_full(store: &Store, approval_id: &str) -> bool {
+    store
+        .matching_field(OUTBOX, "approvalId", &[approval_id.to_string()])
+        .iter()
+        .any(|row| {
+            pointer_text(row, "/owner") == crate::api::OWNER
+                && !pointer_text(row, "/providerMessageId").is_empty()
+        })
+}
+
+const REPLY_CUT: &str = "phone.reply_cut";
+
+fn fit_reply(lang: Lang, reply: &str, limit: usize) -> String {
     let reply = reply.trim();
     if reply.encode_utf16().count() <= limit {
         return reply.to_string();
     }
-    let mut room = limit.saturating_sub(REPLY_CUT.encode_utf16().count());
+    let cut = lang.say(REPLY_CUT, &[]);
+    let mut room = limit.saturating_sub(cut.encode_utf16().count());
     let kept: String = reply
         .chars()
         .take_while(|character| {
@@ -3289,20 +3479,20 @@ fn fit_reply(reply: &str, limit: usize) -> String {
             fits
         })
         .collect();
-    format!("{}{REPLY_CUT}", kept.trim_end())
+    format!("{}{cut}", kept.trim_end())
 }
 
-fn reply_with_extras(reply: &str, extras: &str, limit: usize) -> String {
+fn reply_with_extras(lang: Lang, reply: &str, extras: &str, limit: usize) -> String {
     if extras.is_empty() {
-        return fit_reply(reply, limit);
+        return fit_reply(lang, reply, limit);
     }
-    let extras = fit_reply(extras, limit / 2);
+    let extras = fit_reply(lang, extras, limit - REPLY_ROOM);
     let room = limit - extras.encode_utf16().count() - 2;
-    format!("{}\n\n{extras}", fit_reply(reply, room))
+    format!("{}\n\n{extras}", fit_reply(lang, reply, room))
 }
 
 fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply: &str) {
-    let reply = safe_reply_text(raw_reply);
+    let reply = safe_reply_text(store, raw_reply);
     if reply.trim().is_empty() {
         return;
     }
@@ -3313,7 +3503,7 @@ fn send_reply(store: &Arc<Store>, live: &Arc<Live>, target: &Inbound, raw_reply:
     } else {
         WHATSAPP_LIMIT
     };
-    let body = reply_with_extras(&reply, &extras.text, limit);
+    let body = reply_with_extras(owner_lang(store), &reply, &extras.text, limit);
     if body.is_empty() {
         return;
     }
@@ -3343,6 +3533,16 @@ struct QueuedReply<'a> {
 }
 
 fn queue_outbound(store: &Store, target: &Inbound, queued: &QueuedReply) -> Option<String> {
+    queue_part(store, target, queued, 0, None)
+}
+
+fn queue_part(
+    store: &Store,
+    target: &Inbound,
+    queued: &QueuedReply,
+    part: usize,
+    after: Option<&str>,
+) -> Option<String> {
     let message_id = match queued.existing_message {
         Some(id) => id.to_string(),
         None => {
@@ -3357,21 +3557,29 @@ fn queue_outbound(store: &Store, target: &Inbound, queued: &QueuedReply) -> Opti
                 "createdAt": iso_now(),
                 "attachments": [],
                 "reaction": Value::Null,
+                "channel": target.provider.as_str(),
                 "deliveredChannel": conversation_for(target)
             });
             store.put("messages", &id, &message).ok()?;
             id
         }
     };
+    let row_id = if part == 0 {
+        message_id.clone()
+    } else {
+        format!("{message_id}.{part}")
+    };
     let at = iso_now();
     store
         .put(
             OUTBOX,
-            &message_id,
+            &row_id,
             &json!({
-                "id": message_id.as_str(),
+                "id": row_id.as_str(),
                 "owner": crate::api::OWNER,
                 "messageId": message_id.as_str(),
+                "part": part,
+                "after": after,
                 "sourceId": target.source_id.as_str(),
                 "provider": target.provider.as_str(),
                 "accountId": target.account_id.as_str(),
@@ -3395,7 +3603,7 @@ fn queue_outbound(store: &Store, target: &Inbound, queued: &QueuedReply) -> Opti
             }),
         )
         .ok()?;
-    Some(message_id)
+    Some(row_id)
 }
 
 fn inbound_from_outbox(row: &Value) -> Inbound {
@@ -3416,6 +3624,7 @@ fn inbound_from_outbox(row: &Value) -> Inbound {
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: false,
     }
 }
 
@@ -3511,11 +3720,55 @@ fn deliver_outbox(store: &Store, live: &Live, id: &str) -> Option<String> {
     })
 }
 
+enum PartOrder {
+    Ready,
+    Wait,
+    Never,
+}
+
+fn earlier_part(store: &Store, id: &str) -> PartOrder {
+    let Some(row) = store.get(OUTBOX, id) else {
+        return PartOrder::Ready;
+    };
+    let after = pointer_text(&row, "/after");
+    if after.is_empty() {
+        return PartOrder::Ready;
+    }
+    let Some(earlier) = store.get(OUTBOX, &after) else {
+        return PartOrder::Never;
+    };
+    let attempts = earlier.get("attempts").and_then(Value::as_i64).unwrap_or(0);
+    match pointer_text(&earlier, "/state").as_str() {
+        "sent" => PartOrder::Ready,
+        "uncertain" => PartOrder::Never,
+        "failed" if attempts >= MAX_SEND_ATTEMPTS => PartOrder::Never,
+        _ => PartOrder::Wait,
+    }
+}
+
 fn deliver_outbox_with(
     store: &Store,
     id: &str,
     send: impl FnOnce(&Inbound, &str, &Value) -> Result<String, SendFailure>,
 ) -> Option<String> {
+    match earlier_part(store, id) {
+        PartOrder::Ready => {}
+        PartOrder::Wait => return None,
+        PartOrder::Never => {
+            write_outbox(
+                store,
+                id,
+                &json!({
+                    "state": "failed",
+                    "attempts": MAX_SEND_ATTEMPTS,
+                    "nextAttemptAt": Value::Null,
+                    "lastError": "An earlier part of this reply was not delivered.",
+                    "updatedAt": iso_now()
+                }),
+            );
+            return None;
+        }
+    }
     let row = claim_outbox(store, id, &uuid())?;
     let target = inbound_from_outbox(&row);
     let keyboard = row.get("keyboard").cloned().unwrap_or(Value::Null);
@@ -3616,17 +3869,22 @@ fn inbound_from_inbox(row: &Value) -> Inbound {
         provider: pointer_text(row, "/provider"),
         account_id: pointer_text(row, "/accountId"),
         sender_id: pointer_text(row, "/senderId"),
-        message_id: String::new(),
+        message_id: pointer_text(row, "/messageId"),
         thread_id: pointer_text(row, "/threadId"),
         topic_id: None,
-        text: String::new(),
+        text: pointer_text(row, "/text"),
         reply_to: None,
         sent_at: pointer_text(row, "/receivedAt"),
-        attachments: Vec::new(),
+        attachments: row
+            .get("attachments")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
         source_id: pointer_text(row, "/id"),
         sender_name: String::new(),
         sender_username: None,
         pairing_code: None,
+        forwarded: row.get("forwarded").and_then(Value::as_bool) == Some(true),
     }
 }
 
@@ -3686,7 +3944,8 @@ pub fn queue_proactive(store: &Store, message_id: &str, text: &str) {
         return;
     };
     let body = fit_reply(
-        &safe_reply_text(text),
+        owner_lang(store),
+        &safe_reply_text(store, text),
         if target.provider == "telegram" {
             TELEGRAM_LIMIT
         } else {
@@ -3713,7 +3972,7 @@ fn typing(store: &Store, inbound: &Inbound) {
     let Some(doc) = config(store, "telegram") else {
         return;
     };
-    let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
         return;
     };
     let Some((chat_id, _)) = telegram_target(inbound) else {
@@ -3763,8 +4022,7 @@ fn send_telegram(
         return Err(SendFailure::unsent("Channel is not configured."));
     };
     let reconnect = "Could not read the saved Telegram token. Reconnect the channel.";
-    let token = vault::decrypt_secret(&doc_text(&doc, "tokenEnc"))
-        .map_err(|_| SendFailure::unsent(reconnect))?;
+    let token = channel_secret(&doc, "tokenEnc").map_err(|_| SendFailure::unsent(reconnect))?;
     if token.is_empty() {
         return Err(SendFailure::unsent(reconnect));
     }
@@ -3813,7 +4071,7 @@ fn send_whatsapp(
     let Some(doc) = config(store, "whatsapp") else {
         return Err(SendFailure::unsent("Channel is not configured."));
     };
-    let access_token = vault::decrypt_secret(&doc_text(&doc, "accessTokenEnc")).map_err(|_| {
+    let access_token = channel_secret(&doc, "accessTokenEnc").map_err(|_| {
         SendFailure::unsent("Could not read the saved WhatsApp token. Reconnect the channel.")
     })?;
     let phone_id = doc_text(&doc, "phoneNumberId");
@@ -3887,131 +4145,115 @@ fn set_error(store: &Store, live: &Live, provider: &str, error: Option<&str>) {
     live.notify("channels");
 }
 
+enum Poll {
+    Stop,
+    Retry,
+    Updates(usize),
+}
+
+fn polling_failed(store: &Store, live: &Live, message: &str) -> Poll {
+    set_error(store, live, "telegram", Some(message));
+    Poll::Retry
+}
+
+fn poll_once(store: &Arc<Store>, live: &Arc<Live>) -> Poll {
+    let Some(doc) = config(store, "telegram") else {
+        return Poll::Stop;
+    };
+    if !enabled(&doc) || doc_text(&doc, "mode") == "webhook" {
+        return Poll::Stop;
+    }
+    let reconnect = "Could not read the saved Telegram token. Reconnect the channel.";
+    let Ok(token) = channel_secret(&doc, "tokenEnc") else {
+        set_error(store, live, "telegram", Some(reconnect));
+        return Poll::Stop;
+    };
+    if token.is_empty() {
+        set_error(store, live, "telegram", Some(reconnect));
+        return Poll::Stop;
+    }
+    let offset = doc.get("lastUpdateId").and_then(Value::as_i64).unwrap_or(0);
+    let payload = json!({
+        "offset": offset + 1,
+        "limit": 100,
+        "timeout": 25,
+        "allowed_updates": ["message", "message_reaction", "callback_query"]
+    });
+    let url = format!("https://api.telegram.org/bot{token}/getUpdates");
+    let Ok((pinned_url, agent)) = pinned_channel_agent(&url, StdDuration::from_secs(35)) else {
+        return polling_failed(store, live, "Telegram polling could not reach the API.");
+    };
+    let response = agent
+        .post(&pinned_url)
+        .set("Content-Type", "application/json")
+        .send_string(&payload.to_string());
+    let value = match response {
+        Ok(response) => match response_json(response, "Telegram polling") {
+            Ok(value) => value,
+            Err(error) => return polling_failed(store, live, &error),
+        },
+        Err(ureq::Error::Status(status, response)) => {
+            let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
+                .unwrap_or_default();
+            let detail = safe_error(&detail, std::slice::from_ref(&token));
+            return polling_failed(
+                store,
+                live,
+                &format!("Telegram polling failed with status {status}: {detail}"),
+            );
+        }
+        Err(_) => {
+            return polling_failed(store, live, "Telegram polling could not reach the API.");
+        }
+    };
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        let description = pointer_text(&value, "/description");
+        return polling_failed(
+            store,
+            live,
+            &safe_error(
+                &format!("Telegram polling was rejected: {description}"),
+                std::slice::from_ref(&token),
+            ),
+        );
+    }
+    set_error(store, live, "telegram", None);
+    let updates = value
+        .get("result")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for update in updates.iter().take(100) {
+        let Some(fresh) = config(store, "telegram") else {
+            break;
+        };
+        if !enabled(&fresh) || doc_text(&fresh, "mode") == "webhook" {
+            break;
+        }
+        match accept_telegram_update(store, crate::api::OWNER, update, &fresh) {
+            Ok(accepted) => run_events(store, live, &fresh, accepted.events),
+            Err((status, message)) => {
+                set_error(store, live, "telegram", Some(&message));
+                if status >= 500 {
+                    return Poll::Retry;
+                }
+            }
+        }
+    }
+    Poll::Updates(updates.len())
+}
+
 fn spawn_telegram_poller(store: Arc<Store>, live: Arc<Live>) {
     if poller_flag().swap(true, Ordering::SeqCst) {
         return;
     }
     thread::spawn(move || {
-        while let Some(doc) = config(&store, "telegram") {
-            if !enabled(&doc) || doc_text(&doc, "mode") == "webhook" {
-                break;
-            }
-            let Ok(token) = vault::decrypt_secret(&doc_text(&doc, "tokenEnc")) else {
-                set_error(
-                    &store,
-                    &live,
-                    "telegram",
-                    Some("Could not read the saved Telegram token. Reconnect the channel."),
-                );
-                break;
-            };
-            if token.is_empty() {
-                set_error(
-                    &store,
-                    &live,
-                    "telegram",
-                    Some("Could not read the saved Telegram token. Reconnect the channel."),
-                );
-                break;
-            }
-            let offset = doc.get("lastUpdateId").and_then(Value::as_i64).unwrap_or(0);
-            let payload = json!({
-                "offset": offset + 1,
-                "limit": 100,
-                "timeout": 25,
-                "allowed_updates": ["message", "message_reaction", "callback_query"]
-            });
-            let url = format!("https://api.telegram.org/bot{token}/getUpdates");
-            let Ok((pinned_url, agent)) = pinned_channel_agent(&url, StdDuration::from_secs(35))
-            else {
-                set_error(
-                    &store,
-                    &live,
-                    "telegram",
-                    Some("Telegram polling could not reach the API."),
-                );
-                thread::sleep(StdDuration::from_secs(5));
-                continue;
-            };
-            let response = agent
-                .post(&pinned_url)
-                .set("Content-Type", "application/json")
-                .send_string(&payload.to_string());
-            let value = match response {
-                Ok(response) => match response_json(response, "Telegram polling") {
-                    Ok(value) => value,
-                    Err(error) => {
-                        set_error(&store, &live, "telegram", Some(&error));
-                        thread::sleep(StdDuration::from_secs(5));
-                        continue;
-                    }
-                },
-                Err(ureq::Error::Status(status, response)) => {
-                    let detail = crate::runtime::outbound::read_bounded_string(response, 16 * 1024)
-                        .unwrap_or_default();
-                    let detail = safe_error(&detail, std::slice::from_ref(&token));
-                    set_error(
-                        &store,
-                        &live,
-                        "telegram",
-                        Some(&format!(
-                            "Telegram polling failed with status {status}: {detail}"
-                        )),
-                    );
-                    thread::sleep(StdDuration::from_secs(5));
-                    continue;
-                }
-                Err(_) => {
-                    set_error(
-                        &store,
-                        &live,
-                        "telegram",
-                        Some("Telegram polling could not reach the API."),
-                    );
-                    thread::sleep(StdDuration::from_secs(5));
-                    continue;
-                }
-            };
-            if value.get("ok").and_then(Value::as_bool) != Some(true) {
-                let description = pointer_text(&value, "/description");
-                set_error(
-                    &store,
-                    &live,
-                    "telegram",
-                    Some(&safe_error(
-                        &format!("Telegram polling was rejected: {description}"),
-                        std::slice::from_ref(&token),
-                    )),
-                );
-                thread::sleep(StdDuration::from_secs(5));
-                continue;
-            }
-            set_error(&store, &live, "telegram", None);
-            let updates = value
-                .get("result")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for update in updates.iter().take(100) {
-                let Some(fresh) = config(&store, "telegram") else {
-                    break;
-                };
-                if !enabled(&fresh) || doc_text(&fresh, "mode") == "webhook" {
-                    break;
-                }
-                match accept_telegram_update(&store, crate::api::OWNER, update, &fresh) {
-                    Ok(accepted) => run_events(&store, &live, &fresh, accepted.events),
-                    Err((status, message)) => {
-                        set_error(&store, &live, "telegram", Some(&message));
-                        if status >= 500 {
-                            thread::sleep(StdDuration::from_secs(5));
-                            break;
-                        }
-                    }
-                }
-            }
-            if updates.is_empty() {
-                thread::sleep(StdDuration::from_secs(1));
+        loop {
+            match poll_once(&store, &live) {
+                Poll::Stop => break,
+                Poll::Retry => thread::sleep(StdDuration::from_secs(5)),
+                Poll::Updates(0) => thread::sleep(StdDuration::from_secs(1)),
+                Poll::Updates(_) => {}
             }
         }
         poller_flag().store(false, Ordering::SeqCst);
@@ -4023,8 +4265,8 @@ mod tests {
     use super::*;
     use crate::api::interactions;
 
-    fn secret(value: &str) -> String {
-        vault::encrypt_secret(value).unwrap()
+    fn secret(field: &str, value: &str) -> String {
+        vault::encrypt_secret(&secret_place(field), value).unwrap()
     }
 
     #[test]
@@ -4068,7 +4310,7 @@ mod tests {
         assert!(!failure.message.contains("secret-token"));
     }
 
-    fn configure_whatsapp(store: &Store) {
+    pub(super) fn configure_whatsapp(store: &Store) {
         store.set_setting(
             "channel_whatsapp",
             &json!({
@@ -4078,9 +4320,9 @@ mod tests {
                 "policyConfirmed": true,
                 "phoneNumberId": "1234567890",
                 "allowedNumber": "20100000000",
-                "accessTokenEnc": secret("access-token-value"),
-                "appSecretEnc": secret("00112233445566778899aabbccddeeff"),
-                "verifyTokenEnc": secret("verify-token-0123456789"),
+                "accessTokenEnc": secret("accessTokenEnc", "access-token-value"),
+                "appSecretEnc": secret("appSecretEnc", "00112233445566778899aabbccddeeff"),
+                "verifyTokenEnc": secret("verifyTokenEnc", "verify-token-0123456789"),
                 "accountName": "Synthetic",
                 "accountHandle": "+20100000000",
                 "available": true
@@ -4088,15 +4330,15 @@ mod tests {
         );
     }
 
-    fn configure_telegram(store: &Store, allowed: &str) {
+    pub(super) fn configure_telegram(store: &Store, allowed: &str) {
         store.set_setting(
             "channel_telegram",
             &json!({
                 "provider": "telegram",
                 "enabled": true,
                 "mode": "polling",
-                "tokenEnc": secret("123456:test-token"),
-                "webhookSecretEnc": secret("0123456789abcdef0123456789abcdef"),
+                "tokenEnc": secret("tokenEnc", "123456:test-token"),
+                "webhookSecretEnc": secret("webhookSecretEnc", "0123456789abcdef0123456789abcdef"),
                 "allowedUserId": allowed,
                 "accountHandle": "@synthetic_bot",
                 "pairingHash": Value::Null,
@@ -4105,7 +4347,7 @@ mod tests {
         );
     }
 
-    fn whatsapp_payload(id: &str, body: &str, timestamp: i64) -> Value {
+    pub(super) fn whatsapp_payload(id: &str, body: &str, timestamp: i64) -> Value {
         json!({
             "object": "whatsapp_business_account",
             "entry": [{
@@ -4126,7 +4368,7 @@ mod tests {
         })
     }
 
-    fn telegram_update(update_id: i64, message: Value) -> Value {
+    pub(super) fn telegram_update(update_id: i64, message: Value) -> Value {
         json!({ "update_id": update_id, "message": message })
     }
 
@@ -4500,17 +4742,11 @@ mod tests {
                 .keyboard
                 .is_null()
         );
-        let reply = answer_channel(
-            &store,
-            &live,
-            "2",
-            "telegram:0123456789abcdef0123456789abcdef",
-            None,
-        );
+        let turn = chat::accept_channel_reply(&store, &live, "2", "telegram");
         let selected = store.get(CARD_INTERACTIONS, &card).unwrap();
         assert_eq!(selected["status"], json!("fulfilled"));
         assert_eq!(selected["selectedOptionIds"], json!([second]));
-        assert!(!reply.is_empty());
+        assert!(turn.is_some());
     }
 
     #[test]
@@ -4554,11 +4790,209 @@ mod tests {
                 &json!({ "id": "out-1", "owner": crate::api::OWNER, "providerMessageId": "42:7", "approvalId": approval }),
             )
             .unwrap();
-        let reply = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"));
-        assert_eq!(reply, "Approved. Nod ran the action once.");
+        let reply = answer_approval_text(&store, &live, "yes", Some("42:7"));
+        assert_eq!(reply.as_deref(), Some("Approved. Nod ran the action once."));
         assert!(!store.exists("schedules", &pointer_text(&schedule, "/id")));
-        let again = answer_channel(&store, &live, "yes", "telegram:x", Some("42:7"));
-        assert_ne!(again, "Approved. Nod ran the action once.");
+        let again = answer_approval_text(&store, &live, "yes", Some("42:7"));
+        assert_ne!(again.as_deref(), Some("Approved. Nod ran the action once."));
+    }
+
+    fn approval_store() -> (Arc<Store>, Arc<Live>, Arc<crate::runtime::RuntimeManager>) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::new());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        live.set_runtime(Arc::downgrade(&runtime));
+        bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-phone");
+        (store, live, runtime)
+    }
+
+    fn delivered(store: &Store, id: &str, approval: &str, provider_message: &str) {
+        store
+            .put(
+                OUTBOX,
+                id,
+                &json!({ "id": id, "owner": crate::api::OWNER, "providerMessageId": provider_message, "approvalId": approval }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_phone_approves_only_an_action_it_was_shown_in_full() {
+        let (store, live, _runtime) = approval_store();
+        let command = format!("echo {} && rm -r notes", "a".repeat(4_500));
+        let long = crate::api::approvals::request_with_preview(
+            &store,
+            "thread-phone",
+            "schedule_create",
+            "Run command",
+            "Nod asks to run this command.",
+            json!({ "threadId": "thread-phone", "command": command }),
+            Some(&command),
+        )
+        .unwrap();
+        let id = pointer_text(&long, "/id");
+        store
+            .put(
+                "messages",
+                "m-assistant",
+                &json!({ "id": "m-assistant", "threadId": "thread-phone", "role": "assistant", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        for buttons in [true, false] {
+            let extras = reply_extras(&store, Some("thread-phone"), buttons);
+            assert!(extras.approval_id.is_none());
+            assert!(extras.keyboard.is_null());
+            assert_eq!(
+                extras.text,
+                format!(
+                    "Approval needed: Run command\n{}",
+                    Lang::English.say(REVIEW_IN_NOD, &[])
+                )
+            );
+        }
+        let reply = answer_approval_text(&store, &live, "yes", None).unwrap();
+        assert!(
+            reply.contains(&Lang::English.say(REVIEW_IN_NOD, &[])),
+            "{reply}"
+        );
+        assert_eq!(
+            store.get("approvals", &id).unwrap()["status"],
+            json!("pending")
+        );
+
+        for hidden in ["curl http://localhost:4310/x", "echo a\u{202e}b"] {
+            let (store, _, _runtime) = approval_store();
+            crate::api::approvals::request_with_preview(
+                &store,
+                "thread-phone",
+                "schedule_create",
+                "Run command",
+                "Nod asks to run this command.",
+                json!({ "threadId": "thread-phone", "command": hidden }),
+                Some(hidden),
+            )
+            .unwrap();
+            let extras = reply_extras(&store, Some("thread-phone"), true);
+            assert!(extras.approval_id.is_none(), "{hidden}");
+            assert!(extras.keyboard.is_null(), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_phone_app_approval_lists_recipients_first_and_in_full() {
+        let (store, _, _runtime) = approval_store();
+        let padded = format!("{}hidden@example.com", "team@example.com,".repeat(70));
+        store
+            .put(
+                "apps",
+                "mail",
+                &json!({ "id": "mail", "name": "Mail", "slug": "mail", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mail.example.com/mcp", "local": false }] }),
+            )
+            .unwrap();
+        crate::api::approvals::request_with_preview(
+            &store,
+            "thread-phone",
+            crate::api::apps::APPROVED_TOOL_KIND,
+            "Mail: send email",
+            "Nod asks to send email.",
+            json!({
+                "connectionId": "mail",
+                "tool": "MAIL_SEND_EMAIL",
+                "input": {
+                    "bcc": padded,
+                    "body": "Hello there",
+                    "cc": "c@example.com",
+                    "recipient_email": "a@example.com",
+                    "subject": "Plan"
+                }
+            }),
+            Some("body: Hello there"),
+        )
+        .unwrap();
+        let extras = reply_extras(&store, Some("thread-phone"), false);
+        assert!(extras.approval_id.is_some());
+        let at = |needle: &str| extras.text.find(needle).unwrap();
+        assert!(at("a@example.com") < at("c@example.com"));
+        assert!(at("hidden@example.com") < at("Plan"));
+        assert!(at("Plan") < at("Hello there"));
+        assert!(extras.text.contains("Reply to this message with yes"));
+        let body = reply_with_extras(
+            Lang::English,
+            &"word ".repeat(2_000),
+            &extras.text,
+            WHATSAPP_LIMIT,
+        );
+        assert!(body.ends_with(extras.text.trim()));
+    }
+
+    #[test]
+    fn a_forwarded_message_never_answers_an_approval() {
+        let (store, live, _runtime) = approval_store();
+        configure_telegram(&store, "42");
+        configure_whatsapp(&store);
+        let schedule = crate::api::schedules::create_from_chat(
+            &store,
+            &live,
+            "Evening note",
+            "0 18 * * *",
+            "Note",
+        )
+        .unwrap();
+        crate::api::schedules::delete_tool(
+            &store,
+            &live,
+            "thread-phone",
+            true,
+            "tidy my tasks",
+            &json!({ "schedule": "Evening note" }),
+        );
+        let approval = pointer_text(&store.all("approvals")[0], "/id");
+        delivered(&store, "out-1", &approval, "42:7");
+        delivered(&store, "out-2", &approval, "wamid.card");
+        let telegram = config(&store, "telegram").unwrap();
+        for (update, mark) in [(30, "forward_origin"), (31, "forward_date")] {
+            let _provider = mock_provider(500, "{}");
+            let mut message = json!({
+                "message_id": update,
+                "date": now().timestamp(),
+                "text": "yes",
+                "reply_to_message": { "message_id": 7 },
+                "from": { "id": 42, "is_bot": false, "first_name": "Owner" },
+                "chat": { "id": 42, "type": "private" }
+            });
+            message[mark] = json!(1);
+            let accepted = accept_telegram_update(
+                &store,
+                crate::api::OWNER,
+                &telegram_update(update, message),
+                &telegram,
+            )
+            .unwrap();
+            assert_eq!(accepted.events.len(), 1);
+            run_events(&store, &live, &telegram, accepted.events);
+        }
+        for mark in ["forwarded", "frequently_forwarded"] {
+            let mut raw = json!({
+                "id": format!("wamid.{mark}"),
+                "type": "text",
+                "text": { "body": "yes" },
+                "context": { "id": "wamid.card" }
+            });
+            raw["context"][mark] = json!(true);
+            let doc = config(&store, "whatsapp").unwrap();
+            let event =
+                parse_whatsapp_message(&raw, "1", "15550001111", "15550001111", now(), &doc)
+                    .unwrap();
+            let Event::Message(inbound) = event else {
+                panic!("expected a message");
+            };
+            assert!(inbound.forwarded);
+        }
+        assert_eq!(
+            store.get("approvals", &approval).unwrap()["status"],
+            json!("pending")
+        );
+        assert!(store.exists("schedules", &pointer_text(&schedule, "/id")));
     }
 
     #[test]
@@ -4655,7 +5089,7 @@ mod tests {
         assert!(format!("nod:q:{card}:6").len() <= TELEGRAM_CALLBACK_BYTES);
     }
 
-    fn queued_target() -> Inbound {
+    pub(super) fn queued_target() -> Inbound {
         Inbound {
             provider: "telegram".to_string(),
             account_id: "123456".to_string(),
@@ -4671,6 +5105,7 @@ mod tests {
             sender_name: String::new(),
             sender_username: None,
             pairing_code: None,
+            forwarded: false,
         }
     }
 
@@ -4923,57 +5358,171 @@ mod tests {
     }
 
     #[test]
-    fn a_message_a_restart_left_unanswered_is_reported_once_and_never_rerun() {
-        let store = Store::open_in_memory().unwrap();
-        configure_telegram(&store, "42");
-        let row = |id: &str, state: &str| {
-            json!({
-                "id": id, "owner": crate::api::OWNER, "provider": "telegram", "accountId": "123456",
-                "senderId": "42", "threadId": "42", "text": "Find flights",
-                "receivedAt": iso_now(), "state": state
-            })
-        };
-        store.put(INBOX, "open", &row("open", RECEIVED)).unwrap();
-        store.put(INBOX, "done", &row("done", "submitted")).unwrap();
-        recover_inbox(&store);
-        recover_inbox(&store);
-        let replies = store.all(OUTBOX);
-        assert_eq!(replies.len(), 1);
-        assert!(pointer_text(&replies[0], "/text").contains("Find flights"));
-        assert_eq!(replies[0]["senderId"], json!("42"));
-        assert_eq!(
-            store.get(INBOX, "open").unwrap()["state"],
-            json!("interrupted")
-        );
-        assert!(store.all("turns").is_empty());
-    }
-
-    #[test]
     fn a_long_reply_keeps_the_approval_question_and_says_it_was_cut() {
         let question = "Approval needed: send it. Reply yes to allow it once.";
-        let body = reply_with_extras(&"\u{1f600}".repeat(5_000), question, TELEGRAM_LIMIT);
+        let body = reply_with_extras(
+            Lang::English,
+            &"\u{1f600}".repeat(5_000),
+            question,
+            TELEGRAM_LIMIT,
+        );
         assert!(body.encode_utf16().count() <= TELEGRAM_LIMIT);
         assert!(body.ends_with(question));
-        assert!(body.contains(REPLY_CUT));
-        assert_eq!(reply_with_extras("Short", "", TELEGRAM_LIMIT), "Short");
+        assert!(body.contains(&Lang::English.say(REPLY_CUT, &[])));
+        assert_eq!(
+            reply_with_extras(Lang::English, "Short", "", TELEGRAM_LIMIT),
+            "Short"
+        );
+    }
+
+    fn synthetic_png() -> Vec<u8> {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(60, 40, |x, y| {
+            image::Rgb([x as u8, y as u8, 90])
+        }));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn mock_routes(
+        routes: Vec<(&'static str, &'static str, Vec<u8>)>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        PROVIDER_MOCK.with(|mock| *mock.borrow_mut() = Some(base));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        thread::spawn(move || {
+            for _ in 0..routes.len() {
+                let Ok(Some(request)) = server.recv_timeout(StdDuration::from_secs(5)) else {
+                    return;
+                };
+                let url = request.url().to_string();
+                log.lock().unwrap().push(url.clone());
+                let found = routes.iter().find(|(path, _, _)| url.contains(path));
+                let response = match found {
+                    Some((_, kind, body)) => tiny_http::Response::from_data(body.clone())
+                        .with_header(tiny_http::Header::from_bytes("Content-Type", *kind).unwrap()),
+                    None => tiny_http::Response::from_data(Vec::new()).with_status_code(404),
+                };
+                let _ = request.respond(response);
+            }
+        });
+        seen
+    }
+
+    fn picture_message(provider: &str, file: Value) -> Inbound {
+        Inbound {
+            provider: provider.to_string(),
+            attachments: vec![file],
+            ..queued_target()
+        }
     }
 
     #[test]
-    fn a_channel_answer_is_recorded_in_usage_and_still_comes_at_the_limit() {
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let live = Arc::new(Live::new());
-        crate::api::seed(&store);
-        let requests = crate::api::usage::test_support::priced_model(&store);
-        let answer = || answer_channel(&store, &live, "How are you?", "telegram:private-id", None);
-        assert_eq!(answer(), "A short answer.");
-        let usage = store.all("usage_entries");
-        assert_eq!(usage.len(), 1);
-        assert_eq!(usage[0]["inputTokens"], json!(1000));
-        assert!(usage[0]["costUsd"].as_f64().unwrap() > 0.0);
-        assert_eq!(usage[0]["channel"], json!("telegram"));
-        assert!(!usage[0].to_string().contains("private-id"));
-        crate::api::usage::test_support::reach_limit(&store);
-        assert_eq!(answer(), "A short answer.");
-        assert!(requests.lock().unwrap()[1].contains("$25"));
+    fn a_telegram_photo_is_downloaded_resized_and_kept_as_an_attachment() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "photo.jpg", "mimeType": "image/jpeg", "size": 900, "fileId": "AgAD-1" }),
+        );
+        let found = inbound_pictures(&store, &doc, &inbound, Lang::English);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.ids.len(), 1);
+        let artifact = store.get("artifacts", &found.ids[0]).unwrap();
+        assert_eq!(artifact["mimeType"], "image/png");
+        assert!(crate::images::prepare(&store.get_blob(&found.ids[0]).unwrap()).is_ok());
+        let urls = seen.lock().unwrap().clone();
+        assert!(urls[0].ends_with("/getFile"));
+        assert!(urls[1].contains("/file/bot") && urls[1].ends_with("photos/file_1.jpg"));
+    }
+
+    #[test]
+    fn a_whatsapp_image_is_looked_up_then_downloaded_with_the_saved_token() {
+        let store = Store::open_in_memory().unwrap();
+        configure_whatsapp(&store);
+        let doc = config(&store, "whatsapp").unwrap();
+        let seen = mock_routes(vec![
+            (
+                "/v25.0/9988",
+                "application/json",
+                br#"{"url":"https://graph.facebook.com/media/blob-9988"}"#.to_vec(),
+            ),
+            ("/media/blob-9988", "image/png", synthetic_png()),
+        ]);
+        let inbound = picture_message(
+            "whatsapp",
+            json!({ "name": "image.jpg", "mimeType": "image/jpeg", "size": 900, "mediaId": "9988" }),
+        );
+        let found = inbound_pictures(&store, &doc, &inbound, Lang::English);
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.ids.len(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_picture_the_channel_cannot_deliver_is_reported_with_its_reason_not_sent_blind() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        let doc = config(&store, "telegram").unwrap();
+        let mut heic = vec![0, 0, 0, 24];
+        heic.extend_from_slice(b"ftypheic");
+        heic.extend_from_slice(&[0; 32]);
+        mock_routes(vec![
+            (
+                "/getFile",
+                "application/json",
+                br#"{"ok":true,"result":{"file_path":"photos/file_2.heic"}}"#.to_vec(),
+            ),
+            ("/file/bot", "image/heic", heic),
+        ]);
+        let inbound = picture_message(
+            "telegram",
+            json!({ "name": "IMG_1.heic", "mimeType": "image/heic", "size": 900, "fileId": "AgAD-2" }),
+        );
+        let found = inbound_pictures(&store, &doc, &inbound, Lang::English);
+        assert!(found.ids.is_empty());
+        assert!(
+            found.failures[0].contains("no HEIC reader"),
+            "{:?}",
+            found.failures
+        );
+        let arabic = Lang::Arabic.localize(crate::images::HEIC_NOTE);
+        assert!(
+            arabic.contains("HEIC") && arabic != crate::images::HEIC_NOTE,
+            "{arabic}"
+        );
+        let tiny = picture_message(
+            "telegram",
+            json!({ "name": "huge.png", "mimeType": "image/png", "size": 1, "tooLarge": true, "fileId": "x" }),
+        );
+        let skipped = inbound_pictures(&store, &doc, &tiny, Lang::English);
+        assert!(skipped.ids.is_empty() && skipped.failures.is_empty());
+        let unsafe_path = mock_routes(vec![(
+            "/getFile",
+            "application/json",
+            br#"{"ok":true,"result":{"file_path":"../etc/passwd"}}"#.to_vec(),
+        )]);
+        let blocked = inbound_pictures(
+            &store,
+            &doc,
+            &picture_message(
+                "telegram",
+                json!({ "name": "a.png", "mimeType": "image/png", "size": 1, "fileId": "AgAD-3" }),
+            ),
+            Lang::English,
+        );
+        assert!(blocked.failures[0].contains("unusable file path"));
+        assert_eq!(unsafe_path.lock().unwrap().len(), 1);
     }
 }

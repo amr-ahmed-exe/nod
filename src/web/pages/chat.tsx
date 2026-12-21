@@ -1,5 +1,7 @@
 import { Tooltip } from '../components/tooltip';
-import { ResetChat } from '../components/reset-chat';
+const ResetChat = lazy(() =>
+  import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
+);
 import {
   Fragment,
   lazy,
@@ -20,6 +22,7 @@ import {
   Check,
   CornerUpLeft,
   LoaderCircle,
+  Play,
   Repeat,
   Route,
 } from '../components/common-icons';
@@ -62,7 +65,9 @@ import { AnswerChoices, MessageBubble, type MessageWork } from '../components/me
 import { conversationFiles, reuseFile } from '../components/attachment-files';
 import { ArtifactWorkspace } from '../components/artifact-workspace';
 import { PrivateEntryWorkspace } from '../components/private-entry';
-import { PhoneOfferCard } from '../components/phone-offer';
+const PhoneOfferCard = lazy(() =>
+  import('../components/phone-offer').then((m) => ({ default: m.PhoneOfferCard })),
+);
 import { BrandMark } from '../components/brand';
 import { BotAvatar, NodAvatar } from '../components/bot-avatar';
 import { FeedbackLauncher } from '../components/feedback-discovery';
@@ -79,11 +84,15 @@ import {
   suggestedTaskStatus,
 } from '../lib/chat-messages';
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
-import { Rise, prefersReducedMotion } from '../components/motion';
+import { Rise } from '../components/motion';
 import { LiveLine } from '../components/live-line';
-import { TaskChip } from '../components/task-stack';
+import { LivePlanBlock } from '../components/message-extras';
+const TaskChip = lazy(() =>
+  import('../components/task-stack').then((m) => ({ default: m.TaskChip })),
+);
 import { recordingSource } from '../lib/recording';
 import { money } from '../lib/money';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 import type { ImagePreview } from '../components/attachment-images';
 
 import { ownedArtifactUrl } from '../lib/attachment-url';
@@ -131,19 +140,18 @@ function scrollPosition(element: HTMLElement | null) {
     offset: anchor && viewport ? anchor.getBoundingClientRect().top - viewport.top : 0,
   };
 }
+function messageElement(element: HTMLElement, id?: string) {
+  return id ? element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`) : null;
+}
 function restoreScrollPosition(element: HTMLElement, position: ReturnType<typeof scrollPosition>) {
-  const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-    (message) => message.dataset.messageId === position.id,
-  );
+  const anchor = messageElement(element, position.id);
   if (anchor)
     element.scrollTop +=
       anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - position.offset;
   else element.scrollTop = position.top;
 }
 function positionInView(element: HTMLElement, position: ReturnType<typeof scrollPosition>) {
-  const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-    (message) => message.dataset.messageId === position.id,
-  );
+  const anchor = messageElement(element, position.id);
   if (!anchor) return Math.abs(element.scrollTop - position.top) < element.clientHeight / 2;
   const viewport = element.getBoundingClientRect();
   const rect = anchor.getBoundingClientRect();
@@ -246,7 +254,9 @@ function Working({
   sending = false,
   writing = false,
   quiet = true,
+  sentAt,
 }: {
+  sentAt?: number;
   bot?: Bot;
   items?: Activity[];
   tasks?: Task[];
@@ -255,11 +265,12 @@ function Working({
   writing?: boolean;
   quiet?: boolean;
 }) {
+  const language = useChatLanguage();
   const found = items.find((item) => !item.background && !item.taskId);
   const chat = found?.doing === 'queued' ? undefined : found;
-  const thinking = !writing && (Boolean(found) || sending);
+  const thinking = !writing && (Boolean(found) || sending || Boolean(sentAt));
   const receipt = items.some((item) => !item.background && !item.taskId && item.received)
-    ? 'Got your message. I’ll read it after this step.'
+    ? chatText(language, 'chat.got_message')
     : null;
   const lead = tasks[0];
   if (!thinking && !label && !receipt && !writing && lead)
@@ -280,7 +291,7 @@ function Working({
       <div className="working-details">
         <div className="working-text">
           <div hidden={!thinking}>
-            <LiveLine item={chat} quiet={quiet && thinking} clipped />
+            <LiveLine item={chat} quiet={quiet && thinking} clipped sentAt={sentAt} />
           </div>
           {!thinking && (
             <span className="live-line-current" role="status">
@@ -559,6 +570,7 @@ type MessageRowActions = {
   stopTask(taskId: string): Promise<void>;
   retry(message: Message): void;
   recover(useAlternative: boolean): void;
+  continueWork(): void;
   choose(message: Message, value: string): Promise<boolean>;
   answer(message: Message, value: string, answer: QuestionAnswer): Promise<boolean | 'unavailable'>;
   dismiss(message: Message): Promise<boolean>;
@@ -578,9 +590,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   workLive,
   workTaskId,
   workTaskMessageId,
-  startedTask,
-  startedTaskRunning,
-  startedTaskAnswerId,
+  startedTasks,
+  startedRunning,
+  startedAnswerId,
   approvalTaskId,
   taskStopped,
   answersDisabled,
@@ -594,12 +606,13 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   pendingAudio,
   handoffPaused,
   connectedAppIds,
-  arriving,
   grouped,
   handoff,
+  streaming,
   actionsRef,
 }: {
   message: Message;
+  streaming?: boolean;
   speakerName?: string;
   replyFrom?: string;
   workTitle?: string;
@@ -608,25 +621,29 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   workLive?: Activity;
   workTaskId?: string;
   workTaskMessageId?: string;
-  startedTask?: NonNullable<AppState['tasks']>[number];
-  startedTaskRunning: boolean;
-  startedTaskAnswerId?: string;
+  startedTasks?: Task[];
+  startedRunning?: string;
+  startedAnswerId?: string;
   approvalTaskId?: string;
-  taskStopped: boolean;
+  taskStopped?: boolean;
   answersDisabled: boolean;
-  canRetry: boolean;
-  recovery?: { tryAgain: boolean; alternative?: string; disabled: boolean };
+  canRetry?: boolean;
+  recovery?: {
+    tryAgain: boolean;
+    continueWork: boolean;
+    alternative?: string;
+    disabled: boolean;
+  };
   chosenText?: string;
-  canChoose: boolean;
-  canPass: boolean;
-  canReply: boolean;
-  codeRequest: boolean;
+  canChoose?: boolean;
+  canPass?: boolean;
+  canReply?: boolean;
+  codeRequest?: boolean;
   pendingAudio?: ImagePreview;
-  handoffPaused: boolean;
+  handoffPaused?: boolean;
   connectedAppIds?: ReadonlySet<string>;
-  arriving: boolean;
   grouped: boolean;
-  handoff: boolean;
+  handoff?: boolean;
   actionsRef: { current: MessageRowActions };
 }) {
   const work: MessageWork | undefined =
@@ -649,15 +666,15 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       speakerName={speakerName}
       replyFrom={replyFrom}
       work={work}
-      task={
-        startedTask ? (
+      task={startedTasks?.map((task, index) => (
+        <Suspense key={task.id} fallback={null}>
           <TaskChip
-            task={startedTask}
-            running={startedTaskRunning}
-            answerId={startedTaskAnswerId}
+            task={task}
+            running={startedRunning?.[index] === '1'}
+            answerId={task.delegation?.parentId ? undefined : startedAnswerId}
           />
-        ) : undefined
-      }
+        </Suspense>
+      ))}
       onStopTask={approvalTaskId ? () => actionsRef.current.stopTask(approvalTaskId) : undefined}
       taskStopped={taskStopped}
       answersDisabled={answersDisabled}
@@ -666,6 +683,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
         recovery
           ? {
               ...(recovery.tryAgain ? { tryAgain: () => actionsRef.current.recover(false) } : {}),
+              ...(recovery.continueWork
+                ? { continueWork: () => actionsRef.current.continueWork() }
+                : {}),
               ...(recovery.alternative
                 ? {
                     alternative: {
@@ -692,8 +712,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       pendingAudio={pendingAudio}
       handoffPaused={handoffPaused}
       connectedAppIds={connectedAppIds}
-      streaming={false}
-      arriving={arriving}
+      streaming={streaming}
       grouped={grouped}
       handoff={handoff}
       onReply={canReply ? (quote) => actionsRef.current.reply(message, quote) : undefined}
@@ -807,16 +826,13 @@ export function Chat({
     const timer = window.setInterval(() => void refreshTrust(), 60_000);
     return () => window.clearInterval(timer);
   }, [refreshTrust, spendingPaused, trustRefreshKey]);
+  const connectedAppKey = (connections ?? [])
+    .filter((connection) => connection.status === 'connected')
+    .flatMap((connection) => connection.accessPaths?.map((path) => path.id) ?? [connection.slug])
+    .join('\n');
   const connectedAppIds = useMemo(
-    () =>
-      new Set(
-        connections
-          ?.filter((connection) => connection.status === 'connected')
-          .flatMap(
-            (connection) => connection.accessPaths?.map((path) => path.id) ?? [connection.slug],
-          ) ?? [],
-      ),
-    [connections],
+    () => new Set(connectedAppKey ? connectedAppKey.split('\n') : []),
+    [connectedAppKey],
   );
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -1231,45 +1247,58 @@ export function Chat({
     !beforeLast.cardAnswer
       ? beforeLast.text
       : undefined;
+  const continueText =
+    connected && !working ? state.turns.find((turn) => turn.resume)?.resume : undefined;
   const cardRecovery =
     modelFailed && !state.configuration.modelIssue && describeModelFailure(lastMessage.text)
       ? {
           tryAgain: Boolean(failedRequest),
+          continueWork: Boolean(continueText),
           ...(modelAdvice && state.configuration.modelAlternative
             ? { alternative: state.configuration.modelAlternative.label }
             : {}),
           disabled: recovering || working || sending,
         }
       : undefined;
+  const recoveryNotice =
+    state.configuration.llmReady &&
+    !state.chatRecovery &&
+    !cardRecovery &&
+    (state.configuration.modelIssue ||
+      (modelFailed && (failedRequest || (modelAdvice && state.configuration.modelAlternative))));
   const chatWork = connected
     ? live.find((item) => !item.background && !item.taskId && !item.runId)
     : undefined;
   const panel = usePanel();
   const openTasks = connected ? panel.open : [];
   const bottomTaskId = chatWork ? undefined : openTasks[0]?.id;
-  const startedTask = (message: Message) =>
-    message.role === 'assistant'
-      ? state.tasks?.find((task) => task.messageId === message.id)
-      : undefined;
+  const tasksByMessage = useMemo(() => {
+    const groups = new Map<string, Task[]>();
+    for (const task of state.tasks ?? []) {
+      if (!task.messageId) continue;
+      const group = groups.get(task.messageId) ?? [];
+      if (task.delegation?.parentId) group.push(task);
+      else group.unshift(task);
+      groups.set(task.messageId, group);
+    }
+    return groups;
+  }, [state.tasks]);
   const approvalTask = (message: Message) =>
     message.approval && message.work?.kind === 'task'
       ? state.tasks?.find((task) => task.id === message.work!.id)
       : undefined;
-  const labelOf = (
-    work: NonNullable<Message['work']>,
-    status: MessageWork['status'],
-    item: Activity | undefined,
-  ): MessageWork => {
-    const task =
-      work.kind === 'task' ? state.tasks?.find((entry) => entry.id === work.id) : undefined;
-    return {
-      title: work.title,
-      status,
-      ...(task?.status === 'done' ? { done: true } : {}),
-      live: item,
-      ...(task?.messageId ? { onOpen: () => openTask(task, chat?.id) } : {}),
-    };
-  };
+  const [sentAt, setSentAt] = useState<{ at: number; seen?: string }>();
+  const answeredId = persistedMessages.findLast((item) => item.role === 'assistant')?.id;
+  const turnRunning = state.turns.some(
+    (turn) => turn.status === 'queued' || turn.status === 'running',
+  );
+  useEffect(() => {
+    if (!sentAt) return;
+    if (chatWork || answeredId !== sentAt.seen) return setSentAt(undefined);
+    if (sending || turnRunning) return;
+    const timer = window.setTimeout(() => setSentAt(undefined), 3000);
+    return () => window.clearTimeout(timer);
+  }, [sentAt, sending, chatWork, answeredId, turnRunning]);
   const lastChatWork = useRef<{ threadId: string; item: Activity } | null>(null);
   if (chatWork) lastChatWork.current = { threadId, item: chatWork };
   const finishing = lastChatWork.current?.threadId === threadId ? lastChatWork.current.item : null;
@@ -1317,20 +1346,6 @@ export function Chat({
     [streams, persistedStreams],
   );
   const streamIds = new Set(streamEntries.map(([id]) => id));
-  const arrivals = useRef({ threadId, keys: new Set<string>() });
-  if (arrivals.current.threadId !== threadId) arrivals.current = { threadId, keys: new Set() };
-  const arriving = (message: Message) => {
-    const key = message.streamId ?? message.id;
-    if (
-      message.role === 'assistant' &&
-      (streamIds.has(key) ||
-        (finishing &&
-          message.turnId === finishing.turnId &&
-          Date.parse(message.createdAt) >= Date.parse(finishing.since)))
-    )
-      arrivals.current.keys.add(key);
-    return arrivals.current.keys.has(key);
-  };
   for (const id of streamTimes.current.keys())
     if (!streamIds.has(id)) streamTimes.current.delete(id);
   const codeRequests = useMemo(
@@ -1400,7 +1415,7 @@ export function Chat({
     () => visiblePersistedMessages.some((message) => message.presentation),
     [visiblePersistedMessages],
   );
-  const presentations = usePresentations(hasPresentations);
+  const presentations = usePresentations(hasPresentations || working);
   const cardChoices = useMemo(() => {
     const optionTexts = new Map<string, Set<string>>();
     for (const message of visiblePersistedMessages) {
@@ -1513,7 +1528,7 @@ export function Chat({
   ]);
   useLayoutEffect(() => {
     if (unreadPending && unreadPositioned.current !== unreadVisit) return;
-    if (stickToBottom.current && !window.getSelection()?.toString())
+    if (stickToBottom.current && window.getSelection()?.isCollapsed !== false)
       bottom.current?.scrollIntoView({ behavior: 'instant', block: 'end' });
     else updateAway();
     reportRead();
@@ -1788,6 +1803,7 @@ export function Chat({
     displayText?: string,
     approvalAnswer?: { approvalId: string; approved: boolean },
     inlineError = false,
+    mentions?: Message['mentions'],
   ): Promise<ComposerSendResult & { error?: string; questionUnavailable?: true }> {
     if (welcoming) return { sent: false, restoreText: true };
     if (value.trim().toLowerCase() === '/clear' && (attachments.length || recording)) {
@@ -1915,6 +1931,7 @@ export function Chat({
       id,
       role: 'user',
       text: privateVerification ? masked : value,
+      ...(!privateVerification && mentions?.length ? { mentions } : {}),
       ...(!privateVerification && displayText ? { displayText } : {}),
       attachments,
       turnId: null,
@@ -1937,6 +1954,10 @@ export function Chat({
     historyVersion.current++;
     setLoadingHistory(false);
     setSending(true);
+    setSentAt({
+      at: Date.now(),
+      seen: persistedMessages.findLast((item) => item.role === 'assistant')?.id,
+    });
     if (!silentError) setError('');
     stickToBottom.current = true;
     const seenMessageId = persistedMessages.findLast((item) => item.role === 'assistant')?.id;
@@ -2021,6 +2042,7 @@ export function Chat({
           clientMessageId: id,
           text: value,
           ...(displayText ? { displayText } : {}),
+          ...(mentions?.length ? { mentions } : {}),
           attachmentIds,
           ...(replyId
             ? {
@@ -2616,6 +2638,7 @@ export function Chat({
       !document.hasFocus()
     )
       return;
+    if (element.scrollHeight - element.scrollTop - element.clientHeight > 24) return;
     if (
       Array.from(
         document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
@@ -2624,8 +2647,7 @@ export function Chat({
       )
     )
       return;
-    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 24)
-      onReadLatest?.(threadId);
+    onReadLatest?.(threadId);
   }
   function updateAway() {
     const element = scroll.current;
@@ -2634,7 +2656,7 @@ export function Chat({
     if (
       stickToBottom.current &&
       !returning.current &&
-      !window.getSelection()?.toString() &&
+      window.getSelection()?.isCollapsed !== false &&
       (scrollSize.current.content !== element.scrollHeight ||
         scrollSize.current.viewport !== element.clientHeight)
     )
@@ -2672,13 +2694,6 @@ export function Chat({
     hasEarlier,
     unreadPending,
   ]);
-  const updateAwayRef = useRef(updateAway);
-  updateAwayRef.current = updateAway;
-  useEffect(() => {
-    if (!visible) return;
-    const frame = requestAnimationFrame(() => updateAwayRef.current());
-    return () => cancelAnimationFrame(frame);
-  }, [streams, visible]);
   const ensureNoReplyDraft = (messageId: string) => {
     if (replyTo?.id === messageId && composer.current?.hasDraft()) {
       composer.current.focus();
@@ -2697,6 +2712,9 @@ export function Chat({
     },
     recover(useAlternative) {
       void recover(useAlternative ? state.configuration.modelAlternative : undefined);
+    },
+    continueWork() {
+      if (continueText) void send(continueText, [], null);
     },
     retry(message) {
       void send(
@@ -2860,7 +2878,7 @@ export function Chat({
   const persistedMessageElements = useMemo(
     () =>
       visiblePersistedMessages.map((message, index) => {
-        const started = startedTask(message);
+        const started = message.role === 'assistant' ? tasksByMessage.get(message.id) : undefined;
         const work = started ? undefined : message.role === 'assistant' ? message.work : undefined;
         const workItem = work
           ? live.find((entry) =>
@@ -2978,7 +2996,7 @@ export function Chat({
               />
             ) : (
               <MemoizedMessageRow
-                key={message.streamId ?? message.id}
+                key="row"
                 message={message}
                 speakerName={chat?.name}
                 replyFrom={message.replyTo?.role === 'assistant' ? chat?.name : undefined}
@@ -2988,11 +3006,15 @@ export function Chat({
                 workLive={workMoved ? undefined : workItem}
                 workTaskId={workTask?.id}
                 workTaskMessageId={workTask?.messageId ?? undefined}
-                startedTask={started}
-                startedTaskRunning={
-                  started ? live.some((item) => item.taskId === started.id) : false
+                startedTasks={started}
+                startedRunning={
+                  started
+                    ? started
+                        .map((task) => (live.some((item) => item.taskId === task.id) ? '1' : '0'))
+                        .join('')
+                    : undefined
                 }
-                startedTaskAnswerId={startedAnswer?.id}
+                startedAnswerId={startedAnswer?.id}
                 approvalTaskId={approvedTask?.id}
                 taskStopped={approvedTask?.status === 'cancelled'}
                 answersDisabled={sending || !state.configuration.llmReady || welcoming}
@@ -3022,7 +3044,6 @@ export function Chat({
                 pendingAudio={optimistic.find((item) => item.message.id === message.id)?.audio}
                 handoffPaused={spendingPaused}
                 connectedAppIds={connectedAppIds}
-                arriving={arriving(message)}
                 grouped={
                   message.id !== unreadBoundary &&
                   messagesAreGrouped(visiblePersistedMessages[index - 1], message, dateFormat)
@@ -3039,12 +3060,14 @@ export function Chat({
               <SenderOffer apps={message.suggestions.apps} standalone />
             ) : null}
             {message.id === phoneOfferMessageId && phoneOffer && (
-              <PhoneOfferCard
-                offer={phoneOffer}
-                path="chat"
-                viewKey={message.id}
-                onAnswered={() => void refresh().catch(() => {})}
-              />
+              <Suspense fallback={null}>
+                <PhoneOfferCard
+                  offer={phoneOffer}
+                  path="chat"
+                  viewKey={message.id}
+                  onAnswered={() => void refresh().catch(() => {})}
+                />
+              </Suspense>
             )}
           </Fragment>
         );
@@ -3073,6 +3096,7 @@ export function Chat({
       optimistic,
       finishing,
       bottomTaskId,
+      tasksByMessage,
       codeRequests,
       chat?.name,
     ],
@@ -3116,7 +3140,11 @@ export function Chat({
           </Button>
         </Tooltip>
       )}
-      {onReset && <ResetChat onReset={() => onReset(threadId)} />}
+      {onReset && (
+        <Suspense fallback={null}>
+          <ResetChat onReset={() => onReset(threadId)} />
+        </Suspense>
+      )}
       {onFeedback && (
         <FeedbackLauncher
           onFeedback={onFeedback}
@@ -3262,26 +3290,28 @@ export function Chat({
                           <span>{formatDayLabel(message.createdAt, dateFormat)}</span>
                         </div>
                       )}
-                      {false}
-                      <MessageBubble
-                        key={message.streamId ?? message.id}
+                      <MemoizedMessageRow
+                        key="row"
                         message={message}
                         speakerName={chat?.name}
-                        replyFrom={message.replyTo?.role === 'assistant' ? chat?.name : undefined}
                         answersDisabled={sending || !state.configuration.llmReady || welcoming}
                         handoffPaused={spendingPaused}
                         connectedAppIds={connectedAppIds}
                         streaming
-                        arriving={arriving(message)}
                         grouped={messagesAreGrouped(previous, message, dateFormat)}
-                        handoff={false}
+                        actionsRef={messageRowActionsRef}
                       />
-                      {null}
-                      {false}
                     </Fragment>
                   );
                 }),
               ]}
+              <LivePlanBlock
+                current={chatWork?.plan}
+                waiting={visibleMessages.some(
+                  (message) =>
+                    message.approval?.state === 'pending' || message.answerChoicesPending,
+                )}
+              />
               {planning ? (
                 <Working
                   bot={chat}
@@ -3296,6 +3326,7 @@ export function Chat({
                   bot={chat}
                   items={connected ? (holding && finishing ? [finishing, ...live] : live) : []}
                   sending={sending}
+                  sentAt={sentAt?.at}
                   writing={Boolean(streamEntries.length) && finishing?.doing !== 'tool'}
                   quiet={!streamEntries.length}
                   tasks={openTasks}
@@ -3424,12 +3455,21 @@ export function Chat({
                 Checking your model connection…
               </div>
             )}
-          {state.configuration.llmReady &&
-            !state.chatRecovery &&
-            !cardRecovery &&
-            (state.configuration.modelIssue ||
-              (modelFailed &&
-                (failedRequest || (modelAdvice && state.configuration.modelAlternative)))) &&
+          {continueText && !cardRecovery && !recoveryNotice && (
+            <div className="chat-continue">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={recovering || working || sending}
+                onClick={() => void send(continueText, [], null)}
+              >
+                <Play size={14} aria-hidden="true" />
+                Continue
+              </Button>
+            </div>
+          )}
+          {recoveryNotice &&
             (() => {
               const issueSummary = state.configuration.modelIssue
                 ? describeModelFailure(state.configuration.modelIssue.reason)
@@ -3442,6 +3482,28 @@ export function Chat({
                       : `Your model connection needs attention: ${state.configuration.modelIssue.reason.replace(/(?<![.!?])$/, '.')}`
                     : 'Your model’s last request failed.'}
                   <span className="notice-actions">
+                    {continueText && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={recovering || working || sending}
+                        onClick={() => void send(continueText, [], null)}
+                      >
+                        <Play size={14} aria-hidden="true" />
+                        Continue
+                      </Button>
+                    )}
+                    {failedRequest && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={recovering || working || sending}
+                        onClick={() => void recover()}
+                      >
+                        Try again
+                      </Button>
+                    )}
                     {modelAdvice && state.configuration.modelAlternative && (
                       <Button
                         type="button"
@@ -3451,17 +3513,6 @@ export function Chat({
                         onClick={() => void recover(state.configuration.modelAlternative)}
                       >
                         Use {state.configuration.modelAlternative.label}
-                      </Button>
-                    )}
-                    {failedRequest && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={recovering || working || sending}
-                        onClick={() => void recover()}
-                      >
-                        Try again
                       </Button>
                     )}
                     {modelAdvice && <a href="/settings/models">{appPages['/settings/models']}</a>}
@@ -3510,8 +3561,23 @@ export function Chat({
                 taskReply.current = null;
                 setReplyTo(null);
               }}
-              onSend={(value, attachments, recording, displayText) =>
-                send(value, attachments, replyTo, undefined, recording, undefined, displayText)
+              enableMentions={!chat && !!state.bots?.length}
+              menus
+              skills={!chat}
+              chatFiles={files}
+              onSend={(value, attachments, recording, displayText, mentions) =>
+                send(
+                  value,
+                  attachments,
+                  replyTo,
+                  undefined,
+                  recording,
+                  undefined,
+                  displayText,
+                  undefined,
+                  false,
+                  mentions,
+                )
               }
               onStop={
                 working ||

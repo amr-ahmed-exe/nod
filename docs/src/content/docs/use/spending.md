@@ -54,6 +54,8 @@ How Nod counts usage depends on how you pay for the model.
 
 If Nod cannot save usage for a completed model request, it keeps the result. That usage is then missing from Usage and from the monthly limit.
 
+Each usage record also keeps, for every model request of a turn, only numbers: new and cached input tokens, output tokens, request size in bytes, milliseconds to the response headers, to the first word and to the end, and the milliseconds and count of tool calls that followed. It holds no names, addresses, paths or message text, and at most 60 requests are kept per record.
+
 Costs are Nod's estimates from each model's API price. Your provider's bill is the final word. Any request whose API price Nod doesn't know shows **No price**, on a Claude plan too.
 
 :::caution[Some requests aren't counted]

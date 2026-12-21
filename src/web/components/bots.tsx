@@ -16,7 +16,6 @@ import { createPortal } from 'react-dom';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
 import { botEmojis, pickBotName } from '../../shared/bot-profile';
 import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../shared/clay-avatar';
-import { api, errorMessage } from '../lib/api';
 import { botActivity, botLine, botPath, botsChanged, toast, type Bot } from '../lib/bots';
 import { clayRoles } from '../lib/clay-avatar';
 import {
@@ -34,16 +33,9 @@ import { Tooltip } from './tooltip';
 import { NodAvatar, BotAvatar } from './bot-avatar';
 import { LiveLine } from './live-line';
 import { sidebarItems } from '../lib/navigation';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Loading,
-  Notice,
-} from './ui';
+import { Button, Dialog, DialogContent, DialogTitle, Loading } from './ui';
 import { sortSchedules, sortWork, type WorkView } from './bot-work';
+import { RemoveBotDialog } from './remove-bot-dialog';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
@@ -103,11 +95,6 @@ export function Toasts() {
 
 export function newBot() {
   window.dispatchEvent(new Event('nod:new-bot'));
-}
-
-async function removeBot(id: string) {
-  await api(`/api/bots/${id}`, { method: 'DELETE' });
-  botsChanged();
 }
 
 function ContextMenu({
@@ -269,42 +256,6 @@ function BotScroll({ children }: { children: ReactNode }) {
   );
 }
 
-function RemoveBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function remove() {
-    setBusy(true);
-    setError('');
-    try {
-      await removeBot(bot.id);
-      toast(`Removed ${bot.name}`);
-      onClose();
-    } catch (cause) {
-      setError(errorMessage(cause));
-      setBusy(false);
-    }
-  }
-  return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="delete-plan-dialog">
-        <DialogTitle>Remove {bot.name}?</DialogTitle>
-        <DialogDescription>
-          Stops its chat and work, and deletes its schedules. Its files and the notes it saved stay.
-        </DialogDescription>
-        {error && <Notice kind="error">{error}</Notice>}
-        <div className="delete-plan-actions">
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
-            {busy ? 'Removing…' : 'Remove'}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 const sidebarIcons: Partial<Record<(typeof sidebarItems)[number]['path'], IconComponent>> = {
   '/apps': Blocks,
   '/channels': Send,
@@ -426,7 +377,7 @@ export function BotNav({
           />
           <span className="bot-meta">
             <span className="bot-name">Nod</span>
-            <span className={`bot-sub${nodUnread ? ' bot-sub-unread' : ''}`}>
+            <span dir="auto" className={`bot-sub${nodUnread ? ' bot-sub-unread' : ''}`}>
               {nodWorking ? (
                 <LiveLine
                   item={activity?.find((item) => !item.botId && !item.background)}
@@ -491,7 +442,10 @@ export function BotNav({
                         />
                         <span className="bot-meta">
                           <span className="bot-name">{bot.name}</span>
-                          <span className={`bot-sub${isUnread ? ' bot-sub-unread' : ''}`}>
+                          <span
+                            dir="auto"
+                            className={`bot-sub${isUnread ? ' bot-sub-unread' : ''}`}
+                          >
                             {bot.status === 'working' ? (
                               <LiveLine item={live} history={false} />
                             ) : (

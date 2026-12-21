@@ -1,5 +1,6 @@
 use super::job_sources::{clean, fold, host_of, job_url_key, site_of};
-use super::text;
+use super::locale::Lang;
+use super::{owner_language, text};
 use crate::db::Store;
 use crate::util::{iso, iso_now, parse_iso, sha256_hex};
 use serde_json::{Map, Value, json};
@@ -914,6 +915,11 @@ pub fn looks_like_access_secret(mail: &Mail) -> bool {
     )
     .to_ascii_lowercase();
     SECRET_WORDS.iter().any(|word| haystack.contains(word))
+        || super::secret_words::has_access_phrase(&format!(
+            "{} {}",
+            mail.subject,
+            mail.text.chars().take(8000).collect::<String>()
+        ))
 }
 
 pub fn label_input(mail: &Mail, company: &str) -> String {
@@ -1168,19 +1174,19 @@ pub struct ScanOutput {
 }
 
 const LABEL_WORDS: [(&str, &str); 3] = [
-    ("interview", "an invitation to an interview or a next step"),
-    ("rejection", "a rejection"),
-    ("other", "a reply about the application"),
+    ("interview", "jobmail.label_interview"),
+    ("rejection", "jobmail.label_rejection"),
+    ("other", "jobmail.label_other"),
 ];
 
-fn who(name: &str, company: &str) -> String {
+fn who(lang: Lang, name: &str, company: &str) -> String {
     let name = plain(name, 80);
     let company = plain(company, 80);
     match (name.is_empty(), company.is_empty()) {
         (false, false) => format!("{name} ({company})"),
         (false, true) => name,
-        (true, false) => format!("Someone at {company}"),
-        (true, true) => "Someone".to_string(),
+        (true, false) => lang.say("jobmail.someone_at", &[("company", &company)]),
+        (true, true) => lang.say("jobmail.someone", &[]),
     }
 }
 
@@ -1194,6 +1200,7 @@ pub fn scan(
     read: &MailReader,
     label: &dyn Fn(&Mail, &str) -> Label,
 ) -> Result<ScanOutput, String> {
+    let lang = owner_language::of_owner(store);
     let account_key = mailbox_key(account_address);
     if account_key.is_empty() {
         return Err("Nod can't see the address of the job mail account, so it can't check that emails were sent to the owner. Ask the owner to reconnect that Gmail account on the Apps page.".to_string());
@@ -1354,9 +1361,9 @@ pub fn scan(
                     if is_accept {
                         claim(store, owner, mail, "mail_accept", by, &[("personId", &id)]);
                         set_person_status(store, owner, &person, "accepted", &mail.date);
-                        notices.push(format!(
-                            "{} accepted your LinkedIn invitation. Nod marked them accepted on the Jobs page.",
-                            who(&text(&person, "name"), &company)
+                        notices.push(lang.say(
+                            "jobmail.accepted",
+                            &[("who", &who(lang, &text(&person, "name"), &company))],
                         ));
                         accepted.push(json!({
                             "personId": id,
@@ -1374,9 +1381,9 @@ pub fn scan(
                             &[("personId", &id)],
                         );
                         set_person_status(store, owner, &person, "replied", &mail.date);
-                        notices.push(format!(
-                            "{} replied to you on LinkedIn. Nod marked them replied on the Jobs page. Read and answer it on LinkedIn yourself.",
-                            who(&text(&person, "name"), &company)
+                        notices.push(lang.say(
+                            "jobmail.replied",
+                            &[("who", &who(lang, &text(&person, "name"), &company))],
                         ));
                         person_replies.push(json!({
                             "personId": id,
@@ -1488,15 +1495,27 @@ pub fn scan(
         let words = LABEL_WORDS
             .iter()
             .find(|(label, _)| *label == outcome)
-            .map_or("a reply", |(_, words)| *words);
-        notices.push(format!(
-            "{} replied to you by email{}: {words}. Read it in your mail app. Nod recorded it on the Jobs page and did not reply or change your calendar.",
-            plain(&target.company.name, 80),
-            target
-                .posting
-                .map(|posting| format!(" about {}", plain(&posting.title, 80)))
-                .unwrap_or_default()
-        ));
+            .map_or("jobmail.label_reply", |(_, words)| *words);
+        notices.push(
+            lang.say(
+                if target.posting.is_some() {
+                    "jobmail.employer_replied_about"
+                } else {
+                    "jobmail.employer_replied"
+                },
+                &[
+                    ("company", &plain(&target.company.name, 80)),
+                    (
+                        "posting",
+                        &target
+                            .posting
+                            .map(|posting| plain(&posting.title, 80))
+                            .unwrap_or_default(),
+                    ),
+                    ("words", &lang.say(words, &[])),
+                ],
+            ),
+        );
         employer_replies.push(entry);
     }
     counts.insert("accepted".to_string(), json!(accepted.len()));

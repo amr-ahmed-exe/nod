@@ -34,6 +34,7 @@ RUN echo "runtime refresh ${NOD_RUNTIME_REFRESH}" \
       ffmpeg \
       font-liberation \
       font-noto \
+      font-noto-arabic \
       font-noto-cjk \
       font-noto-emoji \
       libstdc++ \

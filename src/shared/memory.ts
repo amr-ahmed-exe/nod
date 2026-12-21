@@ -93,6 +93,7 @@ export interface ArchivedLearnedSkill {
   description: string;
   body: string;
   archived: string;
+  builtInName?: boolean;
 }
 
 export interface AddedSkill {
@@ -103,6 +104,13 @@ export interface AddedSkill {
   added: string;
   inUse: boolean;
   hash: string;
+}
+
+export interface BuiltInSkill {
+  name: string;
+  description: string;
+  body: string;
+  enabled: boolean;
 }
 
 export interface AddedSkillPreview {
@@ -134,6 +142,7 @@ export interface MemoryView {
   skills: LearnedSkill[];
   skillArchive: ArchivedLearnedSkill[];
   addedSkills: AddedSkill[];
+  builtInSkills: BuiltInSkill[];
   maintenanceFailure: { message: string; at: string } | null;
 }
 

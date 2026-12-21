@@ -1,9 +1,11 @@
 import { browserErrorCodes, browserSignInGuards } from '../../shared/browser-errors.ts';
+import browserProtocolFile from '../../shared/browser-protocol.json' with { type: 'json' };
 import { z } from 'zod';
 import { browserHandoffInput } from '../../shared/browser-handoff.ts';
 import { fileBytes } from '../../shared/files.ts';
 
 export const browserSocketPath = '/data/control.sock';
+export const browserEntryCheck: number = browserProtocolFile.entryCheck;
 export const responseBytes = 17 * 1024 * 1024;
 export const imageBytes = 12 * 1024 * 1024;
 export const transferBytes = 4 * 1024 * 1024;
@@ -277,6 +279,7 @@ export const browserRequest = z.discriminatedUnion('method', [
   z.object({ ...identity, method: z.literal('close'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('clear'), threadId: thread }).strict(),
   z.object({ ...identity, method: z.literal('discard'), threadId: thread }).strict(),
+  z.object({ ...identity, method: z.literal('hello') }).strict(),
   z.object({ ...identity, method: z.literal('retire'), botId: browserBotId }).strict(),
   z.object({ ...identity, method: z.literal('dispose') }).strict(),
   z.object({ ...identity, method: z.literal('quiesce') }).strict(),

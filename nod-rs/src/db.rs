@@ -15,6 +15,7 @@ pub struct Store {
     pub directory: PathBuf,
     schema: Option<String>,
     url: String,
+    pub health: crate::api::model_health::Book,
 }
 
 pub struct TurnLease {
@@ -35,6 +36,10 @@ pub struct ApprovalReceipt {
 }
 
 impl ApprovalReceipt {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     pub fn kind(&self) -> &str {
         &self.kind
     }
@@ -161,9 +166,18 @@ impl Store {
             directory,
             schema,
             url: url.clone(),
+            health: Default::default(),
         };
         store.init_schema()?;
         Ok(store)
+    }
+
+    pub fn cache_scope(&self) -> String {
+        format!(
+            "{}|{}",
+            self.directory.display(),
+            self.schema.as_deref().unwrap_or_default()
+        )
     }
 
     fn connect(&self) -> Result<Client, String> {
@@ -460,6 +474,22 @@ impl Store {
             "DELETE FROM docs WHERE collection='job_events' AND body->>'owner'=$1 \
              AND body->>'source'=$2 AND body->>'createdAt'<$3",
             &[&owner, &source, &before],
+        )
+    }
+
+    pub fn trim_collection(
+        &self,
+        collection: &str,
+        owner: &str,
+        before: &str,
+        keep: i64,
+    ) -> Result<u64, String> {
+        self.execute(
+            "DELETE FROM docs WHERE collection=$1 AND body->>'owner'=$2 AND (\
+                body->>'createdAt'<$3 OR id NOT IN (\
+                    SELECT id FROM docs WHERE collection=$1 AND body->>'owner'=$2 \
+                    ORDER BY seq DESC LIMIT $4))",
+            &[&collection, &owner, &before, &keep],
         )
     }
 
@@ -1049,6 +1079,13 @@ impl Store {
         report("write", self.try_set_setting(key, value));
     }
 
+    pub fn delete_setting(&self, key: &str) {
+        report(
+            "delete",
+            self.execute("DELETE FROM settings WHERE key=$1", &[&key]),
+        );
+    }
+
     pub fn compact(&self) {
         if let Ok(mut client) = self.connect() {
             let _ = client.batch_execute("VACUUM (ANALYZE)");
@@ -1085,6 +1122,28 @@ impl Store {
             .query_opt("SELECT body FROM blobs WHERE id=$1", &[&id])
             .map(|row| row.map(|row| row.get(0)))
             .map_err(read_failure)
+    }
+
+    pub fn blob_size(&self, id: &str) -> Result<Option<u64>, String> {
+        let mut client = self.connect()?;
+        client
+            .query_opt("SELECT octet_length(body) FROM blobs WHERE id=$1", &[&id])
+            .map(|row| row.map(|row| row.get::<_, i32>(0).max(0) as u64))
+            .map_err(read_failure)
+    }
+
+    pub fn blob_range(&self, id: &str, from: u64, length: u64) -> Result<Vec<u8>, String> {
+        let from = i32::try_from(from + 1).map_err(|_| "That file is too large.".to_string())?;
+        let length = i32::try_from(length).map_err(|_| "That file is too large.".to_string())?;
+        let mut client = self.connect()?;
+        client
+            .query_opt(
+                "SELECT substring(body from $2::int for $3::int) FROM blobs WHERE id=$1",
+                &[&id, &from, &length],
+            )
+            .map_err(read_failure)?
+            .map(|row| row.get(0))
+            .ok_or_else(|| "That file is no longer stored.".to_string())
     }
 
     pub fn get_blob(&self, id: &str) -> Option<Vec<u8>> {
@@ -1673,6 +1732,75 @@ impl Store {
             .commit()
             .map_err(|error| (500, describe(&error)))?;
         Ok(next)
+    }
+
+    pub fn rewrite_json<F, B>(
+        &self,
+        patterns: &[&str],
+        meta: (&str, &Value),
+        mut rewrite: F,
+        before_commit: B,
+    ) -> Result<usize, String>
+    where
+        F: FnMut(&str, &str, &mut Value) -> Result<bool, String>,
+        B: FnOnce() -> Result<(), String>,
+    {
+        let mut client = self.connect()?;
+        let mut transaction = client.transaction().map_err(read_failure)?;
+        transaction
+            .batch_execute("LOCK TABLE docs, settings IN EXCLUSIVE MODE")
+            .map_err(read_failure)?;
+        let mut changed = 0usize;
+        let rows = transaction
+            .query(
+                "SELECT collection, id, body FROM docs WHERE body::text LIKE ANY($1) ORDER BY seq",
+                &[&patterns],
+            )
+            .map_err(read_failure)?;
+        for row in rows {
+            let collection: String = row.get(0);
+            let id: String = row.get(1);
+            let mut body: Value = row.get(2);
+            if rewrite(&collection, &id, &mut body)? {
+                transaction
+                    .execute(
+                        "UPDATE docs SET body=$3 WHERE collection=$1 AND id=$2",
+                        &[&collection, &id, &body],
+                    )
+                    .map_err(read_failure)?;
+                changed += 1;
+            }
+        }
+        let rows = transaction
+            .query("SELECT key, body FROM settings", &[])
+            .map_err(read_failure)?;
+        for row in rows {
+            let key: String = row.get(0);
+            let mut body: Value = row.get(1);
+            if rewrite(&format!("settings/{key}"), "", &mut body)? {
+                transaction
+                    .execute("UPDATE settings SET body=$2 WHERE key=$1", &[&key, &body])
+                    .map_err(read_failure)?;
+                changed += 1;
+            }
+        }
+        transaction
+            .execute(
+                "INSERT INTO settings(key,body) VALUES($1,$2)
+                 ON CONFLICT(key) DO UPDATE SET body=EXCLUDED.body",
+                &[&meta.0, meta.1],
+            )
+            .map_err(read_failure)?;
+        before_commit()?;
+        transaction.commit().map_err(read_failure)?;
+        Ok(changed)
+    }
+
+    pub fn record_approval_progress(&self, id: &str, progress: &Value) -> Result<u64, String> {
+        self.execute(
+            "UPDATE docs SET body = jsonb_set(body, '{progress}', $2::jsonb), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'status' = 'executing'",
+            &[&id, progress, &iso_now()],
+        )
     }
 
     pub fn settle_interrupted_approvals(&self, before: &str) -> Result<u64, String> {

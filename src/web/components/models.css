@@ -438,6 +438,9 @@
 .model-option-detail {
   display: block;
 }
+.model-option-capabilities [data-sight='unknown'] {
+  opacity: 0.45;
+}
 .model-option-capabilities {
   display: flex;
   align-items: center;
@@ -446,6 +449,10 @@
 }
 .model-option-capabilities > span {
   display: flex;
+}
+.model-option-load {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .model-option-price {
   flex: 0 1 155px;
@@ -513,6 +520,14 @@
   }
   .model-option-copy {
     flex-basis: calc(100% - 100px);
+  }
+  .model-option-capabilities {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .model-option-status {
+    margin-bottom: 0;
+    align-self: flex-start;
   }
   .model-option-price {
     flex-basis: 100%;

@@ -234,13 +234,14 @@ function Files() {
       setBusy(false);
     }
   };
-  const files: ImagePreview[] = (opened?.versions ?? []).map(({ version, artifact }) => ({
+  const files: ImagePreview[] = (opened?.versions ?? []).map(({ version, artifact }, index) => ({
     id: artifact.id,
     url: artifact.url,
     name: `${opened!.entry.title} (version ${version})${/\.(?:n8n\.json|tar\.gz|[a-z0-9]{1,10})$/i.exec(artifact.name)?.[0] ?? ''}`,
     size: artifact.size,
     mimeType: artifact.mimeType,
     version: artifact.version,
+    readOnly: index > 0,
   }));
   const shown = [
     ...(data?.artifacts ?? []),
@@ -269,8 +270,36 @@ function Files() {
       setLoadingOlder(false);
     }
   };
+  const handleArtifactSaved = (_previousId: string, artifact: Artifact) => {
+    setOpened((currentOpened) => {
+      if (!currentOpened || !artifact.version || currentOpened.entry.id !== artifact.version.id)
+        return currentOpened;
+      const nextVersion: ArtifactVersion = {
+        version: artifact.version.version,
+        createdAt: new Date().toISOString(),
+        artifact,
+      };
+      return {
+        entry: {
+          ...currentOpened.entry,
+          version: nextVersion.version,
+          createdAt: nextVersion.createdAt,
+          artifact,
+        },
+        versions: [
+          nextVersion,
+          ...currentOpened.versions.filter((item) => item.artifact.id !== artifact.id),
+        ],
+      };
+    });
+    void refresh();
+  };
   return (
-    <ArtifactWorkspace files={files} className="artifacts-workspace">
+    <ArtifactWorkspace
+      files={files}
+      className="artifacts-workspace"
+      onArtifactSaved={handleArtifactSaved}
+    >
       <div className="artifacts-scroll">
         <div className="content-page secondary-page artifacts-page">
           <div className="artifacts-toolbar">

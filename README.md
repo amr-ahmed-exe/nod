@@ -78,7 +78,7 @@
 - **Runs on your computer.** Files, memory, saved logins and the chat database stay there. Your model provider gets what each task needs.
 - **Uses the model you choose.** OpenAI, Anthropic, and OpenAI-compatible services such as OpenRouter, Groq, DeepSeek, Mistral and xAI, a local model through Ollama, or your own endpoint. Paid providers bill you directly.
 - **Follows your rules.** The trust check runs before any step that can commit, sign in, reuse a saved session or change Nod's own settings. A step your words, rules or schedule don't cover waits for your yes. Background work can't ask, so there it is refused instead.
-- **Keeps secrets out of the model.** Vault enters passwords, one-time codes and card numbers privately on the site. Nod refuses to fill those fields through chat or the browser tool, and no tool returns a saved secret to the model.
+- **Keeps secrets out of the model.** Vault keeps your passwords and cards. No tool returns a saved secret to the model, and Nod's browser refuses to fill a password, a code or a card number.
 - **Shows what it did.** Usage lists each action and sign-in, with the cost of API models and a monthly limit.
 
 <p align="center">
@@ -91,34 +91,23 @@
 
 ## What this fork changes
 
-This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8n-io/nod](https://github.com/n8n-io/nod) with credits also to [mohamed0s/nod](https://github.com/mohamed0s/nod). The React interface, the app catalog and the trust rules come from upstream. The application around them was rewritten in Rust.
+This is [amr-ahmed-exe/nod](https://github.com/amr-ahmed-exe/nod), a fork of [n8n-io/nod](https://github.com/n8n-io/nod) with credits also to [mohamed0s/nod](https://github.com/mohamed0s/nod). The React interface, the app catalog and the shape of the docs come from upstream. The server and the desktop shell were rewritten in Rust.
 
-|                    | Upstream Nod                      | This fork                                                      |
-| ------------------ | --------------------------------- | -------------------------------------------------------------- |
-| Server             | TypeScript on Node.js and Fastify | Rust, one binary in `nod-rs/`                                  |
-| Desktop shell      | Electron                          | Rust window: `tao` + `wry`, WebView2 or WebKitGTK              |
-| Database           | PostgreSQL                        | PostgreSQL (bundled on desktop; Compose service for self-host) |
-| Database container | One per stack                     | None on desktop; `postgres:17-alpine` in self-host Compose     |
-| Private computer   | Linux guest in WSL 2 or a VM      | Alpine 3.21 guest, imported into WSL 2 as `nod-<id>`           |
-| macOS              | Built                             | Not built, not supported                                       |
+|                   | Upstream Nod                      | This fork                                                      |
+| ----------------- | --------------------------------- | -------------------------------------------------------------- |
+| Server            | TypeScript on Node.js and Fastify | Rust, one binary in `nod-rs/`                                  |
+| Desktop shell     | Electron                          | Rust window: `tao` + `wry`, WebView2 or WebKitGTK              |
+| Database          | PostgreSQL                        | PostgreSQL (bundled on desktop; Compose service for self-host) |
+| Private computer  | Ubuntu 24.04 guest in WSL 2       | Alpine 3.21 guest, imported into WSL 2 as `nod-<id>`           |
+| Permission checks | One model review                  | Fixed rules in the server, no model call                       |
+| macOS             | Built                             | Not built, not supported                                       |
 
-- **Bundled PostgreSQL on desktop, Compose service for self-host.** The desktop app starts its own PostgreSQL server in the data folder with no database container, image, volume or external port. The self-hosted Compose stack runs a `postgres:17-alpine` service backed by the `postgres-data` volume.
-- **The private computer is an imported guest.** Setup installs WSL if it is missing, verifies the runtime archive, and imports it with `wsl --import` as a distro named `nod-<12 hex>`. It is not a Store distribution, so `wsl --install -d Alpine` is not the route.
-- **Small memory budgets.** The workspace and browser containers default to `1g` each, through `NOD_WORKSPACE_MEMORY` and `NOD_BROWSER_MEMORY`.
-- **Tray and background mode.** On Windows, closing the window hides it to the notification area while schedules keep running. **Open Nod** restores it; **Turn Off Nod** stops the app and its containers.
-- **Signed updates.** Nod checks this repository's GitHub releases and installs a download only when its SHA-256 matches a `SHA256SUMS.txt` signed by the release key built into the app. It stages the file and applies it on restart. A second launch brings back the running window instead of starting another copy.
-- **Bots and rooms.** Run more than one bot, each with its own name, instructions, memory mode and allowed apps and skills. A direct room keeps one thread per bot, and a group room shares one thread across the bots addressed in it. Nod can hand work to a bot, and removing a bot deletes its data. See [Bots](docs/src/content/docs/use/bots.md).
-- **One browser profile for each bot.** The browser container runs one Chromium per bot with its own cookies, and a window per session. Bots do not share sign-ins, and a bot that isn't browsing has no Chromium. See [Sandbox and browser isolation](docs/src/content/docs/how-it-works/sandbox-and-browser.md).
-- **Skills, memory and first ideas.** Nod learns skills from multi-step tasks and accepts ones you add. A background learner proposes memory notes from your own messages, and a short recall brief goes with each chat turn. After setup, it suggests first tasks from your connected mail and calendar. See [Skills](docs/src/content/docs/use/skills.md) and [Memory](docs/src/content/docs/use/memory.md).
-- **Schedules and tasks.** One schedule model for one-time and recurring runs, with task hand-off from chat. See [Schedules](docs/src/content/docs/use/schedules.md).
-- **Claude plan through Claude Code.** An Anthropic connection can run through your own signed-in Claude Code program on the same computer. Nod never reads the login. See [Connect a model](docs/src/content/docs/connect/models.mdx).
-- **Presentation cards and typed approvals.** Replies can carry compare, draft, chart, map, booking and flights cards. You can answer an approval by typing in chat, Telegram or WhatsApp. Telegram and WhatsApp replies go through an outbox with retry states.
-- **Job search.** A Jobs page for postings, companies, CVs and your profile, with a LinkedIn browser helper, automatic apply with approval for each careers site, job-mail screening, an Automation tab and a weekly report. See [Job search](docs/src/content/docs/use/job-search.md).
-- **Themes.** System, Light, Dark, AMOLED, Semi-AMOLED and Catppuccin Mocha.
-- **Artifacts and pages.** Files and HTML pages Nod publishes, with versions, listed under Artifacts. Pages come from the mohamed0s fork. See [Pages](docs/src/content/docs/use/pages.md).
-- **No analytics.** The server sends no usage data. Feedback has no default recipient and stays off until an operator configures one, and conversation traces stay in the local database. Managed app sign-in still goes through a connection service that n8n hosts by default; see [Configuration](docs/src/content/docs/deploy/configuration.md#apps-and-composio).
+- **Stricter by default.** Commands run offline unless a card says otherwise, every change in Nod's browser waits on a card for that exact step, and after Nod reads outside content it opens only addresses you wrote or a search returned.
+- **Its own additions.** Plans of commands on one card, background commands, Word, PDF and Excel files made without a command, a plan checklist and receipt line, a `/` menu, a Jobs page, extra themes and a Chrome tool for your own signed-in Chrome on Windows.
+- **Behind upstream in places.** No computer use, no saved login or card used in the browser, no HEIC pictures, and Telegram and WhatsApp answer each message on their own. It adds model health and Nod's fixed texts in the language you write. The original also has features this version leaves out on purpose, such as analytics.
+- **No analytics.** The server sends no usage data. Managed app sign-in still goes through a connection service that n8n hosts by default; see [Configuration](docs/src/content/docs/deploy/configuration.md#apps-and-composio).
 
-Full list and links: [This fork](docs/src/content/docs/get-started/this-fork.md).
+The full comparison, with what is planned and the known problems, is in [Nod in Rust and the original Nod](docs/src/content/docs/get-started/rust-and-original.md).
 
 ### Memory use
 
@@ -327,7 +316,7 @@ No. It is a community fork of Nod published by `amr-ahmed-exe`. Upstream Nod is 
 <summary><strong>Does it send data to n8n?</strong></summary>
 <br />
 
-Not by default, except one thing. Managed app sign-in (Gmail, Outlook and other Composio apps) goes through a connection service that n8n hosts, and through Composio. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use your own. Nod sends no usage analytics, feedback and traces have no default destination, and update checks go to this repository's GitHub releases. See [Your data and privacy](docs/src/content/docs/trust/privacy.md).
+Not by default, except one thing. Managed app sign-in (Gmail, Outlook and other Composio apps) goes through a connection service that n8n hosts, and through Composio. Set `NOD_COMPOSIO_PROXY_URL` to use your own. Nod sends no usage analytics, feedback and traces have no default destination, and update checks go to this repository's GitHub releases. See [Your data and privacy](docs/src/content/docs/trust/privacy.md).
 
 </details>
 
@@ -343,7 +332,7 @@ The installed desktop app needs none of them on Windows. It uses WSL 2 and its o
 <summary><strong>Where is my data?</strong></summary>
 <br />
 
-In `NOD_DATA_DIR`: the `database` folder for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On Linux, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
+In `NOD_DATA_DIR`: the `database` folder for chats, memory and usage, plus the workspace folder and the logs. On Windows the app encrypts a saved Vault value with Windows DPAPI for your account. On a Linux server, `NOD_VAULT_KEY` seals saved values (take your normal database backup before the first start with a key; older backups still hold the plain values). Without that key, saved values rely on file ownership and permissions, so run the server as a dedicated account, keep the data folder out of Git, and restrict the volume and its backups.
 
 </details>
 

@@ -16,6 +16,7 @@ import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
 import { ComputerNotice } from './components/computer-notice';
 import { DesktopUpdateToast } from './components/desktop-update-toast';
+import { FileSavedToast } from './components/file-saved-toast';
 import { SleepNotice } from './components/sleep-notice';
 import { DesktopTitlebar } from './components/desktop-toolbar';
 import { FeedbackDialog } from './components/feedback-dialog';
@@ -276,6 +277,11 @@ function AuthenticatedApp({
         return;
       const url = new URL(link.href);
       if (url.origin !== window.location.origin || url.search || url.hash) return;
+      if (botIdOf(url.pathname)) {
+        event.preventDefault();
+        navigate(url.pathname);
+        return;
+      }
       const destination = appPagePath(url.pathname);
       if (!destination) return;
       event.preventDefault();
@@ -619,6 +625,7 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
           {desktopRuntimeAvailable() && <ComputerNotice />}
           {desktopRuntimeAvailable() && <SleepNotice />}
           <DesktopUpdateToast />
+          <FileSavedToast />
         </div>
       )}
     </>

@@ -1,3 +1,4 @@
+import type { Bot } from '../shared/bots';
 import { plainText } from '../shared/plain-text';
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from './components/common-icons';
@@ -36,6 +37,7 @@ import './components/feedback-discovery.css';
 import './components/message-presentation.css';
 import './components/bots.css';
 import './components/message-actions.css';
+import './components/message-extras.css';
 import './components/action-card.css';
 import './components/schedule-run.css';
 import './components/telegram-chat-link.css';
@@ -81,6 +83,8 @@ const PreparedWork = lazy(() =>
   import('./pages/prepared').then((m) => ({ default: m.PreparedWork })),
 );
 const MeetNods = lazy(() => import('./components/meet-nods'));
+
+const noBots: Bot[] = [];
 
 function useSavedDateFormat() {
   const { data } = usePageData<AccountPreferences>('/api/preferences');
@@ -180,7 +184,7 @@ export default function WorkspaceView({
   const [chatCursors, setChatCursors] = useState<Record<string, string>>(() =>
     readChatCursors(ownerId),
   );
-  const bots = state?.bots ?? [];
+  const bots = state?.bots ?? noBots;
   const selectChat = (path: string) => {
     void (async () => {
       try {
@@ -234,9 +238,16 @@ export default function WorkspaceView({
       state && {
         ...state,
         turns: state.turns.filter((turn) => !turn.botId),
-        tasks: state.tasks?.filter((task) => !task.botId),
+        tasks: state.tasks
+          ?.filter((task) => !task.botId || task.delegation)
+          .map((task) =>
+            task.delegation ? { ...task, messageId: task.delegation.messageId } : task,
+          ),
         verificationRequests: state.verificationRequests?.filter((request) => !request.botId),
-        activity: state.activity?.filter((item) => !item.botId),
+        activity: state.activity?.filter(
+          (item) =>
+            !item.botId || state.tasks?.some((task) => task.delegation && task.id === item.taskId),
+        ),
       },
     [state],
   );

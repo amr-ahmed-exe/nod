@@ -127,13 +127,23 @@ flowchart TD
 
 Restarting stops a running reply, scheduled task or background check. Queued messages, schedules and app checks resume. Nod reopens with the same window size and place, the same page, such as Chat or Usage, and any unsent text in the message box. If that place is no longer on a connected display, the window opens at its default size instead.
 
-An app update keeps the profile, keys and private computer. A runtime update replaces tools and images without resetting the database. If the runtime changed, Nod imports the new archive after restart; the private computer's data stays in its disk.
+An app update keeps the profile, keys and private computer. The in-app updater replaces only the Nod program. It never replaces the runtime archive, which holds both the workspace image and the private browser image, so a new Nod can run on the images you already have. They change only when you install Nod again with the new `nod-Setup-x64.exe`, which imports the new runtime archive without resetting the database; the private computer's data stays in its disk.
+
+Features that run inside an image reach you only after that install. The Arabic PDF fonts and the Arabic and English data for reading scanned text are in the workspace image, and the Arabic font for web pages is in the browser image. The check before a saved sign-in is in the browser image: until you install again, Nod refuses a saved sign-in, types nothing and says to install again, while handoff, downloads and uploads keep working.
 
 A newer Nod build shows an in-app notice when an update finishes downloading. It names the version and offers **Restart to update** or **Later**. **Release notes** opens that version's GitHub release page. **Later** hides the notice for that version during the current app session; **Restart to update** stays in the menu. During restart, Nod shows **Updating Nod…** and opens again where you left it.
 
 If an update check, download or preparation fails, Nod shows the failed step and its reason. You can keep using Nod. **Try again** checks and downloads again. A restart retry checks for a newer release first and otherwise uses the downloaded update when it is still verified. **Download Nod** opens the official releases page and does not install or restart anything.
 
 Updating a connected desktop client does not update its server. Follow [Server operations](/deploy/server-operations/) to update the server separately.
+
+## Saving and opening files
+
+In the desktop app, the download button on a file in a chat or in **Artifacts**, and every other download link, saves into your real Downloads folder. That is the folder Windows (or your Linux desktop settings) names, so a Downloads folder you moved still works. Nod never replaces a file that is already there; a second copy is saved as `name (1).ext`. Characters Windows doesn't allow in a name are replaced, hidden or direction-changing characters are removed, a name such as `NUL` gets a leading underscore, and a very long name is shortened with its extension kept. The file is copied in pieces. If the save fails part way, Nod deletes the partial file and says why, for example that the disk is full or that it has no permission to write to the folder. On Windows the saved file is marked as downloaded from the internet, so SmartScreen and Office treat it like a browser download.
+
+The notice that follows names the saved file and offers **Open** and **Show in folder**. **Show in folder** opens Explorer with the file selected. **Open** uses the program Windows has for that type, but never runs a program or script (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.scr`, `.reg`, `.hta`, `.jar`, `.url` and similar), and never opens a file whose name has hidden characters. For those it shows the file in its folder and says so. A file you choose **Open** or **Show in folder** for before saving it is saved to Downloads first. The same menu has **Save to Downloads** and, for pictures, **Copy image**; right-click a file or select **More file actions**.
+
+Only Nod's own pages can start a download or use these actions, and only for your own files. A page inside a file preview can't. Dragging a file out of Nod into a folder isn't supported.
 
 ## Windows
 

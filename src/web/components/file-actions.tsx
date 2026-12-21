@@ -7,7 +7,7 @@ import type { ImagePreview } from './attachment-images';
 import { artifactFromPreview, reuseFile } from './attachment-files';
 import { ownedArtifactUrl } from '../lib/attachment-url';
 import { copyImage, selectedText } from '../lib/clipboard';
-import { desktopFileAction, desktopFilesAvailable, nativeFileMenu } from '../lib/desktop';
+import { desktopFileAction, desktopFilesAvailable } from '../lib/desktop';
 import { errorMessage } from '../lib/api';
 import { Button, PopoverPositioner, PopoverRoot } from './ui';
 import { analyticsForCurrentSession } from '../lib/analytics';
@@ -26,19 +26,9 @@ export function fileDrag(event: React.DragEvent, item: ImagePreview) {
   event.dataTransfer.setData('application/x-nod-artifact', JSON.stringify(artifact));
   event.dataTransfer.setData('text/uri-list', new URL(artifact.url, location.origin).href);
   event.dataTransfer.effectAllowed = 'copy';
-  if (desktopFilesAvailable()) {
-    event.preventDefault();
-    void desktopFileAction(artifact.id, 'drag').catch((cause) =>
-      window.dispatchEvent(new CustomEvent('nod:file-notice', { detail: errorMessage(cause) })),
-    );
-  }
 }
 
-export function prepareFile(item: ImagePreview) {
-  const artifact = artifactFromPreview(item);
-  if (desktopFilesAvailable() && ownedArtifactUrl(artifact.url))
-    void desktopFileAction(artifact.id, 'prepare').catch(() => {});
-}
+const savedMessage = (name: string) => `Saved ${name} to Downloads`;
 
 export function FileActions({
   item,
@@ -59,9 +49,14 @@ export function FileActions({
   const activeId = useRef(item.id);
   activeId.current = item.id;
   const [notice, setNotice] = useState('');
+  const [savedName, setSavedName] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const followUp = savedName !== '' && notice === savedMessage(savedName);
   useEffect(() => {
     setNotice('');
+    setSavedName('');
+    setMenuOpen(false);
     setBusy(false);
     focusNotice.current = false;
     focusOrigin.current = null;
@@ -98,16 +93,16 @@ export function FileActions({
         return;
       event.preventDefault();
       event.stopPropagation();
-      void menu();
+      setMenuOpen(true);
     };
     target.addEventListener('contextmenu', open);
     return () => target.removeEventListener('contextmenu', open);
   }, [item.id, item.url, item.downloadUrl, image]);
   useEffect(() => {
-    if (!notice || notice === 'Saved to Downloads') return;
+    if (!notice || followUp) return;
     const timer = setTimeout(() => setNotice(''), 5000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, followUp]);
   useEffect(() => {
     if (!notice) return;
     const leave = (event: FocusEvent) => {
@@ -181,29 +176,23 @@ export function FileActions({
         capture('artifact_action', { kind, location, action: 'copy' });
         if (activeId.current === id) setNotice('Image copied');
       } else {
-        await desktopFileAction(artifact.id, action as 'save' | 'open' | 'show' | 'prepare');
-        if (action === 'save') capture('artifact_action', { kind, location, action: 'download' });
-        else if (action === 'open' || action === 'show')
-          capture('artifact_action', {
-            kind,
-            location,
-            action: action === 'open' ? 'open' : 'reveal',
-          });
-        if (activeId.current === id) setNotice(action === 'save' ? 'Saved to Downloads' : '');
+        const done = await desktopFileAction(artifact.id, action as 'save' | 'open' | 'show');
+        capture('artifact_action', {
+          kind,
+          location,
+          action: action === 'save' ? 'download' : action === 'open' ? 'open' : 'reveal',
+        });
+        if (activeId.current === id) {
+          if (done.saved) {
+            setSavedName(done.name);
+            setNotice(savedMessage(done.name));
+          } else setNotice(done.note ?? '');
+        }
       }
     } catch (cause) {
       if (activeId.current === id) setNotice(errorMessage(cause));
     } finally {
       if (activeId.current === id) setBusy(false);
-    }
-  }
-  async function menu() {
-    const capture = analyticsForCurrentSession();
-    try {
-      const action = await nativeFileMenu(artifact.id, image);
-      if (action) await run(action, undefined, capture);
-    } catch (cause) {
-      setNotice(errorMessage(cause));
     }
   }
   return (
@@ -343,16 +332,56 @@ export function FileActions({
           </Button>
         )}
         {desktopFilesAvailable() && (
-          <Button
-            variant="ghost"
-            size="icon"
+          <ActionMenu
+            label={`File actions for ${item.name}`}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
             disabled={busy}
-            aria-label={`File actions for ${item.name}`}
-            title="More file actions"
-            onClick={() => void menu()}
+            trigger={
+              <Button variant="ghost" size="icon" title="More file actions">
+                <List size={15} />
+              </Button>
+            }
           >
-            <List size={15} />
-          </Button>
+            {(close) => (
+              <>
+                <ActionMenuItem
+                  onClick={() => {
+                    close();
+                    void run('open');
+                  }}
+                >
+                  Open
+                </ActionMenuItem>
+                <ActionMenuItem
+                  onClick={() => {
+                    close();
+                    void run('save');
+                  }}
+                >
+                  Save to Downloads
+                </ActionMenuItem>
+                <ActionMenuItem
+                  onClick={() => {
+                    close();
+                    void run('show');
+                  }}
+                >
+                  Show in folder
+                </ActionMenuItem>
+                {image && (
+                  <ActionMenuItem
+                    onClick={() => {
+                      close();
+                      void run('copy');
+                    }}
+                  >
+                    Copy image
+                  </ActionMenuItem>
+                )}
+              </>
+            )}
+          </ActionMenu>
         )}
       </span>
       <Popover.Portal>
@@ -367,7 +396,9 @@ export function FileActions({
           <Popover.Popup
             ref={noticePanel}
             role="status"
-            className="file-action-notice"
+            className={
+              followUp ? 'file-action-notice file-action-notice-saved' : 'file-action-notice'
+            }
             data-analytics-private
             initialFocus={() => {
               noticeTabTarget.current = null;
@@ -420,8 +451,8 @@ export function FileActions({
               );
             }}
           >
-            {notice}
-            {notice === 'Saved to Downloads' && (
+            <span title={notice}>{notice}</span>
+            {followUp && (
               <>
                 <Button type="button" variant="ghost" size="sm" onClick={() => void run('open')}>
                   Open

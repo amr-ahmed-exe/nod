@@ -2,6 +2,7 @@ import type { Root, Text, Element } from 'hast';
 import type { Root as MarkdownRoot } from 'mdast';
 import remarkInlineLinks from 'remark-inline-links';
 import { SKIP, visit } from 'unist-util-visit';
+import { currentChatLanguage } from './chat-language';
 export { isPlainParagraph } from '../../shared/plain-paragraph';
 
 export function remarkLinkDestinations() {
@@ -53,11 +54,15 @@ const rightToLeft =
 
 export function textDirection(value: string | Root | Element) {
   let score = 0;
+  let words = 0;
   function count(text: string | Root | Element) {
     if (typeof text === 'string') {
       for (const word of text.split(/\s+/)) {
         const letter = technicalWord.test(word) ? undefined : /\p{L}/u.exec(word)?.[0];
-        if (letter) score += rightToLeft.test(letter) ? 1 : -1;
+        if (letter) {
+          words++;
+          score += rightToLeft.test(letter) ? 1 : -1;
+        }
       }
       return;
     }
@@ -68,7 +73,7 @@ export function textDirection(value: string | Root | Element) {
     }
   }
   count(value);
-  return score > 0 ? 'rtl' : undefined;
+  return score + (words && currentChatLanguage() === 'ar' ? 1 : 0) > 0 ? 'rtl' : undefined;
 }
 
 export function rehypeTextDirection() {
@@ -131,4 +136,36 @@ export function rehypeLocalLinks() {
       return index + parts.length;
     });
   };
+}
+
+const crossBlock =
+  /^ {0,3}\[[^\]]+\]:|\[\^|<(?:pre|script|style|textarea)\b|<!--|^ {0,3}<\/?[a-z]/im;
+const listItem = /^(?:[-*+]|\d{1,9}[.)])\s/;
+
+export function markdownBlocks(text: string) {
+  if (crossBlock.test(text)) return [text];
+  const lines = text.split('\n');
+  const blocks: string[] = [];
+  let first = 0;
+  let fence = '';
+  let gap = false;
+  let list = false;
+  lines.forEach((line, index) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+    if (fence) {
+      if (marker?.[1]![0] === fence[0] && marker[1]!.length >= fence.length && !marker[2]!.trim())
+        fence = '';
+      return;
+    }
+    const item = listItem.test(line);
+    if (gap && line && !/^\s/.test(line) && !(item && list)) {
+      blocks.push(lines.slice(first, index).join('\n'));
+      first = index;
+    }
+    if (first === index) list = item;
+    if (marker) fence = marker[1]!;
+    gap = !line.trim();
+  });
+  blocks.push(lines.slice(first).join('\n'));
+  return blocks;
 }

@@ -15,8 +15,10 @@ import { Switch } from './check-controls';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
 import { DataSharing } from './data-sharing';
 import { SettingRow } from './setting-row';
+import { CommandsSettings } from './commands-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
+import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { ModelSettings } from './models';
 import { VoiceSettings } from './voice-settings';
 import { Memory, type MemoryNavigationState } from '../pages/memory';
@@ -390,6 +392,7 @@ export function AccountSettings({
                     Computer use
                   </h2>
                   <ComputerUseSettings />
+                  <ChromeBrowserSettings />
                 </section>
                 {pagesVisited && (
                   <Suspense fallback={null}>
@@ -428,7 +431,7 @@ export function AccountSettings({
                   <section className="account-region">
                     <SettingRow
                       label="Share usage data"
-                      description="Share how you use Nod, including your onboarding answers and your email if you gave it, without your messages or screen recordings."
+                      description="This build sends no usage data, so this switch changes nothing."
                     >
                       <Switch
                         checked={account.usageData}
@@ -446,13 +449,13 @@ export function AccountSettings({
                   {account.traces !== undefined && (
                     <section className="account-region">
                       <SettingRow
-                        label="Share conversation traces"
-                        description="Help improve replies. Kept for 14 days. Never used to train AI models."
+                        label="Keep local traces"
+                        description="Developer mode only. Keeps each turn's prompt, tool calls and reply on this computer for 14 days. Nothing is sent anywhere."
                       >
                         <Switch
                           checked={account.traces}
                           disabled={account.saving}
-                          aria-label="Share conversation traces"
+                          aria-label="Keep local traces"
                           onCheckedChange={(traces) => {
                             setPrivacyError('');
                             void account.onTraces(traces).catch((cause) => {
@@ -463,6 +466,7 @@ export function AccountSettings({
                       </SettingRow>
                     </section>
                   )}
+                  <CommandsSettings />
                   <LocalFilesSettings />
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">

@@ -2,6 +2,7 @@ use super::pages::{
     artifact_type, convertible_download_formats, derive_title_from_html, normalize_title, owner_ok,
     publication_mime,
 };
+use super::sheet_guard;
 use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::util::iso_now;
@@ -44,7 +45,7 @@ fn strip_suffix(name: &str) -> &str {
     }
 }
 
-fn suffix_of(file: &str) -> &str {
+pub(super) fn suffix_of(file: &str) -> &str {
     let lower = file.to_ascii_lowercase();
     for suffix in [".n8n.json", ".tar.gz"] {
         if lower.ends_with(suffix) {
@@ -525,9 +526,21 @@ pub fn publish(
             PUBLISH_BYTES / (1024 * 1024)
         ));
     }
+    super::document_format::check(&[&resolved.file_name, &resolved.relative_path], bytes)?;
     let _guard = PUBLISH_LOCK
         .lock()
         .map_err(|_| "Publishing is unavailable.".to_string())?;
+    publish_locked(store, owner, thread, resolved, bytes, artifact)
+}
+
+fn publish_locked(
+    store: &Store,
+    owner: &str,
+    thread: &str,
+    resolved: &Publication,
+    bytes: &[u8],
+    artifact: Option<&str>,
+) -> Result<Value, String> {
     let group = match artifact {
         Some(requested) => {
             let requested = requested.trim().to_ascii_lowercase();
@@ -619,6 +632,118 @@ pub fn publish(
     }))
 }
 
+const NEWER_VERSION: &str =
+    "A newer version of this file exists. Open the latest version before saving.";
+
+pub fn save_version(ctx: &Ctx, id: &str) -> Reply {
+    let parts =
+        match crate::multipart::parse(ctx.body_bytes, ctx.content_type, PUBLISH_BYTES + 65_536) {
+            Ok(parts) => parts,
+            Err(_) => return Reply::error(400, "Send the edited file as one multipart form file."),
+        };
+    let Some(file) = parts.into_iter().find(|part| part.name == "file") else {
+        return Reply::error(400, "Send the edited file as one multipart form file.");
+    };
+    let bytes = file.body;
+    if bytes.is_empty() {
+        return Reply::error(400, "The file is empty.");
+    }
+    if bytes.len() > PUBLISH_BYTES {
+        return Reply::error(
+            400,
+            format!(
+                "Files up to {} MB can be saved.",
+                PUBLISH_BYTES / (1024 * 1024)
+            ),
+        );
+    }
+    let Some(doc) = ctx
+        .store
+        .get("artifacts", id)
+        .filter(|doc| owner_ok(doc, ctx.owner))
+    else {
+        return Reply::error(404, "File not found.");
+    };
+    let name = text(&doc, "name");
+    let mime = text(&doc, "mimeType");
+    let Some(kind) = sheet_guard::kind_of(&name, &mime) else {
+        return Reply::error(400, "This file type cannot be edited.");
+    };
+    if let Err(reason) = sheet_guard::check(kind, &bytes) {
+        return Reply::error(400, reason);
+    }
+    let Some(member) = member_of(doc.clone()) else {
+        return Reply::error(400, "This file type cannot be edited.");
+    };
+    let guard = match PUBLISH_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(_) => return Reply::error(500, "Saving is unavailable."),
+    };
+    let group = group_members(ctx.store.as_ref(), ctx.owner, &member.group);
+    if group
+        .first()
+        .is_none_or(|latest| text(&latest.doc, "id") != id)
+    {
+        return Reply::error(409, NEWER_VERSION);
+    }
+    let resolved = Publication {
+        source_path: text(&doc, "sourcePath"),
+        relative_path: String::new(),
+        file_name: name,
+        mime,
+        kind: Some(member.kind),
+    };
+    let saved = publish_locked(
+        ctx.store.as_ref(),
+        ctx.owner,
+        &text(&doc, "threadId"),
+        &resolved,
+        &bytes,
+        Some(&member.group),
+    );
+    drop(guard);
+    match saved {
+        Ok(view) => {
+            let wrote = write_back(ctx, &doc, &bytes);
+            if let Err(error) = ctx.store.patch(
+                "artifacts",
+                &text(&view, "id"),
+                &json!({ "ownerEditedAt": iso_now(), "wroteBack": wrote }),
+            ) {
+                eprintln!("Could not mark the owner's edit of an artifact: {error}");
+            }
+            ctx.refresh();
+            Reply::ok(view)
+        }
+        Err(error) => Reply::error(500, format!("Could not save the new version: {error}")),
+    }
+}
+
+fn write_back(ctx: &Ctx, doc: &Value, bytes: &[u8]) -> bool {
+    let thread = text(doc, "threadId");
+    let Some(path) = text(doc, "sourcePath")
+        .strip_prefix(&format!("/workspace/{thread}/"))
+        .map(str::to_string)
+        .filter(|path| !thread.is_empty() && !path.is_empty())
+    else {
+        return false;
+    };
+    match ctx.runtime.run_workspace(
+        &thread,
+        crate::runtime::workspace::WorkspaceQuery::Copy {
+            path: &path,
+            content: bytes,
+        },
+        std::time::Duration::from_secs(60),
+    ) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Could not write the owner's edit back to the workspace file: {error}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,6 +807,35 @@ mod tests {
         assert_eq!(ok.relative_path, "reports/q1.n8n.json");
         assert_eq!(ok.file_name, "Flow.n8n.json");
         assert!(resolve_publication(THREAD, "contact.vcf", None, Some("x")).is_err());
+    }
+
+    #[test]
+    fn a_text_file_named_as_a_document_is_refused_and_a_real_one_is_published() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let notes = b"# Notes\nplain text";
+        for path in ["notes.pdf", "NOTES.DOCX", "sheet.xlsx", "deck.pptx"] {
+            let refused = publish_at(&store, path, notes, None).unwrap_err();
+            assert!(
+                refused.contains("is not a real") && refused.contains("workspace_write"),
+                "{path}: {refused}"
+            );
+        }
+        assert!(store.all("artifacts").is_empty());
+        assert!(publish_at(&store, "notes.pdf", b"%PDF-1.7 body", None).is_ok());
+        assert!(publish_at(&store, "letter.docx", b"PK\x03\x04 body", None).is_ok());
+        let ole = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 protected body";
+        for path in ["locked.docx", "locked.xlsx", "locked.pptx"] {
+            assert!(publish_at(&store, path, ole, None).is_ok(), "{path}");
+        }
+        let mut late = vec![b'x'; 1019];
+        late.extend_from_slice(b"%PDF-1.7 body");
+        assert!(publish_at(&store, "late.pdf", &late, None).is_ok());
+        let mut too_late = vec![b'x'; 1025];
+        too_late.extend_from_slice(b"%PDF-1.7 body");
+        let refused = publish_at(&store, "later.pdf", &too_late, None).unwrap_err();
+        assert!(refused.contains("does not match") && !refused.contains("copied"));
+        assert!(publish_at(&store, "notes.pdf", ole, None).is_err());
+        assert!(publish_at(&store, "notes.md", notes, None).is_ok());
     }
 
     #[test]
@@ -818,5 +972,270 @@ mod tests {
         assert_eq!(attachment_view(shown.clone()), shown);
         let plain = json!({ "id": "a2", "name": "photo.png", "mimeType": "image/png" });
         assert_eq!(attachment_view(plain.clone()), plain);
+    }
+
+    fn multipart_ctx<'a>(
+        store: &'a Arc<Store>,
+        owner: &'a str,
+        path: &'a str,
+        body: &'a [u8],
+        live: &'a Arc<Live>,
+        runtime: &'a Arc<RuntimeManager>,
+        query: &'a HashMap<String, String>,
+    ) -> Reply {
+        super::super::pages::handle(&Ctx {
+            method: "PUT",
+            path,
+            query,
+            body: Value::Null,
+            body_bytes: body,
+            content_type: "multipart/form-data; boundary=x",
+            store,
+            live,
+            runtime,
+            owner,
+        })
+        .unwrap()
+    }
+
+    fn form(bytes: &[u8]) -> Vec<u8> {
+        let mut body = b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../../evil.csv\"\r\nContent-Type: text/csv\r\n\r\n".to_vec();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n--x--\r\n");
+        body
+    }
+
+    fn put(store: &Arc<Store>, owner: &str, id: &str, bytes: &[u8]) -> Reply {
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        multipart_ctx(
+            store,
+            owner,
+            &format!("/api/artifacts/{id}"),
+            &form(bytes),
+            &live,
+            &runtime,
+            &HashMap::new(),
+        )
+    }
+
+    #[test]
+    fn saving_an_edit_makes_a_new_version_and_refuses_a_stale_or_foreign_one() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first = publish_at(&store, "data/sales.csv", b"name,total\nAnna,10\n", None).unwrap();
+        let first_id = first["id"].as_str().unwrap().to_string();
+        let group = first["version"]["id"].as_str().unwrap().to_string();
+
+        let saved = put(
+            &store,
+            crate::api::OWNER,
+            &first_id,
+            b"name,total\nAnna,12\n",
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(saved.body["version"]["version"], json!(2));
+        assert_eq!(saved.body["name"], json!("sales.csv"));
+        let second_id = saved.body["id"].as_str().unwrap().to_string();
+        assert_ne!(second_id, first_id);
+        assert_eq!(
+            store.get_blob(&second_id).unwrap(),
+            b"name,total\nAnna,12\n"
+        );
+        let doc = store.get("artifacts", &second_id).unwrap();
+        assert_eq!(
+            doc["sourcePath"],
+            json!(format!("/workspace/{THREAD}/data/sales.csv"))
+        );
+        assert_eq!(doc["threadId"], json!(THREAD));
+
+        let same = put(
+            &store,
+            crate::api::OWNER,
+            &second_id,
+            b"name,total\nAnna,12\n",
+        );
+        assert_eq!(same.status, 200);
+        assert_eq!(same.body["id"], json!(second_id));
+        let versions = call(
+            &store,
+            "GET",
+            &format!("/api/artifacts/{group}/versions"),
+            &HashMap::new(),
+        );
+        assert_eq!(versions.body["versions"].as_array().unwrap().len(), 2);
+
+        let stale = put(
+            &store,
+            crate::api::OWNER,
+            &first_id,
+            b"name,total\nAnna,99\n",
+        );
+        assert_eq!(stale.status, 409);
+        assert_eq!(
+            stale.body["error"],
+            json!("A newer version of this file exists. Open the latest version before saving.")
+        );
+        assert_eq!(store.count("artifacts").unwrap(), 2);
+
+        let foreign = put(&store, "someone-else", &second_id, b"a,b\n");
+        assert_eq!(foreign.status, 404);
+        let missing = put(
+            &store,
+            crate::api::OWNER,
+            "20000000-0000-4000-8000-000000000002",
+            b"a,b\n",
+        );
+        assert_eq!(missing.status, 404);
+        assert_eq!(store.count("artifacts").unwrap(), 2);
+    }
+
+    #[test]
+    fn a_saved_edit_must_be_a_small_valid_editable_file() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let sheet = publish_at(&store, "sales.csv", b"a,b\n1,2\n", None).unwrap();
+        let sheet_id = sheet["id"].as_str().unwrap();
+        let note = publish_at(&store, "note.md", b"# hi", None).unwrap();
+        let live = Arc::new(Live::default());
+        let runtime = RuntimeManager::new(live.clone());
+        let path = format!("/api/artifacts/{sheet_id}");
+        let query = HashMap::new();
+
+        let empty = multipart_ctx(
+            &store,
+            crate::api::OWNER,
+            &path,
+            &form(b""),
+            &live,
+            &runtime,
+            &query,
+        );
+        assert_eq!(empty.status, 400);
+        let not_form = super::super::pages::handle(&Ctx {
+            method: "PUT",
+            path: &path,
+            query: &query,
+            body: Value::Null,
+            body_bytes: b"a,b\n",
+            content_type: "text/csv",
+            store: &store,
+            live: &live,
+            runtime: &runtime,
+            owner: crate::api::OWNER,
+        })
+        .unwrap();
+        assert_eq!(not_form.status, 400);
+        let big = vec![b'a'; PUBLISH_BYTES + 1];
+        let oversize = multipart_ctx(
+            &store,
+            crate::api::OWNER,
+            &path,
+            &form(&big),
+            &live,
+            &runtime,
+            &query,
+        );
+        assert_eq!(oversize.status, 400);
+        let untyped = put(
+            &store,
+            crate::api::OWNER,
+            note["id"].as_str().unwrap(),
+            b"# changed",
+        );
+        assert_eq!(untyped.status, 400);
+        assert_eq!(
+            untyped.body["error"],
+            json!("This file type cannot be edited.")
+        );
+        let binary = put(&store, crate::api::OWNER, sheet_id, &[0x61, 0xFF, 0xFE]);
+        assert_eq!(binary.status, 400);
+        let hostile = put(
+            &store,
+            crate::api::OWNER,
+            sheet_id,
+            b"a,=HYPERLINK(\"https://example.com\")\n",
+        );
+        assert_eq!(hostile.status, 400);
+        assert!(
+            hostile.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("HYPERLINK")
+        );
+        assert_eq!(store.count("artifacts").unwrap(), 2);
+    }
+
+    #[test]
+    fn a_saved_workbook_is_checked_for_links_and_macros_and_a_wide_csv_round_trips() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let plain = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>";
+        let good = sheet_guard::tests::zip(&[
+            ("[Content_Types].xml", "<Types/>"),
+            ("xl/workbook.xml", "<workbook/>"),
+            ("xl/worksheets/sheet1.xml", plain),
+        ]);
+        let published = publish_at(&store, "book.xlsx", &good, None).unwrap();
+        let id = published["id"].as_str().unwrap();
+        let linked = sheet_guard::tests::zip(&[
+            ("[Content_Types].xml", "<Types/>"),
+            ("xl/workbook.xml", "<workbook/>"),
+            ("xl/worksheets/sheet1.xml", plain),
+            ("xl/externalLinks/externalLink1.xml", "<x/>"),
+        ]);
+        let refused = put(&store, crate::api::OWNER, id, &linked);
+        assert_eq!(refused.status, 400);
+        let changed = sheet_guard::tests::zip(&[
+            ("[Content_Types].xml", "<Types/>"),
+            ("xl/workbook.xml", "<workbook/>"),
+            (
+                "xl/worksheets/sheet1.xml",
+                "<sheetData><row r=\"1\"><c r=\"A1\"><v>2</v></c></row></sheetData>",
+            ),
+        ]);
+        let saved = put(&store, crate::api::OWNER, id, &changed);
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        assert_eq!(saved.body["version"]["version"], json!(2));
+
+        let rows: String = (0..210).map(|row| format!("r{row},{row}\n")).collect();
+        let csv = publish_at(&store, "long.csv", b"a,b\n", None).unwrap();
+        let wrote = put(
+            &store,
+            crate::api::OWNER,
+            csv["id"].as_str().unwrap(),
+            rows.as_bytes(),
+        );
+        assert_eq!(wrote.status, 200);
+        let stored = store.get_blob(wrote.body["id"].as_str().unwrap()).unwrap();
+        assert_eq!(String::from_utf8(stored).unwrap().lines().count(), 210);
+        assert_eq!(
+            super::super::pages::publication_mime("notes.markdown"),
+            "text/markdown"
+        );
+    }
+
+    #[test]
+    fn a_saved_edit_is_marked_and_the_next_turn_is_told_it_is_the_owners_edit() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first = publish_at(&store, "data/sales.csv", b"name,total\nAnna,10\n", None).unwrap();
+        let saved = put(
+            &store,
+            crate::api::OWNER,
+            first["id"].as_str().unwrap(),
+            b"name,total\nAnna,12\n",
+        );
+        assert_eq!(saved.status, 200, "{:?}", saved.body);
+        let doc = store
+            .get("artifacts", saved.body["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(doc["wroteBack"], json!(false));
+        assert!(!text(&doc, "ownerEditedAt").is_empty());
+        let system = format!("{} base", crate::llm::CURRENT_CONTEXT);
+        let shown = super::super::turn_state::with_state(&store, THREAD, "turn-1", &system);
+        assert!(shown.contains("[FILES THE OWNER EDITED]"), "{shown}");
+        assert!(shown.contains("sales.csv (version 2)"), "{shown}");
+        assert!(shown.contains("your copy there is out of date"), "{shown}");
+        assert!(
+            !super::super::turn_state::with_state(&store, "another-chat", "turn-2", &system)
+                .contains("FILES THE OWNER EDITED")
+        );
     }
 }

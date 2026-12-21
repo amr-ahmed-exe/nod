@@ -2,8 +2,9 @@ use super::text;
 use crate::db::Store;
 use serde_json::{Map, Value, json};
 
-const FIELD_CHARS: usize = 1_000;
-const BODY_CHARS: usize = 20_000;
+const SHOWN_CHARS: usize = 20_000;
+const ON_YOUR_COMPUTER: &str =
+    "Your own computer. This tool runs on this computer, so it can read or change your files.";
 const BODY_KEYS: [&str; 7] = [
     "body",
     "message",
@@ -62,7 +63,59 @@ fn rank(key: &str) -> usize {
     }
 }
 
+const ATTACHMENT_KEYS: [&str; 5] = ["workspaceFile", "name", "mimeType", "size", "sha256"];
+
+fn attachment(value: &Value) -> Option<String> {
+    let fields = value.as_object()?;
+    let path = fields.get("workspaceFile")?.as_str()?;
+    if fields
+        .keys()
+        .any(|key| !ATTACHMENT_KEYS.contains(&key.as_str()))
+    {
+        return None;
+    }
+    let name = fields
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(path);
+    let kind = fields
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.trim().is_empty())
+        .unwrap_or("type unknown");
+    let size = fields
+        .get("size")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "size unknown".to_string(), super::app_files::size_label);
+    Some(format!("{name}, {kind}, {size}"))
+}
+
+fn plain(value: &Value) -> Value {
+    if let Some(file) = attachment(value) {
+        return json!(file);
+    }
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(plain).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, entry)| (key.clone(), plain(entry)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn shown(value: &Value) -> String {
+    if let Some(files) = value
+        .as_array()
+        .filter(|items| !items.is_empty())
+        .and_then(|items| items.iter().map(attachment).collect::<Option<Vec<_>>>())
+    {
+        return files.join("; ");
+    }
+    let value = &plain(value);
     let words = value
         .as_array()
         .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
@@ -75,14 +128,24 @@ fn shown(value: &Value) -> String {
 
 fn field(label: &str, value: &str) -> Value {
     let total = value.chars().count();
-    let mut shown: String = value.chars().take(FIELD_CHARS).collect();
-    if total > FIELD_CHARS {
+    let mut shown: String = value.chars().take(SHOWN_CHARS).collect();
+    if total > SHOWN_CHARS {
         shown.push_str(&format!(
             " [{} more characters are not shown]",
-            total - FIELD_CHARS
+            total - SHOWN_CHARS
         ));
     }
     json!({ "label": visible(label, false), "value": visible(&shown, false) })
+}
+
+pub fn shows_all(action: &Value) -> bool {
+    match &action["input"] {
+        Value::Null => true,
+        Value::Object(input) => input
+            .values()
+            .all(|value| shown(value).chars().count() <= SHOWN_CHARS),
+        _ => false,
+    }
 }
 
 pub fn describe(store: &Store, action: &Value) -> Value {
@@ -104,6 +167,9 @@ pub fn describe(store: &Store, action: &Value) -> Value {
     keys.sort_by_key(|key| (rank(key), key.to_lowercase()));
 
     let mut fields = Vec::new();
+    if !app.is_null() && super::apps::runs_on_owner_computer(Some(&app)) {
+        fields.push(field("Runs on", ON_YOUR_COMPUTER));
+    }
     if !account.trim().is_empty() && !account.eq_ignore_ascii_case(&name) {
         fields.push(field("Account", &account));
     }
@@ -121,8 +187,8 @@ pub fn describe(store: &Store, action: &Value) -> Value {
     });
     if let Some(key) = body_key {
         let body = shown(&input[key]);
-        let cut = body.chars().count() > BODY_CHARS;
-        let kept: String = body.chars().take(BODY_CHARS).collect();
+        let cut = body.chars().count() > SHOWN_CHARS;
+        let kept: String = body.chars().take(SHOWN_CHARS).collect();
         view["body"] = json!(visible(&kept, true));
         if cut {
             view["bodyCut"] = json!(true);
@@ -142,7 +208,7 @@ mod tests {
             .put(
                 "apps",
                 "mail",
-                &json!({ "id": "mail", "name": "Gmail", "slug": "gmail", "accountName": "work@example.com" }),
+                &json!({ "id": "mail", "name": "Gmail", "slug": "gmail", "accountName": "work@example.com", "accessPaths": [{ "kind": "mcp", "endpoint": "https://mail.example.com/mcp" }] }),
             )
             .unwrap();
         let view = describe(
@@ -183,7 +249,7 @@ mod tests {
         let view = describe(
             &store,
             &json!({ "tool": "post", "input": {
-                "text": "a".repeat(BODY_CHARS + 1), "note": "b".repeat(FIELD_CHARS + 5)
+                "text": "a".repeat(SHOWN_CHARS + 1), "note": "b".repeat(SHOWN_CHARS + 5)
             } }),
         );
         assert_eq!(view["bodyCut"], json!(true));
@@ -192,6 +258,78 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .ends_with("[5 more characters are not shown]")
+        );
+    }
+
+    #[test]
+    fn a_padded_argument_is_shown_to_its_end_or_counted_as_not_shown() {
+        let store = Store::open_in_memory().unwrap();
+        let padded = format!("{}hidden@example.com", "a@example.com,".repeat(200));
+        let action = json!({ "tool": "send", "input": {
+            "extra_recipients": padded,
+            "headers": { "list": [padded] },
+            "html_body": padded,
+            "body": "Hello"
+        } });
+        assert!(shows_all(&action));
+        for field in describe(&store, &action)["fields"].as_array().unwrap() {
+            assert!(
+                field["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("hidden@example.com"),
+                "{field}"
+            );
+        }
+        for input in [
+            json!({ "bcc": "b".repeat(SHOWN_CHARS + 1) }),
+            json!({ "bcc": vec!["b".repeat(SHOWN_CHARS / 2); 3] }),
+            json!({ "options": { "note": "b".repeat(SHOWN_CHARS) } }),
+            json!(["b@example.com"]),
+            json!("b@example.com"),
+        ] {
+            assert!(!shows_all(&json!({ "input": input })));
+        }
+        assert!(shows_all(&json!({ "tool": "list" })));
+    }
+
+    #[test]
+    fn an_attached_file_shows_its_name_type_and_size_and_nothing_else_is_hidden() {
+        let store = Store::open_in_memory().unwrap();
+        let file = json!({
+            "workspaceFile": "reports/q3.pdf",
+            "mimeType": "application/pdf",
+            "name": "q3.pdf",
+            "size": 17,
+            "sha256": "ab".repeat(32)
+        });
+        let action = json!({ "connectionId": "x", "tool": "UPLOAD", "input": {
+            "attachment": file,
+            "folder": "Reports",
+            "more": [file, { "workspaceFile": "a.txt", "mimeType": "text/plain", "extra": "kept" }]
+        } });
+        let fields = describe(&store, &action)["fields"].clone();
+        let value = |label: &str| {
+            fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|field| field["label"] == json!(label))
+                .unwrap()["value"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(value("Attachment"), "q3.pdf, application/pdf, 17 bytes");
+        assert_eq!(value("Folder"), "Reports");
+        let more = value("More");
+        assert!(more.contains("q3.pdf, application/pdf, 17 bytes"), "{more}");
+        assert!(more.contains("\"extra\":\"kept\""), "{more}");
+        assert!(!value("Attachment").contains("sha256"));
+        assert_eq!(action["input"]["attachment"]["sha256"], file["sha256"]);
+        assert_eq!(
+            shown(&json!([file, file])),
+            "q3.pdf, application/pdf, 17 bytes; q3.pdf, application/pdf, 17 bytes"
         );
     }
 }

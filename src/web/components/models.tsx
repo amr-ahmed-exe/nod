@@ -1,4 +1,13 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import {
   Brain,
@@ -7,6 +16,7 @@ import {
   CircleAlert,
   FileAudio,
   FileImage,
+  FileText,
   KeyRound,
   Plus,
   Server,
@@ -22,6 +32,7 @@ import type {
   ModelProvider,
   ModelRoute,
   ModelSelection,
+  ModelSight,
   ModelWorkspace,
   SignInModelProvider,
   WorkKind,
@@ -29,6 +40,7 @@ import type {
   WorkUsageResponse,
 } from '../../shared/models';
 import { describeModelFailure } from '../../shared/model-quota';
+import { describeModelLoad } from '../../shared/model-health';
 import { modelKeyError } from '../../shared/model-keys';
 import { ModelFailureInline } from './model-failure';
 import { appPages } from '../../shared/app-links';
@@ -89,6 +101,10 @@ import {
   SearchField,
 } from './ui';
 import Select from './select';
+
+const ModelHealthSection = lazy(() =>
+  import('./model-health').then((module) => ({ default: module.ModelHealthSection })),
+);
 
 const listsPrices = (provider: ModelProvider) =>
   provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
@@ -189,11 +205,16 @@ export function ModelKeyHelp({
       </p>
       {provider === 'google' && (
         <p className={className}>
-          Gemini 4 Argon requires paid API access. Gemini 3.8 Flash is a lower-cost option with{' '}
+          Gemini 4 Hydrogen and Gemini 3.8 Flash include{' '}
           <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">
-            limited free access.
+            limited free access
           </a>{' '}
-          Google sign-in and AI app plans are separate from API access.
+          (with{' '}
+          <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+            different data-use terms
+          </a>
+          ). Gemini 4 Carbon and Neon require paid API access. Google sign-in and AI app plans are
+          separate from API access.
         </p>
       )}
       {provider === 'cloudflare-workers-ai' && (
@@ -234,7 +255,7 @@ function providerDescription(provider: ModelProvider) {
         ? 'Claude Pro or Max plan through Claude Code, or an API key'
         : 'Claude with an Anthropic API key';
     case 'google':
-      return 'Gemini with an AI Studio key · Argon requires paid access';
+      return 'Gemini with an AI Studio key · Free tier available';
     case 'openrouter':
       return 'Many models with one API key';
     case 'amazon-bedrock':
@@ -705,6 +726,7 @@ function ModelSentences() {
             .
           </p>
         )}
+        {chat && data.limitNote && <p>{data.limitNote}</p>}
         <p>Schedules and work Nod starts on its own use {lane('schedule')}.</p>
         {ownSchedules.map((schedule) => (
           <p key={schedule.id}>
@@ -896,6 +918,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   return (
     <div className="model-settings">
       {available && <ModelSentences />}
+      {available && (
+        <Suspense fallback={null}>
+          <ModelHealthSection />
+        </Suspense>
+      )}
       <div className="model-section-heading">
         <h3>{connections.length ? 'Connections' : 'Connect a model'}</h3>
         {!!connections.length && (
@@ -1390,6 +1417,25 @@ function tokenPrice(pricing: ModelChoice['pricing']) {
         : `${modelPrice.format(pricing.input)} in · ${modelPrice.format(pricing.output)} out / 1M`;
 }
 
+function ImageMark({ vision, sight }: { vision?: boolean; sight?: ModelSight }) {
+  const sees = vision ?? sight?.sees;
+  const label =
+    sees === undefined
+      ? 'Images not checked yet'
+      : !sees
+        ? 'Text only'
+        : vision === undefined && sight?.how !== 'listed'
+          ? 'Reads images (tested)'
+          : 'Reads images';
+  return (
+    <Tooltip content={label}>
+      <span role="img" aria-label={label} data-sight={sees === undefined ? 'unknown' : sees}>
+        {sees === false ? <FileText size={14} /> : <FileImage size={14} />}
+      </span>
+    </Tooltip>
+  );
+}
+
 export function workPrice(usage: WorkUsage | undefined, model: ModelChoice | undefined) {
   const spent = usage ? usage.agentUsd + usage.otherUsd : 0;
   if (!usage || spent <= 0 || !model) return null;
@@ -1444,7 +1490,7 @@ export function ModelPicker({
   );
   const available = connections.flatMap((source) =>
     source.models
-      .filter((item) => !target || !item.audio)
+      .filter((item) => !item.purpose && (!target || !item.audio))
       .map((item) => ({
         source,
         item,
@@ -1768,9 +1814,15 @@ export function ModelPicker({
                                   <span className="model-option-recommended">Recommended</span>
                                 )}
                               </span>
-                              {source.provider === 'google' && item.id === 'gemini-4-argon' && (
+                              {source.provider === 'google' &&
+                                (item.id === 'gemini-4-carbon' || item.id === 'gemini-4-neon') && (
+                                  <span className="model-option-detail">
+                                    Requires paid API access
+                                  </span>
+                                )}
+                              {source.provider === 'google' && item.id === 'gemini-4-hydrogen' && (
                                 <span className="model-option-detail">
-                                  Requires paid API access
+                                  Limited free access available
                                 </span>
                               )}
                               {source.provider === 'google' && item.id === 'gemini-3.8-flash' && (
@@ -1787,12 +1839,11 @@ export function ModelPicker({
                               )}
                             </span>
                             <span className="model-option-capabilities">
-                              {item.images && (
-                                <Tooltip content="Reads images">
-                                  <span role="img" aria-label="Reads images">
-                                    <FileImage size={14} />
-                                  </span>
-                                </Tooltip>
+                              <ImageMark vision={item.vision} sight={models.data?.sight?.[key]} />
+                              {models.data?.load?.[key] && (
+                                <span className="model-option-load">
+                                  {describeModelLoad(models.data.load[key])}
+                                </span>
                               )}
                               {item.audio && (
                                 <Tooltip content="Audio input">

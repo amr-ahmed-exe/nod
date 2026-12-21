@@ -641,6 +641,7 @@ fn run_view(_store: &Store, run: &Value) -> Value {
         "messageText": message_text.map(|value| json!(value)).unwrap_or(Value::Null),
         "attachmentMessageId": run.get("attachmentMessageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
         "quiet": text(run, "status") == "succeeded" && message_text.is_none(),
+        "seen": run.get("seen").and_then(Value::as_str).filter(|value| !value.is_empty()).map(|value| json!(message_preview(value))),
         "costUsd": run.get("costUsd").and_then(Value::as_f64).map_or(Value::Null, |value| json!(value))
     })
 }
@@ -1434,6 +1435,7 @@ pub struct NewSchedule<'a> {
     pub time_zone: Option<&'a str>,
     pub paused: bool,
     pub default_key: Option<&'a str>,
+    pub limited: bool,
 }
 
 pub struct Created {
@@ -1460,6 +1462,7 @@ pub fn create_from_chat(
             time_zone: None,
             paused: false,
             default_key: None,
+            limited: false,
         },
     )
     .map(|created| created.view)
@@ -1524,6 +1527,9 @@ pub fn create_scheduled(
     if let Some(key) = input.default_key {
         schedule["defaultKey"] = json!(key);
     }
+    if input.limited {
+        schedule["limited"] = json!(true);
+    }
     schedule["nextRun"] = json!(next_occurrence(&schedule, chrono::Utc::now()));
     store.put("schedules", &id, &schedule).ok()?;
     live.broadcast(&json!({ "type": "refresh" }));
@@ -1542,15 +1548,61 @@ pub fn owner_time_zone(store: &Store) -> String {
         .unwrap_or_else(|| crate::util::local_zone().name().to_string())
 }
 
+const INVISIBLE: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x206F),
+    (0x2800, 0x2800),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0D),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+];
+
 pub(super) fn hidden_character(character: char) -> bool {
-    matches!(
-        character,
-        '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}'
-    ) || (character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
+    if character.is_control() {
+        return !matches!(character, '\n' | '\t' | '\r');
+    }
+    let code = character as u32;
+    !unicode_normalization::char::is_public_assigned(character)
+        || (0xE0000..=0xE0FFF).contains(&code)
+        || INVISIBLE
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&code))
+}
+
+pub(super) fn owner_text(value: &str) -> String {
+    let mut plain = String::with_capacity(value.len());
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{061C}' => {}
+            '\r' => {
+                if characters.peek() != Some(&'\n') {
+                    plain.push('\n');
+                }
+            }
+            other => plain.push(other),
+        }
+    }
+    plain
 }
 
 const WEEKDAYS: [&str; 7] = [
@@ -1667,7 +1719,7 @@ impl ScheduleArgs {
         }
     }
 
-    fn new_schedule<'a>(&'a self, default_key: Option<&'a str>) -> NewSchedule<'a> {
+    fn new_schedule<'a>(&'a self, default_key: Option<&'a str>, limited: bool) -> NewSchedule<'a> {
         NewSchedule {
             title: &self.title,
             cron: &self.cron,
@@ -1676,13 +1728,14 @@ impl ScheduleArgs {
             time_zone: self.time_zone.as_deref(),
             paused: self.paused,
             default_key,
+            limited,
         }
     }
 }
 
 fn clean_schedule_args(args: &Value) -> Result<ScheduleArgs, String> {
-    let title = text(args, "title").trim().to_string();
-    let prompt = text(args, "prompt").trim().to_string();
+    let title = owner_text(&text(args, "title")).trim().to_string();
+    let prompt = owner_text(&text(args, "prompt")).trim().to_string();
     if title.is_empty() || prompt.is_empty() {
         return Err("Provide a non-empty schedule title and prompt.".to_string());
     }
@@ -1844,18 +1897,37 @@ fn is_daily(cron: &str) -> bool {
         if minute.parse::<u32>().is_ok() && hour.parse::<u32>().is_ok())
 }
 
+fn yearly_cron(cron: &str) -> bool {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    let fixed = |field: &str| field.chars().all(|c| c.is_ascii_digit() || c == ',');
+    fields.len() == 5
+        && fixed(fields[2])
+        && fixed(fields[3])
+        && !fields[2].is_empty()
+        && !fields[3].is_empty()
+}
+
+const YEARLY_CRON: &str = "This cron runs once a year on a fixed day and month. For a reminder or task that happens once, send runAt instead of cron: a future ISO 8601 date and time with its UTC offset, such as 2026-12-18T17:00:00+02:00, and no cron. Send cron together with yearly:true only when the owner asked for it every year. Nothing was saved.";
+
 pub fn create_tool(
     store: &Store,
     live: &crate::server::Live,
     thread: &str,
     covered: bool,
     brief_reply: bool,
+    limited: bool,
     args: &Value,
 ) -> crate::llm::ToolExecResult {
     let parsed = match clean_schedule_args(args) {
         Ok(parsed) => parsed,
         Err(error) => return tool_error(error),
     };
+    if parsed.run_at.is_none()
+        && yearly_cron(&parsed.cron)
+        && args.get("yearly").and_then(Value::as_bool) != Some(true)
+    {
+        return tool_error(YEARLY_CRON);
+    }
     let zone_name = parsed
         .time_zone
         .clone()
@@ -1868,22 +1940,31 @@ pub fn create_tool(
             .then_some("morning-brief");
     let title = parsed.title.clone();
     if covered || (brief_reply && default_key.is_some()) {
-        return match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
+        return match create_scheduled(store, live, &parsed.new_schedule(default_key, limited)) {
             Some(created) => created_result(created),
             None => tool_error("The schedule was not saved."),
         };
     }
+    let lang = super::owner_language::of_thread(store, thread);
     let owner_zone = owner_time_zone(store);
-    let mut preview = vec![format!("Name: {title}"), format!("When: {}", parsed.when())];
+    let when = parsed.when();
+    let mut preview = vec![
+        lang.say("approval.schedule.line_name", &[("value", &title)]),
+        lang.say("approval.schedule.line_when", &[("value", &when)]),
+    ];
     if zone_name != owner_zone {
-        preview.push(format!("Time zone: {zone_name}"));
+        preview.push(lang.say("approval.schedule.line_zone", &[("value", &zone_name)]));
     }
     if parsed.paused {
-        preview.push("Starts paused".to_string());
+        preview.push(lang.say("approval.schedule.starts_paused", &[]));
     }
-    let summary = format!(
-        "Saves the schedule \"{title}\" ({}). Approving saves it only and grants no outside action; each run can read and draft.",
-        parsed.when()
+    preview.push(lang.say(
+        "approval.schedule.line_instruction",
+        &[("value", &parsed.prompt)],
+    ));
+    let summary = lang.say(
+        "approval.schedule.create_summary",
+        &[("title", &title), ("when", &when)],
     );
     approval_result(
         store,
@@ -1891,7 +1972,7 @@ pub fn create_tool(
         thread,
         Card {
             kind: "schedule_create",
-            title: &format!("Schedule \"{title}\""),
+            title: &lang.say("approval.schedule.create_title", &[("title", &title)]),
             summary: &summary,
             preview: &preview.join("\n"),
         },
@@ -1902,7 +1983,8 @@ pub fn create_tool(
             "runAt": parsed.run_at,
             "timeZone": zone_name,
             "paused": parsed.paused,
-            "defaultKey": default_key
+            "defaultKey": default_key,
+            "limited": limited
         }),
     )
 }
@@ -1916,7 +1998,8 @@ pub fn create_approved(store: &Store, live: &crate::server::Live, action: &Value
         && parsed.run_at.is_none()
         && is_daily(&parsed.cron))
     .then_some("morning-brief");
-    match create_scheduled(store, live, &parsed.new_schedule(default_key)) {
+    let limited = action.get("limited").and_then(Value::as_bool) == Some(true);
+    match create_scheduled(store, live, &parsed.new_schedule(default_key, limited)) {
         Some(created) => json!({
             "ok": true,
             "reused": created.reused,
@@ -1968,20 +2051,23 @@ fn toggle_card(
 ) -> crate::llm::ToolExecResult {
     let id = text(schedule, "id");
     let title = text(schedule, "title");
-    let verb = if kind == "schedule_pause" {
-        "Pause"
-    } else {
-        "Resume"
-    };
+    let lang = super::owner_language::of_thread(store, thread);
     approval_result(
         store,
         live,
         thread,
         Card {
             kind,
-            title: &format!("{verb} schedule \"{title}\""),
+            title: &lang.say(
+                if kind == "schedule_pause" {
+                    "approval.schedule.pause_title"
+                } else {
+                    "approval.schedule.resume_title"
+                },
+                &[("title", &title)],
+            ),
             summary,
-            preview: &format!("Schedule: {title}"),
+            preview: &lang.say("approval.schedule.line_schedule", &[("value", &title)]),
         },
         json!({ "scheduleId": id, "title": title }),
     )
@@ -2019,9 +2105,8 @@ pub fn pause_tool(
             thread,
             "schedule_pause",
             &schedule,
-            &format!(
-                "Pauses the schedule \"{title}\" until it is resumed. Approving changes nothing else."
-            ),
+            &super::owner_language::of_thread(store, thread)
+                .say("approval.schedule.pause_summary", &[("title", &title)]),
         );
     }
     let result = pause_approved(store, live, &json!({ "scheduleId": id }));
@@ -2084,9 +2169,8 @@ pub fn resume_tool(
             thread,
             "schedule_resume",
             &schedule,
-            &format!(
-                "Resumes the schedule \"{title}\" so it runs at its next time. Approving changes nothing else."
-            ),
+            &super::owner_language::of_thread(store, thread)
+                .say("approval.schedule.resume_summary", &[("title", &title)]),
         );
     }
     let result = resume_approved(store, live, &json!({ "scheduleId": text(&schedule, "id") }));
@@ -2136,8 +2220,8 @@ fn update_fields(args: &Value) -> Result<serde_json::Map<String, Value>, String>
     for key in ["title", "prompt", "cron", "timeZone"] {
         match args.get(key) {
             None | Some(Value::Null) => {}
-            Some(Value::String(value)) if !value.trim().is_empty() => {
-                changes.insert(key.to_string(), json!(value.trim()));
+            Some(Value::String(value)) if !owner_text(value).trim().is_empty() => {
+                changes.insert(key.to_string(), json!(owner_text(value).trim()));
             }
             Some(_) => return Err(format!("Check the {key} you want to change.")),
         }
@@ -2205,6 +2289,7 @@ pub fn update_tool(
     live: &crate::server::Live,
     thread: &str,
     covered: bool,
+    limited: bool,
     args: &Value,
 ) -> crate::llm::ToolExecResult {
     let schedule = match find_schedule(store, &text(args, "schedule")) {
@@ -2239,17 +2324,24 @@ pub fn update_tool(
         let result = update_approved(
             store,
             live,
-            &json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+            &json!({ "scheduleId": id, "changes": Value::Object(changes), "limited": limited }),
         );
         let failed = result.get("ok").and_then(Value::as_bool) != Some(true);
         return tool_text(result, failed);
     }
-    let mut preview = vec![format!("Schedule: {title}")];
+    let lang = super::owner_language::of_thread(store, thread);
+    let mut preview = vec![lang.say("approval.schedule.line_schedule", &[("value", &title)])];
     for (key, value) in &changes {
         if key == "prompt" {
-            preview.push("Instruction: changed".to_string());
+            preview.push(lang.say(
+                "approval.schedule.line_instruction",
+                &[("value", value.as_str().unwrap_or_default())],
+            ));
         } else if key == "cron" {
-            preview.push(format!("When: {}", timing_words(&cron)));
+            preview.push(lang.say(
+                "approval.schedule.line_when",
+                &[("value", &timing_words(&cron))],
+            ));
         } else {
             preview.push(format!("{key}: {}", value.as_str().unwrap_or_default()));
         }
@@ -2260,13 +2352,11 @@ pub fn update_tool(
         thread,
         Card {
             kind: "schedule_update",
-            title: &format!("Change schedule \"{title}\""),
-            summary: &format!(
-                "Changes the schedule \"{title}\". Approving saves the change only and grants no outside action."
-            ),
+            title: &lang.say("approval.schedule.update_title", &[("title", &title)]),
+            summary: &lang.say("approval.schedule.update_summary", &[("title", &title)]),
             preview: &preview.join("\n"),
         },
-        json!({ "scheduleId": id, "changes": Value::Object(changes) }),
+        json!({ "scheduleId": id, "changes": Value::Object(changes), "limited": limited }),
     )
 }
 
@@ -2291,6 +2381,9 @@ pub fn update_approved(store: &Store, live: &crate::server::Live, action: &Value
     };
     for (key, value) in &changes {
         schedule[key] = value.clone();
+    }
+    if action.get("limited").and_then(Value::as_bool) == Some(true) {
+        schedule["limited"] = json!(true);
     }
     if text(&schedule, "kind") == "recurring"
         && let Err(error) = validate_cron(&text(&schedule, "cron"), &text(&schedule, "timeZone"))
@@ -2404,18 +2497,27 @@ pub fn delete_tool(
         };
     }
     let kind = text(&schedule, "kind");
+    let lang = super::owner_language::of_thread(store, thread);
     let when = if kind == "once" {
-        format!("at {}", text(&schedule, "runAt"))
+        lang.say(
+            "approval.schedule.when_once",
+            &[("at", &text(&schedule, "runAt"))],
+        )
     } else {
-        format!("on the schedule {}", text(&schedule, "cron"))
+        lang.say(
+            "approval.schedule.when_cron",
+            &[("cron", &text(&schedule, "cron"))],
+        )
     };
-    let summary =
-        format!("Deletes the schedule \"{title}\" ({when}). This cannot be undone from chat.");
+    let summary = lang.say(
+        "approval.schedule.delete_summary",
+        &[("title", &title), ("when", &when)],
+    );
     let requested = super::approvals::request(
         store,
         thread,
         "schedule_delete",
-        &format!("Delete schedule \"{title}\""),
+        &lang.say("approval.schedule.delete_title", &[("title", &title)]),
         &summary,
         json!({ "scheduleId": id, "title": title }),
     );
@@ -2866,6 +2968,56 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_run_history_shows_its_seen_line_bounded_and_without_a_message() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let run = |id: &str, seen: Value| {
+            json!({
+                "id": id,
+                "owner": "owner-test",
+                "scheduleId": "11111111-1111-4111-8111-111111111111",
+                "title": "Watch",
+                "turnId": id,
+                "scheduledFor": "2026-01-01T08:00:00.000Z",
+                "timeZone": "UTC",
+                "createdAt": "2026-01-01T08:00:00.000Z",
+                "status": "succeeded",
+                "messageId": null,
+                "messageText": null,
+                "seen": seen
+            })
+        };
+        let long = format!("Seen: {}", "84.99 EUR ".repeat(60));
+        for (id, seen) in [
+            (
+                "00000001-0000-4000-8000-000000000001",
+                json!("Seen: 84.99 EUR"),
+            ),
+            ("00000002-0000-4000-8000-000000000002", json!(long)),
+            ("00000003-0000-4000-8000-000000000003", Value::Null),
+        ] {
+            store.put("schedule-runs", id, &run(id, seen)).unwrap();
+        }
+        let page = send(
+            &store,
+            "GET",
+            "/api/schedule-runs?scheduleId=11111111-1111-4111-8111-111111111111",
+            Value::Null,
+        );
+        let runs = page.body["runs"].as_array().unwrap();
+        let by = |id: &str| runs.iter().find(|run| run["id"] == id).unwrap();
+        let short = by("00000001-0000-4000-8000-000000000001");
+        assert_eq!(short["seen"], json!("Seen: 84.99 EUR"));
+        assert_eq!(short["quiet"], json!(true));
+        assert!(short["messageId"].is_null());
+        let bounded = by("00000002-0000-4000-8000-000000000002")["seen"]
+            .as_str()
+            .unwrap();
+        assert!(bounded.chars().count() <= 160, "{bounded}");
+        assert!(by("00000003-0000-4000-8000-000000000003")["seen"].is_null());
+    }
+
+    #[test]
     fn observations_attach_to_a_running_run_once() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let live = Live::default();
@@ -2983,7 +3135,7 @@ mod tests {
         seed(&store);
         let live = Live::default();
         let args = json!({ "title": "Morning", "prompt": "Brief me", "cron": "0 8 * * *" });
-        let first = create_tool(&store, &live, "t", true, false, &args);
+        let first = create_tool(&store, &live, "t", true, false, false, &args);
         let first: Value = serde_json::from_str(&first.content).unwrap();
         assert_eq!(first["reused"], json!(false));
         let again = create_tool(
@@ -2991,6 +3143,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             false,
             &json!({ "title": "morning", "prompt": "Other", "cron": "0 9 * * *" }),
         );
@@ -3021,6 +3174,7 @@ mod tests {
             "t",
             true,
             false,
+            false,
             &json!({ "title": "Invoice check", "prompt": "Check for a reply", "runAt": at }),
         );
         assert!(!saved.is_error, "{}", saved.content);
@@ -3036,13 +3190,14 @@ mod tests {
             json!({ "title": "Both", "prompt": "Check", "runAt": at, "cron": "0 9 * * *" }),
             json!({ "title": "Bad", "prompt": "Check", "runAt": "next tuesday" }),
         ] {
-            assert!(create_tool(&store, &live, "t", true, false, &args).is_error);
+            assert!(create_tool(&store, &live, "t", true, false, false, &args).is_error);
         }
 
         let asked = create_tool(
             &store,
             &live,
             "t",
+            false,
             false,
             false,
             &json!({ "title": "Follow up", "prompt": "Check again", "runAt": at }),
@@ -3072,7 +3227,7 @@ mod tests {
         let live = Live::default();
         for title in ["Morning", "Evening"] {
             let args = json!({ "title": title, "prompt": "Brief me", "cron": "0 8 * * *" });
-            create_tool(&store, &live, "t", true, false, &args);
+            create_tool(&store, &live, "t", true, false, false, &args);
         }
         let asked = pause_tool(&store, &live, "t", false, &json!({ "schedule": "Morning" }));
         let asked: Value = serde_json::from_str(&asked.content).unwrap();
@@ -3085,6 +3240,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             &json!({ "schedule": "Evening", "title": "morning" }),
         );
         assert!(duplicate.is_error, "{}", duplicate.content);
@@ -3093,6 +3249,7 @@ mod tests {
             &live,
             "t",
             true,
+            false,
             &json!({ "schedule": "Evening", "prompt": "x".repeat(MAX_PROMPT + 1) }),
         );
         assert!(long.is_error, "{}", long.content);
@@ -3116,7 +3273,7 @@ mod tests {
         assert!(is_affirmative_reply("Yes please!"));
         assert!(!is_affirmative_reply("Delete everything"));
         let args = json!({ "title": "Morning brief", "prompt": "Brief me", "cron": "0 8 * * *" });
-        let saved = create_tool(&store, &live, "t", false, true, &args);
+        let saved = create_tool(&store, &live, "t", false, true, false, &args);
         let saved: Value = serde_json::from_str(&saved.content).unwrap();
         assert_eq!(saved["ok"], json!(true), "{saved}");
         assert_eq!(
@@ -3172,5 +3329,68 @@ mod tests {
             run_costs(&runs, &paused, super::super::OWNER, from),
             (None, None)
         );
+    }
+
+    #[test]
+    fn invisible_characters_are_caught_by_what_they_are_not_by_a_list() {
+        for hidden in [
+            '\u{2800}',
+            '\u{034f}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{1d173}',
+            '\u{fff9}',
+            '\u{200b}',
+            '\u{202e}',
+            '\u{2066}',
+            '\u{feff}',
+            '\u{e0041}',
+            '\u{e000}',
+            '\u{0378}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{2028}',
+            '\u{7}',
+            '\u{85}',
+        ] {
+            assert!(hidden_character(hidden), "U+{:04X}", hidden as u32);
+        }
+        for shown in [
+            'a',
+            ' ',
+            '\n',
+            '\t',
+            '\r',
+            'é',
+            '\u{627}',
+            '\u{64e}',
+            '\u{a0}',
+            '\u{3000}',
+            '\u{1f600}',
+            '\u{fe0f}',
+            '\u{4e2d}',
+        ] {
+            assert!(!hidden_character(shown), "U+{:04X}", shown as u32);
+        }
+    }
+
+    #[test]
+    fn direction_marks_and_windows_line_endings_never_refuse_the_owners_own_text() {
+        assert_eq!(
+            owner_text("\u{200f}تذكير\u{200e} كل\u{61c} يوم\r\nنهاية\rآخر"),
+            "تذكير كل يوم\nنهاية\nآخر"
+        );
+        let parsed = clean_schedule_args(&json!({
+            "title": "\u{200f}ملخص",
+            "prompt": "\u{200f}أرسل لي ملخصا\r\nكل صباح",
+            "cron": "0 8 * * *"
+        }))
+        .unwrap();
+        assert_eq!(parsed.title, "ملخص");
+        assert_eq!(parsed.prompt, "أرسل لي ملخصا\nكل صباح");
+        let hidden = clean_schedule_args(&json!({
+            "title": "Brief", "prompt": "Send\u{2800}it", "cron": "0 8 * * *"
+        }));
+        assert!(hidden.is_err());
     }
 }

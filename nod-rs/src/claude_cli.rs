@@ -1207,6 +1207,10 @@ impl Assembler {
         )
     }
 
+    pub fn started(&self) -> bool {
+        self.blocks.iter().any(|block| !block.is_null())
+    }
+
     pub fn is_complete(&self) -> bool {
         self.stopped || self.error.is_some()
     }
@@ -2083,6 +2087,25 @@ mod tests {
                  process.exit(2);"
             ),
         )
+    }
+
+    #[test]
+    fn the_vault_keys_never_reach_a_child_process() {
+        let base: HashMap<String, String> = [
+            ("PATH", "/bin"),
+            ("NOD_VAULT_KEY", "synthetic-vault-key"),
+            ("NOD_NEW_VAULT_KEY", "synthetic-new-vault-key"),
+            ("nod_vault_key", "synthetic-lowercase"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        let env = child_env_from(&base, None);
+        assert!(env.iter().any(|(name, _)| name == "PATH"));
+        assert!(env.iter().all(
+            |(name, value)| !name.to_ascii_uppercase().contains("VAULT_KEY")
+                && !value.contains("synthetic")
+        ));
     }
 
     #[test]

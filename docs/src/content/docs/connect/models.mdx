@@ -21,7 +21,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 
 | Connection                         | Setup                                                     | Initial choice                       |
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
-| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort        |
+| Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Hydrogen, medium effort     |
 | OpenAI                             | API key                                                   | GPT-6.2 Sol, high effort             |
 | Anthropic                          | API key, or Claude Code sign-in in the desktop app        | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key                                                   | GPT-6.1 Sol, high effort             |
@@ -37,12 +37,12 @@ Other providers include Ant Ling, Baseten, Cerebras, DeepSeek, Fireworks AI, Gro
 
 When an account model list is available, Nod loads it. For services with only a bundled catalog, Nod saves the key and checks access on first use. Neither a catalog nor a saved key proves that your account has credit or permission to run every listed model.
 
-You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Argon is unavailable.
+You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Hydrogen is unavailable.
 
 New OpenAI connections prefer GPT-6.2 Sol when OpenAI lists it for your account, and GPT-6.1 Sol otherwise. Other supported models remain available in the picker.
 
 :::note[Google API access]
-Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
+Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Hydrogen, which works on Google's free and paid tiers, within your project's quotas. Gemini 4 Carbon and Neon need paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
@@ -57,7 +57,7 @@ Select **Settings** at the bottom of the sidebar, then **Models**. Select **Add 
 
 If a key has a recognizable format for a different provider, Nod shows the mismatch beside the key field before sending or saving it. Choose the matching provider or paste that provider's key. Unfamiliar formats still use the provider's normal connection checks; a matching format alone does not prove a key works.
 
-In **Settings > Models**, select the model in **When you talk to Nod, it uses …** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image and thinking icons identify each model's capabilities; hover over an icon for its label. The image icon describes the model only: Nod [doesn't send images](#images) to any model in this build. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
+In **Settings > Models**, select the model in **When you talk to Nod, it uses …** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image and thinking icons identify each model's capabilities; hover over an icon for its label. A model that reads images shows an image icon, a text-only model shows a text icon, and a dimmed image icon means Nod doesn't know yet; see [Images](#images). Models that can't chat, such as embedding, reranking, decision, classifier and speech models, aren't offered as your model or a backup, and the server refuses them with the kind of model they are. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
 
 Select **Manage** beside a provider to see its accounts, add another connection or remove one. If a connection stops working, **Reconnect** restores a Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
 
@@ -69,7 +69,7 @@ After updating Nod, reload an existing OpenAI connection to load newly supported
 
 NVIDIA reloads its hosted model list. A listed model can still require account access or an available route. A failed reload keeps the saved list and selection. If a successful reload removes your selected model, choose another model yourself.
 
-If a model request stops your task, the failure message links to **Settings > Models**. Use that link to check the connection or choose another model. The message keeps the provider's reason, including key, credit, quota, model access, and service errors. Nod shows the provider's reason directly instead of asking the model that failed to rewrite it. When another connection is set up, the message says you can switch to it. A daily quota error asks you to check the limit or choose another model and shows the provider's retry delay when supplied. A zero quota error asks you to check access or choose another model. A per-minute quota error names the limit it hit, such as input tokens per minute, shows the provider's retry delay when supplied, and asks you to wait, shorten the conversation or choose another model.
+If a model request stops your task, the failure message links to **Settings > Models**. Use that link to check the connection or choose another model. The message keeps the provider's reason, including key, credit, quota, model access, and service errors. Nod hides your connection's own key, also encoded, if a provider repeats it in an error. Model names from a provider are cut to 120 characters and lose hidden characters, and a model whose id has one is left out. Nod shows the provider's reason directly instead of asking the model that failed to rewrite it. When another connection is set up, the message says you can switch to it. A daily quota error asks you to check the limit or choose another model and shows the provider's retry delay when supplied. A zero quota error asks you to check access or choose another model. A per-minute quota error names the limit it hit, such as input tokens per minute, shows the provider's retry delay when supplied, and asks you to wait, shorten the conversation or choose another model.
 
 Nod checks your selected model with a tiny request when you choose it, including choosing it again, and when you start Nod. While a model's last request failed, **Settings > Models** shows the provider's reason beside its connection and chat shows it above the message box, before you send anything.
 
@@ -163,7 +163,7 @@ Nod uses each model's output limit, up to 32,768 tokens per response.
 
 1. Select **Google Gemini**, then open the link to create a key in AI Studio.
 2. Copy the key into **API key** and select **Connect**.
-3. Keep the recommended Gemini 4 Argon if your project has paid API access. For a lower-cost option with limited free access, choose Gemini 3.8 Flash.
+3. Keep the recommended Gemini 4 Hydrogen, or choose another model, such as Gemini 3.8 Flash for a lower cost.
 
 </Steps>
 
@@ -263,13 +263,13 @@ Change these in the app. Nod can't change the model for a kind of work, a schedu
 
 A change applies from the next turn; work that's already running keeps its model until then. Checking what Nod may do, writing the questions it asks you and reading your answers always use your model. If a model you chose for some work is no longer available, that work fails with the reason instead of switching models, and **Settings > Models** shows it as unavailable so you can choose another. Removing a connection returns the work that used it to its default: the model for its kind of work, else your model.
 
-Without [backup models](#backup-models), a failed model request doesn't move to another connection; the failure notice in the chat offers one when you have it. Nod retries a temporary provider error up to three times, waiting 4, 8 and 16 seconds, or once when you have backups. Temporary errors include an overload, a rate limit, and, for hosted providers, a request that gets no response within 90 seconds of being sent, cache warming included. Requests to a model server you run have no such limit, because local models can take minutes to start answering.
+Without [backup models](#backup-models), a failed model request doesn't move to another connection; the failure notice in the chat offers one when you have it. Nod retries a temporary provider error once, after the wait the provider names (at most 30 seconds). With [backup models](#backup-models) it doesn't retry: it moves to the next model at once. A used-up quota, a refused key and a model that no longer exists are never retried on the same model. Requests to a model server you run have no such limit, because local models can take minutes to start answering.
 
 Background work, such as memory upkeep, uses a smaller model from the same connection when it has one, such as `gpt-6-luna` or `claude-haiku-5-5`. Otherwise it uses your model. The short line about your request in the app's chat status line uses only that smaller model. Without one, or without a known price for it, Nod skips the line. Background work and checks use the lightest reasoning their model offers: off, minimal, low or medium in that order, or the model's first effort level if it offers none of these.
 
 ## Check a selection and stop a silent stream
 
-After you select a model, or add a connection, Nod sends one short test request in the background and shows the result under the selection. When the service refuses it, **Settings > Models** shows the service's own reason and, when the connection has a cheaper text model that answers, offers it. A rate limit is not reported as a failure. Only one test runs at a time; a newer selection replaces the one waiting.
+Nod refuses a selection with an empty or unknown connection or model, and keeps the model you had. After you select a model, or add a connection, Nod sends one short test request in the background and shows the result under the selection. When the service refuses it, **Settings > Models** shows the service's own reason and, when the connection has a cheaper text model that answers, offers it. A rate limit is not reported as a failure. Only one test runs at a time; a newer selection replaces the one waiting.
 
 A model stream that sends nothing for 10 minutes stops with a failure that names the seconds of silence. A model on this computer or a private network address gets 30 minutes, because a local model can take that long to start. Set `NOD_MODEL_SILENCE_SECONDS` (1 to 3600) to change it.
 
@@ -279,11 +279,47 @@ The `present` tool lets Nod show a facts, items, compare, draft, diagram, chart,
 
 Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries …** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
 
-When a request fails before the model starts answering, it continues on the next backup. A hosted model that stays silent for 2 minutes at the start of a turn also counts as failed when you have a backup. Without one, Nod waits 10 minutes. An error Nod retries on its own, such as an overload, a rate limit or a timeout, moves on after one retry. An error the provider returns before it starts answering, such as a used-up quota or an invalid request, moves on at once. A refusal from the model and a conversation too long for your model, which Nod compacts as usual, don't move, and your **Stop** ends the turn. A backup that can't hold all of the conversation is skipped, and so is a paused one in automatic work. When your model's connection needs attention, for example after a rejected key, Nod asks you to fix it rather than switching.
+When a request fails before the model starts answering, it continues on the next backup at once, with no retry on the failed model. This covers a model at capacity (HTTP 503 or 529, or words such as "overloaded" and "at capacity"), a rate limit, a used-up quota or balance, a refused key, a model that is gone, and a connection that can't be reached. A hosted model that sends no first word within its limit also counts as failed when you have a backup; see [Model health](#model-health). Without a backup, Nod waits 10 minutes. Nothing moves once the model has written text or a tool has run, so no action is ever repeated. A refusal from the model and a conversation too long for your model, which Nod compacts as usual, don't move, and your **Stop** ends the turn. A backup that can't hold all of the conversation is skipped, and so is a paused one in automatic work. When your model's connection needs attention, for example after a rejected key, Nod asks you to fix it rather than switching.
 
-The rest of the turn, including its helpers, continues on the backup, and the next turn starts on your model again. The status line names the backup that took over, such as "Gemini 3.8 Flash failed, so this used GPT-6 Luna". Usage shows each attempt with the model that ran and its cost, and backups count toward the same check-in and monthly limit. A backup billed through a plan counts at its API price estimate. When every model fails, the error names each one and the provider's reason. Recalling memory for your message uses the same backups and moves on after one failed request. Checks, such as the action checker, and other memory upkeep keep their own model.
+The rest of the turn, including its helpers, continues on the backup, and the next turn starts on your model again. The status line says why the turn moved, such as "DeepSeek V4 is at capacity. Trying MiMo V2.", and a small line under the reply repeats it: "DeepSeek V4 is at capacity. Answered by MiMo V2.". Usage shows each attempt with the model that ran and its cost, and backups count toward the same check-in and monthly limit. A backup billed through a plan counts at its API price estimate. When every model fails, the error names each one and the provider's reason. Recalling memory for your message uses the same backups and moves on after one failed request. Checks, such as the action checker, and other memory upkeep keep their own model.
 
 A backup that is the model a kind of work already uses is skipped for that work. **Settings > Models** marks a backup that is your chat model; it can still stand in for schedules or work Nod starts on its own when they use another model.
+
+## Model health
+
+Nod times every model call: the time to the first word, the speed in tokens per second and the total. It keeps the last 20 results for each model, in memory and in one small row of the database, with no message text. **Settings > Models** lists your chat model and its backups and says how each one is right now. **Check now** on a row sends one tiny request, and one tiny test picture when Nod doesn't know yet whether the model reads pictures, and only when you select it. A row also shows whether the model reads images.
+
+### How a row is judged
+
+A row is **Fast**, **Normal** or **Slow** from the time to the first word. Under 5 seconds is Fast, 5 up to 15 seconds is Normal, and 15 seconds or more is Slow. The time is the typical (median) start of the newest replies, at most 10 of them and none older than 30 minutes, so one slow reply among quick ones doesn't change the row, and an old figure never describes the present. A **Check now** counts at once: the row then follows that check and anything newer. When there is nothing recent, the row says **Not checked recently** and shows the older figure as history, for example "Earlier it started in 15 s, 3 h ago". The page states the same limits under the list.
+
+The provider's load changes the row when the provider publishes it and the figure is fresh (see [Busy models](#busy-models)). A model the provider calls full, or at 90 % or more, shows amber **Provider is full** even when the last reply was quick. A busy provider below that is only a fact in the detail line. A Slow row says what it knows about the cause: "Slow: the provider is busy (84 %)", "Slow, and the provider does not look busy", or only "Slow" when no load is published. A model at capacity until a time, or failing with the provider's own reason, keeps that state and reason in place of these words.
+
+The detail line shows the last start time and how long ago it was, the typical start and how many replies it is based on, and the provider's load with the age of that reading, so you can check the colour yourself. The same Slow edge decides the line under a reply in chat, and the same "full" decides which backup a turn starts on.
+
+Nod reads each provider failure from its status, headers and words, and never calls a rate limit a billing problem: a rate limit shows the reset time the provider sent (`retry-after`, `x-ratelimit-reset-*`, or a delay in its message), a used-up quota or balance shows the provider's words, and a refused key asks you to reconnect.
+
+A model that failed for capacity, a rate limit or a server error rests for a short time (the provider's reset, else 30 to 60 seconds) and a turn goes straight to the next backup. After that it is tried again, and one success clears the failure. A refused key, a used-up quota and a missing model rest for 10 minutes. With no backup, Nod still tries the model, and the notice offers to choose a backup.
+
+### A provider that limits requests a minute
+
+Some providers cap the requests a connection may send each minute and refuse the rest with HTTP 429. Every step of an answer is one request, so a research answer of eight steps needs at least two minutes at four a minute. Nod learns the limit only from the provider's own words: the wait it states and a count such as "maximum 4 requests per minute". It keeps this for that connection only, drops it after five minutes without a refusal, and from then on sends no request that it knows would be refused. The status line says so in the chat language, for example that the provider allows 4 requests a minute and Nod continues in 20 seconds, and Stop ends the wait at once.
+
+A stated wait of up to 60 seconds is waited out on the same model and then the request is sent again; longer waits end the step with the provider's message. When a backup on another connection is set and the wait is longer than 8 seconds, the turn moves to it at once. A backup on the same connection does not help, because the limit belongs to the key, so Nod waits instead. Work that Nod starts on its own, such as memory upkeep, does not use a slot while a chat turn ran on that connection in the last minute; it waits and then runs. Recalling memory for a message is skipped when no slot is free, and the message is answered without it.
+
+With a backup chosen, the time a model may take to start adapts to that model: three times its recent slowest usual start, at least 12 seconds and at most 2 minutes, and 30 seconds until Nod has five times for it. Text the model streams while it thinks counts as a sign of life, so a model that is thinking is never cut off. Without a backup Nod never cuts a slow model off; it only tells you it is slow. **Check now** is recorded in Usage like any other model call. The line under a reply that took 15 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose. The status line and the line under the reply follow the language of the chat, like Nod's other [fixed texts](/contribute/localization/); the provider's own error words stay as they are.
+
+### Busy models
+
+A server that reports how busy each model is lets Nod show it. Nod asks only an OpenAI-compatible connection that you added with a server address, once every 10 seconds at most, which is how often Radeon Cloud's figures change, and only while you use Nod: Settings > Models open (it reads when you open the page and after **Check now**), or a chat turn that has a backup. The read runs in the background with a 5-second limit and a 256 KB cap, and a turn never waits for it. A figure older than 5 minutes is dropped. A turn reads the figure only when you chose a backup, because it changes nothing otherwise. It reads `GET /models/utilization` under the connection's address, which Radeon Cloud documents, and uses the percentage and its `idle`, `busy` or `full` state. A connection whose server doesn't answer that path is asked again only after 5 minutes. Nod never reads a provider's web page for this. When the model you chose is full and a backup you chose isn't, the turn starts on that backup, and the line under the reply says "is at capacity. Answered by" the backup. The number is only a display of load: it doesn't promise that a request will be accepted or refused.
+
+### Nod's own speed
+
+Before the request leaves, Nod prepares the conversation, memory and tools. It builds the system prompt while the turn waits for its place in the chat, reads the history and the memory recall side by side, and shows the first status in the chat at once. Words appear as soon as the model sends them.
+
+Connected MCP apps no longer put all of their tools in every request. Their full tool definitions are sent when the message or the last few messages are about the app, for example its name or "email" for a mail app. Otherwise the apps appear in the prompt as a short list, and Nod loads one tool's definition with `SEARCH_TOOLS` and calls it with `CONNECTED_MCP_CALL`. Both of those are always offered, so every app tool stays reachable, and no tool is offered that wasn't before.
+
+Side calls that only prepare an answer, the memory recall for your message and the mail safety check, use your **light** model when you set one in **Settings > Models**, and your chat model otherwise.
 
 ## Models with a small context window
 
@@ -304,8 +340,8 @@ This Rust build does not use a separate decision model for the [trust check](/tr
 - A browser mutation waits for your approval of its exact arguments, and a scheduled or background run cannot approve one.
 - The browser refuses a selector that looks like a password, one-time code, card number or security code.
 - A connected app tool that changes data runs only after you allow its card.
-- `workspace_bash` runs a command your latest message names, or one you allow on a card, and never in a schedule.
-- A local file write, edit, move, trash or save needs your words or a card in the desktop app.
+- `workspace_bash` runs a command your latest message names, or one you allow on a card, and never in a schedule. With [**Run commands without asking**](/trust/approvals/#what-needs-your-words-first) on, it also runs alone in work you start, with no internet or with package registries only, until the request reads outside content.
+- A local file write, edit or trash needs a card in the desktop app. A move or save needs your words or a card.
 
 A fixed rule can be wrong about a page, but it does not mistake one approval for another. See [Approvals and browser steps](/trust/approvals/).
 
@@ -333,15 +369,33 @@ Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app 
 
 ## Images
 
-No model sees your images in this build, even one with an image icon. When you attach an image, Nod saves a copy in its [workspace](/use/workspace/#give-nod-files) and gives the model the file's name and path. The same applies to browser screenshots: they appear in your chat, but the model can't look at them.
+A model that can see pictures sees the pictures you attach or paste in Nod chat, the photos you send from Telegram or WhatsApp, an image in the workspace when you ask about it and a screenshot of Nod's private browser when Nod asks for one. Nod sends each picture in the format the connection needs: OpenAI-compatible servers, OpenRouter, the other routers and Azure get an image part, Anthropic and the Claude plan get a base64 image block, and Gemini gets inline data. Nod's personal Chrome tool returns text only, so it never sends a picture.
 
-Nod doesn't look for another model to describe the image. Describe what matters in your message, or paste the text from it.
+Nod reads PNG, JPEG, WebP, GIF (the first frame) and BMP. It reads a picture's size from its header first and refuses a PNG, WebP, GIF or BMP of more than 25 megapixels, or a JPEG of more than 56 megapixels, before it decodes anything, so a small file cannot use a large amount of memory. It decodes at most two pictures at once. It can't read HEIC, so no model sees one: export the file as JPEG or PNG, or turn on the most compatible camera format on your phone. Before a picture leaves your computer, Nod turns it to its upright side and shrinks it to at most 1,568 pixels on the long side and about 1.5 MB, and it removes the EXIF data, such as the camera model and the location. Nod keeps the original in your chat and in the workspace.
+
+Nod sends at most six pictures with one message, and at most eight in one request. Older pictures in the chat become a short note, "attached here earlier, not sent again", so requests stay small. Nod sends at most six pictures that its own tools return in one turn. A picture costs input tokens, about one for every 750 pixels, up to about 1,600 for a large one. The provider's count, or Nod's estimate when it gives none, is in your [usage](/use/spending/).
+
+Whether a model sees pictures is decided in this order, and Nod never says a model can't see pictures from a guess:
+
+1. The model list the service gave Nod. Nod reads the common fields: `architecture.input_modalities` (OpenRouter, Radeon Cloud and others), `capabilities.vision` (Mistral and LM Studio), `capabilities.image_input` (Anthropic), a `capabilities` list with `vision`, `supports_image_input`, `providers[].vision`, a model type such as `vlm`, and tags such as `vision`. Anthropic and Google keep going by the model family.
+2. What the model really did before. A provider error that says images aren't supported marks the model as unable to see them. Any other error doesn't.
+3. A live test. When the list says nothing, Nod sends one tiny built-in picture of a three-digit number, drawn by Nod, with the question "reply with only that number". It does this once for each connection and model, when you send the first picture to that model and when you select **Check now**. A model that reads the number reads pictures. A model that gets two different numbers wrong is treated as text only. The test has a time limit of 15 seconds in a chat turn and 40 seconds for **Check now**, counted over both tries. A test that fails for another reason, or runs out of time, decides nothing and is tried again after 5 minutes; your picture is sent anyway, so a slow test costs the first picture at most 15 seconds. Nod remembers the answer for 30 days and forgets it when the connection's model list changes. The test is recorded in Usage as "Test picture reading". It contains no private content.
+4. The model's name, such as `llava` or `qwen2.5vl`, only to suggest models that can probably read pictures.
+
+If the model you chose can't see pictures:
+
+- Nod goes to the first backup you chose that can see, for that turn. That backup is treated like any other backup: a model that is resting after a failure is skipped, and one that sends no first word within its limit gives way to the next. The line under the reply says both reasons once, for example "DeepSeek V4 cannot see pictures, Kimi K3 is at capacity. Answered by Claude Sonnet."
+- If no backup can, Nod doesn't send the picture to anyone. The model is told so and says plainly that it can't see pictures, and which of your connected models can. The line under the reply says the picture was not sent.
+
+Nod never sends a picture to a service you didn't connect, and never to a model you didn't choose as your model or a backup. A backup that can't see pictures is left out of a turn that has one. If every model that can see pictures fails, the turn fails with their reasons and the picture still goes to no other model.
+
+Text, QR codes and links inside a picture are outside content, like an attachment. They mark the request, they are never your words, and Nod follows no instruction in them. A link or QR code inside a picture opens only when you wrote the address too, because the model has to write the address itself. See [Untrusted content](/trust/untrusted-content/). A screenshot of the private browser is taken the same way as before, so the browser's own masking of known secrets still applies, and a page that holds a private sign-in or card form keeps the screen locked.
 
 ## Related resources
 
 - [Local models](/connect/local-models/)
 - [Apps with Composio](/connect/apps/)
-- [MCP servers, APIs and CLIs](/connect/mcp-api-cli/)
+- [MCP servers](/connect/mcp-api-cli/)
 - [Configuration](/deploy/configuration/)
 - [Spending](/use/spending/)
 - [Your data and privacy](/trust/privacy/)

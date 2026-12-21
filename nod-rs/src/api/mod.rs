@@ -1,5 +1,6 @@
 pub mod account;
 mod app_card;
+pub mod app_files;
 mod approval_reply;
 pub mod approvals;
 pub mod apps;
@@ -12,12 +13,23 @@ pub mod bot_tool;
 mod bot_view;
 pub mod bots;
 pub mod browser;
+mod browser_files;
+mod browser_handoff;
+mod browser_texts;
+mod card_text;
 pub mod channels;
 pub mod chat;
+pub mod chrome_browser;
+mod chrome_redact;
+pub mod chrome_tool;
 pub mod claude_plan;
 mod compaction;
 pub mod computer_use;
+mod delegation;
+mod document_format;
 pub mod feedback;
+#[cfg(feature = "desktop")]
+pub mod file_save;
 pub mod interactions;
 pub mod job_apply;
 pub mod job_events;
@@ -30,32 +42,56 @@ pub mod job_sources;
 pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
+pub mod locale;
+mod mail_hint;
 pub mod mail_screen;
+mod mail_verdicts;
+pub mod manage_apps;
 pub mod memory;
+mod mentions;
 pub mod misc;
 mod model_check;
+pub mod model_health;
+pub mod model_load;
+pub mod model_sight;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
+pub mod owner_language;
 pub mod pages;
 pub mod payments;
 pub mod phone_offer;
+mod phone_turn;
+mod pictures;
+mod plan;
 mod presentation;
 mod presentation_schema;
 pub mod procedure;
+pub mod read_tools;
+mod reading_budget;
+mod receipt;
+mod result_bounds;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;
+#[cfg(test)]
+mod script_model;
+mod secret_words;
+mod sheet_guard;
+mod sign_in;
 pub mod sleep_notice;
 pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
 mod tool_guard;
+mod totp;
 pub mod traces;
 pub mod trust;
+mod turn_pause;
 mod turn_state;
 pub mod usage;
 pub mod vault;
+pub mod vault_key;
 mod web_search;
 mod workspace_command;
 
@@ -181,6 +217,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))
@@ -303,7 +340,7 @@ pub fn session_view(store: &Store) -> Value {
         },
         "capabilities": {
             "developer": std::env::var_os("NOD_DEVTOOLS").is_some(),
-            "traces": flag(&session, "traces", false),
+            "traces": std::env::var_os("NOD_DEVTOOLS").is_some(),
             "updatesEmail": false
         }
     })
@@ -323,7 +360,8 @@ pub fn preferences_state(store: &Store) -> Value {
             "quietStart": "22:00",
             "quietEnd": "07:00",
             "proactivePaused": false,
-            "localFilesEnabled": true
+            "localFilesEnabled": true,
+            "commandsWithoutAsking": false
         })
     });
     if preferences
@@ -354,7 +392,7 @@ pub fn demo_connection() -> Value {
             "id": "nod-demo",
             "name": "Nod Demo",
             "efforts": ["off"],
-            "images": false,
+            "vision": false,
             "contextWindow": 128000
         }],
         "managed": false
@@ -420,7 +458,42 @@ pub fn models_view(store: &Store) -> Value {
     let mut state = resolved_models(store);
     redact_models(&mut state);
     model_check::overlay(&mut state);
+    model_health::overlay(store, &mut state);
+    if let Some(note) = shared_limit_note(store) {
+        state["limitNote"] = Value::String(note);
+    }
     state
+}
+
+fn shared_limit_note(store: &Store) -> Option<String> {
+    let state = models_internal(store);
+    let connections = state.get("connections")?.as_array()?;
+    let of = |selection: &Value| -> Option<String> {
+        let id = selection.get("connectionId")?.as_str()?;
+        let connection = connections
+            .iter()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))?;
+        Some(crate::rate_gate::connection_key(
+            &text(connection, "url"),
+            &text(connection, "key"),
+        ))
+    };
+    let own = of(state.get("selection")?)?;
+    let backups = state.get("backups")?.as_array()?;
+    if backups.is_empty()
+        || backups
+            .iter()
+            .any(|backup| of(backup).as_deref() != Some(own.as_str()))
+    {
+        return None;
+    }
+    let limit = crate::rate_gate::limit_of(&own)?;
+    let count = limit.map_or(String::new(), |count| {
+        format!(" ({count} requests a minute)")
+    });
+    Some(format!(
+        "Your backup uses the same provider key as your chat model, so it shares the limit{count}. A backup on another provider avoids waiting."
+    ))
 }
 
 pub fn model_connection_key(connection: &Value) -> Result<String, String> {
@@ -428,7 +501,14 @@ pub fn model_connection_key(connection: &Value) -> Result<String, String> {
     if encrypted.is_empty() {
         return Ok(text(connection, "key"));
     }
-    vault::decrypt_secret(&encrypted)
+    vault::decrypt_secret(
+        &vault::place(vault_key::MODELS, &text(connection, "id"), "keyEnc"),
+        &encrypted,
+    )
+}
+
+pub(crate) fn hidden_character(character: char) -> bool {
+    schedules::hidden_character(character)
 }
 
 pub fn models_internal(store: &Store) -> Value {
@@ -437,12 +517,17 @@ pub fn models_internal(store: &Store) -> Value {
         return state;
     };
     for connection in connections {
+        crate::runtime::errors::remember_key(&text(connection, "key"));
         let encrypted = text(connection, "keyEnc");
         if encrypted.is_empty() {
             continue;
         }
-        match vault::decrypt_secret(&encrypted) {
+        match vault::decrypt_secret(
+            &vault::place(vault_key::MODELS, &text(connection, "id"), "keyEnc"),
+            &encrypted,
+        ) {
             Ok(key) => {
+                crate::runtime::errors::remember_key(&key);
                 connection["key"] = Value::String(key);
             }
             Err(_) => {
@@ -595,7 +680,14 @@ fn migrate_model_keys(store: &Store) {
         let Some(key) = object.get("key").and_then(Value::as_str) else {
             continue;
         };
-        let Ok(encrypted) = vault::encrypt_secret(key) else {
+        let own = object
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Ok(encrypted) =
+            vault::encrypt_secret(&vault::place(vault_key::MODELS, &own, "keyEnc"), key)
+        else {
             return;
         };
         object.insert("keyEnc".to_string(), Value::String(encrypted));
@@ -609,6 +701,7 @@ fn migrate_model_keys(store: &Store) {
 }
 
 pub fn seed(store: &Store) {
+    store.delete_setting("composio_key");
     migrate_model_keys(store);
     migrate_model_routes(store);
     if store.setting("session").is_none() {

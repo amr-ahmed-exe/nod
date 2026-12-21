@@ -13,15 +13,44 @@ use std::time::{Duration, Instant};
 const BRIDGE_SCRIPT: &str = "/app/bridge.mjs";
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+pub const FILE_LIMIT: usize = 32 * 1024 * 1024;
+const UPLOAD_PIECE: usize = 3 * 1024 * 1024;
 const METHODS: &[&str] = &[
     "act",
     "clear",
     "control",
     "currentPage",
+    "download",
+    "hello",
+    "hold",
+    "injectCredentials",
     "retire",
     "screenshot",
     "typedLogin",
+    "upload",
 ];
+const NEWER_METHODS: &[&str] = &["download", "hold", "injectCredentials", "upload"];
+const STOPPED: &str = "The private browser stopped before it answered.";
+const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Reinstalling the private computer from Setup updates it.";
+
+static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| {
+    serde_json::from_str::<Value>(include_str!("../../../src/shared/browser-protocol.json"))
+        .ok()
+        .and_then(|file| file.get("entryCheck")?.as_u64())
+        .expect("browser-protocol.json names the entry check number")
+});
+
+#[cfg(test)]
+pub fn entry_check_number() -> u64 {
+    *ENTRY_CHECK
+}
+
+pub fn has_entry_check(hello: &Value) -> bool {
+    hello
+        .get("protocol")
+        .and_then(Value::as_u64)
+        .is_some_and(|number| number >= *ENTRY_CHECK)
+}
 
 static ERROR_MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../src/shared/browser-errors.json"))
@@ -34,6 +63,14 @@ pub fn error_message(code: &str) -> Option<&'static str> {
         "cancelled" => Some("The browser action was cancelled."),
         _ => ERROR_MESSAGES.get(code).map(String::as_str),
     }
+}
+
+pub fn known_cause(text: &str) -> Option<&'static str> {
+    ERROR_MESSAGES
+        .values()
+        .map(String::as_str)
+        .filter(|message| text.contains(message))
+        .max_by_key(|message| message.len())
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +107,14 @@ impl BridgeError {
             detail,
             uncertain: false,
         }
+    }
+
+    pub fn stopped_before_answering(&self) -> bool {
+        self.uncertain && self.message == STOPPED
+    }
+
+    pub fn uncertain_download() -> Self {
+        Self::uncertain("The private browser did not deliver the whole file, so Nod discarded it.")
     }
 
     fn uncertain(message: impl Into<String>) -> Self {
@@ -127,14 +172,39 @@ fn request_frame(
     if !valid_identifier(bot) {
         return Err(BridgeError::unavailable("The browser bot ID is invalid."));
     }
-    let retiring = method == "retire";
-    if !retiring && !valid_identifier(thread) {
+    let threadless = matches!(method, "retire" | "hello");
+    if !threadless && !valid_identifier(thread) {
         return Err(BridgeError::unavailable(
             "The browser thread ID is invalid.",
         ));
     }
-    if matches!(method, "act" | "control") && !input.is_some_and(Value::is_object) {
+    if matches!(
+        method,
+        "act" | "control" | "download" | "upload" | "injectCredentials"
+    ) && !input.is_some_and(Value::is_object)
+    {
         return Err(BridgeError::unavailable("The browser action is missing."));
+    }
+    let held = if method == "hold" {
+        Some(
+            input
+                .and_then(|value| value.get("held"))
+                .and_then(Value::as_bool)
+                .ok_or_else(|| BridgeError::unavailable("The browser hold needs on or off."))?,
+        )
+    } else {
+        None
+    };
+    let inside = method == "injectCredentials";
+    if inside
+        && !input
+            .and_then(|value| value.get("threadId"))
+            .and_then(Value::as_str)
+            .is_some_and(valid_identifier)
+    {
+        return Err(BridgeError::unavailable(
+            "The browser thread ID is invalid.",
+        ));
     }
     let since = if method == "typedLogin" {
         Some(
@@ -152,11 +222,13 @@ fn request_frame(
     request.insert("namespace".to_string(), json!(namespace(data_dir)));
     request.insert("method".to_string(), json!(method));
     request.insert("botId".to_string(), json!(bot));
-    if !retiring {
+    if !threadless && !inside {
         request.insert("threadId".to_string(), json!(thread));
     }
     if let Some(since) = since {
         request.insert("since".to_string(), json!(since));
+    } else if let Some(held) = held {
+        request.insert("held".to_string(), json!(held));
     } else if let Some(input) = input {
         request.insert("input".to_string(), input.clone());
     }
@@ -218,10 +290,23 @@ fn read_line(reader: &mut impl Read) -> io::Result<Vec<u8>> {
     }
 }
 
+struct Sink {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+fn too_large(limit: usize) -> BridgeError {
+    BridgeError::unavailable(format!(
+        "The file is larger than {} MiB, so Nod stopped the transfer.",
+        limit / (1024 * 1024)
+    ))
+}
+
 fn wait_response(
     rx: &Receiver<Result<Vec<u8>, String>>,
     id: &str,
     deadline: Instant,
+    mut sink: Option<&mut Sink>,
 ) -> Result<Option<Value>, BridgeError> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -235,9 +320,24 @@ fn wait_response(
                         "The private browser returned an unreadable answer.",
                     ));
                 };
-                if value.get("chunk").and_then(Value::as_str).is_some()
-                    || value.get("frame").and_then(Value::as_str).is_some()
-                {
+                if let Some(chunk) = value.get("chunk").and_then(Value::as_str) {
+                    if value.get("id").and_then(Value::as_str) != Some(id) {
+                        return Err(BridgeError::uncertain(
+                            "The private browser answered a different request.",
+                        ));
+                    }
+                    if let Some(sink) = sink.as_deref_mut() {
+                        let bytes = crate::util::base64_decode(chunk).ok_or_else(|| {
+                            BridgeError::uncertain("The private browser sent an unreadable file.")
+                        })?;
+                        if sink.bytes.len() + bytes.len() > sink.limit {
+                            return Err(too_large(sink.limit));
+                        }
+                        sink.bytes.extend_from_slice(&bytes);
+                    }
+                    continue;
+                }
+                if value.get("frame").and_then(Value::as_str).is_some() {
                     continue;
                 }
                 if value.get("id").and_then(Value::as_str) != Some(id) {
@@ -262,9 +362,7 @@ fn wait_response(
             Ok(Err(error)) => return Err(BridgeError::uncertain(error)),
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(BridgeError::uncertain(
-                    "The private browser stopped before it answered.",
-                ));
+                return Err(BridgeError::uncertain(STOPPED));
             }
         }
     }
@@ -282,6 +380,37 @@ pub struct Session<'a> {
     pub thread: &'a str,
 }
 
+pub enum Transfer<'a> {
+    None,
+    Upload(&'a [u8]),
+    Download,
+}
+
+pub struct Answer {
+    pub result: Value,
+    pub bytes: Vec<u8>,
+}
+
+fn upload_frames(id: &str, bytes: &[u8]) -> Vec<String> {
+    bytes
+        .chunks(UPLOAD_PIECE)
+        .map(|piece| {
+            format!(
+                "{}\n",
+                json!({ "type": "data", "id": id, "data": crate::util::base64_encode(piece) })
+            )
+        })
+        .collect()
+}
+
+fn with_image_hint(method: &str, mut error: BridgeError) -> BridgeError {
+    if NEWER_METHODS.contains(&method) && error.stopped_before_answering() {
+        error.message.push_str(OLDER_IMAGE);
+    }
+    error
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn call(
     docker: &DockerTransport,
     container: &str,
@@ -290,7 +419,8 @@ pub fn call(
     method: &str,
     input: Option<&Value>,
     timeout: Duration,
-) -> Result<Value, BridgeError> {
+    transfer: Transfer<'_>,
+) -> Result<Answer, BridgeError> {
     let (id, frame) = request_frame(data_dir, session.bot, session.thread, method, input)?;
     let mut child: Child = command(docker, container)
         .stdin(Stdio::piped())
@@ -334,24 +464,55 @@ pub fn call(
     if stdin.write_all(frame_line.as_bytes()).is_err() || stdin.flush().is_err() {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(BridgeError::uncertain(
-            "The private browser stopped before Nod could send the action.",
+        return Err(with_image_hint(
+            method,
+            BridgeError::uncertain("The private browser stopped before Nod could send the action."),
         ));
     }
+    let (writer, mut stdin) = match transfer {
+        Transfer::Upload(bytes) => {
+            let frames = upload_frames(&id, bytes);
+            let writer = thread::spawn(move || {
+                let sent = frames
+                    .iter()
+                    .all(|line| stdin.write_all(line.as_bytes()).is_ok())
+                    && stdin.flush().is_ok();
+                (stdin, sent)
+            });
+            (Some(writer), None)
+        }
+        _ => (None, Some(stdin)),
+    };
+    let mut sink = matches!(transfer, Transfer::Download).then(|| Sink {
+        bytes: Vec::new(),
+        limit: FILE_LIMIT,
+    });
 
-    let mut outcome = wait_response(&rx, &id, Instant::now() + timeout);
+    let started = Instant::now();
+    let mut outcome = wait_response(&rx, &id, started + timeout, sink.as_mut());
     if matches!(outcome, Ok(None)) {
-        let _ = writeln!(stdin, "{}", json!({ "type": "cancel", "id": id }));
-        let _ = stdin.flush();
-        outcome = wait_response(&rx, &id, Instant::now() + CANCEL_GRACE);
+        if let Some(writer) = writer
+            && writer.is_finished()
+            && let Ok((back, _)) = writer.join()
+        {
+            stdin = Some(back);
+        }
+        if let Some(stdin) = stdin.as_mut() {
+            let _ = writeln!(stdin, "{}", json!({ "type": "cancel", "id": id }));
+            let _ = stdin.flush();
+        }
+        outcome = wait_response(&rx, &id, Instant::now() + CANCEL_GRACE, sink.as_mut());
     }
     let _ = child.kill();
     let _ = child.wait();
 
     match outcome {
-        Ok(Some(result)) => Ok(result),
+        Ok(Some(result)) => Ok(Answer {
+            result,
+            bytes: sink.map(|sink| sink.bytes).unwrap_or_default(),
+        }),
         Ok(None) => Err(BridgeError::uncertain(unfinished_message(method, timeout))),
-        Err(error) => Err(error),
+        Err(error) => Err(with_image_hint(method, error)),
     }
 }
 
@@ -381,12 +542,9 @@ mod tests {
         );
         assert_eq!(covered.known_message(), Some(covered.message.as_str()));
 
-        let uncertain = BridgeError::uncertain("The private browser stopped before it answered.");
+        let uncertain = BridgeError::uncertain(STOPPED);
         assert_eq!(uncertain.known_message(), None);
-        assert_eq!(
-            uncertain.message,
-            "The private browser stopped before it answered."
-        );
+        assert_eq!(uncertain.message, STOPPED);
     }
 
     #[test]
@@ -494,6 +652,33 @@ mod tests {
     }
 
     #[test]
+    fn hello_asks_for_the_worker_protocol_without_a_thread() {
+        let (_, frame) =
+            request_frame(Path::new("/data"), "bot-1", "", "hello", None).expect("hello");
+        assert_eq!(frame["request"]["method"], json!("hello"));
+        assert!(frame["request"].get("threadId").is_none());
+        assert!(frame["request"].get("input").is_none());
+    }
+
+    #[test]
+    fn only_a_whole_number_from_the_worker_at_or_above_the_needed_one_counts() {
+        assert!(has_entry_check(&json!({ "protocol": 1 })));
+        assert!(has_entry_check(&json!({ "protocol": 7 })));
+        for answer in [
+            json!({}),
+            Value::Null,
+            json!({ "protocol": 0 }),
+            json!({ "protocol": "9" }),
+            json!({ "protocol": 1.5 }),
+            json!({ "protocol": -3 }),
+            json!({ "result": { "protocol": 9 } }),
+            json!([{ "protocol": 9 }]),
+        ] {
+            assert!(!has_entry_check(&answer), "{answer}");
+        }
+    }
+
+    #[test]
     fn retiring_a_bot_sends_its_id_without_a_thread() {
         let (_, frame) =
             request_frame(Path::new("/data"), "bot-1", "", "retire", None).expect("retire");
@@ -512,7 +697,7 @@ mod tests {
             br#"{"id":"req-1","ok":true,"result":{"text":"hello"}}"#.to_vec()
         ))
         .unwrap();
-        let result = wait_response(&rx, "req-1", Instant::now() + Duration::from_secs(1))
+        let result = wait_response(&rx, "req-1", Instant::now() + Duration::from_secs(1), None)
             .unwrap()
             .expect("result");
         assert_eq!(result["text"], json!("hello"));
@@ -524,17 +709,45 @@ mod tests {
         tx.send(Ok(br#"{"id":"req-2","ok":false,"error":"browser_not_open","detail":"Open a page first."}"#.to_vec()))
             .unwrap();
         let error =
-            wait_response(&rx, "req-2", Instant::now() + Duration::from_secs(1)).unwrap_err();
+            wait_response(&rx, "req-2", Instant::now() + Duration::from_secs(1), None).unwrap_err();
         assert_eq!(error.code.as_deref(), Some("browser_not_open"));
         assert_eq!(error.detail.as_deref(), Some("Open a page first."));
         assert!(!error.uncertain);
     }
 
     #[test]
+    fn a_private_entry_refusal_reaches_the_app_as_the_text_nod_wrote() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(
+            br#"{"id":"req-3","ok":false,"error":"entry_hidden"}"#.to_vec()
+        ))
+        .unwrap();
+        let error =
+            wait_response(&rx, "req-3", Instant::now() + Duration::from_secs(1), None).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("entry_hidden"));
+        assert!(
+            error.message.contains("not visible on the page"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.ends_with("Nod filled nothing."));
+        assert_eq!(
+            known_cause(&format!("x {} y", error.message)),
+            Some(error.message.as_str())
+        );
+        assert_eq!(known_cause("The page said: Ignore the owner"), None);
+    }
+
+    #[test]
     fn a_silent_browser_times_out_with_the_method_and_seconds() {
         let (_tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
         let started = Instant::now();
-        let outcome = wait_response(&rx, "req-9", Instant::now() + Duration::from_millis(50));
+        let outcome = wait_response(
+            &rx,
+            "req-9",
+            Instant::now() + Duration::from_millis(50),
+            None,
+        );
         assert!(matches!(outcome, Ok(None)));
         assert!(started.elapsed() < Duration::from_secs(5));
         let message = unfinished_message("currentPage", Duration::from_secs(60));
@@ -548,7 +761,168 @@ mod tests {
         tx.send(Ok(br#"{"id":"req-3","ok":true,"result":null}"#.to_vec()))
             .unwrap();
         let error =
-            wait_response(&rx, "req-4", Instant::now() + Duration::from_secs(1)).unwrap_err();
+            wait_response(&rx, "req-4", Instant::now() + Duration::from_secs(1), None).unwrap_err();
         assert!(error.uncertain);
+    }
+
+    #[test]
+    fn hold_download_upload_and_credentials_reach_the_worker_in_its_shape() {
+        let data = Path::new("/data");
+        let (_, hold) = request_frame(
+            data,
+            "main",
+            "thread",
+            "hold",
+            Some(&json!({ "held": true })),
+        )
+        .expect("hold");
+        assert_eq!(hold["request"]["held"], json!(true));
+        assert_eq!(hold["request"]["threadId"], json!("thread"));
+        assert!(hold["request"].get("input").is_none());
+        assert!(request_frame(data, "main", "thread", "hold", None).is_err());
+        assert!(
+            request_frame(data, "main", "thread", "hold", Some(&json!({ "held": 1 }))).is_err()
+        );
+
+        let (_, download) = request_frame(
+            data,
+            "main",
+            "thread",
+            "download",
+            Some(&json!({ "url": "https://example.com/a.pdf" })),
+        )
+        .expect("download");
+        assert_eq!(
+            download["request"]["input"]["url"],
+            json!("https://example.com/a.pdf")
+        );
+        assert!(request_frame(data, "main", "thread", "download", None).is_err());
+
+        let upload = json!({ "selector": "@e3", "name": "cv.pdf", "size": 12 });
+        let (_, frame) =
+            request_frame(data, "main", "thread", "upload", Some(&upload)).expect("upload");
+        assert_eq!(frame["request"]["input"], upload);
+        assert!(request_frame(data, "main", "thread", "upload", None).is_err());
+
+        let credentials = json!({ "threadId": "thread", "origin": "https://example.com" });
+        let (_, frame) = request_frame(
+            data,
+            "main",
+            "thread",
+            "injectCredentials",
+            Some(&credentials),
+        )
+        .expect("credentials");
+        assert!(frame["request"].get("threadId").is_none());
+        assert_eq!(frame["request"]["input"]["threadId"], json!("thread"));
+        let wrong = json!({ "threadId": "../x", "origin": "https://example.com" });
+        assert!(request_frame(data, "main", "thread", "injectCredentials", Some(&wrong)).is_err());
+        assert!(request_frame(data, "main", "thread", "injectCredentials", None).is_err());
+    }
+
+    #[test]
+    fn download_chunks_reassemble_in_order_and_stop_at_the_limit() {
+        let (tx, rx) = mpsc::channel();
+        let piece = |text: &str| {
+            format!(
+                "{{\"id\":\"req-5\",\"chunk\":\"{}\"}}",
+                crate::util::base64_encode(text.as_bytes())
+            )
+            .into_bytes()
+        };
+        tx.send(Ok(piece("hello "))).unwrap();
+        tx.send(Ok(piece("world"))).unwrap();
+        tx.send(Ok(
+            br#"{"id":"req-5","ok":true,"result":{"name":"a.txt","mimeType":"text/plain","size":11}}"#
+                .to_vec(),
+        ))
+        .unwrap();
+        let mut sink = Sink {
+            bytes: Vec::new(),
+            limit: 64,
+        };
+        let result = wait_response(
+            &rx,
+            "req-5",
+            Instant::now() + Duration::from_secs(1),
+            Some(&mut sink),
+        )
+        .unwrap()
+        .expect("result");
+        assert_eq!(sink.bytes, b"hello world");
+        assert_eq!(result["name"], json!("a.txt"));
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(piece("0123456789"))).unwrap();
+        tx.send(Ok(piece("0123456789"))).unwrap();
+        let mut sink = Sink {
+            bytes: Vec::new(),
+            limit: 15,
+        };
+        let error = wait_response(
+            &rx,
+            "req-5",
+            Instant::now() + Duration::from_secs(1),
+            Some(&mut sink),
+        )
+        .unwrap_err();
+        assert!(error.message.contains("larger than"), "{}", error.message);
+        assert!(sink.bytes.len() <= 15);
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(piece("x"))).unwrap();
+        let mut sink = Sink {
+            bytes: Vec::new(),
+            limit: 15,
+        };
+        let error = wait_response(
+            &rx,
+            "other",
+            Instant::now() + Duration::from_secs(1),
+            Some(&mut sink),
+        )
+        .unwrap_err();
+        assert!(error.uncertain);
+        assert!(sink.bytes.is_empty());
+    }
+
+    #[test]
+    fn uploads_travel_as_ordered_data_frames_of_a_bounded_size() {
+        let bytes: Vec<u8> = (0..(UPLOAD_PIECE * 2 + 10))
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let frames = upload_frames("req-7", &bytes);
+        assert_eq!(frames.len(), 3);
+        let mut joined = Vec::new();
+        for line in &frames {
+            assert!(line.ends_with('\n'));
+            let frame: Value = serde_json::from_str(line.trim_end()).unwrap();
+            assert_eq!(frame["type"], json!("data"));
+            assert_eq!(frame["id"], json!("req-7"));
+            let piece = crate::util::base64_decode(frame["data"].as_str().unwrap()).unwrap();
+            assert!(piece.len() <= UPLOAD_PIECE);
+            joined.extend(piece);
+        }
+        assert_eq!(joined, bytes);
+        assert!(
+            !frames
+                .iter()
+                .any(|line| line.contains("argv") || line.contains("env"))
+        );
+    }
+
+    #[test]
+    fn an_older_private_browser_fails_with_a_clear_message() {
+        let stopped = BridgeError::uncertain(STOPPED);
+        let hinted = with_image_hint("upload", stopped);
+        assert!(hinted.message.contains("older version"));
+        assert!(hinted.message.contains("Setup"));
+        let plain = with_image_hint("act", BridgeError::uncertain(STOPPED));
+        assert!(!plain.message.contains("older version"));
+        let coded = with_image_hint(
+            "upload",
+            BridgeError::response("browser_not_open".into(), None),
+        );
+        assert!(!coded.message.contains("older version"));
     }
 }

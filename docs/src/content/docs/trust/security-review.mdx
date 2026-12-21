@@ -10,13 +10,13 @@ This page gives a security or IT team what it needs to assess Nod: where it runs
 
 ## Deployment options
 
-|                   | Windows desktop app                           | Linux graphical client                | Self-hosted server                                                         |
-| ----------------- | --------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------- |
-| Runs on           | Windows 11 x64                                | Linux x64                             | A Linux x64 machine with Docker and Compose v2                             |
-| Local assistant   | Yes, in a WSL 2 Alpine distribution           | No. It connects to a server           | Yes, in Linux containers                                                   |
-| Data stored       | `%APPDATA%\Nod` and the WSL distribution disk | The desktop app's own client settings | `server-data`, `workspace-data`, `workspace-tools`, `browser-data` volumes |
-| Secret protection | Windows DPAPI for the current user            | The server owns saved values          | File permissions on `server-data`; no Vault key                            |
-| Network exposure  | Loopback only, per-launch token               | The server address and token          | Access token and HTTPS for network access                                  |
+|                   | Windows desktop app                           | Linux graphical client                | Self-hosted server                                                                |
+| ----------------- | --------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------- |
+| Runs on           | Windows 11 x64                                | Linux x64                             | A Linux x64 machine with Docker and Compose v2                                    |
+| Local assistant   | Yes, in a WSL 2 Alpine distribution           | No. It connects to a server           | Yes, in Linux containers                                                          |
+| Data stored       | `%APPDATA%\Nod` and the WSL distribution disk | The desktop app's own client settings | `server-data`, `workspace-data`, `workspace-tools`, `browser-data` volumes        |
+| Secret protection | Windows DPAPI for the current user            | The server owns saved values          | `NOD_VAULT_KEY` seals saved values; without it, file permissions on `server-data` |
+| Network exposure  | Loopback only, per-launch token               | The server address and token          | Access token and HTTPS for network access                                         |
 
 A desktop app connected to a server is a client. The server holds the assistant's data and credentials; the client keeps its encrypted access token and device data. See [Your data and privacy](/trust/privacy/).
 
@@ -77,7 +77,7 @@ Tests use synthetic data and disposable PostgreSQL databases and schemas. They n
 
 ## Common questions
 
-**Does n8n see our conversations?** Only through the default managed-app connection service, which n8n hosts. Managed app requests and results pass through it and Composio, and can include conversation content used in app actions. Direct MCP connections, model requests, feedback and traces do not go to n8n. Set `NOD_COMPOSIO_PROXY_URL` or `COMPOSIO_API_KEY` to use another service. Feedback goes only to a collector the operator configures, and the dialog names it. A report includes recent messages, tool inputs and results, and logs after best-effort redaction. Known secrets and recognized personal details are masked, but redaction can miss information. See [Feedback](/trust/privacy/#feedback).
+**Does n8n see our conversations?** Only through the default managed-app connection service, which n8n hosts. Managed app requests and results pass through it and Composio, and can include conversation content used in app actions. Direct MCP connections, model requests, feedback and traces do not go to n8n. Set `NOD_COMPOSIO_PROXY_URL` to use another service. Feedback goes only to a collector the operator configures, and the dialog names it. A report includes recent messages, tool inputs and results, and logs after best-effort redaction. Known secrets and recognized personal details are masked, but redaction can miss information. See [Feedback](/trust/privacy/#feedback).
 
 **Does Nod train on our data?** Nod doesn't train models. The model provider you connect processes requests under its own terms.
 

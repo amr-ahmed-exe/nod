@@ -263,6 +263,7 @@ pub struct ServiceHealth {
     pub browser_ready: bool,
     pub checked_at: String,
     pub detail: Option<String>,
+    pub memory: Option<String>,
 }
 
 impl ServiceHealth {
@@ -278,6 +279,7 @@ impl ServiceHealth {
             "allReady": self.all_ready(),
             "checkedAt": self.checked_at,
             "detail": self.detail,
+            "memoryLimit": { "enforced": self.memory.is_none(), "detail": self.memory },
         })
     }
 }
@@ -410,6 +412,7 @@ pub fn probe_all(docker: &DockerTransport, identity: &str) -> ServiceHealth {
         } else {
             Some(details.join("; "))
         },
+        memory: None,
     }
 }
 
@@ -535,10 +538,31 @@ mod tests {
             browser_ready: false,
             checked_at: "2026-01-01T00:00:00Z".into(),
             detail: Some("control.sock pending".into()),
+            memory: None,
         };
         assert!(!health.all_ready());
         health.browser_ready = true;
         assert!(health.all_ready());
+    }
+
+    #[test]
+    fn health_says_whether_a_memory_limit_is_enforced() {
+        let mut health = ServiceHealth {
+            docker_ready: true,
+            workspace_ready: true,
+            browser_ready: true,
+            checked_at: "2026-01-01T00:00:00Z".into(),
+            detail: None,
+            memory: None,
+        };
+        assert_eq!(health.to_json()["memoryLimit"]["enforced"], json!(true));
+        health.memory = Some("Containers can use swap.".into());
+        let shown = health.to_json();
+        assert_eq!(shown["memoryLimit"]["enforced"], json!(false));
+        assert_eq!(
+            shown["memoryLimit"]["detail"],
+            json!("Containers can use swap.")
+        );
     }
 
     #[test]
@@ -550,6 +574,7 @@ mod tests {
             browser_ready: false,
             checked_at: "2026-01-01T00:00:00Z".into(),
             detail: Some("Container nod-browser-test is not running.".into()),
+            memory: None,
         };
         let probes = AtomicUsize::new(0);
         let probe = || {
@@ -705,5 +730,29 @@ mod tests {
         assert!(env.iter().any(|(key, _)| key == "docker_config"));
         assert!(!env.iter().any(|(key, _)| key == "NOD_AUTH_TOKEN"));
         assert!(!env.iter().any(|(key, _)| key == "COMPOSIO_API_KEY"));
+    }
+
+    #[test]
+    fn the_vault_keys_never_reach_the_container_runtime_or_the_sandbox() {
+        let values = [
+            ("PATH".to_string(), "/usr/bin".to_string()),
+            (
+                "NOD_VAULT_KEY".to_string(),
+                "synthetic-vault-key".to_string(),
+            ),
+            (
+                "NOD_NEW_VAULT_KEY".to_string(),
+                "synthetic-new-vault-key".to_string(),
+            ),
+        ];
+        let env = server_environment_from(values.into_iter());
+        assert!(env.iter().all(|(key, _)| !key.contains("VAULT_KEY")));
+        assert!(
+            SERVER_ENVIRONMENT
+                .iter()
+                .all(|name| !name.starts_with("NOD_"))
+        );
+        let options = super::super::registries::container_options("synthetic").join(" ");
+        assert!(!options.contains("VAULT_KEY"));
     }
 }

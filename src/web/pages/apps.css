@@ -137,3 +137,8 @@
     justify-self: start;
   }
 }
+
+.app-card-unavailable .integration-card-detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -9,6 +9,7 @@ import { createAgentBrowserComputer } from '../agent-browser/index.ts';
 import { RuntimeTimeLimitError } from '../process.ts';
 import { containerBrowserOptions } from './config.ts';
 import {
+  browserEntryCheck,
   browserFrame,
   browserInputResult,
   browserMetadata,
@@ -119,10 +120,25 @@ async function dispatch(
       await computer.retire?.(request.botId);
       return null;
     case 'view':
+    case 'hello':
     case 'dispose':
     case 'quiesce':
       throw new Error();
   }
+}
+
+export function browserFailure(error: unknown, cancelled: boolean) {
+  if (cancelled) return { error: 'cancelled' as const };
+  if (error instanceof BrowserActionError)
+    return { error: error.code, ...(error.detail ? { detail: error.detail } : {}) };
+  if (error instanceof RuntimeTimeLimitError)
+    return { error: 'unavailable' as const, detail: error.message };
+  return {
+    error:
+      error instanceof Error && 'statusCode' in error && error.statusCode === 423
+        ? ('locked' as const)
+        : ('unavailable' as const),
+  };
 }
 
 async function prepareSocket(path: string) {
@@ -240,7 +256,7 @@ export async function startContainerBrowserWorker(
     socket.on('close', () => {
       controller.abort();
       connections.delete(socket);
-      if (!terminal && request && !['quiesce', 'view'].includes(request.method))
+      if (!terminal && request && !['quiesce', 'view', 'hello'].includes(request.method))
         void dispose(request.namespace).catch(() => {});
     });
     const send = async (line: string) => {
@@ -277,6 +293,13 @@ export async function startContainerBrowserWorker(
         if (input.method === 'dispose') {
           await dispose(input.namespace);
           response = { id: input.id, ok: true, result: null, metadata: metadata() };
+        } else if (input.method === 'hello') {
+          response = {
+            id: input.id,
+            ok: true,
+            result: { protocol: browserEntryCheck },
+            metadata: metadata(),
+          };
         } else if (input.method === 'quiesce') {
           response = {
             id: input.id,
@@ -317,18 +340,7 @@ export async function startContainerBrowserWorker(
         response = {
           id: input.id,
           ok: false,
-          error: controller.signal.aborted
-            ? 'cancelled'
-            : error instanceof BrowserActionError
-              ? error.code
-              : error instanceof Error && 'statusCode' in error && error.statusCode === 423
-                ? 'locked'
-                : 'unavailable',
-          ...(error instanceof BrowserActionError && error.detail
-            ? { detail: error.detail }
-            : error instanceof RuntimeTimeLimitError
-              ? { detail: error.message }
-              : {}),
+          ...browserFailure(error, controller.signal.aborted),
           ...(guard ? { signInGuard: guard } : {}),
           metadata: metadata(await entry?.computer.catch(() => undefined), input),
         };

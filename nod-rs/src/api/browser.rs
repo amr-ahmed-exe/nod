@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
-const READING_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
@@ -42,6 +42,9 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "accept_dialog",
     "dismiss_dialog",
     "screenshot",
+    "handoff",
+    "download",
+    "upload",
 ];
 
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact arguments. If the page changed, Nod will not retry it. Inspect the page again afterwards.";
@@ -153,6 +156,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if path == "/api/browser-handoff/done" && method == "POST" {
         return Some(handoff_done(ctx));
+    }
+    if path == "/api/browser-handoff/cancel" && method == "POST" {
+        return Some(super::browser_handoff::cancel(ctx));
     }
     if path == "/api/browser-handoff/frame-ack" && method == "POST" {
         return Some(handoff_frame_ack(ctx));
@@ -288,26 +294,12 @@ fn active_handoff_browser(ctx: &Ctx, turn_id: &str) -> Option<String> {
     if thread.is_empty() || thread_archived(ctx.store, &thread) {
         return None;
     }
-    let declared = text(&turn, "handoffBrowserId");
-    let session = text(&turn, "sessionId");
-    let browser = if !declared.is_empty() {
-        declared.clone()
-    } else if !session.is_empty() {
-        session.clone()
-    } else {
-        thread.clone()
-    };
-    let recorded = ctx
-        .store
-        .get("browser_handoffs", turn_id)
-        .map(|doc| text(&doc, "status") == "pending" && owned_doc(&doc, ctx.owner))
-        .unwrap_or(false);
-    if let Some(live) = ctx.live.browser_thread()
-        && (live == thread || live == session || live == browser)
-    {
-        return Some(live);
+    if text(&turn, "status") != "waiting" || text(&turn, "handoffMessageId").is_empty() {
+        return None;
     }
-    if recorded { Some(browser) } else { None }
+    let record = super::browser_handoff::pending(ctx.store, ctx.owner, turn_id)?;
+    let browser = text(&record, "browserId");
+    (!browser.is_empty()).then_some(browser)
 }
 
 fn origin_for(
@@ -623,12 +615,12 @@ fn action(ctx: &Ctx) -> Reply {
         );
     }
     if browser_step_gate(false, kind) == Gate::Ask {
-        let bridge_input =
+        let (bridge_input, seen) =
             match bind_mutation_to_page(ctx.store, ctx.runtime.as_ref(), &thread, bridge_input) {
-                Ok(input) => input,
+                Ok(bound) => bound,
                 Err(error) => return bridge_reply(error),
             };
-        let card = request_browser_approval(ctx.store, &thread, kind, bridge_input);
+        let card = request_browser_approval(ctx.store, &thread, kind, bridge_input, seen);
         let body = serde_json::from_str(&card.content)
             .unwrap_or_else(|_| json!({ "error": card.content, "status": "approval_required" }));
         return Reply::json(403, body);
@@ -654,14 +646,14 @@ fn action(ctx: &Ctx) -> Reply {
     }
 }
 
-fn tool_failure(message: impl Into<String>) -> ToolExecResult {
+pub(super) fn tool_failure(message: impl Into<String>) -> ToolExecResult {
     ToolExecResult {
         content: json!({ "ok": false, "error": message.into() }).to_string(),
         is_error: true,
     }
 }
 
-fn bridge_tool_failure(error: BridgeError) -> ToolExecResult {
+pub(super) fn bridge_tool_failure(error: BridgeError) -> ToolExecResult {
     let mut body = json!({
         "ok": false,
         "error": error.message,
@@ -777,7 +769,7 @@ fn pause_length(input: &Value) -> Option<Duration> {
         .map(|wait| Duration::from_millis(wait).min(LONGEST_PAUSE))
 }
 
-fn http_url(value: &str) -> bool {
+pub(super) fn http_url(value: &str) -> bool {
     if value.is_empty() || value.len() > 8192 || value.chars().any(char::is_whitespace) {
         return false;
     }
@@ -1011,23 +1003,55 @@ fn sensitive_selector(selector: &str) -> bool {
 
 fn approval_title(action: &str) -> &'static str {
     match action {
-        "click" => "Click a page control",
-        "fill" => "Fill a page field",
-        "type" => "Type on the page",
-        "press" => "Press a page key",
-        "select" => "Choose a page option",
-        "check" => "Tick a page control",
-        "uncheck" => "Clear a page control",
-        "hover" => "Hover over a page control",
-        "drag" => "Drag on the page",
-        "evaluate" => "Run a page script",
-        "accept_dialog" => "Accept a page dialog",
-        "dismiss_dialog" => "Dismiss a page dialog",
-        _ => "Change the page",
+        "open" => "approval.browser.open",
+        "click" => "approval.browser.click",
+        "fill" => "approval.browser.fill",
+        "type" => "approval.browser.type",
+        "press" => "approval.browser.press",
+        "select" => "approval.browser.select",
+        "check" => "approval.browser.check",
+        "uncheck" => "approval.browser.uncheck",
+        "hover" => "approval.browser.hover",
+        "drag" => "approval.browser.drag",
+        "evaluate" => "approval.browser.evaluate",
+        "accept_dialog" => "approval.browser.accept_dialog",
+        "dismiss_dialog" => "approval.browser.dismiss_dialog",
+        _ => "approval.browser.change",
     }
 }
 
-fn approval_preview(action: &str, input: &Value) -> String {
+pub(super) fn page_words(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else if super::schedules::hidden_character(character) {
+                '\u{fffd}'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+pub(super) fn element_words(controls: &Value) -> String {
+    controls
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|control| {
+            format!(
+                "{} \"{}\"",
+                page_words(&value_text(control, "role")),
+                page_words(&value_text(control, "name"))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" in ")
+}
+
+fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
     let mut lines = Vec::new();
     if let Some(url) = input
         .get("expectUrl")
@@ -1037,13 +1061,44 @@ fn approval_preview(action: &str, input: &Value) -> String {
         lines.push(format!("Page: {url}"));
     }
     lines.push(format!("Action: {action}"));
-    for (label, key) in [
-        ("Control", "selector"),
-        ("Target", "targetSelector"),
-        ("Text", "text"),
-        ("Key", "key"),
-        ("Script", "script"),
+    if let Some(url) = input.get("url").and_then(Value::as_str) {
+        lines.push(format!("Address: {url}"));
+    }
+    if action == "press" {
+        let focused = element_words(&seen["controls"]);
+        lines.push(format!(
+            "Focused control: {}",
+            if focused.is_empty() { "none" } else { &focused }
+        ));
+    }
+    for (label, key, controls) in [
+        ("Control", "selector", "controls"),
+        ("Target", "targetSelector", "dropTarget"),
     ] {
+        let element = element_words(&seen[controls]);
+        match input.get(key).and_then(Value::as_str) {
+            Some(selector) if element.is_empty() => lines.push(format!("{label}: {selector}")),
+            Some(selector) => lines.push(format!("{label}: {element} ({selector})")),
+            None if action == "drag" && !element.is_empty() => {
+                lines.push(format!("{label}: {element}"));
+            }
+            None => {}
+        }
+    }
+    if let Some(message) = seen["dialog"].as_str() {
+        lines.push(format!("Dialog: {}", page_words(message)));
+    }
+    let submits = &seen["submits"];
+    if let Some(to) = submits["to"].as_str() {
+        lines.push(format!(
+            "Sends a form: {} {}",
+            page_words(&value_text(submits, "method")),
+            page_words(to)
+        ));
+    } else if submits == "unknown" {
+        lines.push("Sends a form: Nod could not tell".to_string());
+    }
+    for (label, key) in [("Text", "text"), ("Key", "key"), ("Script", "script")] {
         if let Some(value) = input.get(key).and_then(Value::as_str)
             && !value.is_empty()
         {
@@ -1069,21 +1124,68 @@ fn approval_preview(action: &str, input: &Value) -> String {
     lines.join("\n")
 }
 
-fn bind_mutation_to_page(
+pub(super) fn bind_mutation_to_page(
     store: &Store,
     runtime: &crate::runtime::RuntimeManager,
     thread: &str,
-    mut input: Value,
-) -> Result<Value, BridgeError> {
+    input: Value,
+) -> Result<(Value, Value), BridgeError> {
     let bot = bots::browser_bot(store, thread);
-    let page = runtime.browser_request(&bot, thread, "currentPage", None, READING_TIMEOUT)?;
+    let action = input["action"].as_str().unwrap_or_default().to_string();
+    let page = runtime
+        .browser_request(
+            &bot,
+            thread,
+            "currentPage",
+            Some(input.clone()),
+            READING_TIMEOUT,
+        )
+        .map_err(|error| older_browser_hint(error, &action))?;
+    bound_to_page(input, &page).map_err(|error| older_browser_hint(error, &action))
+}
+
+const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control, ask the owner to close the dialog, or use accept_dialog only if the owner wants it accepted.";
+
+fn older_browser_hint(mut error: BridgeError, action: &str) -> BridgeError {
+    let code = error.code.as_deref();
+    let older = match action {
+        "press" => code.is_none_or(|code| code == "browser_target_changed"),
+        "dismiss_dialog" => {
+            code.is_none_or(|code| matches!(code, "browser_target_changed" | "browser_dialog_open"))
+        }
+        _ => false,
+    };
+    if older && !error.uncertain {
+        error.message.push_str(OLDER_BROWSER);
+    }
+    error
+}
+
+fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), BridgeError> {
     let Some(page) = page.as_object() else {
         return Err(BridgeError::unavailable(
             "Open a page before asking the owner to change it.",
         ));
     };
+    let named = page
+        .get("controls")
+        .and_then(Value::as_array)
+        .is_some_and(|controls| !controls.is_empty());
+    let identified = page
+        .get("target")
+        .and_then(Value::as_str)
+        .is_some_and(|target| !target.is_empty());
+    if !identified || (input.get("selector").is_some() && !named) {
+        return Err(BridgeError::unavailable(
+            "Nod could not identify what this step would act on. Take a new snapshot before asking.",
+        ));
+    }
     if let Some(input) = input.as_object_mut() {
-        for (from, to) in [("origin", "expectOrigin"), ("url", "expectUrl")] {
+        for (from, to) in [
+            ("origin", "expectOrigin"),
+            ("url", "expectUrl"),
+            ("target", "expectTarget"),
+        ] {
             if let Some(value) = page.get(from).and_then(Value::as_str)
                 && !value.is_empty()
             {
@@ -1091,7 +1193,18 @@ fn bind_mutation_to_page(
             }
         }
     }
-    Ok(input)
+    let seen = ["controls", "dropTarget", "dialog", "submits"]
+        .into_iter()
+        .filter_map(|key| Some((key.to_string(), page.get(key)?.clone())))
+        .collect::<serde_json::Map<_, _>>();
+    Ok((input, Value::Object(seen)))
+}
+
+pub fn request_open(store: &Store, thread: &str, url: &str) -> ToolExecResult {
+    match browser_input(&json!({ "url": url }), "open") {
+        Ok(input) => request_browser_approval(store, thread, "open", input, Value::Null),
+        Err(error) => tool_failure(error),
+    }
 }
 
 fn request_browser_approval(
@@ -1099,23 +1212,24 @@ fn request_browser_approval(
     thread: &str,
     action: &str,
     input: Value,
+    seen: Value,
 ) -> ToolExecResult {
-    let title = approval_title(action).to_string();
+    let lang = super::owner_language::of_thread(store, thread);
+    let title = lang.say(approval_title(action), &[]);
+    let fallback_page = lang.say("approval.browser.open_page", &[]);
     let page = input
         .get("expectUrl")
         .and_then(Value::as_str)
-        .unwrap_or("the open page");
-    let summary = format!(
-        "Nod asks to run one browser step on {page}. Allow once runs this exact action; it does not retry if the page changed."
-    );
-    let preview = approval_preview(action, &input);
+        .unwrap_or(&fallback_page);
+    let summary = lang.say("approval.browser.summary", &[("page", page)]);
+    let preview = approval_preview(action, &input, &seen);
     match super::approvals::request_with_preview(
         store,
         thread,
         &format!("browser_{action}"),
         &title,
         &summary,
-        json!({ "threadId": thread, "input": input }),
+        json!({ "threadId": thread, "input": input, "seen": seen }),
         Some(&preview),
     ) {
         Ok(view) if value_text(&view, "status") == "pending" => ToolExecResult {
@@ -1144,7 +1258,7 @@ fn request_browser_approval(
     }
 }
 
-fn value_text(value: &Value, key: &str) -> String {
+pub(super) fn value_text(value: &Value, key: &str) -> String {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -1178,6 +1292,9 @@ pub fn execute_approved(
     if kind != format!("browser_{action_name}") {
         return Err("The approval does not match this browser action.".to_string());
     }
+    if matches!(action_name.as_str(), "download" | "upload") {
+        return super::browser_files::execute_approved(store, runtime, live, action);
+    }
     live.set_browser_state(thread, None);
     match runtime.browser_request(
         &bots::browser_bot(store, thread),
@@ -1188,6 +1305,9 @@ pub fn execute_approved(
     ) {
         Ok(result) => {
             let mut body = json!({ "ok": true, "url": value_text(&result, "url") });
+            if action_name == "open" {
+                super::browser_handoff::clear_secret_screen(store, thread);
+            }
             if action_name == "evaluate" {
                 let shown = value_text(&sanitize_browser_result(result), "text");
                 body["result"] = json!(shown.chars().take(SCRIPT_RESULT_CHARS).collect::<String>());
@@ -1203,6 +1323,7 @@ pub fn execute_approved(
         })),
         Err(error) => {
             live.set_browser_state(thread, None);
+            let error = older_browser_hint(error, &action_name);
             Err(match error.detail {
                 Some(detail) if !detail.is_empty() => format!("{} {}", error.message, detail),
                 _ => error.message,
@@ -1225,8 +1346,7 @@ pub fn tool(
     let action = args
         .get("action")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
+        .unwrap_or_default();
     if !TOOL_ACTIONS.contains(&action) {
         return tool_failure(format!(
             "The private browser does not support that action. Use one of: {}.",
@@ -1326,8 +1446,8 @@ pub fn tool(
     }
 
     if gate == Gate::Ask {
-        let input = match bind_mutation_to_page(store, runtime.as_ref(), thread, input) {
-            Ok(input) => input,
+        let (input, seen) = match bind_mutation_to_page(store, runtime.as_ref(), thread, input) {
+            Ok(bound) => bound,
             Err(error) => return bridge_tool_failure(error),
         };
         let page = input
@@ -1338,7 +1458,7 @@ pub fn tool(
             return blocked;
         }
         live.set_browser_state(thread, Some(&title));
-        return request_browser_approval(store, thread, action, input);
+        return request_browser_approval(store, thread, action, input, seen);
     }
 
     let input = match pause_length(&input) {
@@ -1357,6 +1477,9 @@ pub fn tool(
     ) {
         Ok(result) => {
             live.set_browser_state(thread, Some(&title));
+            if action == "open" {
+                super::browser_handoff::clear_secret_screen(store, thread);
+            }
             page_tool_result(result)
         }
         Err(error) => bridge_tool_failure(error),
@@ -1533,15 +1656,12 @@ fn handoff_done(ctx: &Ctx) -> Reply {
         return Reply::json(423, json!({ "error": HANDOFF_CLOSED }));
     };
     let login = typed_login(ctx, turn_id, &browser);
-    let record = json!({
-        "id": turn_id,
-        "owner": ctx.owner,
-        "browserId": browser,
-        "status": "completed",
-        "completedAt": storage::now_iso(),
-    });
-    if let Err(error) = ctx.store.put("browser_handoffs", turn_id, &record) {
-        return Reply::error(500, format!("Could not update handoff: {error}"));
+    match super::browser_handoff::complete(ctx.store, ctx.owner, turn_id) {
+        Ok(true) => {}
+        Ok(false) => return Reply::json(423, json!({ "error": HANDOFF_CLOSED })),
+        Err((status, error)) => {
+            return Reply::error(status, format!("Could not update handoff: {error}"));
+        }
     }
     if let Ok(mut frames) = pending_frames().lock() {
         frames.retain(|_, frame| frame.turn_id != turn_id);
@@ -1556,12 +1676,13 @@ fn handoff_done(ctx: &Ctx) -> Reply {
         body["savableLogin"] = json!({ "host": host });
     }
     ctx.refresh();
+    super::browser_handoff::resume(ctx, turn_id);
     Reply::ok(body)
 }
 
 fn typed_login(ctx: &Ctx, turn_id: &str, browser: &str) -> Option<SavableLogin> {
-    let turn = ctx.store.get("turns", turn_id)?;
-    let since = parse_iso(&text(&turn, "finishedAt"))
+    let record = ctx.store.get("browser_handoffs", turn_id)?;
+    let since = parse_iso(&text(&record, "createdAt"))
         .map(|at| at.timestamp_millis())
         .unwrap_or(0);
     let result = ctx
@@ -2267,12 +2388,14 @@ mod tests {
             "thread-a",
             "click",
             json!({ "action": "click", "selector": "@e1", "expectUrl": "https://example.com/" }),
+            Value::Null,
         );
         let second = request_browser_approval(
             &store,
             "thread-a",
             "click",
             json!({ "action": "click", "selector": "@e1", "expectUrl": "https://example.com/" }),
+            Value::Null,
         );
         let first: Value = serde_json::from_str(&first.content).unwrap();
         let second: Value = serde_json::from_str(&second.content).unwrap();
@@ -2285,10 +2408,65 @@ mod tests {
             "thread-a",
             "click",
             json!({ "action": "click", "selector": "@e2", "expectUrl": "https://example.com/" }),
+            Value::Null,
         );
         let other: Value = serde_json::from_str(&other.content).unwrap();
         assert_ne!(first["approvalId"], other["approvalId"]);
         assert_eq!(first["title"], json!("Click a page control"));
+    }
+
+    #[test]
+    fn a_browser_card_names_the_element_and_binds_its_identity() {
+        let identity = "a".repeat(64);
+        let seen_page = |extra: Value| {
+            let mut page = json!({
+                "origin": "https://example.com",
+                "url": "https://example.com/",
+                "target": identity
+            });
+            crate::db::merge(&mut page, &extra);
+            page
+        };
+        let card = |input: Value, page: Value| {
+            let store = crate::db::Store::open_in_memory().unwrap();
+            let action = value_text(&input, "action");
+            let (input, seen) = bound_to_page(input, &page).unwrap();
+            assert_eq!(input["expectTarget"], json!(identity));
+            assert!(input.get("controls").is_none() && input.get("dialog").is_none());
+            request_browser_approval(&store, "thread-a", &action, input, seen);
+            value_text(&store.all("approvals")[0], "preview")
+        };
+        let click = card(
+            json!({ "action": "click", "selector": "@e5" }),
+            seen_page(json!({
+                "controls": [{ "role": "button", "name": "Delete account\nControl: Save" }],
+                "submits": { "method": "POST", "to": "https://example.com/delete" }
+            })),
+        );
+        assert!(click.contains("Control: button \"Delete account Control: Save\" (@e5)"));
+        assert!(click.contains("Sends a form: POST https://example.com/delete"));
+        let press = card(
+            json!({ "action": "press", "key": "Enter" }),
+            seen_page(json!({ "controls": [{ "role": "textbox", "name": "Message" }] })),
+        );
+        assert!(press.contains("Focused control: textbox \"Message\""));
+        let unfocused = card(
+            json!({ "action": "press", "key": "Escape" }),
+            seen_page(json!({ "controls": [] })),
+        );
+        assert!(unfocused.contains("Focused control: none"));
+        let dialog = card(
+            json!({ "action": "accept_dialog" }),
+            seen_page(json!({ "dialog": "Delete everything?" })),
+        );
+        assert!(dialog.contains("Dialog: Delete everything?"));
+        for page in [
+            seen_page(json!({ "controls": [] })),
+            json!({ "url": "https://example.com/", "controls": [{ "role": "button" }] }),
+            Value::Null,
+        ] {
+            assert!(bound_to_page(json!({ "action": "click", "selector": "@e5" }), &page).is_err());
+        }
     }
 
     #[test]
@@ -2552,7 +2730,7 @@ mod tests {
             .put(
                 "turns",
                 turn,
-                &json!({ "id": turn, "threadId": "thread-a", "sessionId": "browser-a", "status": "running", "owner": "owner" }),
+                &json!({ "id": turn, "threadId": "thread-a", "sessionId": "browser-a", "status": "waiting", "handoffMessageId": "message-a", "owner": "owner" }),
             )
             .unwrap();
         store
@@ -2836,5 +3014,27 @@ mod tests {
         let body = list.body.to_string();
         assert!(body.contains("ada@example.com"));
         assert!(!body.contains("correct horse battery"));
+    }
+
+    #[test]
+    fn an_older_browser_is_explained_only_for_the_actions_it_cannot_bind() {
+        let blocked = |code: &str| BridgeError {
+            message: "A JavaScript dialog blocks the page.".into(),
+            code: Some(code.into()),
+            detail: None,
+            uncertain: false,
+        };
+        let dismissed = older_browser_hint(blocked("browser_dialog_open"), "dismiss_dialog");
+        assert!(
+            dismissed
+                .message
+                .contains("Reinstalling the private computer")
+        );
+        let pressed = older_browser_hint(blocked("browser_dialog_open"), "press");
+        assert!(!pressed.message.contains("Reinstalling"));
+        let clicked = older_browser_hint(blocked("browser_target_changed"), "click");
+        assert!(!clicked.message.contains("Reinstalling"));
+        let moved = older_browser_hint(blocked("browser_target_changed"), "press");
+        assert!(moved.message.contains("Reinstalling"));
     }
 }

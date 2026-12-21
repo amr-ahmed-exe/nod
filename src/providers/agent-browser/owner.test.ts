@@ -7,6 +7,16 @@ import { browserProfileKey, createAgentBrowserComputer } from './index.ts';
 import type { watchBrowser } from './browser-watch.ts';
 
 const lock = vi.hoisted(() => ({ target: '' }));
+const focus = vi.hoisted(() => ({
+  dialog: undefined as string | undefined,
+  control: undefined as
+    { identity: { backendNodeId: number }; controls: { role: string; name: string }[] } | undefined,
+}));
+
+vi.mock('./devtools.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./devtools.ts')>()),
+  openDevtools: async () => ({ target: async () => focus.control, close: () => {} }),
+}));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -76,8 +86,12 @@ async function harness(options: { failAttach?: string } = {}) {
   const sessions = new Map<string, string>();
   const daemonCommand = async (socket: string, request: Record<string, unknown>) => {
     daemon.push({ socket, request });
-    if (request.action === 'dialog') return { hasDialog: false };
+    if (request.action === 'dialog')
+      return focus.dialog
+        ? { hasDialog: true, type: 'confirm', message: focus.dialog }
+        : { hasDialog: false };
     if (request.action === 'url') return { url: page };
+    if (request.action === 'cdp_url') return { cdpUrl };
     if (request.action === 'tab_list')
       return {
         tabs: [...tabs.values()].flat().map((id) => ({
@@ -140,6 +154,8 @@ async function harness(options: { failAttach?: string } = {}) {
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  focus.control = undefined;
+  focus.dialog = undefined;
 });
 
 async function ready(options?: Parameters<typeof harness>[0]) {
@@ -227,6 +243,53 @@ describe('shared owner browser', () => {
     expect(ownerCloses().filter((args) => !args.includes('--all'))).toHaveLength(0);
     await computer.dispose();
     expect(ownerCloses().filter((args) => !args.includes('--all'))).toHaveLength(1);
+  });
+});
+
+describe('a key press bound for approval', () => {
+  it('runs with nothing focused and is refused once a control takes the focus', async () => {
+    const { computer } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    focus.control = undefined;
+    const step = { action: 'press' as const, key: 'Escape' };
+    const bound = await computer.currentPage('thread-a', step);
+    expect(bound.controls).toEqual([]);
+    await computer.act('thread-a', { ...step, expectTarget: bound.target });
+    focus.control = {
+      identity: { backendNodeId: 7 },
+      controls: [{ role: 'button', name: 'Delete account' }],
+    };
+    await expect(
+      computer.act('thread-a', { ...step, expectTarget: bound.target }),
+    ).rejects.toMatchObject({ code: 'browser_target_changed' });
+  });
+});
+
+describe('a dialog bound for approval', () => {
+  it('names the dialog that dismissing it would answer', async () => {
+    const { computer, tabs } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    const [tab] = [...tabs.keys()];
+    await computer.act('thread-a', { action: 'tab_switch', tabId: `t-${tab}` });
+    focus.dialog = 'Delete everything?';
+    const bound = await computer.currentPage('thread-a', { action: 'dismiss_dialog' });
+    expect(bound.dialog).toBe('Delete everything?');
+  });
+});
+
+describe('opening a page while a dialog is open', () => {
+  it('dismisses the dialog of the page being left before it navigates', async () => {
+    const { computer, daemon } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    focus.dialog = 'Leave this page?';
+    daemon.length = 0;
+    await computer.act('thread-a', { action: 'open', url: page });
+    const sent = daemon.map(
+      ({ request }) => `${request.action}:${request.response ?? request.url ?? ''}`,
+    );
+    const dismissed = sent.indexOf('dialog:dismiss');
+    expect(dismissed).toBeGreaterThanOrEqual(0);
+    expect(sent.findIndex((entry) => entry.startsWith('navigate:'))).toBeGreaterThan(dismissed);
   });
 });
 

@@ -5,10 +5,11 @@ sidebar:
   order: 7
 ---
 
-A skill is a short procedure for one kind of task. Nod keeps two kinds, both under **Settings → Skills**:
+A skill is a short procedure for one kind of task. Nod keeps three kinds, all under **Settings → Skills**:
 
 - **Learned skills** are written by Nod after a task, or by you in **New skill**. They live in the memory store with the notes.
 - **Added skills** are written elsewhere, such as a `SKILL.md`, and added after you review them.
+- **Built-in skills** are 37 `SKILL.md` files compiled into the program, in `nod-rs/src/api/memory/builtin/`. They are read-only, and you can turn each one off or copy it to a skill of your own.
 
 Both are data. A skill never grants permission: sending, paying, deleting and every other action still go through the [trust check](/trust/approvals/), and a skill is never counted as your own words. See [Untrusted content](/trust/untrusted-content/).
 
@@ -16,7 +17,7 @@ For how to use skills, see [Skills](/use/skills/).
 
 ## The skills tool
 
-Nod and every bot get one `skills` tool. `list` returns names and descriptions, `read` returns one skill, `save` and `patch` write a learned skill, and `add` offers an outside skill for your approval. The prompt lists the skills Nod can read, up to 40 lines, and tells it to read a matching skill before the flow and check it against what it sees. Skills are one shared store, so a fix saved from one chat is seen by every other chat and bot. A secondary bot can use the `skills` tool only when its skills list in settings includes `memory`.
+Nod and every bot get one `skills` tool. `list` returns names and descriptions, `read` returns one skill, `save` and `patch` write a learned skill, and `add` offers an outside skill for your approval. The prompt lists the skills Nod can read: yours first, up to 80 lines (40 learned and 40 added at most), then every built-in skill on its own line with its description. It tells Nod to read a matching skill before the flow and check it against what it sees. Skills are one shared store, so a fix saved from one chat is seen by every other chat and bot. A secondary bot can use the `skills` tool only when its skills list in settings includes `memory`.
 
 `save` and `patch` work only in chat, a task or a schedule you started, never in background work, and only while **Save new notes** is on. They refuse a skill you edited or added, and a name that an added skill already uses.
 
@@ -30,6 +31,10 @@ A saved skill is not stored as the agent wrote it. The memory model is asked to 
 4. refuses text that orders Nod to ignore its rules or hide something from you, including such orders in an HTML comment.
 
 Under the write lock Nod checks again that memory, the sensitive setting and the skill itself did not change while the model worked, and that the turn was not stopped. If any did, nothing is saved. A save keeps the five previous versions, which you can restore, and resets the stale mark.
+
+## Built-in skills
+
+The 37 files are read at start, each with a `name`, a `description` and steps, under 60 lines. They are outside the limits of learned and added skills and never move to the archive. **Turn off** records the name in a small `builtin_skills_off` collection; a turned-off skill leaves the list Nod sees and `skills read` refuses it. A learned, written or added skill can't take a built-in name, and **Copy to edit** saves a new skill through the same checks as **New skill**. A test holds every file to the same rules: no secrets, no hidden orders, no link, no mail, chat or notes app named, and each file has output and check steps and says that sending, posting, applying, buying, pushing or changing needs approval. Each description stays within 110 characters, because every one is listed in the prompt. The steps use the tools and files the private computer really has: LibreOffice (`soffice --headless`), `pdftotext`, `python3` and its standard library. A library such as `openpyxl` needs `pip install` with the package-registries internet setting, which asks you first unless **Run commands without asking** is on.
 
 ## Limits and archive
 

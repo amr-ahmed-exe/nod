@@ -6,21 +6,25 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
+import { parseClayAvatar } from '../../shared/clay-avatar';
 import { TaskMark } from './task-mark';
 import { ChatBot, ChatBots, botIdOf, botPath, focusMessage } from '../lib/bots';
+import type { Bot } from '../../shared/bots';
 import { navigate } from '../lib/navigation';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from './common-icons';
-import Markdown from 'react-markdown';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
+import { messageSchema } from '../lib/message-schema';
 import { choiceAnswerText, splitQuestion } from '../../shared/answer-text';
 import type { Activity, Message, Schedule } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
@@ -28,6 +32,7 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
 import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
+import { ModelNoteLine, ReceiptLine } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
@@ -51,6 +56,7 @@ import {
   rehypeTextDirection,
   rehypeLocalLinks,
   rehypeMessageBreaks,
+  markdownBlocks,
   remarkLinkDestinations,
 } from '../lib/markdown';
 import { nextReaction, reactionName } from '../lib/reactions';
@@ -187,29 +193,25 @@ const analyticsReactions: Record<string, ReactionAnalytics['reaction']> = {
   '👎': 'thumbs_down',
 };
 type ReactionAnalytics = AnalyticsProperties<'message_reaction_changed'>;
-const messageSchema = {
-  ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'u'],
-};
-
 function QuoteBlock({ children }: { children?: React.ReactNode }) {
   return <span> {children} </span>;
 }
 
-type RenderMarkdown = (raw?: typeof rehypeRaw) => ReactNode;
-const HtmlMarkdown = lazy(async () => {
-  const { default: raw } = await import('rehype-raw');
-  return { default: ({ children }: { children: RenderMarkdown }) => children(raw) };
-});
-function renderMarkdown(text: string, render: RenderMarkdown) {
-  if (!text.includes('<')) return render();
-  return (
-    <Suspense fallback={<span aria-busy="true">…</span>}>
-      <HtmlMarkdown>{render}</HtmlMarkdown>
-    </Suspense>
-  );
+type HtmlPlugin = typeof rehypeRaw;
+let htmlPlugin: HtmlPlugin | undefined;
+function useHtmlPlugin(needed: boolean) {
+  const [, loaded] = useState(false);
+  useEffect(() => {
+    if (needed && !htmlPlugin)
+      void import('rehype-raw').then((module) => {
+        htmlPlugin = module.default;
+        loaded(true);
+      });
+  }, [needed]);
+  return needed ? htmlPlugin : undefined;
 }
 
+type MarkdownPlugins = NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']>;
 const quoteRemarkPlugins = [remarkGfm];
 const quoteRehypePlugins: NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']> = [
   rehypeMessageBreaks,
@@ -263,6 +265,7 @@ export const MessageQuote = memo(function MessageQuote({
   composing?: boolean;
 }) {
   const botId = useContext(ChatBot);
+  const raw = useHtmlPlugin(message.text.includes('<'));
   return (
     <Tooltip content="Go to original message">
       <button
@@ -279,19 +282,19 @@ export const MessageQuote = memo(function MessageQuote({
           className="message-excerpt"
           style={{ whiteSpace: message.isQuote ? 'pre-wrap' : 'normal' }}
         >
-          {message.isQuote
-            ? message.text
-            : renderMarkdown(message.text, (raw) => (
-                <Markdown
-                  remarkPlugins={quoteRemarkPlugins}
-                  rehypePlugins={raw ? [raw, ...quoteRehypePlugins] : quoteRehypePlugins}
-                  allowedElements={quoteAllowedElements}
-                  unwrapDisallowed
-                  components={quoteComponents}
-                >
-                  {message.text || 'Attachment'}
-                </Markdown>
-              ))}
+          {message.isQuote ? (
+            message.text
+          ) : (
+            <Markdown
+              remarkPlugins={quoteRemarkPlugins}
+              rehypePlugins={raw ? [raw, ...quoteRehypePlugins] : quoteRehypePlugins}
+              allowedElements={quoteAllowedElements}
+              unwrapDisallowed
+              components={quoteComponents}
+            >
+              {message.text || 'Attachment'}
+            </Markdown>
+          )}
         </span>
       </button>
     </Tooltip>
@@ -341,6 +344,42 @@ function ScheduleActions({ scheduleId }: { scheduleId?: string }) {
   );
 }
 
+const BotAvatar = lazy(() =>
+  import('./bot-avatar').then((module) => ({ default: module.BotAvatar })),
+);
+
+function withMentions(text: string, message: Message, bots: Bot[]) {
+  if (!message.mentions?.length) return text;
+  const positions = new Map<number, number>();
+  if (message.displayText && message.mentions.some((pin) => pin.displayOffset === undefined)) {
+    const source = message.text.matchAll(/@/g);
+    for (const match of text.matchAll(/\]\([^)]*\)|@/g)) {
+      if (match[0] !== '@') continue;
+      const next = source.next();
+      if (next.done) break;
+      positions.set(next.value.index, match.index);
+    }
+  }
+  return message.mentions.reduceRight((value, pin) => {
+    const start = pin.displayOffset ?? positions.get(pin.offset) ?? pin.offset;
+    if (text[start] !== '@') return value;
+    let end = start + 1;
+    for (const char of pin.name) {
+      if (text[end] === '\\' && text.startsWith(char, end + 1)) end++;
+      if (!text.startsWith(char, end)) return value;
+      end += char.length;
+    }
+    const bot = bots.find((b) => b.id === pin.botId);
+    const label = (bot?.name ?? pin.name).replace(/([\\[\]*_`<>~&|])/g, '\\$1');
+    const href = bot ? botPath(bot.id) : `#mention-${pin.botId}`;
+    const prefix = value.slice(0, start);
+    const bang = /(?:^|[^\\])(?:\\\\)*!$/.test(prefix);
+    const slash = /(?:^|[^\\])(?:\\\\)*\\$/.test(prefix);
+    const safePrefix = bang ? `${prefix.slice(0, -1)}\\!` : slash ? `${prefix}\\` : prefix;
+    return `${safePrefix}[@${label}](${href})${value.slice(end)}`;
+  }, text);
+}
+
 export const MessageText = memo(function MessageText({
   text,
   connectedAppIds,
@@ -357,6 +396,7 @@ export const MessageText = memo(function MessageText({
   scheduleId?: string;
 }) {
   const [kept, setKept] = useState(false);
+  const formatted = useRef(false);
   const origin = typeof window === 'undefined' ? 'http://localhost:4310' : window.location.origin;
   const controls = (
     <>
@@ -375,7 +415,9 @@ export const MessageText = memo(function MessageText({
       )}
     </>
   );
-  if (isPlainParagraph(text))
+  const plain = !formatted.current && isPlainParagraph(text);
+  if (!plain) formatted.current = true;
+  if (plain)
     return (
       <div className="message-text">
         <p dir={textDirection(text)}>{text.trimEnd()}</p>
@@ -394,6 +436,35 @@ export const MessageText = memo(function MessageText({
   );
 });
 
+const messageRemarkPlugins = [remarkGfm, remarkLinkDestinations];
+const messageRehypePlugins: NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']> = [
+  rehypeMessageBreaks,
+  rehypeLocalLinks,
+  [rehypeSanitize, messageSchema],
+  rehypeTextDirection,
+  rehypeDropBlankMessage,
+];
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  raw,
+  components,
+}: {
+  text: string;
+  raw?: HtmlPlugin;
+  components: Components;
+}) {
+  const rehype = useMemo<MarkdownPlugins>(
+    () => (raw ? [raw, ...messageRehypePlugins] : messageRehypePlugins),
+    [raw],
+  );
+  return (
+    <Markdown remarkPlugins={messageRemarkPlugins} rehypePlugins={rehype} components={components}>
+      {text}
+    </Markdown>
+  );
+});
+
 function FormattedMessage({
   text,
   connectedAppIds,
@@ -409,103 +480,104 @@ function FormattedMessage({
 }) {
   const preview = useMessageLinkPreview();
   const telegramUrl = useTelegramChatUrl(text);
-  return renderMarkdown(text, (raw) => {
-    const actions = messageSetupLinks(text, origin, raw);
-    const connected = (href: string) =>
-      href.startsWith('/apps?connect=') &&
-      Boolean(connectedAppIds?.has(href.slice('/apps?connect='.length)));
-    return (
-      <>
-        <div className="message-text">
-          <Markdown
-            remarkPlugins={[remarkGfm, remarkLinkDestinations]}
-            rehypePlugins={[
-              ...(raw ? [raw] : []),
-              rehypeMessageBreaks,
-              rehypeLocalLinks,
-              [rehypeSanitize, messageSchema],
-              rehypeTextDirection,
-              rehypeDropBlankMessage,
-            ]}
-            components={{
-              table: ({ node, ...props }) => (
-                <CopyBlock table>
-                  <table {...props} tabIndex={0} />
-                </CopyBlock>
-              ),
-              pre: ({ node, ...props }) => (
-                <CopyBlock>
-                  <pre {...props} />
-                </CopyBlock>
-              ),
-              a: ({ href, children, node }) => {
-                const link = safeMessageLink(href ?? '', origin);
-                if (!link) return <span>{children}</span>;
-                if (href === telegramUrl) return <TelegramChatLink href={telegramUrl} />;
-                const linkText = messageLinkText(node?.children ?? []);
-                const setup = setupLink(link, linkText);
-                if (setup && actions.some((action) => action.href === setup.href)) {
-                  const phrase = linkText.trim().replace(/\s+/g, ' ');
-                  const bare = !phrase || phrase.includes(setup.href);
-                  if (!connected(setup.href) && (bare || phrase === setup.label)) return null;
-                  return <strong className="setup-phrase">{bare ? setup.label : children}</strong>;
-                }
-                if (link.kind === 'navigation' && link.href === '/tasks')
-                  return scheduleId ? null : <span>{children}</span>;
-                const anchor = {
-                  target:
-                    link.kind === 'navigation' ||
-                    setup?.href.startsWith('/apps?connect=') ||
-                    link.href.startsWith('/e2e/connect/')
-                      ? undefined
-                      : '_blank',
-                  rel:
-                    setup?.setup === 'vault' && link.href.startsWith('/payments/')
-                      ? 'opener'
-                      : 'noopener noreferrer',
-                  referrerPolicy: 'no-referrer',
-                } as const;
-                const label = setup ? setup.label : children;
-                return link.kind === 'external' && href ? (
-                  <MessageExternalLink preview={preview} href={href} {...anchor}>
-                    {label}
-                  </MessageExternalLink>
-                ) : (
-                  <a href={link.href} {...anchor}>
-                    {label}
-                  </a>
-                );
-              },
-              img: ({ src, alt }) =>
-                typeof src === 'string' && /^\/api\/artifacts\/[a-f0-9-]+$/.test(src) ? (
-                  <img src={src} alt={alt ?? ''} loading="lazy" />
-                ) : (
-                  <span>{alt || 'Image'}</span>
-                ),
-              input: ({ checked }) => (
-                <input
-                  type="checkbox"
-                  className="message-task-checkbox"
-                  checked={checked ?? false}
-                  readOnly
-                  disabled
-                />
-              ),
-            }}
-          >
-            {text}
-          </Markdown>
-          {actions.length > 0 && (
-            <Suspense fallback={<span aria-busy="true">…</span>}>
-              <SetupActions actions={actions.filter((action) => !connected(action.href))} />
-            </Suspense>
-          )}
-          {children}
-        </div>
-        <MessageLinkTooltip preview={preview} />
-      </>
-    );
-  });
+  const raw = useHtmlPlugin(text.includes('<'));
+  const actions = messageSetupLinks(text, origin, raw);
+  const actionHrefs = actions.map((action) => action.href).join('\n');
+  const connected = (href: string) =>
+    href.startsWith('/apps?connect=') &&
+    Boolean(connectedAppIds?.has(href.slice('/apps?connect='.length)));
+  const components = useMemo(
+    (): Components => ({
+      table: ({ node, ...props }) => (
+        <CopyBlock table>
+          <table {...props} tabIndex={0} />
+        </CopyBlock>
+      ),
+      pre: ({ node, ...props }) => (
+        <CopyBlock>
+          <pre {...props} />
+        </CopyBlock>
+      ),
+      a: ({ href, children, node }) => {
+        if (href?.startsWith('#mention-')) return <span className="bot-mention">{children}</span>;
+        if (href && botIdOf(href))
+          return (
+            <a className="bot-mention" href={href}>
+              {children}
+            </a>
+          );
+        const link = safeMessageLink(href ?? '', origin);
+        if (!link) return <span>{children}</span>;
+        if (href === telegramUrl) return <TelegramChatLink href={telegramUrl} />;
+        const linkText = messageLinkText(node?.children ?? []);
+        const setup = setupLink(link, linkText);
+        if (setup && actionHrefs.split('\n').includes(setup.href)) {
+          const phrase = linkText.trim().replace(/\s+/g, ' ');
+          const bare = !phrase || phrase.includes(setup.href);
+          if (!connected(setup.href) && (bare || phrase === setup.label)) return null;
+          return <strong className="setup-phrase">{bare ? setup.label : children}</strong>;
+        }
+        if (link.kind === 'navigation' && link.href === '/tasks')
+          return scheduleId ? null : <span>{children}</span>;
+        const anchor = {
+          target:
+            link.kind === 'navigation' ||
+            setup?.href.startsWith('/apps?connect=') ||
+            link.href.startsWith('/e2e/connect/')
+              ? undefined
+              : '_blank',
+          rel:
+            setup?.setup === 'vault' && link.href.startsWith('/payments/')
+              ? 'opener'
+              : 'noopener noreferrer',
+          referrerPolicy: 'no-referrer',
+        } as const;
+        const label = setup ? setup.label : children;
+        return link.kind === 'external' && href ? (
+          <MessageExternalLink preview={preview} href={href} {...anchor}>
+            {label}
+          </MessageExternalLink>
+        ) : (
+          <a href={link.href} {...anchor}>
+            {label}
+          </a>
+        );
+      },
+      img: ({ src, alt }) =>
+        src ? <img src={src} alt={alt ?? ''} loading="lazy" /> : <span>{alt || 'Image'}</span>,
+      input: ({ checked }) => (
+        <input
+          type="checkbox"
+          className="message-task-checkbox"
+          checked={checked ?? false}
+          readOnly
+          disabled
+        />
+      ),
+    }),
+    [preview.handle, preview.id, telegramUrl, scheduleId, origin, actionHrefs, connectedAppIds],
+  );
+  return (
+    <>
+      <div className="message-text">
+        {markdownBlocks(text).map((block, index) => (
+          <MarkdownBlock
+            key={index}
+            text={block}
+            raw={block.includes('<') ? raw : undefined}
+            components={components}
+          />
+        ))}
+        {actions.length > 0 && (
+          <Suspense fallback={<span aria-busy="true">…</span>}>
+            <SetupActions actions={actions.filter((action) => !connected(action.href))} />
+          </Suspense>
+        )}
+        {children}
+      </div>
+      <MessageLinkTooltip preview={preview} />
+    </>
+  );
 }
 
 type MessagePanel =
@@ -581,7 +653,6 @@ export const MessageBubble = memo(function MessageBubble({
   connectedAppIds,
   grouped = false,
   streaming = false,
-  arriving = false,
   onReply,
   onRetry,
   modelRecovery,
@@ -614,7 +685,6 @@ export const MessageBubble = memo(function MessageBubble({
   connectedAppIds?: ReadonlySet<string>;
   grouped?: boolean;
   streaming?: boolean;
-  arriving?: boolean;
   onReply?(quote?: string): void;
   onRetry?(): void;
   modelRecovery?: ModelRecovery;
@@ -631,6 +701,8 @@ export const MessageBubble = memo(function MessageBubble({
   const dateFormat = useDateFormat();
   const chatBots = useContext(ChatBots);
   const presentations = usePresentations(Boolean(message.presentation));
+  const speaker = chatBots.find((b) => b.id === message.speakerBotId);
+  const speakerTone = speaker && parseClayAvatar(speaker.avatar)?.color;
   const run =
     message.role === 'assistant' && message.presentation?.type === 'schedule-run'
       ? message.presentation
@@ -1127,16 +1199,34 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <article
       ref={articleElement}
-      className={`message message-${message.role}${grouped ? ' message-grouped' : ''}${arriving ? ' message-arriving' : ''}${panel ? ' message-panel-open' : ''}`}
+      className={`message message-${message.role}${grouped ? ' message-grouped' : ''}${panel ? ' message-panel-open' : ''}`}
       aria-label={
-        streaming ? `${speakerName} is responding` : message.role === 'user' ? 'You' : speakerName
+        streaming
+          ? `${speakerName} is responding`
+          : message.role === 'user'
+            ? 'You'
+            : (message.speakerName ?? speakerName)
       }
       data-message-id={streaming ? undefined : message.id}
       onMouseUp={selectQuote}
       onKeyUp={selectQuote}
       tabIndex={-1}
     >
-      <div className="message-content">
+      <div
+        className={speakerTone ? 'message-content bot-tone' : 'message-content'}
+        data-tone={speakerTone}
+      >
+        {message.speakerBotId &&
+          (speaker ? (
+            <a className="delegated-speaker" href={botPath(speaker.id)}>
+              <Suspense fallback={null}>
+                <BotAvatar name={speaker.name} avatar={speaker.avatar} size="sm" paused />
+              </Suspense>
+              {speaker.name}
+            </a>
+          ) : (
+            <strong>{message.speakerName}</strong>
+          ))}
         {work && <WorkLabel work={work} />}
         {run && (
           <Suspense fallback={null}>
@@ -1150,6 +1240,7 @@ export const MessageBubble = memo(function MessageBubble({
               modelRecovery?.alternative ? undefined : modelFailureAlternative(message.text)
             }
             onRetry={modelRecovery?.tryAgain ?? (onRetry && !streaming ? onRetry : undefined)}
+            onContinue={modelRecovery?.continueWork}
             useAlternative={modelRecovery?.alternative}
             retryDisabled={answersDisabled || modelRecovery?.disabled}
           />
@@ -1274,7 +1365,7 @@ export const MessageBubble = memo(function MessageBubble({
               ) : (
                 shownText && (
                   <MessageText
-                    text={shownText}
+                    text={withMentions(shownText, message, chatBots)}
                     connectedAppIds={connectedAppIds}
                     handoff={!streaming && handoff}
                     handoffPaused={handoffPaused}
@@ -1356,6 +1447,7 @@ export const MessageBubble = memo(function MessageBubble({
                 <TooltipTrigger content={formatFullDateTime(message.createdAt, dateFormat)}>
                   <time className="message-time" dateTime={message.createdAt}>
                     {formatTime(message.createdAt, dateFormat)}
+                    {message.via ? ` · ${message.via}` : ''}
                   </time>
                 </TooltipTrigger>
                 <div className="message-actions" role="group" aria-label="Message actions">
@@ -1507,6 +1599,12 @@ export const MessageBubble = memo(function MessageBubble({
               Retry
             </Button>
           </div>
+        )}
+        {message.role === 'assistant' && !streaming && (message.receipt || message.plan) && (
+          <ReceiptLine receipt={message.receipt} plan={message.plan} />
+        )}
+        {message.role === 'assistant' && !streaming && message.modelNote && (
+          <ModelNoteLine note={message.modelNote} />
         )}
         {task && <div className="message-task">{task}</div>}
         {message.role === 'assistant' &&

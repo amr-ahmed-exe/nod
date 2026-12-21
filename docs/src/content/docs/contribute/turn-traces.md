@@ -7,13 +7,13 @@ sidebar:
 
 When you change a prompt, a tool or how a turn runs, you need to see what the model actually received. Turn traces show it beside the chat, one model call at a time, without leaving the app.
 
-The short version: set `NOD_DEVTOOLS`, turn on **Share conversation traces** in **Settings > Privacy & data**, then select **Show trace** in the chat toolbar.
+The short version: set `NOD_DEVTOOLS`, turn on **Keep local traces** in **Settings > Privacy & data**, then select **Show trace** in the chat toolbar.
 
 ## When traces are on
 
-Traces need both `NOD_DEVTOOLS` in the environment Nod starts from and the **Share conversation traces** switch in **Settings > Privacy & data**.
+Traces need both `NOD_DEVTOOLS` in the environment Nod starts from and the **Keep local traces** switch in **Settings > Privacy & data**.
 
-- Without `NOD_DEVTOOLS`, the switch has no effect and `/api/traces` returns nothing.
+- Without `NOD_DEVTOOLS`, the switch is hidden and `/api/traces` returns nothing.
 - A source install or server reads the variable from its process environment. The desktop app reads it when it launches.
 - Turning the switch off stops new traces. Existing rows stay until they expire or you delete the database.
 - Nod stores every model call made inside a turn, whether or not the panel is open. Work that starts after a turn ends is not part of it.

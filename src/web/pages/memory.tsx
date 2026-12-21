@@ -37,6 +37,7 @@ import {
   type ArchivedLearnedSkill,
   type AddedSkill,
   type AddedSkillPreview,
+  type BuiltInSkill,
   type LearnedSkill,
   type LocalSkill,
   type MemoryArchived,
@@ -89,6 +90,7 @@ type Selection =
   | { archived: string }
   | { skill: string }
   | { addedSkill: string }
+  | { builtIn: string }
   | { archivedSkill: string }
   | null;
 
@@ -675,7 +677,7 @@ function ArchivedDetail({
   detailsOpen,
 }: {
   item: MemoryArchived | ArchivedLearnedSkill;
-  onRestore(): Promise<void>;
+  onRestore(newName?: string): Promise<void>;
   onForget(): Promise<void>;
   onBack?: () => void;
   onOpenSource(messageId: string, botId?: string): void;
@@ -685,7 +687,9 @@ function ArchivedDetail({
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState('');
+  const [newName, setNewName] = useState('');
   const busyRef = useRef(false);
+  const clash = 'name' in item && item.builtInName === true;
   async function run(action: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -760,6 +764,31 @@ function ArchivedDetail({
         </>
       )}
       {error && <Notice>{error}</Notice>}
+      {clash && !forgetting && (
+        <form
+          className="memory-actions"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (newName.trim()) void run(() => onRestore(newName.trim()));
+          }}
+        >
+          <p className="memory-meta">
+            A built-in skill has this name. Turn it off in Skills to bring this one back as it is,
+            or bring it back under a new name.
+          </p>
+          <Field label="New name">
+            <input
+              className="input"
+              value={newName}
+              maxLength={60}
+              onChange={(event) => setNewName(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" size="sm" disabled={busy || !newName.trim()}>
+            Bring back under this name
+          </Button>
+        </form>
+      )}
       {forgetting ? (
         <div className="memory-confirm">
           <p>Forget this archived {noun}?</p>
@@ -1011,6 +1040,58 @@ function SkillDetail({
       {mode === 'view' && (
         <MemoryDetails updated={skill.updated} task={skill.task} onOpenSource={onOpenSource} />
       )}
+    </article>
+  );
+}
+
+function BuiltInSkillDetail({
+  skill,
+  onBack,
+  onSwitch,
+  onCopy,
+}: {
+  skill: BuiltInSkill;
+  onBack?: () => void;
+  onSwitch(enabled: boolean): Promise<void>;
+  onCopy(): Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <article className="memory-detail">
+      <Back onBack={onBack} disabled={busy} />
+      <p className="memory-status">
+        <MemoryMark stage="skills" />
+        {skill.enabled ? 'Built-in skill' : 'Built-in skill, turned off'}
+      </p>
+      <SkillHeader name={skill.name} description={skill.description} source="Built in with Nod" />
+      <SkillBody text={skill.body} />
+      {error && <Notice>{error}</Notice>}
+      <div className="memory-actions">
+        <Button
+          variant={skill.enabled ? 'ghost' : undefined}
+          size="sm"
+          disabled={busy}
+          onClick={() => void run(() => onSwitch(!skill.enabled))}
+        >
+          {skill.enabled ? 'Turn off' : 'Turn on'}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(onCopy)}>
+          <Copy size={15} aria-hidden="true" />
+          Copy to edit
+        </Button>
+      </div>
     </article>
   );
 }
@@ -1818,7 +1899,10 @@ export function Memory({
     observed: 0,
     stated: 0,
     archive: (skillsSection ? view?.skillArchive.length : view?.archive.length) ?? 0,
-    skills: (view?.skills.length ?? 0) + (view?.addedSkills.length ?? 0),
+    skills:
+      (view?.skills.length ?? 0) +
+      (view?.addedSkills.length ?? 0) +
+      (view?.builtInSkills.length ?? 0),
   } satisfies Record<Stage, number>;
   for (const note of view?.notes ?? []) counts[note.status]++;
   const search = query.trim().toLocaleLowerCase();
@@ -1836,6 +1920,7 @@ export function Memory({
     stage === 'archive' && skillsSection ? (view?.skillArchive ?? []).filter(matchesSkill) : [];
   const skills = stage === 'skills' ? (view?.skills ?? []).filter(matchesSkill) : [];
   const added = stage === 'skills' ? (view?.addedSkills ?? []).filter(matchesSkill) : [];
+  const builtIn = stage === 'skills' ? (view?.builtInSkills ?? []).filter(matchesSkill) : [];
   const visible: NonNullable<Selection>[] =
     stage === 'archive'
       ? [
@@ -1846,6 +1931,7 @@ export function Memory({
         ? [
             ...skills.map((item) => ({ skill: item.name })),
             ...added.map((item) => ({ addedSkill: item.name })),
+            ...builtIn.map((item) => ({ builtIn: item.name })),
           ]
         : memoryAreas.flatMap((area) =>
             notes.filter((note) => note.area === area).map((note) => ({ note: note.path })),
@@ -1860,7 +1946,9 @@ export function Memory({
             ? 'archivedSkill' in item && item.archivedSkill === value.archivedSkill
             : 'addedSkill' in value
               ? 'addedSkill' in item && item.addedSkill === value.addedSkill
-              : 'skill' in item && item.skill === value.skill,
+              : 'builtIn' in value
+                ? 'builtIn' in item && item.builtIn === value.builtIn
+                : 'skill' in item && item.skill === value.skill,
     );
   const selection =
     chosen === undefined || (!locked && chosen && !listed(chosen))
@@ -1890,8 +1978,13 @@ export function Memory({
       : selection && 'skill' in selection && !skill
         ? view?.addedSkills.find((item) => item.name === selection.skill)
         : undefined;
+  const builtInSkill =
+    selection && 'builtIn' in selection
+      ? view?.builtInSkills.find((item) => item.name === selection.builtIn)
+      : undefined;
   const onlyActiveSkills = skillsSection && stage === 'skills' && counts.archive === 0;
-  const pageMode = compact && Boolean(note || archived || skill || archivedSkill || addedSkill);
+  const pageMode =
+    compact && Boolean(note || archived || skill || archivedSkill || addedSkill || builtInSkill);
   const back = compact ? () => setChosen(null) : undefined;
   const openedRow = useRef(-1);
   useEffect(() => {
@@ -1941,7 +2034,7 @@ export function Memory({
 
   const list =
     stage === 'skills' ? (
-      skills.length || added.length ? (
+      skills.length || added.length || builtIn.length ? (
         [
           ...skills.map((item) => (
             <button
@@ -1969,6 +2062,22 @@ export function Memory({
               <MemoryMark stage="skills" />
               <span className="memory-row-text">{skillTitle(item.name)}</span>
               <span className="memory-row-meta">{item.inUse ? 'Added' : 'Needs your OK'}</span>
+            </button>
+          )),
+          ...builtIn.map((item) => (
+            <button
+              key={`built-in:${item.name}`}
+              type="button"
+              className="memory-row"
+              disabled={locked}
+              aria-current={!compact && builtInSkill === item ? 'true' : undefined}
+              onClick={() => setChosen({ builtIn: item.name })}
+            >
+              <MemoryMark stage="skills" />
+              <span className={cn('memory-row-text', !item.enabled && 'is-muted')}>
+                {skillTitle(item.name)}
+              </span>
+              <span className="memory-row-meta">{item.enabled ? 'Built in' : 'Off'}</span>
             </button>
           )),
         ]
@@ -2130,6 +2239,26 @@ export function Memory({
         focusList();
       }}
     />
+  ) : builtInSkill ? (
+    <BuiltInSkillDetail
+      key={builtInSkill.name}
+      skill={builtInSkill}
+      onBack={back}
+      onSwitch={async (enabled) => {
+        await send(`/api/memory/builtin-skills/${encodeURIComponent(builtInSkill.name)}`, 'PUT', {
+          enabled,
+        });
+      }}
+      onCopy={async () => {
+        const next = await send('/api/memory/skills', 'POST', {
+          title: `${skillTitle(builtInSkill.name)} copy`,
+          description: builtInSkill.description,
+          body: builtInSkill.body,
+        });
+        setChosen(next.path ? { skill: next.path } : undefined);
+        focusList();
+      }}
+    />
   ) : addedSkill ? (
     <AddedSkillDetail
       key={addedSkill.name}
@@ -2159,10 +2288,11 @@ export function Memory({
       item={archivedSkill}
       onOpenSource={openSource}
       onBack={back}
-      onRestore={async () => {
+      onRestore={async (newName) => {
         const next = await send('/api/memory/skill-archive/restore', 'POST', {
           name: archivedSkill.name,
           archived: archivedSkill.archived,
+          ...(newName ? { as: newName } : {}),
         });
         setStage('skills');
         setChosen(next.path ? { skill: next.path } : undefined);

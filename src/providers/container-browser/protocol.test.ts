@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { browserRequest } from './protocol.ts';
+import { browserEntryCheck, browserRequest } from './protocol.ts';
 
 const identity = { id: randomUUID(), namespace: `sk-${'a'.repeat(24)}` };
 
@@ -21,5 +21,15 @@ describe('browser bridge requests carry the bot', () => {
     expect(() =>
       browserRequest.parse({ ...identity, method: 'retire', botId: 'bot-1', threadId: 't' }),
     ).toThrow();
+  });
+
+  it('says hello without a thread or a page and carries the entry check number', () => {
+    expect(browserRequest.parse({ ...identity, method: 'hello', botId: 'bot-1' }).method).toBe(
+      'hello',
+    );
+    expect(() =>
+      browserRequest.parse({ ...identity, method: 'hello', threadId: 'thread-1' }),
+    ).toThrow();
+    expect(Number.isInteger(browserEntryCheck) && browserEntryCheck >= 1).toBe(true);
   });
 });

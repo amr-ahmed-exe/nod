@@ -8,7 +8,18 @@ const QUERY_CHARS: usize = 500;
 const MOST_RESULTS: u64 = 10;
 const RESULT_CHARS: usize = 16_000;
 
+#[cfg(test)]
+pub static LOCAL_SERVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 pub fn search(query: &str, count: u64) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(local) = LOCAL_SERVICE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        return search_at(&local, true, query, count);
+    }
     search_at(ENDPOINT, false, query, count)
 }
 
@@ -25,7 +36,7 @@ fn search_at(endpoint: &str, local: bool, query: &str, count: u64) -> Result<Str
         local,
         false,
         Duration::from_secs(6),
-        Duration::from_secs(25),
+        Duration::from_secs(14),
     )
     .map_err(|error| format!("The search service could not be reached: {error}"))?;
     let request = json!({

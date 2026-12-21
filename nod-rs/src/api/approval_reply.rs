@@ -124,18 +124,19 @@ fn turn_window(store: &Store, thread: &str, message_id: &str) -> Option<(String,
 
 pub fn pick(store: &Store, thread: &str, target: &Target) -> Pick {
     let mut cards = pending_cards(store, thread);
+    let pointed = match target {
+        Target::Approval(id) => Some((*id).to_string()),
+        Target::Message(message_id) => store
+            .get("messages", message_id)
+            .map(|message| text(&message, "approvalId"))
+            .filter(|id| !id.is_empty()),
+        Target::Latest => None,
+    };
     match target {
-        Target::Approval(id) => cards.retain(|card| text(card, "id") == *id),
-        Target::Message(message_id)
-            if store
-                .get("messages", message_id)
-                .is_some_and(|message| !text(&message, "approvalId").is_empty()) =>
-        {
-            let card = store
-                .get("messages", message_id)
-                .map(|message| text(&message, "approvalId"));
-            cards.retain(|item| Some(text(item, "id")) == card);
+        _ if pointed.is_some() => {
+            cards.retain(|card| Some(text(card, "id")) == pointed);
         }
+        Target::Approval(_) => {}
         Target::Message(message_id) => {
             let Some((start, end)) = turn_window(store, thread, message_id) else {
                 return Pick::Nothing;
@@ -163,6 +164,9 @@ pub fn pick(store: &Store, thread: &str, target: &Target) -> Pick {
     }
     match cards.len() {
         0 => Pick::Nothing,
+        1 if pointed.is_none() && text(&cards[0], "kind") == super::apps::APPROVED_TOOL_KIND => {
+            Pick::Nothing
+        }
         1 => Pick::One(cards.remove(0)),
         _ => Pick::Several,
     }
@@ -408,6 +412,50 @@ mod tests {
         assert_eq!(decided, vec!["c2:false".to_string()]);
         let (answered, _, _) = run(&store, "yes", &Target::Message("u1"), None);
         assert!(answered.is_none());
+    }
+
+    #[test]
+    fn a_connected_app_card_is_decided_only_by_a_reply_pointed_at_it() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "turns",
+                "t1",
+                &json!({ "id": "t1", "createdAt": "2030-01-01T10:00:00.000Z", "finishedAt": "2030-01-01T10:00:10.000Z" }),
+            )
+            .unwrap();
+        message(&store, "u1", "user", "2030-01-01T10:00:00.000Z", None);
+        message(
+            &store,
+            "a1",
+            "assistant",
+            "2030-01-01T10:00:10.000Z",
+            Some("t1"),
+        );
+        card(&store, "c1", "app_tool", "2030-01-01T10:00:04.000Z");
+        store
+            .put(
+                "messages",
+                "card-message",
+                &json!({
+                    "id": "card-message",
+                    "threadId": THREAD,
+                    "role": "assistant",
+                    "createdAt": "2030-01-01T10:00:04.000Z",
+                    "approvalId": "c1"
+                }),
+            )
+            .unwrap();
+        for target in [Target::Latest, Target::Message("a1")] {
+            for reply in ["yes", "ok", "no", "go on then"] {
+                let (answered, asked, decided) = run(&store, reply, &target, Some(true));
+                assert!(answered.is_none() && asked == 0 && decided.is_empty());
+            }
+        }
+        for target in [Target::Approval("c1"), Target::Message("card-message")] {
+            let (_, _, decided) = run(&store, "yes", &target, None);
+            assert_eq!(decided, vec!["c1:true".to_string()]);
+        }
     }
 
     #[test]

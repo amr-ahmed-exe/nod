@@ -25,13 +25,14 @@ import { attachmentKind, fileSize, fileType, vectorImage } from '../lib/attachme
 import { localPreviewUrl, ownedArtifactUrl } from '../lib/attachment-url';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 import { FileGlyph } from './attachment-glyph';
+import type { Artifact } from '../../shared/contracts';
 import type { ImagePreview } from './attachment-images';
 import { PreviewLoading, PreviewUnavailable } from './attachment-status';
 
 const AttachmentData = lazy(() => import('./attachment-data'));
 const Select = lazy(() => import('./select'));
 const PdfPreview = lazy(() => import('./attachment-pdf'));
-import { FileActions, fileDrag, prepareFile } from './file-actions';
+import { FileActions, fileDrag } from './file-actions';
 import { KeepInPages } from './keep-in-pages';
 import { apiResponse, errorMessage, responseError } from '../lib/api';
 import { Button, Toggle, ToggleGroup } from './ui';
@@ -84,10 +85,7 @@ function ImageView({
           onDetail(`${image.naturalWidth} × ${image.naturalHeight}`);
           setZoomable(!fits(image));
         }}
-        onPointerEnter={(event) => {
-          prepareFile(item);
-          setZoomable(zoomed || !fits(event.currentTarget));
-        }}
+        onPointerEnter={(event) => setZoomable(zoomed || !fits(event.currentTarget))}
         onError={onError}
         onClick={(event) => {
           const image = event.currentTarget;
@@ -145,11 +143,13 @@ const ArtifactView = memo(function ArtifactView({
   mode,
   stage,
   onDetail,
+  onSaved,
 }: {
   item: ImagePreview;
   mode: 'preview' | 'code';
   stage: string;
   onDetail(detail: string): void;
+  onSaved?(artifact: Artifact): void;
 }) {
   const [failed, setFailed] = useState(false);
   const fail = useCallback(() => setFailed(true), []);
@@ -206,7 +206,14 @@ const ArtifactView = memo(function ArtifactView({
     );
   return (
     <Suspense fallback={<PreviewLoading />}>
-      <AttachmentData item={item} kind={kind} mode={mode} stage={stage} onDetail={onDetail} />
+      <AttachmentData
+        item={item}
+        kind={kind}
+        mode={mode}
+        stage={stage}
+        onDetail={onDetail}
+        onSaved={onSaved}
+      />
     </Suspense>
   );
 });
@@ -223,14 +230,28 @@ function RetainedArtifact({
   mode,
   stage,
   report,
+  onSaved,
 }: {
   item: ImagePreview;
   mode: 'preview' | 'code';
   stage: string;
   report(id: string, detail: string): void;
+  onSaved?(previousId: string, artifact: Artifact): void;
 }) {
   const onDetail = useCallback((value: string) => report(item.id, value), [item.id, report]);
-  return <ArtifactView item={item} mode={mode} stage={stage} onDetail={onDetail} />;
+  const handleSaved = useCallback(
+    (artifact: Artifact) => onSaved?.(item.id, artifact),
+    [item.id, onSaved],
+  );
+  return (
+    <ArtifactView
+      item={item}
+      mode={mode}
+      stage={stage}
+      onDetail={onDetail}
+      onSaved={onSaved ? handleSaved : undefined}
+    />
+  );
 }
 
 export default function ArtifactDrawer({
@@ -238,6 +259,7 @@ export default function ArtifactDrawer({
   current,
   onSelect,
   onClose,
+  onSaved,
   visible = true,
 }: {
   visible?: boolean;
@@ -245,6 +267,7 @@ export default function ArtifactDrawer({
   current: ImagePreview;
   onSelect(id: string): void;
   onClose(): void;
+  onSaved?(previousId: string, artifact: Artifact): void;
 }) {
   const root = useRef<HTMLElement>(null);
   const mounted = useRef(false);
@@ -512,7 +535,6 @@ export default function ArtifactDrawer({
             <span
               className="artifact-drawer-glyph"
               draggable={!current.presentation}
-              onPointerEnter={() => !current.presentation && prepareFile(current)}
               onDragStart={(event) => !current.presentation && fileDrag(event, current)}
             >
               <FileGlyph name={current.name} mimeType={current.mimeType ?? ''} />
@@ -634,6 +656,7 @@ export default function ArtifactDrawer({
                 mode={modesByFile.current.get(item.id) ?? 'preview'}
                 stage={stage}
                 report={reportDetail}
+                onSaved={item.readOnly ? undefined : onSaved}
               />
             </div>
           ))}
