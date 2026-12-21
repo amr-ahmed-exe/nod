@@ -321,6 +321,7 @@ export interface ModelConnection {
   status: 'connected' | 'loading' | 'reconnect';
   models: ModelChoice[];
   managed: boolean;
+  demo?: boolean;
   keyEnding?: string;
   issue?: ModelIssue;
 }

@@ -187,6 +187,12 @@ fn account_update(ctx: &Ctx) -> Reply {
         };
         patch.insert("theme".to_string(), json!(canonical));
     }
+    if patch.get("onboardingCompleted") == Some(&json!(true))
+        && !super::onboarding_completed(ctx.store)
+        && !selection_works(&models_view(ctx.store))
+    {
+        return model_required();
+    }
     ctx.store.update_setting("session", &Value::Object(patch));
     ctx.refresh();
     Reply::ok(session_view(ctx.store))
@@ -201,7 +207,14 @@ fn model_setup(ctx: &Ctx) -> Reply {
     if selected.is_some() && selected != Some(super::DEMO_CONNECTION) {
         return Reply::ok(json!({ "ok": true }));
     }
-    Reply::error(409, "Connect an AI provider before continuing.")
+    model_required()
+}
+
+fn model_required() -> Reply {
+    Reply::json(
+        409,
+        json!({ "error": "Connect an AI provider before continuing.", "step": "brain" }),
+    )
 }
 
 fn selection_works(state: &Value) -> bool {
@@ -1336,5 +1349,47 @@ mod tests {
             store.setting("models").unwrap()["selection"]["modelId"],
             "chat"
         );
+    }
+
+    #[test]
+    fn onboarding_cannot_finish_without_a_working_model() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        crate::api::settle_onboarding(&store);
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let finish = || {
+            let ctx = Ctx {
+                method: "PATCH",
+                path: "/api/account",
+                query: &query,
+                body: json!({ "onboardingCompleted": true }),
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: crate::api::OWNER,
+            };
+            handle(&ctx).unwrap()
+        };
+        let refused = finish();
+        assert_eq!(refused.status, 409);
+        assert_eq!(refused.body["step"], "brain");
+        assert!(!crate::api::onboarding_completed(&store));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Mine",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [{ "id": "m", "name": "M", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        assert_eq!(finish().status, 200);
+        assert!(crate::api::onboarding_completed(&store));
     }
 }

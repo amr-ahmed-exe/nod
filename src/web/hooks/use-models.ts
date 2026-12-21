@@ -125,6 +125,7 @@ export function useModels() {
 export function modelReady(models: ModelsResponse | null | undefined) {
   return !!models?.connections.some(
     (connection) =>
+      !connection.demo &&
       connection.id === models.selection?.connectionId &&
       connection.status === 'connected' &&
       connection.models.some(
