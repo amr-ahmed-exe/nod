@@ -187,6 +187,69 @@ struct RoundLimits<'a> {
 
 const NO_TOOLS: &dyn Fn() -> Vec<ToolSpec> = &Vec::new;
 
+const OLD_RESULT_CHARS: usize = 6_000;
+const OLD_RESULT_SLACK: usize = 400;
+
+fn shortened_result(text: &str) -> Option<String> {
+    let total = text.chars().count();
+    if total <= OLD_RESULT_CHARS + OLD_RESULT_SLACK {
+        return None;
+    }
+    let kept: String = text.chars().take(OLD_RESULT_CHARS).collect();
+    Some(format!(
+        "{kept}\n[{} more characters of this earlier result were left out to keep the request small. Call the tool again for the part you need.]",
+        total - OLD_RESULT_CHARS
+    ))
+}
+
+fn shorten_text(value: &mut Value) {
+    if let Some(short) = value.as_str().and_then(shortened_result) {
+        *value = json!(short);
+    }
+}
+
+fn shorten_old_openai_results(messages: &mut [Value]) {
+    for message in messages
+        .iter_mut()
+        .filter(|message| message["role"] == "tool")
+    {
+        shorten_text(&mut message["content"]);
+    }
+}
+
+fn shorten_old_anthropic_results(messages: &mut [Value]) {
+    for message in messages {
+        let Some(blocks) = message["content"].as_array_mut() else {
+            continue;
+        };
+        for block in blocks
+            .iter_mut()
+            .filter(|block| block["type"] == "tool_result")
+        {
+            match &mut block["content"] {
+                Value::Array(parts) => parts
+                    .iter_mut()
+                    .filter(|part| part["type"] == "text")
+                    .for_each(|part| shorten_text(&mut part["text"])),
+                other => shorten_text(other),
+            }
+        }
+    }
+}
+
+fn shorten_old_google_results(contents: &mut [Value]) {
+    for content in contents {
+        let Some(parts) = content["parts"].as_array_mut() else {
+            continue;
+        };
+        for part in parts {
+            if let Some(result) = part.pointer_mut("/functionResponse/response/result") {
+                shorten_text(result);
+            }
+        }
+    }
+}
+
 fn with_added(base: &[Value], added: &[ToolSpec], render: fn(&ToolSpec) -> Value) -> Vec<Value> {
     base.iter()
         .cloned()
@@ -3402,6 +3465,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_openai_results(&mut messages);
         let mut shown = Vec::new();
         for (tc, res) in out.tool_calls.iter().zip(results) {
             let (content, pictures) = crate::images::tool_result_text(&res.content);
@@ -4173,6 +4237,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_anthropic_results(&mut messages);
         let mut result_blocks = Vec::new();
         for (tc, res) in tool_uses.iter().zip(results) {
             result_blocks.push(json!({
@@ -4330,6 +4395,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_google_results(&mut contents);
         let mut resp_parts = Vec::new();
         let mut shown = Vec::new();
         for (fc, res) in fn_calls.iter().zip(results) {
@@ -5715,6 +5781,46 @@ mod tests {
         let results = sent[3]["messages"][2]["content"].as_array().unwrap();
         assert_eq!(results[0]["content"], "ok");
         assert_eq!(results[1]["is_error"], json!(true));
+    }
+
+    #[test]
+    fn an_earlier_big_result_is_cut_once_and_the_newest_stays_whole() {
+        let big = "x".repeat(20_000);
+        let mut openai = vec![
+            json!({ "role": "tool", "tool_call_id": "a", "content": big }),
+            json!({ "role": "tool", "tool_call_id": "b", "content": "short" }),
+        ];
+        shorten_old_openai_results(&mut openai);
+        let cut = openai[0]["content"].as_str().unwrap().to_string();
+        assert!(cut.starts_with(&"x".repeat(OLD_RESULT_CHARS)));
+        assert!(cut.contains("14000 more characters"), "{cut}");
+        assert_eq!(openai[1]["content"], "short");
+        shorten_old_openai_results(&mut openai);
+        assert_eq!(openai[0]["content"], json!(cut));
+
+        let mut anthropic = vec![json!({ "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "a", "content": big },
+            { "type": "tool_result", "tool_use_id": "b", "content": [{ "type": "text", "text": big }] }
+        ] })];
+        shorten_old_anthropic_results(&mut anthropic);
+        for block in anthropic[0]["content"].as_array().unwrap() {
+            let text = block["content"]
+                .as_str()
+                .or_else(|| block["content"][0]["text"].as_str())
+                .unwrap();
+            assert!(text.contains("left out"), "{block}");
+        }
+
+        let mut google = vec![json!({ "role": "user", "parts": [
+            { "functionResponse": { "name": "f", "response": { "result": big, "isError": false } } }
+        ] })];
+        shorten_old_google_results(&mut google);
+        assert!(
+            google[0]["parts"][0]["functionResponse"]["response"]["result"]
+                .as_str()
+                .unwrap()
+                .contains("left out")
+        );
     }
 
     #[test]
