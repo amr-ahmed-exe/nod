@@ -5041,25 +5041,32 @@ where
             super::plan::reminder(turn_id)
         }
     };
-    let outcome = crate::llm::complete_with_followup(
-        store,
-        primary_override,
-        backups_override,
-        system_prompt,
-        history,
-        &tools,
-        MOST_ROUNDS,
-        &mut on_stream,
-        &mut on_calls,
-        || store.exists("stopped-turns", turn_id),
-        |run| {
-            if owner_started {
-                return None;
-            }
-            super::usage::run_pause(store, task_session.then_some(thread), run)
-        },
-        &remind,
-    );
+    let class = if owner_started {
+        crate::rate_gate::Class::Chat
+    } else {
+        crate::rate_gate::Class::Background
+    };
+    let outcome = crate::rate_gate::as_class(class, || {
+        crate::llm::complete_with_followup(
+            store,
+            primary_override,
+            backups_override,
+            system_prompt,
+            history,
+            &tools,
+            MOST_ROUNDS,
+            &mut on_stream,
+            &mut on_calls,
+            || store.exists("stopped-turns", turn_id),
+            |run| {
+                if owner_started {
+                    return None;
+                }
+                super::usage::run_pause(store, task_session.then_some(thread), run)
+            },
+            &remind,
+        )
+    });
     let outcome = match outcome {
         Ok(outcome) => {
             super::procedure::settle_turn(

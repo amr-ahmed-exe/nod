@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(runtime::chrome::host::run(&origin));
     }
     let opts = parse_cli_options().map_err(std::io::Error::other)?;
+    rate_gate::start_clock();
     #[cfg(feature = "desktop")]
     if !opts.headless {
         return desktop_app::run_desktop(&opts).inspect_err(|error| {

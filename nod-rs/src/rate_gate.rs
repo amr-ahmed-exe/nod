@@ -14,6 +14,7 @@ const MARGIN: Duration = if cfg!(test) {
 };
 const MOST_PER_MINUTE: u32 = 600;
 const CHAT_RESERVE: usize = 3;
+const STARTUP_QUIET: Duration = Duration::from_secs(90);
 const LONGEST_STATED_WAIT: Duration = Duration::from_secs(120);
 pub const LONGEST_WAIT: Duration = Duration::from_secs(60);
 pub const SWITCH_AFTER: Duration = Duration::from_secs(8);
@@ -28,6 +29,25 @@ pub enum Class {
 thread_local! {
     static CLASS: Cell<Class> = const { Cell::new(Class::Chat) };
     static ELSEWHERE: Cell<bool> = const { Cell::new(false) };
+}
+
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+pub fn start_clock() {
+    STARTED.get_or_init(Instant::now);
+}
+
+fn quiet_left(class: Class, started: Option<Instant>, now: Instant) -> Duration {
+    match started {
+        Some(started) if class != Class::Chat => {
+            STARTUP_QUIET.saturating_sub(now.saturating_duration_since(started))
+        }
+        _ => Duration::ZERO,
+    }
+}
+
+fn startup_wait(class: Class) -> Duration {
+    quiet_left(class, STARTED.get().copied(), Instant::now())
 }
 
 pub fn elsewhere() -> bool {
@@ -274,7 +294,12 @@ pub fn admit(
         if stopped() {
             return Err(Refusal::Stopped);
         }
-        let verdict = locked().ask(key, class, Instant::now());
+        let quiet = startup_wait(class);
+        let verdict = if quiet.is_zero() {
+            locked().ask(key, class, Instant::now())
+        } else {
+            Verdict::Wait(quiet, None)
+        };
         let Verdict::Wait(wait, limit) = verdict else {
             return Ok(());
         };
@@ -402,6 +427,24 @@ mod tests {
             single.ask("b", Class::Background, start + secs(1)),
             Verdict::Go
         );
+    }
+
+    #[test]
+    fn only_background_and_optional_work_wait_out_the_first_seconds_after_launch() {
+        let start = Instant::now();
+        assert_eq!(
+            quiet_left(Class::Chat, Some(start), start + secs(1)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            quiet_left(Class::Background, Some(start), start + secs(30)),
+            secs(60)
+        );
+        assert_eq!(
+            quiet_left(Class::Optional, Some(start), start + secs(91)),
+            Duration::ZERO
+        );
+        assert_eq!(quiet_left(Class::Background, None, start), Duration::ZERO);
     }
 
     #[test]
