@@ -182,6 +182,43 @@ struct RoundLimits<'a> {
     patience: Option<Duration>,
     pause: &'a dyn Fn(&[RoundUsage]) -> Option<Pause>,
     followup: &'a dyn Fn(&str) -> Option<String>,
+    added: &'a dyn Fn() -> Vec<ToolSpec>,
+}
+
+const NO_TOOLS: &dyn Fn() -> Vec<ToolSpec> = &Vec::new;
+
+fn with_added(base: &[Value], added: &[ToolSpec], render: fn(&ToolSpec) -> Value) -> Vec<Value> {
+    base.iter()
+        .cloned()
+        .chain(added.iter().map(render))
+        .collect()
+}
+
+fn openai_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": normalize_tool_schema(&tool.parameters)
+        }
+    })
+}
+
+fn anthropic_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": normalize_tool_schema(&tool.parameters)
+    })
+}
+
+fn google_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": normalize_tool_schema(&tool.parameters)
+    })
 }
 
 struct Followup<'a> {
@@ -2009,6 +2046,7 @@ fn probe_sight(
             patience: None,
             pause: &|_: &[RoundUsage]| None,
             followup: &|_: &str| None,
+            added: NO_TOOLS,
         };
         let result = run_candidate_with_tools(
             &forced,
@@ -2438,6 +2476,7 @@ where
         stopped,
         pause,
         &|_| None,
+        NO_TOOLS,
     )
 }
 
@@ -2455,6 +2494,7 @@ pub fn complete_with_followup<E, H, S, P>(
     stopped: S,
     pause: P,
     followup: &dyn Fn(&str) -> Option<String>,
+    added: &dyn Fn() -> Vec<ToolSpec>,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
@@ -2584,6 +2624,7 @@ where
                 .then(|| first_word_limit(store.health.limit(store, &health_key))),
             pause: &pause_after,
             followup,
+            added,
         };
         let mut first_word: Option<Duration> = None;
         let mut tool_time = Duration::ZERO;
@@ -3215,19 +3256,7 @@ where
             }
         }
     }
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": normalize_tool_schema(&t.parameters)
-                }
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(openai_tool).collect();
 
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
@@ -3249,10 +3278,11 @@ where
         } else {
             "none"
         };
+        let grown = with_added(&tools_json, &(limits.added)(), openai_tool);
         let round_tools: &[Value] = if choice == "none" && !keeps_tools {
             &[]
         } else {
-            &tools_json
+            &grown
         };
         request.patience = limits
             .patience
@@ -3951,16 +3981,7 @@ where
             json!({ "role": role, "content": anthropic_message_content(text) })
         })
         .collect();
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "input_schema": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(anthropic_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -3993,8 +4014,9 @@ where
                 payload["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
             }
         }
-        if !tools_json.is_empty() {
-            payload["tools"] = Value::Array(tools_json.clone());
+        let grown = with_added(&tools_json, &(limits.added)(), anthropic_tool);
+        if !grown.is_empty() {
+            payload["tools"] = Value::Array(grown);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
                 payload["tool_choice"] = json!({ "type": "none" });
             }
@@ -4191,16 +4213,7 @@ where
 {
     let mut contents: Vec<Value> = crate::images::google_contents(history);
 
-    let decls: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "parameters": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let base_decls: Vec<Value> = tools.iter().map(google_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -4221,6 +4234,7 @@ where
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
         }
+        let decls = with_added(&base_decls, &(limits.added)(), google_tool);
         if !decls.is_empty() {
             payload["tools"] = json!([{ "functionDeclarations": decls }]);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
@@ -5493,6 +5507,7 @@ mod tests {
                     window: 0,
                     patience: None,
                     followup: &|_| None,
+                    added: NO_TOOLS,
                     pause: &|_| None,
                 },
                 &mut spent,
@@ -5678,6 +5693,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -5863,6 +5879,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|spent| {
                     (spent.len() == 2).then(|| Pause {
                         reason: "Limit".to_string(),
@@ -5935,6 +5952,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -6470,6 +6488,7 @@ mod tests {
             window: 0,
             patience: None,
             followup: &|_| None,
+            added: NO_TOOLS,
             pause: &|_| None,
         }
     }

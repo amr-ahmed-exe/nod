@@ -224,3 +224,66 @@ fn an_app_tool_already_offered_stays_in_place_and_the_oldest_leave_first_beyond_
     assert_eq!(full.len(), MOST_APP_TOOLS);
     assert_eq!(full[0], "tool_00");
 }
+
+#[test]
+fn a_tool_is_callable_only_after_tool_search_loads_it_and_the_first_request_stays_small() {
+    let (store, live, handle) = scripted_model(vec![
+        model_call("schedule_list", json!({})),
+        model_call("tool_search", json!({ "names": ["schedule_list"] })),
+        model_call("schedule_list", json!({})),
+        MODEL_DONE.to_string(),
+    ]);
+    let system = bots::build_system_prompt(&store, bots::MAIN_BOT_ID, false);
+    let starter = Starter {
+        owner_started: true,
+        schedule: false,
+    };
+    run_turn(
+        &store,
+        &live,
+        &starter,
+        &system,
+        &[("user".to_string(), "hello".to_string())],
+    );
+    let sent = requests(handle);
+    assert_eq!(sent.len(), 4);
+    let names = |request: &Value| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let first = names(&sent[0]);
+    assert!(first.contains(&"tool_search".to_string()), "{first:?}");
+    assert!(!first.contains(&"schedule_list".to_string()), "{first:?}");
+    assert!(!first.contains(&"browser".to_string()), "{first:?}");
+    assert_eq!(names(&sent[1]), first);
+    assert!(names(&sent[2]).contains(&"schedule_list".to_string()));
+    let size = sent[0]["tools"].to_string().len();
+    assert!(
+        size < 16_000,
+        "{size} characters of tools on the first request"
+    );
+    let refused = text_of(
+        &sent[1]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone(),
+    );
+    assert!(refused.contains("is not loaded yet"), "{refused}");
+    let ran = text_of(
+        &sent[3]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone(),
+    );
+    assert!(!ran.contains("is not loaded yet"), "{ran}");
+    let kept = crate::api::tool_search::kept(&store, "thread-prefix");
+    assert_eq!(kept, ["schedule_list"]);
+}

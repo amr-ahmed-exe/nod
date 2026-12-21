@@ -4046,6 +4046,8 @@ where
     if limited_prompt.is_some() {
         tools.clear();
     }
+    let kept_tools = super::tool_search::kept(store, thread);
+    let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
     let mut connect_cards: Vec<super::manage_apps::Card> = Vec::new();
@@ -4229,11 +4231,18 @@ where
         if limited && let Some(reason) = super::phone_turn::refusal(&req.name, &req.arguments) {
             return Some(tool_error(reason));
         }
-        if !offered.contains(&req.name) {
-            return Some(tool_error(format!(
-                "'{}' is not one of the tools offered in this turn. It did not run.",
-                req.name
-            )));
+        if !offered.contains(&req.name) && !lean.is_loaded(&req.name) {
+            return Some(tool_error(if lean.is_known(&req.name) {
+                format!(
+                    "'{}' is not loaded yet. Call tool_search for it first. It did not run.",
+                    req.name
+                )
+            } else {
+                format!(
+                    "'{}' is not one of the tools offered in this turn. It did not run.",
+                    req.name
+                )
+            }));
         }
         if req.name == "browser"
             && !req.arguments["action"]
@@ -4293,6 +4302,11 @@ where
         };
         let settings_prompt = if phone { "" } else { owner_prompt };
         match req.name.as_str() {
+        super::tool_search::NAME => {
+            let (content, is_error) = lean.load(&req.arguments);
+            super::tool_search::keep(store, thread, &kept_tools, &lean.names());
+            crate::llm::ToolExecResult { content, is_error }
+        }
         "ask_user" if allow_question => ask_question_tool(&pending_question, &req.arguments),
         "task" if task_session => super::task_handoff::call_in_session(&super::task_handoff::Call {
             store,
@@ -5065,6 +5079,7 @@ where
                 super::usage::run_pause(store, task_session.then_some(thread), run)
             },
             &remind,
+            &|| lean.added(),
         )
     });
     let outcome = match outcome {
@@ -5802,6 +5817,7 @@ mod tests {
             }),
         );
         let system = bots::build_system_prompt(&store, bots::MAIN_BOT_ID, false);
+        load_every_tool(&store, "thread-loop", true, true);
         let run = run_agent_with_tools(
             &store,
             &live,
@@ -5915,6 +5931,7 @@ mod tests {
             .unwrap();
         let history = [("user".to_string(), "summarize my mail".to_string())];
 
+        load_every_tool(&store, "thread-owner", true, true);
         run_agent_with_tools(
             &store,
             &live,
@@ -5954,6 +5971,7 @@ mod tests {
             json!({ "connectionId": "app-mail", "tool": "MAIL_SEND_EMAIL", "input": input })
         );
 
+        load_every_tool(&store, "thread-agent", true, true);
         run_agent_with_tools(
             &store,
             &live,
@@ -6058,6 +6076,7 @@ mod tests {
                     &json!({ "id": id, "threadId": "thread-steps", "status": "running", "createdAt": at }),
                 )
                 .unwrap();
+            load_every_tool(&store, "thread-steps", true, true);
             run_agent_with_tools(
                 &store,
                 &live,
@@ -6197,6 +6216,32 @@ mod tests {
         run_scripted(store, live, starter, prompt, false)
     }
 
+    pub(super) fn load_every_tool(
+        store: &Store,
+        thread: &str,
+        owner_started: bool,
+        allow_question: bool,
+    ) {
+        let (catalog, _) = build_turn_tools_focused(
+            store,
+            owner_started,
+            allow_question,
+            bots::MAIN_BOT_ID,
+            None,
+            &[],
+        );
+        let names: Vec<String> = catalog
+            .into_iter()
+            .map(|tool| tool.name)
+            .filter(|name| !name.starts_with("mcp__"))
+            .collect();
+        set_thread_meta(
+            store,
+            thread,
+            json!({ "loadedTools": names, "loadedToolsAt": iso_now() }),
+        );
+    }
+
     fn run_scripted(
         store: &Store,
         live: &Live,
@@ -6225,6 +6270,7 @@ mod tests {
             Starter::Schedule => (true, false),
             Starter::Task => (false, false),
         };
+        load_every_tool(store, thread, owner_started, allow_question);
         let run = run_agent_with_tools(
             store,
             live,
@@ -6647,6 +6693,7 @@ mod tests {
             model_call("workspace_bash", json!({ "command": "echo hello" })),
             MODEL_DONE.to_string(),
         ]);
+        load_every_tool(&store, "thread-script", true, true);
         crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-script");
         store
             .put(
@@ -7060,6 +7107,60 @@ mod tests {
         assert!(!secondary.iter().any(|tool| tool.name == "agent_list"));
     }
 
+    fn tool_chars(tools: &[crate::llm::ToolSpec]) -> usize {
+        tools
+            .iter()
+            .map(|tool| {
+                tool.name.len() + tool.description.len() + tool.parameters.to_string().len()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_plain_turns_first_request_carries_the_core_tools_and_a_small_prompt() {
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        let (all, _) =
+            build_turn_tools_focused(&store, true, true, bots::MAIN_BOT_ID, Some("hello"), &[]);
+        let all_chars = tool_chars(&all);
+        for tool in &all {
+            eprintln!(
+                "TOOL {} {}",
+                tool.name,
+                tool_chars(std::slice::from_ref(tool))
+            );
+        }
+        let (core, lean) = super::super::tool_search::split(all, &[]);
+        let system = bots::build_system_prompt(&store, bots::MAIN_BOT_ID, false);
+        let context = system.split("[CURRENT CONTEXT]").nth(1).map_or(0, str::len);
+        eprintln!(
+            "MEASURE all_tools={all_chars} core_tools={} core_chars={} system_chars={} context_chars={context}",
+            core.len(),
+            tool_chars(&core),
+            system.len() - context,
+        );
+        let names: Vec<&str> = core.iter().map(|tool| tool.name.as_str()).collect();
+        for name in [
+            "present",
+            "web_search",
+            "web_fetch",
+            "memory_read",
+            "task",
+            "tool_search",
+        ] {
+            assert!(names.contains(&name), "{name} missing from {names:?}");
+        }
+        for name in [
+            "browser",
+            "workspace_bash",
+            "schedule_create",
+            "create_page",
+        ] {
+            assert!(!names.contains(&name), "{name} should be loaded on demand");
+            assert!(lean.is_known(name), "{name} should be loadable");
+        }
+    }
+
     #[test]
     fn delegation_requires_the_whole_bot_name_in_the_owner_message() {
         let store = Store::open_in_memory().unwrap();
@@ -7185,6 +7286,7 @@ mod tests {
             &json!({ "id": "m-sec", "botId": sec_id, "area": "about", "path": "about/s2", "text": "SEC_ONLY_FACT secret" }),
         );
 
+        load_every_tool(&store, "test-thread", true, true);
         let res = run_agent_with_tools(
             &store,
             &live,

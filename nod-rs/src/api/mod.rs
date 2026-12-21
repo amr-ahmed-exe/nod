@@ -84,6 +84,7 @@ pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
 mod tool_guard;
+mod tool_search;
 mod totp;
 pub mod traces;
 pub mod trust;
