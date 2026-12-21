@@ -3,6 +3,7 @@ import { Bug } from '../../components/icons';
 import { onboardingSteps, type OnboardingStep } from '../../../shared/onboarding';
 import { NodGlyph } from '../../components/motion';
 import { Button } from '../../components/ui';
+import { RuntimeProgress } from './runtime-progress';
 
 const stepNames: Record<OnboardingStep, string> = {
   welcome: 'Welcome to Nod',
@@ -10,8 +11,6 @@ const stepNames: Record<OnboardingStep, string> = {
   email: 'Connect your email',
   brain: 'Connect an AI provider',
   notifications: 'Notifications',
-  privacy: 'Help improve Nod',
-  join: 'Stay up to date',
 };
 
 export function OnboardingFrame({
@@ -69,6 +68,7 @@ export function OnboardingFrame({
           </div>
         </header>
       )}
+      {!welcome && <RuntimeProgress />}
       <main className="ob-main" ref={mainRef} tabIndex={-1} aria-label={stepNames[step]}>
         {children}
       </main>

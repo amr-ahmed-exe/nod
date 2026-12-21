@@ -90,10 +90,31 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-bottom: var(--ob-navigation-height);
-  padding: 16px 24px;
+  padding: 0 24px 8px;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
+}
+.ob-runtime-bar {
+  width: 120px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+}
+.ob-runtime-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 300ms ease;
+}
+.ob-runtime[dir='rtl'] .ob-runtime-bar > span {
+  margin-inline-start: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-runtime-bar > span {
+    transition: none;
+  }
 }
 .ob-step {
   display: flex;

@@ -365,9 +365,6 @@ function AuthenticatedApp({
           <Onboarding
             user={session.user!}
             onFeedback={openFeedback}
-            usageShared={Boolean(session.analytics?.enabled)}
-            traces={account.traces}
-            onTraces={account.onTraces}
             onComplete={async () => {
               setFinishingOnboarding(true);
               await finishOnboarding(session.settings!.onboardingCompleted, () =>

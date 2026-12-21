@@ -75,5 +75,8 @@
   "handoff.spending": "واقف عند حد المصروفات.",
   "handoff.return": "رجّع لـ Nod",
   "handoff.returning": "برجّع…",
-  "handoff.larger": "متصفح Nod مفتوح في عرض أكبر."
+  "handoff.larger": "متصفح Nod مفتوح في عرض أكبر.",
+  "setup.runtime_preparing": "بنجهّز الكمبيوتر الخاص بك في الخلفية",
+  "setup.runtime_left": "فاضل حوالي {minutes} دقيقة",
+  "setup.runtime_ready": "الكمبيوتر الخاص بك جاهز"
 }

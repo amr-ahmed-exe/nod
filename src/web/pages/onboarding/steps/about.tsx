@@ -229,7 +229,7 @@ function Reply({ text, onEdit, disabled }: { text: string; onEdit(): void; disab
   );
 }
 
-export function About({ arrived, quiet, onNext, onBack, usageShared }: StepProps) {
+export function About({ arrived, quiet, onNext, onBack }: StepProps) {
   const [restored] = useState(restore);
   const [state, setState] = useState<State>(() => restored ?? fresh);
   const [typing, setTyping] = useState(false);
@@ -478,8 +478,6 @@ export function About({ arrived, quiet, onNext, onBack, usageShared }: StepProps
             ? [
                 <Bubble>
                   <strong>Tell me a bit about yourself so I can help from day one.</strong>
-                  {usageShared &&
-                    ' I also share your answers with the Nod team to improve Nod. You can turn that off in Settings.'}
                 </Bubble>,
               ]
             : []),

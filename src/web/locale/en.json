@@ -81,5 +81,8 @@
   "handoff.spending": "Paused at the spending limit.",
   "handoff.return": "Return to Nod",
   "handoff.returning": "Returning…",
-  "handoff.larger": "Nod's browser is open in a larger view."
+  "handoff.larger": "Nod's browser is open in a larger view.",
+  "setup.runtime_preparing": "Preparing your private computer in the background",
+  "setup.runtime_left": "about {minutes} min left",
+  "setup.runtime_ready": "Your private computer is ready"
 }

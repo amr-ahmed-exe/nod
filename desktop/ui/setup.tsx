@@ -54,12 +54,13 @@ type Preferences = {
   resolvedTheme?: ResolvedTheme;
 };
 
-type WelcomeChoice = { usageData: boolean; continued: boolean };
+type WelcomeChoice = { continued: boolean };
 
 type Desktop = StartupFeedbackDesktop & {
   ready?(): Promise<void>;
   getSettings(): Promise<{ welcome?: WelcomeChoice }>;
   saveSettings(change: { welcome: WelcomeChoice }): Promise<{ welcome?: WelcomeChoice }>;
+  beginOnboarding(): Promise<Status>;
   status(): Promise<Status>;
   getPreferences(): Promise<Preferences>;
   getConnection(): Promise<{ url: string }>;
@@ -297,7 +298,6 @@ function ConnectionSetup() {
     </>
   );
 }
-
 function Startup() {
   const [status, setStatus] = useState<Status>(() =>
     !desktop
@@ -306,23 +306,11 @@ function Startup() {
         ? { phase: 'starting', unlockingKeys: true, platform: parameters.get('unlocking')! }
         : { phase: 'preparing' },
   );
-  const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [reportError, setReportError] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const [welcome, setWelcome] = useState<WelcomeChoice | null>(null);
-  const currentWelcome = useRef<WelcomeChoice | null>(null);
-  const localChoiceSaved = useRef(false);
-  const [welcomeStep, setWelcomeStep] = useState<'welcome' | 'waiting'>('welcome');
-  const [handingOff, setHandingOff] = useState(false);
-  const [welcomeError, setWelcomeError] = useState('');
-  const pending = useRef(false);
   const recoveryPending = useRef(false);
-
-  function acceptWelcome(choice: WelcomeChoice) {
-    currentWelcome.current = choice;
-    setWelcome(choice);
-  }
 
   useEffect(() => {
     if (!desktop) return;
@@ -346,11 +334,7 @@ function Startup() {
       .then(([preferences, settings]) => {
         if (!active) return;
         applyPreferences(preferences);
-        if (firstSetup) {
-          localChoiceSaved.current = Boolean(settings.welcome);
-          acceptWelcome(settings.welcome ?? { usageData: true, continued: false });
-          void desktop.warmup?.().catch(() => {});
-        }
+        if (firstSetup) setWelcome({ continued: settings.welcome?.continued === true });
       })
       .catch(() => {
         if (active) setSettingsError('Your saved settings could not be opened. Try again.');
@@ -361,16 +345,6 @@ function Startup() {
       stopPreferences?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (
-      welcomeStep !== 'waiting' ||
-      !status.engineReady ||
-      currentWelcome.current?.continued !== false
-    )
-      return;
-    void saveWelcome({ ...currentWelcome.current, continued: true }).catch(() => {});
-  }, [welcomeStep, status.engineReady]);
 
   async function run(action: () => Promise<Status | void>) {
     if (recoveryPending.current) return;
@@ -392,30 +366,6 @@ function Startup() {
     }
   }
 
-  async function saveWelcome(choice: WelcomeChoice) {
-    if (!desktop || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setWelcomeError('');
-    if (choice.continued) setHandingOff(true);
-    try {
-      const saved = await desktop.saveSettings({ welcome: choice });
-      localChoiceSaved.current = true;
-      acceptWelcome(saved.welcome ?? choice);
-      if (choice.continued) await desktop.prepare();
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : 'Your choice could not be saved. Try again.';
-      setHandingOff(false);
-      setWelcomeError(message);
-      if (choice.continued) setStatus({ phase: 'error', error: message });
-      throw cause;
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
   if (status.phase === 'updating')
     return (
       <>
@@ -431,17 +381,7 @@ function Startup() {
       </>
     );
 
-  if (
-    firstSetup &&
-    welcome &&
-    welcomeStep !== 'waiting' &&
-    (!welcome.continued ||
-      (handingOff &&
-        status.engineReady &&
-        status.phase !== 'error' &&
-        status.runtime?.phase !== 'error' &&
-        !status.windowError))
-  )
+  if (firstSetup && welcome && !welcome.continued)
     return (
       <>
         <>
@@ -449,7 +389,7 @@ function Startup() {
           <DesktopResizeEdges />
         </>
         <OnboardingFrame
-          step={welcomeStep}
+          step="welcome"
           footer={
             <>
               <button
@@ -463,29 +403,21 @@ function Startup() {
             </>
           }
         >
-          <div className="ob-screen" inert={busy && !handingOff} aria-busy={busy || handingOff}>
+          <div className="ob-screen" inert={recovering} aria-busy={recovering}>
             <Welcome
               local
               note={false}
-              usageShared={welcome.usageData}
-              traces={{ enabled: false, onChange: () => Promise.resolve() }}
               arrived="forward"
               onBack={() => {}}
               onNext={() =>
                 void run(async () => {
-                  if (!currentWelcome.current) return;
-                  await saveWelcome({ ...currentWelcome.current, continued: false });
-                  setWelcomeStep('waiting');
-                  return desktop?.prepare();
+                  const value = await desktop?.beginOnboarding();
+                  setWelcome({ continued: true });
+                  return value;
                 })
               }
             />
           </div>
-          {welcomeError && (
-            <p className="ob-native-error" role="alert">
-              {welcomeError}
-            </p>
-          )}
         </OnboardingFrame>
       </>
     );
@@ -505,7 +437,7 @@ function Startup() {
       ? runtime
       : status;
   const unlocking = status.unlockingKeys && !failure;
-  const working = busy || recovering;
+  const working = recovering;
   const localUnsupported = Boolean(failure?.unsupported || runtime?.unsupported);
   const error =
     !working && failure
@@ -547,13 +479,9 @@ function Startup() {
           desktop.getSettings(),
         ]);
         applyPreferences(preferences);
-        if (firstSetup) {
-          localChoiceSaved.current = Boolean(settings.welcome);
-          acceptWelcome(settings.welcome ?? { usageData: true, continued: false });
-        }
+        if (firstSetup) setWelcome({ continued: settings.welcome?.continued === true });
         setSettingsError('');
       }
-      if (firstSetup && !localChoiceSaved.current) return;
       return desktop.prepare({ retry: true });
     });
 
