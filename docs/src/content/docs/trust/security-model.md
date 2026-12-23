@@ -62,7 +62,8 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A screenshot shows the page as it was at that moment. An arbitrary secret the model didn't already know can still appear in page text or a screenshot.
 - The browser arrives with no cookie jar of yours and with no Vault value. A site that needs a session is signed in with a saved login or by you, through a [handoff](/use/browser/#hand-the-browser-to-you).
 - A handoff gives you the private browser for one step. What you do there goes only to the page. The model gets a snapshot afterwards, and the note that resumes it is Nod's own, never your words. It works only in work you started in the app, and it ends when you return the browser, cancel, press Stop, send a message, start a new chat or after 30 minutes. Nod never solves or bypasses a CAPTCHA.
-- Each mutation asks for one attempt: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
+- Each mutation asks for one attempt: `click`, `click_at`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
+- `click_at` clicks a position on the last screenshot. Its card is allowed only in a Nod client and comes with that screenshot, marked. It is refused without such a screenshot, on a sign-in or handoff page, on a page where a card was filled, and when the address, window size or scroll position changed.
 - The container has its own profile volume. Each bot has its own profile; this build has no saved-session action.
 - A file saved from a download goes to the chat workspace under `attachments/` as outside content and private data, at most 32 MiB, with a safe name and no execute permission. A download control and an upload each wait on a card; an upload card pins the file by its SHA-256 hash and sends nothing if the file changed. A scheduled or background run can download from an address but can't click a download control or upload.
 
@@ -77,6 +78,12 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Using [your ego lite browser](/connect/ego-lite/) is off until you turn it on, and is offered only in work you start in chat in the Windows desktop app.
 - The model never writes code for it. Nod runs one fixed script and passes each step as checked data.
 - The first visit to each site and every change wait on a card. Page text is outside and private content, and passwords, codes and cards are removed.
+
+### OpenCode chat copy
+
+- With [OpenCode as the chat model](/connect/models/#chat-with-opencode), the program keeps its own copy of the messages it was sent and answered, in `opencode-chat` inside Nod's data folder.
+- `/clear` and a new chat delete that chat's copy through the program. Its database can keep the freed bytes until it reuses them. If the program can't delete it, Nod tries again before the next OpenCode reply.
+- Removing the OpenCode connection deletes the program's whole data folder there. **Remove all data** and uninstalling delete it with the rest of Nod's data.
 
 ### Tools on your computer
 

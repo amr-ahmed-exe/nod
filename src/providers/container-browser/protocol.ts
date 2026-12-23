@@ -193,8 +193,10 @@ export const browserRequest = z.discriminatedUnion('method', [
       method: z.literal('screenshot'),
       threadId: thread,
       input: z
-        .object({ format: z.enum(['png', 'jpeg']) })
-        .strict()
+        .union([
+          z.object({ format: z.enum(['png', 'jpeg']) }).strict(),
+          z.object({ marks: z.literal(true) }).strict(),
+        ])
         .optional(),
     })
     .strict(),

@@ -13,8 +13,21 @@ pub struct Saved {
     pub at: String,
 }
 
+fn rows(store: &Store, thread: Option<&str>) -> Vec<Value> {
+    match thread {
+        Some(thread) => store.matching_field(COLLECTION, "threadId", &[thread.to_string()]),
+        None => store.all(COLLECTION),
+    }
+}
+
+fn is_gone(row: &Value) -> bool {
+    row["gone"] == json!(true)
+}
+
 pub fn load(store: &Store, thread: &str) -> Option<Saved> {
-    let row = store.get(COLLECTION, thread)?;
+    let row = rows(store, Some(thread))
+        .into_iter()
+        .find(|row| !is_gone(row) && row["sent"] != json!(""))?;
     let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
     Some(Saved {
         session: text("sessionId")?,
@@ -24,18 +37,65 @@ pub fn load(store: &Store, thread: &str) -> Option<Saved> {
     })
 }
 
-pub fn save(store: &Store, thread: &str, saved: &Saved) {
-    let row = json!({
+fn row(thread: &str, saved: &Saved) -> Value {
+    json!({
         "owner": crate::api::OWNER,
         "threadId": thread,
         "sessionId": saved.session,
         "sent": saved.sent,
         "cost": saved.cost,
         "at": saved.at,
-    });
-    if let Err(error) = store.put(COLLECTION, thread, &row) {
+        "gone": false,
+    })
+}
+
+pub fn opened(store: &Store, thread: &str, session: &str) {
+    forget(store, Some(thread));
+    let new = Saved {
+        session: session.to_string(),
+        sent: String::new(),
+        cost: 0.0,
+        at: String::new(),
+    };
+    if let Err(error) = store.put(COLLECTION, session, &row(thread, &new)) {
         eprintln!("Could not remember the OpenCode session of this chat: {error}");
     }
+}
+
+pub fn save(store: &Store, thread: &str, saved: &Saved) {
+    let kept = store.transition_doc_tx(COLLECTION, &saved.session, |current| {
+        Ok((!is_gone(current)).then(|| row(thread, saved)))
+    });
+    if let Err((_, error)) = kept {
+        eprintln!("Could not remember the OpenCode session of this chat: {error}");
+    }
+}
+
+pub fn forget(store: &Store, thread: Option<&str>) -> bool {
+    let live: Vec<Value> = rows(store, thread)
+        .into_iter()
+        .filter(|row| !is_gone(row))
+        .collect();
+    for mut row in live.iter().cloned() {
+        row["gone"] = json!(true);
+        let id = row["sessionId"].as_str().unwrap_or_default().to_string();
+        if let Err(error) = store.put(COLLECTION, &id, &row) {
+            eprintln!("Could not mark an OpenCode session for deletion: {error}");
+        }
+    }
+    !live.is_empty()
+}
+
+pub fn gone(store: &Store) -> Vec<String> {
+    rows(store, None)
+        .iter()
+        .filter(|row| is_gone(row))
+        .filter_map(|row| row["sessionId"].as_str().map(str::to_string))
+        .collect()
+}
+
+pub fn erase(store: &Store, session: &str) {
+    store.delete(COLLECTION, session);
 }
 
 pub fn fingerprint(message: &str) -> String {

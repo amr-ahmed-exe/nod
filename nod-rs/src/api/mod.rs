@@ -78,6 +78,7 @@ mod result_bounds;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;
+mod screen_point;
 #[cfg(test)]
 mod script_model;
 mod secret_words;

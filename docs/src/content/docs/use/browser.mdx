@@ -17,7 +17,7 @@ These steps run directly:
 - Read the page as text and inspect its controls.
 - Scroll, wait for text or a page state, and go back, forward or reload.
 - List open tabs and switch between them. A popup the page opens, such as a sign-in window, is followed until it closes.
-- Attach a PNG screenshot of the page to the chat.
+- Attach a PNG screenshot of the page to the chat. Numbered labels on it mark the page's controls, so a model that sees pictures can tell them apart. Nod reads the page as text first and looks at a picture only when the text is not enough.
 
 Ask for a snapshot when you want Nod to go back over the whole page. A ref such as `@e5` belongs to the snapshot that produced it; after the page changes, Nod takes a fresh snapshot before using a ref.
 
@@ -26,6 +26,7 @@ Ask for a snapshot when you want Nod to go back over the whole page. A ref such 
 A step that could send, submit, save or change something always asks you first:
 
 - Click or hover a control.
+- Click a position on the last screenshot, for something without a control, such as a spot on a map or a drawing. The card shows the screenshot with the spot marked.
 - Fill or type into a field.
 - Press a key or key combination.
 - Choose an option, tick a box or clear a box.
@@ -34,6 +35,8 @@ A step that could send, submit, save or change something always asks you first:
 - Accept or dismiss a page dialog. Opening another address first dismisses a dialog still open on the page being left, so a leftover dialog never blocks it.
 
 The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
+
+Nod refuses to click a position before it has taken a screenshot, on a sign-in or handoff page, on a page where a card was filled, in scheduled work, or after the page moved or scrolled. A private browser installed by an older version gives a screenshot without labels or positions; reinstalling the private computer from Setup updates it.
 
 For your own account data, such as mail, pull requests or a calendar, Nod uses a connected app or MCP account first, even when you name the website. If none is connected, it sends the connect link; in scheduled work it says the service needs connecting. Nod uses a website only after a definite app failure, an empty search for the service or your own choice, with the same account and scope.
 

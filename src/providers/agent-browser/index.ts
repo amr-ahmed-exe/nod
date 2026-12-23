@@ -2392,6 +2392,7 @@ export function createAgentBrowserComputer(options: {
     dialog?: string,
   ) {
     const details = step.action ? await stepControls(state, step) : undefined;
+    const view = step.x !== undefined && !dialog ? await viewOf(state) : undefined;
     const target = createHmac('sha256', targetKey)
       .update(
         JSON.stringify({
@@ -2400,10 +2401,11 @@ export function createAgentBrowserComputer(options: {
           action: step.action,
           key: step.key,
           details,
+          view,
         }),
       )
       .digest('hex');
-    return { target, details };
+    return { target, details, view };
   }
 
   async function onTarget(
@@ -2476,7 +2478,7 @@ export function createAgentBrowserComputer(options: {
       const dialog = answersDialog(step?.action) ? await openDialog(state) : undefined;
       const url = dialog ? await dialogPageUrl(state) : await currentUrl(state);
       const page = { origin: browserUrl(url).origin, url: redactBrowserUrl(url, state.secrets) };
-      const { target, details } = await targetDetails(
+      const { target, details, view } = await targetDetails(
         state,
         step ?? ({ action: 'snapshot' } as BrowserAction),
         url,
@@ -2487,6 +2489,7 @@ export function createAgentBrowserComputer(options: {
       return {
         ...page,
         target,
+        ...(view ? { view: { url: page.url, ...view } } : {}),
         ...(details?.controls ? { controls: details.controls } : {}),
         ...(submits
           ? {
@@ -2655,6 +2658,7 @@ export function createAgentBrowserComputer(options: {
     state: BrowserState,
     signal?: AbortSignal,
     format: 'png' | 'jpeg' = 'png',
+    annotate = false,
   ): Promise<Buffer> {
     if (state.saved.navigationFailed) throw new BrowserActionError('browser_navigation_failed');
     await currentUrl(state, signal);
@@ -2670,7 +2674,7 @@ export function createAgentBrowserComputer(options: {
           action: 'screenshot',
           path,
           fullPage: false,
-          annotate: false,
+          annotate,
           ...(jpeg && { format: 'jpeg', quality: 60 }),
         },
         { signal },
@@ -2683,7 +2687,7 @@ export function createAgentBrowserComputer(options: {
       await devtools?.mask(false).catch(() => {});
       devtools?.close();
     }
-    if (jpeg) {
+    if (jpeg || annotate) {
       await chmod(path, 0o600);
       const frame = await readFile(path).finally(() => rm(path, { force: true }));
       if (!frame.length) throw new Error('The browser screenshot is empty.');
@@ -2952,6 +2956,28 @@ export function createAgentBrowserComputer(options: {
     });
   }
 
+  async function viewOf(state: BrowserState, signal?: AbortSignal) {
+    const [w, h, sx, sy] = z
+      .tuple([z.number(), z.number(), z.number(), z.number()])
+      .parse(
+        await evaluate(state, '[innerWidth, innerHeight, scrollX, scrollY]', signal, {
+          readOnly: true,
+        }),
+      );
+    return { w, h, sx, sy };
+  }
+
+  async function markedScreenshot(id: string, signal?: AbortSignal) {
+    const state = browsers.get(threadIdentity(id));
+    if (!state?.started) return null;
+    if (state.injecting) throw new BrowserLockedError();
+    return serialize(state, async () => {
+      const { url } = await observe(state, signal);
+      const image = await captureScreen(state, signal, 'png', true);
+      return { image, view: { url, ...(await viewOf(state, signal)) } };
+    });
+  }
+
   function releaseGroup(group: ProfileGroup) {
     if (disposed || [...browsers.values()].some((entry) => entry.group === group)) return;
     group.closing ??= (async () => {
@@ -3065,6 +3091,7 @@ export function createAgentBrowserComputer(options: {
     cardDestinations: tracked(cardDestinations),
     checkoutImage: tracked(checkoutImage),
     currentPage: tracked(currentPage),
+    markedScreenshot: tracked(markedScreenshot),
     signInMethods: tracked(signInMethods),
     selectSignInMethod: tracked(selectSignInMethod),
     hold: tracked(hold),

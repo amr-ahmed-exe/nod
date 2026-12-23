@@ -32,6 +32,10 @@ pub fn clear_secret_screen(store: &Store, thread: &str) {
     }
 }
 
+pub fn secret_screen(store: &Store, thread: &str) -> bool {
+    store.exists(SCREENS, thread)
+}
+
 pub fn screen_for_model(store: &Store, thread: &str, result: &mut ToolExecResult) {
     if store.exists(SCREENS, thread) {
         if !result.is_error {

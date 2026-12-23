@@ -81,6 +81,11 @@ async function dispatch(
       return computer.upload(request.threadId, { ...input, bytes: await upload }, signal);
     }
     case 'screenshot': {
+      if (request.input && 'marks' in request.input) {
+        const shot = await computer.markedScreenshot?.(request.threadId, signal);
+        if (shot && shot.image.length > imageBytes) throw new Error();
+        return shot ? { ...shot, image: shot.image.toString('base64') } : null;
+      }
       const image = await computer.screenshot(request.threadId, signal, request.input?.format);
       if (image && image.length > imageBytes) throw new Error();
       return image?.toString('base64') ?? null;

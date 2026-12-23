@@ -751,7 +751,7 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
         ("DELETE", None) => {
             super::chatgpt_plan::forget(ctx.store, &id);
             if text(&connection, "provider") == crate::opencode::PROVIDER {
-                crate::opencode::close();
+                crate::opencode::remove(ctx.store);
             }
             let kept: Vec<Value> = connections
                 .into_iter()
