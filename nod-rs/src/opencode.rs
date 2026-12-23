@@ -43,6 +43,7 @@ const LIST_LIMIT: Duration = Duration::from_secs(90);
 const ADMIN_LIMIT: Duration = Duration::from_secs(60);
 const OUTPUT_CAP: usize = 32 * 1024 * 1024;
 const RESULT_LIMIT: usize = 1024 * 1024;
+const OTHERS_NAMED: usize = 8;
 const REASON_CHARS: usize = 1_500;
 const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
     ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
@@ -622,6 +623,28 @@ fn choose(
     Ok(())
 }
 
+fn other_models(store: &Store, chosen: &str) -> String {
+    let state = crate::api::models_state(store);
+    let names: Vec<&str> = state["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|connection| connection["provider"] == PROVIDER)
+        .filter_map(|connection| connection["models"].as_array())
+        .flatten()
+        .filter(|model| model["id"] != chosen)
+        .filter_map(|model| model["name"].as_str())
+        .take(OTHERS_NAMED)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nOther OpenCode models you can pick in Settings > Models: {}.",
+        names.join(", ")
+    )
+}
+
 fn stream_error(line: &str, session: &str) -> Option<String> {
     if !line.contains("level=ERROR")
         || !line.contains("message=\"stream error\"")
@@ -642,6 +665,7 @@ struct Heard {
     cost: Option<f64>,
     refused: Option<String>,
     used_tools: bool,
+    reported: bool,
     first: Option<Instant>,
     tools: Duration,
 }
@@ -932,6 +956,7 @@ where
         cost: None,
         refused: None,
         used_tools: false,
+        reported: false,
         first: None,
         tools: Duration::ZERO,
     };
@@ -960,6 +985,11 @@ where
     let failed = |mut failure: Failure| {
         failure.acted = heard.calls > 0;
         failure.emitted = !heard.text.is_empty();
+        if heard.reported {
+            failure
+                .message
+                .push_str(&other_models(chat.store, turn.model));
+        }
         failure
     };
     let result = result.map_err(failed)?;
@@ -1039,6 +1069,7 @@ where
             None
         };
         if let Some(failure) = trouble {
+            heard.reported = provider.is_some() && !failure.stopped;
             if !cancel(program, session, prompt) {
                 program.client.kill();
             }
@@ -1050,6 +1081,7 @@ where
                     if message["id"] != json!(prompt) {
                         continue;
                     }
+                    heard.reported = message.get("error").is_some();
                     return match message.get("error") {
                         Some(error) => Err(Failure::new(clean(
                             &format!("OpenCode failed: {}", error_words(error)),
@@ -1304,7 +1336,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{fake, missing};
+    use super::test_support::{connect, fake, missing};
     use super::*;
 
     struct Ran {
@@ -1484,7 +1516,16 @@ mod tests {
         let password = report["env"]["OPENCODE_SERVER_PASSWORD"].as_str().unwrap();
         assert!(password.len() >= 24);
 
+        connect(&store);
+        let mut models = store.setting("models").unwrap();
+        models["connections"][0]["models"] = json!([
+            { "id": "opencode/one", "name": "One" },
+            { "id": "opencode/two", "name": "Two" }
+        ]);
+        store.set_setting("models", &models);
         let limited = said(&store, "limited");
+        assert!(limited.contains("pick in Settings > Models: "), "{limited}");
+        assert!(limited.ends_with("One."), "{limited}");
         assert!(
             limited.contains("answered: Free usage limit reached."),
             "{limited}"

@@ -271,7 +271,7 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 - All of OpenCode's own tools are turned off, including reading files. It works in an empty folder of its own, and a permission request from it is refused.
 - The program keeps its own copy of each chat it answered. Clearing the chat with `/clear` or starting a new one deletes that copy, and removing the connection deletes all of them. See [where it is kept](/trust/security-model/#opencode-chat-copy).
 - Usage records count every step of a reply. When a reply stops or fails, the numbers the service never reported, such as those of a step cut off midway, are missing.
-- It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions and settings are not read or changed. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
+- It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions and settings are not read or changed. Neither is your sign-in, so Nod's copy can reach a limit while your own OpenCode still answers. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
 - Nod reaches the free models only through the program. It never calls their address itself or reads OpenCode's keys.
 - Nod gives it a short instruction of its own, not Nod's full instructions. Each chat keeps one OpenCode session, so a new message sends only what is new. A new session gets the recent part of that chat, unless the chat has read private data.
 
@@ -279,7 +279,7 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 Your messages, the pictures you attach and the pages it reads go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
 
-The free service has limits of its own. When it refuses a request, the chat shows its reason and Nod stops the reply instead of waiting through the program's retries. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
+The free service has limits of its own. When it refuses a request, the chat shows its reason and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
 
 ## Switch and manage connections
 
