@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
-import { taskHeadline } from '../../shared/task-status';
+import { taskHeadline } from '../lib/task-status';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { ScheduleDetail, ScheduleRow } from '../pages/schedule';

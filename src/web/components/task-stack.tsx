@@ -4,6 +4,7 @@ import { BotAvatar } from './bot-avatar';
 import { ArrowDown } from 'lucide-react';
 import { parseClayAvatar } from '../../shared/clay-avatar';
 import type { Task } from '../../shared/contracts';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const started = (task: Task) => task.status === 'queued' || task.status === 'working';
 
@@ -16,6 +17,7 @@ export function TaskChip({
   running: boolean;
   answerId?: string;
 }) {
+  useInterfaceLanguage();
   const botId = useContext(ChatBot);
   const assigned = useContext(ChatBots).find((b) => b.id === task.botId);
   const delegated = !botId && task.delegation;
@@ -35,31 +37,31 @@ export function TaskChip({
             : 'idle';
   const kicker =
     task.status === 'needs_you'
-      ? 'Needs you'
+      ? uiText('common.needs_you')
       : task.status === 'failed'
-        ? 'Task failed'
+        ? uiText('common.task_failed')
         : inStack
           ? started(task)
-            ? 'Task running'
-            : 'Finishing'
+            ? uiText('common.task_running')
+            : uiText('common.finishing')
           : task.status === 'done'
-            ? 'Task done'
+            ? uiText('common.task_done')
             : task.status === 'cancelled'
-              ? 'Task stopped'
-              : 'Task waiting';
+              ? uiText('common.task_stopped')
+              : uiText('common.task_waiting');
   const action =
     delegated && task.status !== 'done'
       ? task.status === 'needs_you'
         ? task.browserHandoff
-          ? 'Open'
-          : 'Reply'
-        : 'Details'
+          ? uiText('common.open')
+          : uiText('common.reply')
+        : uiText('common.details_2')
       : inStack
         ? task.status === 'needs_you'
-          ? 'Reply'
-          : 'Show'
+          ? uiText('common.reply')
+          : uiText('common.show_2')
         : task.status === 'done' && doneTarget
-          ? 'See answer'
+          ? uiText('common.see_answer')
           : null;
   const link = (taskId: string | null) =>
     window.dispatchEvent(new CustomEvent('nod:hover-task', { detail: { taskId } }));
@@ -90,7 +92,7 @@ export function TaskChip({
         type="button"
         onClick={() => focusMessage(task.delegation!.messageId)}
       >
-        From Nod · Show request
+        {uiText('work.from_nod_show_request')}
       </button>
     );
   const chip = {

@@ -61,9 +61,7 @@ export function MicrophonePicker({
     restoreFocus: () => !currentlyDisabled.current,
     onOpened(popup) {
       focusMenuItem(
-        popup.querySelector<HTMLElement>(
-          '[aria-checked="true"], [aria-label="Allow microphone access"]',
-        ),
+        popup.querySelector<HTMLElement>('[aria-checked="true"], [data-allow-microphone]'),
       );
       if (microphoneAccess && (!recorder.microphoneId || selected)) awaitSelected.current = false;
     },
@@ -155,6 +153,7 @@ export function MicrophonePicker({
           ))}
           {!microphoneAccess && (
             <ActionMenuItem
+              data-allow-microphone
               aria-label={uiText('voice.allow_microphone_access')}
               aria-disabled={recorder.discovering}
               onClick={() => {

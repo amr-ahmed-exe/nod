@@ -669,7 +669,7 @@ function AdvancedRow({ bot }: { bot: Bot }) {
         onClick={() => setEditing(true)}
       >
         <span>{uiText('bots.memory_apps_and_skills')}</span>
-        <span className="panel-row-value">{mode?.label}</span>
+        <span className="panel-row-value">{mode && uiText(`bots.memory_${mode.id}`)}</span>
         <ChevronRight size={14} aria-hidden="true" className="panel-row-icon" />
       </button>
       {editing && <AdvancedDialog bot={bot} onClose={() => setEditing(false)} />}
@@ -728,8 +728,8 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
                   checked={memoryMode === item.id}
                   onChange={() => setMemoryMode(item.id)}
                 />
-                <span>{item.label}</span>
-                <span className="panel-row-value">{item.hint}</span>
+                <span>{uiText(`bots.memory_${item.id}`)}</span>
+                <span className="panel-row-value">{uiText(`bots.memory_${item.id}_hint`)}</span>
               </label>
             ))}
           </fieldset>

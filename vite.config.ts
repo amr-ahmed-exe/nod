@@ -171,7 +171,7 @@ export default defineConfig({
             { name: 'theme', test: /theme\.css$/ },
             {
               name: 'chat-common',
-              test: /[\\/]web[\\/]lib[\\/](?:chat-draft|attachment-url|opening|plain-draft|safe-link|connection-url|ui-preferences)\.ts$/,
+              test: /[\\/]web[\\/]lib[\\/](?:chat-draft|attachment-url|language-store|opening|plain-draft|safe-link|connection-url|ui-preferences)\.ts$/,
             },
             { name: 'startup', test: /[\\/]web[\\/]main\.tsx$/ },
             {

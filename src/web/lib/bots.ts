@@ -2,6 +2,7 @@ import { createContext } from 'react';
 import type { Activity } from '../../shared/contracts';
 import type { Bot } from '../../shared/bots';
 import { plainText } from '../../shared/plain-text';
+import { uiText } from './chat-language';
 
 export type { Bot };
 
@@ -39,10 +40,13 @@ export function botActivity(activity: Activity[] | undefined, id: string) {
 }
 
 export function botLine(bot: Bot) {
-  if (bot.status === 'needs_you' && bot.question) return `Needs you: ${plainText(bot.question)}`;
+  if (bot.status === 'needs_you' && bot.question)
+    return uiText('bots.needs_you', { question: plainText(bot.question) });
   const last = bot.lastMessage;
-  if (!last) return bot.job || 'No messages yet';
-  return last.from === 'owner' ? `You: ${plainText(last.text)}` : plainText(last.text);
+  if (!last) return bot.job || uiText('bots.no_messages_yet');
+  return last.from === 'owner'
+    ? uiText('common.you_3', { text: plainText(last.text) })
+    : plainText(last.text);
 }
 
 export const ChatBot = createContext<string | undefined>(undefined);

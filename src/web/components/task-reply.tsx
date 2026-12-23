@@ -8,6 +8,7 @@ import { ApprovalCard, ApprovalChoiceCard, ApprovalFields } from './action-card'
 import { ChoiceAnswer } from './choice';
 import { AnswerChoices, MessageText } from './message';
 import { Button, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function TaskNeedsYou({
   task,
@@ -20,6 +21,7 @@ export function TaskNeedsYou({
   onAnswered?(): void;
   onStopTask?(): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const [message, setMessage] = useState<Message | null | undefined>(
     active && task.questionMessageId && !task.browserHandoff ? undefined : null,
   );
@@ -318,12 +320,12 @@ export function TaskNeedsYou({
                 void sendReply();
               }
             }}
-            placeholder={`Reply to ${speaker}…`}
-            aria-label={`Reply to ${speaker}`}
+            placeholder={uiText('work.reply_to', { speaker })}
+            aria-label={uiText('work.reply_to_2', { speaker })}
             disabled={sending}
           />
           <Button type="submit" variant="default" size="sm" disabled={sending || !reply.trim()}>
-            {sending ? 'Sending…' : 'Send'}
+            {sending ? uiText('common.sending_2') : uiText('common.send')}
           </Button>
         </form>
       )}

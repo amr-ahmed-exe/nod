@@ -1,5 +1,6 @@
 import { apiResponse, responseError } from './api';
 import { ownedArtifactUrl } from './attachment-url';
+import { uiText } from './chat-language';
 
 export function selectedText(element: HTMLElement | null) {
   const selection = window.getSelection();
@@ -37,24 +38,25 @@ export async function copyContent(text: string, element?: HTMLElement | null) {
 }
 
 export async function copyImage(url: string) {
-  if (!ownedArtifactUrl(url)) throw new Error('This image is unavailable.');
+  if (!ownedArtifactUrl(url)) throw new Error(uiText('message.this_image_is_unavailable'));
   const png = (async () => {
     const response = await apiResponse(url);
     if (!response.ok) throw await responseError(response);
     const blob = await response.blob();
     if (!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(blob.type))
-      throw new Error('Download this image to use its original format.');
+      throw new Error(uiText('message.download_this_image_to_use'));
     const bitmap = await createImageBitmap(blob);
     try {
       const canvas = document.createElement('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const context = canvas.getContext('2d');
-      if (!context) throw new Error('Image copying is unavailable.');
+      if (!context) throw new Error(uiText('message.image_copying_is_unavailable'));
       context.drawImage(bitmap, 0, 0);
       return await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(
-          (value) => (value ? resolve(value) : reject(new Error('The image could not be copied.'))),
+          (value) =>
+            value ? resolve(value) : reject(new Error(uiText('message.the_image_could_not_be'))),
           'image/png',
         ),
       );

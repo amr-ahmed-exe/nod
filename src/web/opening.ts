@@ -10,7 +10,7 @@ import { showOpening, hideOpening, type OpeningChat } from './lib/opening';
 import type { AppState } from '../shared/contracts';
 import { readUiPreference } from './lib/ui-preferences';
 import './opening.css';
-import { interfaceReady, uiText } from './lib/chat-language';
+import { interfaceReady, uiText } from './lib/language-store';
 
 function preview(owner: string, state: AppState) {
   if (state.planningTasks || state.sleepNotice || state.phoneOffer || desktopSettingsAvailable())

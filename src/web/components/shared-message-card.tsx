@@ -6,6 +6,7 @@ import { apiBytes } from '../lib/api';
 import { ownedArtifactUrl } from '../lib/attachment-url';
 import type { ImagePreview } from './attachment-images';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function SharedMessageCard({
   item,
@@ -14,6 +15,7 @@ export function SharedMessageCard({
   item: ImagePreview;
   selected?: boolean;
 }) {
+  useInterfaceLanguage();
   const locationFile = item.source === 'location' || item.name === 'location.json';
   const [content, setContent] = useState<
     { location: SharedLocation } | { contacts: ReturnType<typeof contactCards> }
@@ -37,7 +39,7 @@ export function SharedMessageCard({
         if (locationFile) setContent({ location: sharedLocation.parse(JSON.parse(text)) });
         else {
           const contacts = contactCards(text);
-          if (!contacts.length) throw new Error('Contact preview unavailable.');
+          if (!contacts.length) throw new Error(uiText('message.contact_preview_unavailable'));
           setContent({ contacts });
         }
       })
@@ -68,7 +70,7 @@ export function SharedMessageCard({
         <>
           {map ? (
             <iframe
-              title="Shared location map"
+              title={uiText('message.shared_location_map')}
               src={`https://www.openstreetmap.org/export/embed.html?${query}`}
               sandbox="allow-scripts allow-same-origin"
               referrerPolicy="no-referrer"
@@ -77,18 +79,19 @@ export function SharedMessageCard({
           ) : (
             <button type="button" className="shared-location-preview" onClick={() => setMap(true)}>
               <MapPin size={32} aria-hidden="true" />
-              <span>View map</span>
-              <small>Load from OpenStreetMap</small>
+              <span>{uiText('common.view_map')}</span>
+              <small>{uiText('message.load_from_openstreetmap')}</small>
             </button>
           )}
           <div className="shared-location-details">
-            <strong>{location.name || 'Shared location'}</strong>
+            <strong>{location.name || uiText('common.shared_location')}</strong>
             {location.address && <span>{location.address}</span>}
             <span>
               {lat.toFixed(5)}, {lon.toFixed(5)}
             </span>
             <a href={mapUrl} target="_blank" rel="noopener noreferrer">
-              Open in OpenStreetMap <ExternalLink size={12} aria-hidden="true" />
+              {uiText('message.open_in_openstreetmap')}{' '}
+              <ExternalLink size={12} aria-hidden="true" />
             </a>
           </div>
         </>
@@ -118,10 +121,12 @@ export function SharedMessageCard({
           </div>
         ))
       ) : (
-        <p role="status">{failed ? 'Preview unavailable' : 'Loading…'}</p>
+        <p role="status">
+          {failed ? uiText('common.preview_unavailable') : uiText('common.loading_3')}
+        </p>
       )}
       {content && 'contacts' in content && content.contacts.length > 3 && (
-        <p>{content.contacts.length - 3} more contacts in the file</p>
+        <p>{uiText('message.more_contacts_in_the_file', { count: content.contacts.length - 3 })}</p>
       )}
       <Button
         variant="ghost"
@@ -130,7 +135,7 @@ export function SharedMessageCard({
         render={<a href={item.url} download={item.name} />}
       >
         <Download size={14} aria-hidden="true" />
-        {locationFile ? 'Location file' : 'Save contact'}
+        {locationFile ? uiText('common.location_file') : uiText('common.save_contact')}
       </Button>
     </div>
   );

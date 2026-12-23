@@ -28,7 +28,6 @@ import {
   X,
 } from '../components/icons';
 import {
-  areaLabels,
   memoryAreas,
   noteChars,
   skillChars,
@@ -456,7 +455,7 @@ function NoteDetail({
       <Back onBack={onBack} disabled={dirty || busy} />
       <div className="memory-detail-header">
         <h3 className="memory-item-title" tabIndex={-1}>
-          {areaLabels[note.area]}
+          {uiText(`memory.area_${note.area}`)}
         </h3>
         {mode === 'view' && (
           <div className="memory-actions">
@@ -645,7 +644,7 @@ function ArchivedDetail({
       <Back onBack={onBack} disabled={busy} />
       <div className="memory-detail-header">
         <h3 className="memory-item-title" tabIndex={-1}>
-          {'name' in item ? skillTitle(item.name) : areaLabels[item.area]}
+          {'name' in item ? skillTitle(item.name) : uiText(`memory.area_${item.area}`)}
         </h3>
         {!forgetting && (
           <div className="memory-actions">
@@ -1473,7 +1472,10 @@ function AddNote({
           <Field label={uiText('common.category')}>
             <Select
               className="input memory-short-input"
-              options={memoryAreas.map((value) => ({ value, label: areaLabels[value] }))}
+              options={memoryAreas.map((value) => ({
+                value,
+                label: uiText(`memory.area_${value}`),
+              }))}
               value={area}
               onValueChange={setArea}
             />
@@ -1625,7 +1627,7 @@ function ImportNotes({
                   );
                   return group.length ? (
                     <section key={area} className="memory-group">
-                      <h3>{areaLabels[area]}</h3>
+                      <h3>{uiText(`memory.area_${area}`)}</h3>
                       <ul>
                         {group.map((note) => {
                           const gone = removed.has(note.index);
@@ -2219,7 +2221,7 @@ export function Memory({
         const group = notes.filter((n) => n.area === area);
         return group.length ? (
           <div key={area} className="memory-group">
-            <h4>{areaLabels[area]}</h4>
+            <h4>{uiText(`memory.area_${area}`)}</h4>
             {group.map(row)}
           </div>
         ) : null;

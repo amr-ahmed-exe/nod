@@ -22,7 +22,7 @@ import type {
   TaskDetail,
   WorkspaceCommand,
 } from '../../shared/contracts';
-import { taskHeadline, taskLabels } from '../../shared/task-status';
+import { taskHeadline, taskLabels } from '../lib/task-status';
 import { InlineName } from '../components/inline-name';
 import { WorkspaceCommandDialog, WorkspaceCommandLine } from '../components/workspace-command';
 import { pageDataCache } from '../lib/page-data-cache';

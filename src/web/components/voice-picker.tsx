@@ -1,3 +1,4 @@
+import { voiceDescription } from '../lib/voice-description';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Progress } from '@base-ui/react/progress';
@@ -58,7 +59,7 @@ export function VoiceSample({
   const label = voice
     ? uiText(loading || playing ? 'voice.stop_sample' : 'voice.play_sample', {
         name: voice.name,
-        description: voice.description,
+        description: voiceDescription(voice),
       })
     : uiText('common.preview_voice');
   const icon = loading ? (
@@ -151,7 +152,7 @@ export function VoicePicker({
     );
   const matches = voices.filter((voice) =>
     matchesText(
-      `${voice.name} ${voice.description} ${voice.language ?? uiText('common.multilingual')} ${voice.engine} ${sourceLabel(voice)}`,
+      `${voice.name} ${voice.description} ${voiceDescription(voice)} ${voice.language ?? uiText('common.multilingual')} ${voice.engine} ${sourceLabel(voice)}`,
     ),
   );
   const groups = [...new Set(matches.map(voiceProvider))];
@@ -287,7 +288,7 @@ export function VoicePicker({
                     textValue={voice.name}
                     aria-label={uiText('voice.choose', {
                       name: voice.name,
-                      description: voice.description,
+                      description: voiceDescription(voice),
                       voice: sourceLabel(voice),
                     })}
                     checked={voice.id === value}
@@ -296,7 +297,7 @@ export function VoicePicker({
                   >
                     <span className="voice-picker-label">
                       <span>{voice.name}</span>
-                      <small>{voice.description}</small>
+                      <small>{voiceDescription(voice)}</small>
                     </span>
                     {voice.id === value && <Check size={16} />}
                   </ActionMenuItem>

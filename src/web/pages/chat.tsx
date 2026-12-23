@@ -43,7 +43,7 @@ import type {
   SubmitMessageResponse,
   Task,
 } from '../../shared/contracts';
-import { taskHeadline } from '../../shared/task-status';
+import { taskHeadline } from '../lib/task-status';
 import type { SuggestedTask, TaskSuggestions } from '../../shared/onboarding';
 import type { TrustView } from '../../shared/trust';
 import { describeModelFailure } from '../lib/model-quota';
@@ -3460,7 +3460,7 @@ export function Chat({
                 >
                   <ArrowDown size={16} />
                   {unseen
-                    ? `${unseen > 99 ? '99+' : unseen} new ${unseen === 1 ? 'reply' : 'replies'}`
+                    ? uiText('chat.new_replies', { count: unseen > 99 ? '99+' : unseen })
                     : uiText('chat.back_to_latest')}
                 </Button>
               )}
