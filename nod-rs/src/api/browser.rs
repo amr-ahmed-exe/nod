@@ -1663,10 +1663,7 @@ pub(super) fn step(
     }
 
     if action == "click_at" {
-        let (input, seen) = match aim(runtime.as_ref(), store, thread, args, attachments) {
-            Ok(aimed) => aimed,
-            Err(unread) => return Err(unread),
-        };
+        let (input, seen) = aim(runtime.as_ref(), store, thread, args, attachments)?;
         let page = value_text(&input, "expectUrl");
         if let Some(blocked) = super::job_apply::site_gate(store, live, thread, &page) {
             return answered(blocked);
