@@ -10,6 +10,7 @@ import { useArtifactDrawer } from './artifact-context';
 import { useAnalyticsView } from '../hooks/use-analytics-view';
 import { captureAnalytics } from '../lib/analytics';
 import { Button, Notice } from './ui';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 
 export {
   presentationChoices,
@@ -81,6 +82,7 @@ function PassCard({
   disabled?: boolean;
   onPass?(): Promise<{ botId: string; alreadySent: boolean }>;
 }) {
+  const language = useChatLanguage();
   const bot = useContext(ChatBots).find((item) => item.id === visual.botId);
   const [sending, setSending] = useState(false);
   const [localSent, setLocalSent] = useState(false);
@@ -123,7 +125,7 @@ function PassCard({
       ref={analyticsRef}
       data-analytics-private
       className="message-presentation presentation-pass"
-      dir="auto"
+      dir={language === 'ar' ? 'rtl' : 'auto'}
       aria-label={visual.title}
     >
       <blockquote className="pass-body">{visual.body}</blockquote>
@@ -150,8 +152,7 @@ function PassCard({
               <Suspense fallback={null}>
                 <BotAvatar name={bot.name} avatar={bot.avatar} size="sm" />
               </Suspense>
-              <Check size={14} aria-hidden="true" />
-              Sent to {bot.name}
+              <Check size={14} aria-hidden="true" />{chatText(language, 'present.sent_to')}{' '}{bot.name}
             </a>
           </div>
         ) : onPass ? (
@@ -168,17 +169,15 @@ function PassCard({
               </Suspense>
               {sending ? (
                 <>
-                  <LoaderCircle size={14} className="spin" aria-hidden="true" />
-                  Sending…
-                </>
+                  <LoaderCircle size={14} className="spin" aria-hidden="true" />{chatText(language, 'present.sending')}</>
               ) : (
-                `Send to ${bot.name}`
+                chatText(language, 'present.send_to', { name: bot.name })
               )}
             </button>
           </div>
         ) : null
       ) : sent || onPass ? (
-        <p className="pass-gone">{sent ? 'Sent to a removed bot.' : 'This bot was removed.'}</p>
+        <p className="pass-gone">{sent ? chatText(language, 'present.sent_removed') : chatText(language, 'present.bot_removed')}</p>
       ) : null}
       {issue && (
         <Notice kind={issue.waiting ? 'info' : 'error'}>
@@ -186,8 +185,7 @@ function PassCard({
           {issue.waiting && bot && (
             <>
               {' '}
-              <Button type="button" variant="ghost" size="sm" onClick={openBot}>
-                Open {bot.name}
+              <Button type="button" variant="ghost" size="sm" onClick={openBot}>{chatText(language, 'present.open')}{' '}{bot.name}
               </Button>
             </>
           )}
@@ -214,6 +212,7 @@ export function MessagePresentation({
   passDisabled?: boolean;
   onPass?(): Promise<{ botId: string; alreadySent: boolean }>;
 }) {
+  const language = useChatLanguage();
   const parsed = presentationSchema.safeParse(value);
   const drawer = useArtifactDrawer();
   const titleId = useId();
@@ -225,9 +224,7 @@ export function MessagePresentation({
   );
   if (!parsed.success)
     return (
-      <p className="presentation-unavailable" role="status">
-        This visual is unavailable. The answer is still available above.
-      </p>
+      <p className="presentation-unavailable" role="status">{chatText(language, 'present.visual_unavailable')}</p>
     );
   const visual = parsed.data;
   if (visual.type === 'apps')
@@ -252,8 +249,8 @@ export function MessagePresentation({
         variant="ghost"
         size="icon"
         className="presentation-expand"
-        aria-label={`Open ${visual.title}`}
-        title="Open visual"
+        aria-label={chatText(language, 'present.open_title', { title: visual.title })}
+        title={chatText(language, 'present.open_visual')}
         onClick={(event) => {
           drawer.open(`presentation:${messageId}`, {
             element: event.currentTarget,
@@ -273,7 +270,7 @@ export function MessagePresentation({
     <section
       ref={root}
       data-analytics-private
-      dir="auto"
+      dir={language === 'ar' ? 'rtl' : 'auto'}
       className={`message-presentation presentation-${visual.type}`}
       aria-label={visual.title}
     >
@@ -300,11 +297,11 @@ export function MessagePresentation({
       {visual.type !== 'flights' && (visual.asOf || visual.sources.length > 0) && (
         <details className="presentation-sources">
           <summary>
-            {visual.sources.length ? 'Sources' : 'Data details'}
+            {visual.sources.length ? chatText(language, 'present.sources') : chatText(language, 'present.data_details')}
             <ChevronDown size={14} aria-hidden="true" />
           </summary>
           <div>
-            {visual.asOf && <p>As of {visual.asOf}</p>}
+            {visual.asOf && <p>{chatText(language, 'present.as_of')}{' '}{visual.asOf}</p>}
             {visual.sources.length > 0 && (
               <ul>
                 {visual.sources.map((source, index) => (
@@ -330,19 +327,18 @@ export function MessagePresentation({
 }
 
 function PresentedImage({ visual }: { visual: Visual<'image'> }) {
+  const language = useChatLanguage();
   const drawer = useArtifactDrawer();
   const [failed, setFailed] = useState(false);
   return failed ? (
     <p className="presentation-empty">
       {visual.alt}
-      <br />
-      The image could not be loaded.
-    </p>
+      <br />{chatText(language, 'present.image_failed')}</p>
   ) : (
     <button
       type="button"
       className="presentation-image-button"
-      aria-label={`Open image: ${visual.alt}`}
+      aria-label={chatText(language, 'present.open_image', { alt: visual.alt })}
       onClick={(event) => {
         drawer.open(visual.artifactId, {
           element: event.currentTarget,
@@ -366,6 +362,7 @@ function PresentedImage({ visual }: { visual: Visual<'image'> }) {
 }
 
 function Diagram({ visual }: { visual: Visual<'diagram'> }) {
+  const language = useChatLanguage();
   const viewport = useRef<HTMLDivElement>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
   useEffect(() => {
@@ -436,7 +433,7 @@ function Diagram({ visual }: { visual: Visual<'diagram'> }) {
   const connections = visual.edges.filter((edge) => edge.from === selected || edge.to === selected);
   return (
     <>
-      <div className="diagram-scroll" ref={viewport} role="group" aria-label="Diagram">
+      <div className="diagram-scroll" ref={viewport} role="group" aria-label={chatText(language, 'present.diagram')}>
         <div className="diagram-fit" style={{ width: width * scale, height: height * scale }}>
           <div className="diagram-canvas" style={{ width, height, transform: `scale(${scale})` }}>
             <svg width={width} height={height} aria-hidden="true">

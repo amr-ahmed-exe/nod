@@ -9,6 +9,7 @@ import { ConnectRow, SignInActions, signInIssue } from './connect-row';
 import { ServiceLogo } from './service-logo';
 import { Button, Notice } from './ui';
 import type { Ref } from 'react';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 
 export function ConnectApps({
   visual,
@@ -17,6 +18,7 @@ export function ConnectApps({
   visual: Extract<Presentation, { type: 'apps' }>;
   analyticsRef?: Ref<HTMLElement>;
 }) {
+  const language = useChatLanguage();
   const apps = usePageData<Connection[]>('/api/apps');
   const catalog = usePageData<Connection[]>('/api/apps/catalog');
   const entry = (slug: string) =>
@@ -44,6 +46,7 @@ export function ConnectApps({
     <section
       ref={analyticsRef}
       className="message-presentation presentation-apps"
+      dir={language === 'ar' ? 'rtl' : 'auto'}
       aria-label={visual.title}
       data-analytics-private
     >
@@ -60,18 +63,18 @@ export function ConnectApps({
               error={mine ? signInIssue(signIn) || signIn.error : ''}
               actions={
                 linked(slug) ? (
-                  <span className="connect-row-done">Connected</span>
+                  <span className="connect-row-done">{chatText(language, 'present.connected')}</span>
                 ) : mine && signIn.pending ? (
                   <SignInActions signIn={signIn} onRestart={() => start(slug)} />
                 ) : (
                   <Button
                     variant="secondary"
                     size="sm"
-                    aria-label={`${mine && signIn.error ? 'Try again' : 'Connect'} ${name(slug)}`}
+                    aria-label={`${mine && signIn.error ? chatText(language, 'present.try_again') : chatText(language, 'present.connect')} ${name(slug)}`}
                     disabled={Boolean(signIn.pending)}
                     onClick={() => start(slug)}
                   >
-                    {mine && signIn.error ? 'Try again' : 'Connect'}
+                    {mine && signIn.error ? chatText(language, 'present.try_again') : chatText(language, 'present.connect')}
                   </Button>
                 )
               }
@@ -89,17 +92,12 @@ export function ConnectApps({
               void apps.refresh();
               void catalog.refresh();
             }}
-          >
-            Try again
-          </Button>
+          >{chatText(language, 'present.try_again')}</Button>
         </Notice>
       )}
       {unavailable && (
-        <Notice kind="info">
-          Open Apps to see the available connections.{' '}
-          <Button variant="ghost" onClick={() => navigate('/apps')}>
-            Open Apps
-          </Button>
+        <Notice kind="info">{chatText(language, 'present.see_apps')}{' '}
+          <Button variant="ghost" onClick={() => navigate('/apps')}>{chatText(language, 'present.open_apps')}</Button>
         </Notice>
       )}
     </section>

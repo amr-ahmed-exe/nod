@@ -8,6 +8,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import { SKIP, visit } from 'unist-util-visit';
 import { rehypeLocalLinks, remarkLinkDestinations } from './markdown';
 import { isConnectionBridge } from './connection-url';
+import { chatText, currentChatLanguage } from './language-store';
 import { safeMessageLink, type SafeLink, type SetupKind } from './safe-link';
 export { safeMessageLink, type SetupKind } from './safe-link';
 
@@ -21,7 +22,7 @@ export function setupLink(
   const app = {
     href: link.href,
     setup: 'app',
-    label: appLabel.test(label) ? label : 'Connect app',
+    label: appLabel.test(label) ? label : chatText(currentChatLanguage(), 'link.connect_app'),
   } as const;
   if (link.kind === 'external') {
     const url = new URL(link.href);
@@ -32,7 +33,10 @@ export function setupLink(
   return {
     href: link.href,
     setup: link.setup,
-    label: label && !label.includes(link.href) ? label : 'Open Vault',
+    label:
+      label && !label.includes(link.href)
+        ? label
+        : chatText(currentChatLanguage(), 'link.open_vault'),
   };
 }
 
@@ -64,7 +68,7 @@ const setupLinkCandidate = /\]\(|\]\s*:|:\/\/|<a\b/i;
 
 export function messageSetupLinks(text: string, origin: string, raw?: typeof rehypeRaw) {
   if (!setupLinkCandidate.test(text)) return [];
-  const cacheKey = `${origin}\0${raw ? 1 : 0}${text}`;
+  const cacheKey = `${currentChatLanguage()}\0${origin}\0${raw ? 1 : 0}${text}`;
   const cached = setupLinksCache.get(cacheKey);
   if (cached) return cached.slice();
   const actions = new Map<string, { href: string; setup: SetupKind; label: string }>();

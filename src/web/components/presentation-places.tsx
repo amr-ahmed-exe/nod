@@ -4,10 +4,12 @@ import { mapLocationUrl, type Presentation } from '../../shared/presentation';
 import { ExternalLink, MapPin } from './icons';
 import { Button, Toggle, ToggleGroup } from './ui';
 import { Tooltip } from './tooltip';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 
 type PlacesVisual = Extract<Presentation, { type: 'map' }>;
 
 export function Places({ visual }: { visual: PlacesVisual }) {
+  const language = useChatLanguage();
   const [selected, setSelected] = useState(visual.places[0]!.id);
   const [map, setMap] = useState(false);
   const plot = useRef<HTMLDivElement>(null);
@@ -134,16 +136,12 @@ export function Places({ visual }: { visual: PlacesVisual }) {
         </span>
         <ToggleGroup
           className="places-view"
-          aria-label="Location view"
+          aria-label={chatText(language, 'present.location_view')}
           value={[map ? 'map' : 'overview']}
           onValueChange={([value]) => value && setMap(value === 'map')}
         >
-          <Toggle value="overview" render={<Button variant="ghost" size="sm" />}>
-            Overview
-          </Toggle>
-          <Toggle value="map" render={<Button variant="ghost" size="sm" />}>
-            Map
-          </Toggle>
+          <Toggle value="overview" render={<Button variant="ghost" size="sm" />}>{chatText(language, 'present.overview')}</Toggle>
+          <Toggle value="map" render={<Button variant="ghost" size="sm" />}>{chatText(language, 'present.map')}</Toggle>
         </ToggleGroup>
       </div>
       <div className="places-layout">
@@ -151,7 +149,7 @@ export function Places({ visual }: { visual: PlacesVisual }) {
           {map ? (
             <iframe
               key={selected}
-              title={`Map of ${place.name}`}
+              title={chatText(language, 'present.map_of', { name: place.name })}
               src={`https://www.openstreetmap.org/export/embed.html?${query}`}
               sandbox="allow-scripts allow-same-origin"
               referrerPolicy="no-referrer"
@@ -162,7 +160,7 @@ export function Places({ visual }: { visual: PlacesVisual }) {
               <div
                 ref={plot}
                 className="places-plot"
-                aria-label="Relative location overview"
+                aria-label={chatText(language, 'present.relative_overview')}
                 data-place-options
               >
                 {groups.map((group) => {
@@ -183,7 +181,7 @@ export function Places({ visual }: { visual: PlacesVisual }) {
                             type="button"
                             className="place-pin"
                             data-place-id={item.id}
-                            aria-label={`Show ${item.name}`}
+                            aria-label={chatText(language, 'present.show_name', { name: item.name })}
                             aria-pressed={item.id === selected}
                             onClick={() => setSelected(item.id)}
                             onKeyDown={(event) => move(event, index)}
@@ -196,11 +194,11 @@ export function Places({ visual }: { visual: PlacesVisual }) {
                   );
                 })}
               </div>
-              <span className="places-map-label">Relative locations</span>
+              <span className="places-map-label">{chatText(language, 'present.relative')}</span>
             </>
           )}
         </div>
-        <ol className="places-list" aria-label="Places" data-place-options>
+        <ol className="places-list" aria-label={chatText(language, 'present.places')} data-place-options>
           {visual.places.map((item, index) => (
             <li key={item.id}>
               <button
@@ -232,8 +230,7 @@ export function Places({ visual }: { visual: PlacesVisual }) {
               target="_blank"
               rel="noopener noreferrer"
               referrerPolicy="no-referrer"
-            >
-              Source<span className="sr-only"> for {place.name}</span>
+            >{chatText(language, 'present.source')}<span className="sr-only">{' '}{chatText(language, 'present.for')}{' '}{place.name}</span>
               <ExternalLink size={13} aria-hidden="true" />
             </a>
           )}
@@ -242,8 +239,7 @@ export function Places({ visual }: { visual: PlacesVisual }) {
             target="_blank"
             rel="noopener noreferrer"
             referrerPolicy="no-referrer"
-          >
-            Open in Maps<span className="sr-only"> for {place.name}</span>
+          >{chatText(language, 'present.open_maps')}<span className="sr-only">{' '}{chatText(language, 'present.for')}{' '}{place.name}</span>
             <ExternalLink size={13} aria-hidden="true" />
           </a>
         </div>

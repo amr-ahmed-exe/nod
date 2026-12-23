@@ -87,7 +87,7 @@ import { CardPickContext, type CardPick } from './card-pick-context';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
 import { MessageAgent } from './chat-room';
-import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import { uiText, useInterfaceLanguage, useChatLanguage } from '../lib/chat-language';
 
 const Choices = lazy(() => {
   useInterfaceLanguage();
@@ -492,6 +492,7 @@ function FormattedMessage({
   children: ReactNode;
 }) {
   useInterfaceLanguage();
+  useChatLanguage();
   const preview = useMessageLinkPreview();
   const telegramUrl = useTelegramChatUrl(text);
   const raw = useHtmlPlugin(text.includes('<'));
