@@ -266,7 +266,7 @@ impl Device {
         }
         match self.relay(browser, &head, &rest).await {
             Ok(()) => None,
-            Err(error) if wants_page(&head) => Some(self.unreachable(&error)),
+            Err(error) if wants_page(&head) => Some(self.unreachable(&head, &error)),
             Err(error) => Some(http::failure("502 Bad Gateway", &error.to_string())),
         }
     }
@@ -292,8 +292,24 @@ impl Device {
         )
     }
 
-    fn unreachable(&self, error: &LinkError) -> Vec<u8> {
-        let page = include_str!("unreachable.html")
+    fn unreachable(&self, head: &Head, error: &LinkError) -> Vec<u8> {
+        let arabic = head
+            .header("accept-language")
+            .is_some_and(|languages| languages.trim_start().starts_with("ar"));
+        let texts: serde_json::Value =
+            serde_json::from_str(include_str!("unreachable.json")).unwrap_or_default();
+        let mut page = include_str!("unreachable.html").to_string();
+        for (slot, text) in texts[if arabic { "ar" } else { "en" }]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            page = page.replace(
+                &format!("{{{{{slot}}}}}"),
+                text.as_str().unwrap_or_default(),
+            );
+        }
+        let page = page
             .replace("{{reason}}", &escaped(&error.to_string()))
             .replace("{{home}}", &escaped(&self.home));
         http::answer(

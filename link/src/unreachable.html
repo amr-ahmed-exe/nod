@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}" dir="{{dir}}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -50,11 +50,11 @@
   </head>
   <body>
     <main>
-      <h1>Your computer can’t be reached</h1>
-      <p>{{reason}}</p>
-      <p>Nod tries again every few seconds.</p>
-      <a href="/">Try now</a>
-      <a href="{{home}}">Connection settings</a>
+      <h1>{{title}}</h1>
+      <p dir="auto">{{reason}}</p>
+      <p>{{again}}</p>
+      <a href="/">{{try}}</a>
+      <a href="{{home}}">{{settings}}</a>
     </main>
   </body>
 </html>

@@ -1,3 +1,4 @@
+mod address;
 mod code;
 mod device;
 mod error;
@@ -6,6 +7,7 @@ mod http;
 #[cfg(test)]
 mod tests;
 
+pub use address::{Problem, answers_as_nod, server_address, stays_in_app};
 pub use code::PairingCode;
 pub use device::{Computer, Device};
 pub use error::LinkError;
