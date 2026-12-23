@@ -38,14 +38,23 @@ import {
 } from '../lib/feedback-attachment';
 import { AlertDialog, Button, Dialog, DialogContent, DialogTitle, Toggle, ToggleGroup } from './ui';
 import { isPrimaryModifier } from '../lib/navigation';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 const resizeCorners: { corner: Corner; label: string }[] = [
-  { corner: 'nw', label: 'top left' },
-  { corner: 'ne', label: 'top right' },
-  { corner: 'sw', label: 'bottom left' },
-  { corner: 'se', label: 'bottom right' },
+  { corner: 'nw', get label() {
+    return uiText('attach.top_left');
+  } },
+  { corner: 'ne', get label() {
+    return uiText('attach.top_right');
+  } },
+  { corner: 'sw', get label() {
+    return uiText('attach.bottom_left');
+  } },
+  { corner: 'se', get label() {
+    return uiText('attach.bottom_right');
+  } },
 ];
 
 function commentLayout(
@@ -268,7 +277,7 @@ function useImageUrl(file: File) {
 
 function paint(canvas: HTMLCanvasElement, image: HTMLImageElement, marks: Mark[]) {
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('Image editing is unavailable in this browser.');
+  if (!context) throw new Error(uiText('attach.editing_unavailable'));
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0);
   for (const mark of marks) {
@@ -325,7 +334,7 @@ async function encodeImage(canvas: HTMLCanvasElement, name: string) {
   const encode = (target: HTMLCanvasElement, type: string, quality?: number) =>
     new Promise<Blob>((resolve, reject) =>
       target.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error('Couldn’t save this image.'))),
+        (blob) => (blob ? resolve(blob) : reject(new Error(uiText('attach.save_failed')))),
         type,
         quality,
       ),
@@ -336,7 +345,7 @@ async function encodeImage(canvas: HTMLCanvasElement, name: string) {
     opaque.width = canvas.width;
     opaque.height = canvas.height;
     const context = opaque.getContext('2d');
-    if (!context) throw new Error('Couldn’t save this image.');
+    if (!context) throw new Error(uiText('attach.save_failed'));
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, opaque.width, opaque.height);
     context.drawImage(canvas, 0, 0);
@@ -346,7 +355,7 @@ async function encodeImage(canvas: HTMLCanvasElement, name: string) {
     }
   }
   if (blob.size > feedbackLimits.attachmentBytes)
-    throw new Error('The edited image is larger than 2 MB. Your original is unchanged.');
+    throw new Error(uiText('attach.edited_too_large'));
   const base = name
     .replace(/\.[^.]*$/, '')
     .replace(/[/\\\u0000-\u001f]/g, '-')
@@ -367,6 +376,7 @@ function AttachmentEditor({
   onClose(): void;
   onSave(attachment: FeedbackAttachment): boolean;
 }) {
+  useInterfaceLanguage();
   const file = attachment.image?.original ?? attachment.file;
   const url = useImageUrl(file);
   const description = useId();
@@ -476,7 +486,7 @@ function AttachmentEditor({
         source.naturalHeight > 16_384 ||
         source.naturalWidth * source.naturalHeight > 32_000_000
       ) {
-        setError('This image is too large to edit. Your original is unchanged.');
+        setError(uiText('attach.too_large'));
         return;
       }
       try {
@@ -486,11 +496,11 @@ function AttachmentEditor({
         paint(canvas.current, source, marks.current);
         setReady(true);
       } catch {
-        setError('Couldn’t open this image for editing. Your original is unchanged.');
+        setError(uiText('attach.open_edit_failed'));
       }
     };
     source.onerror = () => {
-      if (active) setError('Couldn’t open this image. Your original is unchanged.');
+      if (active) setError(uiText('attach.open_failed'));
     };
     source.src = url;
     return () => {
@@ -970,10 +980,10 @@ function AttachmentEditor({
           }
         : { id: attachment.id, file };
       if (mounted.current && !onSave(result))
-        setError('The edited image exceeds the 4 MB attachment total. Your edits are preserved.');
+        setError(uiText('attach.over_total'));
     } catch (cause) {
       if (mounted.current)
-        setError(cause instanceof Error ? cause.message : 'Couldn’t save this image.');
+        setError(cause instanceof Error ? cause.message : uiText('attach.save_failed'));
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -1082,23 +1092,23 @@ function AttachmentEditor({
           }}
         >
           <header className="feedback-image-heading">
-            <DialogTitle>Annotate image</DialogTitle>
+            <DialogTitle>{uiText('attach.annotate_image')}</DialogTitle>
           </header>
           <div className="feedback-image-toolbar">
             <ToggleGroup
               className="feedback-image-tools"
-              aria-label="Image tools"
+              aria-label={uiText('attach.tools')}
               value={[tool]}
               disabled={locked || !!draft || !!movePreview || panning}
               onValueChange={([value]) => changeTool(value ?? tool)}
             >
               {(
                 [
-                  ['move', 'Move', <MousePointer2 size={15} aria-hidden="true" />],
-                  ['pen', 'Pen', <PenLine size={16} aria-hidden="true" />],
-                  ['highlight', 'Highlight', <Highlighter size={16} aria-hidden="true" />],
-                  ['redact', 'Cover', <Square size={14} fill="currentColor" aria-hidden="true" />],
-                  ['comment', 'Comment', <MessageSquare size={15} aria-hidden="true" />],
+                  ['move', uiText('attach.move'), <MousePointer2 size={15} aria-hidden="true" />],
+                  ['pen', uiText('attach.pen'), <PenLine size={16} aria-hidden="true" />],
+                  ['highlight', uiText('attach.highlight'), <Highlighter size={16} aria-hidden="true" />],
+                  ['redact', uiText('attach.cover'), <Square size={14} fill="currentColor" aria-hidden="true" />],
+                  ['comment', uiText('attach.comment'), <MessageSquare size={15} aria-hidden="true" />],
                 ] as const
               ).map(([value, label, icon]) => (
                 <Toggle key={value} value={value} render={<Button variant="ghost" size="sm" />}>
@@ -1109,7 +1119,7 @@ function AttachmentEditor({
             </ToggleGroup>
             <ToggleGroup
               className="feedback-image-colors"
-              aria-label="Annotation color"
+              aria-label={uiText('attach.color')}
               value={[color.name]}
               disabled={locked || !!movePreview || panning || tool === 'redact' || tool === 'move'}
               onValueChange={([value]) => {
@@ -1145,9 +1155,7 @@ function AttachmentEditor({
               }
               onClick={deleteSelected}
             >
-              <Trash2 size={16} aria-hidden="true" />
-              Delete
-            </Button>
+              <Trash2 size={16} aria-hidden="true" />{uiText('common.delete')}</Button>
             <Button
               type="button"
               variant="ghost"
@@ -1155,9 +1163,7 @@ function AttachmentEditor({
               disabled={locked || !!draft || !!movePreview || panning || !historySize}
               onClick={() => navigateHistory()}
             >
-              <Undo2 size={16} aria-hidden="true" />
-              Undo
-            </Button>
+              <Undo2 size={16} aria-hidden="true" />{uiText('common.undo')}</Button>
             <Button
               type="button"
               variant="ghost"
@@ -1165,21 +1171,19 @@ function AttachmentEditor({
               disabled={locked || !!draft || !!movePreview || panning || !futureSize}
               onClick={() => navigateHistory(true)}
             >
-              <Redo2 size={16} aria-hidden="true" />
-              Redo
-            </Button>
+              <Redo2 size={16} aria-hidden="true" />{uiText('attach.redo')}</Button>
             <span id={description} className="feedback-image-help">
               {panMode || spaceHeld
-                ? 'Drag image to pan'
+                ? uiText('attach.drag_pan')
                 : tool === 'move'
-                  ? 'Drag marks to move · drag empty space to pan'
+                  ? uiText('attach.drag_marks')
                   : tool === 'pen'
-                    ? 'Draw with pen'
+                    ? uiText('attach.draw_pen')
                     : tool === 'highlight'
-                      ? 'Draw over a detail'
+                      ? uiText('attach.draw_detail')
                       : tool === 'redact'
-                        ? 'Drag over private information'
-                        : 'Click to add or edit a note'}
+                        ? uiText('attach.drag_private')
+                        : uiText('attach.click_note')}
             </span>
           </div>
           <div className="feedback-image-stage">
@@ -1221,7 +1225,20 @@ function AttachmentEditor({
                 <canvas
                   ref={canvas}
                   role="img"
-                  aria-label={`Image annotation area. ${panMode || spaceHeld ? 'Drag image to pan. Arrow keys scroll the image.' : tool === 'move' ? 'Drag a mark to move it, or drag empty space to pan. Use arrow keys to move the selected mark.' : tool === 'pen' ? 'Draw with pen.' : tool === 'highlight' ? 'Draw to highlight.' : tool === 'redact' ? 'Drag to cover private details.' : 'Click or press Enter to add a comment. Drag notes to move them.'}`}
+                  aria-label={uiText('attach.area', {
+                    value1:
+                      panMode || spaceHeld
+                        ? uiText('attach.area_pan')
+                        : tool === 'move'
+                          ? uiText('attach.area_move')
+                          : tool === 'pen'
+                            ? uiText('attach.area_pen')
+                            : tool === 'highlight'
+                              ? uiText('attach.area_highlight')
+                              : tool === 'redact'
+                                ? uiText('attach.area_cover')
+                                : uiText('attach.area_comment'),
+                  })}
                   tabIndex={
                     (panMode || tool === 'comment' || tool === 'move') && !locked && !draft ? 0 : -1
                   }
@@ -1378,7 +1395,7 @@ function AttachmentEditor({
                         type="button"
                         className="feedback-image-note"
                         key={index}
-                        aria-label={`Edit comment: ${mark.text}`}
+                        aria-label={uiText('attach.edit_comment_named', { text: mark.text })}
                         disabled={locked || !!draft || panMode}
                         style={{
                           left: (fitted.areaWidth - fitted.width) / 2 + note.x * scale,
@@ -1431,7 +1448,7 @@ function AttachmentEditor({
                           key={corner}
                           className="feedback-image-resize"
                           data-corner={corner}
-                          aria-label={`Resize ${label}`}
+                          aria-label={uiText('attach.resize', { label })}
                           disabled={locked || panMode}
                           style={{
                             left: corner.includes('e') ? '100%' : 0,
@@ -1507,7 +1524,7 @@ function AttachmentEditor({
                     }}
                   >
                     <label htmlFor={`${description}-comment`}>
-                      {draft.index === undefined ? 'Add comment' : 'Edit comment'}
+                      {draft.index === undefined ? uiText('attach.add_comment') : uiText('attach.edit_comment')}
                     </label>
                     <textarea
                       id={`${description}-comment`}
@@ -1516,7 +1533,7 @@ function AttachmentEditor({
                       maxLength={600}
                       disabled={locked}
                       value={draft.mark.text}
-                      placeholder="Describe this detail…"
+                      placeholder={uiText('attach.describe')}
                       onChange={(event) =>
                         setDraft({ ...draft, mark: { ...draft.mark, text: event.target.value } })
                       }
@@ -1535,7 +1552,7 @@ function AttachmentEditor({
                       }}
                     />
                     {draftLayout && !draftLayout.fits && (
-                      <p role="alert">Shorten this comment to fit the image.</p>
+                      <p role="alert">{uiText('attach.shorten')}</p>
                     )}
                     <div className="feedback-comment-actions">
                       {draft.index !== undefined && (
@@ -1549,25 +1566,21 @@ function AttachmentEditor({
                             closeComment();
                             redraw();
                           }}
-                        >
-                          Delete
-                        </Button>
+                        >{uiText('common.delete')}</Button>
                       )}
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
                         onClick={() => requestClose('comment')}
-                      >
-                        Cancel
-                      </Button>
+                      >{uiText('common.cancel')}</Button>
                       <Button
                         type="button"
                         size="sm"
                         disabled={locked || !draft.mark.text.trim() || !draftLayout?.fits}
                         onClick={saveComment}
                       >
-                        {draft.index === undefined ? 'Add' : 'Update'}
+                        {draft.index === undefined ? uiText('common.add') : uiText('attach.update')}
                       </Button>
                     </div>
                   </div>
@@ -1581,9 +1594,9 @@ function AttachmentEditor({
             </p>
           )}
           <footer className="feedback-image-footer">
-            <div className="feedback-image-zoom" role="group" aria-label="Image zoom">
+            <div className="feedback-image-zoom" role="group" aria-label={uiText('attach.zoom')}>
               <Toggle
-                aria-label="Pan image"
+                aria-label={uiText('attach.pan')}
                 pressed={panMode}
                 disabled={locked || !!draft || !!movePreview || panning}
                 onPressedChange={(pressed) => {
@@ -1598,18 +1611,18 @@ function AttachmentEditor({
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Zoom out"
+                aria-label={uiText('common.zoom')}
                 disabled={locked || !!draft || !!movePreview || panning || zoom <= minZoom}
                 onClick={() => changeZoom(zoomValue.current * 0.8)}
               >
                 <Minus size={15} aria-hidden="true" />
               </Button>
-              <output aria-label="Zoom level">{Math.round(fitScale * zoom * 100)}%</output>
+              <output aria-label={uiText('attach.zoom_level')}>{Math.round(fitScale * zoom * 100)}%</output>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Zoom in"
+                aria-label={uiText('common.zoom_in')}
                 disabled={locked || !!draft || !!movePreview || panning || zoom >= maxZoom}
                 onClick={() => changeZoom(zoomValue.current * 1.25)}
               >
@@ -1621,9 +1634,7 @@ function AttachmentEditor({
                 size="sm"
                 disabled={locked || !!draft || !!movePreview || panning}
                 onClick={() => changeZoom(1)}
-              >
-                Fit
-              </Button>
+              >{uiText('common.fit')}</Button>
             </div>
             <Button
               type="button"
@@ -1631,16 +1642,14 @@ function AttachmentEditor({
               size="sm"
               disabled={saving}
               onClick={() => requestClose()}
-            >
-              Cancel
-            </Button>
+            >{uiText('common.cancel')}</Button>
             <Button
               type="button"
               size="sm"
               disabled={locked || !!draft || !!movePreview || panning || !dirty}
               onClick={() => void save()}
             >
-              {saving ? 'Saving…' : 'Save changes'}
+              {saving ? uiText('common.saving') : uiText('common.save_4')}
             </Button>
           </footer>
           <AlertDialog open={!!discard} onOpenChange={(open) => !open && setDiscard(undefined)}>
@@ -1657,16 +1666,14 @@ function AttachmentEditor({
                 event.stopPropagation();
               }}
             >
-              <DialogTitle>Discard changes?</DialogTitle>
+              <DialogTitle>{uiText('attach.discard_title')}</DialogTitle>
               <p id={`${description}-discard`}>
                 {discard === 'comment'
-                  ? 'Your comment has unsaved changes.'
-                  : 'Your image has unsaved changes.'}
+                  ? uiText('attach.comment_unsaved')
+                  : uiText('attach.image_unsaved')}
               </p>
               <div>
-                <Button type="button" variant="ghost" onClick={() => setDiscard(undefined)}>
-                  Keep editing
-                </Button>
+                <Button type="button" variant="ghost" onClick={() => setDiscard(undefined)}>{uiText('common.keep_3')}</Button>
                 <Button
                   type="button"
                   variant="destructive"
@@ -1675,9 +1682,7 @@ function AttachmentEditor({
                     else onClose();
                     setDiscard(undefined);
                   }}
-                >
-                  Discard changes
-                </Button>
+                >{uiText('attach.discard')}</Button>
               </div>
             </DialogContent>
           </AlertDialog>
@@ -1688,24 +1693,24 @@ function AttachmentEditor({
 }
 
 function Thumbnail({ file, onOpen }: { file: File; onOpen(): void }) {
+  useInterfaceLanguage();
   const url = useImageUrl(file);
   return (
     <button
       type="button"
       className="feedback-thumbnail"
       onClick={onOpen}
-      aria-label={`Preview and annotate ${file.name}`}
+      aria-label={uiText('attach.preview', { name: file.name })}
     >
       {url && <img src={url} alt="" draggable={false} />}
       <span className="feedback-thumbnail-edit">
-        <Pencil size={13} aria-hidden="true" />
-        Annotate
-      </span>
+        <Pencil size={13} aria-hidden="true" />{uiText('attach.annotate')}</span>
     </button>
   );
 }
 
 function DocumentPreview({ file }: { file: File }) {
+  useInterfaceLanguage();
   const type =
     file.type === 'application/pdf'
       ? 'PDF'
@@ -1713,7 +1718,7 @@ function DocumentPreview({ file }: { file: File }) {
         ? 'JSON'
         : file.type === 'text/csv'
           ? 'CSV'
-          : 'Text';
+          : uiText('common.text');
   const Icon = type === 'JSON' ? FileJson : type === 'CSV' ? FileSpreadsheet : FileText;
   const size =
     file.size >= 1024 * 1024
@@ -1744,6 +1749,7 @@ export function FeedbackAttachments({
   onRemove(index: number): void;
   onReplace(index: number, attachment: FeedbackAttachment): boolean;
 }) {
+  useInterfaceLanguage();
   const [selected, setSelected] = useState<string | null>(null);
   const selectedIndex = files.findIndex((attachment) => attachment.id === selected);
   const attachment = files[selectedIndex];
@@ -1764,7 +1770,7 @@ export function FeedbackAttachments({
               size="icon"
               className="feedback-thumbnail-remove"
               disabled={disabled}
-              aria-label={`Remove ${file.name}`}
+              aria-label={uiText('common.remove', { name: file.name })}
               onClick={() => onRemove(index)}
             >
               <X size={14} aria-hidden="true" />
