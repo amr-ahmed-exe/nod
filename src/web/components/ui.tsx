@@ -8,6 +8,7 @@ import { LoaderCircle, Search, X } from './common-icons';
 import { clsx as cn } from 'clsx';
 import { useUnmountOnClose } from './unmount-on-close';
 import { Button, Input } from './controls';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export { Button, Field, Input, Notice } from './controls';
 
@@ -82,6 +83,7 @@ export function DialogContent({
   initialFocus,
   ...props
 }: Omit<DialogPrimitive.Popup.Props, 'className' | 'ref'> & { className?: string }) {
+  useInterfaceLanguage();
   const popup = React.useRef<HTMLDivElement>(null);
   const keepFocus = React.useCallback((element: HTMLDivElement | null) => {
     popup.current = element;
@@ -120,7 +122,7 @@ export function DialogContent({
         {children}
         <DialogPrimitive.Close
           className="button button-ghost button-icon dialog-close"
-          aria-label="Close"
+          aria-label={uiText('common.close')}
         >
           <X size={16} />
         </DialogPrimitive.Close>
@@ -145,13 +147,14 @@ export function SearchField({
   className,
   inputRef,
   onClear,
-  clearLabel = 'Clear search',
+  clearLabel = uiText('common.clear_search'),
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & {
   inputRef?: React.Ref<HTMLInputElement>;
   onClear?: () => void;
   clearLabel?: string;
 }) {
+  useInterfaceLanguage();
   return (
     <div className={cn('search-field', className)}>
       <Search size={16} aria-hidden="true" />
@@ -184,7 +187,8 @@ export function Toggle<Value extends string>(props: TogglePrimitive.Props<Value>
   );
 }
 
-export function Loading({ label = 'Loading…' }: { label?: string }) {
+export function Loading({ label = uiText('common.loading') }: { label?: string }) {
+  useInterfaceLanguage();
   const element = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const page = element.current?.closest<HTMLElement>('.secondary-page');

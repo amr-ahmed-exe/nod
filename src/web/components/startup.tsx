@@ -3,6 +3,7 @@ import { ArrowUp, Mic, Paperclip } from './common-icons';
 import { BrandMark } from './brand';
 import { Skeleton } from './ui';
 import { readUiPreference } from '../lib/ui-preferences';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function useElapsed(afterMs: number) {
   const [passed, setPassed] = useState(false);
@@ -26,6 +27,7 @@ export function ChatSkeleton({
   slowAfterMs?: number;
   longAfterMs?: number;
 }) {
+  useInterfaceLanguage();
   const slow = useElapsed(slowAfterMs);
   const long = useElapsed(longAfterMs);
   const conversation = readUiPreference('nod.chat-layout') === 'conversation';
@@ -65,7 +67,7 @@ export function ChatSkeleton({
           ) : (
             <div className="welcome ghost-welcome">
               <BrandMark />
-              <h2>What’s on your mind?</h2>
+              <h2>{uiText('shell.whats_on_your_mind')}</h2>
             </div>
           )}
         </div>
@@ -74,15 +76,15 @@ export function ChatSkeleton({
         <div className="chat-bottom-fade" aria-hidden="true" />
         <p className="skeleton-note" role="status">
           {long ? (
-            <span key="long">Still working on it.</span>
+            <span key="long">{uiText('shell.still_working_on_it')}</span>
           ) : slow ? (
-            <span key="slow">Getting things ready…</span>
+            <span key="slow">{uiText('shell.getting_things_ready')}</span>
           ) : (
-            <span className="sr-only">Opening Nod…</span>
+            <span className="sr-only">{uiText('common.opening_nod')}</span>
           )}
         </p>
         <div className="composer ghost-composer" aria-hidden="true">
-          <p>Message Nod…</p>
+          <p>{uiText('common.message_nod')}</p>
           <div className="composer-tools">
             <div className="composer-left" />
             <div className="composer-right">

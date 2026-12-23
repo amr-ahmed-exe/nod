@@ -39,6 +39,7 @@ import { RemoveBotDialog } from './remove-bot-dialog';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const EditBotDialog = lazy(() =>
   import('./bot-settings').then((m) => ({ default: m.EditBotDialog })),
@@ -110,6 +111,7 @@ function ContextMenu({
   onEdit(): void;
   onRemove(): void;
 }) {
+  useInterfaceLanguage();
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(point);
   useLayoutEffect(() => {
@@ -146,7 +148,7 @@ function ContextMenu({
       ref={menu}
       className="bot-context"
       role="menu"
-      aria-label={`${bot.name} options`}
+      aria-label={uiText('common.options', { name: bot.name })}
       style={{ left: position.x, top: position.y }}
     >
       <button
@@ -157,7 +159,7 @@ function ContextMenu({
           onEdit();
         }}
       >
-        Edit nod
+        {uiText('common.edit_nod')}
       </button>
       <button
         type="button"
@@ -168,7 +170,7 @@ function ContextMenu({
           onRemove();
         }}
       >
-        Remove {bot.name}
+        {uiText('common.remove', { name: bot.name })}
       </button>
     </div>,
     document.body,
@@ -296,6 +298,7 @@ export function BotNav({
   rooms?: ReactNode;
   rail?: boolean;
 }) {
+  useInterfaceLanguage();
   const known = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ bot: Bot; point: { x: number; y: number } }>();
@@ -353,15 +356,15 @@ export function BotNav({
   };
   const openMenu = (bot: Bot, point: { x: number; y: number }) => setMenu({ bot, point });
   return (
-    <nav className="bot-nav" aria-label="Chats">
+    <nav className="bot-nav" aria-label={uiText('common.chats')}>
       <div className="bot-top">
-        <Button variant="ghost" size="icon" aria-label="New nod" onClick={newBot}>
+        <Button variant="ghost" size="icon" aria-label={uiText('common.new_nod')} onClick={newBot}>
           <Plus size={16} aria-hidden="true" />
         </Button>
       </div>
       <Tooltip
         content={rail ? 'Nod' : undefined}
-        detail={nodLine || 'Ask me anything'}
+        detail={nodLine || uiText('shell.ask_me_anything')}
         side="right"
       >
         <a
@@ -384,12 +387,12 @@ export function BotNav({
                   history={false}
                 />
               ) : (
-                nodLine || 'Ask me anything'
+                nodLine || uiText('shell.ask_me_anything')
               )}
             </span>
           </span>
-          {nodWorking && <span className="sr-only">Working</span>}
-          {nodUnread && <span className="sr-only">Unread</span>}
+          {nodWorking && <span className="sr-only">{uiText('common.working')}</span>}
+          {nodUnread && <span className="sr-only">{uiText('common.unread')}</span>}
           {nodUnread && <span className="bot-dot" aria-hidden="true" style={dotColor('')} />}
         </a>
       </Tooltip>
@@ -453,11 +456,15 @@ export function BotNav({
                             )}
                           </span>
                         </span>
-                        {bot.status === 'working' && <span className="sr-only">Working</span>}
-                        {bot.status === 'needs_you' && <span className="sr-only">Needs you</span>}
+                        {bot.status === 'working' && (
+                          <span className="sr-only">{uiText('common.working')}</span>
+                        )}
+                        {bot.status === 'needs_you' && (
+                          <span className="sr-only">{uiText('common.needs_you')}</span>
+                        )}
                         {isUnread && (
                           <span className="bot-dot" style={dotColor(bot.avatar)}>
-                            <span className="sr-only">Unread</span>
+                            <span className="sr-only">{uiText('common.unread')}</span>
                           </span>
                         )}
                       </a>
@@ -480,7 +487,7 @@ export function BotNav({
             onClick={link(item.path)}
           >
             <item.icon size={16} aria-hidden="true" />
-            <span>{item.label}</span>
+            <span>{item.label()}</span>
           </a>
         ))}
         <button
@@ -489,7 +496,7 @@ export function BotNav({
           onClick={(event) => onSettings(event.currentTarget)}
         >
           <Settings size={16} aria-hidden="true" />
-          <span>Settings</span>
+          <span>{uiText('common.settings')}</span>
         </button>
       </div>
       {menu && (
@@ -522,8 +529,9 @@ export function ChatTop({
   room?: string;
   toolsRef?(element: HTMLDivElement | null): void;
 }) {
+  useInterfaceLanguage();
   const panel = useContext(PanelContext);
-  const summary = bot ? bot.job || 'No job yet' : 'Your main assistant';
+  const summary = bot ? bot.job || uiText('shell.no_job_yet') : uiText('shell.your_main_assistant');
   return (
     <header className="chat-top">
       <h1 className="chat-pill-wrap">
@@ -552,12 +560,14 @@ export function ChatTop({
               {panel.needs > 0 ? (
                 <>
                   <span className="chat-pill-dot" aria-hidden="true" />
-                  {panel.needs === 1 ? 'Needs you' : `${panel.needs} need you`}
+                  {panel.needs === 1
+                    ? uiText('common.needs_you')
+                    : uiText('shell.need_you', { needs: panel.needs })}
                 </>
               ) : (
                 <>
                   <LoaderCircle size={12} className="spin" aria-hidden="true" />
-                  {panel.running} running
+                  {panel.running} {uiText('common.running')}
                 </>
               )}
             </span>
@@ -570,6 +580,7 @@ export function ChatTop({
 }
 
 function PendingDialog({ onClose }: { onClose(): void }) {
+  useInterfaceLanguage();
   return (
     <Dialog
       open
@@ -578,7 +589,7 @@ function PendingDialog({ onClose }: { onClose(): void }) {
       }}
     >
       <DialogContent aria-describedby={undefined}>
-        <DialogTitle className="sr-only">Loading…</DialogTitle>
+        <DialogTitle className="sr-only">{uiText('common.loading')}</DialogTitle>
         <Loading />
       </DialogContent>
     </Dialog>
@@ -798,6 +809,7 @@ function BotPanel({
   onClose(): void;
   onClosed(): void;
 }) {
+  useInterfaceLanguage();
   useEffect(() => {
     if (dialogOpen) return;
     const key = (event: globalThis.KeyboardEvent) => {
@@ -808,7 +820,12 @@ function BotPanel({
     return () => document.removeEventListener('keydown', key);
   }, [onClose, dialogOpen]);
   const close = (
-    <Button variant="ghost" size="icon" aria-label="Close settings" onClick={onClose}>
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={uiText('common.close_settings')}
+      onClick={onClose}
+    >
       <X size={16} aria-hidden="true" />
     </Button>
   );
@@ -816,7 +833,9 @@ function BotPanel({
     <aside
       id="bot-panel"
       className={`bot-panel${closing ? ' bot-panel-closing' : ''}`}
-      aria-label={bot ? `${bot.name} settings` : 'Nod settings'}
+      aria-label={
+        bot ? uiText('common.settings_2', { name: bot.name }) : uiText('common.nod_settings')
+      }
       inert={closing}
       onTransitionEnd={(event) => {
         if (closing && event.target === event.currentTarget && event.propertyName === 'opacity')

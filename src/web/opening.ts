@@ -10,6 +10,7 @@ import { showOpening, hideOpening, type OpeningChat } from './lib/opening';
 import type { AppState } from '../shared/contracts';
 import { readUiPreference } from './lib/ui-preferences';
 import './opening.css';
+import { interfaceReady, uiText } from './lib/chat-language';
 
 function preview(owner: string, state: AppState) {
   if (state.planningTasks || state.sleepNotice || state.phoneOffer || desktopSettingsAvailable())
@@ -103,14 +104,13 @@ function openChat(
   }
   const root = document.getElementById('root')!;
   const files: File[] = [];
+  conversation.setAttribute('aria-label', uiText('chat.recent_messages'));
   function update() {
     send.disabled = editor.isEmpty || files.length > 0;
-    send.textContent = chat.queued ? 'Cancel' : 'Send';
-    status.textContent = files.length
-      ? 'Preparing files…'
-      : chat.queued
-        ? 'Waiting to send…'
-        : 'Opening chat…';
+    send.textContent = uiText(chat.queued ? 'common.cancel' : 'common.send');
+    status.textContent = uiText(
+      files.length ? 'chat.preparing_files' : chat.queued ? 'chat.waiting_to_send' : 'chat.opening',
+    );
   }
   function toggle() {
     if (editor.isEmpty || files.length) return;
@@ -124,7 +124,7 @@ function openChat(
       files.push(...items);
       update();
     },
-    placeholder: () => 'Message Nod…',
+    placeholder: () => uiText('common.message_nod'),
   };
   const editor = makeEditor('Nod', content, actions);
   let timer: number | undefined;
@@ -188,7 +188,8 @@ async function start() {
     const timeout = new Promise<false>((resolve) => {
       timer = window.setTimeout(() => resolve(false), 1000);
     });
-    const ready = await Promise.race([sessionReady, timeout]);
+    const prepared = Promise.all([sessionReady, interfaceReady]).then(([value]) => value);
+    const ready = await Promise.race([prepared, timeout]);
     const { session } = sessionStore.getSnapshot();
     const owner = session?.user?.id;
     const state = owner && sessionStore.initialChat(owner);
@@ -220,7 +221,8 @@ async function start() {
     hideOpening();
     recordFeedbackError('error', error);
     const button = document.createElement('button');
-    button.textContent = 'The workspace could not load. Reload Nod.';
+    button.textContent =
+      uiText('shell.workspace_load_failed') || 'The workspace could not load. Reload Nod.';
     button.onclick = () => location.reload();
     document.getElementById('root')!.append(button);
   }

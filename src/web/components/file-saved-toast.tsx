@@ -6,8 +6,10 @@ import {
   subscribeDesktopFileSaved,
   type DesktopFileSaved,
 } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function FileSavedToast() {
+  useInterfaceLanguage();
   const [saved, setSaved] = useState<DesktopFileSaved>();
   const [note, setNote] = useState('');
 
@@ -32,12 +34,14 @@ export function FileSavedToast() {
     <aside
       className="desktop-update-toast"
       role="status"
-      aria-label="Download"
+      aria-label={uiText('common.download')}
       data-analytics-private
     >
       <div className="desktop-update-toast-content">
         <strong>
-          {saved.ok ? `Saved ${saved.name} to Downloads` : 'Nod could not save the download'}
+          {saved.ok
+            ? uiText('shell.saved_to_downloads', { name: saved.name })
+            : uiText('shell.nod_could_not_save_the')}
         </strong>
         {!saved.ok && <p role="alert">{saved.message}</p>}
         {note && <p>{note}</p>}
@@ -45,7 +49,7 @@ export function FileSavedToast() {
           {saved.ok && (
             <>
               <Button type="button" size="sm" onClick={() => act(saved.key, 'open')}>
-                Open
+                {uiText('common.open')}
               </Button>
               <Button
                 type="button"
@@ -53,12 +57,12 @@ export function FileSavedToast() {
                 size="sm"
                 onClick={() => act(saved.key, 'show')}
               >
-                Show in folder
+                {uiText('shell.show_in_folder')}
               </Button>
             </>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={() => setSaved(undefined)}>
-            Dismiss
+            {uiText('common.dismiss')}
           </Button>
         </div>
       </div>

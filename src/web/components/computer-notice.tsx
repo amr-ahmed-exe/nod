@@ -10,10 +10,12 @@ import {
   subscribeDesktopStatus,
   type DesktopStatus,
 } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const olderBrowser = 'older-browser';
 
 export function ComputerNotice() {
+  useInterfaceLanguage();
   const [status, setStatus] = useState<DesktopStatus>();
   const [dismissed, setDismissed] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -37,12 +39,14 @@ export function ComputerNotice() {
   const message = runtime?.message ?? '';
   if (status?.phase === 'ready' && runtime?.phase === 'ready' && runtime.browserImage === 'older')
     return dismissed === olderBrowser ? null : (
-      <aside className="desktop-update-toast" role="status" aria-label="Private computer">
+      <aside
+        className="desktop-update-toast"
+        role="status"
+        aria-label={uiText('common.private_computer')}
+      >
         <div className="desktop-update-toast-content">
-          <strong>Nod’s private browser is out of date</strong>
-          <p>
-            Run the new nod-Setup-x64.exe once so saved-login sign-in can work. Your data stays.
-          </p>
+          <strong>{uiText('shell.nods_private_browser_is_out')}</strong>
+          <p>{uiText('shell.run_the_new_nod_setup')}</p>
           <div className="desktop-update-toast-actions">
             <Button
               type="button"
@@ -50,7 +54,7 @@ export function ComputerNotice() {
               size="sm"
               onClick={() => setDismissed(olderBrowser)}
             >
-              Not now
+              {uiText('common.not_now')}
             </Button>
           </div>
         </div>
@@ -59,12 +63,12 @@ export function ComputerNotice() {
   if (status?.phase !== 'ready' || runtime?.phase !== 'error' || dismissed === message) return null;
 
   const [label, action] = runtime.needsWsl
-    ? ['Install WSL', installDesktopWsl]
+    ? [uiText('common.install_wsl'), installDesktopWsl]
     : runtime.needsStorage
-      ? ['Choose folder', chooseDesktopComputerFolder]
+      ? [uiText('common.choose_folder'), chooseDesktopComputerFolder]
       : runtime.needsRuntimeArchive
-        ? ['Choose Runtime pack', importDesktopRuntime]
-        : ['Try again', retryDesktopComputer];
+        ? [uiText('shell.choose_runtime_pack'), importDesktopRuntime]
+        : [uiText('common.try_again'), retryDesktopComputer];
 
   const act = (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -75,15 +79,19 @@ export function ComputerNotice() {
   };
 
   return (
-    <aside className="desktop-update-toast" role="status" aria-label="Private computer">
+    <aside
+      className="desktop-update-toast"
+      role="status"
+      aria-label={uiText('common.private_computer')}
+    >
       <div className="desktop-update-toast-content">
-        <strong>Nod’s browser and workspace aren’t available</strong>
+        <strong>{uiText('shell.nods_browser_and_workspace_arent')}</strong>
         <p role="alert">{message}</p>
-        <p>Chat, your apps and schedules keep working.</p>
+        <p>{uiText('shell.chat_your_apps_and_schedules')}</p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">
           <Button type="button" size="sm" disabled={busy} onClick={() => act(action)}>
-            {busy ? 'Please wait…' : label}
+            {busy ? uiText('common.please_wait') : label}
           </Button>
           {runtime.needsComputerReset && (
             <Button
@@ -93,7 +101,7 @@ export function ComputerNotice() {
               disabled={busy}
               onClick={() => act(resetDesktopComputer)}
             >
-              Reset private computer…
+              {uiText('shell.reset_private_computer')}
             </Button>
           )}
           <Button
@@ -103,7 +111,7 @@ export function ComputerNotice() {
             disabled={busy}
             onClick={() => setDismissed(message)}
           >
-            Not now
+            {uiText('common.not_now')}
           </Button>
         </div>
       </div>

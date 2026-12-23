@@ -11,14 +11,22 @@ import {
   subscribeDesktopUpdateStatus,
   type DesktopUpdateStatus,
 } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const steps: Partial<Record<DesktopUpdateStatus['phase'], string>> = {
-  checking: 'Checking…',
-  preparing: 'Preparing…',
-  downloading: 'Downloading…',
+  get checking() {
+    return uiText('common.checking');
+  },
+  get preparing() {
+    return uiText('common.preparing');
+  },
+  get downloading() {
+    return uiText('common.downloading');
+  },
 };
 
 export function DesktopUpdateToast() {
+  useInterfaceLanguage();
   const [status, setStatus] = useState<DesktopUpdateStatus>();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<{ key: string; message: string }>();
@@ -44,21 +52,21 @@ export function DesktopUpdateToast() {
   const busy = pending || status.checking;
   const step =
     status.phase === 'downloading' && status.progress !== undefined
-      ? `Downloading ${status.progress}%`
-      : (steps[status.phase] ?? 'Please wait…');
+      ? uiText('common.downloading_2', { progress: status.progress })
+      : (steps[status.phase] ?? uiText('common.please_wait'));
   const title = failure
     ? pending
-      ? 'Nod is trying again'
+      ? uiText('shell.nod_is_trying_again')
       : {
-          checking: 'Nod could not check for updates',
-          preparing: 'Nod could not prepare the update',
-          downloading: 'Nod could not download the update',
-          restart: 'Nod could not restart to update',
+          checking: uiText('shell.nod_could_not_check_for'),
+          preparing: uiText('shell.nod_could_not_prepare_the'),
+          downloading: uiText('shell.nod_could_not_download_the'),
+          restart: uiText('shell.nod_could_not_restart_to'),
         }[failure.phase]
-    : `Nod ${version} is ready`;
+    : uiText('shell.nod_is_ready', { version });
 
   return (
-    <aside className="desktop-update-toast" role="status" aria-label="Nod update">
+    <aside className="desktop-update-toast" role="status" aria-label={uiText('common.nod_update')}>
       <span className="desktop-update-toast-icon" aria-hidden="true">
         <ArrowUp size={14} />
       </span>
@@ -68,18 +76,18 @@ export function DesktopUpdateToast() {
           !pending && (
             <>
               <p role="alert">{failure.message}</p>
-              <p>You can keep using Nod.</p>
+              <p>{uiText('shell.you_can_keep_using_nod')}</p>
             </>
           )
         ) : (
           <p>
-            Nod will update when you quit. You can also restart now.{' '}
+            {uiText('shell.nod_will_update_when_you')}{' '}
             <a
               href={`${projectUrl}/releases/tag/nod-v${encodeURIComponent(version)}`}
               target="_blank"
               rel="noreferrer"
             >
-              Release notes
+              {uiText('common.release_notes')}
             </a>
           </p>
         )}
@@ -101,9 +109,9 @@ export function DesktopUpdateToast() {
               ? step
               : failure
                 ? failure.phase === 'restart'
-                  ? 'Retry restart'
-                  : 'Try again'
-                : 'Restart to update'}
+                  ? uiText('common.retry_restart')
+                  : uiText('common.try_again')
+                : uiText('shell.restart_to_update')}
           </Button>
           {failure && (
             <Button
@@ -123,7 +131,7 @@ export function DesktopUpdateToast() {
                 />
               }
             >
-              Download Nod
+              {uiText('common.download_nod')}
             </Button>
           )}
           <Button
@@ -137,7 +145,7 @@ export function DesktopUpdateToast() {
               );
             }}
           >
-            {failure ? 'Dismiss' : 'Later'}
+            {failure ? uiText('common.dismiss') : uiText('common.later')}
           </Button>
         </div>
       </div>

@@ -135,7 +135,7 @@ export default function ChatSearch({
       })),
     ...sidebarItems.map((item) => ({
       id: item.path,
-      label: `Open ${item.label}`,
+      label: uiText('chat.open_page', { page: item.label() }),
       action: () => navigate(item.path),
     })),
     ...files.map((file) => ({

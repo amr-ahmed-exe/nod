@@ -52,7 +52,7 @@ export const loadWorkspace = () =>
         ? import('./pages/bot-chat')
         : undefined,
   ]).then(([view]) => view));
-import { chatLanguageReady } from './lib/chat-language';
+import { chatLanguageReady, uiText, useInterfaceLanguage } from './lib/chat-language';
 const WorkspaceView = lazy(loadWorkspace);
 const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
 const BrowserWindow = lazy(() =>
@@ -73,8 +73,9 @@ function replayingOnboarding(path: string) {
   return (import.meta.env?.DEV === true || desktopSettingsAvailable()) && path === '/onboarding';
 }
 function Workspace(props: WorkspaceProps) {
+  useInterfaceLanguage();
   const showWorkspace = useDeferredValue(true, false);
-  const progress = <SetupProgress title="Opening Nod…" />;
+  const progress = <SetupProgress title={uiText('common.opening_nod')} />;
   const appState = useAppState(props.session.user!.id);
   useBrowserNotifications(props.session.user!.id, appState.state);
   useEffect(() => {
@@ -127,6 +128,7 @@ function AuthenticatedApp({
   feedbackRequest: number;
   onFeedbackHandled(): void;
 }) {
+  useInterfaceLanguage();
   const feedbackDiscoveryKey = `nod.feedback.discovery.${session.user!.id}` as const;
   const [feedbackDiscovery, setFeedbackDiscovery] = useState(
     () => readUiPreference(feedbackDiscoveryKey) === 'pending',
@@ -342,9 +344,9 @@ function AuthenticatedApp({
     <>
       {!allowed ? (
         <main className="empty-state">
-          <h1>This page isn’t here.</h1>
+          <h1>{uiText('shell.this_page_isnt_here')}</h1>
           <Button variant="outline" onClick={() => navigate('/')}>
-            Back to chat
+            {uiText('shell.back_to_chat')}
           </Button>
         </main>
       ) : path === '/browser' ? (
@@ -364,7 +366,7 @@ function AuthenticatedApp({
           <Payment key={payment[1]} id={payment[1]} />
         </Suspense>
       ) : onboarding ? (
-        <Suspense fallback={<SetupProgress title="Opening Nod…" />}>
+        <Suspense fallback={<SetupProgress title={uiText('common.opening_nod')} />}>
           <Onboarding
             user={session.user!}
             onFeedback={openFeedback}
@@ -485,6 +487,7 @@ function AccountApp({
   feedbackRequest: number;
   onFeedbackHandled(): void;
 }) {
+  useInterfaceLanguage();
   const { session } = sessionState;
   useEffect(() => {
     if (!sessionState.loading && (!session?.user || !session.settings)) desktopRendererReady();
@@ -528,8 +531,8 @@ function AccountApp({
         <main className="initial-loading">
           <Notice>
             {path !== '/'
-              ? 'This page needs an updated desktop app or a fresh connection.'
-              : 'Nod could not confirm your desktop session.'}
+              ? uiText('shell.this_page_needs_an_updated')
+              : uiText('shell.nod_could_not_confirm_your')}
           </Notice>
           <div className="notice-actions">
             {path !== '/' && (
@@ -541,22 +544,22 @@ function AccountApp({
                   void sessionState.refresh();
                 }}
               >
-                Back to chat
+                {uiText('shell.back_to_chat')}
               </Button>
             )}
             <Button variant="outline" onClick={() => void sessionState.refresh()}>
-              Try again
+              {uiText('common.try_again')}
             </Button>
           </div>
         </main>
       );
-  if (sessionState.loading) return <SetupProgress title="Opening Nod…" />;
+  if (sessionState.loading) return <SetupProgress title={uiText('common.opening_nod')} />;
   if (!session?.user || !session.settings)
     return (
       <main className="initial-loading">
-        <Notice>{sessionState.error || 'Nod could not be opened.'}</Notice>
+        <Notice>{sessionState.error || uiText('shell.nod_could_not_be_opened')}</Notice>
         <Button variant="outline" onClick={() => void sessionState.refresh()}>
-          Try again
+          {uiText('common.try_again')}
         </Button>
       </main>
     );
@@ -575,6 +578,7 @@ function AccountApp({
 }
 
 export function App({ sessionState }: { sessionState: ReturnType<typeof useSession> }) {
+  useInterfaceLanguage();
   const [path, setPath] = useState(window.location.pathname);
   const [feedbackRequest, setFeedbackRequest] = useState(0);
   const [updating, setUpdating] = useState(false);
@@ -606,7 +610,10 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
     <>
       {desktopSettingsAvailable() && <DesktopTitlebar />}
       {updating ? (
-        <SetupProgress title="Updating Nod…" description="Nod reopens when it’s done." />
+        <SetupProgress
+          title={uiText('common.updating_nod')}
+          description={uiText('shell.nod_reopens_when_its_done')}
+        />
       ) : /^\/privacy\/?$/.test(path) ? (
         <Suspense fallback={null}>
           <Privacy />

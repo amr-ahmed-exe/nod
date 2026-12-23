@@ -4,6 +4,7 @@ import { analyticsForCurrentSession, type SleepNoticeSettings } from '../lib/ana
 import { errorMessage, post } from '../lib/api';
 import { useDesktopSettings } from './desktop-settings';
 import { Button } from './controls';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 let due = false;
 const listeners = new Set<() => void>();
@@ -22,6 +23,7 @@ export function useSleepNotice(value: boolean) {
 }
 
 export function SleepNotice() {
+  useInterfaceLanguage();
   const shown = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
@@ -67,15 +69,20 @@ export function SleepNotice() {
   const disabled = busy || native.busy;
 
   return (
-    <aside ref={root} className="desktop-update-toast" role="status" aria-label="Schedules">
+    <aside
+      ref={root}
+      className="desktop-update-toast"
+      role="status"
+      aria-label={uiText('common.schedules')}
+    >
       <div className="desktop-update-toast-content">
-        <strong>Schedules run on this computer</strong>
+        <strong>{uiText('shell.schedules_run_on_this_computer')}</strong>
         <p>
           {offer
-            ? 'Nod can’t run them while it’s asleep or off. Let Nod open at login and keep this computer awake when plugged in?'
+            ? uiText('shell.nod_cant_run_them_while')
             : settings
-              ? 'Nod keeps it awake while it’s plugged in, but can’t run them while it’s asleep or off.'
-              : 'Nod can’t run them while it’s asleep or off.'}
+              ? uiText('shell.nod_keeps_it_awake_while')
+              : uiText('shell.nod_cant_run_them_while_2')}
         </p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">
@@ -87,7 +94,7 @@ export function SleepNotice() {
                 disabled={disabled}
                 onClick={() => void close('turn_on')}
               >
-                Turn on
+                {uiText('common.turn_on')}
               </Button>
               <Button
                 type="button"
@@ -96,12 +103,12 @@ export function SleepNotice() {
                 disabled={disabled}
                 onClick={() => void close('not_now')}
               >
-                Not now
+                {uiText('common.not_now')}
               </Button>
             </>
           ) : (
             <Button type="button" size="sm" disabled={disabled} onClick={() => void close('ok')}>
-              OK
+              {uiText('common.ok')}
             </Button>
           )}
         </div>
