@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { safeMessageLink } from '../lib/message-links';
 import { Check, Link2, Unlink, X } from './common-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function linkHref(value: string) {
   const text = value.trim();
@@ -15,6 +16,7 @@ function linkHref(value: string) {
 }
 
 export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(): void }) {
+  useInterfaceLanguage();
   const id = useId();
   const [url, setUrl] = useState<string>(() => editor.getAttributes('link').href ?? '');
   const [linkError, setLinkError] = useState(false);
@@ -48,8 +50,8 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
           applyLink();
         }}
         type="text"
-        aria-label="Link URL"
-        placeholder="Type or paste a link"
+        aria-label={uiText('common.link_url')}
+        placeholder={uiText('chat.type_or_paste_a_link')}
         value={url}
         onChange={(event) => {
           setUrl(event.target.value);
@@ -62,7 +64,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
         <button
           type="button"
           className="editor-format-tool"
-          aria-label="Remove link"
+          aria-label={uiText('common.remove_link')}
           onClick={() => {
             editor.chain().focus().extendMarkRange('link').unsetLink().run();
             closePanel();
@@ -74,7 +76,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
       <button
         type="button"
         className="editor-apply-link"
-        aria-label="Apply link"
+        aria-label={uiText('common.apply_link')}
         disabled={!url.trim()}
         onClick={applyLink}
       >
@@ -83,14 +85,14 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
       <button
         type="button"
         className="editor-format-tool"
-        aria-label="Cancel link"
+        aria-label={uiText('common.cancel_link')}
         onClick={closePanel}
       >
         <X size={15} />
       </button>
       {linkError && (
         <div id={`${id}-link-error`} className="editor-link-error" role="alert">
-          Enter a valid website link.
+          {uiText('chat.enter_a_valid_website_link')}
         </div>
       )}
     </div>

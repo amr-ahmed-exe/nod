@@ -6,6 +6,7 @@ import { ChatTop } from '../components/bots';
 import { ChatBot, type Bot } from '../lib/bots';
 import { streamsForChat, type ActiveStream } from '../lib/streams';
 import { Chat } from './chat';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const loadedPages = new Map<string, MessageHistoryPage>();
 
@@ -48,6 +49,7 @@ export function BotChat({
   requestedAttachment?: { id: string; artifact: Artifact };
   onAttachmentHandled?(id: string): void;
 }) {
+  useInterfaceLanguage();
   const [page, setPage] = useState<MessageHistoryPage | null>(
     () => loadedPages.get(bot.id) ?? null,
   );
@@ -142,7 +144,7 @@ export function BotChat({
         <div className="initial-loading">
           <Notice>{failure}</Notice>
           <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-            Try again
+            {uiText('common.try_again')}
           </Button>
         </div>
       )}

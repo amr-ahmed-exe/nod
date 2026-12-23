@@ -21,6 +21,7 @@ import { reuseFile } from './attachment-files';
 import { Button, SearchField, Skeleton } from './ui';
 import { ArrowUpRight } from './icons';
 import type { SearchItems } from './chat-tools';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function highlighted(text: string, query: string) {
   const terms = [...new Set(query.match(/[\p{L}\p{N}]+/gu) ?? [])]
@@ -56,6 +57,7 @@ export default function ChatSearch({
   >;
   onChoose(action: () => void): void;
 }) {
+  useInterfaceLanguage();
   const author = bots.find((bot) => bot.id === botId)?.name ?? 'Nod';
   const drawer = useArtifactDrawer();
   const dateFormat = useDateFormat();
@@ -115,7 +117,7 @@ export default function ChatSearch({
       ? [
           {
             id: 'reuse',
-            label: 'Use selected file in message',
+            label: uiText('chat.use_selected_file_in_message'),
             action: (capture: ReturnType<typeof analyticsForCurrentSession>) =>
               reuseFile(selectedFile, 'commands', capture),
           },
@@ -123,14 +125,14 @@ export default function ChatSearch({
       : []),
     {
       id: 'new-bot',
-      label: 'New nod',
+      label: uiText('common.new_nod'),
       action: newBot,
     },
     ...bots
       .filter((bot) => bot.id !== botId)
       .map((bot) => ({
         id: `bot:${bot.id}`,
-        label: `Open ${bot.name}`,
+        label: uiText('common.open_2', { name: bot.name }),
         action: () => navigate(botPath(bot.id)),
       })),
     ...sidebarItems.map((item) => ({
@@ -140,14 +142,14 @@ export default function ChatSearch({
     })),
     ...files.map((file) => ({
       id: file.id,
-      label: `Preview ${file.name}`,
+      label: uiText('common.preview', { name: file.name }),
       action: () => drawer.open(file.id),
     })),
     ...tasks
       .filter((task) => task.messageId)
       .map((task) => ({
         id: task.id,
-        label: `Go to ${task.title}`,
+        label: uiText('chat.go_to', { title: task.title }),
         action: () => focusMessage(task.messageId!, botId),
       })),
   ]
@@ -206,7 +208,11 @@ export default function ChatSearch({
           }}
         />
         <div className="chat-tool-results" aria-busy={loading}>
-          <Autocomplete.List aria-label={mode === 'find' ? 'Search results' : 'Commands'}>
+          <Autocomplete.List
+            aria-label={
+              mode === 'find' ? uiText('common.search_results') : uiText('common.commands')
+            }
+          >
             {entries.map((entry, index) => {
               const message = 'message' in entry ? entry.message : undefined;
               let snippet = '';
@@ -219,7 +225,8 @@ export default function ChatSearch({
                     ? plainText(message.snippet)
                     : text
                       ? `${start > 0 ? '…' : ''}${text.slice(start, start + 220)}${text.length > start + 220 ? '…' : ''}`
-                      : message.attachments.map((item) => item.name).join(', ') || 'Audio message';
+                      : message.attachments.map((item) => item.name).join(', ') ||
+                        uiText('common.audio_message');
               }
               return (
                 <Autocomplete.Item
@@ -233,7 +240,7 @@ export default function ChatSearch({
                   {message ? (
                     <>
                       <span className="chat-search-meta">
-                        <strong>{message.role === 'user' ? 'You' : author}</strong>
+                        <strong>{message.role === 'user' ? uiText('common.you') : author}</strong>
                         <time dateTime={message.createdAt}>
                           {formatDateTime(message.createdAt, dateFormat)}
                         </time>
@@ -251,7 +258,11 @@ export default function ChatSearch({
             })}
           </Autocomplete.List>
           {loading ? (
-            <div className="chat-search-loading" role="status" aria-label="Searching messages">
+            <div
+              className="chat-search-loading"
+              role="status"
+              aria-label={uiText('common.searching_messages')}
+            >
               {[0, 1, 2].map((item) => (
                 <div className="chat-search-skeleton" key={item} aria-hidden="true">
                   <Skeleton style={{ width: '28%' }} />
@@ -264,20 +275,20 @@ export default function ChatSearch({
             <div className="chat-search-state">
               <p role="alert">{error}</p>
               <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-                Try again
+                {uiText('common.try_again')}
               </Button>
             </div>
           ) : !entries.length ? (
             <div className="chat-search-state" role={trimmedQuery ? 'status' : undefined}>
               {mode === 'commands' ? (
-                <p>No commands found.</p>
+                <p>{uiText('chat.no_commands_found')}</p>
               ) : trimmedQuery ? (
                 <>
-                  <strong>No matching messages</strong>
-                  <p>Try another word or phrase.</p>
+                  <strong>{uiText('chat.no_matching_messages')}</strong>
+                  <p>{uiText('chat.try_another_word_or_phrase')}</p>
                 </>
               ) : (
-                <p>Search by word, name, or phrase.</p>
+                <p>{uiText('chat.search_by_word_name_or')}</p>
               )}
             </div>
           ) : null}
@@ -286,7 +297,7 @@ export default function ChatSearch({
       <footer className="chat-search-help">
         <span className="chat-search-count" role="status">
           {loading
-            ? 'Searching…'
+            ? uiText('common.searching')
             : error
               ? ''
               : entries.length
@@ -294,12 +305,12 @@ export default function ChatSearch({
                 : ''}
         </span>
         <span className="chat-search-keys" aria-hidden="true">
-          <span>↑ ↓ Navigate</span>
-          <span>↵ Open</span>
+          <span>{uiText('chat.navigate')}</span>
+          <span>{uiText('common.open_3')}</span>
         </span>
       </footer>
       <span id={`${id}-keys`} className="sr-only">
-        Use up and down arrows to choose a result, Enter to open, and Escape to close.
+        {uiText('chat.use_up_and_down_arrows')}
       </span>
     </>
   );

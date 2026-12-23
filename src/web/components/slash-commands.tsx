@@ -10,10 +10,18 @@ import {
 } from '../lib/slash-commands';
 import { RotateCcw, Sparkles } from './icons';
 import { EditorPicker, type PickerEntry } from './editor-picker';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type SlashEntry = PickerEntry & { command: SlashCommand };
 
 type Skills = Pick<MemoryView, 'skills' | 'addedSkills' | 'builtInSkills'>;
+
+const sectionName = (section: string) =>
+  section === 'Commands'
+    ? uiText('slash.commands')
+    : section === 'Your skills'
+      ? uiText('slash.your_skills')
+      : uiText('slash.built_in_skills');
 
 function SkillSource({ onLoad }: { onLoad(skills: Skills): void }) {
   const { data } = usePageData<MemoryView>('/api/memory');
@@ -32,6 +40,7 @@ export function SlashPicker({
   skills: boolean;
   onRun(text: string, send: boolean): void;
 }) {
+  useInterfaceLanguage();
   const [wanted, setWanted] = useState(false);
   const [skills, setSkills] = useState<Skills | null>(null);
   const commands = slashCommands(withSkills ? skills : null);
@@ -40,7 +49,7 @@ export function SlashPicker({
       {withSkills && wanted && <SkillSource onLoad={setSkills} />}
       <EditorPicker
         editor={editor}
-        label="Commands"
+        label={uiText('common.commands')}
         onOpen={() => setWanted(true)}
         find={(current) => {
           const { doc } = current.state;
@@ -52,7 +61,7 @@ export function SlashPicker({
         entries={(query): SlashEntry[] =>
           visibleCommands(commands, query).shown.map((command) => ({
             key: command.name,
-            section: command.section,
+            section: sectionName(command.section),
             label: `/${command.name}`,
             hint: command.description,
             icon:
@@ -66,7 +75,7 @@ export function SlashPicker({
         }
         footer={(query) => {
           const { more } = visibleCommands(commands, query);
-          return more > 0 ? `Type to search ${more} more` : undefined;
+          return more > 0 ? uiText('chat.type_to_search_more', { more }) : undefined;
         }}
         onPick={(entry) => onRun(commandText(entry.command), entry.command.kind === 'skill')}
       />

@@ -1,4 +1,5 @@
 import type { MemoryView } from '../../shared/memory';
+import { uiText } from './chat-language';
 
 export type SlashSection = 'Commands' | 'Your skills' | 'Built-in skills';
 
@@ -16,7 +17,9 @@ type Skills = Pick<MemoryView, 'skills' | 'addedSkills' | 'builtInSkills'>;
 
 const clear: SlashCommand = {
   name: 'clear',
-  description: 'Start a fresh chat. Tasks, files, accounts and memory stay.',
+  get description() {
+    return uiText('slash.clear');
+  },
   kind: 'clear',
   section: 'Commands',
 };
@@ -36,7 +39,7 @@ export function slashCommands(skills?: Skills | null): SlashCommand[] {
     seen.add(key);
     commands.push({
       name: name.trim(),
-      description: oneLine(description) || 'Run this skill.',
+      description: oneLine(description) || uiText('slash.run_this_skill'),
       kind: 'skill',
       section,
     });
@@ -81,7 +84,7 @@ export function visibleCommands(
 }
 
 export function skillMessage(name: string) {
-  return `Use my skill “${name}” now.`;
+  return uiText('slash.use_my_skill', { name });
 }
 
 export function commandText(command: SlashCommand) {
