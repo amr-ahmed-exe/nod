@@ -4,8 +4,10 @@ import Markdown from 'react-markdown';
 import type { PrivacyNoticeResponse } from '../../shared/privacy';
 import { BrandMark } from '../components/brand';
 import { Button, Loading, Notice } from '../components/ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function Privacy() {
+  useInterfaceLanguage();
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -44,24 +46,20 @@ export function Privacy() {
   return (
     <main className="privacy-page">
       <header className="privacy-header">
-        <a className="privacy-brand" href="/" aria-label="Nod home">
+        <a className="privacy-brand" href="/" aria-label={uiText('payment.home')}>
           <BrandMark />
-          <span>Nod</span>
+          <span>{uiText('payment.brand')}</span>
         </a>
-        <a className="privacy-back" href="/">
-          Back to Nod
-        </a>
+        <a className="privacy-back" href="/">{uiText('privacy.back')}</a>
       </header>
       <article className="privacy-document">
-        <h1>Privacy</h1>
+        <h1>{uiText('privacy.title')}</h1>
         {loading ? (
-          <Loading label="Loading privacy notice…" />
+          <Loading label={uiText('privacy.loading')} />
         ) : failed ? (
           <div className="privacy-unavailable">
-            <Notice>The privacy notice could not be loaded.</Notice>
-            <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-              Try again
-            </Button>
+            <Notice>{uiText('privacy.failed')}</Notice>
+            <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>{uiText('common.try')}</Button>
           </div>
         ) : content ? (
           <div className="privacy-content">
@@ -95,7 +93,7 @@ export function Privacy() {
             </Markdown>
           </div>
         ) : (
-          <p className="privacy-empty">A privacy notice has not been published here yet.</p>
+          <p className="privacy-empty">{uiText('privacy.none')}</p>
         )}
       </article>
     </main>
