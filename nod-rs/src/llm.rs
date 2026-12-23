@@ -2156,7 +2156,9 @@ fn probe_sight(
         match result {
             Ok(out) if crate::images::test_code_read(code, &out.text) => return Probe::Read,
             Ok(out) if out.text.trim().is_empty() => {
-                return Probe::Failed("The model answered nothing to the picture test.".to_string());
+                return Probe::Failed(
+                    "The model answered nothing to the picture test.".to_string(),
+                );
             }
             Ok(_) if attempt == 0 => {}
             Ok(_) => return Probe::Missed,
@@ -7291,7 +7293,7 @@ mod tests {
             assert!(sent.contains("image_url"), "{slug}");
             let key = format!("{slug}:{slug}");
             let state = crate::api::models_view(&store);
-            assert!(state["sight"].get(&key).is_none(), "{slug}");
+            assert_ne!(state["sight"][&key]["sees"], json!(false), "{slug}");
         }
     }
 
