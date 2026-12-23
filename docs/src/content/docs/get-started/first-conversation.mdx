@@ -11,7 +11,7 @@ This page walks you through Nod's onboarding, your first tasks and what to do wh
 
 ## Onboarding at a glance
 
-Nod opens onboarding the first time you set up an assistant. After the welcome screen, Nod starts preparing its private computer in the background while you optionally connect email, tell it a bit about yourself, choose an AI provider if none is set up yet, and choose whether to keep local conversation traces. If you connected email, Nod reads a small sample of it in the meantime to suggest first ideas in chat.
+Nod opens onboarding the first time you set up an assistant. After the welcome screen, Nod opens setup at once and prepares its private computer in the background, with a small progress line under the step dots. You optionally connect email, tell it a bit about yourself, choose an AI provider if none works yet, and choose how Nod notifies you. If you connected email, Nod reads a small sample of it in the meantime to suggest first ideas in chat.
 
 For a local desktop assistant, you connect accounts while Nod prepares its computer. When you connect to a server, setup and saved connections belong to that server. A server that already completed onboarding opens your existing chat.
 
@@ -20,16 +20,15 @@ flowchart TD
   start[Welcome] --> email[Email or skip]:::muted
   email --> about[About you<br/>or skip]:::muted
   about --> model[Connect a model<br/>if needed]:::accent
-  model --> privacy[Conversation traces]:::muted
-  privacy --> join[Last step]:::muted
-  join --> chat([Why Nod and<br/>first ideas in chat]):::go
+  model --> notify[Notifications]:::muted
+  notify --> chat([Why Nod and<br/>first ideas in chat]):::go
 ```
 
 ## Go through onboarding
 
 <Steps>
 
-1. **Choose your assistant.** The welcome screen shows what sets Nod apart, including that Nod checks your connected apps in the background with your model, so those checks count as model usage. Select **Get started**. The desktop app starts preparing its private computer as soon as the welcome screen opens, and the web app as soon as you continue. If the desktop app isn't ready to save your choices yet, it shows a loading screen with the current setup stage. Onboarding opens as soon as it can save them, while the workspace and browser continue preparing in the background.
+1. **Choose your assistant.** The welcome screen shows what sets Nod apart, including that Nod checks your connected apps in the background with your model, so those checks count as model usage. Select **Get started**. The desktop app starts preparing its private computer as soon as it opens, and the web app as soon as you continue. Setup never waits for the download: it opens right after the welcome screen, and the workspace and browser keep preparing in the background. A small line shows the percentage and time left, in English or Arabic to match your system language. If the preparation fails, the desktop app returns to its setup screen with the reason and its recovery actions, such as **Try again**, **Install WSL** or **Choose folder**, and brings you back to the step you left once it is ready.
 
 2. **Connect email (optional).** Select **Connect via Composio** next to **Gmail** or **Outlook**, then sign in and review the permissions, or select **Continue without email** to move to the next setup step. You can connect email later from **Apps**. Google or Microsoft asks you to allow [Composio](/connect/apps/), the service Nod uses to connect apps, as the note under the buttons says. Setup continues after the connection is confirmed. Once you've also answered or skipped the About you questions, Nod starts reading a small sample of recent email in the background to learn what you work on and suggest first ideas. From that sample it keeps only the names of apps that send you notifications, never the email itself. Failed sign-in does not erase your earlier progress. If you go **Back**, **Manage** opens the same account manager as Apps.
 
@@ -43,17 +42,15 @@ flowchart TD
 
    While setting up a provider, **Back** returns to the provider list. From that list, **Back** returns to About you.
 
-5. **Conversation traces.** Nod asks whether to keep conversation traces. Select **Share traces** or **Not now**; either saves your choice and continues. Traces never leave your computer in this build: they are stored in your local database, and only when a developer turns on `NOD_DEVTOOLS`. Nod sends no usage data. See [Conversation traces](/trust/conversation-traces/). You can change the choice later in **Settings → Privacy & data**.
-
-6. **Last step.** Nod links to this fork's GitHub issues for problems and ideas, then you select **Continue** or **Start chatting**. This build collects no email address for updates.
+5. **Notifications.** Choose whether Nod may notify you while you're away. Nod sends no usage data and collects no email address for updates. Conversation traces, for developers only, stay off until you change them in **Settings → Privacy & data**. See [Conversation traces](/trust/conversation-traces/).
 
 </Steps>
 
-Setup finishes after the last step in the web app or a desktop client connected to a server. For a local assistant, Nod also turns on **Open at login** so it's ready when you sign in to your computer. You can turn it off in **Settings → General**. If its computer is still preparing, Nod shows a loading screen and opens chat when ready. Finishing setup always opens chat, even while first ideas are still being prepared. A startup failure offers **Try again** without clearing your connections. If workspace preparation fails, Nod shows the error returned by the service. Select **Details** for its HTTP status, when available. Retrying clears that error while Nod checks readiness again. If setup needs a model connection, Nod sends you back to that step.
+Setup finishes after the last step. The assistant never opens chat without a working model: finishing is refused until one is connected, and setup sends you back to the model step. For a local assistant, Nod also turns on **Open at login** so it's ready when you sign in to your computer. You can turn it off in **Settings → General**. If its computer is still preparing, chat opens and says so until it is ready. Finishing setup always opens chat, even while first ideas are still being prepared. A startup failure offers **Try again** without clearing your connections. If workspace preparation fails, Nod shows the error returned by the service. Select **Details** for its HTTP status, when available. Retrying clears that error while Nod checks readiness again. If setup needs a model connection, Nod sends you back to that step.
 
 You can add more later from **Apps** and **Channels** in the sidebar. See [Connect apps](/connect/apps/) and [Channels](/use/channels/).
 
-The app has no button to replay setup. In a development build started with `pnpm run dev`, open `/onboarding?replay=1`, or select **Replay onboarding** in **Settings**. This returns to Welcome while keeping saved connections and settings.
+A profile created by an earlier version, with chats or models already saved, skips setup and opens straight into chat. Only a new data folder starts setup. The app has no button to replay setup. In a development build started with `pnpm run dev`, open `/onboarding?replay=1`, or select **Replay onboarding** in **Settings**. This returns to Welcome while keeping saved connections and settings.
 
 Finishing setup opens chat rather than following links received during setup, including the Apps return link from sign-in. To start over with an empty local profile in the desktop app, choose **Remove all data** in Settings. That deletes it, so keep a copy of anything you need first.
 

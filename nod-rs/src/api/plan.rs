@@ -17,9 +17,8 @@ fn plans() -> &'static Mutex<HashMap<String, Vec<Value>>> {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "plan".to_string(),
-        description: format!(
-            "Show the owner a checklist of the steps of this request and keep it current. Call it first, before any other tool, whenever the request has three or more separate parts, such as several files to make, several things to look up, or steps joined by then, and also; skip it for a single question or a one or two part request. Mark the first step doing, and send the whole list again as each step finishes. Send the whole list each time: up to {MOST_ITEMS} items, each with text of at most {ITEM_CHARS} characters and a status of open, doing, done or blocked. It changes nothing else and grants no permission."
-        ),
+        description:
+            "Show the owner a checklist of this request's steps and keep it current. Call it first, before any other tool, when the request has three or more separate parts, such as several files, several lookups or steps joined by then and also; skip it for fewer. Mark the first step doing and send the whole list again as each step finishes. Each item has text and a status of open, doing, done or blocked. It grants no permission.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {

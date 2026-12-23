@@ -1014,22 +1014,35 @@ pub fn verify_and_reserve(
     Ok(())
 }
 
+pub fn expansion_directory(
+    source_free: Option<u64>,
+    expanded_bytes: u64,
+    source: &Path,
+    computer: &Path,
+) -> PathBuf {
+    match source_free {
+        Some(free) if free < expanded_bytes.saturating_add(STAGING_MARGIN) => {
+            computer.to_path_buf()
+        }
+        _ => source.to_path_buf(),
+    }
+}
+
 pub fn decompress_guest(
     manifest: &RuntimeManifest,
+    staging: &Path,
     _redactor: &Redactor,
     mut progress: impl FnMut(f64),
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<String, RuntimeError> {
     let archive = manifest.guest_path();
-    let image = manifest.root.join("guest.tar");
+    let image = staging.join("guest.tar");
     if let Some(size) = storage::file_size(&image)
         && size == manifest.guest.expanded_bytes
     {
         return Ok(image.to_string_lossy().to_string());
     }
-    let temporary = manifest
-        .root
-        .join(format!("guest.tar.part-{}", storage::random_suffix(8)));
+    let temporary = staging.join(format!("guest.tar.part-{}", storage::random_suffix(8)));
     let source = File::open(&archive).map_err(|error| {
         RuntimeError::archive_required(format!(
             "The Windows runtime image could not be opened: {error}"
@@ -1209,7 +1222,22 @@ pub fn download_guest(
                 )));
             }
         };
-        let resuming = can_resume && response.status() == 206;
+        let resuming = can_resume
+            && response.status() == 206
+            && response.header("Content-Range").is_some_and(|range| {
+                range.trim()
+                    == format!(
+                        "bytes {existing_len}-{}/{}",
+                        manifest.guest.bytes - 1,
+                        manifest.guest.bytes
+                    )
+            });
+        if can_resume && response.status() == 206 && !resuming {
+            let _ = fs::remove_file(&partial);
+            return Err(RuntimeError::archive_required(
+                "The Nod download returned invalid data (HTTP 206). Try again.",
+            ));
+        }
         let mut file = if resuming {
             let mut existing = File::open(&partial).map_err(|error| {
                 RuntimeError::archive_required(format!(
@@ -1592,6 +1620,21 @@ fn measure_gzip_expanded_bytes(path: &Path) -> Result<u64, RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runtime_image_is_expanded_on_the_chosen_drive_when_the_system_drive_is_short() {
+        let source = Path::new("C:/runtime");
+        let computer = Path::new("D:/computer");
+        let image = 3 * GIB;
+        let roomy = Some(image + STAGING_MARGIN);
+        assert_eq!(expansion_directory(roomy, image, source, computer), source);
+        let short = Some(image + STAGING_MARGIN - 1);
+        assert_eq!(
+            expansion_directory(short, image, source, computer),
+            computer
+        );
+        assert_eq!(expansion_directory(None, image, source, computer), source);
+    }
 
     #[test]
     fn release_asset_selection_prefers_newest_runtime_descriptor() {

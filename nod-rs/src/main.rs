@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(runtime::chrome::host::run(&origin));
     }
     let opts = parse_cli_options().map_err(std::io::Error::other)?;
+    rate_gate::start_clock();
     #[cfg(feature = "desktop")]
     if !opts.headless {
         return desktop_app::run_desktop(&opts).inspect_err(|error| {
@@ -599,15 +600,31 @@ mod desktop_app {
             attach_window_icon(hwnd);
         }
 
-        let initial_path = if server.runtime.is_ready()
-            || server.runtime.set_up_before()
-            || std::env::var_os("NOD_START_ON_MAIN").is_some()
-        {
+        let first_run = !api::onboarding_completed(&server.store);
+        let welcomed = first_run
+            && server
+                .runtime
+                .get_settings()
+                .pointer("/welcome/continued")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let initial_path = if std::env::var_os("NOD_START_ON_MAIN").is_some() {
+            "/"
+        } else if welcomed {
+            "/onboarding?welcome=complete"
+        } else if first_run {
+            "/setup.html?firstSetup=true"
+        } else if server.runtime.is_ready() || server.runtime.set_up_before() {
             "/"
         } else {
             "/setup.html"
         };
-        let in_setup_view = Arc::new(AtomicBool::new(initial_path == "/setup.html"));
+        let in_setup_view = Arc::new(AtomicBool::new(initial_path.starts_with("/setup.html")));
+        let behind_page = Arc::new(AtomicBool::new(
+            !server.runtime.is_ready()
+                && (initial_path == "/onboarding?welcome=complete"
+                    || (initial_path == "/" && server.runtime.set_up_before())),
+        ));
         let initial_url = server.bootstrap_url(initial_path);
 
         let init_script = build_init_script(&server.origin, &server.auth_token)?;
@@ -618,6 +635,7 @@ mod desktop_app {
         let ipc_updater = Arc::clone(&updater);
         let ipc_owner = server.owner_id.clone();
         let ipc_setup_flag = Arc::clone(&in_setup_view);
+        let ipc_behind_flag = Arc::clone(&behind_page);
         let ipc_proxy = proxy.clone();
         let ipc_origin = server.origin.clone();
 
@@ -700,6 +718,7 @@ mod desktop_app {
                 let upd = Arc::clone(&ipc_updater);
                 let owner = ipc_owner.clone();
                 let setup_flag = Arc::clone(&ipc_setup_flag);
+                let behind_flag = Arc::clone(&ipc_behind_flag);
                 let proxy = ipc_proxy.clone();
                 let origin = ipc_origin.clone();
 
@@ -713,6 +732,7 @@ mod desktop_app {
                         &upd,
                         &owner,
                         &setup_flag,
+                        &behind_flag,
                         &proxy,
                         &origin,
                     );
@@ -742,7 +762,7 @@ mod desktop_app {
         let loop_proxy = proxy.clone();
         let main_origin = server.origin.clone();
         let loop_setup_flag = Arc::clone(&in_setup_view);
-        let mut starting_behind_chat = initial_path == "/" && server.runtime.set_up_before();
+        let loop_behind_flag = Arc::clone(&behind_page);
 
         event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -870,9 +890,9 @@ mod desktop_app {
                 {
                     let _ = webview.load_url(&format!("{main_origin}/"));
                 }
-                if channel == "nod:status" && starting_behind_chat {
+                if channel == "nod:status" && loop_behind_flag.load(Ordering::SeqCst) {
                     let failed = payload.get("phase").and_then(Value::as_str) == Some("error");
-                    starting_behind_chat = !ready_now && !failed;
+                    loop_behind_flag.store(!ready_now && !failed, Ordering::SeqCst);
                     if failed {
                         loop_setup_flag.store(true, Ordering::SeqCst);
                         let _ = webview.load_url(&format!("{main_origin}/setup.html"));
@@ -897,6 +917,7 @@ mod desktop_app {
         updater: &Arc<updater::UpdateManager>,
         owner: &str,
         in_setup_view: &Arc<AtomicBool>,
+        behind_page: &Arc<AtomicBool>,
         proxy: &tao::event_loop::EventLoopProxy<BridgeEvent>,
         origin: &str,
     ) -> Result<Value, String> {
@@ -917,6 +938,31 @@ mod desktop_app {
                 let rt = Arc::clone(runtime);
                 rt.warmup();
                 Ok(runtime.status_json())
+            }
+            "desktop:begin-onboarding" => {
+                let mut choice = runtime
+                    .get_settings()
+                    .get("welcome")
+                    .cloned()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                choice["continued"] = json!(true);
+                runtime.save_settings(json!({ "welcome": choice }))?;
+                Arc::clone(runtime).warmup();
+                let status = runtime.status_json();
+                let failed = status.get("phase").and_then(Value::as_str) == Some("error");
+                if !failed {
+                    let ready = status
+                        .get("engineReady")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    in_setup_view.store(false, Ordering::SeqCst);
+                    behind_page.store(!ready, Ordering::SeqCst);
+                    let _ = proxy.send_event(BridgeEvent::Navigate(format!(
+                        "{origin}/onboarding?welcome=complete"
+                    )));
+                }
+                Ok(status)
             }
             "desktop:prepare" => {
                 let retry = args
@@ -1046,12 +1092,6 @@ mod desktop_app {
             }
             "desktop:complete-preferences" => {
                 let _ = runtime.save_settings(json!({ "onboardingPreferenceStep": "complete" }))?;
-                let mut session = api::session_state(store);
-                if let Some(obj) = session.as_object_mut() {
-                    obj.insert("onboardingCompleted".to_string(), json!(true));
-                }
-                store.set_setting("session", &session);
-                live.notify("session");
                 Ok(json!({ "preferenceStep": "complete" }))
             }
             "desktop:reconcile-setup" => {
@@ -1327,6 +1367,7 @@ mod desktop_app {
     restartUpdate: function() {{ return invoke('desktop:update-restart', []); }},
     prepare: function(options) {{ return invoke('desktop:prepare', [options || {{}}]); }},
     warmup: function() {{ return invoke('desktop:warmup', []); }},
+    beginOnboarding: function() {{ return invoke('desktop:begin-onboarding', []); }},
     installWsl: function() {{ return invoke('desktop:install-wsl', []); }},
     importRuntime: function() {{ return invoke('desktop:import-runtime', []); }},
     chooseComputerDirectory: function() {{ return invoke('desktop:choose-computer-directory', []); }},

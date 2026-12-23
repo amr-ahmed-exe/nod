@@ -429,13 +429,16 @@ pub(crate) fn for_turn(
         return None;
     }
     let deadline = Instant::now() + Duration::from_secs(DEADLINE_SECONDS);
+    let ask =
+        |instructions: &str, input: &str| ask_in_time(store, live, deadline, instructions, input);
+    let separate = super::super::usage::has_separate_light_model(store);
     build(
         store,
         bot_id,
         thread,
         current,
         request,
-        Some(&|instructions, input| ask_in_time(store, live, deadline, instructions, input)),
+        separate.then_some(&ask as Ask<'_>),
     )
 }
 

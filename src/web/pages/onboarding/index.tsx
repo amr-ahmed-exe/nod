@@ -23,13 +23,12 @@ import { subscribeAppEvents } from '../../lib/app-events';
 import { pageDataCache } from '../../lib/page-data-cache';
 import { analyticsForCurrentSession, captureAnalytics } from '../../lib/analytics';
 import { browserNotificationStatus } from '../../lib/browser-notifications';
+import { setChatLanguage } from '../../lib/chat-language';
 import { clearStored, readStep, writeStep } from './storage';
 import { Welcome } from './steps/welcome';
 import { Brain } from './steps/brain';
 import { Email } from './steps/email';
-import { Privacy } from './steps/privacy';
 import { About } from './steps/about';
-import { Join } from './steps/join';
 import { Notifications } from './steps/notifications';
 import { OnboardingFrame } from './frame';
 
@@ -41,8 +40,6 @@ export type StepProps = {
   onBack(): void;
   onSkip?(): void;
   nextLabel?: string;
-  usageShared?: boolean;
-  traces?: { enabled: boolean; onChange(enabled: boolean): Promise<void> };
 };
 
 const screens: Record<OnboardingStep, ComponentType<StepProps>> = {
@@ -51,8 +48,6 @@ const screens: Record<OnboardingStep, ComponentType<StepProps>> = {
   email: Email,
   brain: Brain,
   notifications: Notifications,
-  privacy: Privacy,
-  join: Join,
 };
 
 function notificationsOff(ownerId: string) {
@@ -71,20 +66,13 @@ export function Onboarding({
   user,
   onComplete,
   onFeedback,
-  usageShared = false,
-  traces,
-  onTraces,
 }: {
   user: AccountUser;
   onComplete(): Promise<void>;
   onFeedback?(): void;
-  usageShared?: boolean;
-  traces?: boolean;
-  onTraces?(enabled: boolean): Promise<void>;
 }) {
   useBrowserTimeZone();
   const desktop = desktopRuntimeAvailable();
-  const privacy = usageShared || (traces !== undefined && Boolean(onTraces));
   const models = usePageData<ModelsResponse>('/api/models');
   const [position, setPosition] = useState<{
     step: SetupStep;
@@ -126,14 +114,7 @@ export function Onboarding({
   });
   const { arrived } = position;
   const [askNotifications, setAskNotifications] = useState(() => notificationsOff(user.id));
-  const step =
-    position.step === 'notifications' && !askNotifications
-      ? privacy
-        ? 'privacy'
-        : 'join'
-      : position.step === 'privacy' && !privacy
-        ? 'join'
-        : position.step;
+  const step = position.step;
   const index = step === 'preferences' ? onboardingSteps.length : onboardingSteps.indexOf(step);
   const [finishing, setFinishing] = useState(0);
   const [completionFailed, setCompletionFailed] = useState(false);
@@ -143,8 +124,7 @@ export function Onboarding({
   const steps = onboardingSteps.filter(
     (item) =>
       (item !== 'brain' || skipModelStep !== true) &&
-      (item !== 'notifications' || askNotifications) &&
-      (item !== 'privacy' || privacy),
+      (item !== 'notifications' || askNotifications),
   );
   const [mining, setMining] = useState(false);
   const emailSkipped = useRef(false);
@@ -159,6 +139,7 @@ export function Onboarding({
 
   useEffect(() => {
     desktopRendererReady();
+    setChatLanguage(navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en');
   }, []);
 
   useEffect(() => {
@@ -175,8 +156,8 @@ export function Onboarding({
   }, [user.id]);
 
   useEffect(() => {
-    if (step !== position.step) setPosition({ step, arrived });
-  }, [step]);
+    if (step === 'notifications' && !askNotifications) next();
+  }, [step, askNotifications]);
 
   useEffect(
     () =>
@@ -206,11 +187,6 @@ export function Onboarding({
       });
     }
   }, [step, user.id]);
-
-  useEffect(() => {
-    if (step !== 'privacy') return;
-    void api('/api/account/model-setup', { method: 'POST', body: '{}' }).catch(() => {});
-  }, [step, user.id, usageShared]);
 
   useLayoutEffect(() => {
     if (main.current) {
@@ -312,8 +288,10 @@ export function Onboarding({
     }
     if (step === 'about' && mining) mineEmail();
     if (step === 'brain' && mining) mineEmail();
-    if (step !== 'join' && step !== 'preferences') return void go(1);
-    if (desktop && step === 'join') return setPosition({ step: 'preferences', arrived: 'forward' });
+    const following = onboardingSteps.slice(index + 1).some((item) => steps.includes(item));
+    if (step !== 'preferences' && following) return void go(1);
+    if (desktop && step !== 'preferences')
+      return setPosition({ step: 'preferences', arrived: 'forward' });
     if (finishing) return;
     retry();
   }
@@ -363,13 +341,7 @@ export function Onboarding({
           onNext={next}
           onBack={() => void go(-1)}
           onSkip={skipped}
-          nextLabel={!desktop && step === 'join' ? 'Start chatting' : undefined}
-          usageShared={usageShared}
-          traces={
-            (step === 'privacy' || step === 'welcome') && traces !== undefined && onTraces
-              ? { enabled: traces, onChange: onTraces }
-              : undefined
-          }
+          nextLabel={!desktop && step === steps[steps.length - 1] ? 'Start chatting' : undefined}
         />
       </div>
     </OnboardingFrame>

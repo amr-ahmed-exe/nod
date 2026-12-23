@@ -149,6 +149,14 @@ fn light_model(store: &Store) -> Option<Value> {
         .then(|| light.clone())
 }
 
+pub(crate) fn has_separate_light_model(store: &Store) -> bool {
+    let Some(light) = light_model(store) else {
+        return false;
+    };
+    let state = super::models_state(store);
+    text(&light, "connectionId") != text(&state["selection"], "connectionId")
+}
+
 pub fn recorded_call(
     store: &Store,
     live: &Live,
@@ -3915,6 +3923,35 @@ mod tests {
         assert_eq!(monthly_limit_reached(&store), Ok(false));
         test_support::reach_limit(&store);
         assert_eq!(monthly_limit_reached(&store), Ok(true));
+    }
+
+    #[test]
+    fn a_light_model_counts_as_separate_only_on_another_connection() {
+        let store = Store::open_in_memory().unwrap();
+        let connection = |id: &str| {
+            json!({
+                "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                "status": "connected", "url": "http://127.0.0.1:9/v1",
+                "models": [{ "id": id, "name": id }], "key": "sk-test"
+            })
+        };
+        let models = |light: &str| {
+            json!({
+                "connections": [connection("chat"), connection("other")],
+                "selection": { "connectionId": "chat", "modelId": "chat", "effort": "high" },
+                "light": { "connectionId": light, "modelId": light, "effort": "high" },
+                "routes": {}
+            })
+        };
+        store.set_setting("models", &models("chat"));
+        assert!(!has_separate_light_model(&store));
+        store.set_setting("models", &models("other"));
+        assert!(has_separate_light_model(&store));
+        store.set_setting(
+            "models",
+            &json!({ "connections": [connection("chat")], "selection": { "connectionId": "chat", "modelId": "chat" }, "routes": {} }),
+        );
+        assert!(!has_separate_light_model(&store));
     }
 
     #[test]

@@ -224,6 +224,7 @@ impl LocalServer {
         bind_host: &str,
         bind_port: u16,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        crate::api::settle_onboarding(&store);
         let public_origin = configured_public_origin();
         let is_server = mode::server_runtime().is_some();
         let auth_env = std::env::var("NOD_AUTH_TOKEN").ok();
@@ -337,16 +338,29 @@ impl LocalServer {
     }
 
     pub fn bootstrap_url(&self, next_path: &str) -> String {
-        let safe_next = if next_path == "/setup.html" {
-            "/setup.html"
-        } else {
-            "/"
-        };
+        let safe_next = safe_boot_target(next_path);
         format!(
             "{}/__nod_boot?t={}&next={}",
-            self.origin, self.bootstrap_nonce, safe_next
+            self.origin,
+            self.bootstrap_nonce,
+            crate::util::url_encode_component(safe_next)
         )
     }
+}
+
+const BOOT_TARGETS: [&str; 4] = [
+    "/",
+    "/setup.html",
+    "/setup.html?firstSetup=true",
+    "/onboarding?welcome=complete",
+];
+
+fn safe_boot_target(next: &str) -> &'static str {
+    BOOT_TARGETS
+        .iter()
+        .find(|target| **target == next)
+        .copied()
+        .unwrap_or("/")
 }
 
 fn spawn_worker(rx: Arc<Mutex<Receiver<tiny_http::Request>>>, ctx: Arc<ServerContext>) {
@@ -697,10 +711,7 @@ fn handle_bootstrap(
         send_json_error(request, 403, "Desktop bootstrap token already used.", None);
         return;
     }
-    let next = match query.get("next").map(String::as_str) {
-        Some("/setup.html") => "/setup.html",
-        _ => "/",
-    };
+    let next = safe_boot_target(query.get("next").map(String::as_str).unwrap_or("/"));
     let cookie = format!(
         "{AUTH_COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/",
         auth_cookie_value(&ctx.auth_token)
@@ -1728,6 +1739,28 @@ mod tests {
         let soon = std::time::Instant::now() + Duration::from_millis(40);
         let slow = read_bounded_body(&mut Trickle(usize::MAX), usize::MAX / 2, soon);
         assert!(matches!(slow, Err(BodyFailure::TooSlow(_))));
+    }
+
+    #[test]
+    fn the_desktop_opens_only_its_own_first_run_pages() {
+        assert_eq!(
+            safe_boot_target("/onboarding?welcome=complete"),
+            "/onboarding?welcome=complete"
+        );
+        assert_eq!(
+            safe_boot_target("/setup.html?firstSetup=true"),
+            "/setup.html?firstSetup=true"
+        );
+        assert_eq!(safe_boot_target("https://evil.example/"), "/");
+        assert_eq!(safe_boot_target("/onboarding?welcome=complete&x=1"), "/");
+        let query = parse_query(&format!(
+            "next={}",
+            crate::util::url_encode_component("/setup.html?firstSetup=true")
+        ));
+        assert_eq!(
+            query.get("next").map(String::as_str),
+            Some("/setup.html?firstSetup=true")
+        );
     }
 
     #[test]

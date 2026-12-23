@@ -1142,7 +1142,7 @@ impl RuntimeManager {
         let persisted = match plan {
             SetupPlan::Fresh => {
                 manifest = self.prepare_fresh_assets(&paths, manifest, &redactor)?;
-                let expanded_tar = self.expand_guest_for_import(&manifest, &redactor)?;
+                let expanded_tar = self.expand_guest_for_import(&manifest, &paths, &redactor)?;
                 let mut state_val =
                     PersistedState::new(paths.distribution.clone(), manifest.guest.sha256.clone());
                 state_val.computer_path = Some(paths.computer_root.to_string_lossy().to_string());
@@ -1160,7 +1160,8 @@ impl RuntimeManager {
                     save_persisted_state(&paths.state_path, &state_val, &redactor)?;
                 } else {
                     manifest = self.prepare_fresh_assets(&paths, manifest, &redactor)?;
-                    let expanded_tar = self.expand_guest_for_import(&manifest, &redactor)?;
+                    let expanded_tar =
+                        self.expand_guest_for_import(&manifest, &paths, &redactor)?;
                     self.import_distro(&wsl, &paths, &expanded_tar, &redactor)?;
                     assets::cleanup_expanded_image(Path::new(&expanded_tar));
                     state_val.initializing = false;
@@ -1267,8 +1268,15 @@ impl RuntimeManager {
     fn expand_guest_for_import(
         &self,
         manifest: &RuntimeManifest,
+        paths: &RuntimePaths,
         redactor: &Redactor,
     ) -> Result<String, RuntimeError> {
+        let staging = assets::expansion_directory(
+            storage::available_bytes(&manifest.root),
+            manifest.guest.expanded_bytes,
+            &manifest.root,
+            &paths.computer_root,
+        );
         self.transition_status(
             Phase::VerifyingRuntime,
             "Preparing private computer image…",
@@ -1276,6 +1284,7 @@ impl RuntimeManager {
         );
         assets::decompress_guest(
             manifest,
+            &staging,
             redactor,
             |p| {
                 self.update_progress(

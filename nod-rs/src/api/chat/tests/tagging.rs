@@ -355,6 +355,7 @@ fn a_tagged_task_cannot_run_commands_or_change_apps_and_its_result_reaches_the_m
     let task = rig.tasks().remove(0);
     let turn = rig.queued_task_turns().remove(0);
 
+    super::load_every_tool(&rig.store, &text(&task, "id"), true, true);
     task_handoff::run_turn(&rig.store, &rig.live, &turn);
 
     let bodies = handle.join().unwrap();

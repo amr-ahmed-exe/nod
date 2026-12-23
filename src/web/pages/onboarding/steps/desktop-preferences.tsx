@@ -47,7 +47,7 @@ export function DesktopPreferencesSetup({
   }, [retry]);
 
   return (
-    <OnboardingFrame step="join" steps={steps}>
+    <OnboardingFrame step={steps[steps.length - 1] ?? 'brain'} steps={steps}>
       <section className="ob-step">
         <Messages items={[]} typing={!error} />
         {error && (

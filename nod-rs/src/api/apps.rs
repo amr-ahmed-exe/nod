@@ -6680,7 +6680,7 @@ fn public_page_text(raw_url: &str) -> Result<(String, String), String> {
     Ok((final_target.normalized_url, cleaned))
 }
 
-const LISTED_TOOL_NAMES: usize = 150;
+const LISTED_TOOL_NAMES: usize = 40;
 
 pub fn connected_apps_summary(store: &Store) -> String {
     let mut apps = store.all("apps");

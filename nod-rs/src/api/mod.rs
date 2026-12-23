@@ -84,6 +84,7 @@ pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
 mod tool_guard;
+mod tool_search;
 mod totp;
 pub mod traces;
 pub mod trust;
@@ -279,6 +280,30 @@ pub fn session_state(store: &Store) -> Value {
     store.setting("session").unwrap_or_else(default_session)
 }
 
+pub fn settle_onboarding(store: &Store) {
+    let session = store.setting("session");
+    if session
+        .as_ref()
+        .is_some_and(|session| session.get("onboardingCompleted").is_some())
+    {
+        return;
+    }
+    let used = session.is_some()
+        || store.setting("models").is_some()
+        || store.has_documents().unwrap_or(true);
+    if session.is_some() {
+        store.update_setting("session", &json!({ "onboardingCompleted": used }));
+        return;
+    }
+    let mut fresh = default_session();
+    fresh["onboardingCompleted"] = json!(used);
+    store.set_setting("session", &fresh);
+}
+
+pub fn onboarding_completed(store: &Store) -> bool {
+    flag(&session_state(store), "onboardingCompleted", true)
+}
+
 fn default_session() -> Value {
     let name = std::env::var("NOD_OWNER_NAME")
         .ok()
@@ -290,7 +315,7 @@ fn default_session() -> Value {
         "email": Value::Null,
         "avatarUrl": Value::Null,
         "theme": "dark",
-        "onboardingCompleted": true,
+        "onboardingCompleted": false,
         "botsIntroSeen": true,
         "usageData": false,
         "traces": false
@@ -395,7 +420,8 @@ pub fn demo_connection() -> Value {
             "vision": false,
             "contextWindow": 128000
         }],
-        "managed": false
+        "managed": false,
+        "demo": true
     })
 }
 
@@ -733,6 +759,47 @@ fn fallback(_ctx: &Ctx) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_fresh_data_root_starts_onboarding() {
+        let fresh = Store::open_in_memory().unwrap();
+        settle_onboarding(&fresh);
+        seed(&fresh);
+        assert!(!onboarding_completed(&fresh));
+        assert_eq!(
+            session_view(&fresh)["settings"]["onboardingCompleted"],
+            json!(false)
+        );
+        fresh.update_setting("session", &json!({ "name": "Sam" }));
+        settle_onboarding(&fresh);
+        assert!(!onboarding_completed(&fresh));
+
+        let with_models = Store::open_in_memory().unwrap();
+        with_models.set_setting("models", &json!({ "connections": [], "selection": null }));
+        settle_onboarding(&with_models);
+        assert!(onboarding_completed(&with_models));
+
+        let with_chats = Store::open_in_memory().unwrap();
+        with_chats
+            .put("threads", "t1", &json!({ "title": "Old" }))
+            .unwrap();
+        settle_onboarding(&with_chats);
+        assert!(onboarding_completed(&with_chats));
+
+        let legacy = Store::open_in_memory().unwrap();
+        legacy.set_setting("session", &json!({ "name": "Old", "theme": "dark" }));
+        settle_onboarding(&legacy);
+        assert!(onboarding_completed(&legacy));
+        assert_eq!(
+            session_view(&legacy)["settings"]["onboardingCompleted"],
+            json!(true)
+        );
+
+        let finished = Store::open_in_memory().unwrap();
+        finished.set_setting("session", &json!({ "onboardingCompleted": true }));
+        settle_onboarding(&finished);
+        assert!(onboarding_completed(&finished));
+    }
 
     #[test]
     fn the_background_route_moves_into_the_schedule_route_once() {

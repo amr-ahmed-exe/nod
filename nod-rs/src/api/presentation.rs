@@ -682,7 +682,7 @@ pub fn tool_parameters() -> Value {
         "status": { "type": "object", "properties": { "label": { "type": "string" }, "tone": { "type": "string", "enum": ["new", "waiting", "done", "failed"] } }, "required": ["label", "tone"] },
         "reference": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] },
         "stats": { "type": "array", "maxItems": 4, "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" }, "sub": { "type": "string" } }, "required": ["label", "value"] } },
-        "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]. For each found offer, job, event or course put its own public HTTPS page in url, never in sub or detail; badge is the end date or deadline (such as Ends 30 Jun), value the price or worth, valueSub the condition, sub the place or organizer. When something is not shown on its page, write unknown in that field." },
+        "items": { "type": "array", "maxItems": 20, "items": { "type": "object" }, "description": "facts: [{label, value, strong?, copy?}]. items: [{title, sub?, badge?, tags?, status?, value?, valueSub?, detail?, warning?, url?}]; each found offer, job, event or course carries its own public HTTPS page in url, its end date or deadline in badge, its price in value; write unknown when the page does not show one." },
         "layout": { "type": "string", "enum": ["list", "tiles"] },
         "ranked": { "type": "boolean" },
         "label": { "type": "string" },

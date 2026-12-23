@@ -182,6 +182,106 @@ struct RoundLimits<'a> {
     patience: Option<Duration>,
     pause: &'a dyn Fn(&[RoundUsage]) -> Option<Pause>,
     followup: &'a dyn Fn(&str) -> Option<String>,
+    added: &'a dyn Fn() -> Vec<ToolSpec>,
+}
+
+const NO_TOOLS: &dyn Fn() -> Vec<ToolSpec> = &Vec::new;
+
+const OLD_RESULT_CHARS: usize = 6_000;
+const OLD_RESULT_SLACK: usize = 400;
+
+fn shortened_result(text: &str) -> Option<String> {
+    let total = text.chars().count();
+    if total <= OLD_RESULT_CHARS + OLD_RESULT_SLACK {
+        return None;
+    }
+    let kept: String = text.chars().take(OLD_RESULT_CHARS).collect();
+    Some(format!(
+        "{kept}\n[{} more characters of this earlier result were left out to keep the request small. Call the tool again for the part you need.]",
+        total - OLD_RESULT_CHARS
+    ))
+}
+
+fn shorten_text(value: &mut Value) {
+    if let Some(short) = value.as_str().and_then(shortened_result) {
+        *value = json!(short);
+    }
+}
+
+fn shorten_old_openai_results(messages: &mut [Value]) {
+    for message in messages
+        .iter_mut()
+        .filter(|message| message["role"] == "tool")
+    {
+        shorten_text(&mut message["content"]);
+    }
+}
+
+fn shorten_old_anthropic_results(messages: &mut [Value]) {
+    for message in messages {
+        let Some(blocks) = message["content"].as_array_mut() else {
+            continue;
+        };
+        for block in blocks
+            .iter_mut()
+            .filter(|block| block["type"] == "tool_result")
+        {
+            match &mut block["content"] {
+                Value::Array(parts) => parts
+                    .iter_mut()
+                    .filter(|part| part["type"] == "text")
+                    .for_each(|part| shorten_text(&mut part["text"])),
+                other => shorten_text(other),
+            }
+        }
+    }
+}
+
+fn shorten_old_google_results(contents: &mut [Value]) {
+    for content in contents {
+        let Some(parts) = content["parts"].as_array_mut() else {
+            continue;
+        };
+        for part in parts {
+            if let Some(result) = part.pointer_mut("/functionResponse/response/result") {
+                shorten_text(result);
+            }
+        }
+    }
+}
+
+fn with_added(base: &[Value], added: &[ToolSpec], render: fn(&ToolSpec) -> Value) -> Vec<Value> {
+    base.iter()
+        .cloned()
+        .chain(added.iter().map(render))
+        .collect()
+}
+
+fn openai_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": normalize_tool_schema(&tool.parameters)
+        }
+    })
+}
+
+fn anthropic_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": normalize_tool_schema(&tool.parameters)
+    })
+}
+
+fn google_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": normalize_tool_schema(&tool.parameters)
+    })
 }
 
 struct Followup<'a> {
@@ -2009,6 +2109,7 @@ fn probe_sight(
             patience: None,
             pause: &|_: &[RoundUsage]| None,
             followup: &|_: &str| None,
+            added: NO_TOOLS,
         };
         let result = run_candidate_with_tools(
             &forced,
@@ -2438,6 +2539,7 @@ where
         stopped,
         pause,
         &|_| None,
+        NO_TOOLS,
     )
 }
 
@@ -2455,6 +2557,7 @@ pub fn complete_with_followup<E, H, S, P>(
     stopped: S,
     pause: P,
     followup: &dyn Fn(&str) -> Option<String>,
+    added: &dyn Fn() -> Vec<ToolSpec>,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
@@ -2584,6 +2687,7 @@ where
                 .then(|| first_word_limit(store.health.limit(store, &health_key))),
             pause: &pause_after,
             followup,
+            added,
         };
         let mut first_word: Option<Duration> = None;
         let mut tool_time = Duration::ZERO;
@@ -3215,19 +3319,7 @@ where
             }
         }
     }
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": normalize_tool_schema(&t.parameters)
-                }
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(openai_tool).collect();
 
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
@@ -3249,10 +3341,11 @@ where
         } else {
             "none"
         };
+        let grown = with_added(&tools_json, &(limits.added)(), openai_tool);
         let round_tools: &[Value] = if choice == "none" && !keeps_tools {
             &[]
         } else {
-            &tools_json
+            &grown
         };
         request.patience = limits
             .patience
@@ -3372,6 +3465,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_openai_results(&mut messages);
         let mut shown = Vec::new();
         for (tc, res) in out.tool_calls.iter().zip(results) {
             let (content, pictures) = crate::images::tool_result_text(&res.content);
@@ -3951,16 +4045,7 @@ where
             json!({ "role": role, "content": anthropic_message_content(text) })
         })
         .collect();
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "input_schema": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(anthropic_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -3993,8 +4078,9 @@ where
                 payload["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
             }
         }
-        if !tools_json.is_empty() {
-            payload["tools"] = Value::Array(tools_json.clone());
+        let grown = with_added(&tools_json, &(limits.added)(), anthropic_tool);
+        if !grown.is_empty() {
+            payload["tools"] = Value::Array(grown);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
                 payload["tool_choice"] = json!({ "type": "none" });
             }
@@ -4151,6 +4237,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_anthropic_results(&mut messages);
         let mut result_blocks = Vec::new();
         for (tc, res) in tool_uses.iter().zip(results) {
             result_blocks.push(json!({
@@ -4191,16 +4278,7 @@ where
 {
     let mut contents: Vec<Value> = crate::images::google_contents(history);
 
-    let decls: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "parameters": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let base_decls: Vec<Value> = tools.iter().map(google_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -4221,6 +4299,7 @@ where
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
         }
+        let decls = with_added(&base_decls, &(limits.added)(), google_tool);
         if !decls.is_empty() {
             payload["tools"] = json!([{ "functionDeclarations": decls }]);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
@@ -4316,6 +4395,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_google_results(&mut contents);
         let mut resp_parts = Vec::new();
         let mut shown = Vec::new();
         for (fc, res) in fn_calls.iter().zip(results) {
@@ -5493,6 +5573,7 @@ mod tests {
                     window: 0,
                     patience: None,
                     followup: &|_| None,
+                    added: NO_TOOLS,
                     pause: &|_| None,
                 },
                 &mut spent,
@@ -5678,6 +5759,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -5699,6 +5781,46 @@ mod tests {
         let results = sent[3]["messages"][2]["content"].as_array().unwrap();
         assert_eq!(results[0]["content"], "ok");
         assert_eq!(results[1]["is_error"], json!(true));
+    }
+
+    #[test]
+    fn an_earlier_big_result_is_cut_once_and_the_newest_stays_whole() {
+        let big = "x".repeat(20_000);
+        let mut openai = vec![
+            json!({ "role": "tool", "tool_call_id": "a", "content": big }),
+            json!({ "role": "tool", "tool_call_id": "b", "content": "short" }),
+        ];
+        shorten_old_openai_results(&mut openai);
+        let cut = openai[0]["content"].as_str().unwrap().to_string();
+        assert!(cut.starts_with(&"x".repeat(OLD_RESULT_CHARS)));
+        assert!(cut.contains("14000 more characters"), "{cut}");
+        assert_eq!(openai[1]["content"], "short");
+        shorten_old_openai_results(&mut openai);
+        assert_eq!(openai[0]["content"], json!(cut));
+
+        let mut anthropic = vec![json!({ "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "a", "content": big },
+            { "type": "tool_result", "tool_use_id": "b", "content": [{ "type": "text", "text": big }] }
+        ] })];
+        shorten_old_anthropic_results(&mut anthropic);
+        for block in anthropic[0]["content"].as_array().unwrap() {
+            let text = block["content"]
+                .as_str()
+                .or_else(|| block["content"][0]["text"].as_str())
+                .unwrap();
+            assert!(text.contains("left out"), "{block}");
+        }
+
+        let mut google = vec![json!({ "role": "user", "parts": [
+            { "functionResponse": { "name": "f", "response": { "result": big, "isError": false } } }
+        ] })];
+        shorten_old_google_results(&mut google);
+        assert!(
+            google[0]["parts"][0]["functionResponse"]["response"]["result"]
+                .as_str()
+                .unwrap()
+                .contains("left out")
+        );
     }
 
     #[test]
@@ -5863,6 +5985,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|spent| {
                     (spent.len() == 2).then(|| Pause {
                         reason: "Limit".to_string(),
@@ -5935,6 +6058,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -6470,6 +6594,7 @@ mod tests {
             window: 0,
             patience: None,
             followup: &|_| None,
+            added: NO_TOOLS,
             pause: &|_| None,
         }
     }

@@ -595,7 +595,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|tool| tool["name"] == json!("workspace_read"))
+                .any(|tool| tool["name"] == json!("web_search"))
         );
         assert_eq!(list(&store).len(), 1);
 

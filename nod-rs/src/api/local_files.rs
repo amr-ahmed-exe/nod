@@ -3687,6 +3687,7 @@ mod tests {
 
         let run = |prompt: &str, owner_started: bool, scheduled: bool| -> String {
             let history = vec![("user".to_string(), prompt.to_string())];
+            crate::api::tool_search::keep_everything(store.as_ref(), "thread-local");
             let result = chat::run_agent_with_tools(
                 store.as_ref(),
                 &live,

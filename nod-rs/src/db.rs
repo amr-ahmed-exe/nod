@@ -998,6 +998,14 @@ impl Store {
             .map_err(read_failure)
     }
 
+    pub fn has_documents(&self) -> Result<bool, String> {
+        let mut client = self.connect()?;
+        client
+            .query_one("SELECT EXISTS(SELECT 1 FROM docs)", &[])
+            .map(|row| row.get::<_, bool>(0))
+            .map_err(read_failure)
+    }
+
     pub fn count(&self, collection: &str) -> Result<usize, String> {
         let mut client = self.connect()?;
         client

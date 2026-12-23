@@ -51,6 +51,7 @@ pub fn start() -> Result<String, String> {
             data.display()
         ));
     }
+    clear_stale_lock(&data);
     let password = match saved
         .as_ref()
         .and_then(|state| state["password"].as_str())
@@ -106,6 +107,38 @@ pub fn stop() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+fn lock_predates_boot(lock: &str, boot: u64) -> bool {
+    lock.lines()
+        .nth(2)
+        .and_then(|line| line.trim().parse::<u64>().ok())
+        .is_some_and(|started| started.saturating_add(1) < boot)
+}
+
+#[cfg(windows)]
+fn boot_time() -> Option<u64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let uptime = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+    now.checked_sub(uptime)
+}
+
+#[cfg(not(windows))]
+fn boot_time() -> Option<u64> {
+    None
+}
+
+fn clear_stale_lock(data: &Path) {
+    let lock = data.join("postmaster.pid");
+    let (Ok(text), Some(boot)) = (fs::read_to_string(&lock), boot_time()) else {
+        return;
+    };
+    if lock_predates_boot(&text, boot) {
+        let _ = fs::remove_file(&lock);
+    }
 }
 
 fn url(port: u16, password: &str) -> String {
@@ -457,6 +490,15 @@ mod tests {
             tool_failure("Could not start", Some(1), "bad config"),
             "Could not start: bad config"
         );
+    }
+
+    #[test]
+    fn a_lock_written_before_the_computer_started_is_stale() {
+        let lock = "4242\n/data\n1000\n55432\n\n\n\n1\n";
+        assert!(lock_predates_boot(lock, 5000));
+        assert!(!lock_predates_boot(lock, 1000));
+        assert!(!lock_predates_boot(lock, 900));
+        assert!(!lock_predates_boot("4242\n/data\nsoon\n", 5000));
     }
 
     #[test]
