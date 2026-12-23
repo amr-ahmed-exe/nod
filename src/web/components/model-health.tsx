@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  describeModelHealth,
-  describeModelHealthRule,
-  modelHealthKey,
-  type ModelHealth as Health,
-} from '../../shared/model-health';
+import { modelHealthKey, type ModelHealth as Health } from '../../shared/model-health';
+import { describeModelHealth, describeModelHealthRule } from '../lib/model-health-text';
 import {
   modelProviderNames,
   type ModelChoice,

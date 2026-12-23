@@ -35,8 +35,8 @@ import type {
   WorkUsage,
   WorkUsageResponse,
 } from '../../shared/models';
-import { describeModelFailure } from '../../shared/model-quota';
-import { describeModelLoad } from '../../shared/model-health';
+import { describeModelFailure } from '../lib/model-quota';
+import { describeModelLoad } from '../lib/model-health-text';
 import { modelKeyError } from '../../shared/model-keys';
 import { ModelFailureInline } from './model-failure';
 import { appPages } from '../../shared/app-links';

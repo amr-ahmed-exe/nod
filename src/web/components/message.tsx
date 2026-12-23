@@ -30,7 +30,7 @@ import { choiceAnswerText, splitQuestion } from '../../shared/answer-text';
 import type { Activity, Message, Schedule } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
-import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
+import { describeModelFailure, modelFailureAlternative } from '../lib/model-quota';
 import { ModelFailureCard, type ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
 import { ModelNoteLine, ReceiptLine } from './message-extras';

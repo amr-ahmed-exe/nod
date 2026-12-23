@@ -18,7 +18,7 @@ import { scheduleDate, scheduleLabel } from '../lib/schedules';
 import { useDateFormat } from '../lib/date-format';
 import { DeletePlan } from '../components/delete-plan';
 import { LiveLine } from '../components/live-line';
-import { describeModelFailure } from '../../shared/model-quota';
+import { describeModelFailure } from '../lib/model-quota';
 import { ModelFailureInline } from '../components/model-failure';
 import { MessageText } from '../components/message';
 import { PauseSwitch, ScheduleEditor, useDirectChange } from '../components/plan-controls';

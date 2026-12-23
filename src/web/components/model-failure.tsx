@@ -1,5 +1,5 @@
 import { appPages } from '../../shared/app-links';
-import type { ModelFailureSummary } from '../../shared/model-quota';
+import type { ModelFailureSummary } from '../lib/model-quota';
 import { CircleAlert, ExternalLink } from './common-icons';
 import { Button } from './ui';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';

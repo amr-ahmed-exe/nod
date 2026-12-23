@@ -46,7 +46,7 @@ import type {
 import { taskHeadline } from '../../shared/task-status';
 import type { SuggestedTask, TaskSuggestions } from '../../shared/onboarding';
 import type { TrustView } from '../../shared/trust';
-import { describeModelFailure } from '../../shared/model-quota';
+import { describeModelFailure } from '../lib/model-quota';
 import { appPages } from '../../shared/app-links';
 import { choiceAnswerText } from '../../shared/answer-text';
 import type { QuestionAnswer } from '../../shared/answer-choices';
