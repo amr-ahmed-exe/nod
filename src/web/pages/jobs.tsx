@@ -977,7 +977,7 @@ export function Jobs() {
         items={[
           { value: 'postings', label: uiText('jobs.postings') },
           { value: 'companies', label: uiText('jobs.companies') },
-          { value: 'cvs', label: 'CVs', count: cvs.data?.length },
+          { value: 'cvs', label: uiText('jobs.cvs_tab'), count: cvs.data?.length },
           { value: 'profile', label: uiText('jobs.profile') },
           { value: 'automation', label: uiText('jobs.automation') },
           { value: 'templates', label: uiText('jobs.templates') },
