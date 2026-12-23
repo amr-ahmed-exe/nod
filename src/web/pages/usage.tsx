@@ -14,7 +14,6 @@ import {
   Zap,
 } from '../components/icons';
 import {
-  becauseText,
   type TrustEntry,
   type TrustOutside,
   type TrustPage,
@@ -53,6 +52,7 @@ import { money } from '../lib/money';
 import { WorkspaceCommandDialog, WorkspaceCommandLine } from '../components/workspace-command';
 import './usage.css';
 import '../components/vault-details.css';
+import { becauseText } from '../lib/vault-activity-text';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const day = 86_400_000;
