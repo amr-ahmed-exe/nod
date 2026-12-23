@@ -831,6 +831,9 @@ fn drive(
                 break Outcome::Script(message["message"].as_str().unwrap_or_default().to_string());
             }
             Some("call") => {
+                if stopped() {
+                    break Outcome::Stopped;
+                }
                 let answer = execute_method(
                     progress,
                     message["method"].as_str().unwrap_or_default(),

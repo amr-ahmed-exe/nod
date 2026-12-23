@@ -3220,6 +3220,13 @@ pub fn build_turn_tools_focused(
     ];
 
     if crate::runtime::mode::server_runtime().is_none() {
+        if let Some(browser) = specs.iter_mut().find(|spec| spec.name == "browser") {
+            browser.description = browser.description.replacen(
+                "Use Nod's private browser.",
+                "Use Nod's private browser, and browser_run instead of this tool when two or more steps are known.",
+                1,
+            );
+        }
         specs.push(super::browser_run::spec());
     }
     if allow_question {
