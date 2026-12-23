@@ -3,6 +3,7 @@ import type { QuestionAnswer } from '../../shared/answer-choices';
 import { splitQuestion } from '../../shared/answer-text';
 import type { Message, Task } from '../../shared/contracts';
 import { api, errorMessage, post } from '../lib/api';
+import { textDirection } from '../lib/markdown';
 import { pageDataCache } from '../lib/page-data-cache';
 import { ApprovalCard, ApprovalChoiceCard, ApprovalFields } from './action-card';
 import { ChoiceAnswer } from './choice';
@@ -254,7 +255,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.answerChoicesPending) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you" dir="auto">
+      <div className="task-needs-you" dir={textDirection(message.text)}>
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -275,7 +276,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.choiceAnswer) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you" dir="auto">
+      <div className="task-needs-you" dir={textDirection(message.text)}>
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
