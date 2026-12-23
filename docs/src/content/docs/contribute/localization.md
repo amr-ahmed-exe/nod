@@ -51,7 +51,7 @@ The setup screens use the same files, under `onboarding.` keys. There is no chat
 
 ## Writing Arabic
 
-Write clear, natural, simple Arabic, not a word-for-word translation. Start a line with an Arabic word where you can, so a phone shows it right to left, and keep Latin names and numbers as they are. Quote strings need no escaping beyond JSON.
+Write simple Modern Standard Arabic that a reader in any Arab country understands, not a dialect and not a word-for-word translation. Use one word for one thing on every screen, and quote a button with exactly its own text. The lists that match what the owner types, such as `cli.words`, `approval-yes.txt` and `schedule-cues.txt`, keep their dialect words. Start a line with an Arabic word where you can, so a phone shows it right to left, and keep Latin names and numbers as they are. Quote strings need no escaping beyond JSON.
 
 ## Tests
 
