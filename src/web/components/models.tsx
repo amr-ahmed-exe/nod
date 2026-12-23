@@ -79,6 +79,8 @@ import {
 } from '../hooks/use-models';
 import { usePageData } from '../hooks/use-page-data';
 import { SearchPicker } from './search-picker';
+import { BrowserSignIn } from './browser-sign-in';
+import { useOnboardingText } from '../pages/onboarding/text';
 import { SettingRow } from './setting-row';
 import { openWork } from '../lib/open-work';
 import { ChatBots } from '../lib/bots';
@@ -246,7 +248,7 @@ export function ModelKeyHelp({
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
-      return 'GPT with an OpenAI API key';
+      return 'ChatGPT Plus or Pro plan, or an API key';
     case 'anthropic':
       return offersModelSignIn('anthropic')
         ? 'Claude Pro or Max plan through Claude Code, or an API key'
@@ -775,10 +777,22 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const [discard, setDiscard] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const signInText = useOnboardingText();
   const flow = useModelSignIn(models, () => {
     resetForm(false);
     setPanel(null);
   });
+  const cancelSignIn = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={flow.pending || models.busy}
+      onClick={() => void flow.cancel()}
+    >
+      Cancel sign-in
+    </Button>
+  );
   const keyProvider = panel?.type === 'connect' ? panel.provider : null;
   const busy = models.busy || flow.pending || !!flow.signIn;
   const formDirty = Boolean(
@@ -1173,7 +1187,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       void flow.connect(panel.provider as SignInModelProvider, panel.connectionId)
                     }
                   >
-                    {panel.connectionId ? 'Reconnect' : 'Sign in with Claude'}
+                    {panel.connectionId
+                      ? 'Reconnect'
+                      : panel.provider === 'openai'
+                        ? signInText('brain.sign_in_chatgpt')
+                        : 'Sign in with Claude'}
                   </Button>
                   <Button
                     type="button"
@@ -1276,21 +1294,19 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {flow.signIn && (
             <div className="model-sign-in">
-              <p>
-                Connecting through Claude Code. If it opens a sign-in page in your browser, finish
-                there, then return here.
-              </p>
-              <div className="model-service-actions">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={flow.pending || models.busy}
-                  onClick={() => void flow.cancel()}
-                >
-                  Cancel sign-in
-                </Button>
-              </div>
+              {flow.signIn.url ? (
+                <BrowserSignIn flow={flow} disabled={models.busy}>
+                  {cancelSignIn}
+                </BrowserSignIn>
+              ) : (
+                <>
+                  <p>
+                    Connecting through Claude Code. If it opens a sign-in page in your browser,
+                    finish there, then return here.
+                  </p>
+                  <div className="model-service-actions">{cancelSignIn}</div>
+                </>
+              )}
             </div>
           )}
           {models.error && !(panel?.type === 'connect' && keyForm && !flow.signIn && keyError) && (
