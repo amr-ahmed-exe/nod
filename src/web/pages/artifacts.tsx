@@ -59,15 +59,26 @@ import { Tabs } from '../components/tabs';
 import { Pages } from './pages';
 import './artifacts.css';
 import '../components/artifact-preview.css';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type ThumbnailKind = ComponentProps<typeof DataThumbnail>['kind'];
 
 const typeLabels: Record<ArtifactType, string> = {
-  docs: 'Docs',
-  slides: 'Slides',
-  data: 'Data',
-  images: 'Images',
-  files: 'Files',
+  get docs() {
+    return uiText('common.docs');
+  },
+  get slides() {
+    return uiText('common.slides');
+  },
+  get data() {
+    return uiText('common.data');
+  },
+  get images() {
+    return uiText('common.images');
+  },
+  get files() {
+    return uiText('common.files');
+  },
 };
 const typeIcons: Record<ArtifactType, IconComponent> = {
   docs: FileText,
@@ -87,9 +98,15 @@ function EmptyState({ icon: Icon, children }: { icon: IconComponent; children: s
 }
 
 const sortLabels: Record<ArtifactSort, string> = {
-  newest: 'Newest first',
-  oldest: 'Oldest first',
-  title: 'Title, A to Z',
+  get newest() {
+    return uiText('artifacts.newest');
+  },
+  get oldest() {
+    return uiText('artifacts.oldest');
+  },
+  get title() {
+    return uiText('artifacts.by_title');
+  },
 };
 
 interface ArtifactList {
@@ -108,6 +125,7 @@ function ArtifactCards({
   onVersions(entry: ArtifactEntry, versions: ArtifactVersion[]): void;
   onDelete(entry: ArtifactEntry): void;
 }) {
+  useInterfaceLanguage();
   const drawer = useArtifactDrawer();
   const format = useDateFormat();
   const [failed, setFailed] = useState<string | null>(null);
@@ -165,7 +183,8 @@ function ArtifactCards({
                 <span className="artifacts-card-details">
                   <span className="artifacts-card-title">{entry.title}</span>
                   <span className="artifacts-card-meta">
-                    {typeLabels[entry.type]} · Version {entry.version} ·{' '}
+                    {typeLabels[entry.type]} ·{' '}
+                    {uiText('artifacts.version', { version: entry.version })} ·{' '}
                     <time dateTime={entry.createdAt}>
                       {formatDateTime(entry.createdAt, format)}
                     </time>
@@ -173,10 +192,10 @@ function ArtifactCards({
                 </span>
               </button>
               <ActionMenu
-                label={`Options for ${entry.title}`}
+                label={uiText('artifacts.options_for', { title: entry.title })}
                 className="artifacts-card-menu"
                 trigger={
-                  <Button variant="ghost" size="icon" title="Options">
+                  <Button variant="ghost" size="icon" title={uiText('artifacts.options')}>
                     <Ellipsis size={18} aria-hidden="true" />
                   </Button>
                 }
@@ -190,12 +209,12 @@ function ArtifactCards({
                     }}
                   >
                     <Trash2 size={16} aria-hidden="true" />
-                    Delete
+                    {uiText('common.delete')}
                   </ActionMenuItem>
                 )}
               </ActionMenu>
             </div>
-            {failed === entry.id && <Notice>This artifact could not be opened. Try again.</Notice>}
+            {failed === entry.id && <Notice>{uiText('artifacts.open_failed')}</Notice>}
           </li>
         );
       })}
@@ -204,6 +223,7 @@ function ArtifactCards({
 }
 
 function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDivElement> }) {
+  useInterfaceLanguage();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   useEffect(() => {
@@ -271,7 +291,11 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
   const files: ImagePreview[] = (opened?.versions ?? []).map(({ version, artifact }, index) => ({
     id: artifact.id,
     url: artifact.url,
-    name: `${opened!.entry.title} (version ${version})${/\.(?:n8n\.json|tar\.gz|[a-z0-9]{1,10})$/i.exec(artifact.name)?.[0] ?? ''}`,
+    name: uiText('artifacts.version_name', {
+      title: opened!.entry.title,
+      version,
+      value3: /\.(?:n8n\.json|tar\.gz|[a-z0-9]{1,10})$/i.exec(artifact.name)?.[0] ?? '',
+    }),
     size: artifact.size,
     mimeType: artifact.mimeType,
     version: artifact.version,
@@ -333,7 +357,7 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
       files={files}
       className="artifacts-workspace"
       fullView
-      besideLabel="Show artifacts"
+      besideLabel={uiText('artifacts.show')}
       onArtifactSaved={handleArtifactSaved}
     >
       <div className="artifacts-scroll">
@@ -342,8 +366,8 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
             className="page-header-search"
             type="search"
             value={query}
-            placeholder="Search"
-            aria-label="Search by title"
+            placeholder={uiText('common.search_2')}
+            aria-label={uiText('artifacts.search_by_title')}
             onChange={(event) => setQuery(event.target.value)}
           />
         </PageHeader>
@@ -352,14 +376,14 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
           <div className="artifacts-toolbar">
             <ToggleGroup
               className="filter-chips artifacts-types"
-              aria-label="Show one type"
+              aria-label={uiText('artifacts.one_type')}
               value={[type ?? 'all']}
               onValueChange={([value]) => {
                 if (value) setType(value === 'all' ? null : (value as ArtifactType));
               }}
             >
               <Toggle value="all" className="filter-chip">
-                All
+                {uiText('common.all')}
               </Toggle>
               <span className="filter-chips-divider" aria-hidden="true" />
               {artifactTypes.map((item) => (
@@ -369,9 +393,13 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
               ))}
             </ToggleGroup>
             <ActionMenu
-              label="Sort"
+              label={uiText('artifacts.sort')}
               trigger={
-                <Button variant="ghost" size="icon" title={`Sort: ${sortLabels[sort]}`}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={uiText('artifacts.sort_by', { value1: sortLabels[sort] })}
+                >
                   <ListSort size={18} />
                 </Button>
               }
@@ -395,7 +423,7 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
             <span className="artifacts-toolbar-divider" aria-hidden="true" />
             <ToggleGroup
               className="artifacts-views"
-              aria-label="View"
+              aria-label={uiText('common.view')}
               value={[list ? 'list' : 'grid']}
               onValueChange={([value]) => {
                 if (!value) return;
@@ -403,10 +431,20 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
                 writeUiPreference('nod.artifacts-view', value);
               }}
             >
-              <Toggle value="grid" className="artifacts-view" aria-label="Grid" title="Grid">
+              <Toggle
+                value="grid"
+                className="artifacts-view"
+                aria-label={uiText('artifacts.grid')}
+                title={uiText('artifacts.grid')}
+              >
                 <LayoutGrid size={18} />
               </Toggle>
-              <Toggle value="list" className="artifacts-view" aria-label="List" title="List">
+              <Toggle
+                value="list"
+                className="artifacts-view"
+                aria-label={uiText('artifacts.list')}
+                title={uiText('artifacts.list')}
+              >
                 <List size={18} />
               </Toggle>
             </ToggleGroup>
@@ -414,25 +452,23 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
           <div data-analytics-private>
             {error ? (
               <>
-                <Notice>Your artifacts could not be loaded.</Notice>
+                <Notice>{uiText('artifacts.load_failed')}</Notice>
                 <Button variant="outline" onClick={() => void refresh()}>
-                  Try again
+                  {uiText('common.try')}
                 </Button>
               </>
             ) : !data ? (
               <div role="status">
-                <Loading label="Loading artifacts" />
+                <Loading label={uiText('artifacts.loading')} />
               </div>
             ) : !shown.length && search ? (
-              <EmptyState icon={Search}>{`Nothing matches “${search}”.`}</EmptyState>
+              <EmptyState icon={Search}>{uiText('artifacts.no_match', { search })}</EmptyState>
             ) : !shown.length && type ? (
-              <EmptyState
-                icon={typeIcons[type]}
-              >{`Nothing in ${typeLabels[type]} yet.`}</EmptyState>
-            ) : !shown.length ? (
-              <EmptyState icon={Folder}>
-                No artifacts yet. Every file Nod shares is kept here, with every version.
+              <EmptyState icon={typeIcons[type]}>
+                {uiText('artifacts.nothing_in_type', { value1: typeLabels[type] })}
               </EmptyState>
+            ) : !shown.length ? (
+              <EmptyState icon={Folder}>{uiText('artifacts.none')}</EmptyState>
             ) : (
               <>
                 <ArtifactCards
@@ -444,14 +480,14 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
                     setDeleting(entry);
                   }}
                 />
-                {olderFailed && <Notice>Older artifacts could not be loaded.</Notice>}
+                {olderFailed && <Notice>{uiText('artifacts.older_failed')}</Notice>}
                 {next && (
                   <Button
                     variant="outline"
                     disabled={loadingOlder}
                     onClick={() => void loadOlder()}
                   >
-                    Show older artifacts
+                    {uiText('artifacts.show_older')}
                   </Button>
                 )}
               </>
@@ -466,18 +502,17 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
         }}
       >
         <DialogContent>
-          <DialogTitle>Delete {deleting?.title}?</DialogTitle>
-          <p className="field-hint">
-            Every version is deleted and the artifact is removed from the chat it was made in. This
-            cannot be undone.
-          </p>
+          <DialogTitle>
+            {uiText('artifacts.delete_title', { title: deleting?.title ?? '' })}
+          </DialogTitle>
+          <p className="field-hint">{uiText('artifacts.delete_body')}</p>
           {deleteError && <Notice>{deleteError}</Notice>}
           <div className="dialog-actions">
             <Button variant="ghost" disabled={busy} onClick={() => setDeleting(null)}>
-              Cancel
+              {uiText('common.cancel')}
             </Button>
             <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
-              Delete
+              {uiText('common.delete')}
             </Button>
           </div>
         </DialogContent>
@@ -487,8 +522,18 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
 }
 
 const views = [
-  { value: '/artifacts', label: 'Files' },
-  { value: '/pages', label: 'Pages' },
+  {
+    value: '/artifacts',
+    get label() {
+      return uiText('common.files');
+    },
+  },
+  {
+    value: '/pages',
+    get label() {
+      return uiText('artifacts.pages');
+    },
+  },
 ] as const;
 
 export function Artifacts({
@@ -500,13 +545,14 @@ export function Artifacts({
   bots: Bot[];
   onAttach(artifact: Artifact, botId?: string): void;
 }) {
+  useInterfaceLanguage();
   const id = useId();
   const tabs = (
     <Tabs
       id={id}
       panelId={`${id}-panel`}
       className="artifacts-tabs"
-      label="Artifacts"
+      label={uiText('artifacts.title')}
       value={view}
       items={views}
       onValueChange={navigate}

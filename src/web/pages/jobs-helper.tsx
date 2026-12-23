@@ -5,12 +5,14 @@ import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
 import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export const helperPath = '/api/jobs/helper';
 
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
 
 export function Helper() {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const data = usePageData<JobHelperView>(helperPath);
   const [code, setCode] = useState<JobHelperPairing | null>(null);
@@ -35,9 +37,9 @@ export function Helper() {
       setCode(next);
       try {
         await copyContent(next.code);
-        setMessage({ kind: 'info', text: 'Code copied. Now run the pairing script.' });
+        setMessage({ kind: 'info', text: uiText('jobs.code_copied') });
       } catch {
-        setMessage({ kind: 'info', text: 'Now run the pairing script and type this code.' });
+        setMessage({ kind: 'info', text: uiText('jobs.run_script') });
       }
     });
   const cancel = () =>
@@ -48,83 +50,77 @@ export function Helper() {
   const revoke = (id: string) =>
     run(async () => {
       await post(`${helperPath}/${id}/revoke`);
-      setMessage({ kind: 'success', text: 'Unpaired. That helper can no longer reach Nod.' });
+      setMessage({ kind: 'success', text: uiText('jobs.unpaired') });
     });
   return (
     <div className="jobs-panel">
       <section className="saved-plan" aria-labelledby="jobs-helper-title">
-        <h2 id="jobs-helper-title">Browser helper</h2>
-        <p className="jobs-meta">
-          A browser helper is a companion you install separately; it isn&apos;t part of Nod. Once
-          paired, it can log the invites you send, show who accepted with the prepared message and
-          your main CV and mark people asked. Its key reaches only its own requests to Nod on this
-          computer, never the rest of Nod.
-        </p>
+        <h2 id="jobs-helper-title">{uiText('jobs.browser_helper')}</h2>
+        <p className="jobs-meta">{uiText('jobs.helper_intro')}</p>
         <ol className="jobs-steps">
-          <li>Install the helper as its own instructions say.</li>
+          <li>{uiText('jobs.install_helper')}</li>
           <li>
-            Select <strong>Pair a helper</strong> below. Nod copies a one-time code.
+            {uiText('jobs.select')} <strong>{uiText('jobs.pair_helper')}</strong>{' '}
+            {uiText('jobs.copies_code')}
           </li>
-          <li>
-            Run the helper&apos;s pairing script. It proves it has the code without sending it, and
-            Nod sends the helper&apos;s key back encrypted under the code. The key never appears on
-            screen.
-          </li>
+          <li>{uiText('jobs.run_pairing')}</li>
         </ol>
         {waiting ? (
           <div className="jobs-pairing">
-            <p className="jobs-pairing-code" aria-label="Pairing code">
+            <p className="jobs-pairing-code" aria-label={uiText('jobs.pairing_code')}>
               {waiting.code}
             </p>
             <p className="jobs-meta">
-              Valid until{' '}
-              <time dateTime={waiting.expiresAt}>{formatDateTime(waiting.expiresAt, format)}</time>,
-              once. Five wrong codes cancel it.
+              {uiText('jobs.valid_until')}{' '}
+              <time dateTime={waiting.expiresAt}>{formatDateTime(waiting.expiresAt, format)}</time>
+              {uiText('jobs.once_five')}
             </p>
             <div className="jobs-actions">
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => void cancel()}>
-                Cancel
+                {uiText('common.cancel')}
               </Button>
             </div>
           </div>
         ) : (
           <div className="jobs-actions">
             <Button size="sm" disabled={busy} onClick={() => void pair()}>
-              Pair a helper
+              {uiText('jobs.pair_helper')}
             </Button>
           </div>
         )}
         {message && <Notice kind={message.kind}>{message.text}</Notice>}
       </section>
       <section className="jobs-company-section" aria-labelledby="jobs-helpers-title">
-        <h2 id="jobs-helpers-title">Paired helpers</h2>
+        <h2 id="jobs-helpers-title">{uiText('jobs.paired_helpers')}</h2>
         {data.error ? (
-          <Notice>Could not load the paired helpers. {data.error}</Notice>
+          <Notice>
+            {uiText('jobs.paired_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
-          <Loading label="Loading paired helpers…" />
+          <Loading label={uiText('jobs.paired_loading')} />
         ) : data.data.helpers.length ? (
           <div className="saved-plan-list">
             {data.data.helpers.map((helper) => (
               <article key={helper.id} className="saved-plan">
                 <div className="saved-plan-title">
-                  <h3>Browser helper</h3>
-                  <span className="jobs-badge" title="Extension id">
+                  <h3>{uiText('jobs.browser_helper')}</h3>
+                  <span className="jobs-badge" title={uiText('jobs.extension_id')}>
                     {helper.extensionId.slice(0, 8)}
                   </span>
                 </div>
                 <p className="jobs-meta">
-                  Paired{' '}
+                  {uiText('jobs.paired')}{' '}
                   <time dateTime={helper.pairedAt}>{formatDateTime(helper.pairedAt, format)}</time>{' '}
                   ·{' '}
                   {helper.lastUsedAt ? (
                     <>
-                      last used{' '}
+                      {uiText('jobs.last_used')}{' '}
                       <time dateTime={helper.lastUsedAt}>
                         {formatDateTime(helper.lastUsedAt, format)}
                       </time>
                     </>
                   ) : (
-                    'not used yet'
+                    uiText('jobs.not_used')
                   )}
                 </p>
                 <div className="jobs-actions">
@@ -134,14 +130,14 @@ export function Helper() {
                     disabled={busy}
                     onClick={() => void revoke(helper.id)}
                   >
-                    Revoke
+                    {uiText('jobs.revoke')}
                   </Button>
                 </div>
               </article>
             ))}
           </div>
         ) : (
-          <p className="muted">No helper is paired.</p>
+          <p className="muted">{uiText('jobs.none_paired')}</p>
         )}
       </section>
     </div>

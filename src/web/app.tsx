@@ -14,10 +14,6 @@ import { useBrowserNotifications } from './hooks/use-browser-notifications';
 import { Button, Notice } from './components/controls';
 import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
-import { ComputerNotice } from './components/computer-notice';
-import { DesktopUpdateToast } from './components/desktop-update-toast';
-import { FileSavedToast } from './components/file-saved-toast';
-import { SleepNotice } from './components/sleep-notice';
 import { DesktopTitlebar } from './components/desktop-toolbar';
 import { FeedbackDialog } from './components/feedback-dialog';
 import type { WorkspaceProps } from './workspace';
@@ -32,7 +28,6 @@ import { capturePageview } from './lib/analytics';
 import type { AccountControls, AccountTab } from './components/account-menu';
 import { finishOnboarding } from './lib/onboarding';
 import {
-  desktopRuntimeAvailable,
   desktopSettingsAvailable,
   desktopRendererReady,
   onFeedbackRequested,
@@ -63,6 +58,7 @@ const Onboarding = lazy(() =>
   Promise.all([import('./pages/onboarding/entry'), chatLanguageReady]).then(([m]) => m),
 );
 const AccountSettings = lazy(() => import('./pages/settings'));
+const DesktopToasts = lazy(() => import('./components/desktop-toasts'));
 const SurveyCard = lazy(() =>
   Promise.all([import('./components/survey-card'), import('./components/survey-card.css')]).then(
     ([m]) => ({ default: m.SurveyCard }),
@@ -621,12 +617,9 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
         />
       )}
       {desktopSettingsAvailable() && !updating && (
-        <div className="desktop-toasts">
-          {desktopRuntimeAvailable() && <ComputerNotice />}
-          {desktopRuntimeAvailable() && <SleepNotice />}
-          <DesktopUpdateToast />
-          <FileSavedToast />
-        </div>
+        <Suspense fallback={null}>
+          <DesktopToasts />
+        </Suspense>
       )}
     </>
   );

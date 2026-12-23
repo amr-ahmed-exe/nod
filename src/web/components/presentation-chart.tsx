@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import type { Presentation } from '../../shared/presentation';
 import { shorten } from '../../shared/text.ts';
 import { Toggle, ToggleGroup } from './ui';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 
 type ChartVisual = Extract<Presentation, { type: 'chart' }>;
 type Series = ChartVisual['series'][number];
@@ -48,6 +49,7 @@ function Reading({
   left?: boolean;
   top?: number;
 }) {
+  const language = useChatLanguage();
   return (
     <div
       className={`chart-reading${left ? ' is-left' : ''}`}
@@ -60,7 +62,11 @@ function Reading({
       aria-atomic="true"
     >
       <span className="chart-reading-label">{label}</span>
-      {visual.unit && <span className="chart-reading-unit">Values in {visual.unit}</span>}
+      {visual.unit && (
+        <span className="chart-reading-unit">
+          {chatText(language, 'present.values_in')} {visual.unit}
+        </span>
+      )}
       <dl>
         {series.map((item) => {
           const point = item.points.find((point) => point.label === label);
@@ -70,7 +76,7 @@ function Reading({
                 <i style={{ background: colours[visual.series.indexOf(item)] }} />
                 {item.label}
               </dt>
-              <dd>{point ? exact(point.value) : 'Not supplied'}</dd>
+              <dd>{point ? exact(point.value) : chatText(language, 'present.not_supplied')}</dd>
             </div>
           );
         })}
@@ -87,6 +93,7 @@ function measure(visual: ChartVisual) {
 }
 
 function CartesianChart({ visual }: { visual: ChartVisual }) {
+  const language = useChatLanguage();
   const canvas = useRef<SVGSVGElement>(null);
   const [width, setWidth] = useState(560);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
@@ -138,7 +145,7 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
           <ToggleGroup
             multiple
             className="chart-legend"
-            aria-label="Chart series"
+            aria-label={chatText(language, 'present.chart_series')}
             value={visible.map((series) => series.id)}
             onValueChange={(shown) =>
               setHidden(
@@ -162,7 +169,7 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
             ))}
           </ToggleGroup>
         ) : (
-          <div className="chart-legend" aria-label="Chart series">
+          <div className="chart-legend" aria-label={chatText(language, 'present.chart_series')}>
             {visual.series.map((series, index) => (
               <span className="chart-series" key={series.id}>
                 <i style={{ background: colours[index] }} />
@@ -210,7 +217,10 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
               viewBox={`0 0 ${width} 224`}
               tabIndex={0}
               role="group"
-              aria-label={`${visual.title}. ${[visual.xLabel, visual.yLabel].filter(Boolean).join('. ')}. Use arrow keys to inspect data points.`}
+              aria-label={chatText(language, 'present.chart_summary', {
+                title: visual.title,
+                value2: [visual.xLabel, visual.yLabel].filter(Boolean).join('. '),
+              })}
               aria-describedby={active ? readingId : undefined}
               onFocus={() => setActive(true)}
               onKeyDown={(event) => {
@@ -309,7 +319,10 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
             </svg>
           </>
         ) : (
-          <div className="chart-bars" aria-label={visual.xLabel || 'Chart categories'}>
+          <div
+            className="chart-bars"
+            aria-label={visual.xLabel || chatText(language, 'present.chart_categories')}
+          >
             {labels.map((label, index) => (
               <button
                 type="button"
@@ -317,7 +330,7 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
                 className="chart-bar-row"
                 tabIndex={selected === index ? 0 : -1}
                 aria-pressed={active && selected === index}
-                aria-label={`${label}. ${visible.map((series) => `${series.label}: ${series.points.find((point) => point.label === label)?.value ?? 'not supplied'} ${visual.unit || ''}`).join('. ')}`}
+                aria-label={`${label}. ${visible.map((series) => `${series.label}: ${series.points.find((point) => point.label === label)?.value ?? chatText(language, 'present.not_supplied_lower')} ${visual.unit || ''}`).join('. ')}`}
                 onFocus={(event) => {
                   setSelected(index);
                   setReadingTop(event.currentTarget.offsetTop);
@@ -415,7 +428,7 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
           <caption>{visual.title}</caption>
           <thead>
             <tr>
-              <th scope="col">{visual.xLabel || 'Category'}</th>
+              <th scope="col">{visual.xLabel || chatText(language, 'present.category')}</th>
               {visual.series.map((series) => (
                 <th scope="col" key={series.id}>
                   {series.label}
@@ -430,7 +443,11 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
                 <th scope="row">{label}</th>
                 {visual.series.map((series) => {
                   const point = series.points.find((point) => point.label === label);
-                  return <td key={series.id}>{point ? exact(point.value) : 'Not supplied'}</td>;
+                  return (
+                    <td key={series.id}>
+                      {point ? exact(point.value) : chatText(language, 'present.not_supplied')}
+                    </td>
+                  );
                 })}
               </tr>
             ))}
@@ -451,6 +468,7 @@ function slicePath(start: number, end: number, inner: number) {
 }
 
 function RadialChart({ visual }: { visual: ChartVisual }) {
+  const language = useChatLanguage();
   const points = visual.series[0]!.points;
   const percentages = visual.unit?.trim() === '%';
   const [selected, setSelected] = useState<number | null>(null);
@@ -485,7 +503,11 @@ function RadialChart({ visual }: { visual: ChartVisual }) {
             className={`presentation-chart chart-radial-plot${current ? ' has-selection' : ''}`}
             viewBox="12 12 216 216"
             role="img"
-            aria-label={`${visual.title}. Total: ${exact(Number(total.toPrecision(15)))} ${visual.unit || ''}. Select a category in the legend to inspect it.`}
+            aria-label={chatText(language, 'present.pie_summary', {
+              title: visual.title,
+              value2: exact(Number(total.toPrecision(15))),
+              value3: visual.unit || '',
+            })}
           >
             {points.map((point, index) => {
               const start = angle;
@@ -517,11 +539,11 @@ function RadialChart({ visual }: { visual: ChartVisual }) {
                 {tick(current?.value ?? total)}
                 {percentages ? '%' : ''}
               </strong>
-              <span>{current?.label ?? 'Total'}</span>
+              <span>{current?.label ?? chatText(language, 'present.total')}</span>
             </div>
           )}
         </div>
-        <div className="chart-slices" aria-label="Chart categories">
+        <div className="chart-slices" aria-label={chatText(language, 'present.chart_categories')}>
           {points.map((point, index) => (
             <button
               type="button"

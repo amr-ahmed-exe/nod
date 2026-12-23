@@ -26,6 +26,7 @@ import {
   Input,
   Notice,
 } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function accountLabel(account: Connection) {
   const identity = connectionIdentity(account);
@@ -63,6 +64,7 @@ export function AppAccountManager({
   onRestoreFocus(): void;
   onKeyboard?(): void;
 }) {
+  useInterfaceLanguage();
   const ownTitle = useRef<HTMLHeadingElement>(null);
   const title = titleRef ?? ownTitle;
   const accountTrigger = useRef<HTMLButtonElement | null>(null);
@@ -209,7 +211,7 @@ export function AppAccountManager({
           <div className="dialog-heading app-manage-heading">
             {group && <ServiceLogo {...group.service} size={28} />}
             <DialogTitle ref={title} tabIndex={-1}>
-              {group?.service.name} accounts
+              {uiText('apps.accounts_of', { name: group?.service.name ?? '' })}
             </DialogTitle>
           </div>
           {error && (
@@ -229,7 +231,7 @@ export function AppAccountManager({
                 (account.disconnectPending
                   ? account.lastError
                   : account.checkedAt
-                    ? `Checked ${formatTime(account.checkedAt)}`
+                    ? uiText('apps.checked_at', { value1: formatTime(account.checkedAt) })
                     : undefined);
               return (
                 <div className="compact-account" key={account.connectionId} role="listitem">
@@ -250,7 +252,7 @@ export function AppAccountManager({
                       ) : (
                         <CircleCheck size={12} aria-hidden="true" />
                       )}
-                      {issue ?? 'Connected'}
+                      {issue ?? uiText('common.connected_2')}
                     </span>
                     {detail && (
                       <span className="compact-account-email" role="status">
@@ -264,8 +266,8 @@ export function AppAccountManager({
                         variant="ghost"
                         size="icon"
                         className="account-check"
-                        aria-label={`Check ${label}`}
-                        title={`Check ${label}`}
+                        aria-label={uiText('apps.check', { label })}
+                        title={uiText('apps.check', { label })}
                         disabled={busy || editingName || Boolean(checking)}
                         onClick={() => void check(account)}
                       >
@@ -281,8 +283,8 @@ export function AppAccountManager({
                         variant="ghost"
                         size="icon"
                         className="account-reconnect"
-                        aria-label={`Reconnect ${label} to ${account.name}`}
-                        title={`Reconnect ${label}`}
+                        aria-label={uiText('apps.reconnect_to', { label, name: account.name })}
+                        title={uiText('apps.reconnect', { label })}
                         disabled={busy || editingName}
                         onClick={() => onConnect(account, false)}
                       >
@@ -294,8 +296,8 @@ export function AppAccountManager({
                       size="icon"
                       className="account-disconnect"
                       data-disconnect-account={account.connectionId}
-                      aria-label={`Disconnect ${label} from ${account.name}`}
-                      title={`Disconnect ${label}`}
+                      aria-label={uiText('apps.disconnect_from', { label, name: account.name })}
+                      title={uiText('apps.disconnect', { label })}
                       disabled={busy || editingName}
                       onClick={(event) => {
                         accountTrigger.current = event.currentTarget;
@@ -312,7 +314,7 @@ export function AppAccountManager({
           </div>
           {editingName && (
             <form className="app-rename-form" onSubmit={(event) => void saveName(event)}>
-              <Field label="App name">
+              <Field label={uiText('apps.app_name')}>
                 <Input
                   ref={renameInput}
                   autoFocus
@@ -337,13 +339,13 @@ export function AppAccountManager({
                   disabled={savingName}
                   onClick={finishRenaming}
                 >
-                  Cancel
+                  {uiText('common.cancel')}
                 </Button>
                 <Button
                   type="submit"
                   disabled={busy || savingName || !name || name === group?.service.name}
                 >
-                  {savingName ? 'Saving…' : 'Save'}
+                  {savingName ? uiText('common.saving') : uiText('common.save_2')}
                 </Button>
               </div>
             </form>
@@ -358,7 +360,7 @@ export function AppAccountManager({
                   onClick={() => setNameDraft(group.service.name)}
                 >
                   <Pencil size={16} aria-hidden="true" />
-                  Rename
+                  {uiText('apps.rename')}
                 </Button>
               )}
               {showAddAccount && (
@@ -372,7 +374,7 @@ export function AppAccountManager({
                   ) : (
                     <Plus size={16} aria-hidden="true" />
                   )}
-                  Add account
+                  {uiText('apps.add_account')}
                 </Button>
               )}
             </div>
@@ -398,15 +400,23 @@ export function AppAccountManager({
           finalFocus={false}
         >
           <DialogTitle>
-            {selected?.disconnectPending ? 'Retry removal from' : 'Disconnect from'}{' '}
-            {selected?.canRename ? selected.name : selected?.name.replace(/\s+MCP$/i, '')}?
+            {uiText(
+              selected?.disconnectPending
+                ? 'apps.retry_removal_from'
+                : 'apps.disconnect_from_title',
+              {
+                name: selected?.canRename
+                  ? selected.name
+                  : (selected?.name.replace(/\s+MCP$/i, '') ?? ''),
+              },
+            )}
           </DialogTitle>
           <DialogDescription data-analytics-private>
             {selected && accountLabel(selected)}
             <span>
               {selected?.disconnectPending
-                ? 'This account is already cut off in Nod. Removing it at the connection service did not finish, so try again.'
-                : 'Nod will lose access to this account. You can connect it again later.'}
+                ? uiText('apps.removal_unfinished')
+                : uiText('apps.lose_access')}
             </span>
           </DialogDescription>
           {disconnectError && (
@@ -422,7 +432,7 @@ export function AppAccountManager({
               disabled={disconnecting}
               onClick={() => setSelected(undefined)}
             >
-              Keep account
+              {uiText('apps.keep_account')}
             </Button>
             <Button
               variant="destructive"
@@ -430,10 +440,10 @@ export function AppAccountManager({
               onClick={() => void disconnect()}
             >
               {disconnecting
-                ? 'Disconnecting…'
+                ? uiText('apps.disconnecting')
                 : selected?.disconnectPending
-                  ? 'Retry removal'
-                  : 'Disconnect'}
+                  ? uiText('apps.retry_removal')
+                  : uiText('common.disconnect')}
             </Button>
           </div>
         </DialogContent>

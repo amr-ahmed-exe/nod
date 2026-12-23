@@ -24,9 +24,11 @@ export function previewableImage(mimeType: string, name = '') {
 }
 
 export function fileSize(bytes: number) {
-  return bytes < 1024 * 1024
-    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  const size =
+    bytes < 1024 * 1024
+      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `\u2068${size}\u2069`;
 }
 
 export function fileType(name: string) {

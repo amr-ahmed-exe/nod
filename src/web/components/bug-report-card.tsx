@@ -11,6 +11,7 @@ import { FeedbackDiagnostics, feedbackReportData } from './feedback-diagnostics'
 import { AlertCircle, Bug, Check, CircleAlert, Send } from './icons';
 import { NoticeDetails } from './model-failure';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Draft = {
   summary: string;
@@ -27,6 +28,7 @@ export function BugReportCard({
   title: string;
   summary: string;
 }) {
+  useInterfaceLanguage();
   const ownerId = useSyncExternalStore(sessionStore.subscribe, sessionStore.getSnapshot).session
     ?.user?.id;
   const reportKey = `nod.feedback.report.${ownerId ?? ''}` as const;
@@ -59,9 +61,7 @@ export function BugReportCard({
 
   function applyReceipt(value: FeedbackReceipt) {
     setReceipt(value);
-    setError(
-      value.status === 'rejected' ? value.message || 'Couldn’t send the report. Try again.' : '',
-    );
+    setError(value.status === 'rejected' ? value.message || uiText('report.send_failed') : '');
   }
 
   function prepareReport() {
@@ -85,9 +85,7 @@ export function BugReportCard({
     })
       .then((snapshot) => {
         if (!feedbackReportData(snapshot.content))
-          throw new Error(
-            'Update Nod to prepare a redacted diagnostic report, or continue without one.',
-          );
+          throw new Error(uiText('feedback.update_for_report'));
         reportRef.current = snapshot;
         setReport(snapshot);
         return snapshot;
@@ -148,7 +146,7 @@ export function BugReportCard({
           <div className="action-card-note" role="status">
             <p className="action-card-note-title">
               <AlertCircle size={16} aria-hidden="true" />
-              Delivery not confirmed yet
+              {uiText('report.unconfirmed')}
             </p>
             {sent.message && <p>{sent.message}</p>}
             <button
@@ -166,14 +164,14 @@ export function BugReportCard({
                 }
               }}
             >
-              Check again
+              {uiText('common.check_2')}
             </button>
           </div>
         ) : sent?.status === 'partial' ? (
           <div className="action-card-note" role="status">
             <p className="action-card-note-title">
               <AlertCircle size={16} aria-hidden="true" />
-              Sent without the diagnostic report
+              {uiText('report.without')}
             </p>
             {sent.message && <p>{sent.message}</p>}
             {error && (
@@ -188,7 +186,7 @@ export function BugReportCard({
                 target="_blank"
                 rel="noreferrer"
               >
-                View report
+                {uiText('report.view')}
               </a>
             )}
             {sent.canRetryAttachments && (
@@ -213,7 +211,7 @@ export function BugReportCard({
                   }
                 }}
               >
-                Send the report again
+                {uiText('report.send_again')}
               </button>
             )}
           </div>
@@ -221,7 +219,7 @@ export function BugReportCard({
           <div className="action-card-footer">
             <span className="action-card-status" data-state="done" role="status">
               <Check size={16} aria-hidden="true" />
-              Sent to the Nod team
+              {uiText('report.sent')}
             </span>
             {sent.issueUrl && (
               <a
@@ -230,7 +228,7 @@ export function BugReportCard({
                 target="_blank"
                 rel="noreferrer"
               >
-                View report
+                {uiText('report.view')}
               </a>
             )}
           </div>
@@ -242,11 +240,11 @@ export function BugReportCard({
               </p>
             )}
             {draft && !draft.enabled && (
-              <p className="bug-report-card-note">Sending isn’t enabled in this build.</p>
+              <p className="bug-report-card-note">{uiText('report.disabled')}</p>
             )}
             <Button type="button" disabled={busy || !draft?.enabled} onClick={() => void send()}>
               <Send size={16} aria-hidden="true" />
-              {busy ? 'Sending…' : 'Send report'}
+              {busy ? uiText('report.sending') : uiText('report.send')}
             </Button>
           </div>
         )
@@ -288,18 +286,19 @@ export function BugReportNotice({
   summary: string;
   details: string;
 }) {
+  useInterfaceLanguage();
   const [reporting, setReporting] = useState(false);
   if (reporting) return <BugReportCard draftId={draftId} title={title} summary={summary} />;
   return (
-    <section dir="auto" className="chat-notice" aria-label="Something broke on Nod's side">
+    <section dir="auto" className="chat-notice" aria-label={uiText('report.broke_label')}>
       <header className="chat-notice-header">
         <CircleAlert size={16} className="chat-notice-icon" aria-hidden="true" />
-        <span className="chat-notice-title">Something broke on Nod's side.</span>
+        <span className="chat-notice-title">{uiText('report.broke')}</span>
       </header>
-      <p className="chat-notice-text">Ask again, or send us a report so we can fix it.</p>
+      <p className="chat-notice-text">{uiText('report.retry_or_report')}</p>
       <div className="chat-notice-actions">
         <Button type="button" size="sm" variant="secondary" onClick={() => setReporting(true)}>
-          Send report
+          {uiText('report.send')}
         </Button>
       </div>
       {details.trim() && <NoticeDetails>{details.trim()}</NoticeDetails>}

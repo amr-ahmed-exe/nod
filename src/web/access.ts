@@ -1,15 +1,18 @@
 import { accessReady } from './bootstrap';
 import { connectToServer, sessionStore } from './lib/session';
 import { desktopSettingsAvailable } from './lib/desktop';
+import { currentInterfaceLanguage, interfaceReady, uiText } from './lib/language-store';
 import './access.css';
 
 const root = document.getElementById('root')!;
 const template = (id: string) =>
-  document.querySelector<HTMLTemplateElement>(id)!.content.cloneNode(true);
+  document
+    .querySelector<HTMLTemplateElement>(`#${id}-${currentInterfaceLanguage()}`)!
+    .content.cloneNode(true);
 function showAccess() {
   const listeners = new AbortController();
   const { signal } = listeners;
-  const page = template('#access') as DocumentFragment;
+  const page = template('access') as DocumentFragment;
   const form = page.querySelector('form')!;
   const input = form.querySelector('input')!;
   const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
@@ -17,7 +20,7 @@ function showAccess() {
   const toggle = form.querySelector<HTMLButtonElement>('.password-input-toggle')!;
   const show = toggle.getAttribute('aria-label')!;
   const revealIcon = toggle.firstElementChild!;
-  const hideIcon = template('#hide-token');
+  const hideIcon = template('hide-token');
   const tip = document.createElement('span');
   tip.className = 'tooltip-surface tooltip';
   tip.id = 'reveal-hint';
@@ -52,7 +55,7 @@ function showAccess() {
     input.type = visible ? 'text' : 'password';
     toggle.setAttribute(
       'aria-label',
-      visible ? 'Hide ' + form.querySelector('label')!.textContent : show,
+      visible ? uiText('common.hide') + ' ' + form.querySelector('label')!.textContent : show,
     );
     toggle.setAttribute('aria-pressed', String(visible));
     toggle.replaceChildren(visible ? hideIcon.cloneNode(true) : revealIcon);
@@ -97,12 +100,12 @@ function showAccess() {
     if (input.disabled || !input.value.trim()) return;
     hide();
     input.disabled = toggle.disabled = submit.disabled = true;
-    submit.textContent = 'Connecting…';
+    submit.textContent = uiText('access.connecting');
     form.querySelector('[role="alert"]')?.remove();
     const error = await connectToServer(input.value, sessionStore.refresh);
     if (signal.aborted) return;
     if (error) {
-      submit.before(template('#access-error'));
+      submit.before(template('access-error'));
       form.querySelector('[role="alert"]')!.textContent = error;
     }
     input.disabled = toggle.disabled = false;
@@ -119,35 +122,37 @@ function showAccess() {
   };
 }
 
-void accessReady.then(() => {
-  let close: (() => void) | undefined;
-  function start() {
-    const state = sessionStore.getSnapshot();
-    if (state.loading) return;
-    if (
-      state.locked &&
-      !desktopSettingsAvailable() &&
-      !/^\/privacy\/?$/.test(location.pathname) &&
-      !import.meta.env.DEV
-    ) {
-      close ??= showAccess();
-      return;
+void accessReady
+  .then(() => interfaceReady)
+  .finally(() => {
+    let close: (() => void) | undefined;
+    function start() {
+      const state = sessionStore.getSnapshot();
+      if (state.loading) return;
+      if (
+        state.locked &&
+        !desktopSettingsAvailable() &&
+        !/^\/privacy\/?$/.test(location.pathname) &&
+        !import.meta.env.DEV
+      ) {
+        close ??= showAccess();
+        return;
+      }
+      stop();
+      close?.();
+      const status = document.createElement('p');
+      status.className = 'access-loading';
+      status.setAttribute('role', 'status');
+      status.textContent = uiText('access.opening');
+      root.replaceChildren(status);
+      void import('./main').catch(() => {
+        const retry = document.createElement('button');
+        retry.className = 'access-loading button button-primary button-default';
+        retry.textContent = uiText('access.load_failed');
+        retry.onclick = () => location.reload();
+        root.replaceChildren(retry);
+      });
     }
-    stop();
-    close?.();
-    const status = document.createElement('p');
-    status.className = 'access-loading';
-    status.setAttribute('role', 'status');
-    status.textContent = 'Opening Nod…';
-    root.replaceChildren(status);
-    void import('./main').catch(() => {
-      const retry = document.createElement('button');
-      retry.className = 'access-loading button button-primary button-default';
-      retry.textContent = 'Nod could not load. Reload Nod.';
-      retry.onclick = () => location.reload();
-      root.replaceChildren(retry);
-    });
-  }
-  const stop = sessionStore.subscribe(start);
-  start();
-});
+    const stop = sessionStore.subscribe(start);
+    start();
+  });

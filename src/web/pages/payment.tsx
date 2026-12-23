@@ -6,6 +6,7 @@ import { returnToChat } from '../lib/navigation';
 import { subscribeAppEvents } from '../lib/app-events';
 import { Button, Field, Input, Loading, Notice } from '../components/ui';
 import { BrandMark } from '../components/brand';
+import { currentInterfaceLanguage, uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type PrivateFormProps = {
   id: string;
@@ -20,13 +21,19 @@ function PrivateFormFrame({
   embedded?: boolean;
   children: React.ReactNode;
 }) {
+  useInterfaceLanguage();
   const Element = embedded ? 'div' : 'main';
   return (
     <Element className={embedded ? 'credential-embedded' : 'credential-page'}>
       {!embedded && (
-        <a href="/" onClick={returnToChat} className="credential-brand" aria-label="Nod home">
+        <a
+          href="/"
+          onClick={returnToChat}
+          className="credential-brand"
+          aria-label={uiText('payment.home')}
+        >
           <BrandMark />
-          <span>Nod</span>
+          <span>{uiText('payment.brand')}</span>
         </a>
       )}
       {children}
@@ -35,6 +42,7 @@ function PrivateFormFrame({
 }
 
 function BackToChat({ onClose }: { onClose?(): void }) {
+  useInterfaceLanguage();
   return (
     <Button
       variant="outline"
@@ -50,7 +58,7 @@ function BackToChat({ onClose }: { onClose?(): void }) {
         />
       }
     >
-      Back to chat
+      {uiText('payment.back')}
     </Button>
   );
 }
@@ -62,6 +70,7 @@ export function Payment(props: PrivateFormProps) {
 type PaymentStatus = 'pending' | 'entering' | 'submitted' | 'uncertain' | 'expired';
 
 function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
+  useInterfaceLanguage();
   const card = useRef<HTMLDivElement>(null);
   const [request, setRequest] = useState<PaymentRequest>();
   const [status, setStatus] = useState<PaymentStatus>();
@@ -97,7 +106,7 @@ function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
         }
       } catch {
         if (!controller.signal.aborted && version === updates.current)
-          setError('This payment request is unavailable. Ask Nod to check the checkout.');
+          setError(uiText('payment.unavailable'));
       }
     };
     void refresh();
@@ -141,7 +150,7 @@ function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
     } catch {
       if (!controller.signal.aborted) {
         setStatus('uncertain');
-        setError('The result is not confirmed. Ask Nod to check the order before another attempt.');
+        setError(uiText('payment.not_confirmed'));
         try {
           const result = await api<{ status: PaymentStatus; notEntered?: boolean }>(
             `${path}/status`,
@@ -174,37 +183,42 @@ function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
       >
         <h1>
           {notEntered
-            ? 'Stopped before entry'
+            ? uiText('payment.stopped')
             : status === 'submitted'
-              ? 'Card submitted'
+              ? uiText('payment.submitted')
               : status === 'uncertain'
-                ? 'The result is unknown.'
+                ? uiText('payment.unknown')
                 : status === 'expired'
-                  ? 'This payment request has expired.'
-                  : 'Approve payment'}
+                  ? uiText('payment.expired')
+                  : uiText('payment.approve')}
         </h1>
         {saving || status === 'entering' ? (
-          <Loading label="Submitting your card…" />
+          <Loading label={uiText('payment.submitting')} />
         ) : status === 'submitted' ? (
-          <p>Nod will check the result and continue your task in the same conversation.</p>
+          <p>{uiText('payment.submitted_body')}</p>
         ) : notEntered ? (
-          <p>
-            No values were entered in this step. Return to chat if you want to start a new payment.
-          </p>
+          <p>{uiText('payment.not_entered_body')}</p>
         ) : status === 'uncertain' ? (
-          <p>
-            The card may have reached the website. Ask Nod to check the order before another
-            attempt.
-          </p>
+          <p>{uiText('payment.uncertain_body')}</p>
         ) : status === 'expired' ? (
-          <p>Return to chat to check the checkout and request a new approval.</p>
+          <p>{uiText('payment.expired_body')}</p>
         ) : request && status === 'pending' ? (
           <form className="form-stack" autoComplete="off" onSubmit={(event) => void submit(event)}>
             <p>
-              {request.amount} at {originLabel(request.origin)} with {request.card}
+              {uiText('payment.summary', {
+                amount: request.amount,
+                site: originLabel(request.origin),
+                card: request.card,
+              })}
             </p>
-            <p>Card details go to {request.destinations.map(originLabel).join(' and ')}.</p>
-            <Field label="Security code">
+            <p>
+              {uiText('payment.details_go', {
+                sites: new Intl.ListFormat(currentInterfaceLanguage(), {
+                  type: 'conjunction',
+                }).format(request.destinations.map(originLabel)),
+              })}
+            </p>
+            <Field label={uiText('payment.code')}>
               <Input
                 name="code"
                 type="password"
@@ -219,11 +233,11 @@ function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
               />
             </Field>
             <Button type="submit" disabled={saving}>
-              Pay {request.amount}
+              {uiText('payment.pay', { amount: request.amount })}
             </Button>
           </form>
         ) : (
-          !error && <Loading label="Opening secure payment…" />
+          !error && <Loading label={uiText('payment.opening')} />
         )}
         {error && <Notice>{error}</Notice>}
         <BackToChat onClose={onClose} />

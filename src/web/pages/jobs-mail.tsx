@@ -5,6 +5,7 @@ import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const mailPath = '/api/jobs/mail';
 
@@ -12,28 +13,34 @@ export function refreshJobMail() {
   void pageDataCache.refresh(mailPath, true);
 }
 
-const countLabels: Array<[JobMailCount, string, string]> = [
-  ['accepted', 'accept', 'accepts'],
-  ['personReplies', 'reply on LinkedIn', 'replies on LinkedIn'],
-  ['employerReplies', 'employer reply', 'employer replies'],
-  ['already', 'already up to date', 'already up to date'],
-  ['seenBefore', 'read before', 'read before'],
-  ['toAsk', 'not matched', 'not matched'],
-  ['unverified', 'failed the sender check', 'failed the sender check'],
-  ['misaddressed', 'sent to another address', 'sent to another address'],
-  ['withheld', 'withheld', 'withheld'],
-  ['noHeaders', 'without headers', 'without headers'],
-  ['ignored', 'not job mail', 'not job mail'],
-  ['unreadable', 'unreadable', 'unreadable'],
+const countLabels: Array<[JobMailCount, string]> = [
+  ['accepted', 'jobs.mail_accepted'],
+  ['personReplies', 'jobs.mail_person_replies'],
+  ['employerReplies', 'jobs.mail_employer_replies'],
+  ['already', 'jobs.mail_already'],
+  ['seenBefore', 'jobs.mail_seen'],
+  ['toAsk', 'jobs.mail_to_ask'],
+  ['unverified', 'jobs.mail_unverified'],
+  ['misaddressed', 'jobs.mail_misaddressed'],
+  ['withheld', 'jobs.mail_withheld'],
+  ['noHeaders', 'jobs.mail_no_headers'],
+  ['ignored', 'jobs.mail_ignored'],
+  ['unreadable', 'jobs.mail_unreadable'],
 ];
 
 export function JobMail() {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const data = usePageData<JobMailView>(mailPath);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (data.error) return <Notice>Could not load the job mail settings. {data.error}</Notice>;
-  if (!data.data) return <Loading label="Loading job mail…" />;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.mail_failed')} {data.error}
+      </Notice>
+    );
+  if (!data.data) return <Loading label={uiText('jobs.mail_loading')} />;
   const view = data.data;
   const choose = async (account: string) => {
     setBusy(true);
@@ -53,30 +60,23 @@ export function JobMail() {
   };
   const run = view.lastRun;
   const counts = run
-    ? countLabels.flatMap(([key, one, many]) =>
-        run.counts[key] ? [`${run.counts[key]} ${run.counts[key] === 1 ? one : many}`] : [],
+    ? countLabels.flatMap(([key, text]) =>
+        run.counts[key] ? [uiText(text, { count: run.counts[key] })] : [],
       )
     : [];
   return (
     <section className="saved-plan jobs-sources" aria-labelledby="jobs-mail-title">
-      <h2 id="jobs-mail-title">Job mail</h2>
-      <p className="jobs-meta">
-        Nod reads LinkedIn's accept and message emails and replies from companies you applied to or
-        contacted, in the Gmail account linked to your LinkedIn. It only records them and tells you:
-        it never replies or changes your calendar.
-      </p>
+      <h2 id="jobs-mail-title">{uiText('jobs.job_mail')}</h2>
+      <p className="jobs-meta">{uiText('jobs.mail_intro')}</p>
       {view.accounts.length ? (
-        <Field
-          label="Gmail account linked to LinkedIn"
-          hint="Nod never guesses: it reads job mail only in the account you choose."
-        >
+        <Field label={uiText('jobs.gmail_account')} hint={uiText('jobs.gmail_hint')}>
           <select
             className="input"
             value={view.account?.id ?? ''}
             disabled={busy}
             onChange={(event) => void choose(event.target.value)}
           >
-            <option value="">Not chosen</option>
+            <option value="">{uiText('jobs.not_chosen')}</option>
             {view.accounts.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.address}
@@ -85,26 +85,23 @@ export function JobMail() {
           </select>
         </Field>
       ) : (
-        <p className="muted">Connect Gmail on the Apps page to read job mail.</p>
+        <p className="muted">{uiText('jobs.connect_gmail')}</p>
       )}
-      {view.accountGone && (
-        <Notice>
-          The account you chose isn't connected anymore. Reconnect it on the Apps page, or choose
-          another.
-        </Notice>
-      )}
+      {view.accountGone && <Notice>{uiText('jobs.account_gone')}</Notice>}
       <p className="jobs-meta">
         {view.schedule
-          ? `Schedule "${view.schedule.title}" is ${view.schedule.enabled ? 'on' : 'paused'}. It checks every 30 minutes and skips the run when the account has no new mail.`
-          : 'No Job mail schedule yet. Ask Nod in chat to check your job mail every 30 minutes.'}
+          ? uiText(view.schedule.enabled ? 'jobs.schedule_on' : 'jobs.schedule_paused', {
+              title: view.schedule.title,
+            })
+          : uiText('jobs.no_schedule')}
       </p>
       {run ? (
         <>
           <p className="jobs-meta">
-            Last run {formatDateTime(run.at, format)}:{' '}
+            {uiText('jobs.last_run')} {formatDateTime(run.at, format)}:{' '}
             {run.counts.emails
-              ? `${run.counts.emails} ${run.counts.emails === 1 ? 'email' : 'emails'}${counts.length ? `, ${counts.join(', ')}` : ''}.`
-              : 'no new job mail.'}
+              ? `${uiText('jobs.mail_emails', { count: run.counts.emails })}${counts.length ? `, ${counts.join(', ')}` : ''}.`
+              : uiText('jobs.no_new_mail')}
           </p>
           {run.reasons.length > 0 && (
             <ul className="jobs-mail-run">
@@ -115,7 +112,7 @@ export function JobMail() {
           )}
         </>
       ) : (
-        <p className="muted">Nod hasn't read job mail yet.</p>
+        <p className="muted">{uiText('jobs.never_read')}</p>
       )}
       {error && <Notice>{error}</Notice>}
     </section>

@@ -63,7 +63,14 @@ import { ServiceLogo } from '../components/service-logo';
 import { Composer, type ComposerHandle, type ComposerSendResult } from '../components/composer';
 import type { Bot } from '../lib/bots';
 import { usePanel } from '../components/bots';
-import { AnswerChoices, MessageBubble, type MessageWork } from '../components/message';
+import {
+  AnswerChoices,
+  MessageBubble,
+  preloadMessageParts,
+  type MessageWork,
+} from '../components/message';
+import { preloadMicrophoneMenu } from '../components/voice-recorder';
+import { preloadWhenIdle } from '../lib/deferred';
 import { conversationFiles, reuseFile } from '../components/attachment-files';
 import { ArtifactWorkspace } from '../components/artifact-workspace';
 import { PrivateEntryWorkspace } from '../components/private-entry';
@@ -826,6 +833,7 @@ export function Chat({
       </Button>
     </div>
   );
+  useEffect(() => preloadWhenIdle(preloadMessageParts, preloadMicrophoneMenu), []);
   useEffect(() => {
     void refreshTrust();
     if (!spendingPaused) return;

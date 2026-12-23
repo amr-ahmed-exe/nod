@@ -6,6 +6,7 @@ import { feedbackLimits } from '../../shared/feedback';
 import { createComposerExtensions } from '../lib/composer-editor';
 import { composerMarkdown, parseComposerMarkdown } from '../lib/composer-markdown';
 import { EditorFormatting } from './formatting';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export interface FeedbackEditorHandle {
   focus(options?: FocusOptions): void;
@@ -22,6 +23,7 @@ interface FeedbackEditorProps {
 
 export const FeedbackEditor = forwardRef<FeedbackEditorHandle, FeedbackEditorProps>(
   function FeedbackEditor({ value, onChange, placeholder, disabled, onSubmit, onUpload }, ref) {
+    useInterfaceLanguage();
     const [limitReached, setLimitReached] = useState(false);
     const lastValue = useRef(value);
     const actions = useRef({ onChange, onSubmit, onUpload, placeholder, disabled });
@@ -67,7 +69,7 @@ export const FeedbackEditor = forwardRef<FeedbackEditorHandle, FeedbackEditorPro
       editorProps: {
         attributes: {
           role: 'textbox',
-          'aria-label': 'Your feedback',
+          'aria-label': uiText('attach.your_feedback'),
           'aria-multiline': 'true',
           'aria-required': 'true',
           class: 'composer-editor feedback-editor message-text',
@@ -120,8 +122,7 @@ export const FeedbackEditor = forwardRef<FeedbackEditorHandle, FeedbackEditorPro
         <EditorFormatting editor={editor} active={!disabled} />
         {limitReached && (
           <p className="feedback-length-error" role="alert">
-            Feedback can contain up to 12,000 characters, including formatting. Shorten it before
-            adding more.
+            {uiText('attach.too_long')}
           </p>
         )}
       </>

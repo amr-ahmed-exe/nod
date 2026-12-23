@@ -1,6 +1,7 @@
 import type { Artifact } from '../../shared/contracts';
 import { ApiError, api } from './api';
 import { csvDelimiter } from './convert';
+import { uiText } from './chat-language';
 
 const plainNumber = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/;
 const percentNumber = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?%$/;
@@ -417,7 +418,7 @@ export async function saveEditedArtifact(
     return await api<Artifact>(`/api/artifacts/${id}`, { method: 'PUT', body: form });
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 409)
-      throw new StaleSheetVersion(`${cause.message} Your changes are not saved.`);
+      throw new StaleSheetVersion(uiText('artifacts.not_saved', { message: cause.message }));
     throw cause;
   }
 }
