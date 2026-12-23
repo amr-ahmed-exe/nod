@@ -26,6 +26,7 @@ services:
       DOCKER_CONFIG: /tmp/docker
       WORKSPACE_CONTAINER: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
       BROWSER_CONTAINER: nod-browser-${COMPOSE_PROJECT_NAME:-nod-server}
+      SCRIPTS_CONTAINER: nod-scripts-${COMPOSE_PROJECT_NAME:-nod-server}
     ports:
       - '${NOD_BIND_ADDRESS:-127.0.0.1}:${PORT:-4310}:${PORT:-4310}'
     volumes:
@@ -45,6 +46,8 @@ services:
       browser:
         condition: service_healthy
       workspace:
+        condition: service_started
+      scripts:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -86,9 +89,12 @@ services:
     environment:
       WORKSPACE_CONTAINER: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
       BROWSER_CONTAINER: nod-browser-${COMPOSE_PROJECT_NAME:-nod-server}
+      SCRIPTS_CONTAINER: nod-scripts-${COMPOSE_PROJECT_NAME:-nod-server}
+      SCRIPTS_SOURCE: /app/browser_run_sandbox.js
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./docker-proxy.mjs:/app/docker-proxy.mjs:ro
+      - ../../nod-rs/src/runtime/browser_run_sandbox.js:/app/browser_run_sandbox.js:ro
     networks: [control]
     read_only: true
     cap_drop: [ALL]
@@ -154,6 +160,46 @@ services:
         condition: service_healthy
         restart: true
     command: ['sleep', 'infinity']
+
+  scripts:
+    image: nod-workspace:${NOD_IMAGE_TAG:-local}
+    pull_policy: never
+    container_name: nod-scripts-${COMPOSE_PROJECT_NAME:-nod-server}
+    restart: unless-stopped
+    user: '65534:65534'
+    working_dir: /
+    network_mode: none
+    ipc: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1
+    stop_signal: SIGKILL
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        trap '' INT
+        while :; do
+          sleep 1
+          read -r up _ </proc/uptime
+          for dir in /proc/[0-9]*; do
+            pid=$${dir#/proc/}
+            [ "$$pid" != 1 ] || continue
+            stat=$$(cat "$$dir/stat" 2>/dev/null) || continue
+            set -f
+            set -- $${stat##*\) }
+            set +f
+            [ "$$1" != Z ] || continue
+            if [ "$$2" != 0 ]; then
+              kill -9 -1 2>/dev/null
+            elif [ $$(($${up%.*} - $${20} / 100)) -ge 75 ]; then
+              kill -9 "$$pid" 2>/dev/null
+            fi
+          done
+        done
 
   workspace-network:
     image: nod-workspace:${NOD_IMAGE_TAG:-local}

@@ -1,8 +1,10 @@
+use super::mode::{self, valid_container_name};
 use super::{DockerTransport, LABEL_MANAGED_BY, RuntimeManager, workspace::STEP_LABEL};
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,7 +16,10 @@ const STDERR_BYTES: u64 = 2_000;
 const CONTAINER_SECONDS: &str = "75";
 const EXIT_GRACE: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(100);
-const SERVER_REFUSED: &str = "browser_run needs the desktop app's private computer. Use the browser tool one step at a time.";
+const SERVER_REFUSED: &str =
+    "browser_run needs this server's scripts container. Use the browser tool one step at a time.";
+const SERVER_USER: &str = "65534:65534";
+static SERVER_TURN: Mutex<()> = Mutex::new(());
 
 const NODE_ARGUMENTS: &[&str] = &[
     "--permission",
@@ -24,288 +29,12 @@ const NODE_ARGUMENTS: &[&str] = &[
     SANDBOX_SOURCE,
 ];
 
-const SANDBOX_SOURCE: &str = r#"'use strict';
-const { createContext, Script } = require('node:vm');
-const readline = require('node:readline');
-const net = require('node:net');
-const tls = require('node:tls');
-const http = require('node:http');
-const https = require('node:https');
-const dgram = require('node:dgram');
-const dns = require('node:dns');
-
-const networkBlocked = () => {
-  throw new Error('Network access is disabled inside browser_run.');
-};
-net.Socket.prototype.connect = networkBlocked;
-net.connect = networkBlocked;
-net.createConnection = networkBlocked;
-tls.connect = networkBlocked;
-http.request = networkBlocked;
-http.get = networkBlocked;
-https.request = networkBlocked;
-https.get = networkBlocked;
-dgram.createSocket = networkBlocked;
-dns.lookup = networkBlocked;
-dns.resolve = networkBlocked;
-if (dns.promises) {
-  dns.promises.lookup = networkBlocked;
-  dns.promises.resolve = networkBlocked;
-}
-Object.defineProperty(globalThis, 'fetch', { value: undefined, writable: false, configurable: false });
-Object.defineProperty(globalThis, 'WebSocket', { value: undefined, writable: false, configurable: false });
-
-const send = (msg, done) => {
-  process.stdout.write(JSON.stringify(msg) + '\n', done);
-};
-
-let nextId = 1;
-const pending = new Map();
-const logs = [];
-const maxLogs = 100;
-const maxOutput = 40000;
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  if (!line) return;
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (msg.type === 'start') {
-    void runScript(String(msg.code || ''));
-    return;
-  }
-  const entry = pending.get(msg.id);
-  if (!entry) return;
-  pending.delete(msg.id);
-  if (msg.ok) entry.resolve(msg.value);
-  else entry.reject(new Error(msg.error));
-});
-
-const inflight = new Set();
-let turn = Promise.resolve();
-const ignore = () => {};
-
-function invoke(method, args) {
-  const promise = turn.then(
-    () =>
-      new Promise((resolve, reject) => {
-        const id = nextId++;
-        pending.set(id, { resolve, reject });
-        send({ type: 'call', id, method, args });
-      }),
-  );
-  turn = promise.then(ignore, ignore);
-  inflight.add(promise);
-  const forget = () => {
-    inflight.delete(promise);
-  };
-  promise.then(forget, forget);
-  return promise;
-}
-
-async function settleCalls() {
-  while (inflight.size > 0) {
-    await Promise.allSettled(Array.from(inflight));
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
-const unhandledRejections = new Map();
-process.on('unhandledRejection', (reason, promise) => {
-  unhandledRejections.set(promise, reason);
-});
-process.on('rejectionHandled', (promise) => {
-  unhandledRejections.delete(promise);
-});
-
-function safeSerialize(value) {
-  if (value === undefined) return '';
-  if (typeof value === 'string') return value;
-  try {
-    const json = JSON.stringify(value, null, 2);
-    if (typeof json === 'string') return json;
-  } catch {}
-  try {
-    return String(value);
-  } catch {
-    return '[unserializable]';
-  }
-}
-
-const context = createContext(Object.create(null), {
-  codeGeneration: { strings: false, wasm: false },
-});
-
-const bridge = new Script(`
-(function(invokeJson, logJson) {
-  function safeString(value) {
-    if (value === undefined) return '';
-    if (typeof value === 'string') return value;
-    try {
-      const json = JSON.stringify(value, null, 2);
-      if (typeof json === 'string') return json;
-    } catch {}
-    try {
-      return String(value);
-    } catch {
-      return '[unserializable]';
-    }
-  }
-  function call(method, rawArgs) {
-    return new Promise(function(resolve, reject) {
-      let serializedArgs;
-      try {
-        serializedArgs = JSON.stringify(makeArgs(method, rawArgs));
-      } catch (err) {
-        reject(new Error(safeString(err && err.message ? err.message : err)));
-        return;
-      }
-      invokeJson(String(method), serializedArgs, function(err, raw) {
-        if (err) {
-          reject(new Error(String(err)));
-          return;
-        }
-        try {
-          resolve(raw === undefined ? undefined : JSON.parse(String(raw)));
-        } catch (parseErr) {
-          reject(new Error(safeString(parseErr && parseErr.message ? parseErr.message : parseErr)));
-        }
-      });
-    });
-  }
-  function makeArgs(method, raw) {
-    var out = [];
-    for (var i = 0; i < raw.length; i++) out.push(raw[i]);
-    if (method === 'evaluate' && typeof out[0] === 'function') {
-      var fn = Function.prototype.toString.call(out[0]);
-      if (out.length > 1) {
-        var extra = [];
-        for (var j = 1; j < out.length; j++) {
-          if (out[j] === undefined) {
-            extra.push('undefined');
-          } else {
-            var encoded = JSON.stringify(out[j]);
-            if (encoded === undefined) {
-              throw new TypeError('page.evaluate arguments must be JSON-serializable.');
-            }
-            extra.push(encoded);
-          }
-        }
-        out = ['(' + fn + ')(' + extra.join(',') + ')'];
-      } else {
-        out = ['(' + fn + ')()'];
-      }
-    }
-    return out;
-  }
-  function formatLog() {
-    var parts = [];
-    for (var i = 0; i < arguments.length; i++) parts.push(safeString(arguments[i]));
-    return parts.join(' ').slice(0, 4000);
-  }
-  const methods = [
-    'open', 'snapshot', 'click', 'fill', 'type', 'press', 'select',
-    'check', 'uncheck', 'hover', 'drag', 'scroll', 'back', 'forward',
-    'reload', 'wait', 'evaluate', 'tabList', 'tabSwitch',
-    'acceptDialog', 'dismissDialog', 'screenshot'
-  ];
-  const page = Object.create(null);
-  for (let i = 0; i < methods.length; i++) {
-    const name = methods[i];
-    page[name] = function() {
-      return call(name, arguments);
-    };
-  }
-  Object.freeze(page);
-  const consoleObj = Object.freeze({
-    log: function() { logJson(formatLog.apply(null, arguments)); },
-    warn: function() { logJson(formatLog.apply(null, arguments)); },
-    error: function() { logJson(formatLog.apply(null, arguments)); },
-  });
-  Object.defineProperty(globalThis, 'page', {
-    value: page,
-    writable: false,
-    configurable: false,
-    enumerable: true,
-  });
-  Object.defineProperty(globalThis, 'console', {
-    value: consoleObj,
-    writable: false,
-    configurable: false,
-    enumerable: true,
-  });
-})
-`).runInContext(context);
-
-bridge(
-  (method, rawArgs, done) => {
-    try {
-      let args = [];
-      try {
-        args = JSON.parse(typeof rawArgs === 'string' ? rawArgs : '[]');
-        if (!Array.isArray(args)) args = [];
-      } catch {
-        args = [];
-      }
-      invoke(typeof method === 'string' ? method : '', args).then(
-        (val) => {
-          try {
-            done(null, val === undefined ? undefined : JSON.stringify(val));
-          } catch {}
-        },
-        (err) => {
-          try {
-            done(err && typeof err.message === 'string' ? err.message : 'Browser action failed.');
-          } catch {}
-        },
-      );
-    } catch {
-      try {
-        done('Browser action failed.');
-      } catch {}
-    }
-  },
-  (line) => {
-    try {
-      if (logs.length >= maxLogs) return;
-      if (typeof line === 'string') logs.push(line.slice(0, 4000));
-    } catch {}
-  },
-);
-
-async function runScript(code) {
-  let payload;
-  try {
-    const script = new Script('(async () => {\n' + code + '\n})()', {
-      filename: 'browser_run.js',
-    });
-    const value = await script.runInContext(context);
-    await new Promise((resolve) => setImmediate(resolve));
-    await settleCalls();
-    if (unhandledRejections.size > 0) {
-      throw unhandledRejections.values().next().value;
-    }
-    const hasResult = value !== undefined;
-    const result = hasResult ? safeSerialize(value).slice(0, maxOutput + 1) : '';
-    payload = { type: 'done', result, hasResult, logs };
-  } catch (error) {
-    const message = error && typeof error.message === 'string' ? error.message : safeSerialize(error);
-    payload = { type: 'error', message: message.slice(0, maxOutput), logs };
-  }
-  rl.close();
-  send(payload, () => {
-    process.exit(0);
-  });
-}
-"#;
+const SANDBOX_SOURCE: &str = include_str!("browser_run_sandbox.js");
 
 pub struct Sandbox {
     pub command: Command,
     pub remove: Option<Box<dyn FnOnce()>>,
+    pub queue: Option<&'static Mutex<()>>,
 }
 
 pub enum Stepped {
@@ -393,6 +122,55 @@ fn client(docker: &DockerTransport, arguments: &[String]) -> Command {
     command
 }
 
+fn server_arguments() -> Vec<&'static str> {
+    let mut arguments = vec!["node", "--disable-sigusr1"];
+    arguments.extend_from_slice(NODE_ARGUMENTS);
+    arguments
+}
+
+fn server_scripts(docker: &DockerTransport, name: &str) -> Result<(), String> {
+    if !valid_container_name(name) {
+        return Err(format!(
+            "{SERVER_REFUSED} SCRIPTS_CONTAINER is missing or invalid, so update this server's Compose files."
+        ));
+    }
+    let inspected = docker.run(
+        &["container", "inspect", "-f", "{{.State.Running}}", name],
+        Duration::from_secs(8),
+        false,
+    )?;
+    if inspected.success() && inspected.stdout.trim() == "true" {
+        return Ok(());
+    }
+    Err(format!(
+        "{SERVER_REFUSED} Container {name} is not running. {}",
+        inspected.combined().chars().take(1_000).collect::<String>()
+    ))
+}
+
+fn server_sandbox(docker: &DockerTransport, name: &str) -> Sandbox {
+    let mut command = Command::new("docker");
+    command
+        .args(["exec", "-i", "-u", SERVER_USER, name])
+        .args(server_arguments());
+    command.env_clear();
+    for (key, value) in docker.environment(false) {
+        command.env(key, value);
+    }
+    Sandbox {
+        command,
+        remove: None,
+        queue: Some(&SERVER_TURN),
+    }
+}
+
+pub fn offered() -> bool {
+    mode::server_runtime().is_none_or(|server| {
+        let docker = DockerTransport::host(server.workspace, server.browser);
+        server_scripts(&docker, &server.scripts).is_ok()
+    })
+}
+
 impl RuntimeManager {
     pub fn browser_run_sandbox(&self, thread: &str) -> Result<Sandbox, String> {
         #[cfg(test)]
@@ -402,11 +180,13 @@ impl RuntimeManager {
             return Ok(Sandbox {
                 command,
                 remove: None,
+                queue: None,
             });
         }
         let target = self.workspace_target(thread)?;
-        if target.docker.is_server() {
-            return Err(SERVER_REFUSED.to_string());
+        if let Some(server) = &self.server {
+            server_scripts(&target.docker, &server.scripts)?;
+            return Ok(server_sandbox(&target.docker, &server.scripts));
         }
         let inspected = target.docker.run(
             &["inspect", "-f", "{{.Image}}", target.container.as_str()],
@@ -428,6 +208,7 @@ impl RuntimeManager {
             remove: Some(Box::new(move || {
                 let _ = docker.run(&["kill", &name], Duration::from_secs(20), false);
             })),
+            queue: None,
         })
     }
 }
@@ -731,6 +512,7 @@ fn drive(
     let Sandbox {
         mut command,
         remove,
+        queue: _,
     } = sandbox;
     let spawned = command
         .stdin(Stdio::piped())
@@ -868,6 +650,20 @@ fn drive(
     outcome
 }
 
+fn wait_turn(
+    queue: &'static Mutex<()>,
+    stopped: &dyn Fn() -> bool,
+) -> Option<MutexGuard<'static, ()>> {
+    loop {
+        match queue.try_lock() {
+            Ok(turn) => return Some(turn),
+            Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) if stopped() => return None,
+            Err(TryLockError::WouldBlock) => thread::sleep(TICK),
+        }
+    }
+}
+
 pub fn run_browser_script(
     code: &str,
     sandbox: Sandbox,
@@ -878,6 +674,10 @@ pub fn run_browser_script(
     let mut progress = Progress::default();
     if code.trim().is_empty() {
         return progress.failure("Provide JavaScript code to run.".to_string());
+    }
+    let turn = sandbox.queue.map(|queue| wait_turn(queue, stopped));
+    if matches!(turn, Some(None)) {
+        return progress.failure("Stopped.".to_string());
     }
     let outcome = drive(
         code,
@@ -1072,6 +872,149 @@ mod tests {
         );
         assert!(ran.content.contains("Stopped."), "{}", ran.content);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_server_script_waits_for_its_turn_until_stopped_and_exits_when_the_server_leaves() {
+        static QUEUE: Mutex<()> = Mutex::new(());
+        let held = QUEUE.lock().unwrap();
+        let waiting = Sandbox {
+            command: Command::new("never-started"),
+            remove: None,
+            queue: Some(&QUEUE),
+        };
+        let ran = run_browser_script(
+            "return 1;",
+            waiting,
+            Duration::from_secs(20),
+            &|| true,
+            &mut |_, _, _| Stepped::Paused(String::new()),
+        );
+        assert!(ran.is_error && ran.content.contains("Stopped."));
+        drop(held);
+
+        let mut child = Command::new("node")
+            .args(NODE_ARGUMENTS)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({ "type": "start", "code": "await page.scroll('down');" })
+        )
+        .unwrap();
+        let mut call = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut call)
+            .unwrap();
+        assert!(call.contains("\"call\""), "{call}");
+        drop(stdin);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the script outlived its input");
+            thread::sleep(TICK);
+        }
+    }
+
+    const PROXY_PROBE: &str = r#"
+import http from 'node:http';
+import os from 'node:os';
+import { pathToFileURL } from 'node:url';
+const [scriptSource, proxyFile] = process.argv.slice(1);
+const { createRuntimeProxy } = await import(pathToFileURL(proxyFile).href);
+let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const socketPath =
+  process.platform === 'win32'
+    ? `\\\\.\\pipe\\nod-proxy-test-${process.pid}`
+    : `${os.tmpdir()}/nod-proxy-test-${process.pid}.sock`;
+const docker = http.createServer((request, response) => {
+  request.resume();
+  response.writeHead(201, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify({ Id: 'a'.repeat(64) }));
+});
+await new Promise((ready) => docker.listen(socketPath, ready));
+const proxy = createRuntimeProxy({
+  socketPath,
+  workspace: 'nod-workspace-test',
+  browser: 'nod-browser-test',
+  scripts: 'nod-scripts-test',
+  scriptSource,
+});
+await new Promise((ready) => proxy.listen(0, '127.0.0.1', ready));
+const statuses = [];
+for (const [path, body] of JSON.parse(input)) {
+  const answer = await fetch(`http://127.0.0.1:${proxy.address().port}/v1.44${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Connection: 'close' },
+    body: JSON.stringify(body),
+  });
+  await answer.text();
+  statuses.push(answer.status);
+}
+process.stdout.write(JSON.stringify(statuses));
+proxy.close();
+docker.close();
+"#;
+
+    #[test]
+    fn the_server_proxy_runs_only_the_fixed_script_command() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let exec = "/containers/nod-scripts-test/exec";
+        let body = |change: &dyn Fn(&mut Value)| {
+            let mut body = json!({
+                "User": SERVER_USER,
+                "AttachStdin": true,
+                "AttachStdout": true,
+                "AttachStderr": true,
+                "Cmd": server_arguments(),
+            });
+            change(&mut body);
+            body
+        };
+        let cases = [
+            (exec, body(&|_| {})),
+            (exec, body(&|body| body["Cmd"] = json!(["sh"]))),
+            (
+                exec,
+                body(&|body| body["Cmd"].as_array_mut().unwrap().push(json!("x"))),
+            ),
+            (
+                exec,
+                body(&|body| {
+                    body["Cmd"].as_array_mut().unwrap().remove(2);
+                }),
+            ),
+            (exec, body(&|body| body["User"] = json!("root"))),
+            (exec, body(&|body| body["User"] = json!("node"))),
+            (exec, body(&|body| body["Env"] = json!(["NODE_OPTIONS=x"]))),
+            (exec, body(&|body| body["Privileged"] = json!(true))),
+            (exec, body(&|body| body["WorkingDir"] = json!("/tmp"))),
+            ("/containers/create", json!({ "Image": "nod-workspace" })),
+            ("/containers/nod-scripts-test/kill", json!({})),
+            ("/containers/nod-other-test/exec", body(&|_| {})),
+        ];
+        let mut probe = Command::new("node")
+            .args(["--input-type=module", "-e", PROXY_PROBE])
+            .arg(root.join("src/runtime/browser_run_sandbox.js"))
+            .arg(root.join("../deployment/self-host/docker-proxy.mjs"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        probe
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(json!(cases).to_string().as_bytes())
+            .unwrap();
+        let answered = probe.wait_with_output().unwrap();
+        let statuses: Vec<u16> = serde_json::from_slice(&answered.stdout).unwrap();
+        assert_eq!(statuses[0], 201);
+        assert_eq!(statuses[1..], vec![403; cases.len() - 1]);
     }
 
     #[test]

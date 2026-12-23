@@ -3258,7 +3258,7 @@ pub fn build_turn_tools_focused(
         },
     ];
 
-    if crate::runtime::mode::server_runtime().is_none() {
+    if crate::runtime::browser_run::offered() {
         if let Some(browser) = specs.iter_mut().find(|spec| spec.name == "browser") {
             browser.description = browser.description.replacen(
                 "Use Nod's private browser.",

@@ -143,9 +143,12 @@ flowchart LR
   server --> runtime[Restricted Docker connection]
   runtime --> workspace[Workspace container]
   runtime --> browser[Browser container]
+  runtime --> scripts[Script container]
 ```
 
-The database, workspace, and browser stay private. Model keys and saved credentials stay with the server, outside the workspace and browser containers.
+The database, workspace, and browser stay private. Model keys and saved credentials stay with the server, outside the workspace, browser and script containers.
+
+The script container runs [browser scripts](/how-it-works/sandbox-and-browser/#browser-scripts) with no network and no volume. Keep the `scripts` service and its settings when you change the Compose file.
 
 The workspace uses a separate firewall container. It blocks private and reserved IPv4 destinations, including cloud metadata services, and external IPv6 traffic. The workspace starts only after this firewall is ready. Keep the `workspace-network` service and its network settings when you change the Compose file. Its DNS requests use public resolvers at `1.1.1.1` and `8.8.8.8`. These rules do not change the server's own connections to models or apps.
 

@@ -116,7 +116,7 @@ Up to 1 MiB of output returns to the model per command. Larger output keeps its 
 
 ## Browser scripts
 
-The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. For each script the server starts a new container from the workspace image and removes it afterwards:
+The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. In the desktop app, the server starts a new container from the workspace image for each script and removes it afterwards:
 
 - no network, no mounted folder or volume, a read-only root and no environment from the server;
 - an unprivileged user with no capabilities and `no-new-privileges`;
@@ -127,7 +127,24 @@ The script cannot reach cookies, page sessions, provider keys, the owner key, wo
 
 A script holds at most 20 actions and 60 seconds, its output is cut at 40,000 characters and 100 console lines, and **Stop** kills it. A step that fails reports its number, what already ran and whether it may have taken effect. Nod does not retry a step or a script.
 
-The self-hosted server's Docker proxy cannot start such a container, so `browser_run` is not offered there.
+### On a self-hosted server
+
+The server's Docker proxy can't create containers. Instead, the `scripts` service in the Compose file runs one long-lived container from the workspace image, and every script runs in it:
+
+- the same limits: no network, no volume, a read-only root, an unprivileged user with no capabilities, `no-new-privileges`, 256 MB of memory with no swap, 1 CPU and 64 processes;
+- no `/dev/shm`, so no place a script can leave data;
+- the proxy runs one exact command in it, the server's Node command and script runner, as that user, with no environment and no other option.
+
+Because the container stays up, these rules keep one script away from the next:
+
+- The server runs one script at a time.
+- A script starts by killing every other process in the container, so nothing from an earlier script is still running.
+- The container's first process ends any script after 75 seconds, even one that loops, and any process a script forked. A script cannot stop or kill that process.
+- **Stop** ends a waiting script at once. A script busy in a loop ends when the next script starts, or after 75 seconds. It can't act in the meantime, because the server no longer answers it.
+
+A throwaway container protects more than this in one case. If a script broke out of both the script runner and Node's permission model, it could stay in the shared container and interfere with later scripts until the container restarts. Restart it with `docker compose restart scripts`.
+
+Nod offers `browser_run` only while that container is running. An installation whose Compose file has no `scripts` service takes one step at a time.
 
 ## The browser container
 
