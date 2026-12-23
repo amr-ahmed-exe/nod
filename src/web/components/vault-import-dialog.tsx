@@ -7,9 +7,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice }
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function logins(count: number) {
-  return count === 1
-    ? uiText('common.1_login')
-    : uiText('common.logins_2', { count: formatNumber(count) });
+  return uiText('vault.logins', { count });
 }
 
 export function VaultImportDialog({
@@ -89,13 +87,15 @@ export function VaultImportDialog({
           <>
             <DialogDescription>
               {[
-                `Imported ${logins(result.imported)}`,
-                result.existing ? `${formatNumber(result.existing)} already saved` : '',
+                uiText('vault.imported', { logins: logins(result.imported) }),
+                result.existing
+                  ? uiText('vault.already', { count: formatNumber(result.existing) })
+                  : '',
                 result.skipped + unreadable
-                  ? `${formatNumber(result.skipped + unreadable)} skipped`
+                  ? uiText('vault.skipped', { count: formatNumber(result.skipped + unreadable) })
                   : '',
                 result.authenticatorKeys
-                  ? `${formatNumber(result.authenticatorKeys)} with authenticator codes`
+                  ? uiText('vault.with_codes', { count: formatNumber(result.authenticatorKeys) })
                   : '',
               ]
                 .filter(Boolean)
@@ -133,10 +133,12 @@ export function VaultImportDialog({
               {file && (
                 <p>
                   {[
-                    file.logins.length ? logins(file.logins.length) : 'No logins in this file',
-                    file.unreadable ? `${formatNumber(file.unreadable)} can’t be read` : '',
+                    file.logins.length ? logins(file.logins.length) : uiText('vault.no_logins'),
+                    file.unreadable
+                      ? uiText('vault.unreadable', { count: formatNumber(file.unreadable) })
+                      : '',
                     file.unusableKeys
-                      ? `${formatNumber(file.unusableKeys)} authenticator ${file.unusableKeys === 1 ? 'key' : 'keys'} Nod can’t use`
+                      ? uiText('vault.unusable_keys', { count: file.unusableKeys })
                       : '',
                   ]
                     .filter(Boolean)

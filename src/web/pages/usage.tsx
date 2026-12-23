@@ -217,7 +217,9 @@ function Month({ view, children }: { view: TrustView; children: ReactNode }) {
         <div className="usage-summary">
           <p className="usage-total">
             <strong>{money(month.spentUsd)}</strong>{' '}
-            {limit ? uiText('common.of', { monthlyUsd: money(limit.monthlyUsd) }) : 'spent'}
+            {limit
+              ? uiText('common.of', { monthlyUsd: money(limit.monthlyUsd) })
+              : uiText('usage.spent')}
           </p>
           {month.spentUsd > 0 && (
             <p className={crossing ? 'usage-forecast is-over' : 'usage-forecast'}>
@@ -428,18 +430,17 @@ function UsageOverview({
                 setting: 'preparationUsd',
                 label: uiText('common.proactive'),
                 description: [
-                  'Covers checking your email and apps for changes and preparing useful work before you ask.',
-                  !plan && limit && 'Part of your monthly limit.',
+                  uiText('usage.proactive_covers'),
+                  !plan && limit && uiText('usage.part_of_limit'),
                   (plan ||
                     month.proactiveUsd === undefined ||
                     Math.abs(preparation.spentUsd - month.proactiveUsd) >= 0.005) &&
-                    `${money(preparation.spentUsd)} used this month, counting plan usage at API prices.`,
+                    uiText('usage.used_this_month', { amount: money(preparation.spentUsd) }),
                   (preparation.exhausted ?? preparation.reached)
-                    ? `Paused until ${resets}.`
-                    : preparation.reached &&
-                      `Some work is paused until ${resets} because it doesn’t fit what’s left.`,
+                    ? uiText('usage.paused_until', { resets })
+                    : preparation.reached && uiText('usage.some_paused', { resets }),
                   preparation.reservedUsd &&
-                    `${money(preparation.reservedUsd)} is held for requests without a final cost.`,
+                    uiText('usage.held', { amount: money(preparation.reservedUsd) }),
                 ]
                   .filter(Boolean)
                   .join(' '),

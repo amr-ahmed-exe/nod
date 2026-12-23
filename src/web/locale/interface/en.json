@@ -449,7 +449,6 @@
   "chat.keep_in": "Keep {name} in Pages",
   "chat.keep_in_2": "Keep in Pages",
   "common.back": "Back",
-  "common.tasks": "{owner} tasks",
   "work.open": "{count} open · {count2} done today",
   "common.open_5": "Open",
   "common.finished": "Finished",
@@ -460,7 +459,6 @@
   "common.task": "Task",
   "work.this_2": "This task is no longer here.",
   "work.it_may": "It may have been removed.",
-  "common.schedules_2": "{owner} schedules",
   "work.they_run": "They run only while your computer is on.",
   "work.repeating": "Repeating and one-time runs.",
   "common.loading_5": "Loading schedules…",
@@ -648,7 +646,6 @@
   "settings.developer": "Developer mode only. Keeps each turn's prompt, tool calls and reply on this computer for 14 days. Nothing is sent anywhere.",
   "settings.remove": "Remove all data",
   "settings.erase": "Erase the data on this computer and start setup again.",
-  "common.unsaved": "unsaved",
   "common.save_4": "Save changes",
   "settings.save": "Save your changes?",
   "common.unsaved_2": "Unsaved changes",
@@ -928,7 +925,7 @@
   "models.nods_own": "Nod’s own work",
   "models.model": "Model for schedules and tasks",
   "models.same_as_6": "Same as chat",
-  "models.light": "Light, picked by Nod",
+  "models.light": "Light · {name}",
   "models.model_2": "Model for {title}",
   "models.same_as_3": "Same as schedules",
   "models.same_as_7": "Same as its schedule",
@@ -1252,8 +1249,6 @@
   "common.saved_2": "Saved",
   "vault.delete": "Delete this {item}?",
   "common.delete_2": "Delete {item}",
-  "common.1_login": "1 login",
-  "common.logins_2": "{count} logins",
   "vault.now": ". Now delete the exported file. It isn’t encrypted.",
   "vault.export_a": "Export a CSV from Chrome, 1Password or another password manager and choose it here.",
   "common.choose_8": "Choose file",
@@ -1595,5 +1590,98 @@
   "chat.new": {
     "one": "{count} new reply",
     "other": "{count} new replies"
-  }
+  },
+  "settings.clock_12": "12-hour",
+  "settings.clock_24": "24-hour",
+  "models.none": "None",
+  "models.same_model": "{name} (your chat model)",
+  "models.same_as_chat": "Same as chat",
+  "usage.spent": "spent",
+  "files.page": "Page",
+  "files.version": "Version {version}",
+  "files.pages": {
+    "one": "{count} page",
+    "other": "{count} pages"
+  },
+  "files.image": "image",
+  "files.attachment": "attachment",
+  "files.images": {
+    "one": "{count} image",
+    "other": "{count} images"
+  },
+  "files.attachments": {
+    "one": "{count} attachment",
+    "other": "{count} attachments"
+  },
+  "files.rows": {
+    "one": "{count} row",
+    "other": "{count} rows"
+  },
+  "files.columns": {
+    "one": "{count} column",
+    "other": "{count} columns"
+  },
+  "files.changes": {
+    "one": "{count} change",
+    "other": "{count} changes"
+  },
+  "files.formatting_lost": ". Colors, borders and other formatting may be lost when you save.",
+  "files.words": {
+    "one": "{count} word",
+    "other": "{count} words"
+  },
+  "files.files": {
+    "one": "{count} file",
+    "other": "{count} files"
+  },
+  "files.lines": {
+    "one": "{count} line",
+    "other": "{count} lines"
+  },
+  "settings.unsaved": {
+    "one": "{count} unsaved change",
+    "other": "{count} unsaved changes"
+  },
+  "files.keep_failed": "Nod couldn't keep {name} in Pages: {reason}",
+  "models.choose_model": "Choose model",
+  "models.choose_a_model": "Choose a model",
+  "models.connect_a_model": "Connect a model",
+  "vault.logins": {
+    "one": "{count} login",
+    "other": "{count} logins"
+  },
+  "vault.imported": "Imported {logins}",
+  "vault.already": "{count} already saved",
+  "vault.skipped": "{count} skipped",
+  "vault.with_codes": "{count} with authenticator codes",
+  "vault.no_logins": "No logins in this file",
+  "vault.unreadable": "{count} can’t be read",
+  "vault.unusable_keys": {
+    "one": "{count} authenticator key Nod can’t use",
+    "other": "{count} authenticator keys Nod can’t use"
+  },
+  "voice.preparing_audio": "Preparing audio messages",
+  "work.bot_tasks": "{name}’s tasks",
+  "work.your_tasks": "Your tasks",
+  "work.bot_schedules": "{name}’s schedules",
+  "work.your_schedules": "Your schedules",
+  "memory.added": {
+    "one": "Nod now knows {count} more thing about you.",
+    "other": "Nod now knows {count} more things about you."
+  },
+  "memory.already": {
+    "one": "{count} was already saved.",
+    "other": "{count} were already saved."
+  },
+  "memory.left_out": {
+    "one": "{count} looked like a password or card number, so Nod left it out.",
+    "other": "{count} looked like a password or card number, so Nod left them out."
+  },
+  "usage.proactive_covers": "Covers checking your email and apps for changes and preparing useful work before you ask.",
+  "usage.part_of_limit": "Part of your monthly limit.",
+  "usage.used_this_month": "{amount} used this month, counting plan usage at API prices.",
+  "usage.paused_until": "Paused until {resets}.",
+  "usage.some_paused": "Some work is paused until {resets} because it doesn’t fit what’s left.",
+  "usage.held": "{amount} is held for requests without a final cost.",
+  "common.app": "App"
 }

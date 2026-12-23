@@ -296,7 +296,7 @@ function SheetView({
   useEffect(() => {
     if (!active) return;
     onDetail(
-      `${formatNumber(total)} ${total === 1 ? 'row' : 'rows'} · ${formatNumber(totalColumns)} ${totalColumns === 1 ? 'column' : 'columns'}`,
+      `${uiText('files.rows', { count: total })} · ${uiText('files.columns', { count: totalColumns })}`,
     );
   }, [active, onDetail, total, totalColumns]);
   const commitEdit = (rawRow: number, col: number, value: string) => {
@@ -485,8 +485,8 @@ function SheetView({
             </Button>
             {dirtyCount > 0 && (
               <span className="artifact-sheet-dirty" role="status" dir="auto">
-                {dirtyCount} {dirtyCount === 1 ? 'change' : 'changes'}
-                {styled ? '. Colors, borders and other formatting may be lost when you save.' : ''}
+                {uiText('files.changes', { count: dirtyCount })}
+                {styled ? uiText('files.formatting_lost') : ''}
               </span>
             )}
           </div>
@@ -868,7 +868,7 @@ function DocumentView({
       .then(({ html, words }) => {
         if (!active) return;
         setHtml(html);
-        onDetail(`${formatNumber(words)} ${words === 1 ? 'word' : 'words'}`);
+        onDetail(uiText('files.words', { count: words }));
       })
       .catch(() => {
         if (active) onError();
@@ -996,13 +996,13 @@ export default function AttachmentData({
   useEffect(() => {
     if (content?.kind === 'archive') {
       const files = content.entries.filter((entry) => !entry.folder);
-      onDetail(`${formatNumber(files.length)} ${files.length === 1 ? 'file' : 'files'}`);
+      onDetail(uiText('files.files', { count: files.length }));
     } else if (source !== null && (kind === 'text' || mode === 'code')) {
       const lines = source.replace(/\r?\n$/, '').split('\n').length;
-      onDetail(`${formatNumber(lines)} ${lines === 1 ? 'line' : 'lines'}`);
+      onDetail(uiText('files.lines', { count: lines }));
     } else if (source !== null && kind === 'markdown') {
       const words = source.split(/\s+/).filter(Boolean).length;
-      onDetail(`${formatNumber(words)} ${words === 1 ? 'word' : 'words'}`);
+      onDetail(uiText('files.words', { count: words }));
     } else if (kind === 'html') onDetail('');
   }, [content, source, kind, mode, onDetail]);
   const frame = useMemo(

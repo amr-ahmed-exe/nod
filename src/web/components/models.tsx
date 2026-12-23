@@ -598,7 +598,7 @@ function ModelPricingForm({
 }
 
 const backupLabels = [
-  () => uiText('common.backup'),
+  () => uiText('common.backup_2'),
   () => uiText('common.second'),
   () => uiText('common.third'),
 ];
@@ -646,10 +646,10 @@ function ModelChoices() {
                 target={backupTarget(data, index)}
                 value={
                   !choice
-                    ? 'None'
+                    ? uiText('models.none')
                     : choice.connectionId === data.selection?.connectionId &&
                         choice.modelId === data.selection.modelId
-                      ? `${name} (your chat model)`
+                      ? uiText('models.same_model', { name: name ?? '' })
                       : name
                 }
               />
@@ -669,10 +669,10 @@ function ModelChoices() {
           )}
           value={
             light
-              ? `Light · ${light.name}`
+              ? uiText('models.light', { name: light.name })
               : own
                 ? (modelOf(data, own)?.name ?? uiText('common.model_2'))
-                : 'Same as chat'
+                : uiText('models.same_as_chat')
           }
         />
       </SettingRow>
@@ -1531,10 +1531,10 @@ export function ModelPicker({
   const triggerLabel = [
     label && label !== model?.name ? label : undefined,
     target || shown
-      ? `${target?.title ?? 'Choose model'}: ${modelLabel}`
+      ? `${target?.title ?? uiText('models.choose_model')}: ${modelLabel}`
       : canChoose
-        ? 'Choose a model'
-        : 'Connect a model',
+        ? uiText('models.choose_a_model')
+        : uiText('models.connect_a_model'),
   ]
     .filter(Boolean)
     .join(', ');

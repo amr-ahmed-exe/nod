@@ -1571,15 +1571,9 @@ function ImportNotes({
         <DialogDescription>
           {result
             ? [
-                result.added
-                  ? `Nod now knows ${formatNumber(result.added)} more ${result.added === 1 ? 'thing' : 'things'} about you.`
-                  : '',
-                result.existing
-                  ? `${formatNumber(result.existing)} ${result.existing === 1 ? 'was' : 'were'} already saved.`
-                  : '',
-                result.skipped
-                  ? `${formatNumber(result.skipped)} looked like a password or card number, so Nod left ${result.skipped === 1 ? 'it' : 'them'} out.`
-                  : '',
+                result.added ? uiText('memory.added', { count: result.added }) : '',
+                result.existing ? uiText('memory.already', { count: result.existing }) : '',
+                result.skipped ? uiText('memory.left_out', { count: result.skipped }) : '',
               ]
                 .filter(Boolean)
                 .join(' ')

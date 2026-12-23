@@ -52,8 +52,18 @@ const clocks: Array<{ value: HourCycle; label: string }> = [
       return uiText('common.automatic');
     },
   },
-  { value: 'h12', label: '12-hour' },
-  { value: 'h23', label: '24-hour' },
+  {
+    value: 'h12',
+    get label() {
+      return uiText('settings.clock_12');
+    },
+  },
+  {
+    value: 'h23',
+    get label() {
+      return uiText('settings.clock_24');
+    },
+  },
 ];
 const regionLabels = {
   get choose() {

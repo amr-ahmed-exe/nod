@@ -535,8 +535,7 @@ export function AccountSettings({
                         setReview(true);
                       }}
                     >
-                      {footerChanges.length} {uiText('common.unsaved')}{' '}
-                      {footerChanges.length === 1 ? 'change' : 'changes'}
+                      {uiText('settings.unsaved', { count: footerChanges.length })}
                     </Button>
                   )}
                 </div>

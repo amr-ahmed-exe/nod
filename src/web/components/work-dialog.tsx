@@ -63,7 +63,6 @@ export default function WorkDialog({
     onClose();
     onAsk(text);
   };
-  const owner = botId ? `${name}’s` : 'Your';
   const task = view.kind === 'task' ? tasks.find((item) => item.id === view.id) : undefined;
   const schedule =
     view.kind === 'schedule' ? schedules.data?.find((item) => item.id === view.id) : undefined;
@@ -93,7 +92,7 @@ export default function WorkDialog({
     body = (
       <>
         {head(
-          uiText('common.tasks', { owner }),
+          botId ? uiText('work.bot_tasks', { name }) : uiText('work.your_tasks'),
           uiText('work.open', {
             count: work.open.length,
             count2: work.doneToday.length,
@@ -179,7 +178,7 @@ export default function WorkDialog({
     body = (
       <>
         {head(
-          uiText('common.schedules_2', { owner }),
+          botId ? uiText('work.bot_schedules', { name }) : uiText('work.your_schedules'),
           desktopRuntimeAvailable() ? uiText('work.they_run') : uiText('work.repeating'),
           <NewPlan onAsk={ask} />,
         )}

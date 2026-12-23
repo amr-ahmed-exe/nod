@@ -461,7 +461,6 @@
   "chat.keep_in": "احفظ {name} في الصفحات",
   "chat.keep_in_2": "احفظ في الصفحات",
   "common.back": "رجوع",
-  "common.tasks": "مهام {owner}",
   "work.open": "{count} مفتوحة · {count2} خلصت النهارده",
   "common.open_5": "مفتوحة",
   "common.finished": "خلصت",
@@ -472,7 +471,6 @@
   "common.task": "مهمة",
   "work.this_2": "المهمة دي مبقتش موجودة.",
   "work.it_may": "ممكن تكون اتمسحت.",
-  "common.schedules_2": "مواعيد {owner}",
   "work.they_run": "بتشتغل بس وإنت فاتح الكمبيوتر.",
   "work.repeating": "مرات متكررة ومرة واحدة.",
   "common.loading_5": "بنحمّل المواعيد…",
@@ -660,7 +658,6 @@
   "settings.developer": "وضع المطوّر بس. بيحتفظ بطلب كل رد وأدواته والرد على الكمبيوتر ده لمدة 14 يوم. مفيش حاجة بتتبعت لأي مكان.",
   "settings.remove": "مسح كل البيانات",
   "settings.erase": "امسح البيانات على الكمبيوتر ده وابدأ الإعداد من جديد.",
-  "common.unsaved": "مش محفوظ",
   "common.save_4": "حفظ التغييرات",
   "settings.save": "تحفظ تغييراتك؟",
   "common.unsaved_2": "تغييرات مش محفوظة",
@@ -943,7 +940,7 @@
   "models.nods_own": "شغل Nod نفسه",
   "models.model": "موديل المواعيد والمهام",
   "models.same_as_6": "زي الشات",
-  "models.light": "خفيف، Nod بيختاره",
+  "models.light": "الخفيف · {name}",
   "models.model_2": "موديل {title}",
   "models.same_as_3": "زي المواعيد",
   "models.same_as_7": "زي موعده",
@@ -1267,8 +1264,6 @@
   "common.saved_2": "محفوظ",
   "vault.delete": "تمسح {item}؟",
   "common.delete_2": "امسح {item}",
-  "common.1_login": "حساب واحد",
-  "common.logins_2": "{count} حساب",
   "vault.now": ". امسح الملف اللي صدّرته دلوقتي. هو مش متشفّر.",
   "vault.export_a": "صدّر ملف CSV من Chrome أو 1Password أو أي برنامج باسوردات واختاره هنا.",
   "common.choose_8": "اختار ملف",
@@ -1481,7 +1476,7 @@
   "health.provider": "المزوّد {word}{percent}، اتقرا {age}",
   "health.rule": "\"سريع\" يعني بيبدأ في أقل من {fast}، و\"عادي\" من {fast} لـ {slow}، و\"بطيء\" {slow} أو أكتر. اللون على حسب وقت البداية المعتاد لحد {replies} رد في آخر {minutes} دقيقة، ومعاه حمل المزوّد لو بيعلنه.",
   "health.not_used": "لسه ما اتستخدمش",
-  "health.no_times": "Nod لسه معندوش أوقات للموديل ده.",
+  "health.no_times": "لسه مفيش أوقات للموديل ده عند Nod.",
   "health.kind_rate_limited": "وصل لحد الطلبات",
   "health.until": "{kind} لحد {time}",
   "health.kind_at_capacity": "مشغول على الآخر",
@@ -1628,5 +1623,143 @@
     "few": "{count} ردود جديدة",
     "many": "{count} رد جديد",
     "other": "{count} رد جديد"
-  }
+  },
+  "settings.clock_12": "12 ساعة",
+  "settings.clock_24": "24 ساعة",
+  "models.none": "مفيش",
+  "models.same_model": "{name} (موديل الشات)",
+  "models.same_as_chat": "زي الشات",
+  "usage.spent": "اتصرفت",
+  "files.page": "صفحة",
+  "files.version": "نسخة {version}",
+  "files.pages": {
+    "one": "صفحة واحدة",
+    "two": "صفحتين",
+    "few": "{count} صفحات",
+    "many": "{count} صفحة",
+    "other": "{count} صفحة"
+  },
+  "files.image": "صورة",
+  "files.attachment": "مرفق",
+  "files.images": {
+    "one": "صورة واحدة",
+    "two": "صورتين",
+    "few": "{count} صور",
+    "many": "{count} صورة",
+    "other": "{count} صورة"
+  },
+  "files.attachments": {
+    "one": "مرفق واحد",
+    "two": "مرفقين",
+    "few": "{count} مرفقات",
+    "many": "{count} مرفق",
+    "other": "{count} مرفق"
+  },
+  "files.rows": {
+    "one": "صف واحد",
+    "two": "صفين",
+    "few": "{count} صفوف",
+    "many": "{count} صف",
+    "other": "{count} صف"
+  },
+  "files.columns": {
+    "one": "عمود واحد",
+    "two": "عمودين",
+    "few": "{count} أعمدة",
+    "many": "{count} عمود",
+    "other": "{count} عمود"
+  },
+  "files.changes": {
+    "one": "تغيير واحد",
+    "two": "تغييرين",
+    "few": "{count} تغييرات",
+    "many": "{count} تغيير",
+    "other": "{count} تغيير"
+  },
+  "files.formatting_lost": ". الألوان والحدود وباقي التنسيق ممكن يضيعوا لما تحفظ.",
+  "files.words": {
+    "one": "كلمة واحدة",
+    "two": "كلمتين",
+    "few": "{count} كلمات",
+    "many": "{count} كلمة",
+    "other": "{count} كلمة"
+  },
+  "files.files": {
+    "one": "ملف واحد",
+    "two": "ملفين",
+    "few": "{count} ملفات",
+    "many": "{count} ملف",
+    "other": "{count} ملف"
+  },
+  "files.lines": {
+    "one": "سطر واحد",
+    "two": "سطرين",
+    "few": "{count} سطور",
+    "many": "{count} سطر",
+    "other": "{count} سطر"
+  },
+  "settings.unsaved": {
+    "one": "تغيير واحد متحفظش",
+    "two": "تغييرين متحفظوش",
+    "few": "{count} تغييرات متحفظتش",
+    "many": "{count} تغيير متحفظش",
+    "other": "{count} تغيير متحفظش"
+  },
+  "files.keep_failed": "معرفناش نحفظ {name} في الصفحات: {reason}",
+  "models.choose_model": "اختار الموديل",
+  "models.choose_a_model": "اختار موديل",
+  "models.connect_a_model": "وصّل موديل",
+  "vault.logins": {
+    "one": "حساب دخول واحد",
+    "two": "حسابين دخول",
+    "few": "{count} حسابات دخول",
+    "many": "{count} حساب دخول",
+    "other": "{count} حساب دخول"
+  },
+  "vault.imported": "اتستورد {logins}",
+  "vault.already": "{count} محفوظين من قبل",
+  "vault.skipped": "{count} اتعدّوا",
+  "vault.with_codes": "{count} معاهم أكواد تحقق",
+  "vault.no_logins": "مفيش حسابات دخول في الملف ده",
+  "vault.unreadable": "{count} مش قادرين نقراهم",
+  "vault.unusable_keys": {
+    "one": "مفتاح تحقق واحد Nod مش هيعرف يستخدمه",
+    "two": "مفتاحين تحقق Nod مش هيعرف يستخدمهم",
+    "few": "{count} مفاتيح تحقق Nod مش هيعرف يستخدمها",
+    "many": "{count} مفتاح تحقق Nod مش هيعرف يستخدمها",
+    "other": "{count} مفتاح تحقق Nod مش هيعرف يستخدمها"
+  },
+  "voice.preparing_audio": "بنجهّز الرسايل الصوتية",
+  "work.bot_tasks": "مهام {name}",
+  "work.your_tasks": "مهامك",
+  "work.bot_schedules": "جداول {name}",
+  "work.your_schedules": "جداولك",
+  "memory.added": {
+    "one": "Nod بقى عارف عنك حاجة جديدة.",
+    "two": "Nod بقى عارف عنك حاجتين جداد.",
+    "few": "Nod بقى عارف عنك {count} حاجات جديدة.",
+    "many": "Nod بقى عارف عنك {count} حاجة جديدة.",
+    "other": "Nod بقى عارف عنك {count} حاجة جديدة."
+  },
+  "memory.already": {
+    "one": "واحدة كانت محفوظة من قبل.",
+    "two": "اتنين كانوا محفوظين من قبل.",
+    "few": "{count} كانوا محفوظين من قبل.",
+    "many": "{count} كانوا محفوظين من قبل.",
+    "other": "{count} كانوا محفوظين من قبل."
+  },
+  "memory.left_out": {
+    "one": "حاجة واحدة شكلها باسورد أو رقم كارت، فـ Nod ما حفظهاش.",
+    "two": "حاجتين شكلهم باسورد أو رقم كارت، فـ Nod ما حفظهمش.",
+    "few": "{count} حاجات شكلها باسورد أو رقم كارت، فـ Nod ما حفظهاش.",
+    "many": "{count} حاجة شكلها باسورد أو رقم كارت، فـ Nod ما حفظهاش.",
+    "other": "{count} حاجة شكلها باسورد أو رقم كارت، فـ Nod ما حفظهاش."
+  },
+  "usage.proactive_covers": "بيغطي فحص الإيميل والتطبيقات وتجهيز شغل مفيد قبل ما تطلبه.",
+  "usage.part_of_limit": "جزء من حدك الشهري.",
+  "usage.used_this_month": "اتصرف {amount} الشهر ده، واستخدام الاشتراك محسوب بأسعار API.",
+  "usage.paused_until": "متوقف لحد {resets}.",
+  "usage.some_paused": "في شغل متوقف لحد {resets} عشان الباقي مش مكفّيه.",
+  "usage.held": "{amount} محجوزة لطلبات تكلفتها لسه ما اتحسبتش.",
+  "common.app": "التطبيق"
 }

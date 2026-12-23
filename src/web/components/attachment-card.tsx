@@ -1,3 +1,4 @@
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { FileActions, fileDrag } from './file-actions';
 import type { Artifact } from '../../shared/contracts';
@@ -188,6 +189,7 @@ function DocumentCard({
   onOpen(trigger: AttachmentTrigger): void;
   loadDocument: LoadPdf;
 }) {
+  useInterfaceLanguage();
   const mimeType = item.mimeType ?? '';
   const kind = attachmentKind(mimeType, item.name);
   const [pages, setPages] = useState<number | null>(null);
@@ -195,9 +197,11 @@ function DocumentCard({
   const dataThumbnail = thumbnailKinds.has(kind ?? '');
   const wide = Boolean(item.version) && kind === 'html';
   const meta = [
-    wide ? 'Page' : fileType(item.name),
-    item.version && (wide || item.version.version > 1) ? `Version ${item.version.version}` : '',
-    pages ? `${pages} ${pages === 1 ? 'page' : 'pages'}` : '',
+    wide ? uiText('files.page') : fileType(item.name),
+    item.version && (wide || item.version.version > 1)
+      ? uiText('files.version', { version: item.version.version })
+      : '',
+    pages ? uiText('files.pages', { count: pages }) : '',
     fileSize(item.size),
   ]
     .filter(Boolean)

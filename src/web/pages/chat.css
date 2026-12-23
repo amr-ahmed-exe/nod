@@ -135,6 +135,9 @@
   line-height: 1.6;
   cursor: text;
 }
+:root[dir='rtl'] .composer-editor > p.is-editor-empty:only-child {
+  direction: rtl;
+}
 .composer-editor p {
   margin-bottom: 8px;
 }
@@ -795,7 +798,7 @@ button.message-work:is(:hover, :focus-visible) {
   margin: 0 0 10px;
 }
 .chat-page .message .message-text :is(p, li, blockquote, h1, h2, h3, h4)[dir='rtl'] {
-  text-align: end;
+  text-align: start;
 }
 .chat-page .message .message-text > :first-child {
   margin-top: 0;

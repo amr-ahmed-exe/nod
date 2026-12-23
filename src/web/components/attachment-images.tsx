@@ -112,12 +112,14 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
   const onlyImages = images.every((image) =>
     previewableImage(image.mimeType ?? 'image/png', image.name),
   );
-  const itemLabel = onlyImages ? 'image' : 'attachment';
+  const itemLabel = uiText(onlyImages ? 'files.image' : 'files.attachment');
   return (
     <div
       ref={gallery}
       className={`attachment-image-gallery${images.length === 1 ? ' is-single' : ''}${images.length >= 3 ? ' is-grid' : ''}`}
-      aria-label={`${images.length} ${itemLabel}${images.length === 1 ? '' : 's'}`}
+      aria-label={uiText(onlyImages ? 'files.images' : 'files.attachments', {
+        count: images.length,
+      })}
     >
       {visible.map((image, index) => (
         <div key={image.id} className="attachment-image-item">

@@ -1657,7 +1657,7 @@ export function Chat({
     const name =
       slug && Object.hasOwn(integrationServices, slug)
         ? integrationServices[slug as keyof typeof integrationServices].name
-        : 'App';
+        : uiText('common.app');
     setConnectionNotice(
       outcome === 'continued'
         ? null
