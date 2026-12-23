@@ -95,7 +95,7 @@ export function VaultDetails({
   const actionGeneration = useRef(0);
   const isCard = entry.kind === 'card';
   const unreadable = 'unreadable' in entry && entry.unreadable === true;
-  const item = uiText(isCard ? 'vault.the_card' : 'vault.the_3');
+  const item = uiText(isCard ? 'vault.the_4' : 'vault.the_3');
   const identityName =
     details?.kind === 'login'
       ? (details.identifierLabel ?? uiText('vault.username'))
@@ -230,7 +230,7 @@ export function VaultDetails({
     const data = new FormData(form);
     const expiry = isCard ? parseCardExpiry(data.get('expiry')) : null;
     if (isCard && !expiry) {
-      setError(uiText('vault.enter_an'));
+      setError(uiText('vault.enter'));
       editForm.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
       return false;
     }
@@ -469,7 +469,7 @@ export function VaultDetails({
 
   const host = entry.kind === 'login' ? originLabel(entry.origin) : '';
   const name = details?.label ?? entry.label;
-  const removal = uiText('vault.nod_will', {
+  const removal = uiText('vault.nod', {
     name,
     host: host ? ` for ${host}` : '',
   });

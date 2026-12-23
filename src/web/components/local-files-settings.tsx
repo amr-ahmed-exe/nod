@@ -61,7 +61,7 @@ export function LocalFilesSettings() {
       </SettingRow>
       {!!data.paths.length && (
         <KeepOutList
-          title={uiText('computer.kept_out_2')}
+          title={uiText('computer.kept_2')}
           hint={uiText('computer.nod_3')}
           items={data.paths}
           removeLabel={(folder) => uiText('computer.let_nod_6', { folder })}

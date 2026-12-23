@@ -35,7 +35,7 @@ export function KeepInPages({ item }: { item: ImagePreview }) {
         } catch (cause) {
           window.dispatchEvent(
             new CustomEvent('nod:file-notice', {
-              detail: uiText('files.keep_failed', { name: item.name, reason: errorMessage(cause) }),
+              detail: uiText('files.keep', { name: item.name, reason: errorMessage(cause) }),
             }),
           );
         } finally {

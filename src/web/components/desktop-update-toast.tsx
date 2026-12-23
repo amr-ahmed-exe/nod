@@ -81,7 +81,7 @@ export function DesktopUpdateToast() {
           )
         ) : (
           <p>
-            {uiText('shell.nod_will')}{' '}
+            {uiText('shell.nod_12')}{' '}
             <a
               href={`${projectUrl}/releases/tag/nod-v${encodeURIComponent(version)}`}
               target="_blank"

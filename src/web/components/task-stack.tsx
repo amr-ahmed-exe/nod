@@ -92,7 +92,7 @@ export function TaskChip({
         type="button"
         onClick={() => focusMessage(task.delegation!.messageId)}
       >
-        {uiText('work.from_nod')}
+        {uiText('work.from')}
       </button>
     );
   const chip = {

@@ -39,7 +39,7 @@ export function slashCommands(skills?: Skills | null): SlashCommand[] {
     seen.add(key);
     commands.push({
       name: name.trim(),
-      description: oneLine(description) || uiText('slash.run_this'),
+      description: oneLine(description) || uiText('slash.run'),
       kind: 'skill',
       section,
     });

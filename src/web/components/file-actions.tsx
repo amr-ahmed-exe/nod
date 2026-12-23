@@ -29,7 +29,7 @@ export function fileDrag(event: React.DragEvent, item: ImagePreview) {
   event.dataTransfer.effectAllowed = 'copy';
 }
 
-const savedMessage = (name: string) => uiText('shell.saved_to', { name });
+const savedMessage = (name: string) => uiText('shell.saved', { name });
 
 export function FileActions({
   item,

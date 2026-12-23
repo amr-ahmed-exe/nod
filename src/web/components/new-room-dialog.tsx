@@ -25,7 +25,7 @@ export function NewRoomDialog({
   if (!bots.length)
     return (
       <DialogContent className="chat-room-dialog">
-        <DialogTitle>{uiText('common.new_room')}</DialogTitle>
+        <DialogTitle>{uiText('common.new_8')}</DialogTitle>
         <DialogDescription>{uiText('bots.a_room')}</DialogDescription>
         <div className="chat-room-actions">
           <Button
@@ -44,7 +44,7 @@ export function NewRoomDialog({
     );
   return (
     <DialogContent className="chat-room-dialog" aria-describedby={undefined}>
-      <DialogTitle>{uiText('common.new_room')}</DialogTitle>
+      <DialogTitle>{uiText('common.new_8')}</DialogTitle>
       <form
         className="chat-room-form"
         onSubmit={(event) => {
@@ -86,7 +86,7 @@ export function NewRoomDialog({
             </label>
           ))}
         </fieldset>
-        <p className="field-hint">{uiText('bots.each_bot')}</p>
+        <p className="field-hint">{uiText('bots.each')}</p>
         {error && <Notice>{error}</Notice>}
         <div className="chat-room-actions">
           <Button type="submit" size="sm" disabled={busy || !name.trim() || !chosen.length}>

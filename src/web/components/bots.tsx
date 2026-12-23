@@ -159,7 +159,7 @@ function ContextMenu({
           onEdit();
         }}
       >
-        {uiText('common.edit_nod')}
+        {uiText('common.edit_9')}
       </button>
       <button
         type="button"
@@ -562,7 +562,7 @@ export function ChatTop({
                   <span className="chat-pill-dot" aria-hidden="true" />
                   {panel.needs === 1
                     ? uiText('common.needs_2')
-                    : uiText('shell.need_you', { needs: panel.needs })}
+                    : uiText('shell.need', { needs: panel.needs })}
                 </>
               ) : (
                 <>

@@ -39,7 +39,7 @@ export function FileSavedToast() {
     >
       <div className="desktop-update-toast-content">
         <strong>
-          {saved.ok ? uiText('shell.saved_to', { name: saved.name }) : uiText('shell.nod_9')}
+          {saved.ok ? uiText('shell.saved', { name: saved.name }) : uiText('shell.nod_9')}
         </strong>
         {!saved.ok && <p role="alert">{saved.message}</p>}
         {note && <p>{note}</p>}

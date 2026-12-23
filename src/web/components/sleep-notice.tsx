@@ -79,10 +79,10 @@ export function SleepNotice() {
         <strong>{uiText('shell.schedules')}</strong>
         <p>
           {offer
-            ? uiText('shell.nod_cant')
+            ? uiText('shell.nod_10')
             : settings
               ? uiText('shell.nod_4')
-              : uiText('shell.nod_cant_2')}
+              : uiText('shell.nod_11')}
         </p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">

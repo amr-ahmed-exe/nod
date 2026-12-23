@@ -458,7 +458,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
             className="voice-spoken-row"
             label={uiText('common.spoken')}
             labelId={`${id}-replies`}
-            description={uiText('voice.when_nod')}
+            description={uiText('voice.when')}
           >
             <ToggleGroup
               className="voice-reply-options"

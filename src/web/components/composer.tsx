@@ -1048,7 +1048,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     : audioFailure
       ? uiText('chat.audio')
       : recorder.phase === 'recording'
-        ? uiText('chat.stop_and')
+        ? uiText('chat.stop')
         : recorder.phase === 'preview'
           ? uiText('common.record')
           : recorder.phase === 'requesting'
@@ -1297,7 +1297,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         <EditorFormatting editor={editor} underlineShortcut={false} />
         <span className="sr-only" id="composer-keyboard-hint">
-          {touch ? uiText(mac ? 'composer.touch_2' : 'composer.touch') : uiText('chat.enter_to')}
+          {touch ? uiText(mac ? 'composer.touch_2' : 'composer.touch') : uiText('chat.enter')}
         </span>
         <div className="composer-tools">
           <div className="composer-left">
@@ -1435,8 +1435,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   variant="ghost"
                   size="icon"
                   className="stop-button"
-                  aria-label={uiText('chat.stop_all')}
-                  title={uiText('chat.stop_all')}
+                  aria-label={uiText('chat.stop_2')}
+                  title={uiText('chat.stop_2')}
                   disabled={stopping}
                   onClick={onStop}
                 >

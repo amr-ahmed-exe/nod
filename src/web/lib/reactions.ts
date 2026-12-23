@@ -5,7 +5,7 @@ const names: Record<string, () => string> = {
   '👍': () => uiText('reaction.thumbs_2'),
   '👎': () => uiText('reaction.thumbs'),
   '❤️': () => uiText('reaction.red'),
-  '😂': () => uiText('reaction.tears_of'),
+  '😂': () => uiText('reaction.tears'),
   '🎉': () => uiText('reaction.party'),
   '😮': () => uiText('reaction.open'),
   '🙏': () => uiText('reaction.folded'),

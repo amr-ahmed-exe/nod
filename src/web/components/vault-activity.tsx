@@ -21,7 +21,7 @@ const icons = {
 };
 
 function pill(entry: VaultActivityEntry): [string, string] {
-  if (entry.action === 'asked') return [uiText('common.not_used'), 'is-held'];
+  if (entry.action === 'asked') return [uiText('common.not_5'), 'is-held'];
   if (entry.action === 'held')
     return [uiText('common.held', { reason: vaultReason(entry.reason).toLowerCase() }), 'is-held'];
   if (['always', 'allowed', 'code_typed', 'said_yes'].includes(entry.reason))

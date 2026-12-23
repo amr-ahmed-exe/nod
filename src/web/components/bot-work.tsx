@@ -113,7 +113,7 @@ function scheduleTiming(schedule: Schedule, dateFormat: ReturnType<typeof useDat
     schedule.kind === 'once'
       ? schedule.runAt
         ? scheduleDate(schedule.runAt, schedule.timeZone, dateFormat)
-        : uiText('common.one_time')
+        : uiText('common.one')
       : scheduleLabel(schedule.cron ?? '', dateFormat);
   return schedule.enabled ? timing : uiText('work.paused', { timing });
 }
@@ -208,7 +208,7 @@ export function PanelWork({
         ) : (
           <EmptyCard
             icon={<ListChecks size={16} />}
-            title={work.done.length ? uiText('common.nothing_2') : uiText('work.no_tasks_2')}
+            title={work.done.length ? uiText('common.nothing_2') : uiText('work.no_2')}
             text={uiText('work.bigger', { name })}
           />
         )}
@@ -250,7 +250,7 @@ export function PanelWork({
                 className="work-more"
                 onClick={() => onOpen({ kind: 'schedules' })}
               >
-                {uiText('common.show_all_2')} {allPlans.length}
+                {uiText('common.show_8')} {allPlans.length}
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             )}

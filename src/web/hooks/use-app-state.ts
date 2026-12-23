@@ -138,7 +138,7 @@ export function useAppState(accountId?: string) {
         if (active.current && !controller.signal.aborted && version === requestVersion.current)
           setError(
             signal.aborted && signal.reason?.name === 'TimeoutError'
-              ? uiText('chat.the_chat')
+              ? uiText('chat.the_11')
               : errorMessage(cause),
           );
       } finally {

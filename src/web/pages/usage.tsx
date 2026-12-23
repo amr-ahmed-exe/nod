@@ -67,7 +67,7 @@ const outsideNames: Record<TrustOutside['kind'], string> = {
     return uiText('common.writing');
   },
   get ideas() {
-    return uiText('usage.task_and');
+    return uiText('usage.task');
   },
   get other() {
     return uiText('common.other');
@@ -90,7 +90,7 @@ const sources: Record<TrustSource, { icon: typeof Zap; label: string }> = {
   started: {
     icon: ScanSearch,
     get label() {
-      return uiText('usage.task_nod');
+      return uiText('usage.task_2');
     },
   },
   schedule: {
@@ -281,7 +281,7 @@ function LimitForm({
     }
   }
   function submit() {
-    if (draft === null || draft < 1) setError(uiText('usage.enter_an'));
+    if (draft === null || draft < 1) setError(uiText('usage.enter'));
     else void save(draft);
   }
   return (
@@ -342,7 +342,7 @@ function LimitRow({ limit, onSaved }: { limit: Limit; onSaved(): Promise<unknown
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const { label, description, saved } = limit;
-  const amount = saved === null ? uiText('common.no_limit') : money(saved);
+  const amount = saved === null ? uiText('common.no_2') : money(saved);
   return (
     <SettingRow compact label={label} description={description}>
       <Dialog
@@ -430,15 +430,15 @@ function UsageOverview({
                 setting: 'preparationUsd',
                 label: uiText('common.proactive'),
                 description: [
-                  uiText('usage.proactive_covers'),
-                  !plan && limit && uiText('usage.part_of_limit'),
+                  uiText('usage.proactive'),
+                  !plan && limit && uiText('usage.part_of'),
                   (plan ||
                     month.proactiveUsd === undefined ||
                     Math.abs(preparation.spentUsd - month.proactiveUsd) >= 0.005) &&
-                    uiText('usage.used_this_month', { amount: money(preparation.spentUsd) }),
+                    uiText('usage.used', { amount: money(preparation.spentUsd) }),
                   (preparation.exhausted ?? preparation.reached)
-                    ? uiText('usage.paused_until', { resets })
-                    : preparation.reached && uiText('usage.some_paused', { resets }),
+                    ? uiText('usage.paused_2', { resets })
+                    : preparation.reached && uiText('usage.some', { resets }),
                   preparation.reservedUsd &&
                     uiText('usage.held', { amount: money(preparation.reservedUsd) }),
                 ]
@@ -586,7 +586,7 @@ function TrustLog({
       ) : !first.data ? (
         <Loading label={uiText('usage.opening')} />
       ) : !total ? (
-        <p className="statement-empty">{uiText('usage.no_steps')}</p>
+        <p className="statement-empty">{uiText('usage.no_3')}</p>
       ) : (
         <ol ref={list} className="usage-log-rows" style={{ height: total * stepHeight }}>
           {Array.from(
@@ -685,7 +685,7 @@ function TrustRow({
                 )
                 ? uiText('common.claude')
                 : uiText('common.chatgpt')
-              : uiText('common.no_price')}
+              : uiText('common.no')}
           </span>
         ) : (
           <span />
@@ -892,9 +892,9 @@ function SessionStatement({
   return (
     <>
       <p className="usage-filter">
-        {uiText('usage.one_task')}{' '}
+        {uiText('usage.one')}{' '}
         <button type="button" onClick={onClear}>
-          {uiText('common.show_all')}
+          {uiText('common.show_7')}
         </button>
       </p>
       <Statement

@@ -243,7 +243,7 @@ export function VoiceRecorder({
               {phase === 'requesting'
                 ? uiText('voice.waiting_2')
                 : preparing
-                  ? `${uiText('voice.preparing_audio')}${progress === undefined ? '…' : ` · ${progress}%`}`
+                  ? `${uiText('voice.preparing_2')}${progress === undefined ? '…' : ` · ${progress}%`}`
                   : sending
                     ? uiText('common.sending')
                     : uiText('common.preparing_3')}

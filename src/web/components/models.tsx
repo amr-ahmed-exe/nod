@@ -212,7 +212,7 @@ export function ModelKeyHelp({
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
             {uiText('models.different')}
           </a>
-          {uiText('models.gemini_4_2')}
+          {uiText('models.gemini_3')}
         </p>
       )}
       {provider === 'cloudflare-workers-ai' && (
@@ -246,7 +246,7 @@ export function ModelKeyHelp({
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
-      return uiText('models.gpt_with');
+      return uiText('models.gpt');
     case 'anthropic':
       return offersModelSignIn('anthropic') ? uiText('models.claude_2') : uiText('models.claude');
     case 'google':
@@ -621,12 +621,12 @@ function ModelChoices() {
         label={uiText('common.chat')}
         description={
           chat?.audio
-            ? `${uiText('models.when_you')}. ${
+            ? `${uiText('models.when')}. ${
                 chat.textModelName
                   ? uiText('models.text', { textModelName: chat.textModelName })
                   : uiText('models.text_2')
               }`
-            : uiText('models.when_you')
+            : uiText('models.when')
         }
       >
         <ModelPicker manageConnections={false} usage={work?.lanes.chat} />
@@ -649,7 +649,7 @@ function ModelChoices() {
                     ? uiText('models.none')
                     : choice.connectionId === data.selection?.connectionId &&
                         choice.modelId === data.selection.modelId
-                      ? uiText('models.same_model', { name: name ?? '' })
+                      ? uiText('models.same', { name: name ?? '' })
                       : name
                 }
               />
@@ -658,7 +658,7 @@ function ModelChoices() {
         })}
       <SettingRow
         label={uiText('models.schedules_2')}
-        description={light ? uiText('models.light_is') : uiText('models.schedules')}
+        description={light ? uiText('models.light_2') : uiText('models.schedules')}
       >
         <ModelPicker
           manageConnections={false}
@@ -672,7 +672,7 @@ function ModelChoices() {
               ? uiText('models.light', { name: light.name })
               : own
                 ? (modelOf(data, own)?.name ?? uiText('common.model_2'))
-                : uiText('models.same_as_chat')
+                : uiText('models.same_as_8')
           }
         />
       </SettingRow>
@@ -745,7 +745,7 @@ function ModelOverrides() {
             type="button"
             variant="ghost"
             size="sm"
-            aria-label={uiText('models.open_row', {
+            aria-label={uiText('models.open', {
               title: row.title,
               name: modelOf(data, row.model)?.name ?? uiText('common.model_2'),
             })}
@@ -1048,14 +1048,14 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                     actions.push(
                       connection.managed
                         ? {
-                            label: uiText('common.remove_4_2'),
+                            label: uiText('common.remove_8'),
                             note: uiText('models.delete', {
                               provider: serverSetting(connection.provider),
                             }),
                             disabled: true,
                           }
                         : {
-                            label: uiText('common.remove_4_3'),
+                            label: uiText('common.remove_9'),
                             destructive: true,
                             run: () =>
                               void models
@@ -1253,7 +1253,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   )}
                   {!usesServerAddress(panel.provider) && <ModelKeyHelp provider={panel.provider} />}
                   {usesServerAddress(panel.provider) && (
-                    <p className="model-key-note">{uiText('models.nod_also')}</p>
+                    <p className="model-key-note">{uiText('models.nod')}</p>
                   )}
                   <div className="model-dialog-actions">
                     <Button type="button" variant="ghost" disabled={busy} onClick={closePanel}>
@@ -1263,7 +1263,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       {models.busy
                         ? uiText('common.saving')
                         : modelProviderInfo[panel.provider].catalog === 'bundled'
-                          ? uiText('common.save_key')
+                          ? uiText('common.save_8')
                           : uiText('common.connect_2')}
                     </Button>
                   </div>
@@ -1360,7 +1360,7 @@ export function workPrice(usage: WorkUsage | undefined, model: ModelChoice | und
   if (!usage || spent <= 0 || !model) return null;
   if (canReuseWorkCost(usage, model.id, model.pricing)) return money(spent);
   const value = repriceUsd(usage, model.pricing, model.audio);
-  return value === null ? uiText('common.no_price') : `≈ ${money(value)}`;
+  return value === null ? uiText('common.no') : `≈ ${money(value)}`;
 }
 
 export function ModelPicker({
@@ -1531,10 +1531,10 @@ export function ModelPicker({
   const triggerLabel = [
     label && label !== model?.name ? label : undefined,
     target || shown
-      ? `${target?.title ?? uiText('models.choose_model')}: ${modelLabel}`
+      ? `${target?.title ?? uiText('models.choose_5')}: ${modelLabel}`
       : canChoose
-        ? uiText('models.choose_a_model')
-        : uiText('models.connect_a_model'),
+        ? uiText('models.choose_6')
+        : uiText('models.connect_2'),
   ]
     .filter(Boolean)
     .join(', ');
@@ -1559,7 +1559,7 @@ export function ModelPicker({
             <span className="model-picker-name">
               {value ??
                 model?.name ??
-                (canChoose ? uiText('models.choose_a_2') : uiText('models.connect'))}
+                (canChoose ? uiText('models.choose_3') : uiText('models.connect'))}
             </span>
             {model || value ? <ChevronDown size={12} /> : <Plus size={16} />}
           </>
@@ -1584,7 +1584,7 @@ export function ModelPicker({
           initialFocus={searchInput}
           finalFocus={() => (manage ? false : (trigger.current ?? false))}
         >
-          <DialogTitle>{target?.title ?? uiText('models.choose_a_2')}</DialogTitle>
+          <DialogTitle>{target?.title ?? uiText('models.choose_3')}</DialogTitle>
           <p className="field-hint">
             {target ? uiText('models.applies') : uiText('models.applies_2')}
           </p>
@@ -1677,7 +1677,7 @@ export function ModelPicker({
                               <span className="model-option-detail">
                                 {chosen && source
                                   ? `${chosen.name} · ${modelProviderNames[source.provider]}`
-                                  : uiText('models.no_model')}
+                                  : uiText('models.no_7')}
                               </span>
                             </span>
                             <span className="model-option-capabilities" />

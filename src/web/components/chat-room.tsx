@@ -33,7 +33,7 @@ export function RoomList({
         <Button
           variant="ghost"
           size="icon"
-          aria-label={uiText('common.new_room')}
+          aria-label={uiText('common.new_8')}
           onClick={() => setCreating(true)}
         >
           <Plus size={14} aria-hidden="true" />

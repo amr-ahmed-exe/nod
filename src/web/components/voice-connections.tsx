@@ -222,7 +222,7 @@ export function VoiceConnections({
                 {ambiguous && (
                   <p className="field-hint">
                     {provider === 'elevenlabs' ? (
-                      uiText('voice.keep_one')
+                      uiText('voice.keep')
                     ) : (
                       <>
                         {uiText('common.choose_a')} {modelProviderNames[provider]}{' '}

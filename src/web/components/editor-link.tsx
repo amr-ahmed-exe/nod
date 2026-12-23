@@ -50,7 +50,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
           applyLink();
         }}
         type="text"
-        aria-label={uiText('common.link_url')}
+        aria-label={uiText('common.link_2')}
         placeholder={uiText('chat.type_or')}
         value={url}
         onChange={(event) => {

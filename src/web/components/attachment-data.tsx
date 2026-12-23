@@ -486,7 +486,7 @@ function SheetView({
             {dirtyCount > 0 && (
               <span className="artifact-sheet-dirty" role="status" dir="auto">
                 {uiText('files.changes', { count: dirtyCount })}
-                {styled ? uiText('files.formatting_lost') : ''}
+                {styled ? uiText('files.formatting') : ''}
               </span>
             )}
           </div>
@@ -931,12 +931,12 @@ export default function AttachmentData({
         });
         if (!response.ok) throw new Error(uiText('common.file_3'));
         const data = await response.arrayBuffer();
-        if (data.byteLength > limits[kind]) throw new Error(uiText('files.file_too'));
+        if (data.byteLength > limits[kind]) throw new Error(uiText('files.file_2'));
         if (
           ['spreadsheet', 'document', 'presentation'].includes(kind) &&
           (await expandedSize(data)) > expandedBytes
         )
-          throw new Error(uiText('files.file_too'));
+          throw new Error(uiText('files.file_2'));
         const next =
           kind === 'spreadsheet'
             ? {
@@ -1053,7 +1053,7 @@ export default function AttachmentData({
           : buffer
             ? await applyWorkbookEdits(buffer, edits, addedRows, addedCols)
             : null;
-      if (!bytes) throw new Error(uiText('files.the_file'));
+      if (!bytes) throw new Error(uiText('files.the_2'));
       const saved = await saveEditedArtifact(item.id, item.name, item.mimeType ?? '', bytes);
       onSaved?.(saved);
     },
@@ -1069,7 +1069,7 @@ export default function AttachmentData({
       (best, candidate) => (!best || candidate.version > best.version ? candidate : best),
       null,
     );
-    if (!latest || latest.artifact.id === item.id) throw new Error(uiText('files.no_newer'));
+    if (!latest || latest.artifact.id === item.id) throw new Error(uiText('files.no'));
     onSaved?.(latest.artifact);
   }, [item.id, item.version?.id, onSaved]);
   if (error || left || (kind === 'csv' && text !== null && !csv && mode === 'preview'))

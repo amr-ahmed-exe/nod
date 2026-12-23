@@ -27,7 +27,7 @@ const permissionText = {
       return uiText('common.accessibility');
     },
     get hint() {
-      return uiText('computer.lets_nod');
+      return uiText('computer.lets');
     },
   },
   screen: {
@@ -35,7 +35,7 @@ const permissionText = {
       return uiText('common.screen');
     },
     get hint() {
-      return uiText('computer.lets_nod_2');
+      return uiText('computer.lets_2');
     },
   },
 } as const;
@@ -99,7 +99,7 @@ export function ComputerUseSettings() {
       {data.enabled && data.platform === 'linux' && !data.permissions.ready && (
         <section className="account-region">
           <p className="field-hint">
-            {data.permissions.sandboxed ? uiText('computer.computer') : uiText('computer.nod_cant')}
+            {data.permissions.sandboxed ? uiText('computer.computer') : uiText('computer.nod_4')}
           </p>
         </section>
       )}
@@ -140,7 +140,7 @@ export function ComputerUseSettings() {
       {data.keptOut.length > 0 && (
         <section className="account-region">
           <KeepOutList
-            title={uiText('computer.kept_out')}
+            title={uiText('computer.kept')}
             hint={uiText('computer.nod_2')}
             items={data.keptOut}
             removeLabel={(bundle) => uiText('computer.let_nod_3', { bundle })}

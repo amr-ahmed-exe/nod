@@ -105,7 +105,7 @@ type Section = 'notes' | 'skills';
 
 const stageLabel: Record<MemoryStatus, string> = {
   get tentative() {
-    return uiText('common.not_sure');
+    return uiText('common.not_4');
   },
   get observed() {
     return uiText('common.learned');
@@ -376,7 +376,7 @@ function NoteDetail({
           ...((expires || null) !== note.expires
             ? [
                 {
-                  label: uiText('memory.note_end'),
+                  label: uiText('memory.note'),
                   before: note.expires || uiText('memory.no_end'),
                   after: expires || uiText('memory.no_end'),
                 },
@@ -611,7 +611,7 @@ function ArchivedDetail({
   onOpenSource(messageId: string, botId?: string): void;
 }) {
   useInterfaceLanguage();
-  const noun = uiText('name' in item ? 'memory.the_2' : 'memory.the_note');
+  const noun = uiText('name' in item ? 'memory.the_2' : 'memory.the_3');
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState('');
@@ -671,7 +671,7 @@ function ArchivedDetail({
           }}
         >
           <p className="memory-meta">{uiText('memory.a_built')}</p>
-          <Field label={uiText('common.new_name')}>
+          <Field label={uiText('common.new_9')}>
             <input
               className="input"
               value={newName}
@@ -982,12 +982,12 @@ function BuiltInSkillDetail({
       <Back onBack={onBack} disabled={busy} />
       <p className="memory-status">
         <MemoryMark stage="skills" />
-        {skill.enabled ? uiText('common.built_in_2') : uiText('memory.built_in')}
+        {skill.enabled ? uiText('common.built') : uiText('memory.built')}
       </p>
       <SkillHeader
         name={skill.name}
         description={skill.description}
-        source={uiText('memory.built_in_2')}
+        source={uiText('memory.built_2')}
       />
       <SkillBody text={skill.body} />
       {error && <Notice>{error}</Notice>}
@@ -998,7 +998,7 @@ function BuiltInSkillDetail({
           disabled={busy}
           onClick={() => void run(() => onSwitch(!skill.enabled))}
         >
-          {skill.enabled ? uiText('common.turn_off') : uiText('common.turn_on_2')}
+          {skill.enabled ? uiText('common.turn') : uiText('common.turn_on_2')}
         </Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(onCopy)}>
           <Copy size={15} aria-hidden="true" />
@@ -1119,7 +1119,7 @@ function AddedSkillDetail({
           {!skill.inUse && (
             <Button size="sm" disabled={busy} onClick={() => void run(onConfirm)}>
               <Check size={15} aria-hidden="true" />
-              {uiText('memory.use_this')}
+              {uiText('memory.use')}
             </Button>
           )}
           {checkable && (
@@ -1294,7 +1294,7 @@ function ImportSkill({
                       </span>
                     </Button>
                   ))}
-                  {shown.length === 0 && <p className="memory-meta">{uiText('memory.no_skill')}</p>}
+                  {shown.length === 0 && <p className="memory-meta">{uiText('memory.no_2')}</p>}
                 </div>
               </Field>
             )}
@@ -1380,7 +1380,7 @@ function AddSkill({
               className="input"
               value={description}
               maxLength={skillDescriptionChars}
-              placeholder={uiText('memory.use_when')}
+              placeholder={uiText('memory.use_2')}
               required
               onChange={(event) => setDescription(event.target.value)}
             />
@@ -1451,7 +1451,7 @@ function AddNote({
               value={text}
               maxLength={noteChars}
               rows={3}
-              placeholder={uiText('memory.i_prefer')}
+              placeholder={uiText('memory.i')}
               autoFocus
               onChange={(event) => setText(event.target.value)}
             />
@@ -1482,7 +1482,7 @@ function AddNote({
               {uiText('common.cancel')}
             </Button>
             <Button type="submit" disabled={busy || !text.trim()}>
-              {busy ? uiText('common.adding') : uiText('common.add_note')}
+              {busy ? uiText('common.adding') : uiText('common.add_7')}
             </Button>
           </div>
         </form>
@@ -1573,7 +1573,7 @@ function ImportNotes({
             ? [
                 result.added ? uiText('memory.added', { count: result.added }) : '',
                 result.existing ? uiText('memory.already', { count: result.existing }) : '',
-                result.skipped ? uiText('memory.left_out', { count: result.skipped }) : '',
+                result.skipped ? uiText('memory.left', { count: result.skipped }) : '',
               ]
                 .filter(Boolean)
                 .join(' ')
@@ -1583,9 +1583,9 @@ function ImportNotes({
         </DialogDescription>
         {!result && !reviewing && onSkills && (
           <p className="memory-meta">
-            {uiText('memory.adding_a')}{' '}
+            {uiText('memory.adding')}{' '}
             <button type="button" className="memory-link" onClick={onSkills}>
-              {uiText('memory.import_a')}
+              {uiText('memory.import')}
             </button>
           </p>
         )}
@@ -1620,7 +1620,7 @@ function ImportNotes({
                                 variant="ghost"
                                 size="icon"
                                 disabled={busy}
-                                aria-label={`${gone ? uiText('common.keep_2') : uiText('common.remove_4_4')} “${note.text}”`}
+                                aria-label={`${gone ? uiText('common.keep_2') : uiText('common.remove_10')} “${note.text}”`}
                                 title={gone ? uiText('common.keep_2') : uiText('common.remove_4')}
                                 onClick={() => toggle(note.index)}
                               >
@@ -1745,7 +1745,7 @@ function ReviewCard({
     <section className="memory-review" aria-labelledby="memory-review-title">
       <div className="memory-review-header">
         <h3 id="memory-review-title">
-          {uiText('memory.nod_isnt')}
+          {uiText('memory.nod_3')}
           <span>
             {' '}
             ·{' '}
@@ -1788,7 +1788,7 @@ function ReviewCard({
       ) : (
         <div className="memory-actions">
           <Button size="sm" disabled={locked} onClick={() => void run(onKeep)}>
-            {uiText('memory.yes_keep')}
+            {uiText('memory.yes')}
           </Button>
           <Button variant="ghost" size="sm" disabled={locked} onClick={onEdit}>
             {uiText('common.edit_5')}
@@ -2149,7 +2149,7 @@ export function Memory({
                 {skillTitle(item.name)}
               </span>
               <span className="memory-row-meta">
-                {item.enabled ? uiText('common.built_in') : uiText('common.off')}
+                {item.enabled ? uiText('common.built_2') : uiText('common.off')}
               </span>
             </button>
           )),
@@ -2416,7 +2416,7 @@ export function Memory({
                   {uiText('memory.see_add')}
                   {unsure.length > 0 && (
                     <span className="memory-unsure memory-unsure-count">
-                      {uiText('memory.nod_isnt_2', { count: formatNumber(unsure.length) })}
+                      {uiText('memory.nod_4', { count: formatNumber(unsure.length) })}
                     </span>
                   )}
                 </>

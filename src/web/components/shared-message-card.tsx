@@ -79,7 +79,7 @@ export function SharedMessageCard({
           ) : (
             <button type="button" className="shared-location-preview" onClick={() => setMap(true)}>
               <MapPin size={32} aria-hidden="true" />
-              <span>{uiText('common.view_map')}</span>
+              <span>{uiText('common.view_4')}</span>
               <small>{uiText('message.load')}</small>
             </button>
           )}

@@ -92,7 +92,7 @@ export default function WorkDialog({
     body = (
       <>
         {head(
-          botId ? uiText('work.bot_tasks', { name }) : uiText('work.your_tasks'),
+          botId ? uiText('work.bot', { name }) : uiText('work.your'),
           uiText('work.open', {
             count: work.open.length,
             count2: work.doneToday.length,
@@ -140,14 +140,14 @@ export default function WorkDialog({
                 >
                   {finishedOpen
                     ? uiText('common.show_5')
-                    : uiText('work.show_all', { count: work.done.length })}
+                    : uiText('work.show', { count: work.done.length })}
                   <ChevronDown size={14} aria-hidden="true" data-open={finishedOpen} />
                 </button>
               )}
             </Group>
           )}
           {!work.open.length && !work.done.length && (
-            <p className="panel-note">{uiText('work.no_tasks')}</p>
+            <p className="panel-note">{uiText('work.no')}</p>
           )}
         </div>
       </>
@@ -178,8 +178,8 @@ export default function WorkDialog({
     body = (
       <>
         {head(
-          botId ? uiText('work.bot_schedules', { name }) : uiText('work.your_schedules'),
-          desktopRuntimeAvailable() ? uiText('work.they_run') : uiText('work.repeating'),
+          botId ? uiText('work.bot_2', { name }) : uiText('work.your_2'),
+          desktopRuntimeAvailable() ? uiText('work.they') : uiText('work.repeating'),
           <NewPlan onAsk={ask} />,
         )}
         <div className="work-dialog-body">

@@ -137,7 +137,7 @@ export function ClayAvatarDialog({
                 ground
                 arrive
                 pokeable
-                title={uiText('bots.click_to')}
+                title={uiText('bots.click')}
               />
               {canEditName ? (
                 <div className="clay-dialog-name-field">

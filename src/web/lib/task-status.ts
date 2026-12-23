@@ -30,7 +30,7 @@ export const taskLabels: Record<TaskStatus, string> = {
 
 export function taskHeadline(task: Task) {
   if (task.status === 'done' || task.status === 'cancelled') return task.result || task.now;
-  if (task.status === 'needs_you') return task.question ?? uiText('work.reply_to_3');
+  if (task.status === 'needs_you') return task.question ?? uiText('work.reply_3');
   if (task.status === 'failed') return uiText('work.failed');
   return task.now;
 }

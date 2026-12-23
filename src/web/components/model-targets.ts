@@ -20,7 +20,7 @@ export const kindNames: Record<WorkKind, string> = {
   chat: 'chat',
   schedule: 'schedules',
   get background() {
-    return uiText('models.nods_own');
+    return uiText('models.nods');
   },
 };
 
@@ -174,7 +174,7 @@ export function botTarget(data: ModelsResponse, bot: Bot): ModelTarget {
     value: kept(data, bot.model),
     defaults: [],
     save: async (model) => {
-      if (!model || model === 'light') return uiText('models.choose_a_3');
+      if (!model || model === 'light') return uiText('models.choose_4');
       try {
         await api<Bot>(`/api/bots/${encodeURIComponent(bot.id)}`, {
           method: 'PATCH',

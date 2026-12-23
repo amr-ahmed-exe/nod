@@ -161,8 +161,8 @@ export function TimePicker({
             to: uiText(
               segment === 'hours'
                 ? twelveHour
-                  ? 'settings.hours_12'
-                  : 'settings.hours_24'
+                  ? 'settings.hours'
+                  : 'settings.hours_2'
                 : 'settings.minutes',
             ),
           }),

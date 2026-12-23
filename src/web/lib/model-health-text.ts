@@ -9,7 +9,7 @@ export function describeModelLoad(load: { percent: number | null; state: string 
 }
 
 export function secondsLabel(milliseconds: number) {
-  if (milliseconds < 1000) return uiText('health.under_1s');
+  if (milliseconds < 1000) return uiText('health.under');
   const seconds = milliseconds / 1000;
   return uiText('health.seconds', {
     seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds),
@@ -18,12 +18,12 @@ export function secondsLabel(milliseconds: number) {
 
 export function agoLabel(from: string, now: number) {
   const seconds = Math.max(0, Math.round((now - new Date(from).getTime()) / 1000));
-  if (seconds < 60) return uiText('health.just_now');
+  if (seconds < 60) return uiText('health.just');
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return uiText('health.minutes', { minutes });
   const hours = Math.round(minutes / 60);
   if (hours < 48) return uiText('health.hours', { hours });
-  return uiText('health.days_ago', { days: Math.round(hours / 24) });
+  return uiText('health.days', { days: Math.round(hours / 24) });
 }
 
 function loadLabel(provider: ModelProviderLoad | undefined) {
@@ -32,7 +32,7 @@ function loadLabel(provider: ModelProviderLoad | undefined) {
   const word = uiText(`health.load_${provider.state}`);
   const age =
     provider.ageSeconds < 5
-      ? uiText('health.just_now')
+      ? uiText('health.just')
       : provider.ageSeconds < 90
         ? uiText('health.seconds_2', { seconds: provider.ageSeconds })
         : uiText('health.minutes', { minutes: Math.round(provider.ageSeconds / 60) });
@@ -56,8 +56,8 @@ export function describeModelHealth(
 ): { label: string; detail: string; tone: 'good' | 'warn' | 'bad' | 'quiet' } {
   if (!health || health.status === 'unknown')
     return {
-      label: uiText('health.not_used'),
-      detail: uiText('health.no_times'),
+      label: uiText('health.not_2'),
+      detail: uiText('health.no'),
       tone: 'quiet',
     };
   const ago = health.checkedAt ? agoLabel(health.checkedAt, now) : '';

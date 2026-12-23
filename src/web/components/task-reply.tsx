@@ -320,8 +320,8 @@ export function TaskNeedsYou({
                 void sendReply();
               }
             }}
-            placeholder={uiText('work.reply_to', { speaker })}
-            aria-label={uiText('work.reply_to_2', { speaker })}
+            placeholder={uiText('work.reply', { speaker })}
+            aria-label={uiText('work.reply_2', { speaker })}
             disabled={sending}
           />
           <Button type="submit" variant="default" size="sm" disabled={sending || !reply.trim()}>

@@ -26,7 +26,7 @@ class AppBoundary extends Component<
     if (this.state.failed)
       return (
         <main className="empty-state">
-          <h1>{uiText('shell.lets_try')}</h1>
+          <h1>{uiText('shell.lets')}</h1>
           <p>{uiText('shell.the')}</p>
           <button
             className="button button-primary button-default"

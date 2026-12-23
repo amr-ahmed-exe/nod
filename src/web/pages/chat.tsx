@@ -168,7 +168,7 @@ function Welcome() {
   return (
     <div className="welcome">
       <NodAvatar size="xl" ground pokeable paused />
-      <h2>{uiText('shell.whats_on')}</h2>
+      <h2>{uiText('shell.whats')}</h2>
     </div>
   );
 }
@@ -349,7 +349,7 @@ function SenderOffer({ apps, standalone }: { apps: string[]; standalone?: boolea
     <>
       <p className="task-bubble">
         {!standalone && `${moreIdeasLead} `}
-        {uiText('chat.you_also')}{' '}
+        {uiText('chat.you_2')}{' '}
         {offered.map((slug, index) => (
           <Fragment key={slug}>
             {index > 0 && (index === offered.length - 1 ? ' and ' : ', ')}
@@ -819,7 +819,7 @@ export function Chat({
     <div className="welcome model-setup">
       <BrandMark />
       <h2>
-        {state.configuration.modelReconnect ? uiText('chat.reconnect') : uiText('chat.choose_a_2')}
+        {state.configuration.modelReconnect ? uiText('chat.reconnect') : uiText('chat.choose_3')}
       </h2>
       <Button variant="outline" render={<a href="/settings/models" />}>
         {uiText('common.open')} {appPages['/settings/models']}
@@ -2244,7 +2244,7 @@ export function Chat({
       setOptimistic((current) => current.filter((item) => item.message.id !== id));
       const failure = privateVerification
         ? attachments.length
-          ? uiText('chat.send_the')
+          ? uiText('chat.send_5')
           : verificationFailure(verificationStatus, verificationRequests.length > 1)
         : errorMessage(cause);
       if (!silentError) setError(failure);

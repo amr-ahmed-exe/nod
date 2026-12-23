@@ -173,7 +173,7 @@ export function AnswerChoices({
           )}
           {multiple && (
             <p className="choice-card-count" aria-live="polite">
-              {count ? uiText('common.selected', { count }) : uiText('chat.pick_one')}
+              {count ? uiText('common.selected', { count }) : uiText('chat.pick')}
             </p>
           )}
         </div>

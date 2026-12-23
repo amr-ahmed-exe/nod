@@ -125,7 +125,7 @@ export function AccountSettings({
   const requestExit = useCallback(
     (action: () => void) => {
       if (current.current.busy) {
-        setError(uiText('settings.wait_for'));
+        setError(uiText('settings.wait'));
         return false;
       }
       if (current.current.drafts.some((draft) => draft.changes.length)) {
@@ -564,7 +564,7 @@ export function AccountSettings({
           >
             <DialogContent className="settings-review-dialog" initialFocus={reviewTitle}>
               <DialogTitle ref={reviewTitle} tabIndex={-1}>
-                {leaving ? uiText('settings.save') : uiText('common.unsaved_2')}
+                {leaving ? uiText('settings.save') : uiText('common.unsaved')}
               </DialogTitle>
               <DialogDescription>
                 {leaving ? uiText('settings.review') : uiText('settings.these')}
@@ -601,7 +601,7 @@ export function AccountSettings({
                   {saving
                     ? uiText('common.saving')
                     : leaving
-                      ? uiText('settings.save_and')
+                      ? uiText('settings.save_2')
                       : uiText('common.save_4')}
                 </Button>
               </div>

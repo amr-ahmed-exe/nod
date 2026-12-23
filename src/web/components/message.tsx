@@ -1477,7 +1477,7 @@ export const MessageBubble = memo(function MessageBubble({
                       <button
                         type="button"
                         className="message-trigger message-reply-trigger"
-                        aria-label={uiText('message.reply_to')}
+                        aria-label={uiText('message.reply')}
                         onClick={() => reply('button')}
                       >
                         <CornerUpLeft size={17} aria-hidden="true" />
@@ -1507,7 +1507,7 @@ export const MessageBubble = memo(function MessageBubble({
                               type="button"
                               className="message-trigger message-react-trigger"
                               ref={pickerTrigger}
-                              aria-label={uiText('message.react_to')}
+                              aria-label={uiText('message.react')}
                               disabled={reacting}
                             />
                           }
@@ -1525,7 +1525,7 @@ export const MessageBubble = memo(function MessageBubble({
                         >
                           <Popover.Popup
                             className={`chat-emoji-popover${panel?.kind === 'reactions' && panel.expanded ? '' : ' is-compact'}`}
-                            aria-label={uiText('message.choose_a')}
+                            aria-label={uiText('message.choose')}
                             finalFocus={() => reactionFocus.current ?? false}
                           >
                             <Suspense fallback={<Loading label={uiText('common.loading_9')} />}>
@@ -1678,7 +1678,7 @@ export const MessageBubble = memo(function MessageBubble({
               onClick={() => reply('button')}
             >
               <CornerUpLeft size={14} aria-hidden="true" />
-              {uiText('message.reply_to_2')}
+              {uiText('message.reply_2')}
             </Button>,
             document.body,
           )}

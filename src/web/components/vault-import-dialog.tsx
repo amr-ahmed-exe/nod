@@ -95,7 +95,7 @@ export function VaultImportDialog({
                   ? uiText('vault.skipped', { count: formatNumber(result.skipped + unreadable) })
                   : '',
                 result.authenticatorKeys
-                  ? uiText('vault.with_codes', { count: formatNumber(result.authenticatorKeys) })
+                  ? uiText('vault.with', { count: formatNumber(result.authenticatorKeys) })
                   : '',
               ]
                 .filter(Boolean)
@@ -115,7 +115,7 @@ export function VaultImportDialog({
           </>
         ) : (
           <>
-            <DialogDescription>{uiText('vault.export_a')}</DialogDescription>
+            <DialogDescription>{uiText('vault.export')}</DialogDescription>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -133,13 +133,11 @@ export function VaultImportDialog({
               {file && (
                 <p>
                   {[
-                    file.logins.length ? logins(file.logins.length) : uiText('vault.no_logins'),
+                    file.logins.length ? logins(file.logins.length) : uiText('vault.no_5'),
                     file.unreadable
                       ? uiText('vault.unreadable', { count: formatNumber(file.unreadable) })
                       : '',
-                    file.unusableKeys
-                      ? uiText('vault.unusable_keys', { count: file.unusableKeys })
-                      : '',
+                    file.unusableKeys ? uiText('vault.unusable', { count: file.unusableKeys }) : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}

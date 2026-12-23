@@ -354,7 +354,7 @@ export function SetupActions({
         if (!current()) return;
       }
       if (Date.now() >= deadline) {
-        fail(uiText('chat.the_sign'));
+        fail(uiText('chat.the_9'));
         return;
       }
       timer.current = window.setTimeout(() => void check(), 5000);

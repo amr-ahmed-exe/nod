@@ -21,7 +21,7 @@ const sectionName = (section: string) =>
     ? uiText('slash.commands')
     : section === 'Your skills'
       ? uiText('slash.your')
-      : uiText('slash.built_in');
+      : uiText('slash.built');
 
 function SkillSource({ onLoad }: { onLoad(skills: Skills): void }) {
   const { data } = usePageData<MemoryView>('/api/memory');

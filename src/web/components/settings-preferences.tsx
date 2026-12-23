@@ -55,13 +55,13 @@ const clocks: Array<{ value: HourCycle; label: string }> = [
   {
     value: 'h12',
     get label() {
-      return uiText('settings.clock_12');
+      return uiText('settings.clock');
     },
   },
   {
     value: 'h23',
     get label() {
-      return uiText('settings.clock_24');
+      return uiText('settings.clock_2');
     },
   },
 ];
@@ -378,7 +378,7 @@ export function GeneralPreferences({
             <time
               className="settings-date-example"
               dateTime={example.toISOString()}
-              aria-label={uiText('settings.date_and_2')}
+              aria-label={uiText('settings.date_2')}
             >
               <span>{formatCalendarDate(dayKey(example, format), format)}</span>
               <span>{formatTime(example, format)}</span>
@@ -390,7 +390,7 @@ export function GeneralPreferences({
             <SettingRow
               label={uiText('common.region')}
               labelId={`${id}-region`}
-              description={uiText('settings.date_and')}
+              description={uiText('settings.date_3')}
             >
               <SearchPicker
                 value={region}
@@ -428,7 +428,7 @@ export function GeneralPreferences({
             <SettingRow
               label={uiText('common.time_3')}
               labelId={`${id}-zone`}
-              description={uiText('settings.used_for')}
+              description={uiText('settings.used')}
             >
               <TimeZonePicker
                 value={format.timeZone}
@@ -444,7 +444,7 @@ export function GeneralPreferences({
           <Loading />
         ) : (
           <Notice>
-            {loadError || uiText('settings.date_and_3')}
+            {loadError || uiText('settings.date_4')}
             <Button variant="ghost" size="sm" onClick={() => void refresh()}>
               {uiText('common.try')}
             </Button>

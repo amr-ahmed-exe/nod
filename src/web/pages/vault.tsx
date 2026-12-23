@@ -310,7 +310,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
             />
             <ToggleGroup
               className="filter-chips vault-kinds"
-              aria-label={uiText('vault.show_one')}
+              aria-label={uiText('vault.show')}
               value={[kind ?? 'all']}
               onValueChange={([value]) => {
                 if (value) setKind(value === 'all' ? null : (value as VaultListEntry['kind']));
@@ -335,7 +335,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               items.length > 0 && (
                 <p className="vault-no-results">
                   {search
-                    ? uiText('vault.no_items', { query: query.trim() })
+                    ? uiText('vault.no_4', { query: query.trim() })
                     : kind === 'card'
                       ? uiText('vault.no_2')
                       : uiText('vault.no_3')}

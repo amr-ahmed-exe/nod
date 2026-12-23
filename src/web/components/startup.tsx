@@ -67,7 +67,7 @@ export function ChatSkeleton({
           ) : (
             <div className="welcome ghost-welcome">
               <BrandMark />
-              <h2>{uiText('shell.whats_on')}</h2>
+              <h2>{uiText('shell.whats')}</h2>
             </div>
           )}
         </div>

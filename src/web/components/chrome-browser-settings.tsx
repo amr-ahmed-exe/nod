@@ -98,7 +98,7 @@ export function ChromeBrowserSettings() {
             <ol className="chrome-steps">
               <li>
                 {uiText('computer.in_your')} <code>chrome://extensions</code>{' '}
-                {uiText('computer.and_turn')}
+                {uiText('computer.and')}
               </li>
               <li>{uiText('computer.choose')}</li>
             </ol>

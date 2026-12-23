@@ -56,7 +56,7 @@ function discardCapture(capture: Capture) {
 async function waveRecording(file: File, context: AudioContext) {
   const decoded = await context.decodeAudioData(await file.arrayBuffer());
   const frames = Math.min(Math.ceil(decoded.duration * 16_000), durationLimit * 16);
-  if (!frames) throw new Error(uiText('voice.no_audio'));
+  if (!frames) throw new Error(uiText('voice.no_4'));
   const offline = new OfflineAudioContext(1, frames, 16_000);
   const source = offline.createBufferSource();
   source.buffer = decoded;
@@ -398,7 +398,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
         closeInput(capture);
         active.current = null;
         if (!capture.bytes) {
-          fail(uiText('voice.no_audio_2'));
+          fail(uiText('voice.no_5'));
           return;
         }
         const type = recorder.mimeType || capture.chunks[0]?.type || mimeType || 'audio/webm';

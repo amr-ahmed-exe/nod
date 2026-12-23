@@ -165,7 +165,7 @@ export function PdfPage({
         width={0}
         height={0}
         role="img"
-        aria-label={uiText('files.pdf_page', { number })}
+        aria-label={uiText('files.pdf_2', { number })}
         hidden={!visible || loading}
         style={{ width: displayWidth, height: displayHeight }}
       />
@@ -288,7 +288,7 @@ export default function PdfPreview({
               ))}
             </div>
           </div>
-          <div className="artifact-zoom" role="group" aria-label={uiText('common.pdf_view')}>
+          <div className="artifact-zoom" role="group" aria-label={uiText('common.pdf_2')}>
             <ToggleGroup
               className="artifact-zoom-fit"
               aria-label={uiText('common.fit')}
@@ -296,7 +296,7 @@ export default function PdfPreview({
               onValueChange={([value]) => fitTo(value ?? fit)}
             >
               <Toggle value="page" render={<Button variant="ghost" size="sm" />}>
-                {uiText('common.fit_page')}
+                {uiText('common.fit_3')}
               </Toggle>
               <Toggle value="width" render={<Button variant="ghost" size="sm" />}>
                 {uiText('common.fit_2')}
@@ -306,7 +306,7 @@ export default function PdfPreview({
             <Button
               variant="ghost"
               size="icon"
-              aria-label={uiText('common.zoom_out')}
+              aria-label={uiText('common.zoom')}
               disabled={zoom <= 0.25}
               onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))}
             >

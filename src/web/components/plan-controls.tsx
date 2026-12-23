@@ -520,7 +520,7 @@ function ScheduleEditorForm({
             onChange={(event) => update({ title: event.target.value })}
           />
         </Field>
-        <Field label={uiText('usage.what_nod')}>
+        <Field label={uiText('usage.what')}>
           <textarea
             className="input"
             rows={4}
@@ -632,7 +632,7 @@ function ScheduleEditorForm({
             {previewError ||
               (nextRun ? (
                 <>
-                  {schedule.enabled ? uiText('common.next_run') : uiText('usage.next_run')}{' '}
+                  {schedule.enabled ? uiText('common.next_2') : uiText('usage.next')}{' '}
                   {formatDateTime(nextRun, dateFormat, { timeZone: draft.timeZone })} (
                   {draft.timeZone})
                 </>

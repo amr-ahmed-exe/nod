@@ -29,7 +29,7 @@ const features = [
   {
     icon: CalendarClock,
     get title() {
-      return uiText('bots.works_on');
+      return uiText('bots.works');
     },
     get text() {
       return uiText('bots.it_runs');
@@ -102,7 +102,7 @@ export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreat
             ))}
           </ul>
           <div className="meet-nods-actions">
-            <Button onClick={() => answer('create')}>{uiText('bots.create_a')}</Button>
+            <Button onClick={() => answer('create')}>{uiText('bots.create')}</Button>
             <Button variant="ghost" onClick={() => answer('later')}>
               {uiText('common.maybe')}
             </Button>

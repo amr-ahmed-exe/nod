@@ -220,7 +220,7 @@ export function VaultItemForm({
           {
             label: 'Vault',
             before: '',
-            after: kind === 'card' ? uiText('common.new_card') : uiText('common.new_7'),
+            after: kind === 'card' ? uiText('common.new_10') : uiText('common.new_7'),
           },
         ]
       : [],
@@ -262,7 +262,7 @@ export function VaultItemForm({
     const values = new FormData(form.current);
     const expiry = kind === 'card' ? parseCardExpiry(values.get('expiry')) : null;
     if (kind === 'card' && !expiry) {
-      setError(uiText('vault.enter_an'));
+      setError(uiText('vault.enter'));
       form.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
       return false;
     }

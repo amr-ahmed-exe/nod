@@ -50,7 +50,7 @@ export function SkillHeader({
   const meta = [
     ...(source ? [skillSource(source)] : []),
     ...(leftOut.length
-      ? [uiText('skills.left_out', { items: leftOut.join(', ').replaceAll('-', '\u2011') })]
+      ? [uiText('skills.left', { items: leftOut.join(', ').replaceAll('-', '\u2011') })]
       : []),
   ];
   return (
