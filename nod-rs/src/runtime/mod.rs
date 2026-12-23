@@ -14,6 +14,7 @@ pub mod process;
 pub mod registries;
 pub mod state;
 pub mod storage;
+pub mod tools;
 pub mod windows;
 pub mod workspace;
 pub mod wsl;
