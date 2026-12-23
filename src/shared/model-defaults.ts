@@ -24,6 +24,7 @@ export const agentModels: Partial<Record<ModelProvider, string>> = {
   nvidia: 'z-ai/glm-5.3-flash',
   openai: 'gpt-6.1-sol',
   opencode: 'gpt-6.1-sol',
+  'opencode-cli': 'opencode/deepseek-v4.1-flash-free',
   'opencode-go': 'kimi-k3',
   openrouter: 'openai/gpt-6.1-sol',
   hostinger: 'default-hostinger',

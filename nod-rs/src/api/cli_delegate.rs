@@ -4,6 +4,7 @@ use super::{Ctx, OWNER, Reply, approvals, text};
 use crate::db::{ApprovalReceipt, Store};
 use crate::llm::{ToolExecResult, ToolSpec};
 use crate::runtime::process::{self, Ended, Ran, Watch};
+use crate::runtime::tools;
 use crate::server::Live;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,38 +26,6 @@ const REASON_CHARS: usize = 1_500;
 const OUTPUT_CAP: usize = 256 * 1024;
 const NOT_ON: &str = "Delegating to tools on this computer is off or not available. The owner can turn it on in Settings, Computer use, in the Windows desktop app.";
 const ASKED: &str = "The owner now sees a card with the full task. Nothing runs until they allow it, and the answer arrives in this chat afterwards. Say in one line that the card is waiting. Do not call this tool again for it.";
-const KEPT_ENVIRONMENT: &[&str] = &[
-    "ALLUSERSPROFILE",
-    "APPDATA",
-    "COMMONPROGRAMFILES",
-    "COMMONPROGRAMFILES(X86)",
-    "COMMONPROGRAMW6432",
-    "COMPUTERNAME",
-    "COMSPEC",
-    "HOME",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "LOCALAPPDATA",
-    "NUMBER_OF_PROCESSORS",
-    "OS",
-    "PATH",
-    "PATHEXT",
-    "PROCESSOR_ARCHITECTURE",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "PUBLIC",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "USERDOMAIN",
-    "USERNAME",
-    "USERPROFILE",
-    "WINDIR",
-];
-
 #[derive(Clone, Copy)]
 enum Prompt {
     Stdin,
@@ -124,14 +93,7 @@ impl<'a> Host<'a> {
         Self {
             store,
             tools: TOOLS,
-            environment: std::env::vars_os()
-                .map(|(name, value)| {
-                    (
-                        name.to_string_lossy().to_ascii_uppercase(),
-                        value.to_string_lossy().into_owned(),
-                    )
-                })
-                .collect(),
+            environment: tools::this_environment(),
             data: crate::db::data_directory().join("cli-tools"),
         }
     }
@@ -147,33 +109,7 @@ impl<'a> Host<'a> {
     }
 
     fn find(&self, tool: &Tool) -> Option<PathBuf> {
-        let mut folders: Vec<PathBuf> = self
-            .environment
-            .get("PATH")
-            .map(|path| std::env::split_paths(path).collect())
-            .unwrap_or_default();
-        let (base, relative) = tool.installed_in;
-        if let Some(base) = self.environment.get(base) {
-            folders.push(
-                relative
-                    .split('/')
-                    .fold(PathBuf::from(base), |folder, part| folder.join(part)),
-            );
-        }
-        folders.retain(|folder| folder.is_absolute());
-        let extensions: &[&str] = if cfg!(windows) {
-            &["exe", "cmd"]
-        } else {
-            &[""]
-        };
-        extensions
-            .iter()
-            .flat_map(|extension| {
-                folders
-                    .iter()
-                    .map(move |folder| folder.join(tool.program).with_extension(extension))
-            })
-            .find(|candidate| candidate.is_file())
+        tools::find(&self.environment, tool.program, tool.installed_in)
     }
 
     fn found(&self, tool: &Tool) -> Result<PathBuf, String> {
@@ -186,31 +122,8 @@ impl<'a> Host<'a> {
     }
 
     fn child_environment(&self, tool: &Tool) -> Vec<(String, String)> {
-        let mut environment: Vec<(String, String)> = KEPT_ENVIRONMENT
-            .iter()
-            .filter_map(|name| {
-                self.environment
-                    .get(*name)
-                    .map(|value| (name.to_string(), value.clone()))
-            })
-            .collect();
-        environment.extend(
-            tool.fixed_environment
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.to_string())),
-        );
-        if tool.own_data {
-            let own = self.data.join(tool.id);
-            for (name, folder) in [
-                ("XDG_DATA_HOME", "data"),
-                ("XDG_CONFIG_HOME", "config"),
-                ("XDG_STATE_HOME", "state"),
-                ("XDG_CACHE_HOME", "cache"),
-            ] {
-                environment.push((name.to_string(), own.join(folder).display().to_string()));
-            }
-        }
-        environment
+        let own = tool.own_data.then(|| self.data.join(tool.id));
+        tools::cleared(&self.environment, tool.fixed_environment, own.as_deref())
     }
 }
 
@@ -541,6 +454,7 @@ fn run_job(host: &Host, action: &Value, stopped: &dyn Fn() -> bool) -> Result<Va
             limit: Duration::from_secs(job.minutes * 60),
             cap: OUTPUT_CAP,
             contain: true,
+            spare_children: false,
             stopped,
         },
     )
@@ -905,6 +819,7 @@ process.stdin.on('end', () => {
                 limit: Duration::from_secs(3),
                 cap: OUTPUT_CAP,
                 contain: true,
+                spare_children: false,
                 stopped: &|| false,
             },
         )

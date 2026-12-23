@@ -757,7 +757,7 @@ fn insert_wait(input: &mut serde_json::Map<String, Value>, args: &Value) {
     }
 }
 
-fn pause_length(input: &Value) -> Option<Duration> {
+pub(super) fn pause_length(input: &Value) -> Option<Duration> {
     let waits_for_page = ["text", "url", "load"]
         .iter()
         .any(|condition| input.get(condition).is_some());
@@ -787,7 +787,7 @@ pub(super) fn http_url(value: &str) -> bool {
     !authority.is_empty() && !authority.contains('@')
 }
 
-fn browser_input(args: &Value, action: &str) -> Result<Value, String> {
+pub(super) fn browser_input(args: &Value, action: &str) -> Result<Value, String> {
     let mut input = serde_json::Map::new();
     input.insert("action".to_string(), json!(action));
     match action {
@@ -1003,6 +1003,7 @@ fn sensitive_selector(selector: &str) -> bool {
 
 fn approval_title(action: &str) -> &'static str {
     match action {
+        "click_at" => "approval.ego.click_at",
         "open" => "approval.browser.open",
         "click" => "approval.browser.click",
         "fill" => "approval.browser.fill",
@@ -1053,6 +1054,19 @@ pub(super) fn element_words(controls: &Value) -> String {
 
 fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
     let mut lines = Vec::new();
+    if super::ego_browser::chosen(input) {
+        lines.push("Where: your signed-in ego lite browser".to_string());
+        for (label, key) in [("Site", "site"), ("Position", "picture")] {
+            if let Some(value) = input.get(key).and_then(Value::as_str) {
+                lines.push(format!("{label}: {value}"));
+            }
+        }
+        for (label, key) in [("Element", "element"), ("Target element", "target")] {
+            if let Some(element) = seen[key].as_str() {
+                lines.push(format!("{label}: {element}"));
+            }
+        }
+    }
     if let Some(url) = input
         .get("expectUrl")
         .and_then(Value::as_str)
@@ -1200,6 +1214,52 @@ fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), Bridg
     Ok((input, Value::Object(seen)))
 }
 
+pub(super) fn deny_reason(store: &Store, action: &str, input: &Value) -> Option<String> {
+    TrustGuard::deny_reason(
+        store,
+        &TrustCheckInput {
+            owner: crate::api::OWNER.to_string(),
+            surface: "browser".to_string(),
+            action: action.to_string(),
+            target: input
+                .get("url")
+                .or_else(|| input.get("selector"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            args: input.clone(),
+            approval_token: None,
+            is_password_field: input
+                .get("isPasswordField")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        },
+    )
+}
+
+pub(super) fn save_screenshot(
+    store: &Store,
+    thread: &str,
+    bytes: &[u8],
+    prefix: &str,
+) -> Result<Value, String> {
+    let failed =
+        |error: &dyn std::fmt::Display| format!("The screenshot could not be saved: {error}");
+    let id = store.put_blob(bytes).map_err(|error| failed(&error))?;
+    let suffix = storage::try_random_hex(4).map_err(|error| failed(&error))?;
+    let artifact = json!({
+        "id": id,
+        "name": format!("{prefix}-{suffix}.png"),
+        "mimeType": "image/png",
+        "size": bytes.len(),
+        "url": format!("/api/artifacts/{id}"),
+        "threadId": thread,
+    });
+    store
+        .put("artifacts", &id, &artifact)
+        .map_err(|error| failed(&error))?;
+    Ok(artifact)
+}
+
 pub fn request_open(store: &Store, thread: &str, url: &str) -> ToolExecResult {
     match browser_input(&json!({ "url": url }), "open") {
         Ok(input) => request_browser_approval(store, thread, "open", input, Value::Null),
@@ -1207,7 +1267,7 @@ pub fn request_open(store: &Store, thread: &str, url: &str) -> ToolExecResult {
     }
 }
 
-fn request_browser_approval(
+pub(super) fn request_browser_approval(
     store: &Store,
     thread: &str,
     action: &str,
@@ -1215,13 +1275,26 @@ fn request_browser_approval(
     seen: Value,
 ) -> ToolExecResult {
     let lang = super::owner_language::of_thread(store, thread);
-    let title = lang.say(approval_title(action), &[]);
+    let ego = super::ego_browser::chosen(&input);
     let fallback_page = lang.say("approval.browser.open_page", &[]);
     let page = input
         .get("expectUrl")
+        .or_else(|| input.get("url").filter(|_| ego))
         .and_then(Value::as_str)
         .unwrap_or(&fallback_page);
-    let summary = lang.say("approval.browser.summary", &[("page", page)]);
+    let (title, summary) = if ego {
+        let site = value_text(&input, "site");
+        let title = match action {
+            "open" => lang.say("approval.ego.open", &[("site", &site)]),
+            _ => lang.say(approval_title(action), &[]),
+        };
+        (title, lang.say("approval.ego.summary", &[("page", page)]))
+    } else {
+        (
+            lang.say(approval_title(action), &[]),
+            lang.say("approval.browser.summary", &[("page", page)]),
+        )
+    };
     let preview = approval_preview(action, &input, &seen);
     match super::approvals::request_with_preview(
         store,
@@ -1292,6 +1365,9 @@ pub fn execute_approved(
     if kind != format!("browser_{action_name}") {
         return Err("The approval does not match this browser action.".to_string());
     }
+    if super::ego_browser::chosen(&input) {
+        return super::ego_browser::execute_approved(store, action);
+    }
     if matches!(action_name.as_str(), "download" | "upload") {
         return super::browser_files::execute_approved(store, runtime, live, action);
     }
@@ -1339,6 +1415,7 @@ pub fn tool(
     thread: &str,
     args: &Value,
     owner_prompt: &str,
+    owner_started: bool,
     scheduled: bool,
     attachments: &mut Vec<Value>,
     notes: &mut Vec<String>,
@@ -1350,6 +1427,7 @@ pub fn tool(
         thread,
         args,
         owner_prompt,
+        owner_started,
         scheduled,
         ACTION_TIMEOUT,
         &mut started,
@@ -1374,6 +1452,7 @@ pub(super) fn step(
     thread: &str,
     args: &Value,
     owner_prompt: &str,
+    owner_started: bool,
     scheduled: bool,
     timeout: Duration,
     started: &mut bool,
@@ -1385,6 +1464,21 @@ pub(super) fn step(
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    match args.get("browser").and_then(Value::as_str) {
+        None | Some("" | "nod") => {}
+        Some(super::ego_browser::CHOICE) => {
+            return super::ego_browser::step_in_chat(
+                store,
+                thread,
+                args,
+                owner_prompt,
+                owner_started,
+                scheduled,
+                attachments,
+            );
+        }
+        Some(_) => return answered(tool_failure("Choose browser nod or ego.")),
+    }
     if !TOOL_ACTIONS.contains(&action) {
         return answered(tool_failure(format!(
             "The private browser does not support that action. Use one of: {}.",
@@ -1434,36 +1528,10 @@ pub(super) fn step(
                 "The private browser screen was not a PNG image.",
             ));
         }
-        let id = match store.put_blob(&bytes) {
-            Ok(id) => id,
-            Err(error) => {
-                return answered(tool_failure(format!(
-                    "The screenshot could not be saved: {error}"
-                )));
-            }
+        let artifact = match save_screenshot(store, thread, &bytes, "browser") {
+            Ok(artifact) => artifact,
+            Err(error) => return answered(tool_failure(error)),
         };
-        let suffix = match storage::try_random_hex(4) {
-            Ok(suffix) => suffix,
-            Err(error) => {
-                return answered(tool_failure(format!(
-                    "The screenshot could not be saved: {error}"
-                )));
-            }
-        };
-        let name = format!("browser-{suffix}.png");
-        let artifact = json!({
-            "id": id,
-            "name": name,
-            "mimeType": "image/png",
-            "size": bytes.len(),
-            "url": format!("/api/artifacts/{id}"),
-            "threadId": thread,
-        });
-        if let Err(error) = store.put("artifacts", &id, &artifact) {
-            return answered(tool_failure(format!(
-                "The screenshot could not be saved: {error}"
-            )));
-        }
         live.set_browser_state(thread, Some(&title));
         attachments.push(artifact.clone());
         notes.push("Captured the private browser screen".to_string());
@@ -1477,23 +1545,7 @@ pub(super) fn step(
         Ok(input) => input,
         Err(error) => return answered(tool_failure(error)),
     };
-    let check = TrustCheckInput {
-        owner: crate::api::OWNER.to_string(),
-        surface: "browser".to_string(),
-        action: action.to_string(),
-        target: input
-            .get("url")
-            .or_else(|| input.get("selector"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        args: input.clone(),
-        approval_token: None,
-        is_password_field: input
-            .get("isPasswordField")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    };
-    if let Some(reason) = TrustGuard::deny_reason(store, &check) {
+    if let Some(reason) = deny_reason(store, action, &input) {
         return answered(tool_failure(reason));
     }
 

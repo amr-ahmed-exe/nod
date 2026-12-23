@@ -42,13 +42,30 @@ fn clock(store: &Store) -> String {
     )
 }
 
+pub fn browser_context(store: &Store, thread: &str, answered: &str) -> String {
+    let restarted = text(&chat::thread_meta(store, thread), "chatRestartedAt");
+    let since = restarted.as_str().max(answered);
+    let mut sections = vec![clock(store)];
+    sections.extend(approvals_where(store, thread, |row| {
+        let decided = text(row, "decidedAt");
+        text(row, "kind").starts_with("browser_")
+            && (text(row, "createdAt").as_str() >= since
+                || (!decided.is_empty() && decided.as_str() >= since))
+    }));
+    sections.join("\n\n")
+}
+
 fn approvals(store: &Store, thread: &str, since: &str) -> Option<String> {
     let oldest = iso(now() - chrono::Duration::days(APPROVAL_DAYS));
-    let mut rows = store.newest_in_thread("approvals", thread, APPROVALS);
-    rows.retain(|row| {
+    approvals_where(store, thread, |row| {
         let at = text(row, "createdAt");
         at >= oldest && at.as_str() >= since
-    });
+    })
+}
+
+fn approvals_where(store: &Store, thread: &str, keep: impl Fn(&Value) -> bool) -> Option<String> {
+    let mut rows = store.newest_in_thread("approvals", thread, APPROVALS);
+    rows.retain(|row| keep(row));
     if rows.is_empty() {
         return None;
     }

@@ -13,7 +13,9 @@ pub(super) struct Call<'a> {
     pub turn_id: &'a str,
     pub thread: &'a str,
     pub owner_prompt: &'a str,
+    pub owner_started: bool,
     pub scheduled: bool,
+    pub ego: bool,
     pub code: &'a str,
 }
 
@@ -69,6 +71,12 @@ pub(super) fn call(
         SCRIPT_TIMEOUT,
         &|| call.store.exists("stopped-turns", call.turn_id),
         &mut |step, timeout, started| {
+            let mut step = step;
+            if call.ego {
+                step["browser"] = json!(super::ego_browser::CHOICE);
+            } else if let Some(fields) = step.as_object_mut() {
+                fields.remove("browser");
+            }
             if let Some(refusal) = gate(&step) {
                 return answered(refusal);
             }
@@ -78,6 +86,7 @@ pub(super) fn call(
                 call.thread,
                 &step,
                 call.owner_prompt,
+                call.owner_started,
                 call.scheduled,
                 timeout,
                 started,

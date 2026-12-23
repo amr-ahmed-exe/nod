@@ -30,6 +30,7 @@ mod compaction;
 pub mod computer_use;
 mod delegation;
 mod document_format;
+pub mod ego_browser;
 pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;
@@ -92,7 +93,7 @@ mod totp;
 pub mod traces;
 pub mod trust;
 mod turn_pause;
-mod turn_state;
+pub(crate) mod turn_state;
 pub mod usage;
 pub mod vault;
 pub mod vault_key;
@@ -223,6 +224,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| computer_use::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| cli_delegate::handle(ctx))
+        .or_else(|| ego_browser::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))
@@ -489,6 +491,7 @@ pub fn models_view(store: &Store) -> Value {
     redact_models(&mut state);
     model_check::overlay(&mut state);
     model_health::overlay(store, &mut state);
+    state["openCode"] = json!(crate::opencode::available());
     if let Some(note) = shared_limit_note(store) {
         state["limitNote"] = Value::String(note);
     }

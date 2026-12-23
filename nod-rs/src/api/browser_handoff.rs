@@ -716,6 +716,7 @@ mod tests {
             &thread,
             &json!({ "action": "open", "url": "https://example.com/next" }),
             "open it",
+            true,
             false,
             &mut args,
             &mut notes,

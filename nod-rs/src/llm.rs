@@ -1190,11 +1190,11 @@ where
 
 const WAITING_FOR_OWNER: &str = "Waiting for your answer\u{2026}";
 
-fn tool_step(name: &str) -> &'static str {
+pub(crate) fn tool_step(name: &str) -> &'static str {
     match name {
         "web_search" => "Searching the web\u{2026}",
         "web_fetch" => "Reading a web page\u{2026}",
-        "browser" => "Using the browser\u{2026}",
+        "browser" | "browser_run" => "Using the browser\u{2026}",
         "workspace_ls" | "workspace_read" | "workspace_find" | "workspace_grep" => {
             "Looking through files\u{2026}"
         }
@@ -2046,6 +2046,7 @@ fn build_candidate(
         && provider != "compatible"
         && provider != "bifrost"
         && provider != "ollama"
+        && provider != crate::opencode::PROVIDER
         && key.is_empty()
     {
         return Err(format!(
@@ -2137,6 +2138,7 @@ fn probe_sight(
             &|| Instant::now() >= deadline,
             limits,
             &mut spent,
+            None,
         );
         if result.is_ok() && spent.iter().all(RoundUsage::is_empty) {
             spent = vec![RoundUsage {
@@ -2155,6 +2157,11 @@ fn probe_sight(
         );
         match result {
             Ok(out) if crate::images::test_code_read(code, &out.text) => return Probe::Read,
+            Ok(out) if out.text.trim().is_empty() => {
+                return Probe::Failed(
+                    "The model answered nothing to the picture test.".to_string(),
+                );
+            }
             Ok(_) if attempt == 0 => {}
             Ok(_) => return Probe::Missed,
             Err(error) if error.cause.kind == Some(Kind::NoPictures) => return Probe::Refused,
@@ -2181,6 +2188,13 @@ fn learn_sight(
             return Err(error);
         }
     };
+    if !crate::api::model_sight::settles(&candidate.model_id, sees, basis) {
+        crate::api::model_sight::note_tried(connection, &candidate.model_id);
+        return Ok(Known {
+            sight: Sight::Unknown,
+            basis: Basis::Nothing,
+        });
+    }
     crate::api::model_sight::remember(store, connection, &candidate.model_id, sees, basis);
     Ok(Known {
         sight: if sees { Sight::Sees } else { Sight::Blind },
@@ -2282,6 +2296,7 @@ fn run_candidate_with_tools<E, H, S>(
     stopped: &S,
     limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
+    program: Option<&crate::opencode::Chat<'_>>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -2299,6 +2314,24 @@ where
         results
     };
     let on_tool = &mut screened;
+    if candidate.provider == crate::opencode::PROVIDER {
+        let Some(chat) = program else {
+            return Err(CandidateError {
+                message: crate::opencode::NOT_HERE.to_string(),
+                retryable: true,
+                emitted_any: false,
+                cause: Default::default(),
+            });
+        };
+        let turn = crate::opencode::Turn {
+            model: &candidate.model_id,
+            effort: limits.effort,
+            history: &history,
+            tools,
+            most_calls: max_rounds,
+        };
+        return program_answer(chat, &turn, on_event, on_tool, stopped, spent);
+    }
     let (system, newest_history) = place_current_context(system_prompt, &history);
     let system_prompt = system.as_deref();
     let full_history: Vec<(String, String)> = match system_prompt {
@@ -2443,6 +2476,39 @@ where
     )
 }
 
+fn program_answer<E, H, S>(
+    chat: &crate::opencode::Chat<'_>,
+    turn: &crate::opencode::Turn<'_>,
+    on_event: &mut E,
+    on_tool: &mut H,
+    stopped: &S,
+    spent: &mut Vec<RoundUsage>,
+) -> CandidateResult
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
+    S: Fn() -> bool,
+{
+    let mut usage = RoundUsage::default();
+    let answer = crate::opencode::run(chat, turn, on_event, on_tool, stopped, &mut usage);
+    if usage.calls > 0 {
+        spent.push(usage);
+    }
+    match answer {
+        Ok(answer) => Ok(CandidateOutput {
+            text: answer.text,
+            thinking: answer.thinking,
+            paused: None,
+        }),
+        Err(failure) => Err(CandidateError {
+            retryable: !failure.stopped && !failure.acted && !failure.emitted,
+            emitted_any: failure.emitted || failure.acted,
+            message: failure.message,
+            cause: Default::default(),
+        }),
+    }
+}
+
 fn is_context_overflow_message(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     lower.contains("context length")
@@ -2572,6 +2638,7 @@ where
         pause,
         &|_| None,
         NO_TOOLS,
+        None,
     )
 }
 
@@ -2590,6 +2657,7 @@ pub fn complete_with_followup<E, H, S, P>(
     pause: P,
     followup: &dyn Fn(&str) -> Option<String>,
     added: &dyn Fn() -> Vec<ToolSpec>,
+    program: Option<&crate::opencode::Chat<'_>>,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
@@ -2617,11 +2685,19 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(store, &connections, &item) {
+        if let Ok(cand) = build_candidate(store, &connections, &item)
+            && cand.provider != crate::opencode::PROVIDER
+        {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);
             }
+        }
+    }
+    if program.is_none() {
+        chain.retain(|candidate| candidate.provider != crate::opencode::PROVIDER);
+        if chain.is_empty() {
+            return Err(crate::opencode::NOT_HERE.to_string());
         }
     }
 
@@ -2754,6 +2830,7 @@ where
                 &stopped,
                 limits,
                 &mut spent,
+                program,
             )
         })
         .and_then(|out| {
@@ -7257,6 +7334,32 @@ mod tests {
             1,
             "an inconclusive test is not repeated at once"
         );
+    }
+
+    #[test]
+    fn an_unproven_test_never_turns_a_model_named_for_pictures_into_a_blind_one() {
+        fn busy(chat: &Value) -> (u16, String) {
+            match picture_code_in(chat) {
+                Some(_) => (
+                    503,
+                    "content safety screening is temporarily unavailable".to_string(),
+                ),
+                None => ok("Fine.".to_string()),
+            }
+        }
+        for (slug, answer) in [
+            ("wrong-vl", guesses_wrong as fn(&Value) -> (u16, String)),
+            ("busy-vl", busy),
+        ] {
+            let server = lab(answer, None);
+            let store = store_with(vec![silent_model(slug, "Sight", server.port, json!({}))]);
+            assert_eq!(picture_turn(&store).unwrap().text, "Fine.", "{slug}");
+            let sent = server.chats.lock().unwrap().last().unwrap().to_string();
+            assert!(sent.contains("image_url"), "{slug}");
+            let key = format!("{slug}:{slug}");
+            let state = crate::api::models_view(&store);
+            assert_ne!(state["sight"][&key]["sees"], json!(false), "{slug}");
+        }
     }
 
     #[test]

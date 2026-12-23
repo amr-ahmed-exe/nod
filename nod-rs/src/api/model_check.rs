@@ -62,7 +62,8 @@ fn small_model_selection(models: &Value, selection: &Value) -> Option<Value> {
         .get("connections")
         .and_then(Value::as_array)?
         .iter()
-        .find(|connection| text(connection, "id") == connection_id)?;
+        .find(|connection| text(connection, "id") == connection_id)
+        .filter(|connection| text(connection, "provider") != crate::opencode::PROVIDER)?;
     let own = text(selection, "modelId");
     let pick = connection
         .get("models")
@@ -123,6 +124,7 @@ fn run(store: &Store, selection: &Value) -> (Option<String>, Option<Value>) {
 pub fn start(store: &Arc<Store>, selection: &Value) {
     if text(selection, "connectionId") == super::DEMO_CONNECTION
         || text(selection, "connectionId").is_empty()
+        || crate::opencode::chosen(&super::models_state(store), selection)
     {
         with_check(|check| {
             check.generation += 1;

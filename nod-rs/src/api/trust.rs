@@ -266,6 +266,26 @@ pub fn chrome_step_gate(owner_started: bool, scheduled: bool, action: &str) -> G
     }
 }
 
+pub fn ego_step_gate(
+    owner_started: bool,
+    scheduled: bool,
+    action: &str,
+    site_approved: bool,
+) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "Your ego lite browser works only in work the owner started in chat. A schedule, task, channel or message from another bot cannot use it. Ask the owner in chat.".to_string(),
+        );
+    }
+    if action == "click_at"
+        || BROWSER_MUTATING_ACTIONS.contains(&action)
+        || (action == "open" && !site_approved)
+    {
+        return Gate::Ask;
+    }
+    Gate::Run
+}
+
 pub fn delegation_gate(owner_started: bool, scheduled: bool) -> Gate {
     if scheduled || !owner_started {
         return Gate::Refuse(

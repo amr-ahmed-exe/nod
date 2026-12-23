@@ -107,7 +107,10 @@ const ModelHealthSection = lazy(() =>
 );
 
 const listsPrices = (provider: ModelProvider) =>
-  provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
+  provider === 'openrouter' ||
+  provider === 'hostinger' ||
+  provider === 'bifrost' ||
+  provider === 'opencode-cli';
 
 const modelProviderLogos: Partial<Record<ModelProvider, string>> = {
   openai: 'models/openai',
@@ -151,6 +154,7 @@ const modelProviderLogos: Partial<Record<ModelProvider, string>> = {
   zai: 'models/zai',
   'zai-coding-cn': 'models/zai',
   bifrost: 'models/bifrost',
+  'opencode-cli': 'models/opencode',
   compatible: 'server',
 };
 
@@ -269,6 +273,8 @@ function providerDescription(provider: ModelProvider) {
       return uiText('models.ollama');
     case 'bifrost':
       return uiText('models.models_2');
+    case 'opencode-cli':
+      return uiText('models.opencode_desc');
     default:
       return uiText('models.models_3', { provider: modelProviderNames[provider] });
   }
@@ -888,10 +894,12 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const available = connections.some(
     (connection) => connection.status === 'connected' && connection.models.length > 0,
   );
-  const listedProviders = modelProviders.filter((provider) =>
-    `${modelProviderNames[provider]} ${providerDescription(provider)} ${provider}`
-      .toLowerCase()
-      .includes(providerSearch.trim().toLowerCase()),
+  const listedProviders = modelProviders.filter(
+    (provider) =>
+      (provider !== 'opencode-cli' || data.openCode) &&
+      `${modelProviderNames[provider]} ${providerDescription(provider)} ${provider}`
+        .toLowerCase()
+        .includes(providerSearch.trim().toLowerCase()),
   );
   function startConnection(provider: ModelProvider, connectionId?: string) {
     resetForm();
@@ -1171,7 +1179,26 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
               models={models}
             />
           )}
-          {panel?.type === 'connect' && !flow.signIn && (
+          {panel?.type === 'connect' && panel.provider === 'opencode-cli' && (
+            <div className="model-connect-methods">
+              <p>{uiText('models.opencode_about')}</p>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void models.change('/api/models/opencode', 'POST', {}).then((added) => {
+                    if (added) setPanel(null);
+                  })
+                }
+              >
+                {models.busy ? uiText('models.opencode_reading') : uiText('models.opencode_on')}
+              </Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={closePanel}>
+                {uiText('common.cancel')}
+              </Button>
+            </div>
+          )}
+          {panel?.type === 'connect' && panel.provider !== 'opencode-cli' && !flow.signIn && (
             <>
               {!keyForm && offersModelSignIn(panel.provider) ? (
                 <div className="model-connect-methods">
@@ -1428,7 +1455,9 @@ export function ModelPicker({
   );
   const available = connections.flatMap((source) =>
     source.models
-      .filter((item) => !item.purpose && (!target || !item.audio))
+      .filter(
+        (item) => !item.purpose && (!target || (!item.audio && source.provider !== 'opencode-cli')),
+      )
       .map((item) => ({
         source,
         item,
@@ -1720,6 +1749,9 @@ export function ModelPicker({
                         <strong>{modelProviderNames[source.provider]}</strong>
                         <span>{connectionName(source, true)}</span>
                       </Autocomplete.GroupLabel>
+                      {source.provider === 'opencode-cli' && (
+                        <p className="field-hint">{uiText('models.opencode_only')}</p>
+                      )}
                       {group.map(({ item, key, recommended }) => {
                         const price = pricedUsage
                           ? workPrice(usage, item)
@@ -1747,6 +1779,11 @@ export function ModelPicker({
                                   </span>
                                 )}
                               </span>
+                              {item.keepsData && (
+                                <span className="model-option-detail">
+                                  {uiText('models.opencode_data')}
+                                </span>
+                              )}
                               {source.provider === 'google' &&
                                 (item.id === 'gemini-4-carbon' || item.id === 'gemini-4-neon') && (
                                   <span className="model-option-detail">

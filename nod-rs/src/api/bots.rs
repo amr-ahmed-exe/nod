@@ -536,6 +536,13 @@ pub fn room_target_bots(
     }
 }
 
+pub(super) fn is_room_thread(store: &Store, thread: &str) -> bool {
+    text(&ensure_seeded(store), "groupThreadId") == thread
+        || store
+            .try_matching_any("rooms", &[("threadId", &[thread.to_string()])])
+            .map_or(true, |rooms| !rooms.is_empty())
+}
+
 pub(super) fn model_of(store: &Store, bot_id: &str) -> Option<Value> {
     get_bot(store, bot_id).and_then(|bot| bot_model_override(&bot).0)
 }
@@ -1670,10 +1677,13 @@ fn checked_model(store: &Store, raw: &Value) -> Result<Value, Box<Reply>> {
     if selection.is_null() {
         return Err(invalid("Choose a connected model."));
     }
-    if super::selected_model_override(store, Some(&selection)).is_none() {
+    let Some((connection, _)) = super::selected_model_override(store, Some(&selection)) else {
         return Err(invalid(
             "That model is not connected. Choose one from Models.",
         ));
+    };
+    if connection["provider"] == json!(crate::opencode::PROVIDER) {
+        return Err(invalid(crate::opencode::ONLY_MAIN));
     }
     Ok(selection)
 }

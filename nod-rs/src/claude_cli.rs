@@ -539,6 +539,7 @@ fn run_capped(
             limit: timeout,
             cap,
             contain: false,
+            spare_children: false,
             stopped: &|| cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)),
         },
     )

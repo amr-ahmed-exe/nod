@@ -97,20 +97,22 @@ fn memory(store: &Store) -> Map<String, Value> {
     }
 }
 
-fn fresh(entry: &Value, signature: &str) -> Option<Known> {
+pub fn settles(model_id: &str, sees: bool, basis: Basis) -> bool {
+    sees || basis != Basis::Tested || !crate::images::name_hints_at_sight(model_id)
+}
+
+fn fresh(entry: &Value, signature: &str, model_id: &str) -> Option<Known> {
     let at = entry.get("at").and_then(Value::as_i64)?;
     if now().timestamp_millis() - at > KEPT_MS
         || entry.get("list").and_then(Value::as_str) != Some(signature)
     {
         return None;
     }
-    Some(Known {
-        sight: if entry.get("sees").and_then(Value::as_bool)? {
-            Sight::Sees
-        } else {
-            Sight::Blind
-        },
-        basis: Basis::from_id(entry.get("how").and_then(Value::as_str)?)?,
+    let sees = entry.get("sees").and_then(Value::as_bool)?;
+    let basis = Basis::from_id(entry.get("how").and_then(Value::as_str)?)?;
+    settles(model_id, sees, basis).then_some(Known {
+        sight: if sees { Sight::Sees } else { Sight::Blind },
+        basis,
     })
 }
 
@@ -118,6 +120,7 @@ fn remembered(store: &Store, connection: &Value, model_id: &str) -> Option<Known
     fresh(
         memory(store).get(&entry_key(connection, model_id))?,
         &list_signature(connection),
+        model_id,
     )
 }
 
@@ -198,7 +201,7 @@ pub fn overlay(store: &Store, state: &mut Value) {
                                 && model.get("vision").is_some_and(Value::is_boolean)
                         })
                     });
-                if let Some(known) = fresh(entry, &signature).filter(|_| !listed) {
+                if let Some(known) = fresh(entry, &signature, model_id).filter(|_| !listed) {
                     found.insert(
                         key.clone(),
                         json!({ "sees": known.sight == Sight::Sees, "how": known.basis.id() }),

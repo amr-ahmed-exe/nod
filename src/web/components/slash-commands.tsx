@@ -31,6 +31,23 @@ function SkillSource({ onLoad }: { onLoad(skills: Skills): void }) {
   return null;
 }
 
+const ego: SlashCommand = {
+  name: 'ego-browser',
+  get description() {
+    return uiText('slash.ego');
+  },
+  kind: 'skill',
+  section: 'Commands',
+};
+
+function EgoSource({ onLoad }: { onLoad(on: boolean): void }) {
+  const { data } = usePageData<{ available: boolean; enabled: boolean }>('/api/ego-browser');
+  useEffect(() => {
+    if (data) onLoad(data.available && data.enabled);
+  }, [data, onLoad]);
+  return null;
+}
+
 export function SlashPicker({
   editor,
   skills: withSkills,
@@ -43,10 +60,12 @@ export function SlashPicker({
   useInterfaceLanguage();
   const [wanted, setWanted] = useState(false);
   const [skills, setSkills] = useState<Skills | null>(null);
-  const commands = slashCommands(withSkills ? skills : null);
+  const [egoOn, setEgoOn] = useState(false);
+  const commands = [...(egoOn ? [ego] : []), ...slashCommands(withSkills ? skills : null)];
   return (
     <>
       {withSkills && wanted && <SkillSource onLoad={setSkills} />}
+      {withSkills && wanted && <EgoSource onLoad={setEgoOn} />}
       <EditorPicker
         editor={editor}
         label={uiText('common.commands')}
@@ -77,7 +96,11 @@ export function SlashPicker({
           const { more } = visibleCommands(commands, query);
           return more > 0 ? uiText('chat.type_to', { more }) : undefined;
         }}
-        onPick={(entry) => onRun(commandText(entry.command), entry.command.kind === 'skill')}
+        onPick={(entry) =>
+          entry.command === ego
+            ? onRun('/ego-browser ', false)
+            : onRun(commandText(entry.command), entry.command.kind === 'skill')
+        }
       />
     </>
   );

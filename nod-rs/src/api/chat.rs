@@ -224,6 +224,7 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
 pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
     super::chrome_tool::stop_thread(thread);
     super::cli_delegate::stop_thread(thread);
+    super::ego_browser::stop_thread(thread);
     let waiting = ["queued".to_string(), "running".to_string()];
     let mut open = store.matching_field("turns", "status", &waiting);
     let mut stopping: Vec<String> = Vec::new();
@@ -4098,6 +4099,25 @@ where
     if super::cli_delegate::asked_for(&plain_prompt) {
         kept_tools.push(super::cli_delegate::NAME.to_string());
     }
+    let ego_owner = owner_started && !phone && !is_schedule_run && !task_session;
+    if (super::ego_browser::asked_for(&plain_prompt) || super::ego_browser::active(thread))
+        && super::ego_browser::offered(store, ego_owner)
+    {
+        super::ego_browser::augment(&mut tools);
+        kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
+    }
+    let program_chat = (ego_owner
+        && bot_id == bots::MAIN_BOT_ID
+        && super::browser_handoff::in_app_turn(store, turn_id)
+        && !bots::is_room_thread(store, thread))
+    .then_some(crate::opencode::Chat { store, thread });
+    if program_chat.is_some()
+        && super::selected_model_override(store, primary_override).is_some_and(|(connection, _)| {
+            connection["provider"] == json!(crate::opencode::PROVIDER)
+        })
+    {
+        kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
+    }
     let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
@@ -4279,10 +4299,12 @@ where
         thread,
     };
     let gated = |req: &crate::llm::ToolCallRequest, outside: bool| {
+        let in_ego = super::ego_browser::chosen(&req.arguments);
         if req.name == "browser"
-            && !req.arguments["action"]
-                .as_str()
-                .is_some_and(|action| super::browser::TOOL_ACTIONS.contains(&action))
+            && !req.arguments["action"].as_str().is_some_and(|action| {
+                super::browser::TOOL_ACTIONS.contains(&action)
+                    || (in_ego && super::ego_browser::ONLY_ACTIONS.contains(&action))
+            })
         {
             return Some(tool_error(format!(
                 "The private browser does not support that action. Use one of: {}.",
@@ -4298,7 +4320,11 @@ where
                 super::trust::Gate::Ask
                     if req.name == "browser" && req.arguments["action"] == json!("open") =>
                 {
-                    return Some(super::browser::request_open(store, thread, &address));
+                    return Some(if in_ego && ego_owner {
+                        super::ego_browser::request_open(store, thread, &address)
+                    } else {
+                        super::browser::request_open(store, thread, &address)
+                    });
                 }
                 super::trust::Gate::Ask => {
                     return Some(tool_error(super::trust::ADDRESS_NOT_OPENED));
@@ -4834,6 +4860,17 @@ where
             is_schedule_run,
             &req.arguments,
         ),
+        "browser" if super::ego_browser::chosen(&req.arguments) => super::browser::tool(
+            live,
+            store,
+            thread,
+            &req.arguments,
+            owner_prompt,
+            ego_owner,
+            is_schedule_run,
+            &mut tool_attachments,
+            &mut tool_notes,
+        ),
         "browser" if req.arguments["action"] == json!("handoff") => {
             super::browser_handoff::tool(&super::browser_handoff::Call {
                 store,
@@ -4869,6 +4906,7 @@ where
             thread,
             &req.arguments,
             owner_prompt,
+            ego_owner,
             is_schedule_run,
             &mut tool_attachments,
             &mut tool_notes,
@@ -4880,7 +4918,9 @@ where
                 turn_id,
                 thread,
                 owner_prompt,
+                owner_started: ego_owner,
                 scheduled: is_schedule_run,
+                ego: super::ego_browser::chosen(&req.arguments),
                 code: &text(&req.arguments, "code"),
             },
             &mut tool_attachments,
@@ -5083,7 +5123,10 @@ where
                         "web_fetch" | "browser" | "jobs" => address_rules.saw_page(&result.content),
                         _ => {}
                     }
+                    let signed_in = matches!(req.name.as_str(), "browser" | "browser_run")
+                        && super::ego_browser::chosen(&req.arguments);
                     if (super::trust::reads_private_data(&req.name)
+                        || signed_in
                         || mcp_aliases.contains_key(&req.name)
                         || attachments)
                         && !read_private.replace(true)
@@ -5178,6 +5221,7 @@ where
             },
             &remind,
             &|| lean.added(),
+            program_chat.as_ref(),
         )
     });
     let outcome = match outcome {
@@ -8397,6 +8441,58 @@ mod tests {
             last.contains("Action 3 (click) and the code after it did not run."),
             "{last}"
         );
+    }
+
+    #[test]
+    fn opencode_browser_steps_wait_on_the_same_card_and_never_run_in_a_schedule() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        let live = Arc::new(Live::default());
+        let (_runtime, acted) = scripted_browser(&live);
+        store
+            .put(
+                "turns",
+                "program-turn",
+                &json!({ "id": "program-turn", "threadId": "program-chat", "status": "running" }),
+            )
+            .unwrap();
+        let message = "tool browser {\"action\":\"click\",\"selector\":\"@e1\"}";
+        let run = |is_schedule_run: bool| {
+            run_agent_with_tools(
+                &store,
+                &live,
+                "program-turn",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                !is_schedule_run,
+                is_schedule_run,
+                message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            )
+        };
+
+        let asked = run(false).unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            asked.outcome.text.contains("approval"),
+            "{}",
+            asked.outcome.text
+        );
+        assert!(acted.lock().unwrap().is_empty());
+        let cards = store.all("approvals");
+        assert_eq!(cards.len(), 1, "{}", asked.outcome.text);
+        assert_eq!(text(&cards[0], "kind"), "browser_click");
+
+        let refused = run(true).err().expect("a schedule never reaches OpenCode");
+        assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
+        assert!(acted.lock().unwrap().is_empty());
     }
 
     #[test]

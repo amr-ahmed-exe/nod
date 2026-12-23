@@ -20,6 +20,7 @@ The Rust desktop host runs the window, the local server and the private Linux co
 ## Related resources
 
 - [Your Chrome browser](/connect/personal-chrome/), a tool for your own signed-in Chrome, off until you turn it on
+- [Your ego lite browser](/connect/ego-lite/), your own ego lite with its sign-ins, off until you turn it on
 - [Nod's browser](/use/browser/)
 - [Workspace](/use/workspace/)
 - [Local files](/connect/local-files/)

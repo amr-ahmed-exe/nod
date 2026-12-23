@@ -46,7 +46,7 @@ Nod refuses its own data folder, a folder you keep it out of, hidden and secret 
 
 OpenCode uses `opencode/deepseek-v4.1-flash-free` unless you name another, as in "use `opencode/big-pickle`". `opencode models` lists them. Antigravity uses its own setting unless you name a model.
 
-Nod reaches OpenCode's free models only by running OpenCode. They are not a model provider in Nod, and Nod never calls their address.
+Nod reaches OpenCode's free models only by running OpenCode, and never calls their address itself. To talk to them directly instead of delegating a job, see [Chat with OpenCode](/connect/models/#chat-with-opencode). That is a separate connection with its own rules: it can use only Nod's browser tools, and it doesn't share data folders with delegated jobs.
 
 ## What the tool can see
 

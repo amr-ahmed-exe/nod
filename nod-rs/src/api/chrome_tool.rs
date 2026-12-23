@@ -378,7 +378,7 @@ fn public_address(raw: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(&with_scheme)
         .map_err(|_| format!("'{}' is not a web address.", screen(raw)))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("Your Chrome browser opens only http and https addresses.".to_string());
+        return Err("Only http and https addresses are opened in your browser.".to_string());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("An address with a user name or password in it is not opened.".to_string());
@@ -417,16 +417,19 @@ fn host_of(address: &url::Url) -> String {
     address.host_str().unwrap_or_default().to_ascii_lowercase()
 }
 
-fn checked_address(env: &Env, raw: &str) -> Result<url::Url, String> {
+pub(super) fn checked_address(
+    store: &Store,
+    dns: &dyn DnsResolver,
+    raw: &str,
+) -> Result<url::Url, String> {
     let parsed = public_address(raw)?;
     let host = host_of(&parsed);
-    if let Some(reason) = kept_out(env.store, &host) {
+    if let Some(reason) = kept_out(store, &host) {
         return Err(reason);
     }
     if let Some(url::Host::Domain(name)) = parsed.host() {
         let port = parsed.port_or_known_default().unwrap_or(443);
-        let addresses = env
-            .dns
+        let addresses = dns
             .resolve(name, port)
             .map_err(|_| format!("Nod could not look up {host}."))?;
         if addresses.is_empty() || addresses.iter().any(|address| is_disallowed_ip(*address)) {
@@ -687,7 +690,7 @@ fn open_or_navigate(env: &Env, thread: &str, args: &Args) -> ToolExecResult {
     let Some(raw) = args.url.as_deref() else {
         return failure("Give the address to open in url.");
     };
-    let address = match checked_address(env, raw) {
+    let address = match checked_address(env.store, env.dns, raw) {
         Ok(address) => address,
         Err(error) => return failure(error),
     };
@@ -1018,7 +1021,7 @@ fn note_moved(outcome: &mut Result<Value, String>) {
 }
 
 fn execute_open(env: &Env, thread: &str, action: &Value, op: &str) -> Result<Value, String> {
-    let address = checked_address(env, &text(action, "url"))?;
+    let address = checked_address(env.store, env.dns, &text(action, "url"))?;
     let mut request = json!({ "url": address.as_str() });
     if op == "navigate" {
         request["tabId"] = action["tabId"].clone();
