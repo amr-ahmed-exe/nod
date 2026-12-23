@@ -10,11 +10,13 @@ path = "src/main.rs"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tao", "dep:wry"]
+desktop = ["dep:tao", "dep:wry", "dep:nod-link", "dep:tokio"]
 
 [dependencies]
 wry = { version = "0.57", optional = true }
 tao = { version = "0.37", optional = true }
+nod-link = { path = "../link", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }
 tiny_http = "0.12"
 mime_guess = "2.0"
 serde = { version = "1", features = ["derive"] }
