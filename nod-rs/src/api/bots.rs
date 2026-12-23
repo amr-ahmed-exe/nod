@@ -159,7 +159,11 @@ fn skill_for_tool(tool: &str) -> Option<&'static str> {
         "schedule_list" | "schedule_create" | "schedule_delete" | "schedule_update"
         | "schedule_pause" | "schedule_resume" => Some("schedules"),
         "memory_find" | "memory_read" | "history_search" | "skills" => Some("memory"),
-        other if other.starts_with("workspace_") || other.starts_with("local_files_") => {
+        other
+            if other == super::cli_delegate::NAME
+                || other.starts_with("workspace_")
+                || other.starts_with("local_files_") =>
+        {
             Some("files")
         }
         _ => None,

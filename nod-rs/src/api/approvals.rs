@@ -525,16 +525,25 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
             Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
             Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
         };
-    if super::workspace_command::is_plan(receipt.action()) {
+    let delegated = receipt.kind() == super::cli_delegate::KIND;
+    if delegated || super::workspace_command::is_plan(receipt.action()) {
         let id = receipt.id().to_string();
-        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action()));
-        super::workspace_command::start_plan(
+        let said = if delegated {
+            "chat.delegation_finished"
+        } else {
+            "chat.commands_finished"
+        };
+        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action(), said));
+        let (store, live) = (
             std::sync::Arc::clone(ctx.store),
             std::sync::Arc::clone(ctx.live),
-            std::sync::Arc::clone(ctx.runtime),
-            receipt,
-            after,
         );
+        if delegated {
+            super::cli_delegate::start(store, live, receipt, after);
+        } else {
+            let runtime = std::sync::Arc::clone(ctx.runtime);
+            super::workspace_command::start_plan(store, live, runtime, receipt, after);
+        }
         ctx.refresh();
         return ctx
             .store
@@ -550,7 +559,12 @@ fn from_chat(ctx: &Ctx) -> bool {
     ctx.path == "/api/messages" || ctx.path == "/api/group/messages"
 }
 
-fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send> {
+fn continuation(
+    ctx: &Ctx,
+    id: &str,
+    action: &Value,
+    said: &'static str,
+) -> Box<dyn FnOnce() + Send> {
     let store = std::sync::Arc::clone(ctx.store);
     let live = std::sync::Arc::clone(ctx.live);
     let runtime = std::sync::Arc::clone(ctx.runtime);
@@ -564,7 +578,7 @@ fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send>
         }
     }
     Box::new(move || {
-        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots);
+        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots, said);
     })
 }
 

@@ -34,6 +34,39 @@ fn set_thread_activity(live: &Live, thread_id: &str, items: Vec<Value>) {
     live.broadcast(&json!({ "type": "activity", "items": items }));
 }
 
+pub(super) fn show_working(
+    live: &Live,
+    thread_id: &str,
+    id: &str,
+    title: &str,
+    step: &str,
+    since: &str,
+) {
+    if thread_activity(thread_id).is_empty() {
+        set_thread_activity(
+            live,
+            thread_id,
+            vec![json!({
+                "turnId": id,
+                "taskId": Value::Null,
+                "title": title,
+                "step": step,
+                "since": since,
+                "recent": [],
+            })],
+        );
+    }
+}
+
+pub(super) fn clear_working(live: &Live, thread_id: &str, id: &str) {
+    if thread_activity(thread_id)
+        .iter()
+        .all(|item| item["turnId"] == json!(id))
+    {
+        set_thread_activity(live, thread_id, Vec::new());
+    }
+}
+
 fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
     let mut shown = thread_activity(thread_id);
     for item in shown
@@ -190,6 +223,7 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
 
 pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
     super::chrome_tool::stop_thread(thread);
+    super::cli_delegate::stop_thread(thread);
     let waiting = ["queued".to_string(), "running".to_string()];
     let mut open = store.matching_field("turns", "status", &waiting);
     let mut stopping: Vec<String> = Vec::new();
@@ -669,9 +703,10 @@ pub(super) fn continue_after_run(
     thread: &str,
     approval: &str,
     bots: &Value,
+    said: &str,
 ) {
     let mut body = json!({
-        "text": owner_language::of_thread(store, thread).say("chat.commands_finished", &[]),
+        "text": owner_language::of_thread(store, thread).say(said, &[]),
         "threadId": thread,
         "approvalAnswer": { "approvalId": approval, "approved": true, "finished": true }
     });
@@ -3395,6 +3430,9 @@ pub fn build_turn_tools_focused(
     if super::chrome_tool::offered_to(store, owner_started) {
         specs.push(super::chrome_tool::spec());
     }
+    if super::cli_delegate::offered(store, owner_started) {
+        specs.push(super::cli_delegate::spec());
+    }
 
     if owner_started && super::local_files::tool_available(store) {
         specs.push(crate::llm::ToolSpec {
@@ -4778,6 +4816,14 @@ where
                 is_error: false,
             }
         }
+        super::cli_delegate::NAME => super::cli_delegate::tool(
+            store,
+            thread,
+            owner_started && !phone,
+            is_schedule_run,
+            &plain_prompt,
+            &req.arguments,
+        ),
         "chrome" => super::chrome_tool::run_in_chat(
             store,
             thread,

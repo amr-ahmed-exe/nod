@@ -266,6 +266,15 @@ pub fn chrome_step_gate(owner_started: bool, scheduled: bool, action: &str) -> G
     }
 }
 
+pub fn delegation_gate(owner_started: bool, scheduled: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "A job is delegated to a tool on the computer only in work the owner started in the Nod app. A schedule, task, chat app message or another bot cannot do it. Ask the owner in chat.".to_string(),
+        );
+    }
+    Gate::Ask
+}
+
 pub struct CommandRequest {
     pub owner_started: bool,
     pub scheduled: bool,

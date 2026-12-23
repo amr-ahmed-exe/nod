@@ -806,6 +806,118 @@ fn shown(value: &str) -> String {
     value.chars().take(160).collect()
 }
 
+pub(super) fn working_folder(
+    store: &crate::db::Store,
+    requested: &str,
+    owner_words: &str,
+) -> Result<PathBuf, String> {
+    let home = home_directory().ok_or("Nod could not find your user folder.")?;
+    let roots = if tool_available(store) {
+        allowed_roots()
+    } else {
+        Vec::new()
+    };
+    let keep_out: Vec<PathBuf> = kept_out_paths(store, crate::api::OWNER)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    checked_working_folder(
+        &roots,
+        &keep_out,
+        &crate::db::data_directory(),
+        &home,
+        requested,
+        owner_words,
+    )
+}
+
+fn checked_working_folder(
+    roots: &[PathBuf],
+    keep_out: &[PathBuf],
+    data: &Path,
+    home: &Path,
+    requested: &str,
+    owner_words: &str,
+) -> Result<PathBuf, String> {
+    let requested = requested.trim();
+    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
+        return Err("That path is not valid.".to_string());
+    }
+    let expanded = expand_home(home, requested);
+    if !expanded.is_absolute()
+        || expanded
+            .components()
+            .any(|part| part == Component::ParentDir)
+    {
+        return Err("Use the full folder path.".to_string());
+    }
+    let folder = expanded
+        .canonicalize()
+        .map_err(|_| format!("The folder {requested} does not exist."))?;
+    if !folder.is_dir() {
+        return Err(format!("{requested} is not a folder."));
+    }
+    let overlaps = |other: &Path| {
+        let other = canonical_or(other);
+        inside(&folder, &other) || inside(&other, &folder)
+    };
+    if overlaps(data) {
+        return Err(
+            "That folder holds Nod's own data, so no tool is run there. Name a folder inside it that is yours."
+                .to_string(),
+        );
+    }
+    if keep_out.iter().any(|kept| overlaps(kept)) {
+        return Err("The owner keeps Nod out of that folder.".to_string());
+    }
+    if inside(&canonical_or(home), &folder) {
+        return Err("That folder is too wide. Name a folder inside your user folder.".to_string());
+    }
+    if folder.components().any(|part| match part {
+        Component::Normal(name) => name.to_str().is_some_and(is_secret_component),
+        _ => false,
+    }) {
+        return Err("Access to sensitive files is blocked.".to_string());
+    }
+    let allowed = roots
+        .iter()
+        .any(|root| inside(&folder, &canonical_or(root)))
+        || names_folder(owner_words, requested)
+        || names_folder(owner_words, &expanded.to_string_lossy());
+    if !allowed {
+        return Err(
+            "That folder is not one of the allowed local folders and your message does not name it. Write its full path in your message, or turn on local files and use a folder in Desktop, Documents or Downloads."
+                .to_string(),
+        );
+    }
+    Ok(PathBuf::from(shown_path(&folder)))
+}
+
+fn names_folder(words: &str, path: &str) -> bool {
+    let plain = |text: &str| text.replace('\\', "/").to_lowercase();
+    let words = plain(words);
+    let path = plain(path);
+    let path = path.trim_end_matches('/');
+    if !path.contains('/') {
+        return false;
+    }
+    let ends = |rest: &str| {
+        let mut next = rest.chars();
+        match next.next() {
+            None => true,
+            Some('.' | '/') => next.next().is_none_or(char::is_whitespace),
+            Some(found) => found.is_whitespace() || "\"'`),;:!?\u{60c}\u{61f}".contains(found),
+        }
+    };
+    words.match_indices(path).any(|(at, _)| {
+        words[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !before.is_alphanumeric() && before != '/')
+            && ends(&words[at + path.len()..])
+    })
+}
+
 pub fn tool_available(store: &crate::db::Store) -> bool {
     crate::runtime::mode::server_runtime().is_none()
         && preferences_state(store)
@@ -3164,6 +3276,44 @@ mod tests {
     use crate::db::Store;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_delegated_tool_works_only_in_an_allowed_folder_or_one_the_owner_named() {
+        let tree = Home::new();
+        let shown = |path: &Path| path.display().to_string();
+        let check = |folder: &Path, words: &str| {
+            checked_working_folder(
+                &tree.roots,
+                &tree.keep_out,
+                &tree.data,
+                &tree.home,
+                &shown(folder),
+                words,
+            )
+        };
+        let inside_root = tree.home.join("Downloads").join("job");
+        let elsewhere = tree.home.join("other").join("project");
+        for folder in [&inside_root, &elsewhere] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        assert!(check(&inside_root, "").is_ok());
+        assert!(
+            check(&elsewhere, "")
+                .unwrap_err()
+                .contains("does not name it")
+        );
+        let named = format!("delegate this in {}, please", shown(&elsewhere));
+        assert!(check(&elsewhere, &named).is_ok());
+        assert!(check(&elsewhere.parent().unwrap().join("."), &named).is_err());
+        let longer = format!("use {}-old", shown(&elsewhere));
+        assert!(check(&elsewhere, &longer).is_err());
+        for refused in [&tree.data, &tree.keep_out[0], &tree.home, &tree.base] {
+            let words = format!("work in {}", shown(refused));
+            assert!(check(refused, &words).is_err(), "{}", shown(refused));
+        }
+        assert!(check(Path::new("project"), "work in project").is_err());
+        fs::remove_dir_all(&tree.base).unwrap();
+    }
 
     struct Home {
         base: PathBuf,
