@@ -173,48 +173,12 @@
     padding: 16px;
   }
 }
-.statement-summary {
-  color: var(--color-text-tertiary);
-  font-size: 24px;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  text-wrap: pretty;
-}
-.statement-summary b {
-  color: var(--color-text);
-  font-weight: 500;
-}
 .statement {
   display: grid;
   gap: 16px;
   justify-items: start;
 }
-.statement-pop-positioner {
-  z-index: 60;
-}
-.statement-pop {
-  z-index: 60;
-  display: grid;
-  gap: 12px;
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  padding: 16px;
-  border: 1px solid var(--color-border-secondary);
-  border-radius: var(--card-radius);
-  background: var(--color-bg-overlay);
-  box-shadow: var(--shadow-menu);
-}
-.statement-pop small {
-  color: var(--color-text-tertiary);
-  font-size: 12px;
-  line-height: 1.5;
-}
 .statement-empty {
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
-}
-@media (max-width: 640px) {
-  .statement-summary {
-    font-size: 20px;
-  }
 }

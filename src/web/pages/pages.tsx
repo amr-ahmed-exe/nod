@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 import {
   pageTitleLength,
   type PageFile,
@@ -9,6 +16,7 @@ import {
 import { ActionMenu, ActionMenuItem } from '../components/action-menu';
 import { useArtifactDrawer } from '../components/artifact-context';
 import { ArtifactWorkspace } from '../components/artifact-workspace';
+import { PageHeader } from '../components/page-title';
 import { FileGlyph } from '../components/attachment-glyph';
 import type { ImagePreview } from '../components/attachment-images';
 import { Ellipsis, LayoutDashboard } from '../components/icons';
@@ -374,7 +382,7 @@ function OpenedPage({ requested, available }: { requested: string | null; availa
   return null;
 }
 
-export function Pages() {
+export function Pages({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDivElement> }) {
   const { data, error, refresh } = usePageData<PageView[]>('/api/pages');
   const requested = useSyncExternalStore(subscribeLocation, pageParameter);
   const [expanded, setExpanded] = useState(false);
@@ -409,7 +417,13 @@ export function Pages() {
     <ArtifactWorkspace files={files} className="artifacts-workspace">
       <OpenedPage requested={requested} available={files.some((file) => file.id === requested)} />
       <div className="artifacts-scroll">
-        <div className="content-page secondary-page artifacts-page" data-analytics-private>
+        <PageHeader path="/artifacts" large />
+        <div
+          className="content-page secondary-page artifacts-page"
+          data-analytics-private
+          {...panel}
+        >
+          {tabs}
           {error && (
             <>
               <Notice>Your pages could not be loaded. {error}</Notice>

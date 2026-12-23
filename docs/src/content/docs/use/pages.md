@@ -9,7 +9,7 @@ sidebar:
 Pages are part of [mohamed0s/nod](https://github.com/mohamed0s/nod), a fork of Nod. Nod from n8n doesn't have them.
 :::
 
-**Artifacts** in the sidebar has two tabs. **Files** lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. **Pages** keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to.
+**Artifacts** in the sidebar has two tabs. **Files** lists every file Nod published and has search, sorting, a grid or list layout, a filter by type, a preview panel, kept versions and delete. Selecting a file opens it over the whole page, **Show artifacts** in its toolbar keeps it in a side panel, and **⋯** on a card holds **Delete**. **Pages** keeps HTML pages Nod made for you, such as a tracker it refreshes every morning, a dashboard or a report you'll come back to.
 
 In the desktop app, a file's download button saves it to your Downloads folder and names the saved file, with **Open** and **Show in folder**. See [Saving and opening files](/deploy/desktop-app/#saving-and-opening-files).
 

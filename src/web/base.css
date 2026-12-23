@@ -13,8 +13,6 @@
   --shell-heading-height: 44px;
   font-optical-sizing: auto;
   font-feature-settings: 'liga' 1;
-}
-:root:not([data-desktop='true']) {
   -webkit-font-smoothing: antialiased;
 }
 * {
