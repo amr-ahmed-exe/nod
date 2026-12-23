@@ -49,7 +49,7 @@ export type ModelProvider = (typeof apiKeyConnectionProviders)[number] | 'bifros
 export const usesServerAddress = (provider: ModelProvider) =>
   provider === 'compatible' || provider === 'bifrost';
 export type ModelMethod = 'api_key' | 'subscription' | 'oauth';
-export type SignInModelProvider = 'anthropic';
+export type SignInModelProvider = 'openai' | 'anthropic';
 export type ModelEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export const openAIRegions = {

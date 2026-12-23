@@ -124,26 +124,32 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         if ctx.body.get("provider").and_then(Value::as_str) == Some("anthropic") {
             return Some(super::claude_plan::start(ctx));
         }
+        if ctx.body.get("provider").and_then(Value::as_str) == Some("openai") {
+            return Some(super::chatgpt_plan::start(ctx));
+        }
         return Some(Reply::error(
             501,
             "Subscription sign-in is not available in the native build. Add an API key instead.",
         ));
     }
     if method == "POST" && path == "/api/models/oauth/complete" {
-        return Some(Reply::error(
-            501,
-            "This sign-in finishes in the Claude Code window, not with a pasted link.",
-        ));
+        return Some(super::chatgpt_plan::complete(ctx));
     }
     if method == "GET"
         && let Some(attempt) = path.strip_prefix("/api/models/oauth/status/")
     {
-        return Some(super::claude_plan::status(attempt));
+        return Some(
+            super::chatgpt_plan::status(attempt)
+                .unwrap_or_else(|| super::claude_plan::status(attempt)),
+        );
     }
     if method == "DELETE"
         && let Some(attempt) = path.strip_prefix("/api/models/oauth/")
     {
-        return Some(super::claude_plan::cancel(ctx, attempt));
+        return Some(
+            super::chatgpt_plan::cancel(ctx, attempt)
+                .unwrap_or_else(|| super::claude_plan::cancel(ctx, attempt)),
+        );
     }
     if let Some(rest) = path.strip_prefix("/api/models/connections/") {
         return Some(connection_action(ctx, rest));
@@ -217,7 +223,7 @@ fn model_required() -> Reply {
     )
 }
 
-fn selection_works(state: &Value) -> bool {
+pub(super) fn selection_works(state: &Value) -> bool {
     let Some(selected) = state
         .pointer("/selection/connectionId")
         .and_then(Value::as_str)
@@ -595,7 +601,7 @@ fn model_routes(ctx: &Ctx) -> Reply {
     save_models(ctx, &state)
 }
 
-fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
+pub(super) fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
     let mut item = json!({
         "id": choice.id,
         "name": choice.name,
@@ -693,6 +699,7 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
 
     match (ctx.method, action) {
         ("DELETE", None) => {
+            super::chatgpt_plan::forget(ctx.store, &id);
             let kept: Vec<Value> = connections
                 .into_iter()
                 .filter(|item| item.get("id").and_then(Value::as_str) != Some(id.as_str()))
@@ -721,6 +728,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
         ("PUT", Some("pricing")) => model_pricing(ctx, state, &connection),
         ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
             super::claude_plan::refresh(ctx, &id, &connection)
+        }
+        ("POST", Some("refresh")) if super::chatgpt_plan::is_plan_connection(&connection) => {
+            super::chatgpt_plan::refresh(ctx, &id)
         }
         ("POST", Some("refresh")) => {
             let provider = crate::api::text(&connection, "provider");

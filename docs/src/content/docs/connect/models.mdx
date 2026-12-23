@@ -22,7 +22,7 @@ Select **Add** beside **Providers**, then search for a service. Regional and tok
 | Connection                         | Setup                                                     | Initial choice                       |
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Hydrogen, medium effort     |
-| OpenAI                             | API key                                                   | GPT-6.2 Sol, high effort             |
+| OpenAI / ChatGPT                   | API key, or ChatGPT sign-in                               | GPT-6.2 Sol (medium with ChatGPT)    |
 | Anthropic                          | API key, or Claude Code sign-in in the desktop app        | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key                                                   | GPT-6.1 Sol, high effort             |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
@@ -39,7 +39,7 @@ When an account model list is available, Nod loads it. For services with only a 
 
 You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Hydrogen is unavailable.
 
-New OpenAI connections prefer GPT-6.2 Sol when OpenAI lists it for your account, and GPT-6.1 Sol otherwise. Other supported models remain available in the picker.
+New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for your account. Otherwise, OpenAI API connections prefer GPT-6.1 Sol, and ChatGPT connections prefer GPT-6 Sol. Other supported models remain available in the picker.
 
 :::note[Google API access]
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Hydrogen, which works on Google's free and paid tiers, within your project's quotas. Gemini 4 Carbon and Neon need paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
@@ -47,7 +47,7 @@ Create a Gemini API key with your Google account in AI Studio. Nod recommends Ge
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
 
-This build has no ChatGPT or OpenRouter sign-in. Connect OpenAI and OpenRouter with an API key. The only subscription sign-in is the Claude plan, in the desktop app.
+This build has no OpenRouter sign-in. Connect OpenRouter with an API key. Two subscriptions can sign in: a ChatGPT plan, and a Claude plan in the desktop app.
 
 Claude plan sign-in is experimental. It runs through your own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
@@ -59,7 +59,7 @@ If a key has a recognizable format for a different provider, Nod shows the misma
 
 In **Settings > Models**, select the model beside **Chat** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image and thinking icons identify each model's capabilities; hover over an icon for its label. A model that reads images shows an image icon, a text-only model shows a text icon, and a dimmed image icon means Nod doesn't know yet; see [Images](#images). Models that can't chat, such as embedding, reranking, decision, classifier and speech models, aren't offered as your model or a backup, and the server refuses them with the kind of model they are. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
 
-Each provider shows **Connected** beside it. The **…** menu at the end of its row holds the actions for each of its accounts, such as **Remove**. To add another account, select **Add** beside **Providers** and choose the same provider. A provider with a connection that has a problem shows **Needs attention** in place of **Connected**, and **Models** in the Settings menu shows a dot. When Nod has the service's reason, it shows under the provider's name, with the account's name when the provider has more than one. If a connection stops working, **Reconnect** restores a Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
+Each provider shows **Connected** beside it. The **…** menu at the end of its row holds the actions for each of its accounts, such as **Remove**. To add another account, select **Add** beside **Providers** and choose the same provider. A provider with a connection that has a problem shows **Needs attention** in place of **Connected**, and **Models** in the Settings menu shows a dot. When Nod has the service's reason, it shows under the provider's name, with the account's name when the provider has more than one. If a connection stops working, **Reconnect** restores a ChatGPT or Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
 
 Select **Reload models** in a provider’s **…** menu to load its current model list and controls. If the saved effort is no longer supported, Nod uses a supported effort for the same model. This also applies when you save the connection again. Reload an existing Ollama connection after an update to use its current thinking controls.
 
@@ -93,6 +93,25 @@ For a project with EU data residency, choose **Europe (EEA + Switzerland)**. Nod
 Each connection keeps its own region. Nod does not switch regions after a failed request. Regional model and feature availability depends on your OpenAI project. See [OpenAI data residency](https://developers.openai.com/api/docs/guides/your-data#data-residency-controls).
 
 For GPT-6.2 Sol and Astra, Nod's estimates include OpenAI's [10% surcharge for regional API processing](https://developers.openai.com/api/docs/pricing).
+
+</TabItem>
+<TabItem label="ChatGPT">
+
+<Steps>
+
+1. Choose **OpenAI**, then **Sign in with ChatGPT**.
+2. Sign in to ChatGPT in the browser that opens, and allow Nod to use your ChatGPT plan.
+3. Return to Nod. If the browser ends on a page that doesn't load, copy its full address into **Callback URL** and select **Complete sign-in**.
+
+</Steps>
+
+Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source and locally hosted apps. Requests go to the OpenAI API and use your plan's included usage. Nod never sees your password. ChatGPT lists Nod under [Settings → Usage](https://chatgpt.com/settings/usage), where you can see and limit its usage or disconnect it. It needs ChatGPT Plus or Pro. On other plans, OpenAI's consent page says a required permission isn't available, and the sign-in fails. In a workspace your organization manages, an admin has to allow third-party apps first, or OpenAI says your organization hasn't enabled access for this app. Otherwise, connect an OpenAI API key instead.
+
+ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another free port when `1455` is in use or reserved. It accepts one answer and closes after you finish, cancel, or wait 10 minutes. When connecting to a remote server, the final browser address may not load on your device. Copy that full address into **Callback URL** in Nod and select **Complete sign-in**. The server checks the sign-in and stores the connection; you do not need to expose that port publicly.
+
+This sign-in has not yet been tried with a real ChatGPT account in this build.
+
+Nod renews the sign-in on its own. If OpenAI refuses to renew it, the connection shows **Needs attention**; select **Reconnect** and sign in to the same account.
 
 </TabItem>
 <TabItem label="Anthropic">
@@ -358,7 +377,7 @@ flowchart LR
   server -. no key .-> sandbox
 ```
 
-Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
+Saved keys, ChatGPT sign-ins, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
 
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
 - Each key goes only to its own service: the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.

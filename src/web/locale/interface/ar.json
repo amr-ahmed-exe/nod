@@ -795,7 +795,7 @@
   "models.use_a": "استخدم token بصلاحيات Workers AI Read وEdit.",
   "common.token": "إعداد الـ token",
   "models.use_a_2": "استخدم token بصلاحيات AI Gateway Read وRun. وضيف Read للـ tokens المعمولة من الـ gateway.",
-  "models.gpt": "GPT بمفتاح OpenAI API",
+  "models.gpt": "اشتراك ChatGPT Plus أو Pro، أو مفتاح API",
   "models.claude_2": "خطة Claude Pro أو Max عن طريق Claude Code، أو مفتاح API",
   "models.claude": "Claude بمفتاح Anthropic API",
   "models.gemini": "Gemini بمفتاح AI Studio · فيه استخدام مجاني",

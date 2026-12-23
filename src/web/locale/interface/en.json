@@ -783,7 +783,7 @@
   "models.use_a": "Use a token with Workers AI Read and Edit permissions.",
   "common.token": "Token setup",
   "models.use_a_2": "Use a token with AI Gateway Read and Run permissions. Add Read to tokens created from the gateway.",
-  "models.gpt": "GPT with an OpenAI API key",
+  "models.gpt": "ChatGPT Plus or Pro plan, or an API key",
   "models.claude_2": "Claude Pro or Max plan through Claude Code, or an API key",
   "models.claude": "Claude with an Anthropic API key",
   "models.gemini": "Gemini with an AI Studio key · Free tier available",

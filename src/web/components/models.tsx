@@ -79,6 +79,8 @@ import {
 } from '../hooks/use-models';
 import { usePageData } from '../hooks/use-page-data';
 import { SearchPicker } from './search-picker';
+import { BrowserSignIn } from './browser-sign-in';
+import { useOnboardingText } from '../pages/onboarding/text';
 import { SettingRow } from './setting-row';
 import { openWork } from '../lib/open-work';
 import { ChatBots } from '../lib/bots';
@@ -773,10 +775,22 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const [discard, setDiscard] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const signInText = useOnboardingText();
   const flow = useModelSignIn(models, () => {
     resetForm(false);
     setPanel(null);
   });
+  const cancelSignIn = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={flow.pending || models.busy}
+      onClick={() => void flow.cancel()}
+    >
+      {uiText('common.cancel_6')}
+    </Button>
+  );
   const keyProvider = panel?.type === 'connect' ? panel.provider : null;
   const busy = models.busy || flow.pending || !!flow.signIn;
   const formDirty = Boolean(
@@ -1169,7 +1183,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       void flow.connect(panel.provider as SignInModelProvider, panel.connectionId)
                     }
                   >
-                    {panel.connectionId ? uiText('common.reconnect') : uiText('models.sign_in_2')}
+                    {panel.connectionId
+                      ? uiText('common.reconnect')
+                      : panel.provider === 'openai'
+                        ? signInText('brain.sign_in_chatgpt')
+                        : uiText('models.sign_in_2')}
                   </Button>
                   <Button
                     type="button"
@@ -1273,18 +1291,16 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {flow.signIn && (
             <div className="model-sign-in">
-              <p>{uiText('models.connecting')}</p>
-              <div className="model-service-actions">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={flow.pending || models.busy}
-                  onClick={() => void flow.cancel()}
-                >
-                  {uiText('common.cancel_6')}
-                </Button>
-              </div>
+              {flow.signIn.url ? (
+                <BrowserSignIn flow={flow} disabled={models.busy}>
+                  {cancelSignIn}
+                </BrowserSignIn>
+              ) : (
+                <>
+                  <p>{uiText('models.connecting')}</p>
+                  <div className="model-service-actions">{cancelSignIn}</div>
+                </>
+              )}
             </div>
           )}
           {models.error && !(panel?.type === 'connect' && keyForm && !flow.signIn && keyError) && (

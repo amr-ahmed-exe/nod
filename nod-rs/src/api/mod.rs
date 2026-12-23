@@ -20,6 +20,7 @@ mod browser_texts;
 mod card_text;
 pub mod channels;
 pub mod chat;
+pub mod chatgpt_plan;
 pub mod chrome_browser;
 mod chrome_redact;
 pub mod chrome_tool;

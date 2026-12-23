@@ -56,6 +56,7 @@ import type { StepProps } from '..';
 import { Rise } from '../../../components/motion';
 import { Bubble, Footer, Messages, useReveal, type RevealStep } from '../motion';
 import { useOnboardingText } from '../text';
+import { BrowserSignIn } from '../../../components/browser-sign-in';
 
 const sequence: RevealStep[] = [{ typing: 450 }, { wait: 200 }, { wait: 300 }];
 
@@ -268,13 +269,24 @@ function ConnectButton({
 
 function Waiting({ c }: { c: Connect }) {
   const t = useOnboardingText();
+  const cancel = (
+    <Button variant="ghost" size="sm" disabled={c.locked} onClick={() => void c.flow.cancel()}>
+      {t('cancel')}
+    </Button>
+  );
   return (
     <div className="ob-brain-status">
       <Spinner />
-      <p className="ob-brain-wait">{t('brain.waiting')}</p>
-      <Button variant="ghost" size="sm" disabled={c.locked} onClick={() => void c.flow.cancel()}>
-        {t('cancel')}
-      </Button>
+      {c.flow.signIn?.url ? (
+        <BrowserSignIn flow={c.flow} disabled={c.models.busy}>
+          {cancel}
+        </BrowserSignIn>
+      ) : (
+        <>
+          <p className="ob-brain-wait">{t('brain.waiting')}</p>
+          {cancel}
+        </>
+      )}
       <Problem>{c.models.error}</Problem>
     </div>
   );
@@ -443,9 +455,11 @@ function SignInFirst({ c, provider }: { c: Connect; provider: SignInModelProvide
       <div className="ob-brain-oauth">
         <Button disabled={c.locked} autoFocus onClick={() => c.signIn(provider)}>
           <Logo provider={provider} size={18} />
-          {t('brain.sign_in_claude')}
+          {t(provider === 'openai' ? 'brain.sign_in_chatgpt' : 'brain.sign_in_claude')}
         </Button>
-        <p className="ob-brain-note">{t('brain.sign_in_note')}</p>
+        <p className="ob-brain-note">
+          {t(provider === 'openai' ? 'brain.sign_in_chatgpt_note' : 'brain.sign_in_note')}
+        </p>
       </div>
       <Problem>{c.models.error}</Problem>
       {key ? (
@@ -735,7 +749,9 @@ export function Brain({ arrived, onNext, onBack }: StepProps) {
                 <span className="ob-brain-provider-name">
                   {named(item)}
                   {!existing && offersModelSignIn(item.provider) && (
-                    <span className="ob-brain-provider-hint">{t('brain.claude_hint')}</span>
+                    <span className="ob-brain-provider-hint">
+                      {t(item.provider === 'openai' ? 'brain.chatgpt_hint' : 'brain.claude_hint')}
+                    </span>
                   )}
                 </span>
                 {existing && (
