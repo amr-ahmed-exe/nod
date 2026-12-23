@@ -135,7 +135,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
 - A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
-- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod turns its tools off through its settings; it can't prove what the program does beyond them.
+- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod's settings make it ask before any of its own tools acts, and Nod refuses each request; Nod can't prove what the program does beyond those settings.
 - A page's own scripts are not covered by Nod's URL check. Treat a public page as code from a stranger.
 - Browser approval binds to the page and control Nod saw. A deceptive site can change what the control does through page scripts after the check, or show different text on the card than it shows you.
 - A command the owner asked for can do anything the workspace user can do. The check is membership in your latest message, not a judgement that the command is safe.
