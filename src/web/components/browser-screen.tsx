@@ -22,7 +22,7 @@ export function BrowserScreen({
   onStopped,
 }: {
   data: { currentBrowser?: CurrentBrowser | null } | null;
-  onStopped(browserId: string): void;
+  onStopped?(browserId: string): void;
 }) {
   const browserId = data?.currentBrowser?.browserId;
   const activity = useRef(data?.currentBrowser?.lastActivityAt);
@@ -152,7 +152,8 @@ export function BrowserScreen({
                 {uiText('browser.again')}
               </Button>
             )}
-            {browserId &&
+            {onStopped &&
+              browserId &&
               data?.currentBrowser?.browserId === browserId &&
               data.currentBrowser.status === 'running' && (
                 <Button

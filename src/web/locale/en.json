@@ -82,6 +82,7 @@
   "handoff.return": "Return to Nod",
   "handoff.returning": "Returning…",
   "handoff.larger": "Nod's browser is open in a larger view.",
+  "handoff.beside": "Nod's browser is open beside the chat.",
   "setup.runtime_preparing": "Preparing your private computer in the background",
   "setup.runtime_left": { "one": "about {count} min left", "other": "about {count} min left" },
   "setup.runtime_ready": "Your private computer is ready",

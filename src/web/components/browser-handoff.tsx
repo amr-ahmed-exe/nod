@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Keyboard, LockKeyhole, Maximize2, Minimize2, RotateCw } from './icons';
 import type { BrowserHandoffInput } from '../../shared/browser-handoff';
@@ -8,6 +8,7 @@ import { analyticsForCurrentSession } from '../lib/analytics';
 import { isPrimaryModifier } from '../lib/navigation';
 import { chatText, useChatLanguage } from '../lib/chat-language';
 import { BrandMark } from './brand';
+import { HandoffDock } from './handoff-dock';
 import { Button, Loading } from './ui';
 
 const namedKeys = new Set([
@@ -46,6 +47,11 @@ async function post<T = unknown>(path: string, body: unknown, signal?: AbortSign
       throw new Error(timeoutText);
     throw error;
   }
+}
+
+function watchVisibility(change: () => void) {
+  document.addEventListener('visibilitychange', change);
+  return () => document.removeEventListener('visibilitychange', change);
 }
 
 function withBrand(text: string) {
@@ -110,6 +116,14 @@ export function BrowserHandoff({
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
   const unavailable = failures >= 3;
+  const dock = useContext(HandoffDock);
+  const host = !closed && dock?.turnId === turnId ? dock.element : null;
+  const hidden = useSyncExternalStore(
+    watchVisibility,
+    () => document.hidden,
+    () => false,
+  );
+  const asleep = Boolean(host) && hidden;
 
   function clearPasteFallback() {
     pasteToken.current += 1;
@@ -496,6 +510,7 @@ export function BrowserHandoff({
       current = '';
     };
     setLive(false);
+    if (asleep) return;
     setShown(false);
     pressed.current = null;
     setOrigin(undefined);
@@ -559,11 +574,11 @@ export function BrowserHandoff({
       controller.abort();
       release();
     };
-  }, [turnId, attempt, closed, expanded, unavailable]);
+  }, [turnId, attempt, closed, expanded, unavailable, asleep]);
 
   useEffect(() => {
     const element = dialog.current;
-    if (!shown || !element || revealed.has(turnId)) return;
+    if (!shown || host || !element || revealed.has(turnId)) return;
     const reveal = () => {
       if (revealed.has(turnId) || !element.getClientRects().length) return;
       revealed.add(turnId);
@@ -579,13 +594,13 @@ export function BrowserHandoff({
     observer?.observe(element);
     reveal();
     return () => observer?.disconnect();
-  }, [shown, turnId]);
+  }, [shown, turnId, host]);
 
   useEffect(() => {
-    if (closed || live || failures >= 3) return;
+    if (closed || live || asleep || failures >= 3) return;
     const timer = window.setTimeout(() => setFailures((value) => value + 1), 15_000);
     return () => window.clearTimeout(timer);
-  }, [attempt, closed, live, failures]);
+  }, [attempt, closed, live, failures, asleep]);
 
   useEffect(() => {
     if (closed || !failures || failures >= 3) return;
@@ -648,7 +663,7 @@ export function BrowserHandoff({
       element.removeEventListener('touchcancel', touchEnd);
       element.removeEventListener('beforeinput', erase);
     };
-  }, [closed, live, expanded, loading, returning, naturalSize]);
+  }, [closed, live, expanded, loading, returning, naturalSize, host]);
 
   useEffect(() => {
     if (closed) return;
@@ -879,6 +894,15 @@ export function BrowserHandoff({
       </div>
     </div>
   );
+  if (!expanded && host)
+    return (
+      <>
+        <div className="browser-handoff browser-handoff-placeholder">
+          <span>{withBrand(t('handoff.beside'))}</span>
+        </div>
+        {createPortal(panel, host)}
+      </>
+    );
   if (!expanded) return panel;
   return (
     <>
