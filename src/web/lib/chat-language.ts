@@ -118,11 +118,12 @@ export function setInterfaceChoice(next: InterfaceChoice) {
 }
 
 export function useInterfaceLanguage(): ChatLanguage {
-  return useSyncExternalStore(
+  useSyncExternalStore(
     subscribeLanguage,
-    () => (interfaceTables[shown] ? shown : 'en'),
-    () => 'en',
+    () => `${shown}:${loaded}`,
+    () => 'en:false',
   );
+  return shown;
 }
 
 export function useInterfaceChoice(): InterfaceChoice {

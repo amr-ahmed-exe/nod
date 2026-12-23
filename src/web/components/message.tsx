@@ -433,7 +433,7 @@ export const MessageText = memo(function MessageText({
   if (!plain) formatted.current = true;
   if (plain)
     return (
-      <div className="message-text">
+      <div className="message-text" dir={textDirection(text)}>
         <p dir={textDirection(text)}>{text.trimEnd()}</p>
         {controls}
       </div>
@@ -578,7 +578,7 @@ function FormattedMessage({
   );
   return (
     <>
-      <div className="message-text">
+      <div className="message-text" dir={textDirection(text)}>
         {markdownBlocks(text).map((block, index) => (
           <MarkdownBlock
             key={index}

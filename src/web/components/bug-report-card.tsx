@@ -291,7 +291,7 @@ export function BugReportNotice({
   const [reporting, setReporting] = useState(false);
   if (reporting) return <BugReportCard draftId={draftId} title={title} summary={summary} />;
   return (
-    <section className="chat-notice" aria-label="Something broke on Nod's side">
+    <section dir="auto" className="chat-notice" aria-label="Something broke on Nod's side">
       <header className="chat-notice-header">
         <CircleAlert size={16} className="chat-notice-icon" aria-hidden="true" />
         <span className="chat-notice-title">Something broke on Nod's side.</span>

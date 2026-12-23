@@ -63,7 +63,7 @@ export function SharedMessageCard({
   });
   const mapUrl = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`;
   return (
-    <div className="shared-message-card" aria-current={selected || undefined}>
+    <div className="shared-message-card" dir="auto" aria-current={selected || undefined}>
       {location ? (
         <>
           {map ? (

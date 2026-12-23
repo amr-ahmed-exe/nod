@@ -73,7 +73,8 @@ export function textDirection(value: string | Root | Element) {
     }
   }
   count(value);
-  return score + (words && currentChatLanguage() === 'ar' ? 1 : 0) > 0 ? 'rtl' : undefined;
+  if (score + (words && currentChatLanguage() === 'ar' ? 1 : 0) > 0) return 'rtl';
+  return words ? 'ltr' : undefined;
 }
 
 export function rehypeTextDirection() {

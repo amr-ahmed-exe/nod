@@ -218,7 +218,7 @@ export function TaskNeedsYou({
     if (message.approval.fields) {
       const intro = message.approval.cardQuestion ?? message.text;
       return (
-        <div className="task-needs-you">
+        <div className="task-needs-you" dir="auto">
           {intro && (
             <div className="task-preview-question">
               <MessageText text={intro} />
@@ -236,7 +236,7 @@ export function TaskNeedsYou({
     }
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -252,7 +252,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.answerChoicesPending) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -273,7 +273,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.choiceAnswer) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -293,7 +293,7 @@ export function TaskNeedsYou({
   const canReply = Boolean(task.questionMessageId) && message !== undefined;
 
   return (
-    <div className="task-needs-you">
+    <div className="task-needs-you" dir="auto">
       {text && (
         <div className="task-preview-question">
           <MessageText text={text} />

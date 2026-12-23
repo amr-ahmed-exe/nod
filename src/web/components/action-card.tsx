@@ -22,8 +22,10 @@ export function ActionCard({
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const direction = useChatLanguage() === 'ar' ? 'rtl' : 'auto';
   return (
     <section
+      dir={direction}
       className={`action-card${settled ? ' action-card-settled' : ''}`}
       aria-label={label}
       data-analytics-private
@@ -240,6 +242,7 @@ export function ApprovalChoiceCard({
   };
   return (
     <section
+      dir="auto"
       className={`action-card choice-card${state === 'pending' && !ended ? '' : ' action-card-settled'}`}
       aria-labelledby={`${id}-question`}
       data-analytics-private
