@@ -13,12 +13,15 @@ import { pageDataCache } from '../lib/page-data-cache';
 import { saveModels } from '../hooks/use-models';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import type { ModelTarget } from './models';
+import { uiText } from '../lib/chat-language';
 
 export const workUsagePath = '/api/usage/work';
 export const kindNames: Record<WorkKind, string> = {
   chat: 'chat',
   schedule: 'schedules',
-  background: 'Nod’s own work',
+  get background() {
+    return uiText('models.nods_own_work');
+  },
 };
 
 export function modelOf(data: ModelsResponse, choice: ModelSelection | null | undefined) {
@@ -71,12 +74,18 @@ export function laneTarget(
 ): ModelTarget {
   const value = data.routes?.[lane] ?? null;
   return {
-    title: 'Model for schedules and tasks',
+    title: uiText('models.model_for_schedules_and_tasks'),
     value: value === 'light' ? value : kept(data, value),
     defaults: [
-      { value: null, label: 'Same as chat', model: data.selection },
+      { value: null, label: uiText('models.same_as_chat'), model: data.selection },
       ...(data.light
-        ? [{ value: 'light' as const, label: 'Light, picked by Nod', model: data.light }]
+        ? [
+            {
+              value: 'light' as const,
+              label: uiText('models.light_picked_by_nod'),
+              model: data.light,
+            },
+          ]
         : []),
     ],
     usage,
@@ -87,9 +96,13 @@ export function laneTarget(
 export function backupTarget(data: ModelsResponse, index: number): ModelTarget {
   const list = data.backups ?? [];
   return {
-    title: ['Backup', 'Second backup', 'Third backup'][index] ?? 'Backup',
+    title:
+      [uiText('common.backup_2'), uiText('common.second_backup'), uiText('common.third_backup')][
+        index
+      ] ?? uiText('common.backup_2'),
     value: list[index] ?? null,
-    defaults: index < list.length ? [{ value: null, label: 'None', model: null }] : [],
+    defaults:
+      index < list.length ? [{ value: null, label: uiText('common.none'), model: null }] : [],
     save: (choice) => {
       const next = [...list];
       if (choice && choice !== 'light') next[index] = choice;
@@ -105,12 +118,12 @@ export function scheduleTarget(
   usage: WorkUsage | undefined,
 ): ModelTarget {
   return {
-    title: `Model for ${schedule.title}`,
+    title: uiText('models.model_for', { title: schedule.title }),
     value: kept(data, schedule.model),
     defaults: [
       {
         value: null,
-        label: 'Same as schedules',
+        label: uiText('models.same_as_schedules'),
         model: routeModel(data, 'schedule')?.selection ?? null,
       },
     ],
@@ -134,12 +147,14 @@ export function taskTarget(
   usage: WorkUsage | undefined,
 ): ModelTarget {
   return {
-    title: `Model for ${task.title}`,
+    title: uiText('models.model_for', { title: task.title }),
     value: kept(data, task.model),
     defaults: [
       {
         value: null,
-        label: task.scheduleModel ? 'Same as its schedule' : `Same as ${kindNames[task.work]}`,
+        label: task.scheduleModel
+          ? uiText('models.same_as_its_schedule_2')
+          : uiText('models.same_as_2', { work: kindNames[task.work] }),
         model: routeModel(data, task.work, { schedule: task.scheduleModel })?.selection ?? null,
       },
     ],
@@ -156,11 +171,11 @@ export function taskTarget(
 
 export function botTarget(data: ModelsResponse, bot: Bot): ModelTarget {
   return {
-    title: `Model for ${bot.name}`,
+    title: uiText('models.model_for_2', { name: bot.name }),
     value: kept(data, bot.model),
     defaults: [],
     save: async (model) => {
-      if (!model || model === 'light') return 'Choose a model.';
+      if (!model || model === 'light') return uiText('models.choose_a_model_2');
       try {
         await api<Bot>(`/api/bots/${encodeURIComponent(bot.id)}`, {
           method: 'PATCH',

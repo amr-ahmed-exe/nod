@@ -12,6 +12,7 @@ import { pageDataCache } from '../lib/page-data-cache';
 import { defaultEffort, defaultModel } from '../../shared/model-defaults';
 import { ApiError, api, errorMessage, post } from '../lib/api';
 import { desktopRuntimeAvailable } from '../lib/desktop';
+import { uiText } from '../lib/chat-language';
 
 type Models = ReturnType<typeof useModels>;
 
@@ -110,7 +111,7 @@ export function useModels() {
         message:
           cause instanceof ApiError
             ? errorMessage(cause)
-            : 'The change couldn’t be saved. Check your connection and try again.',
+            : uiText('models.the_change_couldnt_be_saved'),
         path,
       });
       if (path === '/api/models/keys' && cause instanceof ApiError && cause.workspaces)
@@ -217,7 +218,7 @@ export function useModelSignIn(
           return;
         }
         if (result.status === 'failed') {
-          models.setError(result.error ?? 'Sign-in failed. Start a new connection.');
+          models.setError(result.error ?? uiText('models.sign_in_failed_start_a'));
           void models.refresh();
           finish();
           return;
@@ -227,7 +228,7 @@ export function useModelSignIn(
         models.setError(errorMessage(cause));
       }
       if (Date.now() >= expires) {
-        models.setError('Sign-in expired. Start a new connection.');
+        models.setError(uiText('models.sign_in_expired_start_a'));
         void api(`/api/models/oauth/${signIn!.attempt}`, { method: 'DELETE' }).catch(() => {});
         finish();
       } else timer = setTimeout(() => void check(), 2000);
