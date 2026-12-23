@@ -23,7 +23,9 @@ The interface texts are in `src/web/locale/interface/en.json` and `ar.json`, and
 - Use logical CSS properties such as `margin-inline-start`. For movement along the line, multiply by `var(--inline-sign)`. Wrap an icon that points along the line in `mirrored()`.
 - Text written by the owner, the model or a service keeps its own direction, with `dir="auto"`.
 
-Artifacts, Apps, Channels, Jobs, Scheduled, Pages, the sign-in screen and the desktop setup window are not translated yet.
+These stay English: app names, descriptions and categories from the app catalog, the text of errors from a service or the desktop app, the contents of diagnostic reports, the privacy notice the server publishes, and the job application rule example, because the server recognizes that rule only in English.
+
+The sign-in page is built twice, once in each language, and `src/web/access.ts` shows the one for the interface language. A screen that uses the chat language, such as a card, takes its texts from `src/web/locale/en.json` and `ar.json` with `chatText`, not `uiText`.
 
 ## How the language is chosen
 
