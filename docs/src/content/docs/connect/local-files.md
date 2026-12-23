@@ -32,7 +32,7 @@ Work Nod starts on its own cannot open local files. A schedule, or a message fro
 
 ## Only work you started
 
-Nod lists, reads, copies, moves, trashes, saves, creates folders, writes and edits your files only in work you started: a message you sent it in chat. Scheduled runs and bot-to-bot messages can't use local files at all.
+Nod lists, reads, copies, moves, trashes, saves, creates folders, writes and edits your files only in work you started: a message you sent it in chat, in the desktop app or from a [paired phone](/connect/phone/#work-from-a-paired-phone). Scheduled runs and bot-to-bot messages can't use local files at all.
 
 Nod also never opens a file just because a page, an email attachment or another tool result mentions it. Your own message must name the file.
 
