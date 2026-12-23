@@ -20,6 +20,7 @@ import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
 import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { CliToolsSettings } from './cli-tools-settings';
+import { EgoBrowserSettings } from './ego-browser-settings';
 import { ModelSettings } from './models';
 import { VoiceSettings } from './voice-settings';
 import { Memory, type MemoryNavigationState } from '../pages/memory';
@@ -410,6 +411,7 @@ export function AccountSettings({
                   </h2>
                   <ComputerUseSettings />
                   <ChromeBrowserSettings />
+                  <EgoBrowserSettings />
                   <CliToolsSettings />
                 </section>
                 {pagesVisited && (

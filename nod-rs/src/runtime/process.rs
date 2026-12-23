@@ -6,6 +6,37 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(25);
+pub const USER_ENVIRONMENT: &[&str] = &[
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "COMPUTERNAME",
+    "COMSPEC",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PUBLIC",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+];
 
 pub fn spawn<A: AsRef<std::ffi::OsStr>>(
     program: &Path,
@@ -118,6 +149,7 @@ pub struct Watch<'a> {
     pub limit: Duration,
     pub cap: usize,
     pub contain: bool,
+    pub spare_children: bool,
     pub stopped: &'a dyn Fn() -> bool,
 }
 
@@ -164,6 +196,11 @@ pub fn run_capped(mut child: Child, watch: Watch<'_>) -> std::io::Result<Ran> {
         std::thread::sleep(POLL);
     };
     let finished = matches!(ended, Ended::Exited(_));
+    if watch.spare_children && !finished {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let finished = finished || watch.spare_children;
     #[cfg(windows)]
     match &tree {
         Some(tree) => {

@@ -4,6 +4,7 @@ pub mod browser_bridge;
 pub mod browser_run;
 pub mod chrome;
 pub mod confined;
+pub mod ego;
 pub mod errors;
 pub mod health;
 pub mod mode;

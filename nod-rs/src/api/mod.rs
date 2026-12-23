@@ -30,6 +30,7 @@ mod compaction;
 pub mod computer_use;
 mod delegation;
 mod document_format;
+pub mod ego_browser;
 pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;
@@ -223,6 +224,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| computer_use::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| cli_delegate::handle(ctx))
+        .or_else(|| ego_browser::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))

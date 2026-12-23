@@ -25,38 +25,6 @@ const REASON_CHARS: usize = 1_500;
 const OUTPUT_CAP: usize = 256 * 1024;
 const NOT_ON: &str = "Delegating to tools on this computer is off or not available. The owner can turn it on in Settings, Computer use, in the Windows desktop app.";
 const ASKED: &str = "The owner now sees a card with the full task. Nothing runs until they allow it, and the answer arrives in this chat afterwards. Say in one line that the card is waiting. Do not call this tool again for it.";
-const KEPT_ENVIRONMENT: &[&str] = &[
-    "ALLUSERSPROFILE",
-    "APPDATA",
-    "COMMONPROGRAMFILES",
-    "COMMONPROGRAMFILES(X86)",
-    "COMMONPROGRAMW6432",
-    "COMPUTERNAME",
-    "COMSPEC",
-    "HOME",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "LOCALAPPDATA",
-    "NUMBER_OF_PROCESSORS",
-    "OS",
-    "PATH",
-    "PATHEXT",
-    "PROCESSOR_ARCHITECTURE",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "PUBLIC",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "USERDOMAIN",
-    "USERNAME",
-    "USERPROFILE",
-    "WINDIR",
-];
-
 #[derive(Clone, Copy)]
 enum Prompt {
     Stdin,
@@ -186,7 +154,7 @@ impl<'a> Host<'a> {
     }
 
     fn child_environment(&self, tool: &Tool) -> Vec<(String, String)> {
-        let mut environment: Vec<(String, String)> = KEPT_ENVIRONMENT
+        let mut environment: Vec<(String, String)> = process::USER_ENVIRONMENT
             .iter()
             .filter_map(|name| {
                 self.environment
@@ -541,6 +509,7 @@ fn run_job(host: &Host, action: &Value, stopped: &dyn Fn() -> bool) -> Result<Va
             limit: Duration::from_secs(job.minutes * 60),
             cap: OUTPUT_CAP,
             contain: true,
+            spare_children: false,
             stopped,
         },
     )
@@ -905,6 +874,7 @@ process.stdin.on('end', () => {
                 limit: Duration::from_secs(3),
                 cap: OUTPUT_CAP,
                 contain: true,
+            spare_children: false,
                 stopped: &|| false,
             },
         )

@@ -72,6 +72,12 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Every open, navigate, click, typing and key press waits on a card that says it happens in your signed-in Chrome and names the exact page address and control. Sharing a tab you already had open needs a card that names its address. If the page, the control, its name or the link or form it leads to changed, or the page was read again, Nod does nothing and does not retry. A tab is tied to one chat and the site you approved; a read or step on a tab that moved to another site, or from another chat, is refused.
 - Nod uses only tabs it opened or tabs you shared. Reading a tab counts as reading private data and outside content, so later addresses must be ones you wrote or a search showed. Private and local addresses and your Keep Out list are refused.
 
+### Your ego lite browser
+
+- Using [your ego lite browser](/connect/ego-lite/) is off until you turn it on, and is offered only in work you start in chat in the Windows desktop app.
+- The model never writes code for it. Nod runs one fixed script and passes each step as checked data.
+- The first visit to each site and every change wait on a card. Page text is outside and private content, and passwords, codes and cards are removed.
+
 ### Tools on your computer
 
 - [Delegating a job](/connect/delegate-tools/) is off until you turn it on. It is offered only in work you start in chat in the Windows desktop app, never to a schedule, a task, a chat app message or another bot.
