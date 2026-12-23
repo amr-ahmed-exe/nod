@@ -107,11 +107,7 @@ export function SetupProgress({
         {children && <div className="setup-progress-actions">{children}</div>}
       </div>
       <footer className="setup-progress-footer">
-        <p className="setup-progress-note">
-          Your workspace, browser and data stay on {local ? 'this computer' : 'your server'}. Your
-          chosen AI providers process requests; browsing and connected apps contact external
-          services.
-        </p>
+        <p className="setup-progress-note">{uiText(local ? 'setup.stays' : 'setup.hosted')}</p>
         {footer}
       </footer>
     </main>

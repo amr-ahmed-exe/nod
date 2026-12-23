@@ -1,3 +1,4 @@
+import { uiText } from '../lib/chat-language';
 import { useEffect, useState } from 'react';
 import type { VaultActivity } from '../../shared/contracts';
 import { api, errorMessage } from '../lib/api';
@@ -27,7 +28,7 @@ export function VaultSiteAccess({ origin }: { origin: string }) {
     <>
       {error && <Notice>{error}</Notice>}
       {activity?.entries.length ? (
-        <section className="vault-site-activity" aria-label="Activity">
+        <section className="vault-site-activity" aria-label={uiText('vault.activity')}>
           <div className="statement">
             <VaultActivityPages activity={activity} origin={origin} />
           </div>

@@ -1,3 +1,4 @@
+import { uiText } from '../lib/chat-language';
 import { useEffect, useRef, useState } from 'react';
 import { apiBytes, requestAccountVersion } from '../lib/api';
 import { decodeSticker, stickerBytes } from '../lib/sticker';
@@ -98,7 +99,7 @@ export function StickerPlayer({ item, onError }: { item: ImagePreview; onError?(
           srcDoc={document}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          title="Animated sticker"
+          title={uiText('files.sticker')}
           tabIndex={-1}
           aria-hidden="true"
           onLoad={() => {
@@ -112,7 +113,7 @@ export function StickerPlayer({ item, onError }: { item: ImagePreview; onError?(
       )}
       {!ready && (
         <span className="sticker-player-status">
-          {failed ? 'Sticker preview unavailable' : 'Sticker'}
+          {uiText(failed ? 'files.sticker_off' : 'files.sticker')}
         </span>
       )}
     </span>
