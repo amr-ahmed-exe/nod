@@ -53,20 +53,20 @@ export function DesktopUpdateToast() {
   const step =
     status.phase === 'downloading' && status.progress !== undefined
       ? uiText('common.downloading_2', { progress: status.progress })
-      : (steps[status.phase] ?? uiText('common.please_wait'));
+      : (steps[status.phase] ?? uiText('common.please'));
   const title = failure
     ? pending
-      ? uiText('shell.nod_is_trying_again')
+      ? uiText('shell.nod_is')
       : {
-          checking: uiText('shell.nod_could_not_check_for'),
-          preparing: uiText('shell.nod_could_not_prepare_the'),
-          downloading: uiText('shell.nod_could_not_download_the'),
-          restart: uiText('shell.nod_could_not_restart_to'),
+          checking: uiText('shell.nod_5'),
+          preparing: uiText('shell.nod_6'),
+          downloading: uiText('shell.nod_7'),
+          restart: uiText('shell.nod_8'),
         }[failure.phase]
-    : uiText('shell.nod_is_ready', { version });
+    : uiText('shell.nod_is_2', { version });
 
   return (
-    <aside className="desktop-update-toast" role="status" aria-label={uiText('common.nod_update')}>
+    <aside className="desktop-update-toast" role="status" aria-label={uiText('common.nod_2')}>
       <span className="desktop-update-toast-icon" aria-hidden="true">
         <ArrowUp size={14} />
       </span>
@@ -76,18 +76,18 @@ export function DesktopUpdateToast() {
           !pending && (
             <>
               <p role="alert">{failure.message}</p>
-              <p>{uiText('shell.you_can_keep_using_nod')}</p>
+              <p>{uiText('shell.you_can')}</p>
             </>
           )
         ) : (
           <p>
-            {uiText('shell.nod_will_update_when_you')}{' '}
+            {uiText('shell.nod_will')}{' '}
             <a
               href={`${projectUrl}/releases/tag/nod-v${encodeURIComponent(version)}`}
               target="_blank"
               rel="noreferrer"
             >
-              {uiText('common.release_notes')}
+              {uiText('common.release')}
             </a>
           </p>
         )}
@@ -109,9 +109,9 @@ export function DesktopUpdateToast() {
               ? step
               : failure
                 ? failure.phase === 'restart'
-                  ? uiText('common.retry_restart')
-                  : uiText('common.try_again')
-                : uiText('shell.restart_to_update')}
+                  ? uiText('common.retry_2')
+                  : uiText('common.try')
+                : uiText('shell.restart')}
           </Button>
           {failure && (
             <Button
@@ -131,7 +131,7 @@ export function DesktopUpdateToast() {
                 />
               }
             >
-              {uiText('common.download_nod')}
+              {uiText('common.download_5')}
             </Button>
           )}
           <Button

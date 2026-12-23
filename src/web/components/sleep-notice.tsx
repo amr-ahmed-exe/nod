@@ -76,13 +76,13 @@ export function SleepNotice() {
       aria-label={uiText('common.schedules')}
     >
       <div className="desktop-update-toast-content">
-        <strong>{uiText('shell.schedules_run_on_this_computer')}</strong>
+        <strong>{uiText('shell.schedules')}</strong>
         <p>
           {offer
-            ? uiText('shell.nod_cant_run_them_while')
+            ? uiText('shell.nod_cant')
             : settings
-              ? uiText('shell.nod_keeps_it_awake_while')
-              : uiText('shell.nod_cant_run_them_while_2')}
+              ? uiText('shell.nod_4')
+              : uiText('shell.nod_cant_2')}
         </p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">

@@ -4,7 +4,7 @@ import './page-title.css';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const subtitles: Record<string, () => string> = {
-  '/tasks': () => uiText('schedule.every_schedule_in_one_place'),
+  '/tasks': () => uiText('schedule.every'),
 };
 
 export const pagesWithOwnHeader = new Set(['/artifacts', '/apps', '/channels']);

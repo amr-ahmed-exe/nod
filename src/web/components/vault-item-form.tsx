@@ -55,13 +55,7 @@ function VaultSecretField({
       <Input
         name={name}
         type="password"
-        placeholder={
-          editing
-            ? saved
-              ? uiText('vault.leave_blank_to_keep_current')
-              : uiText('common.not_saved')
-            : undefined
-        }
+        placeholder={editing ? (saved ? uiText('vault.leave') : uiText('common.not_3')) : undefined}
         inputMode={name === 'password' ? undefined : 'numeric'}
         autoComplete={name === 'cardNumber' ? 'cc-number' : 'new-password'}
         maxLength={name === 'cardNumber' ? 32 : 8192}
@@ -77,16 +71,16 @@ function AuthenticatorKeyField({ saved, disabled }: { saved: boolean; disabled: 
   const [removing, setRemoving] = useState(false);
   return (
     <>
-      <Field label={uiText('vault.authenticator_key_optional')}>
+      <Field label={uiText('vault.authenticator')}>
         <Input
           name="authenticatorKey"
           type="password"
           placeholder={
             removing
-              ? uiText('vault.will_be_removed')
+              ? uiText('vault.will_be')
               : saved
-                ? uiText('vault.leave_blank_to_keep_current')
-                : uiText('vault.setup_key_or_otpauth_link')
+                ? uiText('vault.leave')
+                : uiText('vault.setup')
           }
           autoComplete="off"
           autoCapitalize="none"
@@ -103,7 +97,7 @@ function AuthenticatorKeyField({ saved, disabled }: { saved: boolean; disabled: 
             disabled={disabled}
             onCheckedChange={setRemoving}
           />
-          <span>{uiText('vault.remove_saved_key')}</span>
+          <span>{uiText('vault.remove')}</span>
         </label>
       )}
     </>
@@ -122,28 +116,24 @@ export function VaultFields({
   useInterfaceLanguage();
   const identityLabel =
     details?.kind === 'login'
-      ? (details.identifierLabel ?? uiText('vault.username_or_email'))
+      ? (details.identifierLabel ?? uiText('vault.username'))
       : kind === 'card'
-        ? uiText('common.cardholder_name')
-        : uiText('vault.username_or_email');
+        ? uiText('common.cardholder')
+        : uiText('vault.username');
   return (
     <>
       <Field label={uiText('common.name')}>
         <Input
           name="label"
           defaultValue={details?.label}
-          placeholder={
-            kind === 'card'
-              ? uiText('vault.for_example_everyday_card')
-              : uiText('vault.for_example_work_account')
-          }
+          placeholder={kind === 'card' ? uiText('vault.for') : uiText('vault.for_2')}
           required={kind === 'card'}
           maxLength={100}
           disabled={disabled}
         />
       </Field>
       {kind === 'login' && (
-        <Field label={uiText('common.website_domain')}>
+        <Field label={uiText('common.website')}>
           <Input
             name="origin"
             defaultValue={details?.kind === 'login' ? details.origin : undefined}
@@ -171,7 +161,7 @@ export function VaultFields({
       </Field>
       <VaultSecretField
         name={kind === 'card' ? 'cardNumber' : 'password'}
-        label={kind === 'card' ? uiText('common.card_number_2') : uiText('common.password')}
+        label={kind === 'card' ? uiText('common.card_2') : uiText('common.password')}
         editing={Boolean(details)}
         saved={details?.kind !== 'login' || details.hasPassword !== false}
         disabled={disabled}
@@ -183,7 +173,7 @@ export function VaultFields({
         />
       )}
       {kind === 'card' && (
-        <Field label={uiText('common.expiry_date')}>
+        <Field label={uiText('common.expiry')}>
           <Input
             name="expiry"
             defaultValue={
@@ -230,7 +220,7 @@ export function VaultItemForm({
           {
             label: 'Vault',
             before: '',
-            after: kind === 'card' ? uiText('common.new_card') : uiText('common.new_login_2'),
+            after: kind === 'card' ? uiText('common.new_card') : uiText('common.new_7'),
           },
         ]
       : [],
@@ -272,7 +262,7 @@ export function VaultItemForm({
     const values = new FormData(form.current);
     const expiry = kind === 'card' ? parseCardExpiry(values.get('expiry')) : null;
     if (kind === 'card' && !expiry) {
-      setError(uiText('vault.enter_an_expiry_date_as'));
+      setError(uiText('vault.enter_an'));
       form.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
       return false;
     }
@@ -284,7 +274,7 @@ export function VaultItemForm({
         : '');
     const username = String(values.get('username') ?? '').trim();
     if (kind === 'login' && !username && !values.get('password')) {
-      setError(uiText('vault.add_a_username_email_or'));
+      setError(uiText('vault.add_a'));
       form.current?.querySelector<HTMLInputElement>('input[name="username"]')?.focus();
       return false;
     }
@@ -327,7 +317,7 @@ export function VaultItemForm({
       body = '';
       const entry = await pending;
       if (!current()) return false;
-      if (entry.kind !== kind) throw new Error(uiText('common.unexpected_item'));
+      if (entry.kind !== kind) throw new Error(uiText('common.unexpected'));
       form.current?.reset();
       setDirty(false);
       onSaved(entry.kind === 'login' ? { ...entry, username } : entry);
@@ -338,8 +328,8 @@ export function VaultItemForm({
           error instanceof ApiError
             ? error.message
             : kind === 'card'
-              ? uiText('vault.this_card_could_not_be_2')
-              : uiText('vault.this_login_could_not_be_2'),
+              ? uiText('vault.this_5')
+              : uiText('vault.this_6'),
         );
       return false;
     } finally {
@@ -357,9 +347,7 @@ export function VaultItemForm({
         <span className="vault-hero-icon" aria-hidden="true">
           {kind === 'card' ? <CreditCard size={48} /> : <Globe size={48} />}
         </span>
-        <VaultTitle>
-          {kind === 'card' ? uiText('vault.new_payment_card') : uiText('common.new_login')}
-        </VaultTitle>
+        <VaultTitle>{kind === 'card' ? uiText('vault.new') : uiText('common.new_6')}</VaultTitle>
       </div>
       <form
         id={formId}

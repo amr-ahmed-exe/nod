@@ -16,9 +16,9 @@ function useUnchanged(value: number | undefined, milliseconds: number) {
 
 function downloadLine(fraction: number, secondsLeft: number | undefined, waiting: boolean) {
   const percent = `${Math.floor(fraction * 100)}%`;
-  if (waiting) return uiText('shell.waiting_for_the_network', { percent });
+  if (waiting) return uiText('shell.waiting', { percent });
   if (fraction >= 1 || secondsLeft === undefined || !Number.isFinite(secondsLeft)) return percent;
-  if (secondsLeft < 45) return uiText('shell.less_than_a_minute_left', { percent });
+  if (secondsLeft < 45) return uiText('shell.less', { percent });
   const minutes = Math.round(secondsLeft / 60);
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
@@ -26,9 +26,9 @@ function downloadLine(fraction: number, secondsLeft: number | undefined, waiting
     hours === 0
       ? uiText('time.minutes', { minutes })
       : rest
-        ? uiText('time.hours_minutes', { hours, minutes: rest })
+        ? uiText('time.hours_2', { hours, minutes: rest })
         : uiText('time.hours', { hours });
-  return uiText('shell.about_left', { percent, left });
+  return uiText('shell.about', { percent, left });
 }
 
 export function SetupProgress({
@@ -97,7 +97,7 @@ export function SetupProgress({
           <div
             role="progressbar"
             className="setup-progress-download"
-            aria-label={uiText('common.download_progress')}
+            aria-label={uiText('common.download_3')}
             aria-valuetext={line}
             aria-valuemin={0}
             aria-valuemax={1}

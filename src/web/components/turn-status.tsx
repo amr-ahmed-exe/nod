@@ -10,13 +10,13 @@ export const statusLabels: Record<TurnStatus, string> = {
     return uiText('common.working');
   },
   get waiting() {
-    return uiText('work.needs_your_input');
+    return uiText('work.needs');
   },
   get succeeded() {
     return uiText('common.done');
   },
   get failed() {
-    return uiText('work.could_not_finish');
+    return uiText('work.could');
   },
   get cancelled() {
     return uiText('common.stopped');

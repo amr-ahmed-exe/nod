@@ -16,13 +16,13 @@ const keyFormats: { prefix: string; providers: ModelProvider[]; name?: string }[
 export function modelKeyError(provider: ModelProvider, key: string) {
   const value = key.trim();
   const server = usesServerAddress(provider);
-  if (!server && (value.length < 8 || value.length > 32000)) return uiText('key.paste_complete');
-  if (/[\s\x00-\x1f\x7f-\x9f]/.test(value)) return uiText('key.no_spaces');
+  if (!server && (value.length < 8 || value.length > 32000)) return uiText('key.paste');
+  if (/[\s\x00-\x1f\x7f-\x9f]/.test(value)) return uiText('key.no');
   if (server) return;
   const format = keyFormats.find(({ prefix }) => value.startsWith(prefix));
-  if (format && value.length < format.prefix.length + 8) return uiText('key.paste_complete');
+  if (format && value.length < format.prefix.length + 8) return uiText('key.paste');
   if (format && !format.providers.includes(provider)) {
     const name = format.name ?? modelProviderNames[format.providers[0]!];
-    return uiText('key.wrong_provider', { name, provider: modelProviderNames[provider] });
+    return uiText('key.wrong', { name, provider: modelProviderNames[provider] });
   }
 }

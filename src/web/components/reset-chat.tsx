@@ -32,13 +32,13 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
   }
   return (
     <AlertDialog open={open} onOpenChange={(value) => !busy && setOpen(value)}>
-      <Tooltip content={uiText('common.reset_chat')}>
+      <Tooltip content={uiText('common.reset_2')}>
         <AlertDialogTrigger
           render={
             <Button
               variant="ghost"
               size="icon"
-              aria-label={uiText('common.reset_chat')}
+              aria-label={uiText('common.reset_2')}
               onClick={() => setError('')}
             />
           }
@@ -47,10 +47,10 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
         </AlertDialogTrigger>
       </Tooltip>
       <DialogContent className="delete-plan-dialog">
-        <DialogTitle>{uiText('common.reset_chat_2')}</DialogTitle>
+        <DialogTitle>{uiText('common.reset_3')}</DialogTitle>
         <DialogDescription>
-          {uiText('chat.starts_an_empty_chat_and')}
-          <span>{uiText('chat.running_work_stops_past_tasks')}</span>
+          {uiText('chat.starts')}
+          <span>{uiText('chat.running')}</span>
         </DialogDescription>
         {error && <Notice kind="error">{error}</Notice>}
         <div className="delete-plan-actions">
@@ -58,7 +58,7 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
             {uiText('common.cancel')}
           </Button>
           <Button variant="destructive" disabled={busy} onClick={() => void reset()}>
-            {busy ? uiText('common.resetting') : uiText('common.reset_chat')}
+            {busy ? uiText('common.resetting') : uiText('common.reset_2')}
           </Button>
         </div>
       </DialogContent>

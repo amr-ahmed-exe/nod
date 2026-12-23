@@ -47,7 +47,7 @@ export function ConnectRow({
 }
 
 export function signInIssue(signIn: SignIn) {
-  return signIn.pending && signIn.pollFailing ? uiText('chat.cant_check_sign_in_right') : '';
+  return signIn.pending && signIn.pollFailing ? uiText('chat.cant') : '';
 }
 
 export function SignInActions({ signIn, onRestart }: { signIn: SignIn; onRestart(): void }) {
@@ -56,16 +56,14 @@ export function SignInActions({ signIn, onRestart }: { signIn: SignIn; onRestart
   return (
     <div className="connect-row-actions" data-recovery={recovery ? true : undefined}>
       <span className="sr-only" role="status">
-        {signIn.pending === 'opening'
-          ? uiText('common.opening_sign_in')
-          : uiText('chat.waiting_for_sign_in')}
+        {signIn.pending === 'opening' ? uiText('common.opening_4') : uiText('chat.waiting_3')}
       </span>
       <Button variant="ghost" size="sm" onClick={signIn.cancel}>
         {uiText('common.cancel')}
       </Button>
       {recovery ? (
         <Button variant="secondary" size="sm" onClick={onRestart}>
-          {uiText('common.start_again')}
+          {uiText('common.start')}
         </Button>
       ) : signIn.pending === 'waiting' &&
         signIn.signInUrl &&
@@ -99,7 +97,7 @@ export function SignInActions({ signIn, onRestart }: { signIn: SignIn; onRestart
             />
           }
         >
-          {uiText('common.open_sign_in')}
+          {uiText('common.open_7')}
         </Button>
       ) : (
         <Button variant="secondary" size="sm" disabled>

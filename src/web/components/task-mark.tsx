@@ -17,7 +17,7 @@ export function TaskMark({
       role="img"
       aria-label={
         status === 'needs_you'
-          ? uiText('common.needs_you')
+          ? uiText('common.needs_2')
           : status === 'done'
             ? uiText('common.done')
             : uiText('common.working')

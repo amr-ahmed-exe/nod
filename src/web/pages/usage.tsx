@@ -58,19 +58,19 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 const day = 86_400_000;
 const outsideNames: Record<TrustOutside['kind'], string> = {
   get email() {
-    return uiText('common.email_checks');
+    return uiText('common.email');
   },
   get memory() {
-    return uiText('common.memory_upkeep');
+    return uiText('common.memory_3');
   },
   get style() {
-    return uiText('common.writing_style');
+    return uiText('common.writing');
   },
   get ideas() {
-    return uiText('usage.task_and_schedule_ideas');
+    return uiText('usage.task_and');
   },
   get other() {
-    return uiText('common.other_work');
+    return uiText('common.other');
   },
 };
 type SpentMonth = TrustView['month'] & {
@@ -90,7 +90,7 @@ const sources: Record<TrustSource, { icon: typeof Zap; label: string }> = {
   started: {
     icon: ScanSearch,
     get label() {
-      return uiText('usage.task_nod_started');
+      return uiText('usage.task_nod');
     },
   },
   schedule: {
@@ -103,7 +103,7 @@ const sources: Record<TrustSource, { icon: typeof Zap; label: string }> = {
   check: {
     icon: ScanSearch,
     get label() {
-      return uiText('common.activity_check');
+      return uiText('common.activity_2');
     },
   },
   resume: { icon: Undo2, label: '' },
@@ -138,10 +138,10 @@ function SpendingBar({ month, limit }: { month: SpentMonth; limit: number | unde
   const parts = [
     {
       kind: 'requests',
-      label: uiText('usage.your_requests_and_schedules'),
+      label: uiText('usage.your_3'),
       usd: Math.max(requestsUsd, 0),
     },
-    { kind: 'proactive', label: uiText('common.proactive_work'), usd: month.proactiveUsd },
+    { kind: 'proactive', label: uiText('common.proactive'), usd: month.proactiveUsd },
   ];
   return (
     <>
@@ -188,22 +188,19 @@ function Month({ view, children }: { view: TrustView; children: ReactNode }) {
       : undefined;
   const notes = [
     month.planUsd > 0
-      ? uiText(
-          month.spentUsd > 0
-            ? 'usage.your_subscription_plan_covered_about_more'
-            : 'usage.your_subscription_plan_covered_about',
-          { planUsd: money(month.planUsd) },
-        )
-      : month.planUsage && uiText('usage.plan_usage_this_month_is'),
-    month.unpriced && uiText('usage.doesnt_include_usage_nod_cant'),
+      ? uiText(month.spentUsd > 0 ? 'usage.your_2' : 'usage.your', {
+          planUsd: money(month.planUsd),
+        })
+      : month.planUsage && uiText('usage.plan'),
+    month.unpriced && uiText('usage.doesnt'),
     month.proactiveUsd === undefined &&
       (month.backgroundUsd ?? 0) > 0 &&
-      uiText('usage.was_background_work_source_checks', {
+      uiText('usage.was', {
         backgroundUsd: money(month.backgroundUsd!),
       }),
     month.proactiveUsd === undefined &&
       !!month.outside?.length &&
-      uiText('usage.of_that_ran_outside_a', {
+      uiText('usage.of_that', {
         join: month.outside
           .map((item) => `${outsideNames[item.kind]} ${money(item.costUsd)}`)
           .join(', '),
@@ -224,8 +221,8 @@ function Month({ view, children }: { view: TrustView; children: ReactNode }) {
           </p>
           {month.spentUsd > 0 && (
             <p className={crossing ? 'usage-forecast is-over' : 'usage-forecast'}>
-              {money(month.forecastUsd)} {uiText('common.projected_by')} {lastDay}
-              {crossing && uiText('usage.reaching_your_limit_around', { crossing })}
+              {money(month.forecastUsd)} {uiText('common.projected')} {lastDay}
+              {crossing && uiText('usage.reaching', { crossing })}
             </p>
           )}
         </div>
@@ -282,7 +279,7 @@ function LimitForm({
     }
   }
   function submit() {
-    if (draft === null || draft < 1) setError(uiText('usage.enter_an_amount_of_at'));
+    if (draft === null || draft < 1) setError(uiText('usage.enter_an'));
     else void save(draft);
   }
   return (
@@ -314,7 +311,7 @@ function LimitForm({
             <NumberField.Input
               className="input"
               inputMode="decimal"
-              aria-label={uiText('usage.in_us_dollars', { label })}
+              aria-label={uiText('usage.in_us', { label })}
               aria-invalid={error ? true : undefined}
             />
           </NumberField.Root>
@@ -323,7 +320,7 @@ function LimitForm({
         <div className="usage-limit-actions">
           {optional && saved !== null && (
             <Button type="button" variant="ghost" disabled={busy} onClick={() => void save(null)}>
-              {uiText('common.remove_limit')}
+              {uiText('common.remove_7')}
             </Button>
           )}
           <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
@@ -393,22 +390,18 @@ function UsageOverview({
   const resets = date(Date.parse(month.start) + month.days * day + day / 2, format);
   const history = (
     <button type="button" className="usage-history-open" onClick={onHistory}>
-      {uiText('common.spending_history')}
+      {uiText('common.spending')}
       <ChevronRight size={16} aria-hidden="true" />
     </button>
   );
   return (
     <>
       {limit?.reached && (
-        <Notice kind="info">
-          {plan
-            ? uiText('usage.an_existing_api_spending_limit')
-            : uiText('usage.limit_reached_new_chat_and', { resets })}
-        </Notice>
+        <Notice kind="info">{plan ? uiText('usage.an') : uiText('usage.limit', { resets })}</Notice>
       )}
       {plan ? (
         <section className="account-region">
-          <SettingRow label={plan} description={uiText('usage.your_usage_comes_from_this')} />
+          <SettingRow label={plan} description={uiText('usage.your_5')} />
           {history}
         </section>
       ) : (
@@ -421,8 +414,8 @@ function UsageOverview({
             <LimitRow
               limit={{
                 setting: 'monthlyUsd',
-                label: uiText('common.monthly_limit'),
-                description: uiText('usage.covers_all_paid_usage_new', { resets }),
+                label: uiText('common.monthly'),
+                description: uiText('usage.covers', { resets }),
                 saved: limit?.monthlyUsd ?? null,
                 optional: true,
               }}
@@ -433,7 +426,7 @@ function UsageOverview({
             <LimitRow
               limit={{
                 setting: 'preparationUsd',
-                label: uiText('common.proactive_work'),
+                label: uiText('common.proactive'),
                 description: [
                   'Covers checking your email and apps for changes and preparing useful work before you ask.',
                   !plan && limit && 'Part of your monthly limit.',
@@ -590,9 +583,9 @@ function TrustLog({
       {first.error ? (
         <Notice>{first.error}</Notice>
       ) : !first.data ? (
-        <Loading label={uiText('usage.opening_the_log')} />
+        <Loading label={uiText('usage.opening')} />
       ) : !total ? (
-        <p className="statement-empty">{uiText('usage.no_steps_were_recorded_for')}</p>
+        <p className="statement-empty">{uiText('usage.no_steps')}</p>
       ) : (
         <ol ref={list} className="usage-log-rows" style={{ height: total * stepHeight }}>
           {Array.from(
@@ -630,7 +623,7 @@ function TrustLog({
         <Notice>
           {error}{' '}
           <button type="button" onClick={() => setError('')}>
-            {uiText('common.try_again')}
+            {uiText('common.try')}
           </button>
         </Notice>
       )}
@@ -644,7 +637,7 @@ function TrustLog({
             )
           }
         >
-          {uiText('usage.show_in_chat')}
+          {uiText('usage.show_in')}
         </button>
       )}
       {commandId && <WorkspaceCommandDialog id={commandId} onClose={() => setCommandId(null)} />}
@@ -689,8 +682,8 @@ function TrustRow({
               ? entry.models?.some(
                   (model) => model.billing === 'plan' && model.provider === 'anthropic',
                 )
-                ? uiText('common.claude_plan')
-                : uiText('common.chatgpt_plan')
+                ? uiText('common.claude')
+                : uiText('common.chatgpt')
               : uiText('common.no_price')}
           </span>
         ) : (
@@ -830,7 +823,7 @@ function Statement({
     return () => observer.disconnect();
   }, [cutoff, error, hidden, load]);
   if (!rows.length && cutoff === -Infinity)
-    return <p className="statement-empty">{uiText('usage.your_activity_and_the_models')}</p>;
+    return <p className="statement-empty">{uiText('usage.your_4')}</p>;
   const days = new Map<string, typeof rows>();
   for (const row of rows) {
     const label = formatDayLabel(row.at, format);
@@ -858,7 +851,7 @@ function Statement({
         <Notice>
           {error}{' '}
           <button type="button" onClick={() => void load()}>
-            {uiText('common.try_again')}
+            {uiText('common.try')}
           </button>
         </Notice>
       ) : cutoff > -Infinity ? (
@@ -866,7 +859,7 @@ function Statement({
           {loading && (
             <>
               <LoaderCircle size={16} className="spin" aria-hidden="true" />
-              <span>{uiText('common.loading_activity')}</span>
+              <span>{uiText('common.loading_7')}</span>
             </>
           )}
         </div>
@@ -894,11 +887,11 @@ function SessionStatement({
   const page = usePageData<TrustPage>(`/api/trust/entries?session=${session}`);
   const none = useMemo(() => ({ ...vault, entries: [], next: undefined }), [vault]);
   if (page.error) return <Notice>{page.error}</Notice>;
-  if (!page.data) return <Loading label={uiText('common.opening_usage')} />;
+  if (!page.data) return <Loading label={uiText('common.opening_5')} />;
   return (
     <>
       <p className="usage-filter">
-        {uiText('usage.one_task_or_run')}{' '}
+        {uiText('usage.one_task')}{' '}
         <button type="button" onClick={onClear}>
           {uiText('common.show_all')}
         </button>
@@ -984,13 +977,13 @@ export function Usage({ hidden = false, titleId }: { hidden?: boolean; titleId?:
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={uiText('usage.back_to_usage')}
+            aria-label={uiText('usage.back_to')}
             onClick={() => navigate('/usage')}
           >
             <ArrowLeft size={16} aria-hidden="true" />
           </Button>
           <h2 ref={title} className="settings-page-title" id={titleId} tabIndex={-1}>
-            {uiText('common.spending_history')}
+            {uiText('common.spending')}
           </h2>
           <Button
             variant="ghost"
@@ -1045,7 +1038,7 @@ export function Usage({ hidden = false, titleId }: { hidden?: boolean; titleId?:
       ) : error ? (
         <Notice>{error}</Notice>
       ) : (
-        <Loading label={uiText('common.opening_usage')} />
+        <Loading label={uiText('common.opening_5')} />
       )}
     </div>
   );

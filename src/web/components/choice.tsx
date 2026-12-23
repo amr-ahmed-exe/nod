@@ -46,7 +46,7 @@ export function ChoiceAnswer({
           <div className="choice-card-title">{title}</div>
         </div>
       )}
-      <div className="choice-card-list" role="group" aria-label={uiText('common.your_answer')}>
+      <div className="choice-card-list" role="group" aria-label={uiText('common.your')}>
         {choices.options.map(
           (option, index) =>
             answer.choiceIds.includes(option.id) && (

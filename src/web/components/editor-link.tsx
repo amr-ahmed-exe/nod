@@ -51,7 +51,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
         }}
         type="text"
         aria-label={uiText('common.link_url')}
-        placeholder={uiText('chat.type_or_paste_a_link')}
+        placeholder={uiText('chat.type_or')}
         value={url}
         onChange={(event) => {
           setUrl(event.target.value);
@@ -64,7 +64,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
         <button
           type="button"
           className="editor-format-tool"
-          aria-label={uiText('common.remove_link')}
+          aria-label={uiText('common.remove_6')}
           onClick={() => {
             editor.chain().focus().extendMarkRange('link').unsetLink().run();
             closePanel();
@@ -76,7 +76,7 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
       <button
         type="button"
         className="editor-apply-link"
-        aria-label={uiText('common.apply_link')}
+        aria-label={uiText('common.apply')}
         disabled={!url.trim()}
         onClick={applyLink}
       >
@@ -85,14 +85,14 @@ export function EditorLink({ editor, closePanel }: { editor: Editor; closePanel(
       <button
         type="button"
         className="editor-format-tool"
-        aria-label={uiText('common.cancel_link')}
+        aria-label={uiText('common.cancel_4')}
         onClick={closePanel}
       >
         <X size={15} />
       </button>
       {linkError && (
         <div id={`${id}-link-error`} className="editor-link-error" role="alert">
-          {uiText('chat.enter_a_valid_website_link')}
+          {uiText('chat.enter_a')}
         </div>
       )}
     </div>

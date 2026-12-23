@@ -26,13 +26,13 @@ class AppBoundary extends Component<
     if (this.state.failed)
       return (
         <main className="empty-state">
-          <h1>{uiText('shell.lets_try_that_again')}</h1>
-          <p>{uiText('shell.the_workspace_could_not_be')}</p>
+          <h1>{uiText('shell.lets_try')}</h1>
+          <p>{uiText('shell.the')}</p>
           <button
             className="button button-primary button-default"
             onClick={() => window.location.reload()}
           >
-            {uiText('common.reload_nod')}
+            {uiText('common.reload_2')}
           </button>
           {this.props.ownerId && (
             <>
@@ -41,7 +41,7 @@ class AppBoundary extends Component<
                 className="button button-outline button-default"
                 onClick={() => this.setState({ feedbackOpen: true })}
               >
-                {uiText('common.report_bug')}
+                {uiText('common.report')}
               </button>
               <Suspense fallback={null}>
                 <FeedbackDialog

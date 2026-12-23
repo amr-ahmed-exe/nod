@@ -58,11 +58,7 @@ export function DeletePlan({ id, title }: { id: string; title: string }) {
     const canRetry = checked && result.schedules?.some((schedule) => schedule.id === id) === true;
     setUncertain(true);
     setRetryable(canRetry);
-    setError(
-      canRetry
-        ? uiText('usage.the_deletion_may_still_finish')
-        : uiText('usage.the_deletion_may_still_finish_2'),
-    );
+    setError(canRetry ? uiText('usage.the_4') : uiText('usage.the_5'));
   }
   async function remove(retrying = false) {
     if (request.current || (uncertain && !retrying)) return;
@@ -128,7 +124,7 @@ export function DeletePlan({ id, title }: { id: string; title: string }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label={uiText('usage.delete_schedule', { title })}
+            aria-label={uiText('usage.delete', { title })}
             title={uiText('common.delete')}
             onClick={() => !uncertain && setError('')}
           />
@@ -140,30 +136,30 @@ export function DeletePlan({ id, title }: { id: string; title: string }) {
         className="delete-plan-dialog"
         initialFocus={() => document.querySelector<HTMLButtonElement>('[data-keep-plan]')}
       >
-        <DialogTitle>{uiText('common.delete_schedule')}</DialogTitle>
+        <DialogTitle>{uiText('common.delete_3')}</DialogTitle>
         <DialogDescription>
           {title}
-          <span>{uiText('usage.future_runs_will_stop_past')}</span>
+          <span>{uiText('usage.future')}</span>
         </DialogDescription>
         {error && <Notice kind={uncertain ? 'info' : 'error'}>{error}</Notice>}
         <div className="delete-plan-actions">
           <Button variant="ghost" data-keep-plan disabled={busy} onClick={close}>
-            {uncertain ? uiText('common.close') : uiText('common.keep_schedule')}
+            {uncertain ? uiText('common.close') : uiText('common.keep_4')}
           </Button>
           {uncertain && (
             <>
               <Button variant="outline" disabled={busy} onClick={() => void check()}>
-                {uiText('common.check_status')}
+                {uiText('common.check_3')}
               </Button>
               {retryable && (
                 <Button variant="destructive" disabled={busy} onClick={retry}>
-                  {uiText('usage.try_deleting_again')}
+                  {uiText('usage.try')}
                 </Button>
               )}
             </>
           )}
           <Button variant="destructive" disabled={busy || uncertain} onClick={() => void remove()}>
-            {busy ? uiText('common.deleting') : uiText('common.delete_schedule_2')}
+            {busy ? uiText('common.deleting') : uiText('common.delete_4')}
           </Button>
         </div>
       </DialogContent>

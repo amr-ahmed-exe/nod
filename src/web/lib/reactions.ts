@@ -2,13 +2,13 @@ import { reactionEmoji } from '../../shared/emoji';
 import { uiText } from './chat-language';
 
 const names: Record<string, () => string> = {
-  '👍': () => uiText('reaction.thumbs_up'),
-  '👎': () => uiText('reaction.thumbs_down'),
-  '❤️': () => uiText('reaction.red_heart'),
-  '😂': () => uiText('reaction.tears_of_joy'),
-  '🎉': () => uiText('reaction.party_popper'),
-  '😮': () => uiText('reaction.open_mouth'),
-  '🙏': () => uiText('reaction.folded_hands'),
+  '👍': () => uiText('reaction.thumbs_2'),
+  '👎': () => uiText('reaction.thumbs'),
+  '❤️': () => uiText('reaction.red'),
+  '😂': () => uiText('reaction.tears_of'),
+  '🎉': () => uiText('reaction.party'),
+  '😮': () => uiText('reaction.open'),
+  '🙏': () => uiText('reaction.folded'),
 };
 
 export function reactionName(value: string) {

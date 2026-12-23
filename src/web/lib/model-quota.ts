@@ -45,26 +45,24 @@ function formatRetryDelay(retryAfterMs?: number) {
 
 export function modelFailureAdvice(text: string) {
   const quota = modelQuotaFailure(text);
-  if (quota?.kind === 'credits_depleted') return uiText('failure.advice_credits');
-  if (quota?.kind === 'zero_quota') return uiText('failure.advice_zero_quota');
+  if (quota?.kind === 'credits_depleted') return uiText('failure.advice');
+  if (quota?.kind === 'zero_quota') return uiText('failure.advice_2');
   const oversized = text.match(
     /\brequest too large\b.{0,250}?\btokens per minute\s*\(TPM\):\s*Limit\s+(\d{1,9}),\s*Requested\s+(\d{1,9})/is,
   );
   if (oversized && Number(oversized[1]) > 0 && Number(oversized[2]) > Number(oversized[1]))
-    return uiText('failure.advice_tpm');
+    return uiText('failure.advice_7');
   if (quota?.kind === 'minute_quota') return minuteQuotaAdvice(quota);
   if (quota?.kind !== 'daily_quota') return '';
   const wait = formatRetryDelay(quota.retryAfterMs);
-  if (!wait) return uiText('failure.advice_daily');
-  return uiText('failure.advice_daily_wait', { wait });
+  if (!wait) return uiText('failure.advice_3');
+  return uiText('failure.advice_4', { wait });
 }
 
 function minuteQuotaAdvice(quota: { limit: string; retryAfterMs?: number }) {
   const wait = formatRetryDelay(quota.retryAfterMs);
   const limit = quota.limit;
-  return wait
-    ? uiText('failure.advice_minute_wait', { limit, wait })
-    : uiText('failure.advice_minute', { limit });
+  return wait ? uiText('failure.advice_6', { limit, wait }) : uiText('failure.advice_5', { limit });
 }
 
 function cleanFailureDetails(text: string) {
@@ -142,32 +140,32 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     status,
     details,
   };
-  const who = provider ?? uiText('failure.the_provider');
+  const who = provider ?? uiText('failure.the');
 
   if (quota?.kind === 'credits_depleted') {
     return {
       kind: 'credits_depleted',
-      title: uiText('failure.credits_title'),
+      title: uiText('failure.credits_3'),
       sentence: uiText('failure.credits', { who }),
-      guidance: uiText('failure.credits_guidance'),
+      guidance: uiText('failure.credits_2'),
       ...base,
     };
   }
   if (isSignIn) {
     return {
       kind: 'sign_in',
-      title: uiText('failure.sign_in_title'),
+      title: uiText('failure.sign_in_3'),
       sentence: uiText('failure.sign_in', { who }),
-      guidance: uiText('failure.sign_in_guidance'),
+      guidance: uiText('failure.sign_in_2'),
       ...base,
     };
   }
   if (quota?.kind === 'zero_quota') {
     return {
       kind: 'zero_quota',
-      title: uiText('failure.zero_title'),
+      title: uiText('failure.zero_3'),
       sentence: uiText('failure.zero', { who }),
-      guidance: uiText('failure.zero_guidance'),
+      guidance: uiText('failure.zero_2'),
       ...base,
     };
   }
@@ -175,9 +173,9 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     const wait = formatRetryDelay(quota.retryAfterMs);
     return {
       kind: 'daily_quota',
-      title: uiText('failure.daily_title'),
+      title: uiText('failure.daily_2'),
       sentence: uiText('failure.daily', { who }),
-      guidance: wait ? uiText('failure.daily_wait', { wait }) : uiText('failure.daily_later'),
+      guidance: wait ? uiText('failure.daily_4', { wait }) : uiText('failure.daily_3'),
       ...base,
     };
   }
@@ -185,35 +183,35 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     const wait = formatRetryDelay(quota.retryAfterMs);
     return {
       kind: 'minute_quota',
-      title: uiText('failure.minute_title'),
+      title: uiText('failure.minute_2'),
       sentence: uiText('failure.minute', { who, limit: quota.limit }),
-      guidance: wait ? uiText('failure.minute_wait', { wait }) : uiText('failure.minute_later'),
+      guidance: wait ? uiText('failure.minute_3', { wait }) : uiText('failure.minute_4'),
       ...base,
     };
   }
   if (isCapacity) {
     return {
       kind: 'at_capacity',
-      title: uiText('failure.capacity_title'),
+      title: uiText('failure.capacity_3'),
       sentence: uiText('failure.capacity', { who }),
-      guidance: uiText('failure.capacity_guidance'),
+      guidance: uiText('failure.capacity_2'),
       ...base,
     };
   }
   if (isTpm) {
     return {
       kind: 'tpm_limit',
-      title: uiText('failure.tpm_title'),
+      title: uiText('failure.tpm_3'),
       sentence: uiText('failure.tpm', { who }),
-      guidance: uiText('failure.tpm_guidance'),
+      guidance: uiText('failure.tpm_2'),
       ...base,
     };
   }
   return {
     kind: 'rate_limit',
-    title: uiText('failure.rate_title'),
+    title: uiText('failure.rate_3'),
     sentence: uiText('failure.rate', { who }),
-    guidance: uiText('failure.rate_guidance'),
+    guidance: uiText('failure.rate_2'),
     ...base,
   };
 }

@@ -373,7 +373,7 @@ export default function WorkspaceView({
         onAsk={(text) => askInChat(text, path === '/' ? undefined : openBot?.id)}
       >
         <a href="#workspace" className="skip-link">
-          {uiText('shell.skip_to_content')}
+          {uiText('shell.skip_to')}
         </a>
         <Sidebar
           nav={
@@ -447,7 +447,7 @@ export default function WorkspaceView({
                         <div className="initial-loading">
                           <Notice>{error}</Notice>
                           <Button variant="outline" onClick={() => void refresh()}>
-                            {uiText('common.try_again')}
+                            {uiText('common.try')}
                           </Button>
                         </div>
                       ) : (
@@ -511,10 +511,10 @@ export default function WorkspaceView({
                   !(openBotId && (openBot || !state || botRemoved)) &&
                   !sidebarItems.some((item) => item.path === navPath) && (
                     <div className="empty-state">
-                      <h1>{uiText('shell.this_page_isnt_here')}</h1>
+                      <h1>{uiText('shell.this')}</h1>
                       <Button variant="outline" onClick={() => navigate('/')}>
                         <ArrowLeft size={16} />
-                        {uiText('shell.back_to_chat')}
+                        {uiText('shell.back_to')}
                       </Button>
                     </div>
                   )}

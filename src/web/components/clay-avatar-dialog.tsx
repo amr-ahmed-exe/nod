@@ -89,8 +89,7 @@ export function ClayAvatarDialog({
   const trimmedName = name.trim();
   const canSubmit = !busy && (!canEditName || trimmedName.length > 0);
   const heading =
-    title ??
-    (mode === 'create' ? uiText('bots.style_your_nod') : uiText('common.edit_2', { initialName }));
+    title ?? (mode === 'create' ? uiText('bots.style') : uiText('common.edit_2', { initialName }));
   const primaryLabel =
     submitLabel ??
     (busy
@@ -138,7 +137,7 @@ export function ClayAvatarDialog({
                 ground
                 arrive
                 pokeable
-                title={uiText('bots.click_to_poke')}
+                title={uiText('bots.click_to')}
               />
               {canEditName ? (
                 <div className="clay-dialog-name-field">
@@ -148,7 +147,7 @@ export function ClayAvatarDialog({
                       className="clay-dialog-name-input"
                       type="text"
                       value={name}
-                      placeholder={uiText('bots.give_it_a_name')}
+                      placeholder={uiText('bots.give_it')}
                       spellCheck={false}
                       maxLength={botNameLimit}
                       disabled={busy}
@@ -240,7 +239,7 @@ export function ClayAvatarDialog({
                   ))}
                 </div>
                 <span id="clay-style-hint" className="clay-group-hint">
-                  {uiText('bots.applies_to_every_nod_on')}
+                  {uiText('bots.applies')}
                 </span>
               </fieldset>
             </div>

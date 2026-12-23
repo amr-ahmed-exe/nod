@@ -151,7 +151,7 @@ export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanI
         </ul>
       ) : null}
       {items.length ? (
-        <ul aria-label={uiText('chat.what_nod_did')}>
+        <ul aria-label={uiText('chat.what_nod')}>
           {items.map((item, index) => (
             <li key={index} data-state={item.state}>
               <span dir="auto">{item.text}</span>

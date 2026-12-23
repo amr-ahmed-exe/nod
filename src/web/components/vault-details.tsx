@@ -95,13 +95,13 @@ export function VaultDetails({
   const actionGeneration = useRef(0);
   const isCard = entry.kind === 'card';
   const unreadable = 'unreadable' in entry && entry.unreadable === true;
-  const item = uiText(isCard ? 'vault.the_card' : 'vault.the_login');
+  const item = uiText(isCard ? 'vault.the_card' : 'vault.the_3');
   const identityName =
     details?.kind === 'login'
-      ? (details.identifierLabel ?? uiText('vault.username_or_email'))
+      ? (details.identifierLabel ?? uiText('vault.username'))
       : isCard
-        ? uiText('common.cardholder_name')
-        : uiText('vault.username_or_email');
+        ? uiText('common.cardholder')
+        : uiText('vault.username');
 
   function cancelAction() {
     actionGeneration.current += 1;
@@ -146,7 +146,7 @@ export function VaultDetails({
       );
       if (!active.current || request.signal.aborted || detailsRequest.current !== request) return;
       if (value.id !== entry.id || value.kind !== entry.kind)
-        throw new Error(uiText('common.unexpected_item'));
+        throw new Error(uiText('common.unexpected'));
       setDetails(value);
     } catch {
       if (active.current && !request.signal.aborted && detailsRequest.current === request)
@@ -204,7 +204,7 @@ export function VaultDetails({
             {
               label: uiText('section.vault'),
               before: details.label,
-              after: uiText('common.unsaved_edits'),
+              after: uiText('common.unsaved_3'),
             },
           ]
         : [],
@@ -230,7 +230,7 @@ export function VaultDetails({
     const data = new FormData(form);
     const expiry = isCard ? parseCardExpiry(data.get('expiry')) : null;
     if (isCard && !expiry) {
-      setError(uiText('vault.enter_an_expiry_date_as'));
+      setError(uiText('vault.enter_an'));
       editForm.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
       return false;
     }
@@ -290,7 +290,7 @@ export function VaultDetails({
         updated.kind !== details.kind ||
         (updated.kind === 'login' && details.kind === 'login' && updated.origin !== details.origin)
       )
-        throw new Error(uiText('common.unexpected_item'));
+        throw new Error(uiText('common.unexpected'));
       setDetails(
         updated.kind === 'card'
           ? { ...updated, cardholder }
@@ -299,7 +299,7 @@ export function VaultDetails({
       setFormRevision((value) => value + 1);
       setDirty(false);
       setEditing(false);
-      setNotice(isCard ? uiText('common.card_updated') : uiText('common.login_updated'));
+      setNotice(isCard ? uiText('common.card') : uiText('common.login_2'));
       onSaved(updated.kind === 'card' ? updated : { ...updated, username });
       return true;
     } catch (error) {
@@ -308,8 +308,8 @@ export function VaultDetails({
           error instanceof ApiError
             ? error.message
             : isCard
-              ? uiText('vault.this_card_could_not_be')
-              : uiText('vault.this_login_could_not_be'),
+              ? uiText('vault.this')
+              : uiText('vault.this_2'),
         );
       return false;
     } finally {
@@ -342,7 +342,7 @@ export function VaultDetails({
       setDetails(null);
       onDeleted(entry.id);
     } catch {
-      if (current()) setError(uiText('vault.this_could_not_be_deleted', { item }));
+      if (current()) setError(uiText('vault.this_3', { item }));
     } finally {
       if (current()) {
         saveRequest.current = null;
@@ -362,7 +362,7 @@ export function VaultDetails({
       generation === actionGeneration.current &&
       !request.signal.aborted &&
       !document.hidden;
-    const secretLabel = uiText(name === 'cardNumber' ? 'vault.card_number' : 'vault.password');
+    const secretLabel = uiText(name === 'cardNumber' ? 'vault.card' : 'vault.password');
     setBusy({ action, name });
     setError('');
     setNotice('');
@@ -400,9 +400,7 @@ export function VaultDetails({
       if (current()) {
         setSecrets({});
         setError(
-          action === 'show'
-            ? uiText('vault.the_could_not_be_shown', { secretLabel })
-            : uiText('vault.could_not_copy_to_the'),
+          action === 'show' ? uiText('vault.the_2', { secretLabel }) : uiText('vault.could'),
         );
       }
     } finally {
@@ -471,7 +469,7 @@ export function VaultDetails({
 
   const host = entry.kind === 'login' ? originLabel(entry.origin) : '';
   const name = details?.label ?? entry.label;
-  const removal = uiText('vault.nod_will_remove_from_your', {
+  const removal = uiText('vault.nod_will', {
     name,
     host: host ? ` for ${host}` : '',
   });
@@ -567,14 +565,10 @@ export function VaultDetails({
       {!details ? (
         detailsError ? (
           <div className="vault-inset-note">
-            <Notice>
-              {unreadable
-                ? uiText('vault.the_current_vault_key_cant')
-                : uiText('vault.this_could_not_be_opened', { item })}
-            </Notice>
+            <Notice>{unreadable ? uiText('vault.the') : uiText('vault.this_4', { item })}</Notice>
             {!unreadable && (
               <Button variant="outline" onClick={() => void loadDetails()}>
-                {uiText('common.try_again')}
+                {uiText('common.try')}
               </Button>
             )}
           </div>
@@ -605,15 +599,11 @@ export function VaultDetails({
           {details.kind === 'card' ? (
             <>
               {field(
-                uiText('common.card_number_2'),
-                secretControls(
-                  'cardNumber',
-                  uiText('common.card_number_2'),
-                  `•••• ${details.last4}`,
-                ),
+                uiText('common.card_2'),
+                secretControls('cardNumber', uiText('common.card_2'), `•••• ${details.last4}`),
               )}
               {field(
-                uiText('common.expiry_date'),
+                uiText('common.expiry'),
                 <span className="vault-detail-value">
                   {formatCardExpiry(details.expiryMonth, details.expiryYear)}
                 </span>,
@@ -624,7 +614,7 @@ export function VaultDetails({
               {field(
                 uiText('common.password'),
                 details.hasPassword === false ? (
-                  <span className="vault-secret-empty">{uiText('common.not_saved')}</span>
+                  <span className="vault-secret-empty">{uiText('common.not_3')}</span>
                 ) : (
                   secretControls('password', uiText('common.password'), '••••••••')
                 ),
@@ -634,7 +624,7 @@ export function VaultDetails({
                 details.hasAuthenticator ? (
                   <span className="vault-detail-value">{uiText('common.saved_2')}</span>
                 ) : (
-                  <span className="vault-secret-empty">{uiText('common.not_saved')}</span>
+                  <span className="vault-secret-empty">{uiText('common.not_3')}</span>
                 ),
               )}
             </>
@@ -660,7 +650,7 @@ export function VaultDetails({
           initialFocus={() => footer.current?.querySelector<HTMLButtonElement>('button') ?? true}
           finalFocus={false}
         >
-          <DialogTitle>{uiText('vault.delete_this', { item })}</DialogTitle>
+          <DialogTitle>{uiText('vault.delete', { item })}</DialogTitle>
           <DialogDescription>{removal}</DialogDescription>
           {error && <Notice>{error}</Notice>}
           <div ref={footer} className="vault-confirm-actions">

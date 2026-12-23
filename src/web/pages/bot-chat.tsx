@@ -144,7 +144,7 @@ export function BotChat({
         <div className="initial-loading">
           <Notice>{failure}</Notice>
           <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-            {uiText('common.try_again')}
+            {uiText('common.try')}
           </Button>
         </div>
       )}

@@ -24,7 +24,7 @@ export function ModelFailureFix({
         {...(failure.billingUrl ? { target: '_blank', rel: 'noreferrer' } : {})}
         onClick={onFollow}
       >
-        {uiText('common.add_credits')}
+        {uiText('common.add_3')}
         {failure.billingUrl && <ExternalLink size={14} aria-hidden="true" />}
       </a>
     );
@@ -32,9 +32,9 @@ export function ModelFailureFix({
     failure.kind === 'sign_in'
       ? uiText('common.reconnect')
       : failure.kind === 'zero_quota'
-        ? uiText('chat.choose_another_model')
+        ? uiText('chat.choose_2')
         : failure.kind === 'at_capacity'
-          ? uiText('chat.choose_a_backup_model')
+          ? uiText('chat.choose_a')
           : undefined;
   if (!label) return null;
   return (
@@ -103,7 +103,7 @@ export function ModelFailureCard({
             disabled={retryDisabled}
             onClick={onRetry}
           >
-            {uiText('common.try_again')}
+            {uiText('common.try')}
           </Button>
         )}
         {useAlternative && (
@@ -150,7 +150,7 @@ export function ModelFailureInline({
       </p>
       {showDetails && (
         <details className="model-failure-details" data-analytics-private>
-          <summary>{uiText('common.provider_details')}</summary>
+          <summary>{uiText('common.provider')}</summary>
           <pre>{failure.details}</pre>
         </details>
       )}

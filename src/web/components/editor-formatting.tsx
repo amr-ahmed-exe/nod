@@ -27,8 +27,8 @@ const styles = [
   ['heading1', () => uiText('editor.heading', { level: 1 }), 'H₁'],
   ['heading2', () => uiText('editor.heading', { level: 2 }), 'H₂'],
   ['heading3', () => uiText('editor.heading', { level: 3 }), 'H₃'],
-  ['orderedList', () => uiText('editor.numbered_list'), ListOrdered],
-  ['bulletList', () => uiText('editor.bulleted_list'), List],
+  ['orderedList', () => uiText('editor.numbered'), ListOrdered],
+  ['bulletList', () => uiText('editor.bulleted'), List],
 ] as const;
 
 function activeBlock(editor: Editor) {
@@ -271,11 +271,7 @@ export function FormattingMenu({
       {panel === 'link' ? (
         <EditorLink editor={editor} closePanel={closePanel} />
       ) : (
-        <Toolbar.Root
-          ref={bar}
-          className="editor-format-bar"
-          aria-label={uiText('common.text_formatting')}
-        >
+        <Toolbar.Root ref={bar} className="editor-format-bar" aria-label={uiText('common.text_2')}>
           <Tooltip content={uiText('common.link')} shortcut={shortcutLabel('k', mac)}>
             <Toolbar.Button
               className="editor-format-tool"
@@ -338,7 +334,7 @@ export function FormattingMenu({
             <Toolbar.Button
               render={<Menu.Trigger />}
               className="editor-style-trigger"
-              aria-label={uiText('common.text_style')}
+              aria-label={uiText('common.text_3')}
               onMouseDown={(event) => event.preventDefault()}
             >
               {styles.find(([value]) => value === state.block)?.[1]() ?? uiText('common.text')}
@@ -347,7 +343,7 @@ export function FormattingMenu({
             <Menu.Portal container={toolbar}>
               <Menu.Positioner anchor={bar} side="top" align="end" sideOffset={6}>
                 <Menu.Popup
-                  aria-label={uiText('common.text_style')}
+                  aria-label={uiText('common.text_3')}
                   className="editor-style-menu"
                   data-keyboard-focus={keyboardFocus}
                   finalFocus={false}

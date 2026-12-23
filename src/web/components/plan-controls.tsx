@@ -125,8 +125,8 @@ export function useDirectChange(id: string) {
     undo?: Record<string, unknown>;
     accountVersion: number;
   } | null>(null);
-  const unknownText = uiText('usage.the_change_may_still_finish');
-  const retryText = uiText('usage.the_change_may_still_finish_2');
+  const unknownText = uiText('usage.the_6');
+  const retryText = uiText('usage.the_7');
   function complete(saved: Schedule, note: string, undo?: Record<string, unknown>) {
     pending.current = null;
     setUncertain(false);
@@ -138,7 +138,7 @@ export function useDirectChange(id: string) {
             undo: () =>
               void apply(
                 { ...undo, expectedRevision: saved.revision },
-                uiText('usage.undid_the_change_to', { title: saved.title }),
+                uiText('usage.undid', { title: saved.title }),
               ),
           }
         : {}),
@@ -150,7 +150,7 @@ export function useDirectChange(id: string) {
       (schedule) => scheduleMatchesPatch(schedule, change.body),
       change.accountVersion,
     );
-    if (result.status === 'aborted') return uiText('usage.the_schedule_status_could_not');
+    if (result.status === 'aborted') return uiText('usage.the');
     if (result.schedules) pageDataCache.update<Schedule[]>(schedulesPath, () => result.schedules!);
     if (result.status === 'confirmed') {
       const saved = result.schedules.find((schedule) => schedule.id === id)!;
@@ -161,7 +161,7 @@ export function useDirectChange(id: string) {
     const current = result.schedules?.find((schedule) => schedule.id === id);
     const expectedRevision = change.body.expectedRevision;
     if (current && typeof expectedRevision === 'number' && current.revision > expectedRevision) {
-      const conflict = uiText('usage.the_schedule_changed_review_its');
+      const conflict = uiText('usage.the_2');
       pending.current = null;
       setUncertain(false);
       setRetryable(false);
@@ -228,16 +228,14 @@ export function useDirectChange(id: string) {
 type ScheduleChange = ReturnType<typeof useDirectChange>;
 
 function pauseNote(pausing: boolean, title: string) {
-  return pausing
-    ? uiText('usage.paused_nod_will_not_run', { title })
-    : uiText('common.resumed', { title });
+  return pausing ? uiText('usage.paused', { title }) : uiText('common.resumed', { title });
 }
 
 const frequencies = [
   {
     value: 'daily',
     get label() {
-      return uiText('common.every_day');
+      return uiText('common.every_2');
     },
   },
   {
@@ -255,13 +253,13 @@ const frequencies = [
   {
     value: 'weekly',
     get label() {
-      return uiText('common.every_week');
+      return uiText('common.every_3');
     },
   },
   {
     value: 'monthly',
     get label() {
-      return uiText('common.every_month');
+      return uiText('common.every');
     },
   },
 ];
@@ -289,10 +287,10 @@ function SchedulePicker({
         labels={{
           choose: uiText('common.choose', { label: label.toLowerCase() }),
           search: uiText('common.search', { label: label.toLowerCase() }),
-          placeholder: uiText('common.search_options'),
-          clear: uiText('common.clear_search'),
+          placeholder: uiText('common.search_10'),
+          clear: uiText('common.clear'),
           list: label,
-          empty: uiText('usage.no_options_found'),
+          empty: uiText('usage.no_2'),
         }}
       />
     </div>
@@ -314,7 +312,7 @@ export function PauseSwitch({ schedule, change }: { schedule: Schedule; change: 
             disabled={change.busy}
             onClick={() => void change.check()}
           >
-            {uiText('common.check_status')}
+            {uiText('common.check_3')}
           </Button>
           {change.retryable && (
             <Button
@@ -323,7 +321,7 @@ export function PauseSwitch({ schedule, change }: { schedule: Schedule; change: 
               disabled={change.busy}
               onClick={() => void change.retry()}
             >
-              {uiText('common.try_again')}
+              {uiText('common.try')}
             </Button>
           )}
         </>
@@ -367,16 +365,16 @@ export function ScheduleEditor({
             variant="outline"
             size="sm"
             disabled={change.busy}
-            aria-label={uiText('usage.edit_schedule', { title: schedule.title })}
+            aria-label={uiText('usage.edit_2', { title: schedule.title })}
           />
         }
       >
         <Pencil size={16} aria-hidden="true" />
-        {uiText('common.edit_schedule')}
+        {uiText('common.edit_7')}
       </DialogTrigger>
       {editing && (
         <DialogContent className="schedule-editor-dialog" aria-busy={change.busy}>
-          <DialogTitle>{uiText('common.edit_schedule')}</DialogTitle>
+          <DialogTitle>{uiText('common.edit_7')}</DialogTitle>
           <ScheduleEditorForm schedule={editing} change={change} onClose={() => setEditing(null)} />
         </DialogContent>
       )}
@@ -522,7 +520,7 @@ function ScheduleEditorForm({
             onChange={(event) => update({ title: event.target.value })}
           />
         </Field>
-        <Field label={uiText('usage.what_nod_should_do')}>
+        <Field label={uiText('usage.what_nod')}>
           <textarea
             className="input"
             rows={4}
@@ -560,7 +558,7 @@ function ScheduleEditorForm({
                 value={draft.frequency}
                 options={
                   initial.frequency === 'custom'
-                    ? [...frequencies, { value: 'custom', label: uiText('common.custom_schedule') }]
+                    ? [...frequencies, { value: 'custom', label: uiText('common.custom_2') }]
                     : frequencies
                 }
                 disabled={locked}
@@ -586,7 +584,7 @@ function ScheduleEditorForm({
             )}
             {schedule.kind === 'recurring' && draft.frequency === 'monthly' && (
               <SchedulePicker
-                label={uiText('usage.day_of_month')}
+                label={uiText('usage.day_of')}
                 value={draft.day}
                 options={Array.from({ length: 31 }, (_, index) => ({
                   value: String(index + 1),
@@ -609,7 +607,7 @@ function ScheduleEditorForm({
             )}
             <div className="schedule-timing-field schedule-time-zone">
               <span className="field-label" id={timeZoneLabel}>
-                {uiText('common.time_zone')}
+                {uiText('common.time_3')}
               </span>
               <TimeZonePicker
                 value={draft.timeZone}
@@ -621,13 +619,11 @@ function ScheduleEditorForm({
             </div>
           </div>
           {schedule.kind === 'recurring' && draft.frequency === 'custom' && (
-            <p className="field-hint">{uiText('usage.custom_timing_is_kept_as')}</p>
+            <p className="field-hint">{uiText('usage.custom')}</p>
           )}
           {schedule.kind === 'recurring' &&
             draft.frequency === 'monthly' &&
-            Number(draft.day) > 28 && (
-              <p className="field-hint">{uiText('usage.months_without_this_day_are')}</p>
-            )}
+            Number(draft.day) > 28 && <p className="field-hint">{uiText('usage.months')}</p>}
           <div
             className="schedule-editor-status"
             role="status"
@@ -636,22 +632,20 @@ function ScheduleEditorForm({
             {previewError ||
               (nextRun ? (
                 <>
-                  {schedule.enabled
-                    ? uiText('common.next_run')
-                    : uiText('usage.next_run_if_enabled')}{' '}
+                  {schedule.enabled ? uiText('common.next_run') : uiText('usage.next_run')}{' '}
                   {formatDateTime(nextRun, dateFormat, { timeZone: draft.timeZone })} (
                   {draft.timeZone})
                 </>
               ) : previewing ? (
-                uiText('usage.checking_next_run')
+                uiText('usage.checking')
               ) : timingDirty ? (
-                uiText('usage.no_upcoming_run_for_this')
+                uiText('usage.no')
               ) : null)}
           </div>
         </div>
         {(error || change.uncertain) && (
           <Notice>
-            {error || uiText('usage.the_schedule_status_is_still')}
+            {error || uiText('usage.the_3')}
             {change.uncertain && (
               <>
                 <Button
@@ -666,7 +660,7 @@ function ScheduleEditorForm({
                     })
                   }
                 >
-                  {uiText('common.check_status')}
+                  {uiText('common.check_3')}
                 </Button>
                 {change.retryable && (
                   <Button
@@ -681,7 +675,7 @@ function ScheduleEditorForm({
                       })
                     }
                   >
-                    {uiText('common.try_again')}
+                    {uiText('common.try')}
                   </Button>
                 )}
               </>
@@ -697,7 +691,7 @@ function ScheduleEditorForm({
           type="submit"
           disabled={!dirty || locked || !draft.title.trim() || !draft.prompt.trim()}
         >
-          {change.busy ? uiText('common.saving') : uiText('common.save_changes')}
+          {change.busy ? uiText('common.saving') : uiText('common.save_4')}
         </Button>
       </div>
     </form>
@@ -787,7 +781,7 @@ function TaskScheduleForm({
       unconfirmed = !(cause instanceof ApiError && cause.status >= 400 && cause.status < 500);
       if (mounted.current) {
         setUncertain(unconfirmed);
-        setError(unconfirmed ? uiText('usage.could_not_confirm_whether_the') : errorMessage(cause));
+        setError(unconfirmed ? uiText('usage.could') : errorMessage(cause));
       }
     } finally {
       submitting.current = unconfirmed;
@@ -797,7 +791,7 @@ function TaskScheduleForm({
   return (
     <form
       className="schedule-timing task-schedule-form"
-      aria-label={uiText('usage.schedule_completed_task')}
+      aria-label={uiText('usage.schedule')}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -805,7 +799,7 @@ function TaskScheduleForm({
     >
       {draft ? (
         <>
-          <p className="field-hint">{uiText('usage.review_the_original_requests_and')}</p>
+          <p className="field-hint">{uiText('usage.review')}</p>
           <Field label={uiText('common.name')}>
             <Input
               value={draft.title}
@@ -814,7 +808,7 @@ function TaskScheduleForm({
               onChange={(event) => setDraft({ ...draft, title: event.target.value })}
             />
           </Field>
-          <Field label={uiText('usage.instructions_for_each_run')}>
+          <Field label={uiText('usage.instructions')}>
             <textarea
               className="input"
               rows={5}
@@ -824,17 +818,13 @@ function TaskScheduleForm({
               onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
             />
           </Field>
-          {draft.omittedSensitive && (
-            <Notice kind="info">{uiText('usage.sign_in_codes_and_messages')}</Notice>
-          )}
-          {draft.hasAttachments && (
-            <Notice kind="info">{uiText('usage.attachments_from_this_task_are')}</Notice>
-          )}
+          {draft.omittedSensitive && <Notice kind="info">{uiText('usage.sign_in')}</Notice>}
+          {draft.hasAttachments && <Notice kind="info">{uiText('usage.attachments')}</Notice>}
           <div className="schedule-timing-fields">
             <SchedulePicker
               label={uiText('common.repeat')}
               value={frequency}
-              options={[{ value: '', label: uiText('common.choose_frequency') }, ...frequencies]}
+              options={[{ value: '', label: uiText('common.choose_2') }, ...frequencies]}
               disabled={busy}
               onChange={(value) => {
                 setFrequency(value as ScheduleFrequency);
@@ -843,7 +833,7 @@ function TaskScheduleForm({
             />
             {(frequency === 'weekly' || frequency === 'monthly') && (
               <SchedulePicker
-                label={frequency === 'weekly' ? uiText('common.day') : uiText('usage.day_of_month')}
+                label={frequency === 'weekly' ? uiText('common.day') : uiText('usage.day_of')}
                 value={day}
                 options={
                   frequency === 'weekly'
@@ -871,7 +861,7 @@ function TaskScheduleForm({
             </Field>
             <div className="schedule-timing-field schedule-time-zone">
               <span className="field-label" id={zoneLabel}>
-                {uiText('common.time_zone')}
+                {uiText('common.time_3')}
               </span>
               <TimeZonePicker
                 value={timeZone}
@@ -883,11 +873,11 @@ function TaskScheduleForm({
             </div>
           </div>
           {frequency === 'monthly' && Number(day) > 28 && (
-            <p className="field-hint">{uiText('usage.months_without_this_day_are')}</p>
+            <p className="field-hint">{uiText('usage.months')}</p>
           )}
         </>
       ) : !error ? (
-        <p role="status">{uiText('usage.loading_task_instructions')}</p>
+        <p role="status">{uiText('usage.loading')}</p>
       ) : null}
       {error && (
         <Notice>
@@ -899,7 +889,7 @@ function TaskScheduleForm({
               size="sm"
               onClick={() => setAttempt((value) => value + 1)}
             >
-              {uiText('common.try_again')}
+              {uiText('common.try')}
             </Button>
           )}
         </Notice>
@@ -919,12 +909,12 @@ function TaskScheduleForm({
               navigate('/tasks');
             }}
           >
-            {uiText('common.view_schedules')}
+            {uiText('common.view_2')}
           </Button>
         )}
         {draft && (
           <Button type="submit" size="sm" disabled={busy || !valid}>
-            {busy ? uiText('common.creating') : uiText('common.create_schedule')}
+            {busy ? uiText('common.creating') : uiText('common.create_2')}
           </Button>
         )}
       </div>
@@ -948,7 +938,7 @@ export function ScheduleTask({ taskId, onCreated }: { taskId: string; onCreated?
   ) : (
     <div className="saved-plan-footer">
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {uiText('common.schedule_task')}
+        {uiText('common.schedule_4')}
       </Button>
     </div>
   );
@@ -959,7 +949,7 @@ export function NewPlan({ onAsk }: { onAsk(text: string): void }) {
   return (
     <Button size="sm" onClick={() => onAsk(newPlanPrompt)}>
       <Plus size={16} aria-hidden="true" />
-      {uiText('common.new_schedule')}
+      {uiText('common.new_3')}
     </Button>
   );
 }

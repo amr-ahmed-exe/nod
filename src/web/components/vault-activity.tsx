@@ -154,7 +154,7 @@ export function VaultActivityPages({
       {error && <Notice>{error}</Notice>}
       {next && (
         <Button variant="ghost" size="sm" disabled={loading} onClick={() => void load()}>
-          {uiText('common.show_earlier')}
+          {uiText('common.show_3')}
         </Button>
       )}
     </>

@@ -110,7 +110,7 @@ export function AnswerChoices({
           );
         return;
       }
-      if (mounted.current) setError(uiText('chat.your_answer_could_not_be'));
+      if (mounted.current) setError(uiText('chat.your_2'));
     } catch (cause) {
       if (mounted.current) setError(errorMessage(cause));
     }
@@ -144,7 +144,7 @@ export function AnswerChoices({
         if (mounted.current) setSubmitted('unavailable');
         return;
       }
-      if (mounted.current) setError(uiText('message.could_not_dismiss_this_prompt'));
+      if (mounted.current) setError(uiText('message.could_3'));
     } catch (cause) {
       if (mounted.current) setError(errorMessage(cause));
     }
@@ -173,7 +173,7 @@ export function AnswerChoices({
           )}
           {multiple && (
             <p className="choice-card-count" aria-live="polite">
-              {count ? uiText('common.selected', { count }) : uiText('chat.pick_one_or_more')}
+              {count ? uiText('common.selected', { count }) : uiText('chat.pick_one')}
             </p>
           )}
         </div>
@@ -215,8 +215,8 @@ export function AnswerChoices({
             className="answer-choices-write"
             value={text}
             maxLength={4000}
-            placeholder={uiText('chat.type_your_own_answer')}
-            aria-label={uiText('chat.type_your_own_answer')}
+            placeholder={uiText('chat.type')}
+            aria-label={uiText('chat.type')}
             readOnly={locked}
             onChange={(event) => {
               setText(event.target.value);

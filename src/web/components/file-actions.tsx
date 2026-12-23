@@ -29,7 +29,7 @@ export function fileDrag(event: React.DragEvent, item: ImagePreview) {
   event.dataTransfer.effectAllowed = 'copy';
 }
 
-const savedMessage = (name: string) => uiText('shell.saved_to_downloads', { name });
+const savedMessage = (name: string) => uiText('shell.saved_to', { name });
 
 export function FileActions({
   item,
@@ -129,9 +129,9 @@ export function FileActions({
       : undefined;
   const original =
     kind === 'html'
-      ? uiText('common.html_file')
+      ? uiText('common.html')
       : kind === 'markdown'
-        ? uiText('common.markdown_file')
+        ? uiText('common.markdown')
         : kind === 'spreadsheet'
           ? uiText('common.file', {
               Excel:
@@ -183,7 +183,7 @@ export function FileActions({
       } else if (action === 'copy') {
         await copyImage(artifact.url);
         capture('artifact_action', { kind, location, action: 'copy' });
-        if (activeId.current === id) setNotice(uiText('common.image_copied'));
+        if (activeId.current === id) setNotice(uiText('common.image_2'));
       } else {
         const done = await desktopFileAction(artifact.id, action as 'save' | 'open' | 'show');
         capture('artifact_action', {
@@ -219,9 +219,9 @@ export function FileActions({
       <span className="file-actions" ref={actions}>
         {attachTargets && attachTargets.bots.length > 0 ? (
           <ActionMenu
-            label={uiText('files.use_in_message', { name: item.name })}
+            label={uiText('files.use_in', { name: item.name })}
             trigger={
-              <Button variant="ghost" size="icon" title={uiText('files.add_to_message')}>
+              <Button variant="ghost" size="icon" title={uiText('files.add_to')}>
                 <Plus size={15} />
               </Button>
             }
@@ -254,8 +254,8 @@ export function FileActions({
           <Button
             variant="ghost"
             size="icon"
-            aria-label={uiText('files.use_in_message', { name: item.name })}
-            title={uiText('files.add_to_message')}
+            aria-label={uiText('files.use_in', { name: item.name })}
+            title={uiText('files.add_to')}
             onClick={() => attach()}
           >
             <Plus size={15} />
@@ -266,8 +266,8 @@ export function FileActions({
             variant="ghost"
             size="icon"
             disabled={busy}
-            aria-label={uiText('files.copy_image', { name: item.name })}
-            title={uiText('common.copy_image')}
+            aria-label={uiText('files.copy', { name: item.name })}
+            title={uiText('common.copy_9')}
             onClick={() => void run('copy')}
           >
             <Copy size={15} />
@@ -321,7 +321,7 @@ export function FileActions({
             size="icon"
             disabled={busy}
             aria-label={uiText('common.save', { name: item.name })}
-            title={uiText('files.save_to_downloads')}
+            title={uiText('files.save_to')}
             onClick={(event) =>
               void run('save', event.detail === 0 ? event.currentTarget : undefined)
             }
@@ -332,7 +332,7 @@ export function FileActions({
           <Button
             variant="ghost"
             size="icon"
-            title={uiText('common.download_file')}
+            title={uiText('common.download_7')}
             render={
               <a
                 href={artifact.url}
@@ -346,12 +346,12 @@ export function FileActions({
         )}
         {desktopFilesAvailable() && (
           <ActionMenu
-            label={uiText('files.file_actions_for', { name: item.name })}
+            label={uiText('files.file', { name: item.name })}
             open={menuOpen}
             onOpenChange={setMenuOpen}
             disabled={busy}
             trigger={
-              <Button variant="ghost" size="icon" title={uiText('files.more_file_actions')}>
+              <Button variant="ghost" size="icon" title={uiText('files.more')}>
                 <List size={15} />
               </Button>
             }
@@ -372,7 +372,7 @@ export function FileActions({
                     void run('save');
                   }}
                 >
-                  {uiText('files.save_to_downloads')}
+                  {uiText('files.save_to')}
                 </ActionMenuItem>
                 <ActionMenuItem
                   onClick={() => {
@@ -380,7 +380,7 @@ export function FileActions({
                     void run('show');
                   }}
                 >
-                  {uiText('shell.show_in_folder')}
+                  {uiText('shell.show_in')}
                 </ActionMenuItem>
                 {image && (
                   <ActionMenuItem
@@ -389,7 +389,7 @@ export function FileActions({
                       void run('copy');
                     }}
                   >
-                    {uiText('common.copy_image')}
+                    {uiText('common.copy_9')}
                   </ActionMenuItem>
                 )}
               </>
@@ -471,7 +471,7 @@ export function FileActions({
                   {uiText('common.open')}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" onClick={() => void run('show')}>
-                  {uiText('shell.show_in_folder')}
+                  {uiText('shell.show_in')}
                 </Button>
               </>
             )}

@@ -364,7 +364,7 @@ export function BotNav({
       </div>
       <Tooltip
         content={rail ? 'Nod' : undefined}
-        detail={nodLine || uiText('shell.ask_me_anything')}
+        detail={nodLine || uiText('shell.ask_me')}
         side="right"
       >
         <a
@@ -387,7 +387,7 @@ export function BotNav({
                   history={false}
                 />
               ) : (
-                nodLine || uiText('shell.ask_me_anything')
+                nodLine || uiText('shell.ask_me')
               )}
             </span>
           </span>
@@ -460,7 +460,7 @@ export function BotNav({
                           <span className="sr-only">{uiText('common.working')}</span>
                         )}
                         {bot.status === 'needs_you' && (
-                          <span className="sr-only">{uiText('common.needs_you')}</span>
+                          <span className="sr-only">{uiText('common.needs_2')}</span>
                         )}
                         {isUnread && (
                           <span className="bot-dot" style={dotColor(bot.avatar)}>
@@ -531,7 +531,7 @@ export function ChatTop({
 }) {
   useInterfaceLanguage();
   const panel = useContext(PanelContext);
-  const summary = bot ? bot.job || uiText('shell.no_job_yet') : uiText('shell.your_main_assistant');
+  const summary = bot ? bot.job || uiText('shell.no_job') : uiText('shell.your_2');
   return (
     <header className="chat-top">
       <h1 className="chat-pill-wrap">
@@ -561,7 +561,7 @@ export function ChatTop({
                 <>
                   <span className="chat-pill-dot" aria-hidden="true" />
                   {panel.needs === 1
-                    ? uiText('common.needs_you')
+                    ? uiText('common.needs_2')
                     : uiText('shell.need_you', { needs: panel.needs })}
                 </>
               ) : (
@@ -820,12 +820,7 @@ function BotPanel({
     return () => document.removeEventListener('keydown', key);
   }, [onClose, dialogOpen]);
   const close = (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={uiText('common.close_settings')}
-      onClick={onClose}
-    >
+    <Button variant="ghost" size="icon" aria-label={uiText('common.close_2')} onClick={onClose}>
       <X size={16} aria-hidden="true" />
     </Button>
   );
@@ -833,9 +828,7 @@ function BotPanel({
     <aside
       id="bot-panel"
       className={`bot-panel${closing ? ' bot-panel-closing' : ''}`}
-      aria-label={
-        bot ? uiText('common.settings_2', { name: bot.name }) : uiText('common.nod_settings')
-      }
+      aria-label={bot ? uiText('common.settings_2', { name: bot.name }) : uiText('common.nod')}
       inert={closing}
       onTransitionEnd={(event) => {
         if (closing && event.target === event.currentTarget && event.propertyName === 'opacity')

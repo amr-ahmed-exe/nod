@@ -28,7 +28,7 @@ function SkillDescription({ text }: { text: string }) {
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {open ? uiText('common.show_less') : uiText('common.show_more')}
+          {open ? uiText('common.show_5') : uiText('common.show_6')}
         </button>
       )}
     </div>
@@ -120,17 +120,17 @@ export function AddedSkillReview({
         <div className="memory-skill-changes">
           <p className="memory-meta">
             {replaces.source === preview.source
-              ? uiText('skills.this_replaces_the_skill_you')
-              : uiText('skills.this_replaces_the_skill_you_2', { source: replaces.source })}
+              ? uiText('skills.this')
+              : uiText('skills.this_2', { source: replaces.source })}
           </p>
           {replaces.description !== preview.description && (
             <p className="memory-meta">
-              {uiText('skills.when_to_use_it_was', { description: replaces.description })}
+              {uiText('skills.when_to', { description: replaces.description })}
             </p>
           )}
           {replaces.body !== preview.body &&
             (diff === null ? (
-              <p className="memory-meta">{uiText('skills.this_skill_is_too_long')}</p>
+              <p className="memory-meta">{uiText('skills.this_3')}</p>
             ) : (
               diff.length > 0 && (
                 <pre className="memory-skill-body">
@@ -156,10 +156,10 @@ export function AddedSkillReview({
       ))}
       <SkillBody
         text={preview.body}
-        label={replaces ? uiText('common.new_skill_md') : 'SKILL.md'}
+        label={replaces ? uiText('common.new_4') : 'SKILL.md'}
         open={preview.warnings.length > 0}
       />
-      <p className="memory-skill-meta">{uiText('skills.nod_reads_it_before_a')}</p>
+      <p className="memory-skill-meta">{uiText('skills.nod')}</p>
     </>
   );
 }

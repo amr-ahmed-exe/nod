@@ -200,7 +200,7 @@ export function PanelWork({
             ))}
             {more > 0 && (
               <button type="button" className="work-more" onClick={() => onOpen({ kind: 'tasks' })}>
-                {more} {uiText('common.more_open')}
+                {more} {uiText('common.more_4')}
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             )}
@@ -208,16 +208,14 @@ export function PanelWork({
         ) : (
           <EmptyCard
             icon={<ListChecks size={16} />}
-            title={
-              work.done.length ? uiText('common.nothing_running') : uiText('work.no_tasks_yet_2')
-            }
-            text={uiText('work.bigger_jobs_like_research_or', { name })}
+            title={work.done.length ? uiText('common.nothing_2') : uiText('work.no_tasks_2')}
+            text={uiText('work.bigger', { name })}
           />
         )}
         {work.doneToday.length > 0 && (
           <button type="button" className="work-done" onClick={() => onOpen({ kind: 'tasks' })}>
             <Check size={14} aria-hidden="true" />
-            {work.doneToday.length} {uiText('common.done_today')}
+            {work.doneToday.length} {uiText('common.done_2')}
           </button>
         )}
       </section>
@@ -235,7 +233,7 @@ export function PanelWork({
         {schedules.error && !schedules.data ? (
           <Notice kind="error">{schedules.error}</Notice>
         ) : schedules.loading && !schedules.data ? (
-          <Loading label={uiText('work.loading_scheduled_tasks')} />
+          <Loading label={uiText('work.loading')} />
         ) : allPlans.length > 0 ? (
           <div className="work-card">
             {allPlans.slice(0, shown).map((item) => (
@@ -260,8 +258,8 @@ export function PanelWork({
         ) : (
           <EmptyCard
             icon={<CalendarClock size={16} />}
-            title={uiText('work.create_your_first_schedule')}
-            text={uiText('work.can_do_something_for_you', { name })}
+            title={uiText('work.create')}
+            text={uiText('work.can_do', { name })}
             onClick={() => onAsk(newPlanPrompt)}
           />
         )}

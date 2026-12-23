@@ -305,8 +305,8 @@ export function SetupActions({
     try {
       if (popup) {
         popup.opener = null;
-        popup.document.title = uiText('chat.connect_to_nod');
-        popup.document.body.textContent = uiText('chat.preparing_secure_sign_in');
+        popup.document.title = uiText('chat.connect');
+        popup.document.body.textContent = uiText('chat.preparing_2');
       }
     } catch {}
     const previous = apps.get(href);
@@ -340,7 +340,7 @@ export function SetupActions({
         }
         const app = result.apps.get(href);
         if (!app || app.available === false) {
-          fail(app?.error ?? uiText('chat.this_sign_in_link_is'));
+          fail(app?.error ?? uiText('chat.this_4'));
           return;
         }
         if (app.pairingConfirmed === true) {
@@ -354,7 +354,7 @@ export function SetupActions({
         if (!current()) return;
       }
       if (Date.now() >= deadline) {
-        fail(uiText('chat.the_sign_in_link_expired'));
+        fail(uiText('chat.the_sign'));
         return;
       }
       timer.current = window.setTimeout(() => void check(), 5000);
@@ -371,7 +371,7 @@ export function SetupActions({
       const app = result.apps.get(href);
       if (!app || app.available === false) {
         popup?.close();
-        fail(app?.error ?? uiText('chat.this_sign_in_link_could'));
+        fail(app?.error ?? uiText('chat.this_5'));
         return;
       }
       const pairingConfirmed = app.pairingConfirmed === true;
@@ -434,7 +434,7 @@ export function SetupActions({
     } catch {
       popup?.close();
       if (!current()) return;
-      fail(uiText('chat.this_sign_in_link_could'));
+      fail(uiText('chat.this_5'));
     }
   }
   const pending = actions.filter(

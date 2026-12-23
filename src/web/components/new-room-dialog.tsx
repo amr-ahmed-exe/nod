@@ -26,7 +26,7 @@ export function NewRoomDialog({
     return (
       <DialogContent className="chat-room-dialog">
         <DialogTitle>{uiText('common.new_room')}</DialogTitle>
-        <DialogDescription>{uiText('bots.a_room_is_one_chat')}</DialogDescription>
+        <DialogDescription>{uiText('bots.a_room')}</DialogDescription>
         <div className="chat-room-actions">
           <Button
             type="button"
@@ -69,7 +69,7 @@ export function NewRoomDialog({
           />
         </Field>
         <fieldset className="chat-room-members">
-          <legend>{uiText('bots.bots_in_this_room')}</legend>
+          <legend>{uiText('bots.bots_in')}</legend>
           {bots.map((bot) => (
             <label key={bot.id} className="chat-room-choice">
               <Checkbox
@@ -86,11 +86,11 @@ export function NewRoomDialog({
             </label>
           ))}
         </fieldset>
-        <p className="field-hint">{uiText('bots.each_bot_answers_in_its')}</p>
+        <p className="field-hint">{uiText('bots.each_bot')}</p>
         {error && <Notice>{error}</Notice>}
         <div className="chat-room-actions">
           <Button type="submit" size="sm" disabled={busy || !name.trim() || !chosen.length}>
-            {busy ? uiText('common.creating') : uiText('common.create_room')}
+            {busy ? uiText('common.creating') : uiText('common.create_3')}
           </Button>
         </div>
       </form>

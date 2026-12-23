@@ -125,7 +125,7 @@ export function AccountSettings({
   const requestExit = useCallback(
     (action: () => void) => {
       if (current.current.busy) {
-        setError(uiText('settings.wait_for_the_current_change'));
+        setError(uiText('settings.wait_for'));
         return false;
       }
       if (current.current.drafts.some((draft) => draft.changes.length)) {
@@ -219,7 +219,7 @@ export function AccountSettings({
     if (!active.current) return;
     setSaving(false);
     if (!success || scoped(current.current.drafts).some((draft) => draft.changes.length)) {
-      setError(uiText('settings.some_changes_still_need_attention'));
+      setError(uiText('settings.some'));
       return;
     }
     setReview(false);
@@ -276,7 +276,7 @@ export function AccountSettings({
                     {native.error}
                     {!native.settings && (
                       <Button variant="ghost" size="sm" onClick={() => void native.refresh()}>
-                        {uiText('common.try_again')}
+                        {uiText('common.try')}
                       </Button>
                     )}
                   </Notice>
@@ -298,7 +298,7 @@ export function AccountSettings({
                           size="sm"
                           onClick={() => requestExit(onReplayOnboarding)}
                         >
-                          {uiText('common.replay_onboarding')}
+                          {uiText('common.replay')}
                         </Button>
                       </SettingRow>
                     </section>
@@ -316,7 +316,7 @@ export function AccountSettings({
                     <section className="account-region">
                       <SettingRow
                         label={uiText('common.notifications')}
-                        description={uiText('settings.if_they_dont_appear_check')}
+                        description={uiText('settings.if_they')}
                       >
                         <Switch
                           checked={native.settings?.notifications ?? false}
@@ -327,13 +327,13 @@ export function AccountSettings({
                           }
                         />
                       </SettingRow>
-                      <SettingRow label={uiText('settings.play_a_sound')}>
+                      <SettingRow label={uiText('settings.play_a')}>
                         <Switch
                           checked={native.settings?.notificationSound ?? false}
                           disabled={
                             native.busy || !native.settings || !native.settings.notifications
                           }
-                          aria-label={uiText('settings.play_a_sound')}
+                          aria-label={uiText('settings.play_a')}
                           onCheckedChange={(notificationSound) =>
                             void native.save({ notificationSound }).catch(() => {})
                           }
@@ -361,7 +361,7 @@ export function AccountSettings({
                   hidden={section !== 'voice'}
                 >
                   <h2 id={`${id}-voice`} tabIndex={-1}>
-                    {uiText('settings.voice_audio')}
+                    {uiText('settings.voice')}
                   </h2>
                   <VoiceSettings onBusyChange={setVoiceBusy} />
                 </section>
@@ -405,7 +405,7 @@ export function AccountSettings({
                   hidden={section !== 'computer'}
                 >
                   <h2 id={`${id}-computer`} tabIndex={-1}>
-                    {uiText('common.computer_use')}
+                    {uiText('common.computer')}
                   </h2>
                   <ComputerUseSettings />
                   <ChromeBrowserSettings />
@@ -439,7 +439,7 @@ export function AccountSettings({
                   hidden={section !== 'privacy'}
                 >
                   <h2 id={`${id}-privacy`} tabIndex={-1}>
-                    {uiText('settings.privacy_data')}
+                    {uiText('settings.privacy')}
                   </h2>
                   <DataSharing
                     className="settings-data-sharing"
@@ -448,13 +448,13 @@ export function AccountSettings({
                   />
                   <section className="account-region">
                     <SettingRow
-                      label={uiText('settings.share_usage_data')}
-                      description={uiText('settings.this_build_sends_no_usage')}
+                      label={uiText('settings.share')}
+                      description={uiText('settings.this_2')}
                     >
                       <Switch
                         checked={account.usageData}
                         disabled={account.saving}
-                        aria-label={uiText('settings.share_usage_data')}
+                        aria-label={uiText('settings.share')}
                         onCheckedChange={(usageData) => {
                           setPrivacyError('');
                           void account.onUsageData(usageData).catch((cause) => {
@@ -467,13 +467,13 @@ export function AccountSettings({
                   {account.traces !== undefined && (
                     <section className="account-region">
                       <SettingRow
-                        label={uiText('settings.keep_local_traces')}
-                        description={uiText('settings.developer_mode_only_keeps_each')}
+                        label={uiText('settings.keep')}
+                        description={uiText('settings.developer')}
                       >
                         <Switch
                           checked={account.traces}
                           disabled={account.saving}
-                          aria-label={uiText('settings.keep_local_traces')}
+                          aria-label={uiText('settings.keep')}
                           onCheckedChange={(traces) => {
                             setPrivacyError('');
                             void account.onTraces(traces).catch((cause) => {
@@ -489,8 +489,8 @@ export function AccountSettings({
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">
                       <SettingRow
-                        label={uiText('settings.remove_all_data')}
-                        description={uiText('settings.erase_the_data_on_this')}
+                        label={uiText('settings.remove')}
+                        description={uiText('settings.erase')}
                       >
                         <Button
                           variant="destructive"
@@ -509,7 +509,7 @@ export function AccountSettings({
                             })
                           }
                         >
-                          {uiText('settings.remove_all_data')}
+                          {uiText('settings.remove')}
                         </Button>
                       </SettingRow>
                     </section>
@@ -546,7 +546,7 @@ export function AccountSettings({
                       {uiText('common.discard')}
                     </Button>
                     <Button disabled={busy} onClick={() => void saveAll(false)}>
-                      {saving ? uiText('common.saving') : uiText('common.save_changes')}
+                      {saving ? uiText('common.saving') : uiText('common.save_4')}
                     </Button>
                   </div>
                 )}
@@ -565,12 +565,10 @@ export function AccountSettings({
           >
             <DialogContent className="settings-review-dialog" initialFocus={reviewTitle}>
               <DialogTitle ref={reviewTitle} tabIndex={-1}>
-                {leaving ? uiText('settings.save_your_changes') : uiText('common.unsaved_changes')}
+                {leaving ? uiText('settings.save') : uiText('common.unsaved_2')}
               </DialogTitle>
               <DialogDescription>
-                {leaving
-                  ? uiText('settings.review_your_edits_before_leaving')
-                  : uiText('settings.these_changes_havent_been_saved')}
+                {leaving ? uiText('settings.review') : uiText('settings.these')}
               </DialogDescription>
               <dl className="settings-change-list">
                 {(leaving ? changes : footerChanges).map((change, index) => (
@@ -595,7 +593,7 @@ export function AccountSettings({
                     setLeaving(false);
                   }}
                 >
-                  {uiText('common.keep_editing')}
+                  {uiText('common.keep_3')}
                 </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => discardAll(leaving)}>
                   {uiText('common.discard')}
@@ -604,8 +602,8 @@ export function AccountSettings({
                   {saving
                     ? uiText('common.saving')
                     : leaving
-                      ? uiText('settings.save_and_continue')
-                      : uiText('common.save_changes')}
+                      ? uiText('settings.save_and')
+                      : uiText('common.save_4')}
                 </Button>
               </div>
             </DialogContent>

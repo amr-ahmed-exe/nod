@@ -244,7 +244,7 @@ export function SearchPicker(props: SearchPickerProps) {
                     search.current?.focus({ preventScroll: true });
                   }}
                 >
-                  {uiText('common.clear_all')}
+                  {uiText('common.clear_3')}
                 </Button>
                 <Button
                   type="button"

@@ -131,7 +131,7 @@ function SurveyForm({ survey, onClose }: { survey: AnalyticsSurvey; onClose(): v
       </button>
       {sent ? (
         <p id={title} className="survey-card-thanks" role="status">
-          {uiText('shell.thanks_that_helps')}
+          {uiText('shell.thanks')}
         </p>
       ) : question.kind === 'rating' ? (
         <fieldset key={question.id} className="survey-question">
@@ -174,12 +174,10 @@ function SurveyForm({ survey, onClose }: { survey: AnalyticsSurvey; onClose(): v
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
-            <small className="survey-card-hint">
-              {uiText('shell.please_do_not_enter_personal')}
-            </small>
+            <small className="survey-card-hint">{uiText('shell.please')}</small>
           </label>
           <div className="survey-card-footer">
-            <span>{uiText('shell.your_answer_goes_to_the')}</span>
+            <span>{uiText('shell.your')}</span>
             <Button type="submit" size="sm" disabled={!question.optional && !text.trim()}>
               {last ? uiText('common.send') : uiText('common.next')}
             </Button>

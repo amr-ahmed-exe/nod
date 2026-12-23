@@ -37,18 +37,18 @@ export function TaskChip({
             : 'idle';
   const kicker =
     task.status === 'needs_you'
-      ? uiText('common.needs_you')
+      ? uiText('common.needs_2')
       : task.status === 'failed'
-        ? uiText('common.task_failed')
+        ? uiText('common.task_2')
         : inStack
           ? started(task)
-            ? uiText('common.task_running')
+            ? uiText('common.task_3')
             : uiText('common.finishing')
           : task.status === 'done'
-            ? uiText('common.task_done')
+            ? uiText('common.task_6')
             : task.status === 'cancelled'
-              ? uiText('common.task_stopped')
-              : uiText('common.task_waiting');
+              ? uiText('common.task_4')
+              : uiText('common.task_5');
   const action =
     delegated && task.status !== 'done'
       ? task.status === 'needs_you'
@@ -61,7 +61,7 @@ export function TaskChip({
           ? uiText('common.reply')
           : uiText('common.show_2')
         : task.status === 'done' && doneTarget
-          ? uiText('common.see_answer')
+          ? uiText('common.see_3')
           : null;
   const link = (taskId: string | null) =>
     window.dispatchEvent(new CustomEvent('nod:hover-task', { detail: { taskId } }));
@@ -92,7 +92,7 @@ export function TaskChip({
         type="button"
         onClick={() => focusMessage(task.delegation!.messageId)}
       >
-        {uiText('work.from_nod_show_request')}
+        {uiText('work.from_nod')}
       </button>
     );
   const chip = {

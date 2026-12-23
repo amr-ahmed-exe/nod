@@ -27,17 +27,17 @@ export function WorkModel({ task }: { task: Task }) {
   const chosen = modelOf(data, current.selection);
   const follows =
     current.follows === 'task'
-      ? uiText('models.its_own_choice')
+      ? uiText('models.its_own')
       : current.follows === 'schedule'
-        ? uiText('models.same_as_its_schedule')
+        ? uiText('models.same_as_4')
         : current.follows === 'light'
-          ? uiText('models.same_as_the_light_model', { kind: kindNames[kind] })
+          ? uiText('models.same_as_5', { kind: kindNames[kind] })
           : uiText('models.same_as', { kind: kindNames[kind] });
   return (
     <div className="work-model">
       <span className="work-model-label">{uiText('common.model')}</span>
       <span className="work-model-value">
-        <strong>{chosen?.name ?? uiText('common.model_unavailable')}</strong> · {follows}
+        <strong>{chosen?.name ?? uiText('common.model_2')}</strong> · {follows}
       </span>
       <ModelPicker
         manageConnections={false}
@@ -61,23 +61,23 @@ export function ScheduleCost({ schedule }: { schedule: Schedule }) {
   if (schedule.kind !== 'recurring' && recent <= 0) return null;
   return (
     <div className="work-model">
-      <span className="work-model-label">{uiText('common.expected_cost')}</span>
+      <span className="work-model-label">{uiText('common.expected')}</span>
       <span className="work-model-value">
         {schedule.monthlyUsd !== null ? (
           <>
             <strong>{uiText('models.a_month', { monthlyUsd: money(schedule.monthlyUsd) })}</strong>
             {schedule.runUsd !== null && ` (≈${money(schedule.runUsd)} a run)`}
             {name && uiText('common.on_2', { name })}
-            {recent > 0 && uiText('models.in_the_last_30_days', { recent: money(recent) })}
+            {recent > 0 && uiText('models.in_the', { recent: money(recent) })}
           </>
         ) : schedule.kind === 'recurring' ? (
           <>
-            <strong>{uiText('models.no_estimate_yet')}</strong>
-            {recent > 0 && uiText('models.in_the_last_30_days', { recent: money(recent) })}
+            <strong>{uiText('models.no_5')}</strong>
+            {recent > 0 && uiText('models.in_the', { recent: money(recent) })}
           </>
         ) : (
           <>
-            <strong>{money(recent)}</strong> {uiText('models.in_the_last_30_days_2')}
+            <strong>{money(recent)}</strong> {uiText('models.in_the_2')}
           </>
         )}
       </span>
@@ -97,11 +97,7 @@ export function ScheduleModel({ schedule }: { schedule: Schedule }) {
     <ModelPicker
       manageConnections={false}
       target={scheduleTarget(data, schedule, usage.data?.schedules[schedule.id])}
-      label={
-        current && !modelOf(data, current.selection)
-          ? uiText('common.model_unavailable')
-          : undefined
-      }
+      label={current && !modelOf(data, current.selection) ? uiText('common.model_2') : undefined}
     />
   );
 }

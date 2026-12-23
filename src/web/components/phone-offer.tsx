@@ -54,7 +54,7 @@ export function PhoneOfferCard({
     >
       <div className="choice-card-heading">
         <div id={`${id}-question`} className="choice-card-title">
-          {uiText('shell.get_the_result_on_your')}
+          {uiText('shell.get_the')}
         </div>
       </div>
       <div className="choice-card-list" role="group" aria-labelledby={`${id}-question`}>

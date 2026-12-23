@@ -39,14 +39,10 @@ export function ComputerNotice() {
   const message = runtime?.message ?? '';
   if (status?.phase === 'ready' && runtime?.phase === 'ready' && runtime.browserImage === 'older')
     return dismissed === olderBrowser ? null : (
-      <aside
-        className="desktop-update-toast"
-        role="status"
-        aria-label={uiText('common.private_computer')}
-      >
+      <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>
         <div className="desktop-update-toast-content">
-          <strong>{uiText('shell.nods_private_browser_is_out')}</strong>
-          <p>{uiText('shell.run_the_new_nod_setup')}</p>
+          <strong>{uiText('shell.nods')}</strong>
+          <p>{uiText('shell.run_the')}</p>
           <div className="desktop-update-toast-actions">
             <Button
               type="button"
@@ -63,12 +59,12 @@ export function ComputerNotice() {
   if (status?.phase !== 'ready' || runtime?.phase !== 'error' || dismissed === message) return null;
 
   const [label, action] = runtime.needsWsl
-    ? [uiText('common.install_wsl'), installDesktopWsl]
+    ? [uiText('common.install'), installDesktopWsl]
     : runtime.needsStorage
-      ? [uiText('common.choose_folder'), chooseDesktopComputerFolder]
+      ? [uiText('common.choose_4'), chooseDesktopComputerFolder]
       : runtime.needsRuntimeArchive
-        ? [uiText('shell.choose_runtime_pack'), importDesktopRuntime]
-        : [uiText('common.try_again'), retryDesktopComputer];
+        ? [uiText('shell.choose'), importDesktopRuntime]
+        : [uiText('common.try'), retryDesktopComputer];
 
   const act = (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -79,19 +75,15 @@ export function ComputerNotice() {
   };
 
   return (
-    <aside
-      className="desktop-update-toast"
-      role="status"
-      aria-label={uiText('common.private_computer')}
-    >
+    <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>
       <div className="desktop-update-toast-content">
-        <strong>{uiText('shell.nods_browser_and_workspace_arent')}</strong>
+        <strong>{uiText('shell.nods_2')}</strong>
         <p role="alert">{message}</p>
-        <p>{uiText('shell.chat_your_apps_and_schedules')}</p>
+        <p>{uiText('shell.chat')}</p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">
           <Button type="button" size="sm" disabled={busy} onClick={() => act(action)}>
-            {busy ? uiText('common.please_wait') : label}
+            {busy ? uiText('common.please') : label}
           </Button>
           {runtime.needsComputerReset && (
             <Button
@@ -101,7 +93,7 @@ export function ComputerNotice() {
               disabled={busy}
               onClick={() => act(resetDesktopComputer)}
             >
-              {uiText('shell.reset_private_computer')}
+              {uiText('shell.reset')}
             </Button>
           )}
           <Button

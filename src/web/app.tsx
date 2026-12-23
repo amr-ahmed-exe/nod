@@ -75,7 +75,7 @@ function replayingOnboarding(path: string) {
 function Workspace(props: WorkspaceProps) {
   useInterfaceLanguage();
   const showWorkspace = useDeferredValue(true, false);
-  const progress = <SetupProgress title={uiText('common.opening_nod')} />;
+  const progress = <SetupProgress title={uiText('common.opening_3')} />;
   const appState = useAppState(props.session.user!.id);
   useBrowserNotifications(props.session.user!.id, appState.state);
   useEffect(() => {
@@ -344,9 +344,9 @@ function AuthenticatedApp({
     <>
       {!allowed ? (
         <main className="empty-state">
-          <h1>{uiText('shell.this_page_isnt_here')}</h1>
+          <h1>{uiText('shell.this')}</h1>
           <Button variant="outline" onClick={() => navigate('/')}>
-            {uiText('shell.back_to_chat')}
+            {uiText('shell.back_to')}
           </Button>
         </main>
       ) : path === '/browser' ? (
@@ -366,7 +366,7 @@ function AuthenticatedApp({
           <Payment key={payment[1]} id={payment[1]} />
         </Suspense>
       ) : onboarding ? (
-        <Suspense fallback={<SetupProgress title={uiText('common.opening_nod')} />}>
+        <Suspense fallback={<SetupProgress title={uiText('common.opening_3')} />}>
           <Onboarding
             user={session.user!}
             onFeedback={openFeedback}
@@ -529,11 +529,7 @@ function AccountApp({
     else
       return (
         <main className="initial-loading">
-          <Notice>
-            {path !== '/'
-              ? uiText('shell.this_page_needs_an_updated')
-              : uiText('shell.nod_could_not_confirm_your')}
-          </Notice>
+          <Notice>{path !== '/' ? uiText('shell.this_2') : uiText('shell.nod_2')}</Notice>
           <div className="notice-actions">
             {path !== '/' && (
               <Button
@@ -544,22 +540,22 @@ function AccountApp({
                   void sessionState.refresh();
                 }}
               >
-                {uiText('shell.back_to_chat')}
+                {uiText('shell.back_to')}
               </Button>
             )}
             <Button variant="outline" onClick={() => void sessionState.refresh()}>
-              {uiText('common.try_again')}
+              {uiText('common.try')}
             </Button>
           </div>
         </main>
       );
-  if (sessionState.loading) return <SetupProgress title={uiText('common.opening_nod')} />;
+  if (sessionState.loading) return <SetupProgress title={uiText('common.opening_3')} />;
   if (!session?.user || !session.settings)
     return (
       <main className="initial-loading">
-        <Notice>{sessionState.error || uiText('shell.nod_could_not_be_opened')}</Notice>
+        <Notice>{sessionState.error || uiText('shell.nod_3')}</Notice>
         <Button variant="outline" onClick={() => void sessionState.refresh()}>
-          {uiText('common.try_again')}
+          {uiText('common.try')}
         </Button>
       </main>
     );
@@ -610,10 +606,7 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
     <>
       {desktopSettingsAvailable() && <DesktopTitlebar />}
       {updating ? (
-        <SetupProgress
-          title={uiText('common.updating_nod')}
-          description={uiText('shell.nod_reopens_when_its_done')}
-        />
+        <SetupProgress title={uiText('common.updating')} description={uiText('shell.nod')} />
       ) : /^\/privacy\/?$/.test(path) ? (
         <Suspense fallback={null}>
           <Privacy />

@@ -86,7 +86,7 @@ export async function reconcileUnreadChat(
         first.createdAt > before.createdAt ||
         (first.createdAt === before.createdAt && first.id >= before.id))
     )
-      throw new Error(uiText('chat.message_history_did_not_advance'));
+      throw new Error(uiText('chat.message'));
     for (const id of unreadChatMessageIds(next.messages, cursor)) unread.add(id);
     page = next;
     progress(Math.min(unread.size, 100));
@@ -115,7 +115,7 @@ export async function loadUnreadChatBoundary(
         first.createdAt > before.createdAt ||
         (first.createdAt === before.createdAt && first.id >= before.id))
     )
-      throw new Error(uiText('chat.message_history_did_not_advance'));
+      throw new Error(uiText('chat.message'));
     for (const message of next.messages) collected.set(message.id, message);
     page = next;
   }
@@ -140,7 +140,7 @@ export async function readChatReadCursor(ownerId: string, threadId: string) {
     : JSON.parse(window.localStorage.getItem(chatReadStorageKey(ownerId, threadId)) ?? 'null');
   if (value === null) return null;
   const cursor = parseChatReadCursor(value);
-  if (!cursor) throw new Error(uiText('chat.the_saved_read_state_could'));
+  if (!cursor) throw new Error(uiText('chat.the_8'));
   return cursor;
 }
 
@@ -150,7 +150,7 @@ export async function writeChatReadCursor(
   cursor: ChatReadCursor,
 ) {
   const value = parseChatReadCursor(cursor);
-  if (!value) throw new Error(uiText('chat.the_read_position_is_invalid'));
+  if (!value) throw new Error(uiText('chat.the_read'));
   const native = saveDesktopChatReadCursor(ownerId, threadId, value);
   if (native) await native;
   else window.localStorage.setItem(chatReadStorageKey(ownerId, threadId), JSON.stringify(value));

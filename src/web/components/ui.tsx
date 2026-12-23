@@ -147,7 +147,7 @@ export function SearchField({
   className,
   inputRef,
   onClear,
-  clearLabel = uiText('common.clear_search'),
+  clearLabel = uiText('common.clear'),
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & {
   inputRef?: React.Ref<HTMLInputElement>;

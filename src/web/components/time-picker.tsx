@@ -155,15 +155,15 @@ export function TimePicker({
     setAnnouncement(
       fullTime
         ? twelveHour
-          ? uiText('settings.enter_a_valid_12_hour')
-          : uiText('settings.enter_a_valid_24_hour')
-        : uiText('settings.your_time_is_unchanged', {
+          ? uiText('settings.enter_a')
+          : uiText('settings.enter_a_2')
+        : uiText('settings.your_2', {
             to: uiText(
               segment === 'hours'
                 ? twelveHour
                   ? 'settings.hours_12'
                   : 'settings.hours_24'
-                : 'settings.minutes_range',
+                : 'settings.minutes',
             ),
           }),
     );
@@ -329,19 +329,19 @@ export function TimePicker({
             size="sm"
             className="settings-time-period"
             disabled={disabled}
-            aria-label={uiText('settings.period_switch_to', {
+            aria-label={uiText('settings.period', {
               label,
               shownPeriod,
               shownNextPeriod,
             })}
-            title={uiText('settings.switch_to', { shownNextPeriod })}
+            title={uiText('settings.switch', { shownNextPeriod })}
             onClick={() => accept(nextPeriodTime)}
           >
             {shownPeriod}
           </Button>
         )}
         <ActionMenu
-          label={uiText('settings.choose_time', { label: label.toLowerCase() })}
+          label={uiText('settings.choose', { label: label.toLowerCase() })}
           contentClassName="settings-time-menu"
           open={open}
           onOpenChange={setOpen}
@@ -352,9 +352,7 @@ export function TimePicker({
               size="icon"
               className="settings-time-toggle"
               title={
-                disabled
-                  ? undefined
-                  : uiText('settings.choose_time', { label: label.toLowerCase() })
+                disabled ? undefined : uiText('settings.choose', { label: label.toLowerCase() })
               }
               disabled={disabled}
             >
@@ -381,10 +379,8 @@ export function TimePicker({
         </ActionMenu>
       </div>
       <span className="sr-only" id={hintId}>
-        {twelveHour
-          ? uiText('settings.12_hour_time_type_hours')
-          : uiText('settings.24_hour_time_type_hours')}
-        {uiText('settings.up_and_down_change_the')}
+        {twelveHour ? uiText('settings.12_hour') : uiText('settings.24_hour')}
+        {uiText('settings.up_and')}
       </span>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}

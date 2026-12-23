@@ -20,28 +20,28 @@ const features = [
   {
     icon: MessageCircle,
     get title() {
-      return uiText('bots.its_own_chat_and_job');
+      return uiText('bots.its_own');
     },
     get text() {
-      return uiText('bots.give_each_nod_one_job');
+      return uiText('bots.give');
     },
   },
   {
     icon: CalendarClock,
     get title() {
-      return uiText('bots.works_on_its_own');
+      return uiText('bots.works_on');
     },
     get text() {
-      return uiText('bots.it_runs_its_own_tasks');
+      return uiText('bots.it_runs');
     },
   },
   {
     icon: Users,
     get title() {
-      return uiText('bots.one_shared_memory');
+      return uiText('bots.one');
     },
     get text() {
-      return uiText('bots.every_nod_knows_what_youve');
+      return uiText('bots.every');
     },
   },
 ];
@@ -85,8 +85,8 @@ export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreat
         <div className="meet-nods-body">
           <div className="meet-nods-head">
             <span className="meet-nods-new">{uiText('common.new')}</span>
-            <DialogTitle>{uiText('bots.meet_your_nods')}</DialogTitle>
-            <DialogDescription>{uiText('bots.now_every_job_can_have')}</DialogDescription>
+            <DialogTitle>{uiText('bots.meet')}</DialogTitle>
+            <DialogDescription>{uiText('bots.now')}</DialogDescription>
           </div>
           <ul className="meet-nods-features">
             {features.map(({ icon: Icon, title, text }) => (
@@ -102,12 +102,12 @@ export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreat
             ))}
           </ul>
           <div className="meet-nods-actions">
-            <Button onClick={() => answer('create')}>{uiText('bots.create_a_new_nod')}</Button>
+            <Button onClick={() => answer('create')}>{uiText('bots.create_a')}</Button>
             <Button variant="ghost" onClick={() => answer('later')}>
-              {uiText('common.maybe_later')}
+              {uiText('common.maybe')}
             </Button>
           </div>
-          <p className="meet-nods-note">{uiText('bots.the_avatars_are_an_early')}</p>
+          <p className="meet-nods-note">{uiText('bots.the')}</p>
         </div>
       </DialogContent>
     </Dialog>

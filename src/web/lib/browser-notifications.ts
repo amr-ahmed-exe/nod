@@ -117,8 +117,7 @@ export async function setBrowserNotifications(
   if (!isCurrent() || desktopSettingsAvailable()) return;
   if (!enabled) return saveChoice(ownerId, 'disabled');
   const status = browserNotificationStatus(ownerId);
-  if (!status.available)
-    throw new Error(uiText('settings.browser_notifications_are_unavailable_here'));
+  if (!status.available) throw new Error(uiText('settings.browser'));
   const permission =
     status.permission === 'default'
       ? await window.Notification.requestPermission()
@@ -127,9 +126,7 @@ export async function setBrowserNotifications(
   if (permission !== 'granted') {
     window.dispatchEvent(new Event(changed));
     throw new Error(
-      permission === 'denied'
-        ? uiText('settings.allow_notifications_for_this_site')
-        : uiText('settings.notifications_remain_off_you_can'),
+      permission === 'denied' ? uiText('settings.allow_2') : uiText('settings.notifications_2'),
     );
   }
   const key = preferenceKey(ownerId);
@@ -139,7 +136,7 @@ export async function setBrowserNotifications(
   try {
     notification = new window.Notification('Nod', {
       silent: true,
-      body: uiText('settings.notifications_are_on'),
+      body: uiText('settings.notifications_3'),
       icon: new URL('/nod-logo.png', window.location.origin).href,
       tag: key,
     });
@@ -147,7 +144,7 @@ export async function setBrowserNotifications(
     if (previous === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, previous === 'enabled' ? 'disabled' : previous);
     window.dispatchEvent(new Event(changed));
-    throw new Error(uiText('settings.this_browser_cannot_show_notifications'));
+    throw new Error(uiText('settings.this'));
   }
   notification.onshow = () => {
     if (!isCurrent() || !browserNotificationStatus(ownerId).enabled) notification.close();
@@ -208,7 +205,7 @@ export async function deliverBrowserNotification(
     );
     const notification = new window.Notification('Nod', {
       silent: true,
-      body: uiText('settings.nod_has_a_new_reply'),
+      body: uiText('settings.nod_has'),
       icon: new URL('/nod-logo.png', window.location.origin).href,
       tag: key,
     });

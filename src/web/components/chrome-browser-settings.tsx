@@ -21,23 +21,23 @@ function connectionLine(data: Status) {
     case 'error':
       return data.error;
     case 'no-browser':
-      return uiText('computer.no_supported_browser_was_found');
+      return uiText('computer.no');
     case 'connected': {
       const version = data.extensionVersion
         ? uiText('computer.extension', { extensionVersion: data.extensionVersion })
         : '';
-      return uiText('computer.connected_to_checked', {
+      return uiText('computer.connected', {
         profile: data.profileName ?? 'Chrome',
         version,
         checked,
       });
     }
     case 'disconnected':
-      return uiText('computer.disconnected_nod_will_not_use');
+      return uiText('computer.disconnected');
     case 'not-connecting':
-      return uiText('computer.the_nod_extension_was_found', { checked });
+      return uiText('computer.the_nod', { checked });
     default:
-      return uiText('computer.checked_the_nod_extension_has', { checked });
+      return uiText('computer.checked', { checked });
   }
 }
 
@@ -69,14 +69,11 @@ export function ChromeBrowserSettings() {
 
   return (
     <section className="account-region">
-      <SettingRow
-        label={uiText('computer.use_my_own_chrome')}
-        description={uiText('computer.let_nod_work_in_tabs')}
-      >
+      <SettingRow label={uiText('computer.use_my')} description={uiText('computer.let_nod_4')}>
         <Switch
           checked={data.enabled}
           disabled={busy}
-          aria-label={uiText('computer.use_my_own_chrome')}
+          aria-label={uiText('computer.use_my')}
           onCheckedChange={(enabled) =>
             void save(() =>
               api<Status>(path, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
@@ -89,21 +86,21 @@ export function ChromeBrowserSettings() {
           <p className="field-hint" role="status">
             {connectionLine(data)}
             {data.connected && data.activeHost
-              ? uiText('computer.working_in', { activeHost: data.activeHost })
+              ? uiText('computer.working', { activeHost: data.activeHost })
               : ''}
           </p>
           {connectionState(data) === 'not-connecting' && (
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => void refresh()}>
-              {uiText('common.check_again')}
+              {uiText('common.check_2')}
             </Button>
           )}
           {!data.connected && (
             <ol className="chrome-steps">
               <li>
-                {uiText('computer.in_your_browser_open')} <code>chrome://extensions</code>{' '}
-                {uiText('computer.and_turn_on_developer_mode')}
+                {uiText('computer.in_your')} <code>chrome://extensions</code>{' '}
+                {uiText('computer.and_turn')}
               </li>
-              <li>{uiText('computer.choose_load_unpacked_and_pick')}</li>
+              <li>{uiText('computer.choose')}</li>
             </ol>
           )}
           {!data.connected && data.extensionFolder && (
@@ -115,13 +112,11 @@ export function ChromeBrowserSettings() {
                 disabled={busy}
                 onClick={() => void save(() => post<Status>(`${path}/open-folder`))}
               >
-                {uiText('common.open_folder')}
+                {uiText('common.open_6')}
               </Button>
             </div>
           )}
-          {!data.connected && (
-            <p className="field-hint">{uiText('computer.nod_connects_by_itself_chrome')}</p>
-          )}
+          {!data.connected && <p className="field-hint">{uiText('computer.nod')}</p>}
           {(data.connected || data.disconnectedByOwner) && (
             <Button
               variant="secondary"

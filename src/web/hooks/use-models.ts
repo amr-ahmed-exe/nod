@@ -108,10 +108,7 @@ export function useModels() {
       return true;
     } catch (cause) {
       setFailure({
-        message:
-          cause instanceof ApiError
-            ? errorMessage(cause)
-            : uiText('models.the_change_couldnt_be_saved'),
+        message: cause instanceof ApiError ? errorMessage(cause) : uiText('models.the'),
         path,
       });
       if (path === '/api/models/keys' && cause instanceof ApiError && cause.workspaces)
@@ -218,7 +215,7 @@ export function useModelSignIn(
           return;
         }
         if (result.status === 'failed') {
-          models.setError(result.error ?? uiText('models.sign_in_failed_start_a'));
+          models.setError(result.error ?? uiText('models.sign_in_3'));
           void models.refresh();
           finish();
           return;
@@ -228,7 +225,7 @@ export function useModelSignIn(
         models.setError(errorMessage(cause));
       }
       if (Date.now() >= expires) {
-        models.setError(uiText('models.sign_in_expired_start_a'));
+        models.setError(uiText('models.sign_in'));
         void api(`/api/models/oauth/${signIn!.attempt}`, { method: 'DELETE' }).catch(() => {});
         finish();
       } else timer = setTimeout(() => void check(), 2000);

@@ -50,15 +50,11 @@ function WindowControls() {
   if (!desktopWindowControlsAvailable()) return null;
 
   return (
-    <div
-      className="desktop-window-controls"
-      role="group"
-      aria-label={uiText('common.window_controls')}
-    >
+    <div className="desktop-window-controls" role="group" aria-label={uiText('common.window')}>
       <button
         type="button"
         className="desktop-window-btn"
-        aria-label={uiText('common.minimize_window')}
+        aria-label={uiText('common.minimize_2')}
         title={uiText('common.minimize')}
         onClick={() => minimizeDesktopWindow()}
       >
@@ -69,7 +65,7 @@ function WindowControls() {
       <button
         type="button"
         className="desktop-window-btn"
-        aria-label={maximized ? uiText('common.restore_window') : uiText('common.maximize_window')}
+        aria-label={maximized ? uiText('common.restore_2') : uiText('common.maximize_2')}
         title={maximized ? uiText('common.restore') : uiText('common.maximize')}
         onClick={() => toggleMaximizeDesktopWindow()}
       >
@@ -110,7 +106,7 @@ function WindowControls() {
       <button
         type="button"
         className="desktop-window-btn is-close"
-        aria-label={uiText('common.close_window')}
+        aria-label={uiText('common.close_3')}
         title={uiText('common.close')}
         onClick={() => closeDesktopWindow()}
       >

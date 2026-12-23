@@ -24,7 +24,7 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 function subtitle(item: VaultListEntry) {
   if (item.kind === 'card')
     return `${item.brand} •••• ${item.last4} · ${formatCardExpiry(item.expiryMonth, item.expiryYear)}`;
-  if (item.unreadable) return uiText('vault.cant_be_opened');
+  if (item.unreadable) return uiText('vault.cant_be');
   return item.username || originLabel(item.origin);
 }
 
@@ -204,7 +204,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   const detail = adding ? (
     <VaultSurface
       key={`new-${adding}`}
-      label={adding === 'card' ? uiText('vault.new_payment_card') : uiText('common.new_login')}
+      label={adding === 'card' ? uiText('vault.new') : uiText('common.new_6')}
       autoFocus={false}
       onClose={closeAdd}
     >
@@ -252,7 +252,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
         <header className="page-heading secondary-heading">
           <div className="secondary-heading-actions">
             <ActionMenu
-              label={uiText('vault.add_to_vault')}
+              label={uiText('vault.add_to')}
               open={menu}
               onOpenChange={(next) => {
                 if (next) openingDialog.current = false;
@@ -273,7 +273,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               </ActionMenuItem>
               <ActionMenuItem onClick={() => start('card')}>
                 <CreditCard size={16} aria-hidden="true" />
-                {uiText('common.payment_card')}
+                {uiText('common.payment')}
               </ActionMenuItem>
               <ActionMenuItem
                 onClick={() => {
@@ -284,7 +284,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
                 }}
               >
                 <Import size={16} aria-hidden="true" />
-                {uiText('common.import_passwords')}
+                {uiText('common.import_2')}
               </ActionMenuItem>
             </ActionMenu>
           </div>
@@ -295,7 +295,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
         {!pageMode && empty && (
           <div className="vault-empty">
             <VaultIcon size={32} aria-hidden="true" />
-            <p>{uiText('vault.no_logins_or_cards_yet')}</p>
+            <p>{uiText('vault.no')}</p>
           </div>
         )}
         {!pageMode && !empty && (
@@ -305,12 +305,12 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               type="search"
               value={query}
               placeholder={uiText('common.search_2')}
-              aria-label={uiText('vault.search_logins_and_cards')}
+              aria-label={uiText('vault.search')}
               onChange={(event) => setQuery(event.target.value)}
             />
             <ToggleGroup
               className="filter-chips vault-kinds"
-              aria-label={uiText('vault.show_one_type')}
+              aria-label={uiText('vault.show_one')}
               value={[kind ?? 'all']}
               onValueChange={([value]) => {
                 if (value) setKind(value === 'all' ? null : (value as VaultListEntry['kind']));
@@ -328,17 +328,17 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               </Toggle>
             </ToggleGroup>
             {!entries ? (
-              loading && <Loading label={uiText('vault.opening_logins_and_cards')} />
+              loading && <Loading label={uiText('vault.opening')} />
             ) : visible.length ? (
               <div className="vault-items">{visible.map(row)}</div>
             ) : (
               items.length > 0 && (
                 <p className="vault-no-results">
                   {search
-                    ? uiText('vault.no_items_match', { query: query.trim() })
+                    ? uiText('vault.no_items', { query: query.trim() })
                     : kind === 'card'
-                      ? uiText('vault.no_payment_cards_yet')
-                      : uiText('vault.no_logins_yet')}
+                      ? uiText('vault.no_2')
+                      : uiText('vault.no_3')}
                 </p>
               )
             )}

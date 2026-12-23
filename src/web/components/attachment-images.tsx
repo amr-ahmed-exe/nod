@@ -136,8 +136,8 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label={uiText('files.open_in_gallery', { name: image.name })}
-                  title={uiText('files.open_in_gallery_2')}
+                  aria-label={uiText('files.open_in', { name: image.name })}
+                  title={uiText('files.open_in_2')}
                   onClick={(event) =>
                     drawer.open(image.id, {
                       element: event.currentTarget,

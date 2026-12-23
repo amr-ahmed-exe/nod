@@ -20,8 +20,8 @@ const sectionName = (section: string) =>
   section === 'Commands'
     ? uiText('slash.commands')
     : section === 'Your skills'
-      ? uiText('slash.your_skills')
-      : uiText('slash.built_in_skills');
+      ? uiText('slash.your')
+      : uiText('slash.built_in');
 
 function SkillSource({ onLoad }: { onLoad(skills: Skills): void }) {
   const { data } = usePageData<MemoryView>('/api/memory');
@@ -75,7 +75,7 @@ export function SlashPicker({
         }
         footer={(query) => {
           const { more } = visibleCommands(commands, query);
-          return more > 0 ? uiText('chat.type_to_search_more', { more }) : undefined;
+          return more > 0 ? uiText('chat.type_to', { more }) : undefined;
         }}
         onPick={(entry) => onRun(commandText(entry.command), entry.command.kind === 'skill')}
       />

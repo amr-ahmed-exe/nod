@@ -27,15 +27,15 @@ const permissionText = {
       return uiText('common.accessibility');
     },
     get hint() {
-      return uiText('computer.lets_nod_read_app_windows');
+      return uiText('computer.lets_nod');
     },
   },
   screen: {
     get label() {
-      return uiText('common.screen_recording');
+      return uiText('common.screen');
     },
     get hint() {
-      return uiText('computer.lets_nod_take_a_picture');
+      return uiText('computer.lets_nod_2');
     },
   },
 } as const;
@@ -50,7 +50,7 @@ export function ComputerUseSettings() {
       <section className="account-region">
         <Notice>{loadError}</Notice>
         <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-          {uiText('common.try_again')}
+          {uiText('common.try')}
         </Button>
       </section>
     ) : null;
@@ -70,14 +70,12 @@ export function ComputerUseSettings() {
   }
 
   const mac = data.platform === 'darwin';
-  const label = mac
-    ? uiText('computer.let_nod_use_apps_on')
-    : uiText('computer.let_nod_use_apps_on_2');
+  const label = mac ? uiText('computer.let_nod') : uiText('computer.let_nod_2');
   const fileManager = mac
     ? 'Finder'
     : data.platform === 'win32'
       ? 'File Explorer'
-      : uiText('common.file_managers');
+      : uiText('common.file_4');
   const permissions = (['accessibility', 'screen'] as const).filter(
     (which) => data.permissions[which] !== 'not_required' && (mac || which === 'accessibility'),
   );
@@ -85,10 +83,7 @@ export function ComputerUseSettings() {
   return (
     <>
       <section className="account-region">
-        <SettingRow
-          label={label}
-          description={uiText('computer.experimental_nod_opens_an_app', { fileManager })}
-        >
+        <SettingRow label={label} description={uiText('computer.experimental', { fileManager })}>
           <Switch
             checked={data.enabled}
             disabled={busy}
@@ -104,9 +99,7 @@ export function ComputerUseSettings() {
       {data.enabled && data.platform === 'linux' && !data.permissions.ready && (
         <section className="account-region">
           <p className="field-hint">
-            {data.permissions.sandboxed
-              ? uiText('computer.computer_use_doesnt_work_in')
-              : uiText('computer.nod_cant_reach_the_accessibility')}
+            {data.permissions.sandboxed ? uiText('computer.computer') : uiText('computer.nod_cant')}
           </p>
         </section>
       )}
@@ -120,8 +113,8 @@ export function ComputerUseSettings() {
                   {permissionText[which].hint}
                   {mac && data.permissions[which] !== 'granted' && (
                     <>
-                      {uiText('computer.macos_opens_system_settings_privacy')}
-                      {which === 'screen' && uiText('computer.if_you_already_turned_it')}
+                      {uiText('computer.macos')}
+                      {which === 'screen' && uiText('computer.if_you')}
                     </>
                   )}
                 </>
@@ -130,7 +123,7 @@ export function ComputerUseSettings() {
               {data.permissions[which] === 'granted' ? (
                 <span className="field-hint">{uiText('common.allowed')}</span>
               ) : !mac ? (
-                <span className="field-hint">{uiText('common.not_available')}</span>
+                <span className="field-hint">{uiText('common.not')}</span>
               ) : (
                 <Button
                   variant="secondary"
@@ -147,10 +140,10 @@ export function ComputerUseSettings() {
       {data.keptOut.length > 0 && (
         <section className="account-region">
           <KeepOutList
-            title={uiText('computer.kept_out_of_computer_use')}
-            hint={uiText('computer.nod_never_uses_these_apps')}
+            title={uiText('computer.kept_out')}
+            hint={uiText('computer.nod_2')}
             items={data.keptOut}
-            removeLabel={(bundle) => uiText('computer.let_nod_use_again', { bundle })}
+            removeLabel={(bundle) => uiText('computer.let_nod_3', { bundle })}
             disabled={busy}
             onRemove={(bundle) =>
               void save(() =>

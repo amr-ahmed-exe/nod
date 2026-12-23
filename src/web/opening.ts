@@ -104,12 +104,12 @@ function openChat(
   }
   const root = document.getElementById('root')!;
   const files: File[] = [];
-  conversation.setAttribute('aria-label', uiText('chat.recent_messages'));
+  conversation.setAttribute('aria-label', uiText('chat.recent'));
   function update() {
     send.disabled = editor.isEmpty || files.length > 0;
     send.textContent = uiText(chat.queued ? 'common.cancel' : 'common.send');
     status.textContent = uiText(
-      files.length ? 'chat.preparing_files' : chat.queued ? 'chat.waiting_to_send' : 'chat.opening',
+      files.length ? 'chat.preparing' : chat.queued ? 'chat.waiting_4' : 'chat.opening',
     );
   }
   function toggle() {
@@ -124,7 +124,7 @@ function openChat(
       files.push(...items);
       update();
     },
-    placeholder: () => uiText('common.message_nod'),
+    placeholder: () => uiText('common.message_6'),
   };
   const editor = makeEditor('Nod', content, actions);
   let timer: number | undefined;
@@ -221,8 +221,7 @@ async function start() {
     hideOpening();
     recordFeedbackError('error', error);
     const button = document.createElement('button');
-    button.textContent =
-      uiText('shell.workspace_load_failed') || 'The workspace could not load. Reload Nod.';
+    button.textContent = uiText('shell.workspace') || 'The workspace could not load. Reload Nod.';
     button.onclick = () => location.reload();
     document.getElementById('root')!.append(button);
   }

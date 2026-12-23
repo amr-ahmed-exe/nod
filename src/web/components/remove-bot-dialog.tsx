@@ -29,7 +29,7 @@ export function RemoveBotDialog({ bot, onClose }: { bot: Bot; onClose(): void })
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="delete-plan-dialog">
         <DialogTitle>{uiText('common.remove_3', { name: bot.name })}</DialogTitle>
-        <DialogDescription>{uiText('bots.stops_its_chat_and_work')}</DialogDescription>
+        <DialogDescription>{uiText('bots.stops')}</DialogDescription>
         {error && <Notice kind="error">{error}</Notice>}
         <div className="delete-plan-actions">
           <Button variant="ghost" disabled={busy} onClick={onClose}>

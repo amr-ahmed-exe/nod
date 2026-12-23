@@ -51,23 +51,20 @@ export function LocalFilesSettings() {
 
   return (
     <section className="account-region">
-      <SettingRow
-        label={uiText('computer.local_file_access')}
-        description={uiText('computer.let_nod_work_with_files')}
-      >
+      <SettingRow label={uiText('computer.local')} description={uiText('computer.let_nod_5')}>
         <Switch
           checked={preferences?.localFilesEnabled ?? false}
           disabled={busy || !preferences}
-          aria-label={uiText('computer.local_file_access')}
+          aria-label={uiText('computer.local')}
           onCheckedChange={(enabled) => void setEnabled(enabled)}
         />
       </SettingRow>
       {!!data.paths.length && (
         <KeepOutList
-          title={uiText('computer.kept_out_of_local_files')}
-          hint={uiText('computer.nod_never_opens_or_changes')}
+          title={uiText('computer.kept_out_2')}
+          hint={uiText('computer.nod_3')}
           items={data.paths}
-          removeLabel={(folder) => uiText('computer.let_nod_into_again', { folder })}
+          removeLabel={(folder) => uiText('computer.let_nod_6', { folder })}
           disabled={busy}
           onRemove={(folder) => void letIn(folder)}
         />

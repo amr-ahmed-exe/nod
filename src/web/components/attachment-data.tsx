@@ -178,7 +178,7 @@ function parseCsv(text: string, delimiter: string) {
       else cellTruncated = true;
     }
   }
-  if (quoted) throw new Error(uiText('common.invalid_csv'));
+  if (quoted) throw new Error(uiText('common.invalid'));
   if (row.length || cellStarted) {
     total += 1;
     rowColumns += 1;
@@ -375,7 +375,7 @@ function SheetView({
     try {
       await onOpenLatest();
     } catch (cause) {
-      setSaveError(uiText('files.your_changes_are_not_saved', { cause: errorMessage(cause) }));
+      setSaveError(uiText('files.your', { cause: errorMessage(cause) }));
       setStale(false);
     } finally {
       setOpening(false);
@@ -412,7 +412,7 @@ function SheetView({
       className: `artifact-sheet-input${isNumber ? ' is-number' : ''}${multiline ? ' is-multiline' : ''}`,
       value: current.value,
       autoFocus: true,
-      'aria-label': uiText('files.row_column_count', {
+      'aria-label': uiText('files.row', {
         count: columnName(current.col),
         row: current.row + 1,
       }),
@@ -502,7 +502,7 @@ function SheetView({
                 disabled={saving}
                 onClick={() => void save()}
               >
-                {saving ? uiText('common.saving') : uiText('common.save_version')}
+                {saving ? uiText('common.saving') : uiText('common.save_3')}
               </Button>
             </div>
           )}
@@ -519,7 +519,7 @@ function SheetView({
               disabled={opening}
               onClick={() => void openLatest()}
             >
-              {opening ? uiText('common.opening') : uiText('files.open_latest_version')}
+              {opening ? uiText('common.opening') : uiText('files.open')}
             </Button>
           )}
         </div>
@@ -537,7 +537,7 @@ function SheetView({
           <table>
             <thead>
               <tr>
-                <th aria-label={uiText('common.row_number')} />
+                <th aria-label={uiText('common.row_2')} />
                 {colIndices.map((rawCol, index) => {
                   const heading = headings[index];
                   const canEdit = editable && sheet.header && !isCellReadOnly(0, rawCol);
@@ -620,7 +620,7 @@ function SheetView({
           </table>
           {total > rowIndices.length && (
             <p className="artifact-sheet-limit">
-              {uiText('files.showing_the_first_rows_count', { count: baseRows.length })}
+              {uiText('files.showing', { count: baseRows.length })}
             </p>
           )}
         </div>
@@ -632,7 +632,7 @@ function SheetView({
           aria-labelledby={multiple ? `${tabsId}-${selected}` : undefined}
           tabIndex={multiple ? 0 : undefined}
         >
-          <span role="status">{uiText('files.this_sheet_is_empty')}</span>
+          <span role="status">{uiText('files.this_2')}</span>
         </div>
       )}
       {multiple && (
@@ -672,7 +672,7 @@ async function readWorkbook(buffer: ArrayBuffer): Promise<Sheet[]> {
       range &&
       (!Number.isFinite(range.e.r) || !Number.isFinite(range.e.c) || range.e.r < 0 || range.e.c < 0)
     )
-      throw new Error(uiText('files.invalid_spreadsheet_range'));
+      throw new Error(uiText('files.invalid'));
     const readOnlyCells = new Set<string>();
     const editRows: (string | undefined)[][] = [];
     const maxRow = range ? Math.min(range.e.r, previewRows - 1) : -1;
@@ -929,14 +929,14 @@ export default function AttachmentData({
           signal: controller.signal,
           credentials: 'same-origin',
         });
-        if (!response.ok) throw new Error(uiText('common.file_unavailable'));
+        if (!response.ok) throw new Error(uiText('common.file_3'));
         const data = await response.arrayBuffer();
-        if (data.byteLength > limits[kind]) throw new Error(uiText('files.file_too_large'));
+        if (data.byteLength > limits[kind]) throw new Error(uiText('files.file_too'));
         if (
           ['spreadsheet', 'document', 'presentation'].includes(kind) &&
           (await expandedSize(data)) > expandedBytes
         )
-          throw new Error(uiText('files.file_too_large'));
+          throw new Error(uiText('files.file_too'));
         const next =
           kind === 'spreadsheet'
             ? {
@@ -1053,7 +1053,7 @@ export default function AttachmentData({
           : buffer
             ? await applyWorkbookEdits(buffer, edits, addedRows, addedCols)
             : null;
-      if (!bytes) throw new Error(uiText('files.the_file_is_not_ready'));
+      if (!bytes) throw new Error(uiText('files.the_file'));
       const saved = await saveEditedArtifact(item.id, item.name, item.mimeType ?? '', bytes);
       onSaved?.(saved);
     },
@@ -1061,7 +1061,7 @@ export default function AttachmentData({
   );
   const handleOpenLatest = useCallback(async () => {
     const group = item.version?.id;
-    if (!group) throw new Error(uiText('files.the_newest_version_could_not'));
+    if (!group) throw new Error(uiText('files.the'));
     const { versions } = await api<{ versions: ArtifactVersion[] }>(
       `/api/artifacts/${group}/versions`,
     );
@@ -1069,8 +1069,7 @@ export default function AttachmentData({
       (best, candidate) => (!best || candidate.version > best.version ? candidate : best),
       null,
     );
-    if (!latest || latest.artifact.id === item.id)
-      throw new Error(uiText('files.no_newer_version_was_found'));
+    if (!latest || latest.artifact.id === item.id) throw new Error(uiText('files.no_newer'));
     onSaved?.(latest.artifact);
   }, [item.id, item.version?.id, onSaved]);
   if (error || left || (kind === 'csv' && text !== null && !csv && mode === 'preview'))
@@ -1079,9 +1078,9 @@ export default function AttachmentData({
         item={item}
         message={
           left
-            ? uiText('files.this_page_tried_to_open')
+            ? uiText('files.this_3')
             : item.size > limits[kind]
-              ? uiText('files.this_file_is_too_large')
+              ? uiText('files.this_4')
               : undefined
         }
       />
@@ -1115,14 +1114,14 @@ export default function AttachmentData({
     return content.entries.length ? (
       <ArchiveView entries={content.entries} />
     ) : (
-      <PreviewUnavailable item={item} message={uiText('files.this_archive_is_empty')} />
+      <PreviewUnavailable item={item} message={uiText('files.this')} />
     );
   if (source === null) return <PreviewLoading />;
   if (!source.trim())
     return (
       <div className="artifact-empty" role="status">
         <FileText size={32} aria-hidden="true" />
-        {uiText('files.this_file_is_empty')}
+        {uiText('files.this_5')}
       </div>
     );
   if (kind === 'n8n-workflow' && mode === 'preview')

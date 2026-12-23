@@ -118,14 +118,14 @@ export function BrowserNotificationSettings({ ownerId }: { ownerId: string }) {
         label={uiText('common.notifications')}
         description={
           !choice.available
-            ? uiText('settings.notifications_need_a_supported_browser')
+            ? uiText('settings.notifications')
             : choice.permission === 'denied'
-              ? uiText('settings.blocked_by_your_browser_allow')
+              ? uiText('settings.blocked')
               : choice.permission === 'default'
-                ? uiText('settings.allow_notifications_for_new_replies')
+                ? uiText('settings.allow')
                 : choice.enabled
-                  ? uiText('settings.new_replies_appear_while_youre')
-                  : uiText('settings.get_notified_about_new_replies')
+                  ? uiText('settings.new')
+                  : uiText('settings.get')
         }
       >
         <Switch
@@ -136,17 +136,14 @@ export function BrowserNotificationSettings({ ownerId }: { ownerId: string }) {
         />
       </SettingRow>
       {choice.enabled && (
-        <SettingRow
-          label={uiText('common.test_notification')}
-          description={uiText('settings.check_that_notifications_reach_you')}
-        >
+        <SettingRow label={uiText('common.test')} description={uiText('settings.check')}>
           <Button
             size="sm"
             variant="secondary"
             disabled={choice.busy}
             onClick={() => void choice.change(true)}
           >
-            {uiText('settings.send_test_notification')}
+            {uiText('settings.send')}
           </Button>
         </SettingRow>
       )}

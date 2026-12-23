@@ -159,11 +159,7 @@ export function EditorFormatting({
       </PopoverRoot>
     );
   if (failure)
-    return (
-      <Notice onDismiss={() => setFailure('')}>
-        {uiText('chat.could_not_load_the_formatting', { failure })}
-      </Notice>
-    );
+    return <Notice onDismiss={() => setFailure('')}>{uiText('chat.could_4', { failure })}</Notice>;
   return Menu && editor ? (
     <Menu
       editor={editor}

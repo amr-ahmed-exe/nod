@@ -39,7 +39,7 @@ export function slashCommands(skills?: Skills | null): SlashCommand[] {
     seen.add(key);
     commands.push({
       name: name.trim(),
-      description: oneLine(description) || uiText('slash.run_this_skill'),
+      description: oneLine(description) || uiText('slash.run_this'),
       kind: 'skill',
       section,
     });
@@ -84,7 +84,7 @@ export function visibleCommands(
 }
 
 export function skillMessage(name: string) {
-  return uiText('slash.use_my_skill', { name });
+  return uiText('slash.use_my', { name });
 }
 
 export function commandText(command: SlashCommand) {

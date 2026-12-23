@@ -119,9 +119,9 @@ function verificationFailure(
   status: SubmitMessageResponse['verificationStatus'],
   ambiguous: boolean,
 ) {
-  if (ambiguous) return uiText('chat.more_than_one_payment_needs');
-  if (status === 'unavailable') return uiText('chat.the_result_could_not_be');
-  return uiText('chat.the_security_code_could_not');
+  if (ambiguous) return uiText('chat.more');
+  if (status === 'unavailable') return uiText('chat.the_5');
+  return uiText('chat.the_2');
 }
 function scrollBehavior(): ScrollBehavior {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
@@ -168,7 +168,7 @@ function Welcome() {
   return (
     <div className="welcome">
       <NodAvatar size="xl" ground pokeable paused />
-      <h2>{uiText('shell.whats_on_your_mind')}</h2>
+      <h2>{uiText('shell.whats_on')}</h2>
     </div>
   );
 }
@@ -176,7 +176,7 @@ const asksYou = (task: Task) => task.status === 'needs_you' || task.status === '
 const askWords = (task: Task) =>
   task.status === 'failed'
     ? uiText('common.failed', { title: task.title })
-    : uiText('chat.needs_you', { title: task.title });
+    : uiText('chat.needs', { title: task.title });
 
 function openTask(task: Task, botId?: string) {
   const opened = !window.dispatchEvent(
@@ -197,15 +197,15 @@ function TaskBadge({ tasks }: { tasks: Task[] }) {
   const words = asking
     ? askWords(asking)
     : tasks.length === 1
-      ? uiText('chat.is_running', { title: tasks[0]!.title })
-      : uiText('chat.tasks_running_count', { count: tasks.length });
+      ? uiText('chat.is', { title: tasks[0]!.title })
+      : uiText('chat.tasks', { count: tasks.length });
   return (
     <Tooltip content={words}>
       <button
         type="button"
         className="working-badge"
         data-needs={asking ? true : undefined}
-        aria-label={uiText('chat.show_tasks', { words })}
+        aria-label={uiText('chat.show', { words })}
         aria-expanded={panel.shown}
         aria-controls="bot-panel"
         onClick={panel.toggle}
@@ -236,7 +236,7 @@ function TaskLine({ task, item, bot }: { task: Task; item?: Activity; bot?: Bot 
   const asking = asksYou(task);
   const step = asking ? taskHeadline(task) : item?.step || task.now;
   return (
-    <Tooltip content={uiText('chat.go_to_task')}>
+    <Tooltip content={uiText('chat.go_to_2')}>
       <button
         type="button"
         className={`working-task${asking ? '' : ' live-line-current'}`}
@@ -349,7 +349,7 @@ function SenderOffer({ apps, standalone }: { apps: string[]; standalone?: boolea
     <>
       <p className="task-bubble">
         {!standalone && `${moreIdeasLead} `}
-        {uiText('chat.you_also_get_email_from')}{' '}
+        {uiText('chat.you_also')}{' '}
         {offered.map((slug, index) => (
           <Fragment key={slug}>
             {index > 0 && (index === offered.length - 1 ? ' and ' : ', ')}
@@ -390,7 +390,7 @@ function SenderOffer({ apps, standalone }: { apps: string[]; standalone?: boolea
   );
 }
 
-const helperQuestion = () => uiText('chat.what_should_i_help_with');
+const helperQuestion = () => uiText('chat.what');
 
 function HelperChoices({
   id,
@@ -474,11 +474,11 @@ function TaskCards({
       state === 'working'
         ? uiText('common.on_it')
         : state === 'needs_you'
-          ? uiText('chat.waiting_for_you')
+          ? uiText('chat.waiting')
           : state === 'waiting'
             ? uiText('common.waiting')
             : state === 'sent'
-              ? uiText('common.request_sent')
+              ? uiText('common.request_2')
               : task.kind === 'ongoing'
                 ? uiText('common.set_up')
                 : uiText('common.done');
@@ -819,9 +819,7 @@ export function Chat({
     <div className="welcome model-setup">
       <BrandMark />
       <h2>
-        {state.configuration.modelReconnect
-          ? uiText('chat.reconnect_your_model_to_keep')
-          : uiText('chat.choose_a_model_to_start')}
+        {state.configuration.modelReconnect ? uiText('chat.reconnect') : uiText('chat.choose_a_2')}
       </h2>
       <Button variant="outline" render={<a href="/settings/models" />}>
         {uiText('common.open')} {appPages['/settings/models']}
@@ -1668,8 +1666,8 @@ export function Chat({
               outcome === 'connected'
                 ? uiText('common.connected', { name })
                 : outcome === 'cancelled'
-                  ? uiText('chat.connection_cancelled_try_again_in', { name })
-                  : uiText('chat.could_not_connect_try_again', { name }),
+                  ? uiText('chat.connection', { name })
+                  : uiText('chat.could', { name }),
             kind: outcome === 'connected' ? 'success' : 'error',
           },
     );
@@ -1797,7 +1795,7 @@ export function Chat({
       return;
     }
     setFocusTarget(null);
-    setError(uiText('chat.could_not_find_that_message'));
+    setError(uiText('chat.could_2'));
   }, [focusTarget, loadingHistory, historyPage, hasEarlier, historyError, visible]);
   async function recover(selection?: ModelSelection) {
     setRecovering(true);
@@ -1841,7 +1839,7 @@ export function Chat({
   ): Promise<ComposerSendResult & { error?: string; questionUnavailable?: true }> {
     if (welcoming) return { sent: false, restoreText: true };
     if (value.trim().toLowerCase() === '/clear' && (attachments.length || recording)) {
-      setError(uiText('chat.send_clear_as_a_text'));
+      setError(uiText('chat.send_2'));
       return { sent: false, restoreText: true, restoreRecording: true };
     }
     unreadPositioned.current = currentUnreadVisit.current;
@@ -1880,7 +1878,7 @@ export function Chat({
         ? verificationRequests[0].id
         : undefined;
     let verificationStatus: SubmitMessageResponse['verificationStatus'];
-    const masked = uiText('chat.security_code_sent_securely');
+    const masked = uiText('chat.security');
     const recordingKey = recording && recordingSource(recording);
     if (recordingKey && !recordingIds.current.has(recordingKey))
       recordingIds.current.set(recordingKey, crypto.randomUUID());
@@ -1914,7 +1912,7 @@ export function Chat({
         retry.current = null;
       else {
         retry.current = { ...unresolvedReply, warned: true };
-        setError(uiText('chat.the_previous_reply_may_have'));
+        setError(uiText('chat.the_3'));
         return { sent: false, restoreText: true, restoreRecording: true };
       }
     }
@@ -2014,7 +2012,7 @@ export function Chat({
         retry.current = null;
         if (recordingKey) recordingIds.current.delete(recordingKey);
         setOptimistic((current) => current.filter((item) => item.message.id !== id));
-        setError(uiText('chat.this_message_was_cancelled_when'));
+        setError(uiText('chat.this'));
         return { sent: false, restoreText: true, restoreRecording: true };
       }
       if (replyId && (hiddenMessageIds.current.has(replyId) || replyRetired())) {
@@ -2023,7 +2021,7 @@ export function Chat({
           ? { ...previousAttempt, replyId: undefined, body: undefined, retired: true }
           : null;
         setOptimistic((current) => current.filter((item) => item.message.id !== id));
-        setError(uiText('chat.the_reply_is_unavailable_in'));
+        setError(uiText('chat.the_6'));
         return {
           sent: false,
           restoreText: !privateVerification || !explicitVerification,
@@ -2041,7 +2039,7 @@ export function Chat({
           if (hiddenHistory.current.epoch !== expectedEpoch) {
             failed = true;
             setOptimistic((current) => current.filter((item) => item.message.id !== id));
-            setError(uiText('chat.the_reply_changed_while_sending'));
+            setError(uiText('chat.the_7'));
             return { sent: false, restoreText: true, restoreRecording: true };
           }
           if (!nearby.some((message) => message.id === replyId)) {
@@ -2056,13 +2054,13 @@ export function Chat({
           } else setError(errorMessage(cause));
           failed = true;
           setOptimistic((current) => current.filter((item) => item.message.id !== id));
-          if (replyUnavailable) setError(uiText('chat.the_reply_is_unavailable_in'));
+          if (replyUnavailable) setError(uiText('chat.the_6'));
           return { sent: false, restoreText: true, restoreRecording: true };
         }
         if (replyUnavailable) {
           failed = true;
           setOptimistic((current) => current.filter((item) => item.message.id !== id));
-          setError(uiText('chat.the_reply_is_unavailable_in'));
+          setError(uiText('chat.the_6'));
           return { sent: false, restoreText: true, restoreRecording: true };
         }
       }
@@ -2132,7 +2130,7 @@ export function Chat({
       }
       if (threadRef.current !== sentThread) return { sent: true };
       if (result.messageId !== id || typeof result.turnId !== 'string')
-        throw new Error(uiText('chat.the_message_could_not_be'));
+        throw new Error(uiText('chat.the_4'));
       const turnId = result.turnId;
       if (!privateVerification)
         captureAnalytics('chat_message_sent', {
@@ -2246,7 +2244,7 @@ export function Chat({
       setOptimistic((current) => current.filter((item) => item.message.id !== id));
       const failure = privateVerification
         ? attachments.length
-          ? uiText('chat.send_the_security_code_by')
+          ? uiText('chat.send_the')
           : verificationFailure(verificationStatus, verificationRequests.length > 1)
         : errorMessage(cause);
       if (!silentError) setError(failure);
@@ -2763,7 +2761,7 @@ export function Chat({
   const ensureNoReplyDraft = (messageId: string) => {
     if (replyTo?.id === messageId && composer.current?.hasDraft()) {
       composer.current.focus();
-      throw new Error(uiText('chat.send_your_answer_from_the'));
+      throw new Error(uiText('chat.send_3'));
     }
   };
   const clearUneditedReply = (messageId: string) => {
@@ -2989,9 +2987,9 @@ export function Chat({
                 className="unread-divider"
                 ref={unreadDivider}
                 role="separator"
-                aria-label={uiText('common.new_messages')}
+                aria-label={uiText('common.new_2')}
               >
-                <span aria-hidden="true">{uiText('common.new_messages')}</span>
+                <span aria-hidden="true">{uiText('common.new_2')}</span>
               </div>
             )}
             {message.suggestions?.tasks.length &&
@@ -3195,11 +3193,11 @@ export function Chat({
         botId={chat?.id}
       />
       {turnTraces && (
-        <Tooltip content={tracing ? uiText('common.hide_trace') : uiText('common.show_trace')}>
+        <Tooltip content={tracing ? uiText('common.hide_2') : uiText('common.show_4')}>
           <Button
             variant="ghost"
             size="icon"
-            aria-label={tracing ? uiText('common.hide_trace') : uiText('common.show_trace')}
+            aria-label={tracing ? uiText('common.hide_2') : uiText('common.show_4')}
             aria-pressed={tracing}
             onClick={() => toggleTrace(!tracing)}
           >
@@ -3292,7 +3290,7 @@ export function Chat({
               <div className="history-control">
                 <Tooltip content={unreadError}>
                   <span className="history-error" role="alert">
-                    {uiText('chat.could_not_find_the_first')}
+                    {uiText('chat.could_3')}
                   </span>
                 </Tooltip>
                 <Button
@@ -3310,7 +3308,7 @@ export function Chat({
             {unreadPending && !unreadError && readCursor && (
               <div className="history-control" role="status">
                 <LoaderCircle size={16} className="spin" aria-hidden="true" />
-                {uiText('chat.finding_new_messages')}
+                {uiText('chat.finding')}
               </div>
             )}
             {persistedMessages.length > 0 && (hasEarlier || loadingHistory || historyError) && (
@@ -3329,7 +3327,7 @@ export function Chat({
                 ) : loadingHistory ? (
                   <span className="history-loading" role="status">
                     <LoaderCircle size={16} className="spin" aria-hidden="true" />
-                    {uiText('chat.loading_earlier_messages')}
+                    {uiText('chat.loading')}
                   </span>
                 ) : null}
               </div>
@@ -3384,11 +3382,7 @@ export function Chat({
               {planning ? (
                 <Working
                   bot={chat}
-                  label={
-                    connected
-                      ? state.planningStep || uiText('chat.pulling_together_a_few_ideas')
-                      : undefined
-                  }
+                  label={connected ? state.planningStep || uiText('chat.pulling') : undefined}
                 />
               ) : (
                 <Working
@@ -3419,7 +3413,7 @@ export function Chat({
                   }}
                 >
                   <CornerUpLeft size={16} />
-                  {uiText('chat.back_to_memory')}
+                  {uiText('chat.back_to')}
                 </Button>
               )}
               {canReturn && !onReturnToMemory && (
@@ -3436,7 +3430,7 @@ export function Chat({
                   }}
                 >
                   <CornerUpLeft size={16} />
-                  {uiText('chat.return_to_previous_position')}
+                  {uiText('chat.return')}
                 </Button>
               )}
               {away && (
@@ -3445,9 +3439,7 @@ export function Chat({
                   variant="outline"
                   size="sm"
                   aria-label={
-                    unseen
-                      ? uiText('chat.back_to_latest_new_replies_count', { count: unseen })
-                      : uiText('chat.back_to_latest')
+                    unseen ? uiText('chat.back_to_2', { count: unseen }) : uiText('chat.back_to_3')
                   }
                   onClick={() => {
                     unreadPositioned.current = currentUnreadVisit.current;
@@ -3460,8 +3452,8 @@ export function Chat({
                 >
                   <ArrowDown size={16} />
                   {unseen
-                    ? uiText('chat.new_replies', { count: unseen > 99 ? '99+' : unseen })
-                    : uiText('chat.back_to_latest')}
+                    ? uiText('chat.new', { count: unseen > 99 ? '99+' : unseen })
+                    : uiText('chat.back_to_3')}
                 </Button>
               )}
             </div>
@@ -3479,7 +3471,7 @@ export function Chat({
           {state.chatRecovery && (
             <Notice kind="info">
               <div className="chat-recovery">
-                <span>{uiText('chat.this_chat_needs_a_restart')}</span>
+                <span>{uiText('chat.this_3')}</span>
                 <Button
                   variant="outline"
                   size="sm"
@@ -3496,7 +3488,7 @@ export function Chat({
                       await refresh();
                       if (threadRef.current === expectedThread) {
                         setReplyTo(null);
-                        setReplyNotice(uiText('chat.chat_restarted_send_your_request'));
+                        setReplyNotice(uiText('chat.chat'));
                         composer.current?.focus();
                       }
                     } catch (cause) {
@@ -3506,7 +3498,7 @@ export function Chat({
                     }
                   }}
                 >
-                  {recovering ? uiText('common.restarting') : uiText('common.restart_chat')}
+                  {recovering ? uiText('common.restarting') : uiText('common.restart')}
                 </Button>
               </div>
             </Notice>
@@ -3522,7 +3514,7 @@ export function Chat({
             !state.configuration.modelIssue && (
               <div className="chat-model-check" role="status">
                 <LoaderCircle size={14} className="spin" aria-hidden="true" />
-                {uiText('chat.checking_your_model_connection')}
+                {uiText('chat.checking')}
               </div>
             )}
           {continueText && !cardRecovery && !recoveryNotice && (
@@ -3548,16 +3540,16 @@ export function Chat({
                 <Notice kind="info">
                   {state.configuration.modelIssue
                     ? issueSummary
-                      ? uiText('chat.your_model_connection_needs_attention', {
+                      ? uiText('chat.your_3', {
                           title: issueSummary.title,
                         })
-                      : uiText('chat.your_model_connection_needs_attention_2', {
+                      : uiText('chat.your_4', {
                           replace: state.configuration.modelIssue.reason.replace(
                             /(?<![.!?])$/,
                             '.',
                           ),
                         })
-                    : uiText('chat.your_models_last_request_failed')}
+                    : uiText('chat.your')}
                   <span className="notice-actions">
                     {continueText && (
                       <Button
@@ -3578,7 +3570,7 @@ export function Chat({
                         disabled={recovering || working || sending}
                         onClick={() => void recover()}
                       >
-                        {uiText('common.try_again')}
+                        {uiText('common.try')}
                       </Button>
                     )}
                     {modelAdvice && state.configuration.modelAlternative && (
@@ -3601,8 +3593,7 @@ export function Chat({
             })()}
           {spendingPaused && trust?.limit && (
             <Notice kind="info">
-              {uiText('chat.you_reached_your')} {money(trust.limit.monthlyUsd)}{' '}
-              {uiText('chat.monthly_spending_limit_nod_can')}{' '}
+              {uiText('chat.you')} {money(trust.limit.monthlyUsd)} {uiText('chat.monthly')}{' '}
               <a href="/usage">{uiText('section.usage')}</a>.
             </Notice>
           )}

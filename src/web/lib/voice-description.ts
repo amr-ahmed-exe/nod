@@ -3,14 +3,14 @@ import { currentInterfaceLanguage, uiText } from './chat-language';
 
 const tones: Record<string, () => string> = {
   Multilingual: () => uiText('common.multilingual'),
-  'Calm and grounded': () => uiText('voice.tone_calm'),
-  'Clear and engaging': () => uiText('voice.tone_engaging'),
-  'Clear and natural': () => uiText('voice.tone_natural'),
-  'Deep and reassuring': () => uiText('voice.tone_deep'),
-  'Gentle and thoughtful': () => uiText('voice.tone_gentle'),
-  'Warm and conversational': () => uiText('voice.tone_conversational'),
-  'Warm and expressive': () => uiText('voice.tone_expressive'),
-  'Warm and friendly': () => uiText('voice.tone_friendly'),
+  'Calm and grounded': () => uiText('voice.tone_7'),
+  'Clear and engaging': () => uiText('voice.tone_3'),
+  'Clear and natural': () => uiText('voice.tone_4'),
+  'Deep and reassuring': () => uiText('voice.tone_8'),
+  'Gentle and thoughtful': () => uiText('voice.tone_5'),
+  'Warm and conversational': () => uiText('voice.tone'),
+  'Warm and expressive': () => uiText('voice.tone_2'),
+  'Warm and friendly': () => uiText('voice.tone_6'),
 };
 
 export function voiceDescription({ description, language }: SpeechVoice) {

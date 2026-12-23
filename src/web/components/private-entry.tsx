@@ -49,9 +49,9 @@ function NewPaymentCard({ onClose }: { onClose(): void }) {
           <div className="success-mark">
             <Check size={24} />
           </div>
-          <h2>{uiText('common.card_saved')}</h2>
-          <p>{uiText('vault.return_to_chat_to_continue')}</p>
-          <Button onClick={onClose}>{uiText('shell.back_to_chat')}</Button>
+          <h2>{uiText('common.card_3')}</h2>
+          <p>{uiText('vault.return')}</p>
+          <Button onClick={onClose}>{uiText('shell.back_to')}</Button>
         </div>
       ) : (
         <VaultItemForm
@@ -149,11 +149,7 @@ export function PrivateEntryWorkspace({
             className="private-entry-panel"
             role={narrow ? 'dialog' : undefined}
             aria-modal={narrow || undefined}
-            aria-label={
-              entry.kind === 'card'
-                ? uiText('vault.new_payment_card')
-                : uiText('common.private_payment')
-            }
+            aria-label={entry.kind === 'card' ? uiText('vault.new') : uiText('common.private_2')}
             tabIndex={-1}
             data-analytics-private
             onKeyDown={(event) => {
@@ -188,7 +184,7 @@ export function PrivateEntryWorkspace({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label={uiText('vault.close_private_entry')}
+                aria-label={uiText('vault.close')}
                 onClick={close}
               >
                 <X size={18} aria-hidden="true" />

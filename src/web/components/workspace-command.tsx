@@ -42,7 +42,7 @@ function CommandOutput({ id }: { id: string }) {
   useInterfaceLanguage();
   const data = usePageData<{ command: WorkspaceCommand }>(`/api/trust/commands/${id}`);
   if (data.error) return <Notice>{data.error}</Notice>;
-  if (!data.data) return <Loading label={uiText('common.loading_output')} />;
+  if (!data.data) return <Loading label={uiText('common.loading_11')} />;
   const { command } = data.data;
   return (
     <>
@@ -57,16 +57,14 @@ function CommandOutput({ id }: { id: string }) {
       <pre className="workspace-command-code" tabIndex={0} aria-label={uiText('common.command')}>
         <code>{command.command}</code>
       </pre>
-      <h3 className="workspace-command-output-title">{uiText('common.saved_output')}</h3>
+      <h3 className="workspace-command-output-title">{uiText('common.saved_3')}</h3>
       {command.output ? (
         <pre className="workspace-command-output" tabIndex={0}>
           {command.output}
         </pre>
       ) : (
         <p className="workspace-command-empty">
-          {command.state === 'running'
-            ? uiText('chat.output_is_saved_when_the')
-            : uiText('chat.no_output_was_recorded')}
+          {command.state === 'running' ? uiText('chat.output') : uiText('chat.no_3')}
         </p>
       )}
     </>
@@ -87,8 +85,8 @@ export function WorkspaceCommandDialog({ id, onClose }: { id: string; onClose():
             : true
         }
       >
-        <DialogTitle>{uiText('common.workspace_command')}</DialogTitle>
-        <DialogDescription>{uiText('chat.commands_run_in_nods_isolated')}</DialogDescription>
+        <DialogTitle>{uiText('common.workspace_2')}</DialogTitle>
+        <DialogDescription>{uiText('chat.commands')}</DialogDescription>
         <CommandOutput id={id} />
       </DialogContent>
     </Dialog>

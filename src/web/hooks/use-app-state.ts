@@ -138,7 +138,7 @@ export function useAppState(accountId?: string) {
         if (active.current && !controller.signal.aborted && version === requestVersion.current)
           setError(
             signal.aborted && signal.reason?.name === 'TimeoutError'
-              ? uiText('chat.the_chat_update_did_not')
+              ? uiText('chat.the_chat')
               : errorMessage(cause),
           );
       } finally {
@@ -160,7 +160,7 @@ export function useAppState(accountId?: string) {
           ...(forget ? { forget } : {}),
         });
         if (typeof result.threadId !== 'string' || !result.threadId)
-          throw new Error(uiText('chat.the_conversation_could_not_be'));
+          throw new Error(uiText('chat.the'));
         if (!active.current) return result.threadId;
         advanceThread(result.threadId);
         setError('');
@@ -276,7 +276,7 @@ export function useAppState(accountId?: string) {
           }
         } catch {
           recordFeedbackError('error', 'stream message could not be read');
-          setError(uiText('chat.an_update_could_not_be'));
+          setError(uiText('chat.an_2'));
         }
       },
     });

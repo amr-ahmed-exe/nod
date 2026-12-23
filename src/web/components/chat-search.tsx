@@ -117,7 +117,7 @@ export default function ChatSearch({
       ? [
           {
             id: 'reuse',
-            label: uiText('chat.use_selected_file_in_message'),
+            label: uiText('chat.use'),
             action: (capture: ReturnType<typeof analyticsForCurrentSession>) =>
               reuseFile(selectedFile, 'commands', capture),
           },
@@ -137,7 +137,7 @@ export default function ChatSearch({
       })),
     ...sidebarItems.map((item) => ({
       id: item.path,
-      label: uiText('chat.open_page', { page: item.label() }),
+      label: uiText('chat.open', { page: item.label() }),
       action: () => navigate(item.path),
     })),
     ...files.map((file) => ({
@@ -209,9 +209,7 @@ export default function ChatSearch({
         />
         <div className="chat-tool-results" aria-busy={loading}>
           <Autocomplete.List
-            aria-label={
-              mode === 'find' ? uiText('common.search_results') : uiText('common.commands')
-            }
+            aria-label={mode === 'find' ? uiText('common.search_7') : uiText('common.commands')}
           >
             {entries.map((entry, index) => {
               const message = 'message' in entry ? entry.message : undefined;
@@ -226,7 +224,7 @@ export default function ChatSearch({
                     : text
                       ? `${start > 0 ? '…' : ''}${text.slice(start, start + 220)}${text.length > start + 220 ? '…' : ''}`
                       : message.attachments.map((item) => item.name).join(', ') ||
-                        uiText('common.audio_message');
+                        uiText('common.audio');
               }
               return (
                 <Autocomplete.Item
@@ -261,7 +259,7 @@ export default function ChatSearch({
             <div
               className="chat-search-loading"
               role="status"
-              aria-label={uiText('common.searching_messages')}
+              aria-label={uiText('common.searching_2')}
             >
               {[0, 1, 2].map((item) => (
                 <div className="chat-search-skeleton" key={item} aria-hidden="true">
@@ -275,20 +273,20 @@ export default function ChatSearch({
             <div className="chat-search-state">
               <p role="alert">{error}</p>
               <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-                {uiText('common.try_again')}
+                {uiText('common.try')}
               </Button>
             </div>
           ) : !entries.length ? (
             <div className="chat-search-state" role={trimmedQuery ? 'status' : undefined}>
               {mode === 'commands' ? (
-                <p>{uiText('chat.no_commands_found')}</p>
+                <p>{uiText('chat.no')}</p>
               ) : trimmedQuery ? (
                 <>
-                  <strong>{uiText('chat.no_matching_messages')}</strong>
-                  <p>{uiText('chat.try_another_word_or_phrase')}</p>
+                  <strong>{uiText('chat.no_2')}</strong>
+                  <p>{uiText('chat.try')}</p>
                 </>
               ) : (
-                <p>{uiText('chat.search_by_word_name_or')}</p>
+                <p>{uiText('chat.search')}</p>
               )}
             </div>
           ) : null}
@@ -310,7 +308,7 @@ export default function ChatSearch({
         </span>
       </footer>
       <span id={`${id}-keys`} className="sr-only">
-        {uiText('chat.use_up_and_down_arrows')}
+        {uiText('chat.use_up')}
       </span>
     </>
   );

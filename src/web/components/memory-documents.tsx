@@ -13,7 +13,7 @@ export function useMemoryDocument(onChange: () => void) {
     picker: (locked: boolean) =>
       agents.length ? (
         <label className="memory-document">
-          <span>{uiText('common.memory_of')}</span>
+          <span>{uiText('common.memory_4')}</span>
           <select
             className="input"
             value={agent?.id ?? ''}

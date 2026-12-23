@@ -39,16 +39,12 @@ export default function ReactionPicker({
   }, [expanded, keyboard]);
   if (expanded)
     return (
-      <Suspense fallback={<Loading label={uiText('common.loading_emoji')} />}>
+      <Suspense fallback={<Loading label={uiText('common.loading_9')} />}>
         <EmojiCatalog onSelect={onSelect} />
       </Suspense>
     );
   return (
-    <Toolbar.Root
-      className="chat-reaction-strip"
-      aria-label={uiText('common.quick_reactions')}
-      ref={strip}
-    >
+    <Toolbar.Root className="chat-reaction-strip" aria-label={uiText('common.quick')} ref={strip}>
       {commonReactions.map((emoji) => (
         <Tooltip key={emoji} content={reactionName(emoji)}>
           <Toolbar.Button
@@ -60,10 +56,10 @@ export default function ReactionPicker({
           </Toolbar.Button>
         </Tooltip>
       ))}
-      <Tooltip content={uiText('common.more_emoji')}>
+      <Tooltip content={uiText('common.more_3')}>
         <Toolbar.Button
           className="chat-reaction-more"
-          aria-label={uiText('common.more_emoji')}
+          aria-label={uiText('common.more_3')}
           onClick={onExpand}
         >
           <Plus size={19} aria-hidden="true" />

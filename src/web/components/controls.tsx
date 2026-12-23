@@ -164,7 +164,7 @@ export function Notice({
           variant="ghost"
           size="icon"
           className="notice-dismiss"
-          aria-label={uiText('common.dismiss_notification')}
+          aria-label={uiText('common.dismiss_2')}
           onClick={onDismiss}
         >
           <X size={16} aria-hidden="true" />

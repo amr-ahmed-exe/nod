@@ -139,11 +139,11 @@ describe('interface language', () => {
     const opened = await device(['en-US']);
     await opened.setInterfaceChoice('ar');
     expect(opened.page.cookie).toContain('nod.language=ar');
-    expect(opened.uiText('common.stop')).toBe(interfaceAr['common.stop']);
+    expect(opened.uiText('common.try')).toBe(interfaceAr['common.try']);
     expect(opened.currentChatLanguage()).toBe('en');
     opened.setChatLanguage('ar');
     await opened.setInterfaceChoice('en');
     expect(opened.currentChatLanguage()).toBe('ar');
-    expect(opened.uiText('common.stop')).toBe(interfaceEn['common.stop']);
+    expect(opened.uiText('common.try')).toBe(interfaceEn['common.try']);
   });
 });

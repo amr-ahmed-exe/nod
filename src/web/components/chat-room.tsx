@@ -113,7 +113,7 @@ export function RoomHeader({
       <span className="chat-room-label">{uiText('common.room')}</span>
       <InlineName
         value={room.name}
-        label={uiText('common.room_name')}
+        label={uiText('common.room_2')}
         save={(name) => change({ name })}
       />
       <ul className="chat-room-chips" role="list" aria-label={uiText('common.members')}>
@@ -141,12 +141,12 @@ export function RoomHeader({
       {addable.length > 0 && room.members.length < roomLimits.members && (
         <select
           className="input chat-room-add"
-          aria-label={uiText('bots.add_a_bot')}
+          aria-label={uiText('bots.add_a')}
           value=""
           disabled={busy}
           onChange={(event) => event.target.value && void change({ add: [event.target.value] })}
         >
-          <option value="">{uiText('bots.add_a_bot_2')}</option>
+          <option value="">{uiText('bots.add_a_2')}</option>
           {addable.map((bot) => (
             <option key={bot.id} value={bot.id}>
               {bot.name}
@@ -155,7 +155,7 @@ export function RoomHeader({
         </select>
       )}
       <span className="field-hint">
-        {uiText('bots.cost_so_far', { costUsd: money(room.costUsd ?? 0) })}
+        {uiText('bots.cost_so', { costUsd: money(room.costUsd ?? 0) })}
       </span>
       {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
     </div>

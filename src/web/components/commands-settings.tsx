@@ -8,7 +8,7 @@ import { savePreferences } from '../lib/preferences';
 import type { AccountPreferences } from '../../shared/account';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-const label = () => uiText('computer.run_commands');
+const label = () => uiText('computer.run');
 
 export function CommandsSettings() {
   useInterfaceLanguage();
@@ -33,7 +33,7 @@ export function CommandsSettings() {
 
   return (
     <section className="account-region">
-      <SettingRow label={label()} description={uiText('computer.let_nod_run_commands_in')}>
+      <SettingRow label={label()} description={uiText('computer.let_nod_7')}>
         <Switch
           checked={preferences?.commandsWithoutAsking ?? false}
           disabled={busy || !preferences}

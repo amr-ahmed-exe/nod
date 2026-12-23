@@ -30,8 +30,8 @@ export function FeedbackLauncher({
         variant="ghost"
         size="icon"
         className="chat-report-button"
-        aria-label={uiText('common.report_bug')}
-        title={uiText('common.report_bug')}
+        aria-label={uiText('common.report')}
+        title={uiText('common.report')}
         aria-describedby={shown ? description : undefined}
         data-discovery={shown || undefined}
         onClick={() => {
@@ -76,13 +76,13 @@ export function FeedbackLauncher({
               <Popover.Arrow className="feedback-discovery-arrow" />
               <div className="feedback-discovery-heading">
                 <BrandMark small />
-                <h2 id={title}>{uiText('shell.help_shape_nod')}</h2>
+                <h2 id={title}>{uiText('shell.help')}</h2>
               </div>
-              <p id={description}>{uiText('shell.tell_us_whats_working_what')}</p>
+              <p id={description}>{uiText('shell.tell_us')}</p>
               <button
                 type="button"
                 className="feedback-discovery-dismiss"
-                aria-label={uiText('shell.dismiss_feedback_hint')}
+                aria-label={uiText('shell.dismiss')}
                 onClick={() => {
                   onDismissDiscovery?.();
                   launcher.current?.focus({ preventScroll: true });

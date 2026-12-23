@@ -39,7 +39,7 @@ export function SharedMessageCard({
         if (locationFile) setContent({ location: sharedLocation.parse(JSON.parse(text)) });
         else {
           const contacts = contactCards(text);
-          if (!contacts.length) throw new Error(uiText('message.contact_preview_unavailable'));
+          if (!contacts.length) throw new Error(uiText('message.contact'));
           setContent({ contacts });
         }
       })
@@ -70,7 +70,7 @@ export function SharedMessageCard({
         <>
           {map ? (
             <iframe
-              title={uiText('message.shared_location_map')}
+              title={uiText('message.shared')}
               src={`https://www.openstreetmap.org/export/embed.html?${query}`}
               sandbox="allow-scripts allow-same-origin"
               referrerPolicy="no-referrer"
@@ -80,18 +80,17 @@ export function SharedMessageCard({
             <button type="button" className="shared-location-preview" onClick={() => setMap(true)}>
               <MapPin size={32} aria-hidden="true" />
               <span>{uiText('common.view_map')}</span>
-              <small>{uiText('message.load_from_openstreetmap')}</small>
+              <small>{uiText('message.load')}</small>
             </button>
           )}
           <div className="shared-location-details">
-            <strong>{location.name || uiText('common.shared_location')}</strong>
+            <strong>{location.name || uiText('common.shared_2')}</strong>
             {location.address && <span>{location.address}</span>}
             <span>
               {lat.toFixed(5)}, {lon.toFixed(5)}
             </span>
             <a href={mapUrl} target="_blank" rel="noopener noreferrer">
-              {uiText('message.open_in_openstreetmap')}{' '}
-              <ExternalLink size={12} aria-hidden="true" />
+              {uiText('message.open_in')} <ExternalLink size={12} aria-hidden="true" />
             </a>
           </div>
         </>
@@ -121,12 +120,10 @@ export function SharedMessageCard({
           </div>
         ))
       ) : (
-        <p role="status">
-          {failed ? uiText('common.preview_unavailable') : uiText('common.loading_3')}
-        </p>
+        <p role="status">{failed ? uiText('common.preview_3') : uiText('common.loading_3')}</p>
       )}
       {content && 'contacts' in content && content.contacts.length > 3 && (
-        <p>{uiText('message.more_contacts_in_the_file', { count: content.contacts.length - 3 })}</p>
+        <p>{uiText('message.more_2', { count: content.contacts.length - 3 })}</p>
       )}
       <Button
         variant="ghost"
@@ -135,7 +132,7 @@ export function SharedMessageCard({
         render={<a href={item.url} download={item.name} />}
       >
         <Download size={14} aria-hidden="true" />
-        {locationFile ? uiText('common.location_file') : uiText('common.save_contact')}
+        {locationFile ? uiText('common.location_2') : uiText('common.save_6')}
       </Button>
     </div>
   );

@@ -20,7 +20,7 @@ export const kindNames: Record<WorkKind, string> = {
   chat: 'chat',
   schedule: 'schedules',
   get background() {
-    return uiText('models.nods_own_work');
+    return uiText('models.nods_own');
   },
 };
 
@@ -74,15 +74,15 @@ export function laneTarget(
 ): ModelTarget {
   const value = data.routes?.[lane] ?? null;
   return {
-    title: uiText('models.model_for_schedules_and_tasks'),
+    title: uiText('models.model'),
     value: value === 'light' ? value : kept(data, value),
     defaults: [
-      { value: null, label: uiText('models.same_as_chat'), model: data.selection },
+      { value: null, label: uiText('models.same_as_6'), model: data.selection },
       ...(data.light
         ? [
             {
               value: 'light' as const,
-              label: uiText('models.light_picked_by_nod'),
+              label: uiText('models.light'),
               model: data.light,
             },
           ]
@@ -97,9 +97,8 @@ export function backupTarget(data: ModelsResponse, index: number): ModelTarget {
   const list = data.backups ?? [];
   return {
     title:
-      [uiText('common.backup_2'), uiText('common.second_backup'), uiText('common.third_backup')][
-        index
-      ] ?? uiText('common.backup_2'),
+      [uiText('common.backup_2'), uiText('common.second'), uiText('common.third')][index] ??
+      uiText('common.backup_2'),
     value: list[index] ?? null,
     defaults:
       index < list.length ? [{ value: null, label: uiText('common.none'), model: null }] : [],
@@ -118,12 +117,12 @@ export function scheduleTarget(
   usage: WorkUsage | undefined,
 ): ModelTarget {
   return {
-    title: uiText('models.model_for', { title: schedule.title }),
+    title: uiText('models.model_2', { title: schedule.title }),
     value: kept(data, schedule.model),
     defaults: [
       {
         value: null,
-        label: uiText('models.same_as_schedules'),
+        label: uiText('models.same_as_3'),
         model: routeModel(data, 'schedule')?.selection ?? null,
       },
     ],
@@ -147,13 +146,13 @@ export function taskTarget(
   usage: WorkUsage | undefined,
 ): ModelTarget {
   return {
-    title: uiText('models.model_for', { title: task.title }),
+    title: uiText('models.model_2', { title: task.title }),
     value: kept(data, task.model),
     defaults: [
       {
         value: null,
         label: task.scheduleModel
-          ? uiText('models.same_as_its_schedule_2')
+          ? uiText('models.same_as_7')
           : uiText('models.same_as_2', { work: kindNames[task.work] }),
         model: routeModel(data, task.work, { schedule: task.scheduleModel })?.selection ?? null,
       },
@@ -171,11 +170,11 @@ export function taskTarget(
 
 export function botTarget(data: ModelsResponse, bot: Bot): ModelTarget {
   return {
-    title: uiText('models.model_for_2', { name: bot.name }),
+    title: uiText('models.model_3', { name: bot.name }),
     value: kept(data, bot.model),
     defaults: [],
     save: async (model) => {
-      if (!model || model === 'light') return uiText('models.choose_a_model_2');
+      if (!model || model === 'light') return uiText('models.choose_a_3');
       try {
         await api<Bot>(`/api/bots/${encodeURIComponent(bot.id)}`, {
           method: 'PATCH',

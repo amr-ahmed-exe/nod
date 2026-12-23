@@ -19,11 +19,11 @@ const clock = (iso: string) => formatTime(iso);
 
 function sightLabel(choice: ModelChoice | undefined, sight: ModelSight | undefined) {
   const sees = choice?.vision ?? sight?.sees;
-  if (sees === undefined) return uiText('models.images_not_checked_yet');
-  if (!sees) return uiText('common.text_only');
+  if (sees === undefined) return uiText('models.images');
+  if (!sees) return uiText('common.text_4');
   return choice?.vision === undefined && sight?.how !== 'listed'
-    ? uiText('models.reads_images_tested')
-    : uiText('common.reads_images');
+    ? uiText('models.reads')
+    : uiText('common.reads');
 }
 
 export function ModelHealthSection() {
@@ -60,9 +60,9 @@ export function ModelHealthSection() {
     setChecking('');
   }
   return (
-    <section className="model-health" aria-label={uiText('common.model_health')}>
+    <section className="model-health" aria-label={uiText('common.model_4')}>
       <div className="model-section-heading">
-        <h3>{uiText('common.model_health')}</h3>
+        <h3>{uiText('common.model_4')}</h3>
       </div>
       <ul className="model-health-list">
         {rows.map((row, index) => {
@@ -77,7 +77,7 @@ export function ModelHealthSection() {
               <div className="model-health-identity">
                 <strong>{choice?.name ?? row.modelId}</strong>
                 <span>
-                  {index === 0 ? uiText('common.chat_model') : uiText('common.backup', { index })}
+                  {index === 0 ? uiText('common.chat_2') : uiText('common.backup', { index })}
                   {connection ? ` · ${modelProviderNames[connection.provider]}` : ''}
                 </span>
                 <span>{sightLabel(choice, data.sight?.[key])}</span>
@@ -98,7 +98,7 @@ export function ModelHealthSection() {
                 variant="ghost"
                 size="sm"
                 disabled={models.busy || Boolean(checking)}
-                aria-label={uiText('models.check_now', { modelId: choice?.name ?? row.modelId })}
+                aria-label={uiText('models.check', { modelId: choice?.name ?? row.modelId })}
                 onClick={() => void check(row)}
               >
                 {checking === key ? (
@@ -106,17 +106,15 @@ export function ModelHealthSection() {
                 ) : (
                   <RefreshCw size={14} aria-hidden="true" />
                 )}
-                {checking === key ? uiText('common.checking_2') : uiText('common.check_now')}
+                {checking === key ? uiText('common.checking_2') : uiText('common.check_4')}
               </Button>
             </li>
           );
         })}
       </ul>
-      {rows.length === 1 && (
-        <p className="model-health-note">{uiText('models.no_backup_model_is_chosen')}</p>
-      )}
+      {rows.length === 1 && <p className="model-health-note">{uiText('models.no_6')}</p>}
       <p className="model-health-note">{describeModelHealthRule(data.healthRule)}</p>
-      <p className="model-health-note">{uiText('models.check_now_sends_one_tiny')}</p>
+      <p className="model-health-note">{uiText('models.check_2')}</p>
     </section>
   );
 }

@@ -14,8 +14,7 @@ export type PreviewPdfLoading = {
 type LoadPdf = (url: string, signal: AbortSignal) => Promise<PreviewPdfLoading>;
 
 export const loadPreviewPdf: LoadPdf = async (url, signal) => {
-  if (!ownedArtifactUrl(url) && !localPreviewUrl(url))
-    throw new Error(uiText('files.invalid_pdf_source'));
+  if (!ownedArtifactUrl(url) && !localPreviewUrl(url)) throw new Error(uiText('files.invalid_2'));
   if (typeof Worker === 'undefined') throw new Error('PDF worker unavailable.');
   const [pdf, worker] = await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -157,7 +156,7 @@ export function PdfPage({
     >
       {loading && visible && (
         <span className="attachment-pdf-loading" role="status">
-          {uiText('common.loading_page')}
+          {uiText('common.loading_10')}
         </span>
       )}
       <canvas
@@ -253,15 +252,15 @@ export default function PdfPreview({
     setFit(value);
     setZoom(1);
   }
-  if (!safe) return <div role="status">{uiText('common.preview_unavailable')}</div>;
+  if (!safe) return <div role="status">{uiText('common.preview_3')}</div>;
   return (
     <div className="attachment-pdf-preview">
       {failed ? (
         <div className="artifact-empty" role="status">
           <FileText size={32} aria-hidden="true" />
-          <span>{uiText('files.pdf_preview_unavailable')}</span>
+          <span>{uiText('files.pdf')}</span>
           <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-            {uiText('common.try_again')}
+            {uiText('common.try')}
           </Button>
         </div>
       ) : document ? (
@@ -271,7 +270,7 @@ export default function PdfPreview({
             ref={scroll}
             tabIndex={0}
             role="region"
-            aria-label={uiText('common.pdf_document')}
+            aria-label={uiText('common.pdf')}
             data-artifact-scroll=""
           >
             <div className="attachment-pdf-pages">
@@ -300,7 +299,7 @@ export default function PdfPreview({
                 {uiText('common.fit_page')}
               </Toggle>
               <Toggle value="width" render={<Button variant="ghost" size="sm" />}>
-                {uiText('common.fit_width')}
+                {uiText('common.fit_2')}
               </Toggle>
             </ToggleGroup>
             <span className="artifact-zoom-divider" aria-hidden="true" />

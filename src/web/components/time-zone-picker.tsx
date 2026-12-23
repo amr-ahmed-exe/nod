@@ -3,22 +3,22 @@ import { uiText } from '../lib/chat-language';
 
 const timeZoneLabels = {
   get choose() {
-    return uiText('settings.choose_time_zone');
+    return uiText('settings.choose_2');
   },
   get search() {
-    return uiText('settings.search_time_zones');
+    return uiText('settings.search');
   },
   get placeholder() {
-    return uiText('settings.search_city_or_time_zone');
+    return uiText('settings.search_2');
   },
   get clear() {
-    return uiText('settings.clear_time_zone_search');
+    return uiText('settings.clear_2');
   },
   get list() {
-    return uiText('common.time_zones');
+    return uiText('common.time_2');
   },
   get empty() {
-    return uiText('settings.no_time_zones_found');
+    return uiText('settings.no_time');
   },
 };
 

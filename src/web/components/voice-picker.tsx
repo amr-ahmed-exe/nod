@@ -11,7 +11,7 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export const voiceProviderNames = {
   get local() {
-    return uiText('common.free_voices');
+    return uiText('common.free_2');
   },
   elevenlabs: 'ElevenLabs',
   openrouter: 'OpenRouter',
@@ -57,11 +57,11 @@ export function VoiceSample({
 }) {
   useInterfaceLanguage();
   const label = voice
-    ? uiText(loading || playing ? 'voice.stop_sample' : 'voice.play_sample', {
+    ? uiText(loading || playing ? 'voice.stop' : 'voice.play', {
         name: voice.name,
         description: voiceDescription(voice),
       })
-    : uiText('common.preview_voice');
+    : uiText('common.preview_4');
   const icon = loading ? (
     <LoaderCircle size={16} className="voice-preview-loading" />
   ) : playing ? (
@@ -156,10 +156,8 @@ export function VoicePicker({
     ),
   );
   const groups = [...new Set(matches.map(voiceProvider))];
-  const showAutomatic =
-    voices.length > 0 && matchesText(uiText('voice.automatic_matches_the_conversation_language'));
-  const showLocal =
-    local?.state !== 'ready' && matchesText(uiText('voice.free_voices_on_this_device'));
+  const showAutomatic = voices.length > 0 && matchesText(uiText('voice.automatic'));
+  const showLocal = local?.state !== 'ready' && matchesText(uiText('voice.free'));
   const more = providers.filter((provider) => matchesText(voiceProviderNames[provider.id]));
   const downloading = preparing || local?.state === 'downloading';
   const progress = Math.max(0, Math.min(100, local?.progress ?? 0));
@@ -216,20 +214,20 @@ export function VoicePicker({
           {value === null
             ? voices.length
               ? uiText('common.automatic')
-              : uiText('common.choose_voice')
-            : (selected?.name ?? uiText('common.unavailable_voice'))}
+              : uiText('common.choose_9')
+            : (selected?.name ?? uiText('common.unavailable'))}
         </span>
         <ChevronDown size={12} />
       </Menu.Trigger>
       <ActionMenuPopup
         menu={menu}
-        label={uiText('common.choose_voice')}
+        label={uiText('common.choose_9')}
         className="voice-choice-menu"
         search={
           <SearchField
             inputRef={search}
-            aria-label={uiText('common.search_voices')}
-            placeholder={uiText('voice.search_voices_or_languages')}
+            aria-label={uiText('common.search_13')}
+            placeholder={uiText('voice.search')}
             value={query}
             autoComplete="off"
             spellCheck={false}
@@ -246,7 +244,7 @@ export function VoicePicker({
               setQuery('');
               search.current?.focus();
             }}
-            clearLabel={uiText('voice.clear_voice_search')}
+            clearLabel={uiText('voice.clear_2')}
           />
         }
       >
@@ -259,7 +257,7 @@ export function VoicePicker({
           >
             <span className="voice-picker-label">
               <span>{uiText('common.automatic')}</span>
-              <small>{uiText('voice.matches_the_conversation_language')}</small>
+              <small>{uiText('voice.matches')}</small>
             </span>
             {value === null && <Check size={16} />}
           </ActionMenuItem>
@@ -320,17 +318,17 @@ export function VoicePicker({
           >
             <div className="voice-download-row">
               <span className="voice-picker-label">
-                <span>{uiText('common.free_voices')}</span>
+                <span>{uiText('common.free_2')}</span>
                 <small>
                   {!local
-                    ? uiText('voice.unavailable_on_this_server')
+                    ? uiText('voice.unavailable')
                     : initializing
-                      ? uiText('common.preparing_voices')
+                      ? uiText('common.preparing_4')
                       : downloading
                         ? uiText('voice.downloading', { progress: Math.round(progress) })
                         : local.state === 'failed' || preparationError
-                          ? uiText('common.download_interrupted')
-                          : uiText('voice.180_mb_download')}
+                          ? uiText('common.download_4')
+                          : uiText('voice.180_mb')}
                 </small>
               </span>
               {local && (!downloading || preparing) && (
@@ -339,10 +337,10 @@ export function VoicePicker({
                   disabled={disabled}
                   aria-label={
                     downloading
-                      ? uiText('voice.cancel_voice_download')
+                      ? uiText('voice.cancel')
                       : local.state === 'failed' || preparationError
-                        ? uiText('voice.retry_voice_download')
-                        : uiText('voice.download_free_voices')
+                        ? uiText('voice.retry')
+                        : uiText('voice.download')
                   }
                   onClick={downloading ? onCancelPreparation : onPrepare}
                 >
@@ -358,11 +356,9 @@ export function VoicePicker({
             <Progress.Root
               className="voice-download-progress"
               data-active={downloading}
-              aria-label={uiText('common.voice_download')}
+              aria-label={uiText('common.voice_4')}
               value={downloading ? progress : null}
-              getAriaValueText={
-                initializing ? () => uiText('voice.downloaded_preparing_voices') : undefined
-              }
+              getAriaValueText={initializing ? () => uiText('voice.downloaded') : undefined}
             >
               <Progress.Indicator className="voice-download-bar" />
             </Progress.Root>
@@ -374,15 +370,11 @@ export function VoicePicker({
           </div>
         )}
         {more.length > 0 && (
-          <div
-            className="voice-choice-group"
-            role="group"
-            aria-label={uiText('common.voice_connections')}
-          >
+          <div className="voice-choice-group" role="group" aria-label={uiText('common.voice_3')}>
             <div className="voice-choice-heading">
               {groups.some((group) => group !== 'local')
                 ? uiText('common.connections')
-                : uiText('common.more_voices')}
+                : uiText('common.more_2')}
             </div>
             {more.map((provider) => (
               <ActionMenuItem
@@ -404,7 +396,7 @@ export function VoicePicker({
         )}
         {!matches.length && !showAutomatic && !showLocal && !more.length && (
           <p className="voice-picker-empty" role="status">
-            {uiText('voice.no_voices_found_try_another')}
+            {uiText('voice.no_2')}
           </p>
         )}
         <ActionMenuItem
@@ -413,7 +405,7 @@ export function VoicePicker({
           onClick={onRefresh}
         >
           <RefreshCw size={14} className={refreshing ? 'voice-preview-loading' : undefined} />
-          {refreshing ? uiText('common.refreshing_voices') : uiText('common.refresh_voices')}
+          {refreshing ? uiText('common.refreshing') : uiText('common.refresh')}
         </ActionMenuItem>
         {error && (
           <p className="voice-picker-error" role="alert">

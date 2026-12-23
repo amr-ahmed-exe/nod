@@ -121,7 +121,7 @@ const skillStages: Array<{ id: Stage; label: string; hint: string }> = [
       return uiText('common.active_2');
     },
     get hint() {
-      return uiText('memory.how_to_do_a_task');
+      return uiText('memory.how_to');
     },
   },
   {
@@ -130,7 +130,7 @@ const skillStages: Array<{ id: Stage; label: string; hint: string }> = [
       return uiText('common.disabled');
     },
     get hint() {
-      return uiText('memory.skills_nod_wrote_that_moved');
+      return uiText('memory.skills');
     },
   },
 ];
@@ -148,16 +148,16 @@ const reasons: Record<MemoryArchived['reason'], string> = {
     return uiText('common.expired_2');
   },
   get stale() {
-    return uiText('memory.not_mentioned_again');
+    return uiText('memory.not');
   },
   get obsolete() {
-    return uiText('memory.no_longer_true');
+    return uiText('memory.no');
   },
   get contradicted() {
     return uiText('common.contradicted');
   },
   get manual() {
-    return uiText('memory.archived_by_you');
+    return uiText('memory.archived');
   },
 };
 const channels: Record<string, string> = {
@@ -199,7 +199,7 @@ function Stages({
   return (
     <ToggleGroup
       className="memory-stages"
-      aria-label={uiText('memory.filter_by_status')}
+      aria-label={uiText('memory.filter')}
       value={[selected ?? 'skills']}
       disabled={disabled}
       onValueChange={([value]) => onSelect(value ?? null)}
@@ -238,12 +238,10 @@ function Sources({
             onClick={() => onOpenSource(source.id, source.botId)}
           >
             <MessageCircle size={14} aria-hidden="true" />
-            {uiText('common.view_message')}
+            {uiText('common.view_3')}
           </Button>
         ) : (
-          <blockquote>
-            {source.quote || source.text || uiText('memory.this_message_is_no_longer')}
-          </blockquote>
+          <blockquote>{source.quote || source.text || uiText('memory.this')}</blockquote>
         )}
         {source.at && (
           <figcaption>
@@ -267,7 +265,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 function MemoryDetails({
   children,
-  dateLabel = uiText('common.last_updated'),
+  dateLabel = uiText('common.last'),
   updated,
   sources = [],
   history = [],
@@ -292,17 +290,17 @@ function MemoryDetails({
       <Fact label={dateLabel}>
         <time dateTime={updated}>{formatDayLabel(updated, format)}</time>
       </Fact>
-      <Fact label={task !== undefined ? uiText('common.original_task') : uiText('common.source')}>
+      <Fact label={task !== undefined ? uiText('common.original') : uiText('common.source')}>
         {task !== undefined ? (
-          task || uiText('common.source_unavailable')
+          task || uiText('common.source_2')
         ) : sources.length ? (
           <Sources sources={sources} onOpenSource={onOpenSource} />
         ) : (
-          origin || uiText('common.source_unavailable')
+          origin || uiText('common.source_2')
         )}
       </Fact>
       {history.length > 0 && (
-        <Fact label={uiText('common.earlier_versions')}>
+        <Fact label={uiText('common.earlier')}>
           <div className="memory-history">
             {history.map((item) => (
               <p key={archivedKey(item)}>
@@ -373,14 +371,14 @@ function NoteDetail({
     mode === 'edit'
       ? [
           ...(text.trim() !== note.text
-            ? [{ label: uiText('common.note_text'), before: note.text, after: text.trim() }]
+            ? [{ label: uiText('common.note_2'), before: note.text, after: text.trim() }]
             : []),
           ...((expires || null) !== note.expires
             ? [
                 {
-                  label: uiText('memory.note_end_date'),
-                  before: note.expires || uiText('memory.no_end_date'),
-                  after: expires || uiText('memory.no_end_date'),
+                  label: uiText('memory.note_end'),
+                  before: note.expires || uiText('memory.no_end'),
+                  after: expires || uiText('memory.no_end'),
                 },
               ]
             : []),
@@ -430,7 +428,7 @@ function NoteDetail({
       return true;
     }
     if (!text.trim()) {
-      setError(uiText('memory.write_a_note_before_saving'));
+      setError(uiText('memory.write_a'));
       form.current?.querySelector('textarea')?.focus();
       return false;
     }
@@ -465,7 +463,7 @@ function NoteDetail({
             {onShare && (
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(onShare)}>
                 <Merge size={16} aria-hidden="true" />
-                {uiText('memory.move_to_shared')}
+                {uiText('memory.move_to')}
               </Button>
             )}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(onArchive)}>
@@ -486,7 +484,7 @@ function NoteDetail({
       {error && <Notice>{error}</Notice>}
       {mode === 'forget' && (
         <div className="memory-confirm">
-          <p>{uiText('memory.forget_this_note_and_its')}</p>
+          <p>{uiText('memory.forget')}</p>
           <div className="memory-actions">
             <Button
               variant="destructive"
@@ -494,10 +492,10 @@ function NoteDetail({
               disabled={busy}
               onClick={() => void run(onForget)}
             >
-              {uiText('common.forget_note')}
+              {uiText('common.forget_3')}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={discard}>
-              {uiText('common.keep_note')}
+              {uiText('common.keep_5')}
             </Button>
           </div>
         </div>
@@ -540,10 +538,7 @@ function NoteDetail({
               onChange={(event) => setText(event.target.value)}
             />
           </Field>
-          <Field
-            label={uiText('common.keep_until')}
-            hint={uiText('memory.optional_after_this_date_the')}
-          >
+          <Field label={uiText('common.keep_6')} hint={uiText('memory.optional')}>
             <input
               className="input memory-short-input"
               type="date"
@@ -568,9 +563,9 @@ function NoteDetail({
           history={history}
           origin={
             note.learnedFrom === 'email'
-              ? uiText('memory.learned_from_your_sent_email')
+              ? uiText('memory.learned')
               : note.edited
-                ? uiText('memory.written_by_you')
+                ? uiText('memory.written')
                 : undefined
           }
           onOpenSource={onOpenSource}
@@ -594,9 +589,7 @@ function NoteDetail({
             </div>
           </Fact>
           {note.expires && (
-            <Fact label={uiText('common.keep_until')}>
-              {formatCalendarDate(note.expires, format)}
-            </Fact>
+            <Fact label={uiText('common.keep_6')}>{formatCalendarDate(note.expires, format)}</Fact>
           )}
         </MemoryDetails>
       )}
@@ -618,7 +611,7 @@ function ArchivedDetail({
   onOpenSource(messageId: string, botId?: string): void;
 }) {
   useInterfaceLanguage();
-  const noun = uiText('name' in item ? 'memory.the_skill' : 'memory.the_note');
+  const noun = uiText('name' in item ? 'memory.the_2' : 'memory.the_note');
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState('');
@@ -654,7 +647,7 @@ function ArchivedDetail({
               disabled={busy}
               onClick={() => void run(() => onRestore())}
             >
-              {uiText('common.bring_back')}
+              {uiText('common.bring')}
             </Button>
             <Button
               variant="ghost"
@@ -677,7 +670,7 @@ function ArchivedDetail({
             if (newName.trim()) void run(() => onRestore(newName.trim()));
           }}
         >
-          <p className="memory-meta">{uiText('memory.a_built_in_skill_has')}</p>
+          <p className="memory-meta">{uiText('memory.a_built')}</p>
           <Field label={uiText('common.new_name')}>
             <input
               className="input"
@@ -687,13 +680,13 @@ function ArchivedDetail({
             />
           </Field>
           <Button type="submit" size="sm" disabled={busy || !newName.trim()}>
-            {uiText('memory.bring_back_under_this_name')}
+            {uiText('memory.bring_2')}
           </Button>
         </form>
       )}
       {forgetting && (
         <div className="memory-confirm">
-          <p>{uiText('memory.forget_this_archived', { noun })}</p>
+          <p>{uiText('memory.forget_2', { noun })}</p>
           <div className="memory-actions">
             <Button
               variant="destructive"
@@ -711,9 +704,7 @@ function ArchivedDetail({
       )}
       {'name' in item ? (
         <>
-          <p className="memory-meta">
-            {uiText('memory.moved_here_when_nod_had', { description: item.description })}
-          </p>
+          <p className="memory-meta">{uiText('memory.moved', { description: item.description })}</p>
           <SkillBody text={item.body} />
         </>
       ) : (
@@ -765,14 +756,14 @@ function SkillDetail({
           ...(description.trim() !== skill.description
             ? [
                 {
-                  label: uiText('common.skill_description'),
+                  label: uiText('common.skill_2'),
                   before: skill.description,
                   after: description.trim(),
                 },
               ]
             : []),
           ...(body.trim() !== skill.body
-            ? [{ label: uiText('common.skill_steps'), before: skill.body, after: body.trim() }]
+            ? [{ label: uiText('common.skill_3'), before: skill.body, after: body.trim() }]
             : []),
         ]
       : [];
@@ -807,7 +798,7 @@ function SkillDetail({
   async function saveDraft() {
     if (busyRef.current) return false;
     if (!description.trim() || !body.trim()) {
-      setError(uiText('memory.add_a_description_and_steps'));
+      setError(uiText('memory.add_a'));
       return false;
     }
     if (!dirty) {
@@ -831,10 +822,10 @@ function SkillDetail({
       <p className="memory-status">
         <MemoryMark stage="skills" />
         {skill.overlayFor
-          ? uiText('memory.overlay_for', { overlayFor: skill.overlayFor })
+          ? uiText('memory.overlay', { overlayFor: skill.overlayFor })
           : uiText('common.skill')}
         {skill.version ? ` · v${skill.version}` : ''}
-        {skill.stale ? uiText('memory.needs_review') : ''}
+        {skill.stale ? uiText('memory.needs') : ''}
       </p>
       {mode === 'edit' ? (
         <form
@@ -863,7 +854,7 @@ function SkillDetail({
             }
           }}
         >
-          <Field label={uiText('memory.when_to_use_it')}>
+          <Field label={uiText('memory.when_to')}>
             <input
               className="input"
               value={description}
@@ -905,7 +896,7 @@ function SkillDetail({
       {error && <Notice>{error}</Notice>}
       {mode === 'forget' ? (
         <div className="memory-confirm">
-          <p>{uiText('memory.forget_this_skill')}</p>
+          <p>{uiText('memory.forget_3')}</p>
           <div className="memory-actions">
             <Button
               variant="destructive"
@@ -913,10 +904,10 @@ function SkillDetail({
               disabled={busy}
               onClick={() => void run(onForget)}
             >
-              {uiText('common.forget_skill')}
+              {uiText('common.forget_4')}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={discard}>
-              {uiText('common.keep_skill')}
+              {uiText('common.keep_7')}
             </Button>
           </div>
         </div>
@@ -934,10 +925,10 @@ function SkillDetail({
               }}
             >
               <PenLine size={15} aria-hidden="true" />
-              {uiText('common.edit_skill')}
+              {uiText('common.edit_8')}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setMode('forget')}>
-              {uiText('common.forget_skill')}
+              {uiText('common.forget_4')}
             </Button>
             {skill.history && skill.history.length > 0 && (
               <Button
@@ -991,14 +982,12 @@ function BuiltInSkillDetail({
       <Back onBack={onBack} disabled={busy} />
       <p className="memory-status">
         <MemoryMark stage="skills" />
-        {skill.enabled
-          ? uiText('common.built_in_skill')
-          : uiText('memory.built_in_skill_turned_off')}
+        {skill.enabled ? uiText('common.built_in_2') : uiText('memory.built_in')}
       </p>
       <SkillHeader
         name={skill.name}
         description={skill.description}
-        source={uiText('memory.built_in_with_nod')}
+        source={uiText('memory.built_in_2')}
       />
       <SkillBody text={skill.body} />
       {error && <Notice>{error}</Notice>}
@@ -1013,7 +1002,7 @@ function BuiltInSkillDetail({
         </Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(onCopy)}>
           <Copy size={15} aria-hidden="true" />
-          {uiText('memory.copy_to_edit')}
+          {uiText('memory.copy_to')}
         </Button>
       </div>
     </article>
@@ -1060,14 +1049,14 @@ function AddedSkillDetail({
       <Back onBack={onBack} disabled={busy} />
       <p className="memory-status">
         <MemoryMark stage="skills" />
-        {uiText('common.added_skill')}
+        {uiText('common.added_2')}
       </p>
       {!update && (
         <>
           <SkillHeader name={skill.name} description={skill.description} source={skill.source} />
         </>
       )}
-      {!skill.inUse && <Notice>{uiText('memory.this_skill_changed_outside_nod')}</Notice>}
+      {!skill.inUse && <Notice>{uiText('memory.this_2')}</Notice>}
       {update ? (
         <div className="memory-form">
           <AddedSkillReview preview={update} />
@@ -1089,12 +1078,12 @@ function AddedSkillDetail({
                 } catch (cause) {
                   if (!(cause instanceof ApiError) || cause.status !== 409) throw cause;
                   setUpdate(await check());
-                  throw new Error(uiText('memory.the_skill_changed_since_you'));
+                  throw new Error(uiText('memory.the'));
                 }
               })
             }
           >
-            {uiText('common.update_skill')}
+            {uiText('common.update')}
           </Button>
           <Button
             variant="ghost"
@@ -1110,7 +1099,7 @@ function AddedSkillDetail({
         </div>
       ) : forgetting ? (
         <div className="memory-confirm">
-          <p>{uiText('memory.forget_this_skill')}</p>
+          <p>{uiText('memory.forget_3')}</p>
           <div className="memory-actions">
             <Button
               variant="destructive"
@@ -1118,10 +1107,10 @@ function AddedSkillDetail({
               disabled={busy}
               onClick={() => void run(onForget)}
             >
-              {uiText('common.forget_skill')}
+              {uiText('common.forget_4')}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setForgetting(false)}>
-              {uiText('common.keep_skill')}
+              {uiText('common.keep_7')}
             </Button>
           </div>
         </div>
@@ -1130,7 +1119,7 @@ function AddedSkillDetail({
           {!skill.inUse && (
             <Button size="sm" disabled={busy} onClick={() => void run(onConfirm)}>
               <Check size={15} aria-hidden="true" />
-              {uiText('memory.use_this_skill')}
+              {uiText('memory.use_this')}
             </Button>
           )}
           {checkable && (
@@ -1141,12 +1130,12 @@ function AddedSkillDetail({
               onClick={() => void run(async () => setUpdate(await check()))}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {uiText('memory.check_for_update')}
+              {uiText('memory.check')}
             </Button>
           )}
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => setForgetting(true)}>
             <Trash2 size={15} aria-hidden="true" />
-            {uiText('common.forget_skill')}
+            {uiText('common.forget_4')}
           </Button>
         </div>
       )}
@@ -1211,10 +1200,10 @@ function ImportSkill({
       <DialogContent className="memory-dialog" aria-describedby={undefined} data-analytics-private>
         <DialogTitle>
           {preview?.replaces
-            ? uiText('common.review_update')
+            ? uiText('common.review_2')
             : preview
-              ? uiText('common.review_skill')
-              : uiText('memory.add_a_skill')}
+              ? uiText('common.review_3')
+              : uiText('memory.add_a_2')}
         </DialogTitle>
         {preview ? (
           <div className="memory-form">
@@ -1235,13 +1224,13 @@ function ImportSkill({
                           body: JSON.stringify(input),
                         }),
                       );
-                      throw new Error(uiText('memory.the_skill_changed_since_you'));
+                      throw new Error(uiText('memory.the'));
                     }
                     onClose();
                   })
                 }
               >
-                {preview.replaces ? uiText('common.update_skill') : uiText('common.add_skill')}
+                {preview.replaces ? uiText('common.update') : uiText('common.add_6')}
               </Button>
               <Button
                 variant="ghost"
@@ -1264,13 +1253,13 @@ function ImportSkill({
             }}
           >
             {usable.length > 0 && (
-              <Field label={uiText('memory.skills_on_this_computer')}>
+              <Field label={uiText('memory.skills_2')}>
                 {usable.length > 8 && (
                   <input
                     className="input"
                     type="search"
                     placeholder={uiText('common.search_2')}
-                    aria-label={uiText('memory.search_skills_on_this_computer')}
+                    aria-label={uiText('memory.search')}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                   />
@@ -1298,16 +1287,14 @@ function ImportSkill({
                         {skill.added
                           ? uiText('common.added')
                           : skill.changed
-                            ? uiText('memory.changed_since_you_added_it')
+                            ? uiText('memory.changed')
                             : skill.replaces
-                              ? uiText('memory.same_name_as_a_skill')
+                              ? uiText('memory.same')
                               : skill.path.split('/').slice(0, 3).join('/')}
                       </span>
                     </Button>
                   ))}
-                  {shown.length === 0 && (
-                    <p className="memory-meta">{uiText('memory.no_skill_matches')}</p>
-                  )}
+                  {shown.length === 0 && <p className="memory-meta">{uiText('memory.no_skill')}</p>}
                 </div>
               </Field>
             )}
@@ -1315,8 +1302,8 @@ function ImportSkill({
               <details className="memory-local-broken">
                 <summary className="memory-meta">
                   {broken.length === 1
-                    ? uiText('memory.1_file_nod_cant_add')
-                    : uiText('memory.files_nod_cant_add', { count: broken.length })}
+                    ? uiText('memory.1_file')
+                    : uiText('memory.files', { count: broken.length })}
                 </summary>
                 <ul>
                   {broken.map((skill) => (
@@ -1327,7 +1314,7 @@ function ImportSkill({
                 </ul>
               </details>
             )}
-            <Field label={uiText('memory.paste_a_skill_md_or')}>
+            <Field label={uiText('memory.paste_a')}>
               <textarea
                 className="input memory-skill-body"
                 value={text}
@@ -1375,25 +1362,25 @@ function AddSkill({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="memory-dialog" aria-describedby={undefined} data-analytics-private>
-        <DialogTitle>{uiText('common.new_skill')}</DialogTitle>
+        <DialogTitle>{uiText('common.new_5')}</DialogTitle>
         <form className="memory-form" onSubmit={submit}>
           <Field label={uiText('common.name')}>
             <input
               className="input"
               value={title}
               maxLength={64}
-              placeholder={uiText('memory.supplier_statement_download')}
+              placeholder={uiText('memory.supplier')}
               required
               autoFocus
               onChange={(event) => setTitle(event.target.value)}
             />
           </Field>
-          <Field label={uiText('memory.when_to_use_it')}>
+          <Field label={uiText('memory.when_to')}>
             <input
               className="input"
               value={description}
               maxLength={skillDescriptionChars}
-              placeholder={uiText('memory.use_when_i_ask_for')}
+              placeholder={uiText('memory.use_when')}
               required
               onChange={(event) => setDescription(event.target.value)}
             />
@@ -1413,7 +1400,7 @@ function AddSkill({
             type="submit"
             disabled={busy || !title.trim() || !description.trim() || !body.trim()}
           >
-            {uiText('common.save_skill')}
+            {uiText('common.save_7')}
           </Button>
         </form>
       </DialogContent>
@@ -1456,7 +1443,7 @@ function AddNote({
         data-analytics-private
         finalFocus={() => (returnFocus.current?.isConnected ? returnFocus.current : false)}
       >
-        <DialogTitle>{uiText('memory.add_a_note')}</DialogTitle>
+        <DialogTitle>{uiText('memory.add_a_3')}</DialogTitle>
         <form className="memory-form" onSubmit={submit}>
           <Field label={uiText('common.note')}>
             <textarea
@@ -1464,7 +1451,7 @@ function AddNote({
               value={text}
               maxLength={noteChars}
               rows={3}
-              placeholder={uiText('memory.i_prefer_an_aisle_seat')}
+              placeholder={uiText('memory.i_prefer')}
               autoFocus
               onChange={(event) => setText(event.target.value)}
             />
@@ -1480,10 +1467,7 @@ function AddNote({
               onValueChange={setArea}
             />
           </Field>
-          <Field
-            label={uiText('common.keep_until')}
-            hint={uiText('memory.optional_after_this_date_the')}
-          >
+          <Field label={uiText('common.keep_6')} hint={uiText('memory.optional')}>
             <input
               className="input memory-short-input"
               type="date"
@@ -1539,7 +1523,7 @@ function ImportNotes({
       answer.current?.focus();
     } catch {
       if (prompt.current) window.getSelection()?.selectAllChildren(prompt.current);
-      setError(uiText('memory.could_not_copy_to_the'));
+      setError(uiText('memory.could'));
     }
   }
   function change(event: ChangeEvent<HTMLTextAreaElement>) {
@@ -1579,10 +1563,10 @@ function ImportNotes({
       >
         <DialogTitle>
           {!result
-            ? uiText('common.import_memory')
+            ? uiText('common.import_3')
             : result.added
-              ? uiText('common.memory_imported')
-              : uiText('memory.nothing_new_to_add')}
+              ? uiText('common.memory_2')
+              : uiText('memory.nothing')}
         </DialogTitle>
         <DialogDescription>
           {result
@@ -1600,21 +1584,21 @@ function ImportNotes({
                 .filter(Boolean)
                 .join(' ')
             : reviewing
-              ? uiText('memory.remove_anything_you_dont_want')
-              : uiText('memory.copy_this_prompt_into_chatgpt')}
+              ? uiText('memory.remove')
+              : uiText('memory.copy')}
         </DialogDescription>
         {!result && !reviewing && onSkills && (
           <p className="memory-meta">
-            {uiText('memory.adding_a_skill_from_another')}{' '}
+            {uiText('memory.adding_a')}{' '}
             <button type="button" className="memory-link" onClick={onSkills}>
-              {uiText('memory.import_a_skill')}
+              {uiText('memory.import_a')}
             </button>
           </p>
         )}
         {result ? (
           <div className="memory-form">
             <Button autoFocus onClick={onFinish}>
-              {uiText('memory.continue_using_nod')}
+              {uiText('memory.continue')}
             </Button>
           </div>
         ) : (
@@ -1678,7 +1662,7 @@ function ImportNotes({
                     ) : (
                       <Copy size={16} aria-hidden="true" />
                     )}
-                    {copied ? uiText('common.copied') : uiText('common.copy_prompt')}
+                    {copied ? uiText('common.copied') : uiText('common.copy_6')}
                   </Button>
                 </div>
                 <textarea
@@ -1686,7 +1670,7 @@ function ImportNotes({
                   className="input"
                   value={text}
                   rows={4}
-                  placeholder={uiText('memory.paste_the_answer_here')}
+                  placeholder={uiText('memory.paste')}
                   aria-label={uiText('common.answer')}
                   onChange={change}
                 />
@@ -1712,7 +1696,7 @@ function ImportNotes({
                   {!kept.length
                     ? reviewing
                       ? uiText('common.import')
-                      : uiText('common.review_notes')
+                      : uiText('common.review_4')
                     : `${reviewing ? uiText('common.import') : uiText('common.review')} ${noteCount(kept.length)}`}
                 </Button>
               </div>
@@ -1767,13 +1751,13 @@ function ReviewCard({
     <section className="memory-review" aria-labelledby="memory-review-title">
       <div className="memory-review-header">
         <h3 id="memory-review-title">
-          {uiText('memory.nod_isnt_sure_about_this')}
+          {uiText('memory.nod_isnt')}
           <span>
             {' '}
             ·{' '}
             {queued === 1
-              ? uiText('memory.1_to_check')
-              : uiText('memory.1_of_to_check', { queued: formatNumber(queued) })}
+              ? uiText('memory.1_to')
+              : uiText('memory.1_of_to', { queued: formatNumber(queued) })}
           </span>
         </h3>
         <Button variant="ghost" size="sm" disabled={locked} onClick={onLater}>
@@ -1782,12 +1766,12 @@ function ReviewCard({
       </div>
       <p className="memory-review-text">{note.text}</p>
       <p className="memory-review-hint">
-        {uiText('memory.you_mentioned_it_once_is', { format: formatDayLabel(heard, format) })}
+        {uiText('memory.you', { format: formatDayLabel(heard, format) })}
       </p>
       {error && <Notice>{error}</Notice>}
       {forgetting ? (
         <div className="memory-confirm">
-          <p>{uiText('memory.forget_this_and_its_earlier')}</p>
+          <p>{uiText('memory.forget_4')}</p>
           <div className="memory-actions">
             <Button
               variant="destructive"
@@ -1810,7 +1794,7 @@ function ReviewCard({
       ) : (
         <div className="memory-actions">
           <Button size="sm" disabled={locked} onClick={() => void run(onKeep)}>
-            {uiText('memory.yes_keep_it')}
+            {uiText('memory.yes_keep')}
           </Button>
           <Button variant="ghost" size="sm" disabled={locked} onClick={onEdit}>
             {uiText('common.edit_5')}
@@ -1937,7 +1921,7 @@ export function Memory({
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       if (!mounted.current || request.signal.aborted)
-        throw new DOMException(uiText('common.request_cancelled'), 'AbortError');
+        throw new DOMException(uiText('common.request'), 'AbortError');
       update(() => next);
       return next;
     } finally {
@@ -2154,7 +2138,7 @@ export function Memory({
               <MemoryMark stage="skills" />
               <span className="memory-row-text">{skillTitle(item.name)}</span>
               <span className="memory-row-meta">
-                {item.inUse ? uiText('common.added') : uiText('memory.needs_your_ok')}
+                {item.inUse ? uiText('common.added') : uiText('memory.needs_2')}
               </span>
             </button>
           )),
@@ -2178,7 +2162,7 @@ export function Memory({
         ]
       ) : (
         <p className="memory-empty">
-          {search ? uiText('common.nothing_here') : uiText('memory.nothing_yet_nod_writes_one')}
+          {search ? uiText('common.nothing_3') : uiText('memory.nothing_2')}
         </p>
       )
     ) : stage === 'archive' ? (
@@ -2213,7 +2197,7 @@ export function Memory({
         ]
       ) : (
         <p className="memory-empty">
-          {search ? uiText('common.nothing_here') : uiText('common.nothing_archived')}
+          {search ? uiText('common.nothing_3') : uiText('common.nothing')}
         </p>
       )
     ) : notes.length ? (
@@ -2228,7 +2212,7 @@ export function Memory({
       })
     ) : (
       <p className="memory-empty">
-        {search ? uiText('common.nothing_here') : uiText('memory.nothing_yet_tell_nod_something')}
+        {search ? uiText('common.nothing_3') : uiText('memory.nothing_3')}
       </p>
     );
 
@@ -2385,13 +2369,13 @@ export function Memory({
       type="search"
       value={query}
       placeholder={uiText('common.search_2')}
-      aria-label={skillsSection ? uiText('common.search_skills') : uiText('common.search_memory')}
+      aria-label={skillsSection ? uiText('common.search_11') : uiText('common.search_12')}
       disabled={locked}
       onChange={(event) => setQuery(event.target.value)}
     />
   );
   const inArchive = stage === 'archive';
-  const listTitle = inArchive ? uiText('common.archived_2') : uiText('common.nods_memory');
+  const listTitle = inArchive ? uiText('common.archived_2') : uiText('common.nods');
   const reviewNote = queue[0];
   const notesScreen = !browsing ? (
     <>
@@ -2402,7 +2386,7 @@ export function Memory({
       {settingError && <Notice>{settingError}</Notice>}
       {view?.maintenanceFailure && (
         <Notice>
-          {uiText('memory.memory_maintenance_failed', {
+          {uiText('memory.memory', {
             format: formatDayLabel(view.maintenanceFailure.at, format),
             message: view.maintenanceFailure.message,
           })}
@@ -2411,26 +2395,20 @@ export function Memory({
       {view && (
         <>
           <section className="account-region">
-            <SettingRow
-              label={uiText('memory.save_memories_from_chats')}
-              description={uiText('memory.nod_saves_facts_preferences_and')}
-            >
+            <SettingRow label={uiText('memory.save')} description={uiText('memory.nod')}>
               <Switch
                 checked={view.saving}
                 disabled={saving > 0}
-                aria-label={uiText('memory.save_memories_from_chats')}
+                aria-label={uiText('memory.save')}
                 onCheckedChange={(saving) => void setting({ saving })}
               />
             </SettingRow>
             {!memoryDocument.agent && (
-              <SettingRow
-                label={uiText('memory.include_sensitive_topics')}
-                description={uiText('memory.health_religion_politics_and_other')}
-              >
+              <SettingRow label={uiText('memory.include')} description={uiText('memory.health')}>
                 <Switch
                   checked={view.sensitive}
                   disabled={saving > 0}
-                  aria-label={uiText('memory.include_sensitive_topics')}
+                  aria-label={uiText('memory.include')}
                   onCheckedChange={(sensitive) => void setting({ sensitive })}
                 />
               </SettingRow>
@@ -2438,13 +2416,13 @@ export function Memory({
           </section>
           <section className="account-region">
             <SettingRow
-              label={uiText('common.nods_memory')}
+              label={uiText('common.nods')}
               description={
                 <>
-                  {uiText('memory.see_add_change_or_forget')}
+                  {uiText('memory.see_add')}
                   {unsure.length > 0 && (
                     <span className="memory-unsure memory-unsure-count">
-                      {uiText('memory.nod_isnt_sure_about', { count: formatNumber(unsure.length) })}
+                      {uiText('memory.nod_isnt_2', { count: formatNumber(unsure.length) })}
                     </span>
                   )}
                 </>
@@ -2465,10 +2443,7 @@ export function Memory({
                 {uiText('common.open')}
               </Button>
             </SettingRow>
-            <SettingRow
-              label={uiText('memory.bring_memory_from_another_assistant')}
-              description={uiText('memory.nod_gives_you_a_prompt')}
-            >
+            <SettingRow label={uiText('memory.bring')} description={uiText('memory.nod_2')}>
               <Button
                 ref={importButton}
                 variant="secondary"
@@ -2479,10 +2454,7 @@ export function Memory({
                 {uiText('common.import')}
               </Button>
             </SettingRow>
-            <SettingRow
-              label={uiText('common.export_memory')}
-              description={uiText('memory.download_everything_nod_remembers_as')}
-            >
+            <SettingRow label={uiText('common.export_2')} description={uiText('memory.download')}>
               <Button
                 variant="secondary"
                 size="sm"
@@ -2519,7 +2491,7 @@ export function Memory({
         }}
       >
         <ChevronLeft size={16} aria-hidden="true" />
-        {inArchive ? uiText('common.nods_memory') : uiText('common.memory')}
+        {inArchive ? uiText('common.nods') : uiText('common.memory')}
       </Button>
       <div className="memory-title">
         <h2 id={headingId} tabIndex={-1} className="settings-page-title">
@@ -2543,7 +2515,7 @@ export function Memory({
       {memoryDocument.picker(locked)}
       {settingError && <Notice>{settingError}</Notice>}
       {inArchive ? (
-        <p className="memory-intro">{uiText('memory.replaced_expired_or_not_mentioned')}</p>
+        <p className="memory-intro">{uiText('memory.replaced')}</p>
       ) : (
         <>
           {reviewNote && !search && (
@@ -2595,18 +2567,14 @@ export function Memory({
               <h2 id={headingId} tabIndex={-1} className="settings-page-title">
                 {uiText('common.memory')}
               </h2>
-              {loadError && (
-                <Notice>{uiText('memory.could_not_load_your_memory', { loadError })}</Notice>
-              )}
-              {loading && <Loading label={uiText('common.loading_memory')} />}
+              {loadError && <Notice>{uiText('memory.could_2', { loadError })}</Notice>}
+              {loading && <Loading label={uiText('common.loading_12')} />}
             </>
           )
         ) : !view ? (
           <>
-            {loadError && (
-              <Notice>{uiText('memory.could_not_load_your_skills', { loadError })}</Notice>
-            )}
-            {loading && <Loading label={uiText('common.loading_skills')} />}
+            {loadError && <Notice>{uiText('memory.could_3', { loadError })}</Notice>}
+            {loading && <Loading label={uiText('common.loading_13')} />}
           </>
         ) : pageMode ? (
           detail
@@ -2629,7 +2597,7 @@ export function Memory({
               </Button>
               <Button size="sm" disabled={locked} onClick={() => setCreating(true)}>
                 <Plus size={16} aria-hidden="true" />
-                {uiText('common.new_skill')}
+                {uiText('common.new_5')}
               </Button>
             </div>
             {!onlyActiveSkills && (

@@ -131,7 +131,7 @@ export function Sidebar({
         className="sidebar-resize"
         role="separator"
         aria-orientation="vertical"
-        aria-label={uiText('common.resize_sidebar')}
+        aria-label={uiText('common.resize')}
         aria-valuemin={railWidth}
         aria-valuemax={maximumWidth}
         aria-valuenow={rail ? railWidth : width}

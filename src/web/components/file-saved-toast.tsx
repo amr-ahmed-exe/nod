@@ -39,9 +39,7 @@ export function FileSavedToast() {
     >
       <div className="desktop-update-toast-content">
         <strong>
-          {saved.ok
-            ? uiText('shell.saved_to_downloads', { name: saved.name })
-            : uiText('shell.nod_could_not_save_the')}
+          {saved.ok ? uiText('shell.saved_to', { name: saved.name }) : uiText('shell.nod_9')}
         </strong>
         {!saved.ok && <p role="alert">{saved.message}</p>}
         {note && <p>{note}</p>}
@@ -57,7 +55,7 @@ export function FileSavedToast() {
                 size="sm"
                 onClick={() => act(saved.key, 'show')}
               >
-                {uiText('shell.show_in_folder')}
+                {uiText('shell.show_in')}
               </Button>
             </>
           )}

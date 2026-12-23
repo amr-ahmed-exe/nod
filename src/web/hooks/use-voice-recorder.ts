@@ -56,7 +56,7 @@ function discardCapture(capture: Capture) {
 async function waveRecording(file: File, context: AudioContext) {
   const decoded = await context.decodeAudioData(await file.arrayBuffer());
   const frames = Math.min(Math.ceil(decoded.duration * 16_000), durationLimit * 16);
-  if (!frames) throw new Error(uiText('voice.no_audio_was_recorded'));
+  if (!frames) throw new Error(uiText('voice.no_audio'));
   const offline = new OfflineAudioContext(1, frames, 16_000);
   const source = offline.createBufferSource();
   source.buffer = decoded;
@@ -95,12 +95,11 @@ async function waveRecording(file: File, context: AudioContext) {
 function microphoneError(error: unknown) {
   if (error instanceof DOMException) {
     if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
-      return uiText('voice.allow_microphone_access_in_your');
-    if (error.name === 'NotFoundError') return uiText('voice.connect_a_microphone_then_try');
-    if (error.name === 'NotReadableError')
-      return uiText('voice.your_microphone_is_unavailable_check');
+      return uiText('voice.allow_2');
+    if (error.name === 'NotFoundError') return uiText('voice.connect_a');
+    if (error.name === 'NotReadableError') return uiText('voice.your');
   }
-  return uiText('voice.the_recording_could_not_start');
+  return uiText('voice.the');
 }
 
 export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled = true) {
@@ -176,7 +175,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
       setMicrophoneFailure('');
     } catch {
       if (operation === discoveryGeneration.current && enumeration === enumerationVersion.current)
-        setMicrophoneFailure(uiText('voice.microphones_could_not_be_listed'));
+        setMicrophoneFailure(uiText('voice.microphones'));
     }
   }
 
@@ -268,7 +267,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
       return file;
     } catch {
       if (operation === generation.current) {
-        setError(uiText('voice.your_recording_could_not_be'));
+        setError(uiText('voice.your_2'));
         changePhase('preview');
       }
       return null;
@@ -289,7 +288,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
       capture.recorder.stop();
       closeInput(capture);
     } catch {
-      fail(uiText('voice.the_recording_could_not_be'));
+      fail(uiText('voice.the_2'));
     }
   }
 
@@ -320,7 +319,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
     if (!currentEnabled.current) return;
     if (phaseRef.current !== 'idle' && phaseRef.current !== 'preview') return;
     if (!supported) {
-      setError(uiText('voice.this_browser_cannot_record_audio'));
+      setError(uiText('voice.this'));
       return;
     }
     const operation = ++generation.current;
@@ -382,14 +381,13 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
         if (active.current !== capture || !event.data.size) return;
         capture.bytes += event.data.size;
         if (capture.bytes > byteLimit) {
-          fail(uiText('voice.the_recording_is_too_large'));
+          fail(uiText('voice.the_3'));
           return;
         }
         capture.chunks.push(event.data);
       };
       recorder.onerror = () => {
-        if (active.current === capture)
-          fail(uiText('voice.recording_stopped_unexpectedly_try_recording'));
+        if (active.current === capture) fail(uiText('voice.recording'));
       };
       recorder.onstop = async () => {
         if (active.current !== capture || operation !== generation.current) return;
@@ -400,7 +398,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
         closeInput(capture);
         active.current = null;
         if (!capture.bytes) {
-          fail(uiText('voice.no_audio_was_recorded_check'));
+          fail(uiText('voice.no_audio_2'));
           return;
         }
         const type = recorder.mimeType || capture.chunks[0]?.type || mimeType || 'audio/webm';
@@ -453,7 +451,7 @@ export function useVoiceRecorder(scope?: string, targetFormat?: 'wav', enabled =
         const duration = performance.now() - capture.started;
         setElapsed(Math.min(duration, durationLimit));
         if (duration >= durationLimit) {
-          capture.notice = uiText('voice.recording_stopped_at_5_minutes');
+          capture.notice = uiText('voice.recording_2');
           stop();
           return;
         }

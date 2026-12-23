@@ -95,10 +95,10 @@ export function AudioControls({
   };
   const progress = duration ? Math.min(1, current / duration) : 0;
   const playLabel = failed
-    ? uiText('common.retry_audio')
+    ? uiText('common.retry_3')
     : playing
-      ? uiText('common.pause_audio')
-      : uiText('common.play_audio');
+      ? uiText('common.pause_2')
+      : uiText('common.play_2');
   const bars = peaks ? (
     peaks.map((peak, index) => (
       <rect key={index} x={index * 5} y={24 - peak * 16} width="3" height={peak * 32} rx="1.5" />
@@ -196,7 +196,7 @@ export function AudioControls({
           </svg>
           <Slider.Thumb
             className="audio-player-position"
-            aria-label={uiText('common.seek_audio')}
+            aria-label={uiText('common.seek')}
             getAriaValueText={() =>
               uiText('voice.of', { current: audioTime(current), duration: audioTime(duration) })
             }
@@ -220,12 +220,12 @@ export function AudioControls({
           <span className="audio-player-separator"> / </span>
           <span className="audio-player-total">{duration ? audioTime(duration) : '–:––'}</span>
         </span>
-        <Tooltip content={uiText('files.change_playback_speed')}>
+        <Tooltip content={uiText('files.change')}>
           <button
             type="button"
             className="audio-player-rate"
             disabled={failed}
-            aria-label={uiText('files.playback_speed_change_speed', { rate })}
+            aria-label={uiText('files.playback', { rate })}
             onClick={() => {
               const speeds = [1, 1.25, 1.5, 2, 0.75];
               if (audio.current)
@@ -239,7 +239,7 @@ export function AudioControls({
           variant="ghost"
           size="icon"
           className="audio-player-download"
-          title={uiText('common.download_audio')}
+          title={uiText('common.download_6')}
           render={
             <a
               href={item.url}
@@ -253,7 +253,7 @@ export function AudioControls({
       </div>
       {failed && (
         <p className="audio-player-error" role="status">
-          {uiText('files.audio_unavailable_retry_or_download')}
+          {uiText('files.audio')}
         </p>
       )}
     </>

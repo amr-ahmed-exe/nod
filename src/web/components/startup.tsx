@@ -67,7 +67,7 @@ export function ChatSkeleton({
           ) : (
             <div className="welcome ghost-welcome">
               <BrandMark />
-              <h2>{uiText('shell.whats_on_your_mind')}</h2>
+              <h2>{uiText('shell.whats_on')}</h2>
             </div>
           )}
         </div>
@@ -76,15 +76,15 @@ export function ChatSkeleton({
         <div className="chat-bottom-fade" aria-hidden="true" />
         <p className="skeleton-note" role="status">
           {long ? (
-            <span key="long">{uiText('shell.still_working_on_it')}</span>
+            <span key="long">{uiText('shell.still')}</span>
           ) : slow ? (
-            <span key="slow">{uiText('shell.getting_things_ready')}</span>
+            <span key="slow">{uiText('shell.getting')}</span>
           ) : (
-            <span className="sr-only">{uiText('common.opening_nod')}</span>
+            <span className="sr-only">{uiText('common.opening_3')}</span>
           )}
         </p>
         <div className="composer ghost-composer" aria-hidden="true">
-          <p>{uiText('common.message_nod')}</p>
+          <p>{uiText('common.message_6')}</p>
           <div className="composer-tools">
             <div className="composer-left" />
             <div className="composer-right">

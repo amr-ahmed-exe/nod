@@ -198,44 +198,44 @@ export function ModelKeyHelp({
     <>
       <p className={className}>
         <a href={`https://${info.keyUrl}`} target="_blank" rel="noreferrer">
-          {uiText('models.get_api_key')}
+          {uiText('models.get_api')}
         </a>
-        {info.catalog === 'bundled' && uiText('models.access_is_checked_after_you')}
+        {info.catalog === 'bundled' && uiText('models.access')}
       </p>
       {provider === 'google' && (
         <p className={className}>
-          {uiText('models.gemini_4_hydrogen_and_gemini')}{' '}
+          {uiText('models.gemini_4')}{' '}
           <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">
-            {uiText('models.limited_free_access')}
+            {uiText('models.limited')}
           </a>{' '}
           {uiText('common.with')}{' '}
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
-            {uiText('models.different_data_use_terms')}
+            {uiText('models.different')}
           </a>
-          {uiText('models.gemini_4_carbon_and_neon')}
+          {uiText('models.gemini_4_2')}
         </p>
       )}
       {provider === 'cloudflare-workers-ai' && (
         <p className={className}>
-          {uiText('models.use_a_token_with_workers')}{' '}
+          {uiText('models.use_a')}{' '}
           <a
             href="https://developers.cloudflare.com/workers-ai/get-started/rest-api/"
             target="_blank"
             rel="noreferrer"
           >
-            {uiText('common.token_setup')}
+            {uiText('common.token')}
           </a>
         </p>
       )}
       {provider === 'cloudflare-ai-gateway' && (
         <p className={className}>
-          {uiText('models.use_a_token_with_ai')}{' '}
+          {uiText('models.use_a_2')}{' '}
           <a
             href="https://developers.cloudflare.com/ai-gateway/configuration/authentication/"
             target="_blank"
             rel="noreferrer"
           >
-            {uiText('common.token_setup')}
+            {uiText('common.token')}
           </a>
         </p>
       )}
@@ -246,31 +246,29 @@ export function ModelKeyHelp({
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
-      return uiText('models.gpt_with_an_openai_api');
+      return uiText('models.gpt_with');
     case 'anthropic':
-      return offersModelSignIn('anthropic')
-        ? uiText('models.claude_pro_or_max_plan')
-        : uiText('models.claude_with_an_anthropic_api');
+      return offersModelSignIn('anthropic') ? uiText('models.claude_2') : uiText('models.claude');
     case 'google':
-      return uiText('models.gemini_with_an_ai_studio');
+      return uiText('models.gemini');
     case 'openrouter':
-      return uiText('models.many_models_with_one_api');
+      return uiText('models.many');
     case 'amazon-bedrock':
-      return uiText('models.models_in_your_aws_account');
+      return uiText('models.models_5');
     case 'google-vertex':
-      return uiText('models.gemini_with_a_google_cloud');
+      return uiText('models.gemini_2');
     case 'azure':
-      return uiText('models.a_deployment_in_your_azure');
+      return uiText('models.a');
     case 'cloudflare-workers-ai':
-      return uiText('models.models_in_your_cloudflare_account');
+      return uiText('models.models_6');
     case 'cloudflare-ai-gateway':
-      return uiText('models.models_through_your_cloudflare_gateway');
+      return uiText('models.models');
     case 'compatible':
-      return uiText('models.ollama_lm_studio_vllm_or');
+      return uiText('models.ollama');
     case 'bifrost':
-      return uiText('models.models_through_your_bifrost_gateway');
+      return uiText('models.models_2');
     default:
-      return uiText('models.models_with_a_api_key', { provider: modelProviderNames[provider] });
+      return uiText('models.models_3', { provider: modelProviderNames[provider] });
   }
 }
 
@@ -305,7 +303,7 @@ export function CloudKeyFields({
   }, [showWorkspace, provider]);
   if (provider === 'openai')
     return (
-      <Field label={uiText('common.api_region')} hint={uiText('models.match_the_region_of_your')}>
+      <Field label={uiText('common.api')} hint={uiText('models.match')}>
         <Select
           className="input"
           options={Object.keys(openAIRegions).map((region) => ({
@@ -322,10 +320,7 @@ export function CloudKeyFields({
     return showWorkspace || workspaceFallback || workspaces.length > 0 ? (
       <>
         {workspaces.length > 0 && (
-          <Field
-            label={uiText('common.workspace')}
-            hint={uiText('models.choose_the_workspace_nod_should')}
-          >
+          <Field label={uiText('common.workspace')} hint={uiText('models.choose')}>
             <Select
               className="input"
               options={workspaces.map((workspace) => ({
@@ -335,18 +330,15 @@ export function CloudKeyFields({
               value={
                 workspaces.some((item) => item.id === value.workspaceId) ? value.workspaceId : ''
               }
-              placeholder={uiText('models.choose_a_workspace')}
+              placeholder={uiText('models.choose_a')}
               disabled={disabled}
               onValueChange={(workspaceId) => onChange({ ...value, workspaceId })}
             />
           </Field>
         )}
         <details className="model-details">
-          <summary>{uiText('models.enter_workspace_id_manually')}</summary>
-          <Field
-            label={uiText('models.workspace_id_optional')}
-            hint={uiText('models.leave_empty_to_find_the')}
-          >
+          <summary>{uiText('models.enter')}</summary>
+          <Field label={uiText('models.workspace')} hint={uiText('models.leave')}>
             <Input
               value={value.workspaceId}
               maxLength={100}
@@ -380,7 +372,7 @@ export function CloudKeyFields({
   if (provider === 'cloudflare-workers-ai' || provider === 'cloudflare-ai-gateway')
     return (
       <>
-        <Field label={uiText('common.account_id')}>
+        <Field label={uiText('common.account')}>
           <Input
             value={value.accountId}
             required
@@ -393,7 +385,7 @@ export function CloudKeyFields({
           />
         </Field>
         {provider === 'cloudflare-ai-gateway' && (
-          <Field label={uiText('common.gateway_id')}>
+          <Field label={uiText('common.gateway')}>
             <Input
               value={value.gatewayId}
               required
@@ -438,7 +430,7 @@ function AzureKeyFields({
           onChange={(event) => onChange({ ...value, url: event.target.value })}
         />
       </Field>
-      <Field label={uiText('common.deployment_name')}>
+      <Field label={uiText('common.deployment')}>
         <Input
           value={value.deployment}
           required
@@ -458,11 +450,7 @@ function AzureKeyFields({
           className="input"
           options={models.map((model) => ({ value: model.id, label: model.name }))}
           value={value.model}
-          placeholder={
-            catalog.error
-              ? uiText('models.models_couldnt_load')
-              : uiText('models.choose_the_model_it_runs')
-          }
+          placeholder={catalog.error ? uiText('models.models_4') : uiText('models.choose_2')}
           required
           disabled={disabled || !models.length}
           onValueChange={(model) => onChange({ ...value, model })}
@@ -486,8 +474,8 @@ type ModelPanel =
 const priceFields = [
   ['input', () => uiText('common.input')],
   ['output', () => uiText('common.output')],
-  ['cacheRead', () => uiText('common.cache_read')],
-  ['cacheWrite', () => uiText('common.cache_write')],
+  ['cacheRead', () => uiText('common.cache_2')],
+  ['cacheWrite', () => uiText('common.cache')],
 ] as const;
 
 function ModelPricingForm({
@@ -554,7 +542,7 @@ function ModelPricingForm({
           className="input"
           options={[
             { value: 'automatic', label: uiText('common.automatic') },
-            { value: 'free', label: uiText('models.free_included') },
+            { value: 'free', label: uiText('models.free') },
             { value: 'custom', label: uiText('common.custom') },
           ]}
           value={mode}
@@ -567,13 +555,13 @@ function ModelPricingForm({
       </Field>
       {mode === 'automatic' ? (
         <p className="model-key-note">
-          {saved ? uiText('models.remove_your_override_and_use') : tokenPrice(model.pricing)}
+          {saved ? uiText('models.remove') : tokenPrice(model.pricing)}
         </p>
       ) : mode === 'free' ? (
-        <Notice kind="info">{uiText('models.only_choose_this_if_requests')}</Notice>
+        <Notice kind="info">{uiText('models.only')}</Notice>
       ) : (
         <>
-          <p className="model-key-note">{uiText('models.usd_per_million_tokens_blank')}</p>
+          <p className="model-key-note">{uiText('models.usd_per')}</p>
           <div className="model-price-fields">
             {priceFields.map(([name, title]) => {
               const label = title();
@@ -602,7 +590,7 @@ function ModelPricingForm({
           {uiText('common.cancel')}
         </Button>
         <Button type="submit" disabled={models.busy || !panel.dirty}>
-          {uiText('common.save_pricing')}
+          {uiText('common.save_5')}
         </Button>
       </div>
     </form>
@@ -611,8 +599,8 @@ function ModelPricingForm({
 
 const backupLabels = [
   () => uiText('common.backup'),
-  () => uiText('common.second_backup'),
-  () => uiText('common.third_backup'),
+  () => uiText('common.second'),
+  () => uiText('common.third'),
 ];
 
 function ModelChoices() {
@@ -628,17 +616,17 @@ function ModelChoices() {
   const own = route && route !== 'light' ? kept(data, route) : null;
   const work = usage.data;
   return (
-    <section className="model-choices" aria-label={uiText('common.your_models')}>
+    <section className="model-choices" aria-label={uiText('common.your_2')}>
       <SettingRow
         label={uiText('common.chat')}
         description={
           chat?.audio
-            ? `${uiText('models.when_you_talk_to_nod')}. ${
+            ? `${uiText('models.when_you')}. ${
                 chat.textModelName
-                  ? uiText('models.text_support', { textModelName: chat.textModelName })
-                  : uiText('models.text_model_unavailable')
+                  ? uiText('models.text', { textModelName: chat.textModelName })
+                  : uiText('models.text_2')
               }`
-            : uiText('models.when_you_talk_to_nod')
+            : uiText('models.when_you')
         }
       >
         <ModelPicker manageConnections={false} usage={work?.lanes.chat} />
@@ -646,17 +634,12 @@ function ModelChoices() {
       {chat &&
         backupLabels.slice(0, Math.min(backups.length + 1, 3)).map((label, index) => {
           const choice = backups[index];
-          const name =
-            choice && (modelOf(data, choice)?.name ?? uiText('common.model_unavailable'));
+          const name = choice && (modelOf(data, choice)?.name ?? uiText('common.model_2'));
           return (
             <SettingRow
               key={index}
               label={label()}
-              description={
-                index
-                  ? uiText('models.takes_over_when_the_backup')
-                  : uiText('models.takes_over_when_the_chat')
-              }
+              description={index ? uiText('models.takes') : uiText('models.takes_2')}
             >
               <ModelPicker
                 manageConnections={false}
@@ -674,12 +657,8 @@ function ModelChoices() {
           );
         })}
       <SettingRow
-        label={uiText('models.schedules_and_tasks')}
-        description={
-          light
-            ? uiText('models.light_is_the_smaller_model')
-            : uiText('models.schedules_checking_your_apps_and')
-        }
+        label={uiText('models.schedules_2')}
+        description={light ? uiText('models.light_is') : uiText('models.schedules')}
       >
         <ModelPicker
           manageConnections={false}
@@ -692,7 +671,7 @@ function ModelChoices() {
             light
               ? `Light · ${light.name}`
               : own
-                ? (modelOf(data, own)?.name ?? uiText('common.model_unavailable'))
+                ? (modelOf(data, own)?.name ?? uiText('common.model_2'))
                 : 'Same as chat'
           }
         />
@@ -754,7 +733,7 @@ function ModelOverrides() {
   return (
     <section className="model-overrides" aria-labelledby="model-overrides-heading">
       <div className="model-section-heading">
-        <h3 id="model-overrides-heading">{uiText('models.schedule_and_task_overrides')}</h3>
+        <h3 id="model-overrides-heading">{uiText('models.schedule')}</h3>
       </div>
       {rows.map((row) => (
         <SettingRow
@@ -768,11 +747,11 @@ function ModelOverrides() {
             size="sm"
             aria-label={uiText('models.open_row', {
               title: row.title,
-              name: modelOf(data, row.model)?.name ?? uiText('common.model_unavailable'),
+              name: modelOf(data, row.model)?.name ?? uiText('common.model_2'),
             })}
             onClick={() => openWork(row.kind, row.id, row.botId)}
           >
-            {modelOf(data, row.model)?.name ?? uiText('common.model_unavailable')}
+            {modelOf(data, row.model)?.name ?? uiText('common.model_2')}
             <ChevronRight size={14} aria-hidden="true" />
           </Button>
         </SettingRow>
@@ -838,7 +817,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   async function saveKey() {
     if (!keyProvider || busy) return false;
     if (!canSaveKey) {
-      models.setError(keyFormatError || uiText('models.complete_the_connection_details_before'));
+      models.setError(keyFormatError || uiText('models.complete'));
       return false;
     }
     const saved = await models.change(
@@ -860,8 +839,8 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
         ? [
             {
               label: uiText('common.connection', { keyProvider: modelProviderNames[keyProvider] }),
-              before: uiText('common.not_saved'),
-              after: uiText('models.connection_details_entered'),
+              before: uiText('common.not_3'),
+              after: uiText('models.connection'),
             },
           ]
         : [],
@@ -964,7 +943,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                 <span>
                   {accounts.length === 1
                     ? connectionName(accounts[0]!, true)
-                    : uiText('models.connections_count', { count: accounts.length })}
+                    : uiText('models.connections', { count: accounts.length })}
                 </span>
                 {reasons.map(({ id, account, reason }) => {
                   const failure = describeModelFailure(reason);
@@ -982,7 +961,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                 ) : (
                   <span className="model-service-dot" aria-hidden="true" />
                 )}
-                {attention ? uiText('common.needs_attention') : uiText('common.connected_2')}
+                {attention ? uiText('common.needs') : uiText('common.connected_2')}
               </span>
               <ActionMenu
                 label={uiText('common.manage', { provider: modelProviderNames[provider] })}
@@ -1017,7 +996,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                           connection.method !== 'api_key'
                             ? uiText('common.reconnect')
                             : usesServerAddress(connection.provider)
-                              ? uiText('common.add_server')
+                              ? uiText('common.add_5')
                               : uiText('common.add_key'),
                         run: () =>
                           startConnection(
@@ -1033,10 +1012,10 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       actions.push({
                         label:
                           connection.status === 'connected'
-                            ? uiText('common.reload_models')
+                            ? uiText('common.reload')
                             : connection.status === 'loading'
-                              ? uiText('common.load_models')
-                              : uiText('common.try_again'),
+                              ? uiText('common.load')
+                              : uiText('common.try'),
                         run: () =>
                           void models.change(
                             `/api/models/connections/${connection.id}/refresh`,
@@ -1070,7 +1049,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       connection.managed
                         ? {
                             label: uiText('common.remove_4_2'),
-                            note: uiText('models.delete_in_server_settings', {
+                            note: uiText('models.delete', {
                               provider: serverSetting(connection.provider),
                             }),
                             disabled: true,
@@ -1110,9 +1089,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           );
         })}
       </div>
-      {!connections.length && (
-        <p className="model-empty-state">{uiText('models.no_providers_yet_use_your')}</p>
-      )}
+      {!connections.length && <p className="model-empty-state">{uiText('models.no')}</p>}
       {!panel && models.error && !refreshShown && <Notice>{models.error}</Notice>}
       <Dialog
         open={!!panel}
@@ -1130,11 +1107,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           <DialogTitle tabIndex={-1} className="model-dialog-title">
             {panelProvider && <ModelProviderLogo provider={panelProvider} size={24} />}
             {panel?.type === 'providers'
-              ? uiText('common.add_provider')
+              ? uiText('common.add_4')
               : panel?.type === 'connect'
                 ? uiText('common.connect_3', { provider: modelProviderNames[panel.provider] })
                 : panel?.type === 'pricing'
-                  ? uiText('common.model_pricing')
+                  ? uiText('common.model_5')
                   : panelProvider
                     ? modelProviderNames[panelProvider]
                     : uiText('common.providers')}
@@ -1142,13 +1119,13 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           {panel?.type === 'providers' && (
             <>
               <SearchField
-                placeholder={uiText('common.search_providers')}
-                aria-label={uiText('common.search_providers')}
+                placeholder={uiText('common.search_5')}
+                aria-label={uiText('common.search_5')}
                 value={providerSearch}
                 onChange={(event) => setProviderSearch(event.target.value)}
                 onClear={() => setProviderSearch('')}
               />
-              <div className="model-provider-options" aria-label={uiText('common.model_providers')}>
+              <div className="model-provider-options" aria-label={uiText('common.model_3')}>
                 {listedProviders.map((provider) => (
                   <button
                     type="button"
@@ -1166,7 +1143,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                 ))}
                 {!listedProviders.length && (
                   <p className="model-empty" role="status">
-                    {uiText('models.no_matching_providers')}
+                    {uiText('models.no_2')}
                   </p>
                 )}
               </div>
@@ -1192,9 +1169,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       void flow.connect(panel.provider as SignInModelProvider, panel.connectionId)
                     }
                   >
-                    {panel.connectionId
-                      ? uiText('common.reconnect')
-                      : uiText('models.sign_in_with_claude')}
+                    {panel.connectionId ? uiText('common.reconnect') : uiText('models.sign_in_2')}
                   </Button>
                   <Button
                     type="button"
@@ -1203,7 +1178,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                     onClick={() => setKeyForm(true)}
                   >
                     <KeyRound size={16} />
-                    {uiText('models.use_an_api_key')}
+                    {uiText('models.use_an')}
                   </Button>
                 </div>
               ) : (
@@ -1215,7 +1190,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   }}
                 >
                   {usesServerAddress(panel.provider) && (
-                    <Field label={uiText('common.server_address')}>
+                    <Field label={uiText('common.server')}>
                       <Input
                         inputMode="url"
                         value={url}
@@ -1248,7 +1223,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   <Field
                     label={
                       usesServerAddress(panel.provider)
-                        ? uiText('models.api_key_optional')
+                        ? uiText('models.api_key')
                         : uiText('common.api_key')
                     }
                   >
@@ -1278,7 +1253,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   )}
                   {!usesServerAddress(panel.provider) && <ModelKeyHelp provider={panel.provider} />}
                   {usesServerAddress(panel.provider) && (
-                    <p className="model-key-note">{uiText('models.nod_also_uses_this_model')}</p>
+                    <p className="model-key-note">{uiText('models.nod_also')}</p>
                   )}
                   <div className="model-dialog-actions">
                     <Button type="button" variant="ghost" disabled={busy} onClick={closePanel}>
@@ -1298,7 +1273,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {flow.signIn && (
             <div className="model-sign-in">
-              <p>{uiText('models.connecting_through_claude_code_if')}</p>
+              <p>{uiText('models.connecting')}</p>
               <div className="model-service-actions">
                 <Button
                   type="button"
@@ -1307,7 +1282,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   disabled={flow.pending || models.busy}
                   onClick={() => void flow.cancel()}
                 >
-                  {uiText('common.cancel_sign_in')}
+                  {uiText('common.cancel_6')}
                 </Button>
               </div>
             </div>
@@ -1320,16 +1295,14 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
       <AlertDialog open={discard} onOpenChange={setDiscard}>
         <DialogContent aria-describedby={`${keyErrorId}-discard`} className="model-discard-dialog">
           <DialogTitle>
-            {panel?.type === 'pricing'
-              ? uiText('models.discard_pricing_changes')
-              : uiText('models.discard_connection_details')}
+            {panel?.type === 'pricing' ? uiText('models.discard') : uiText('models.discard_2')}
           </DialogTitle>
           <p id={`${keyErrorId}-discard`} className="model-intro">
-            {uiText('models.these_details_havent_been_saved')}
+            {uiText('models.these')}
           </p>
           <div className="model-dialog-actions">
             <Button type="button" variant="secondary" onClick={() => setDiscard(false)}>
-              {uiText('common.keep_editing')}
+              {uiText('common.keep_3')}
             </Button>
             <Button type="button" onClick={closePanel}>
               {uiText('common.discard')}
@@ -1351,12 +1324,12 @@ export interface ModelTarget {
 
 function tokenPrice(pricing: ModelChoice['pricing']) {
   return pricing === 'variable'
-    ? uiText('common.price_varies')
+    ? uiText('common.price_2')
     : !pricing
-      ? uiText('common.price_unavailable')
+      ? uiText('common.price')
       : pricing.input === 0 && pricing.output === 0 && !pricing.cacheRead && !pricing.cacheWrite
-        ? uiText('common.free_tokens')
-        : uiText('models.in_out_1m', {
+        ? uiText('common.free')
+        : uiText('models.in_out', {
             input: modelPrice.format(pricing.input),
             output: modelPrice.format(pricing.output),
           });
@@ -1367,12 +1340,12 @@ function ImageMark({ vision, sight }: { vision?: boolean; sight?: ModelSight }) 
   const sees = vision ?? sight?.sees;
   const label =
     sees === undefined
-      ? uiText('models.images_not_checked_yet')
+      ? uiText('models.images')
       : !sees
-        ? uiText('common.text_only')
+        ? uiText('common.text_4')
         : vision === undefined && sight?.how !== 'listed'
-          ? uiText('models.reads_images_tested')
-          : uiText('common.reads_images');
+          ? uiText('models.reads')
+          : uiText('common.reads');
   return (
     <Tooltip content={label}>
       <span role="img" aria-label={label} data-sight={sees === undefined ? 'unknown' : sees}>
@@ -1554,7 +1527,7 @@ export function ModelPicker({
     ? [shown, model && shown !== model.name ? model.name : undefined, sourceDescription]
         .filter(Boolean)
         .join(', ')
-    : uiText('common.not_available_2');
+    : uiText('common.not_2');
   const triggerLabel = [
     label && label !== model?.name ? label : undefined,
     target || shown
@@ -1566,7 +1539,7 @@ export function ModelPicker({
     .filter(Boolean)
     .join(', ');
   const triggerTitle = model
-    ? `${model.name} · ${sourceDescription}${model.audio ? ` · ${model.textModelName ? uiText('models.text_support', { textModelName: model.textModelName }) : uiText('models.text_model_unavailable')}` : ''}`
+    ? `${model.name} · ${sourceDescription}${model.audio ? ` · ${model.textModelName ? uiText('models.text', { textModelName: model.textModelName }) : uiText('models.text_2')}` : ''}`
     : undefined;
   return (
     <div className="model-picker">
@@ -1586,7 +1559,7 @@ export function ModelPicker({
             <span className="model-picker-name">
               {value ??
                 model?.name ??
-                (canChoose ? uiText('models.choose_a_model') : uiText('models.connect_a_model'))}
+                (canChoose ? uiText('models.choose_a_2') : uiText('models.connect'))}
             </span>
             {model || value ? <ChevronDown size={12} /> : <Plus size={16} />}
           </>
@@ -1597,7 +1570,7 @@ export function ModelPicker({
         connection?.status === 'reconnect' &&
         window.location.pathname !== '/settings/models' && (
           <a className="model-needs-reconnect" href="/settings/models">
-            {uiText('common.reconnect_in')} {appPages['/settings/models']}
+            {uiText('common.reconnect_2')} {appPages['/settings/models']}
           </a>
         )}
       <Dialog
@@ -1611,11 +1584,9 @@ export function ModelPicker({
           initialFocus={searchInput}
           finalFocus={() => (manage ? false : (trigger.current ?? false))}
         >
-          <DialogTitle>{target?.title ?? uiText('models.choose_a_model')}</DialogTitle>
+          <DialogTitle>{target?.title ?? uiText('models.choose_a_2')}</DialogTitle>
           <p className="field-hint">
-            {target
-              ? uiText('models.applies_from_the_next_run')
-              : uiText('models.applies_to_your_next_message')}
+            {target ? uiText('models.applies') : uiText('models.applies_2')}
           </p>
           <Autocomplete.Root
             inline
@@ -1635,8 +1606,8 @@ export function ModelPicker({
                     }}
                   />
                 }
-                placeholder={uiText('models.search_models_or_accounts')}
-                aria-label={uiText('models.search_models_or_accounts')}
+                placeholder={uiText('models.search')}
+                aria-label={uiText('models.search')}
                 onKeyDown={(event) => {
                   if (
                     event.key !== 'Enter' ||
@@ -1656,18 +1627,18 @@ export function ModelPicker({
                 onChange={setProvider}
                 disabled={busy}
                 options={[
-                  { value: 'all', label: uiText('common.all_providers') },
+                  { value: 'all', label: uiText('common.all_2') },
                   ...Array.from(new Set(connections.map((source) => source.provider))).map(
                     (value) => ({ value, label: modelProviderNames[value] }),
                   ),
                 ]}
                 labels={{
-                  choose: uiText('models.filter_model_providers'),
-                  search: uiText('models.search_model_providers'),
-                  placeholder: uiText('common.search_providers'),
-                  clear: uiText('models.clear_provider_search'),
-                  list: uiText('common.model_providers'),
-                  empty: uiText('models.no_matching_providers_2'),
+                  choose: uiText('models.filter'),
+                  search: uiText('models.search_2'),
+                  placeholder: uiText('common.search_5'),
+                  clear: uiText('models.clear'),
+                  list: uiText('common.model_3'),
+                  empty: uiText('models.no_3'),
                 }}
               />
             </div>
@@ -1678,7 +1649,7 @@ export function ModelPicker({
               style={{ '--model-results-height': `${height}px` } as CSSProperties}
             >
               {(!!leading.length || !!groups.length) && (
-                <Autocomplete.List aria-label={uiText('common.available_models')}>
+                <Autocomplete.List aria-label={uiText('common.available')}>
                   {!!leading.length && (
                     <Autocomplete.Group
                       className="model-option-group"
@@ -1706,14 +1677,14 @@ export function ModelPicker({
                               <span className="model-option-detail">
                                 {chosen && source
                                   ? `${chosen.name} · ${modelProviderNames[source.provider]}`
-                                  : uiText('models.no_model_available')}
+                                  : uiText('models.no_model')}
                               </span>
                             </span>
                             <span className="model-option-capabilities" />
                             {price && (
                               <span
                                 className="model-option-price"
-                                aria-label={uiText('models.over_30_days', { price })}
+                                aria-label={uiText('models.over_30', { price })}
                               >
                                 {price}
                               </span>
@@ -1763,26 +1734,26 @@ export function ModelPicker({
                               {source.provider === 'google' &&
                                 (item.id === 'gemini-4-carbon' || item.id === 'gemini-4-neon') && (
                                   <span className="model-option-detail">
-                                    {uiText('models.requires_paid_api_access')}
+                                    {uiText('models.requires')}
                                   </span>
                                 )}
                               {source.provider === 'google' && item.id === 'gemini-4-hydrogen' && (
                                 <span className="model-option-detail">
-                                  {uiText('models.limited_free_access_available')}
+                                  {uiText('models.limited_2')}
                                 </span>
                               )}
                               {source.provider === 'google' && item.id === 'gemini-3.8-flash' && (
                                 <span className="model-option-detail">
-                                  {uiText('models.lower_cost_limited_free_access')}
+                                  {uiText('models.lower')}
                                 </span>
                               )}
                               {item.audio && (
                                 <span className="model-option-detail">
                                   {item.textModelName
-                                    ? uiText('models.text_support', {
+                                    ? uiText('models.text', {
                                         textModelName: item.textModelName,
                                       })
-                                    : uiText('models.text_model_unavailable')}
+                                    : uiText('models.text_2')}
                                 </span>
                               )}
                             </span>
@@ -1794,15 +1765,15 @@ export function ModelPicker({
                                 </span>
                               )}
                               {item.audio && (
-                                <Tooltip content={uiText('common.audio_input')}>
-                                  <span role="img" aria-label={uiText('common.audio_input')}>
+                                <Tooltip content={uiText('common.audio_3')}>
+                                  <span role="img" aria-label={uiText('common.audio_3')}>
                                     <FileAudio size={14} />
                                   </span>
                                 </Tooltip>
                               )}
                               {item.efforts.some((effort) => effort !== 'off') && (
-                                <Tooltip content={uiText('common.extra_thinking')}>
-                                  <span role="img" aria-label={uiText('common.extra_thinking')}>
+                                <Tooltip content={uiText('common.extra')}>
+                                  <span role="img" aria-label={uiText('common.extra')}>
                                     <Brain size={14} />
                                   </span>
                                 </Tooltip>
@@ -1813,8 +1784,8 @@ export function ModelPicker({
                                 className="model-option-price"
                                 aria-label={
                                   pricedUsage
-                                    ? uiText('models.over_30_days', { price })
-                                    : uiText('models.tokens_in_us_dollars', { price })
+                                    ? uiText('models.over_30', { price })
+                                    : uiText('models.tokens', { price })
                                 }
                               >
                                 {price}
@@ -1832,7 +1803,7 @@ export function ModelPicker({
               )}
               {!choices.length && (
                 <div className="model-picker-empty" role="status">
-                  <span>{uiText('models.no_matching_models')}</span>
+                  <span>{uiText('models.no_4')}</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1843,7 +1814,7 @@ export function ModelPicker({
                       searchInput.current?.focus();
                     }}
                   >
-                    {uiText('common.clear_filters')}
+                    {uiText('common.clear_2')}
                   </Button>
                 </div>
               )}
@@ -1853,11 +1824,11 @@ export function ModelPicker({
             <span role="status">
               {choices.length} {choices.length === 1 ? 'model' : 'models'}
               {pricedUsage
-                ? uiText('models.prices_show_the_last_30')
+                ? uiText('models.prices')
                 : target
-                  ? uiText('models.prices_in_usd_per_million')
+                  ? uiText('models.prices_2')
                   : connections.some((source) => listsPrices(source.provider))
-                    ? uiText('models.router_prices_in_usd_rates')
+                    ? uiText('models.router')
                     : ''}
             </span>
             {manageConnections && (
@@ -1871,7 +1842,7 @@ export function ModelPicker({
                 }}
               >
                 <SlidersHorizontal size={15} />
-                {uiText('common.manage_connections')}
+                {uiText('common.manage_3')}
               </Button>
             )}
           </div>

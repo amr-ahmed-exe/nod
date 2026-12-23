@@ -61,39 +61,33 @@ export function DataSharing({
   return (
     <Dialog>
       <DialogTrigger render={<button type="button" className={className} />}>
-        {uiText('settings.how_nod_uses_your_data')}
+        {uiText('settings.how_nod')}
       </DialogTrigger>
       <DialogContent className="data-sharing">
-        <DialogTitle>{uiText('settings.how_nod_uses_your_data')}</DialogTitle>
-        <DialogDescription>
-          {uiText('settings.connected_services_receive_the_data')}
-        </DialogDescription>
+        <DialogTitle>{uiText('settings.how_nod')}</DialogTitle>
+        <DialogDescription>{uiText('settings.connected')}</DialogDescription>
         <ul>
           {usage !== undefined && (
-            <Item icon={ChartColumn} title={uiText('common.usage_data')} state={state(usage)}>
-              {uiText('settings.this_build_sends_no_usage_2')}
+            <Item icon={ChartColumn} title={uiText('common.usage')} state={state(usage)}>
+              {uiText('settings.this_3')}
             </Item>
           )}
           {traces !== undefined && (
-            <Item
-              icon={MessageSquareText}
-              title={uiText('common.local_traces')}
-              state={state(traces)}
-            >
-              {uiText('settings.developer_mode_only_a_trace')}
+            <Item icon={MessageSquareText} title={uiText('common.local')} state={state(traces)}>
+              {uiText('settings.developer_2')}
             </Item>
           )}
-          <Item icon={Globe2} title={uiText('settings.your_models_and_connected_apps')}>
-            {uiText('settings.your_model_services_receive_your')}
+          <Item icon={Globe2} title={uiText('settings.your')}>
+            {uiText('settings.your_3')}
           </Item>
-          <Item icon={LockKeyhole} title={uiText('settings.saved_passwords_and_cards')}>
-            {uiText('settings.encrypted_in_vault_on_your')}
+          <Item icon={LockKeyhole} title={uiText('settings.saved')}>
+            {uiText('settings.encrypted')}
           </Item>
         </ul>
-        <p>{uiText('settings.when_composio_zero_data_retention')}</p>
+        <p>{uiText('settings.when')}</p>
         <div className="data-sharing-actions">
           <a href={detailsUrl} target="_blank" rel="noreferrer">
-            {uiText('common.full_details')} <ArrowUpRight size={14} aria-hidden="true" />
+            {uiText('common.full')} <ArrowUpRight size={14} aria-hidden="true" />
           </a>
           <DialogClose render={<Button />}>{uiText('common.got_it')}</DialogClose>
         </div>

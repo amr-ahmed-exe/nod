@@ -44,7 +44,7 @@ export function useDesktopSettings(enabled = true) {
     };
   }, [enabled, refresh]);
   async function save(change: DesktopSettingsChange) {
-    if (pending.current) throw new Error(uiText('settings.wait_for_your_settings_to'));
+    if (pending.current) throw new Error(uiText('settings.wait_for_2'));
     const previous = settings;
     const capture = analyticsForCurrentSession();
     pending.current = true;

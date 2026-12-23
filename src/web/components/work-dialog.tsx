@@ -94,7 +94,7 @@ export default function WorkDialog({
       <>
         {head(
           uiText('common.tasks', { owner }),
-          uiText('work.open_done_today', {
+          uiText('work.open', {
             count: work.open.length,
             count2: work.doneToday.length,
           }),
@@ -140,7 +140,7 @@ export default function WorkDialog({
                   onClick={() => setFinishedOpen(!finishedOpen)}
                 >
                   {finishedOpen
-                    ? uiText('common.show_less')
+                    ? uiText('common.show_5')
                     : uiText('work.show_all', { count: work.done.length })}
                   <ChevronDown size={14} aria-hidden="true" data-open={finishedOpen} />
                 </button>
@@ -148,7 +148,7 @@ export default function WorkDialog({
             </Group>
           )}
           {!work.open.length && !work.done.length && (
-            <p className="panel-note">{uiText('work.no_tasks_yet')}</p>
+            <p className="panel-note">{uiText('work.no_tasks')}</p>
           )}
         </div>
       </>
@@ -169,9 +169,9 @@ export default function WorkDialog({
       </>
     ) : (
       <>
-        {head(uiText('common.task'), uiText('work.this_task_is_no_longer'))}
+        {head(uiText('common.task'), uiText('work.this_2'))}
         <div className="work-dialog-body">
-          <p className="panel-note">{uiText('work.it_may_have_been_removed')}</p>
+          <p className="panel-note">{uiText('work.it_may')}</p>
         </div>
       </>
     );
@@ -180,16 +180,14 @@ export default function WorkDialog({
       <>
         {head(
           uiText('common.schedules_2', { owner }),
-          desktopRuntimeAvailable()
-            ? uiText('work.they_run_only_while_your')
-            : uiText('work.repeating_and_one_time_runs'),
+          desktopRuntimeAvailable() ? uiText('work.they_run') : uiText('work.repeating'),
           <NewPlan onAsk={ask} />,
         )}
         <div className="work-dialog-body">
           {schedules.error && !schedules.data ? (
             <Notice kind="error">{schedules.error}</Notice>
           ) : !schedules.data ? (
-            <Loading label={uiText('common.loading_schedules')} />
+            <Loading label={uiText('common.loading_5')} />
           ) : (
             <>
               {plans.upcoming.length > 0 && (
@@ -250,10 +248,10 @@ export default function WorkDialog({
       <>
         {head(
           uiText('common.schedule'),
-          schedules.data ? uiText('work.this_schedule_is_no_longer') : uiText('common.loading'),
+          schedules.data ? uiText('work.this') : uiText('common.loading'),
         )}
         <div className="work-dialog-body">
-          {!schedules.data && <Loading label={uiText('common.loading_schedule')} />}
+          {!schedules.data && <Loading label={uiText('common.loading_6')} />}
         </div>
       </>
     );

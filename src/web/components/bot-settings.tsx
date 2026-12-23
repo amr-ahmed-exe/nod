@@ -43,9 +43,7 @@ function NodModelName() {
   useInterfaceLanguage();
   const models = useModels();
   const data = models.data;
-  return (
-    <>{data ? (modelOf(data, data.selection)?.name ?? uiText('common.model_unavailable')) : '…'}</>
-  );
+  return <>{data ? (modelOf(data, data.selection)?.name ?? uiText('common.model_2')) : '…'}</>;
 }
 
 async function changeBot(id: string, body: object) {
@@ -165,7 +163,7 @@ async function uploadAvatar(dataUrl: string) {
 function resizedImage(file: File) {
   return new Promise<string>((resolve, reject) => {
     if (!/^image\/(png|jpeg|webp)$/.test(file.type))
-      return reject(new Error(uiText('bots.choose_a_png_jpg_or')));
+      return reject(new Error(uiText('bots.choose_a')));
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.onload = () => {
@@ -192,7 +190,7 @@ function resizedImage(file: File) {
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error(uiText('bots.this_image_could_not_be')));
+      reject(new Error(uiText('bots.this')));
     };
     image.src = url;
   });
@@ -223,7 +221,7 @@ function AvatarMenu({
   };
   const available = useClayAvailable();
   return (
-    <div className="avatar-menu" role="dialog" aria-label={uiText('common.change_avatar')}>
+    <div className="avatar-menu" role="dialog" aria-label={uiText('common.change_2')}>
       {onCustomize && available && (
         <Button
           type="button"
@@ -234,7 +232,7 @@ function AvatarMenu({
             onCustomize();
           }}
         >
-          {uiText('bots.customize_3d_avatar')}
+          {uiText('bots.customize')}
         </Button>
       )}
       <div className="avatar-tabs" role="tablist">
@@ -275,15 +273,14 @@ function AvatarMenu({
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
-                if (file)
-                  save(resizedImage(file).then(uploadAvatar), uiText('common.avatar_updated'));
+                if (file) save(resizedImage(file).then(uploadAvatar), uiText('common.avatar'));
               }}
             />
             <Button render={<span />} variant="secondary" size="sm">
-              {uiText('common.choose_image')}
+              {uiText('common.choose_6')}
             </Button>
           </label>
-          <span className="avatar-hint">{uiText('bots.png_or_jpg_square_works')}</span>
+          <span className="avatar-hint">{uiText('bots.png_or')}</span>
         </div>
       )}
       <button type="button" className="sr-only" onClick={onClose}>
@@ -352,7 +349,7 @@ function AvatarField({
         type="button"
         className="avatar-button"
         aria-expanded={menuOpen || clayOpen}
-        aria-label={uiText('common.change_avatar')}
+        aria-label={uiText('common.change_2')}
         onClick={() => {
           if (available) {
             setError('');
@@ -408,7 +405,7 @@ function AvatarField({
                 setError('');
                 try {
                   await onPick(next);
-                  toast(uiText('common.avatar_updated'));
+                  toast(uiText('common.avatar'));
                   setClayOpen(false);
                 } catch (cause) {
                   setError(errorMessage(cause));
@@ -485,7 +482,7 @@ export function CreateBotDialog({
         aria-describedby={undefined}
         finalFocus={() => !createdBot.current}
       >
-        <DialogTitle>{uiText('bots.style_your_nod')}</DialogTitle>
+        <DialogTitle>{uiText('bots.style')}</DialogTitle>
         <form
           autoComplete="off"
           onSubmit={(event) => {
@@ -574,7 +571,7 @@ function InstructionsRow({ bot }: { bot: Bot }) {
       <button
         type="button"
         className="panel-row-head"
-        aria-label={uiText('common.edit_instructions')}
+        aria-label={uiText('common.edit_6')}
         onClick={() => setEditing(true)}
       >
         <span>{uiText('common.instructions')}</span>
@@ -608,9 +605,7 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="instructions-dialog">
         <DialogTitle>{uiText('common.instructions')}</DialogTitle>
-        <DialogDescription>
-          {uiText('bots.tell_what_to_always_or', { name: bot.name })}
-        </DialogDescription>
+        <DialogDescription>{uiText('bots.tell', { name: bot.name })}</DialogDescription>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -623,7 +618,7 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
             rows={10}
             autoFocus
             aria-label={uiText('common.instructions')}
-            placeholder={uiText('bots.keep_answers_short_always_reply')}
+            placeholder={uiText('bots.keep')}
             maxLength={botInstructionsLimit}
             disabled={busy}
             onChange={(event) => {
@@ -665,7 +660,7 @@ function AdvancedRow({ bot }: { bot: Bot }) {
       <button
         type="button"
         className="panel-row-head"
-        aria-label={uiText('bots.edit_memory_apps_and_skills')}
+        aria-label={uiText('bots.edit')}
         onClick={() => setEditing(true)}
       >
         <span>{uiText('bots.memory_apps_and_skills')}</span>
@@ -709,9 +704,7 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="instructions-dialog">
         <DialogTitle>{uiText('bots.memory_apps_and_skills')}</DialogTitle>
-        <DialogDescription>
-          {uiText('bots.choose_what_can_remember_and', { name: bot.name })}
-        </DialogDescription>
+        <DialogDescription>{uiText('bots.choose', { name: bot.name })}</DialogDescription>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -826,7 +819,7 @@ export function BotPanelContent({
             ) : (
               <>
                 <h2>Nod</h2>
-                <p>{uiText('shell.your_main_assistant')}</p>
+                <p>{uiText('shell.your_2')}</p>
               </>
             )}
           </div>
@@ -835,7 +828,7 @@ export function BotPanelContent({
       <Tabs
         id="panel-tabs"
         panelId="panel-body"
-        label={bot ? uiText('common.panel', { name: bot.name }) : uiText('common.nod_panel')}
+        label={bot ? uiText('common.panel', { name: bot.name }) : uiText('common.nod_3')}
         className="panel-tabs"
         items={[
           { value: 'work', label: uiText('common.tasks_2') },
@@ -892,7 +885,7 @@ export function BotPanelContent({
               <div className="panel-row">
                 <div className="panel-row-head panel-row-still">
                   <span>{uiText('common.apps')}</span>
-                  <span className="panel-row-value">{uiText('bots.all_connected_apps')}</span>
+                  <span className="panel-row-value">{uiText('bots.all')}</span>
                 </div>
               </div>
               <div className="panel-row">

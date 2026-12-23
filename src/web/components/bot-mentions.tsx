@@ -104,7 +104,7 @@ export function MentionPicker({
       {wanted && <RecentFiles onLoad={setRecent} />}
       <EditorPicker
         editor={editor}
-        label={allowBots ? uiText('chat.mention_a_bot_or_attach') : uiText('chat.attach_a_file')}
+        label={allowBots ? uiText('chat.mention') : uiText('chat.attach_a')}
         onOpen={() => setWanted(true)}
         find={(current) => {
           const { selection } = current.state;

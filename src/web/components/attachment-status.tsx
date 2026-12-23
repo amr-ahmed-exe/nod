@@ -7,7 +7,7 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function PreviewUnavailable({
   item,
-  message = uiText('common.preview_unavailable'),
+  message = uiText('common.preview_3'),
 }: {
   item: ImagePreview;
   message?: string;
@@ -34,7 +34,7 @@ export function PreviewUnavailable({
 export function PreviewLoading() {
   useInterfaceLanguage();
   return (
-    <div className="artifact-loading" role="status" aria-label={uiText('common.loading_preview')}>
+    <div className="artifact-loading" role="status" aria-label={uiText('common.loading_4')}>
       {[72, 88, 64, 80, 46].map((width) => (
         <Skeleton key={width} style={{ width: `${width}%` }} />
       ))}

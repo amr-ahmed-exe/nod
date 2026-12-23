@@ -40,7 +40,7 @@ export function MicrophonePicker({
   const microphoneAccess = recorder.microphoneAccess;
   const choices = microphoneAccess
     ? [
-        { id: '', label: uiText('common.system_default') },
+        { id: '', label: uiText('common.system') },
         ...recorder.microphones.map((device, index) => ({
           id: device.deviceId,
           label: device.label || uiText('common.microphone', { index: index + 1 }),
@@ -154,7 +154,7 @@ export function MicrophonePicker({
           {!microphoneAccess && (
             <ActionMenuItem
               data-allow-microphone
-              aria-label={uiText('voice.allow_microphone_access')}
+              aria-label={uiText('voice.allow')}
               aria-disabled={recorder.discovering}
               onClick={() => {
                 awaitSelected.current = true;
@@ -166,9 +166,7 @@ export function MicrophonePicker({
               ) : (
                 <Mic size={14} />
               )}
-              {recorder.discovering
-                ? uiText('voice.waiting_for_permission')
-                : uiText('voice.allow_microphone_access')}
+              {recorder.discovering ? uiText('voice.waiting') : uiText('voice.allow')}
             </ActionMenuItem>
           )}
           {recorder.microphoneFailure && <p role="alert">{recorder.microphoneFailure}</p>}
@@ -194,7 +192,7 @@ export function MicrophonePicker({
             <Popover.Popup
               className="microphone-setup"
               data-analytics-private
-              aria-label={uiText('common.audio_messages')}
+              aria-label={uiText('common.audio_2')}
               initialFocus={() => {
                 restoreSetupFocus.current = true;
                 return true;
@@ -221,7 +219,7 @@ export function VoiceSetup({ error, onRetry }: { error: string; onRetry(): void 
     <div className="voice-setup">
       <p role="alert">{error}</p>
       <Button type="button" size="sm" onClick={onRetry}>
-        {uiText('common.try_again')}
+        {uiText('common.try')}
       </Button>
     </div>
   );

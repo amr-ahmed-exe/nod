@@ -55,7 +55,7 @@ export function SettingsNav({
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active]);
   return (
-    <nav ref={nav} className="settings-nav" aria-label={uiText('common.settings_sections')}>
+    <nav ref={nav} className="settings-nav" aria-label={uiText('common.settings_3')}>
       {groups.map((group, index) => (
         <ul key={index} className={index ? 'settings-nav-ruled' : undefined}>
           {group.map((item) => (
@@ -74,7 +74,7 @@ export function SettingsNav({
                 <span>{item.title()}</span>
                 {item.id === 'models' && modelsAttention && (
                   <span className="settings-nav-attention">
-                    <span className="sr-only">{uiText('common.needs_attention')}</span>
+                    <span className="sr-only">{uiText('common.needs')}</span>
                   </span>
                 )}
               </a>

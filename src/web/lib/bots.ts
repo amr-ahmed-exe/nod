@@ -41,9 +41,9 @@ export function botActivity(activity: Activity[] | undefined, id: string) {
 
 export function botLine(bot: Bot) {
   if (bot.status === 'needs_you' && bot.question)
-    return uiText('bots.needs_you', { question: plainText(bot.question) });
+    return uiText('bots.needs', { question: plainText(bot.question) });
   const last = bot.lastMessage;
-  if (!last) return bot.job || uiText('bots.no_messages_yet');
+  if (!last) return bot.job || uiText('bots.no');
   return last.from === 'owner'
     ? uiText('common.you_3', { text: plainText(last.text) })
     : plainText(last.text);

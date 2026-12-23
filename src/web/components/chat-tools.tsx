@@ -106,12 +106,10 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
     return () => window.removeEventListener('keydown', key);
   }, []);
   const field = {
-    'aria-label':
-      mode === 'find' ? uiText('common.search_messages') : uiText('common.search_commands'),
+    'aria-label': mode === 'find' ? uiText('common.search_3') : uiText('common.search_4'),
     autoComplete: 'off',
     spellCheck: false,
-    placeholder:
-      mode === 'find' ? uiText('common.search_messages') : uiText('chat.go_to_a_page_file'),
+    placeholder: mode === 'find' ? uiText('common.search_3') : uiText('chat.go_to_a'),
     maxLength: 200,
   };
   return (
@@ -120,8 +118,8 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
         <Button
           variant="ghost"
           size="icon"
-          aria-label={uiText('common.search_chat')}
-          title={uiText('common.search_chat')}
+          aria-label={uiText('common.search_8')}
+          title={uiText('common.search_8')}
           shortcut={desktop ? shortcutLabel('f', mac) : undefined}
           aria-keyshortcuts={desktop ? `${mac ? 'Meta' : 'Control'}+F` : undefined}
           onClick={() => open('find')}
@@ -148,7 +146,7 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
           finalFocus={false}
         >
           <DialogTitle>
-            {mode === 'find' ? uiText('common.search_chat') : uiText('common.commands')}
+            {mode === 'find' ? uiText('common.search_8') : uiText('common.commands')}
           </DialogTitle>
           {failure && <Notice>{failure}</Notice>}
           {!ChatSearch || composing ? (
