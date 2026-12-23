@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { usePageData } from '../hooks/use-page-data';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function useMemoryDocument(onChange: () => void) {
+  useInterfaceLanguage();
   const agents = usePageData<Array<{ id: string; name: string }>>('/api/memory/bots').data ?? [];
   const [chosen, setChosen] = useState('');
   const agent = agents.find(({ id }) => id === chosen);
@@ -11,7 +13,7 @@ export function useMemoryDocument(onChange: () => void) {
     picker: (locked: boolean) =>
       agents.length ? (
         <label className="memory-document">
-          <span>Memory of</span>
+          <span>{uiText('common.memory_of')}</span>
           <select
             className="input"
             value={agent?.id ?? ''}
@@ -21,7 +23,7 @@ export function useMemoryDocument(onChange: () => void) {
               onChange();
             }}
           >
-            <option value="">Shared</option>
+            <option value="">{uiText('common.shared')}</option>
             {agents.map(({ id, name }) => (
               <option key={id} value={id}>
                 {name}
