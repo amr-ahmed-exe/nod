@@ -1,7 +1,7 @@
 {
   "live.waiting_for": "Waiting for {model}",
   "live.using": "Using {site}",
-  "live.minutes": "{count} min",
+  "live.minutes": { "one": "{count} min", "other": "{count} min" },
   "live.seconds": "{count} s",
   "live.sent": "Message sent. Waiting for the model",
   "live.working": "Working…",
@@ -83,7 +83,7 @@
   "handoff.returning": "Returning…",
   "handoff.larger": "Nod's browser is open in a larger view.",
   "setup.runtime_preparing": "Preparing your private computer in the background",
-  "setup.runtime_left": "about {minutes} min left",
+  "setup.runtime_left": { "one": "about {count} min left", "other": "about {count} min left" },
   "setup.runtime_ready": "Your private computer is ready",
   "onboarding.step.welcome": "Welcome to Nod",
   "onboarding.step.about": "About you",
