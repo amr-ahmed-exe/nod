@@ -15,6 +15,37 @@
   }
 }
 
+:root {
+  --inline-sign: 1;
+}
+:root[dir='rtl'] {
+  --inline-sign: -1;
+}
+:root[dir='rtl'] .icon-mirror {
+  scale: -1 1;
+}
+:root[dir='rtl'] :is(code, pre, kbd, samp) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+:root[dir='rtl']
+  :is(
+    input[type='url'],
+    input[type='email'],
+    input[type='password'],
+    input[type='number'],
+    input[type='tel'],
+    textarea[dir='ltr']
+  ) {
+  direction: ltr;
+  text-align: right;
+}
+:root[dir='rtl'] select.input {
+  background-position: left 14px center;
+}
+:root[dir='rtl'] .select-trigger {
+  background-position: left 0 center;
+}
 :root[data-desktop='true'] {
   --desktop-titlebar-height: 48px;
   --page-top: 12px;
@@ -61,9 +92,9 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: 6px;
-  padding-left: 8px;
-  border-left: 1px solid color-mix(in srgb, var(--color-border-secondary) 70%, transparent);
+  margin-inline-start: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--color-border-secondary) 70%, transparent);
   -webkit-app-region: no-drag;
   pointer-events: auto;
 }
@@ -104,7 +135,7 @@
 }
 select.input {
   appearance: none;
-  padding-right: 40px;
+  padding-inline-end: 40px;
   background-image: var(--select-chevron);
   background-position: right 14px center;
   background-repeat: no-repeat;
@@ -115,7 +146,7 @@ select.input {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .select-trigger > span {
@@ -144,7 +175,7 @@ select.input {
 }
 .search-field > svg {
   position: absolute;
-  left: 16px;
+  inset-inline-start: 16px;
   color: var(--color-text-tertiary);
   pointer-events: none;
 }
@@ -158,7 +189,7 @@ select.input {
 }
 .search-field > .button {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
 }
 .menu {
   padding: 4px;
@@ -182,7 +213,7 @@ select.input {
   color: var(--color-text);
   font-size: var(--text-control);
   line-height: 1.4;
-  text-align: left;
+  text-align: start;
   text-decoration: none;
   cursor: pointer;
 }
@@ -262,7 +293,7 @@ select.input {
 }
 .skip-link {
   position: fixed;
-  left: 10px;
+  inset-inline-start: 10px;
   top: -80px;
   z-index: 99;
   background: var(--color-bg-raised);
@@ -403,7 +434,7 @@ select.input {
 .browser-handoff-keyboard {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 1px;
   height: 1px;
   padding: 0;
@@ -426,7 +457,7 @@ select.input {
   min-width: 0;
 }
 .browser-handoff-state {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
   font-weight: 400;
@@ -472,7 +503,8 @@ select.input {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 10px 8px 14px;
+  padding-block: 8px;
+  padding-inline: 14px 10px;
   color: var(--color-text-tertiary);
   font-size: 13px;
 }
@@ -500,7 +532,8 @@ select.input {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 14px;
+  padding-block: 6px;
+  padding-inline: 14px 10px;
   border-bottom: 1px solid var(--color-border-secondary);
   font-size: 13px;
   font-weight: 550;
@@ -546,7 +579,7 @@ select.input {
     flex-basis: 100%;
   }
   .browser-handoff-actions:last-child {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   .browser-handoff-expanded {
     max-width: calc(100vw - 16px);
@@ -558,7 +591,10 @@ select.input {
 }
 .message-user .message-content {
   max-width: min(82%, 80ch);
-  border-radius: 16px 16px 4px 16px;
+  border-start-start-radius: 16px;
+  border-start-end-radius: 16px;
+  border-end-end-radius: 4px;
+  border-end-start-radius: 16px;
   padding: 12px 16px 4px;
   background: var(--color-bg-subtle);
 }
@@ -632,7 +668,7 @@ select.input {
 .message-text a svg {
   display: inline;
   vertical-align: middle;
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 .message-text .setup-phrase {
   font-weight: 500;
@@ -660,7 +696,7 @@ select.input {
   font-size: var(--text-control);
   font-weight: 500;
   text-decoration: none;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background 140ms;
 }
@@ -740,7 +776,7 @@ select.input {
 .message-text td {
   padding: 8px 12px;
   border: 1px solid var(--color-border-secondary);
-  text-align: left;
+  text-align: start;
 }
 .message-text th {
   background: var(--color-bg-subtle);
@@ -838,8 +874,9 @@ select.input {
   display: grid;
   gap: 8px;
   margin: 8px 0 2px;
-  padding: 0 0 0 12px;
-  border-left: 1px solid var(--color-border-secondary);
+  padding-block: 0;
+  padding-inline: 12px 0;
+  border-inline-start: 1px solid var(--color-border-secondary);
   list-style: none;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
@@ -1008,8 +1045,8 @@ select.input {
 }
 .chat-bottom-fade {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
   bottom: calc(100% - 16px);
   height: 48px;
   background: linear-gradient(
@@ -1142,7 +1179,7 @@ select.input {
 }
 .dialog-close {
   position: absolute;
-  right: 14px;
+  inset-inline-end: 14px;
   top: 14px;
 }
 .dialog-heading {
@@ -1251,7 +1288,7 @@ select.input {
 }
 .connection-notice {
   position: absolute;
-  right: 20px;
+  inset-inline-end: 20px;
   top: 12px;
   z-index: 10;
   max-width: 350px;
@@ -1342,7 +1379,8 @@ select.input {
 @media (max-width: 640px) {
   .workspace-frame {
     min-height: 0;
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding-block: 0 env(safe-area-inset-bottom);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
 }
 @keyframes startup-fade {

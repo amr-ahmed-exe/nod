@@ -8,7 +8,7 @@
 .memory-search {
   flex: 1 1 200px;
   max-width: 320px;
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .memory-stages {
@@ -22,7 +22,8 @@
   align-items: center;
   gap: 8px;
   min-height: var(--control-height-sm);
-  padding: 4px 4px 4px 12px;
+  padding-block: 4px;
+  padding-inline: 12px 4px;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
@@ -62,7 +63,7 @@
 }
 .memory-hint {
   margin: -8px 0 16px;
-  padding-left: 12px;
+  padding-inline-start: 12px;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
   line-height: 1.5;
@@ -90,13 +91,14 @@
   gap: 12px;
   width: 100%;
   min-height: 40px;
-  padding: 8px 16px 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px 16px;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-text);
   font-size: var(--text-control);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .memory-row:hover {
@@ -174,14 +176,15 @@
 }
 .memory-back {
   justify-self: start;
-  margin-left: -8px;
+  margin-inline-start: -8px;
 }
 .memory-status {
   display: inline-flex;
   justify-self: start;
   align-items: center;
   gap: 4px;
-  padding: 4px 12px 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px 12px;
   border-radius: var(--radius-full);
   background: var(--control);
   color: var(--color-text-secondary);
@@ -209,8 +212,8 @@
   margin: 0;
 }
 .memory-source blockquote {
-  padding-left: 12px;
-  border-left: 2px solid var(--color-border-secondary);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--color-border-secondary);
   color: var(--color-text-secondary);
   font-size: var(--text-control);
   line-height: 1.6;
@@ -218,7 +221,7 @@
   overflow-wrap: anywhere;
 }
 .memory-source figcaption {
-  padding-left: 14px;
+  padding-inline-start: 14px;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
 }
@@ -281,7 +284,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 9px 4px 9px 12px;
+  padding-block: 9px;
+  padding-inline: 12px 4px;
   border-radius: 20px;
   font-size: var(--text-control);
   line-height: 1.5;
@@ -495,7 +499,7 @@ textarea.memory-skill-body {
   margin-top: 12px;
 }
 .memory-facts .memory-source figcaption {
-  padding-left: 0;
+  padding-inline-start: 0;
   font-size: 12px;
 }
 .memory-source-link.button {
@@ -603,8 +607,9 @@ textarea.memory-skill-body {
   display: grid;
   justify-items: start;
   gap: 4px;
-  padding: 2px 0 2px 12px;
-  border-left: 2px solid var(--color-border-secondary);
+  padding-block: 2px;
+  padding-inline: 12px 0;
+  border-inline-start: 2px solid var(--color-border-secondary);
   color: var(--color-text);
   font-size: var(--text-control);
   line-height: 1.55;
@@ -666,7 +671,7 @@ textarea.memory-skill-body {
 }
 .memory-title .memory-search {
   flex: 0 1 220px;
-  margin-right: 0;
+  margin-inline-end: 0;
 }
 .memory-panel > .memory-back {
   margin-bottom: 8px;
@@ -739,13 +744,14 @@ textarea.memory-skill-body {
   gap: 12px;
   width: 100%;
   margin-top: 24px;
-  padding: 14px 16px 14px 12px;
+  padding-block: 14px;
+  padding-inline: 12px 16px;
   border: 0;
   border-top: 1px solid var(--color-border-secondary);
   background: transparent;
   color: var(--color-text);
   font-size: var(--text-control);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .memory-archive-link:hover {

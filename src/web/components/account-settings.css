@@ -18,7 +18,7 @@
   min-height: 0;
   padding: 20px 12px;
   overflow-y: auto;
-  border-right: 1px solid var(--color-border-tertiary);
+  border-inline-end: 1px solid var(--color-border-tertiary);
   background: var(--color-bg-sidebar);
 }
 .settings-nav ul {
@@ -52,7 +52,7 @@
   flex: none;
   width: 8px;
   height: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
   border-radius: 50%;
   background: var(--warning);
 }
@@ -83,7 +83,8 @@
 .account-settings-body {
   width: 100%;
   max-width: 1080px;
-  padding: 30px 64px 36px clamp(24px, 4vw, 56px);
+  padding-block: 30px 36px;
+  padding-inline: clamp(24px, 4vw, 56px) 64px;
   container: account-settings / inline-size;
 }
 .settings-category[hidden] {
@@ -120,7 +121,7 @@
 .settings-page .secondary-heading {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   min-height: 0;
   margin: 0;
 }
@@ -288,7 +289,7 @@
   background: transparent;
   color: var(--color-text);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .account-theme-previews > button:hover:not([data-disabled]) {
   background: var(--hover);
@@ -311,7 +312,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  margin-left: auto;
+  margin-inline-start: auto;
   border-radius: var(--radius-full);
 }
 .account-theme-check:has(svg) {
@@ -373,7 +374,8 @@
 .account-theme-scene b:first-child {
   height: 12px;
   width: 52%;
-  margin: 0 0 4px auto;
+  margin-block: 0 4px;
+  margin-inline: auto 0;
   background: #ffd0de;
 }
 .account-theme-scene b:nth-child(3) {
@@ -490,7 +492,7 @@
   width: min(560px, calc(100vw - 32px));
 }
 .settings-review-dialog > h2 {
-  padding-right: 28px;
+  padding-inline-end: 28px;
   outline: none;
 }
 .settings-review-dialog > p {
@@ -554,27 +556,29 @@
   }
   .settings-nav {
     flex-direction: row;
-    margin-right: 52px;
+    margin-inline-end: 52px;
     padding: 10px 12px;
     overflow-x: auto;
-    border-right: 0;
+    border-inline-end: 0;
     border-bottom: 1px solid var(--color-border-secondary);
   }
   .settings-nav ul {
     flex-direction: row;
   }
   .settings-nav-ruled {
-    margin: 0 0 0 8px !important;
-    padding: 0 0 0 8px !important;
+    margin-block: 0 !important;
+    margin-inline: 8px 0 !important;
+    padding-block: 0 !important;
+    padding-inline: 8px 0 !important;
     border-top: 0;
-    border-left: 1px solid var(--color-border-secondary);
+    border-inline-start: 1px solid var(--color-border-secondary);
   }
   .settings-nav-item {
     white-space: nowrap;
   }
   .settings-dialog > .dialog-close {
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     width: 52px;
     height: 55px;
     border-bottom: 1px solid var(--color-border-secondary);
@@ -584,12 +588,12 @@
 }
 @media (max-width: 900px) {
   .account-settings-body {
-    padding-left: 28px;
+    padding-inline-start: 28px;
   }
 }
 @media (max-width: 760px) {
   .account-settings-body {
-    padding-right: 28px;
+    padding-inline-end: 28px;
   }
 }
 @media (max-width: 640px) {
@@ -707,7 +711,7 @@
   display: grid;
   gap: 2px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .voice-picker-label > span,
 .voice-picker-label > small {
@@ -763,7 +767,7 @@
   display: grid;
   flex: none;
   gap: 4px;
-  padding-right: 24px;
+  padding-inline-end: 24px;
 }
 .voice-picker-heading h2 {
   margin: 0;
@@ -777,7 +781,7 @@
 .voice-picker-options {
   flex: 1;
   min-height: 0;
-  padding-right: 2px;
+  padding-inline-end: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -917,7 +921,8 @@
 }
 .voice-provider-connection {
   width: min(340px, 62%);
-  margin: -4px 0 8px auto;
+  margin-block: -4px 8px;
+  margin-inline: auto 0;
 }
 @container account-settings (max-width: 400px) {
   .voice-settings-choice,
@@ -961,7 +966,7 @@
 }
 .voice-provider-name {
   flex: 1;
-  text-align: left;
+  text-align: start;
 }
 .voice-picker-saving {
   flex: none;
@@ -975,7 +980,7 @@
 }
 .account-region .chrome-steps {
   margin: 8px 0 4px;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   font-size: 13px;
   line-height: 1.6;
   color: var(--color-text-secondary);

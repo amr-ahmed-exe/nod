@@ -10,9 +10,9 @@
   max-width: calc(100vw - 24px);
   padding: 18px;
   border: 1px solid var(--hint-border);
-  border-left: 3px solid var(--brand-pink);
+  border-inline-start: 3px solid var(--brand-pink);
   border-radius: 14px;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   color: var(--color-text);
   background: var(--hint-background);
   box-shadow: 0 5px 20px var(--shadow-overlay);
@@ -23,7 +23,7 @@
   top: -8px;
   width: 14px;
   height: 14px;
-  border-left: 1px solid var(--hint-border);
+  border-inline-start: 1px solid var(--hint-border);
   border-top: 1px solid var(--hint-border);
   background: var(--hint-background);
   transform: rotate(45deg);
@@ -38,7 +38,7 @@ body:has(.artifact-drawer.is-overlay) .feedback-discovery-hint {
   align-items: center;
   gap: 9px;
   min-height: 24px;
-  padding-right: 16px;
+  padding-inline-end: 16px;
 }
 
 .feedback-discovery-heading h2 {
@@ -65,7 +65,7 @@ body:has(.artifact-drawer.is-overlay) .feedback-discovery-hint {
 .feedback-discovery-dismiss {
   position: absolute;
   top: 9px;
-  right: 8px;
+  inset-inline-end: 8px;
   display: grid;
   place-items: center;
   width: 26px;

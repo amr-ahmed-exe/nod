@@ -96,7 +96,7 @@
 .app-account-attention {
   position: absolute;
   top: 5px;
-  right: 4px;
+  inset-inline-end: 4px;
   width: 5px;
   height: 5px;
   border-radius: 50%;

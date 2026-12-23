@@ -782,7 +782,10 @@ function ArchiveView({ entries }: { entries: Entry[] }) {
           const parts = entry.parts;
           const name = parts[parts.length - 1];
           return (
-            <li key={entry.path} style={{ paddingLeft: `${12 + (parts.length - 1) * 20}px` }}>
+            <li
+              key={entry.path}
+              style={{ paddingInlineStart: `${12 + (parts.length - 1) * 20}px` }}
+            >
               {entry.folder ? (
                 <Folder size={16} aria-hidden="true" />
               ) : (

@@ -20,7 +20,8 @@
   align-items: center;
   min-width: 0;
   height: 42px;
-  padding: 3px 4px 3px 8px;
+  padding-block: 3px;
+  padding-inline: 8px 4px;
   gap: 1px;
   border: 1px solid var(--color-border);
   border-radius: var(--input-radius);
@@ -101,7 +102,7 @@
 }
 .settings-time-control > .action-menu-root {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .settings-time-control .settings-time-toggle.button {
   width: 32px;

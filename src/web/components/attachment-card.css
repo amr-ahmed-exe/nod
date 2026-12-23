@@ -37,7 +37,7 @@
   position: absolute;
   z-index: 2;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   max-width: calc(100% - 16px);
   margin: 0;
 }
@@ -148,7 +148,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -182,7 +182,7 @@
   min-height: 104px;
   padding: 10px 8px 0;
   overflow: hidden;
-  border-right: 1px solid var(--color-border-secondary);
+  border-inline-end: 1px solid var(--color-border-secondary);
   background: var(--color-bg-strong);
 }
 
@@ -193,12 +193,14 @@
 
 .attachment-card-preview-content {
   position: absolute;
-  inset: 0 auto auto 0;
+  inset-block: 0 auto;
+  inset-inline: 0 auto;
   width: 640px;
   height: 694px;
   overflow: hidden;
   transform: scale(0.15);
   transform-origin: top left;
+  direction: ltr;
   background: var(--color-bg-raised);
   pointer-events: none;
 }
@@ -220,7 +222,7 @@
   width: 100%;
   min-height: 0;
   aspect-ratio: 16 / 10;
-  border-right: 0;
+  border-inline-end: 0;
   border-bottom: 1px solid var(--color-border-secondary);
   container-type: inline-size;
 }
@@ -233,7 +235,8 @@
 
 .attachment-card.is-page .attachment-card-details {
   min-height: 0;
-  padding: 12px 96px 12px 12px;
+  padding-block: 12px;
+  padding-inline: 12px 96px;
 }
 
 .attachment-card.is-page > .file-actions {

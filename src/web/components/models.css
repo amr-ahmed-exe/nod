@@ -28,7 +28,7 @@
   font-weight: 500;
 }
 .work-model > .model-picker {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .model-section-heading > h3 {
   margin: 0;
@@ -115,7 +115,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 28px 20px 0;
+  margin-block: 0 20px;
+  margin-inline: 0 28px;
 }
 .model-dialog-title:focus {
   outline: none;
@@ -142,7 +143,7 @@
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-control);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .model-provider-option > span:nth-child(2) {
@@ -278,7 +279,8 @@
   container-type: inline-size;
 }
 .model-picker-dialog > h2 {
-  margin: 0 28px 20px 0;
+  margin-block: 0 20px;
+  margin-inline: 0 28px;
 }
 .model-picker-toolbar {
   display: flex;
@@ -336,12 +338,13 @@
   gap: 10px;
   width: 100%;
   min-height: 38px;
-  padding: 6px 10px 6px 32px;
+  padding-block: 6px;
+  padding-inline: 32px 10px;
   border: 0;
   border-radius: var(--menu-item-radius);
   background: transparent;
   color: var(--color-text);
-  text-align: left;
+  text-align: start;
   font: inherit;
   line-height: 1.5;
   cursor: pointer;
@@ -409,7 +412,7 @@
   flex: 0 1 155px;
   color: var(--color-text-tertiary);
   font-size: 11px;
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .model-option-status {
@@ -467,7 +470,7 @@
   .model-option {
     flex-wrap: wrap;
     column-gap: 8px;
-    padding-left: 10px;
+    padding-inline-start: 10px;
   }
   .model-option-copy {
     flex-basis: calc(100% - 100px);
@@ -483,14 +486,14 @@
   .model-option-price {
     flex-basis: 100%;
     order: 1;
-    text-align: left;
+    text-align: start;
   }
   .model-option-group-heading {
     flex-wrap: wrap;
   }
   .model-option-group-heading > span:last-child {
     flex-basis: 100%;
-    padding-left: 23px;
+    padding-inline-start: 23px;
   }
   .model-picker-footer {
     flex-wrap: wrap;
