@@ -18,6 +18,7 @@ import { TaskMark } from './task-mark';
 import { ChatBot, ChatBots, botIdOf, botPath, focusMessage } from '../lib/bots';
 import type { Bot } from '../../shared/bots';
 import { navigate } from '../lib/navigation';
+import { openWork } from '../lib/open-work';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from './common-icons';
 import Markdown, { type Components } from 'react-markdown';
@@ -306,25 +307,7 @@ function mentionsSchedules(text: string, origin: string) {
 }
 
 function openSchedule(schedule?: Schedule) {
-  const open = () =>
-    !window.dispatchEvent(
-      new CustomEvent('nod:open-schedule', {
-        cancelable: true,
-        detail: { scheduleId: schedule?.id },
-      }),
-    );
-  const home = schedule?.botId ? botPath(schedule.botId) : '/';
-  if (!schedule || botIdOf(window.location.pathname) === (schedule.botId ?? undefined)) {
-    open();
-    return;
-  }
-  navigate(home);
-  let frames = 60;
-  const retry = () => {
-    if (window.location.pathname === home && open()) return;
-    if (--frames > 0) requestAnimationFrame(retry);
-  };
-  requestAnimationFrame(retry);
+  openWork('schedule', schedule?.id, schedule?.botId);
 }
 
 function ScheduleActions({ scheduleId }: { scheduleId?: string }) {

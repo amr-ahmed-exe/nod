@@ -23,7 +23,11 @@ import { ModelSettings } from './models';
 import { VoiceSettings } from './voice-settings';
 import { Memory, type MemoryNavigationState } from '../pages/memory';
 import { GeneralPreferences, QuietHours } from './settings-preferences';
-import { SettingsDraftContext, useSettingsDrafts } from './settings-drafts';
+import {
+  SettingsDraftContext,
+  useSettingsDrafts,
+  type RegisteredSettingsDraft,
+} from './settings-drafts';
 import { BrowserNotificationSettings } from './browser-notifications';
 import { useDesktopSettings } from './desktop-settings';
 import {
@@ -83,6 +87,7 @@ export function AccountSettings({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [review, setReview] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
   const [privacyError, setPrivacyError] = useState('');
   const [removing, setRemoving] = useState(false);
@@ -106,6 +111,7 @@ export function AccountSettings({
   current.current = { drafts, busy };
   const changed = drafts.filter((draft) => draft.changes.length);
   const changes = changed.flatMap((draft) => draft.changes);
+  const footerChanges = changed.filter((draft) => !draft.inline).flatMap((draft) => draft.changes);
   const recorded = useRef('');
   const runExit = useCallback((action: () => void) => {
     allowExit.current = true;
@@ -122,6 +128,7 @@ export function AccountSettings({
       }
       if (current.current.drafts.some((draft) => draft.changes.length)) {
         exitAction.current = action;
+        setLeaving(true);
         setReview(true);
         return false;
       }
@@ -161,13 +168,18 @@ export function AccountSettings({
     if (!open) {
       setReview(false);
       exitAction.current = null;
+      setLeaving(false);
       return;
     }
     setError('');
     memorySourceView.current = null;
     const frame = requestAnimationFrame(() => {
       content.current?.scrollTo({ top: 0 });
-      document.getElementById(`${id}-${selected.id}`)?.focus({ preventScroll: true });
+      const heading = document.getElementById(`${id}-${selected.id}`);
+      const target = heading?.checkVisibility()
+        ? heading
+        : heading?.parentElement?.querySelector<HTMLElement>('[data-vault-title]');
+      target?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [open, selected.id, openRequest]);
@@ -182,7 +194,9 @@ export function AccountSettings({
   }, [open, openRequest, section]);
   async function saveAll(leave: boolean) {
     if (current.current.busy) return;
-    const pending = current.current.drafts.filter((draft) => draft.changes.length);
+    const scoped = (drafts: RegisteredSettingsDraft[]) =>
+      drafts.filter((draft) => leave || !draft.inline);
+    const pending = scoped(current.current.drafts).filter((draft) => draft.changes.length);
     setSaving(true);
     setError('');
     let success = true;
@@ -202,7 +216,7 @@ export function AccountSettings({
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     if (!active.current) return;
     setSaving(false);
-    if (!success || current.current.drafts.some((draft) => draft.changes.length)) {
+    if (!success || scoped(current.current.drafts).some((draft) => draft.changes.length)) {
       setError('Some changes still need attention. Your edits are kept.');
       return;
     }
@@ -210,17 +224,19 @@ export function AccountSettings({
     if (leave && exitAction.current) {
       const action = exitAction.current;
       exitAction.current = null;
+      setLeaving(false);
       runExit(action);
     }
   }
   function discardAll(leave: boolean) {
     if (current.current.busy) return;
-    for (const draft of current.current.drafts) draft.discard();
+    for (const draft of current.current.drafts) if (leave || !draft.inline) draft.discard();
     setError('');
     setReview(false);
     if (leave && exitAction.current) {
       const action = exitAction.current;
       exitAction.current = null;
+      setLeaving(false);
       runExit(action);
     }
   }
@@ -352,10 +368,8 @@ export function AccountSettings({
                   aria-labelledby={`${id}-memory`}
                   hidden={section !== 'memory'}
                 >
-                  <h2 id={`${id}-memory`} tabIndex={-1}>
-                    Memory
-                  </h2>
                   <Memory
+                    headingId={`${id}-memory`}
                     onDone={() => requestExit(() => onOpenChange(false))}
                     onOpenSource={source}
                     initialView={
@@ -403,13 +417,15 @@ export function AccountSettings({
                         aria-labelledby={`${id}-${page}`}
                         hidden={section !== page}
                       >
-                        <h2 id={`${id}-${page}`} tabIndex={-1}>
-                          {page === 'usage' ? 'Usage' : 'Vault'}
-                        </h2>
                         {page === 'usage' ? (
-                          <Usage hidden={section !== 'usage'} />
+                          <Usage hidden={section !== 'usage'} titleId={`${id}-usage`} />
                         ) : (
-                          <Vault hidden={section !== 'vault'} />
+                          <>
+                            <h2 id={`${id}-vault`} tabIndex={-1}>
+                              Vault
+                            </h2>
+                            <Vault hidden={section !== 'vault'} />
+                          </>
                         )}
                       </section>
                     ))}
@@ -500,7 +516,7 @@ export function AccountSettings({
                 </section>
               </div>
             </div>
-            {(changes.length > 0 || error) && (
+            {(footerChanges.length > 0 || error) && (
               <footer className="settings-save-bar">
                 <div>
                   {error ? (
@@ -513,14 +529,16 @@ export function AccountSettings({
                       size="sm"
                       onClick={() => {
                         exitAction.current = null;
+                        setLeaving(false);
                         setReview(true);
                       }}
                     >
-                      {changes.length} unsaved {changes.length === 1 ? 'change' : 'changes'}
+                      {footerChanges.length} unsaved{' '}
+                      {footerChanges.length === 1 ? 'change' : 'changes'}
                     </Button>
                   )}
                 </div>
-                {changes.length > 0 && (
+                {footerChanges.length > 0 && (
                   <div className="settings-save-actions">
                     <Button variant="ghost" disabled={busy} onClick={() => discardAll(false)}>
                       Discard
@@ -539,20 +557,21 @@ export function AccountSettings({
               if (!saving) {
                 setReview(next);
                 if (!next) exitAction.current = null;
+                setLeaving(false);
               }
             }}
           >
             <DialogContent className="settings-review-dialog" initialFocus={reviewTitle}>
               <DialogTitle ref={reviewTitle} tabIndex={-1}>
-                {exitAction.current ? 'Save your changes?' : 'Unsaved changes'}
+                {leaving ? 'Save your changes?' : 'Unsaved changes'}
               </DialogTitle>
               <DialogDescription>
-                {exitAction.current
+                {leaving
                   ? 'Review your edits before leaving Settings.'
                   : 'These changes haven’t been saved.'}
               </DialogDescription>
               <dl className="settings-change-list">
-                {changes.map((change, index) => (
+                {(leaving ? changes : footerChanges).map((change, index) => (
                   <div key={`${change.label}-${index}`}>
                     <dt>{change.label}</dt>
                     <dd>
@@ -571,19 +590,16 @@ export function AccountSettings({
                   onClick={() => {
                     setReview(false);
                     exitAction.current = null;
+                    setLeaving(false);
                   }}
                 >
                   Keep editing
                 </Button>
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => discardAll(Boolean(exitAction.current))}
-                >
+                <Button variant="secondary" disabled={busy} onClick={() => discardAll(leaving)}>
                   Discard
                 </Button>
-                <Button disabled={busy} onClick={() => void saveAll(Boolean(exitAction.current))}>
-                  {saving ? 'Saving…' : exitAction.current ? 'Save and continue' : 'Save changes'}
+                <Button disabled={busy} onClick={() => void saveAll(leaving)}>
+                  {saving ? 'Saving…' : leaving ? 'Save and continue' : 'Save changes'}
                 </Button>
               </div>
             </DialogContent>

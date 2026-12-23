@@ -89,18 +89,14 @@
 .settings-category[hidden] {
   display: none;
 }
-.settings-category > h2 {
+.settings-category > h2,
+.settings-page-title {
   margin: 0 0 28px;
   font-size: 24px;
   font-weight: 550;
   line-height: 1.4;
   letter-spacing: -0.65px;
   outline: none;
-}
-.account-settings-body .statement-summary {
-  font-size: var(--text-body);
-  line-height: 1.6;
-  letter-spacing: normal;
 }
 .settings-page {
   position: relative;
@@ -109,19 +105,17 @@
   max-width: none;
   padding: 0;
 }
-.settings-page .vault-doors {
-  grid-template-columns: minmax(0, 560px);
+.settings-scroll:has(.settings-page:not([hidden]) .vault-empty),
+.account-settings-body:has(.settings-page:not([hidden]) .vault-empty),
+.settings-page:not([hidden]):has(.vault-empty),
+.settings-page .vault-page:has(.vault-empty),
+.settings-page .vault-layout:has(.vault-empty) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
-.settings-page .vault-page.is-split .vault-layout {
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  gap: 24px;
-  min-height: 0;
-}
-.settings-page .vault-page.is-split .vault-detail-column {
-  padding-left: 24px;
-}
-.settings-page .vault-page.is-split .vault-hero {
-  padding-right: 88px;
+.settings-page:has(.vault-page.is-detail) > h2 {
+  display: none;
 }
 .settings-page .secondary-heading {
   position: absolute;
@@ -160,47 +154,6 @@
   margin-top: 0;
   border-top: 1px solid var(--color-border-secondary);
 }
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
-  min-height: 64px;
-  padding: 14px 0;
-}
-.setting-row + .setting-row {
-  border-top: 1px solid var(--color-border-secondary);
-}
-.setting-row-text {
-  flex: 1;
-  min-width: 0;
-}
-.setting-row-label {
-  display: block;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.setting-row-description {
-  margin: 2px 0 0;
-  max-width: 560px;
-  color: var(--color-text-tertiary);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.setting-row-control {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  max-width: 60%;
-}
-.setting-row-stacked {
-  min-height: 0;
-  padding-bottom: 12px;
-}
 .account-theme-row {
   flex-direction: column;
   align-items: stretch;
@@ -210,16 +163,6 @@
   flex: 1;
   max-width: none;
   justify-content: stretch;
-}
-.setting-row-description a {
-  display: inline;
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.setting-row-description a:hover {
-  color: var(--link-hover);
-  background: none;
 }
 .account-region > h3,
 .settings-subheading {
@@ -232,9 +175,6 @@
   font-size: 15px;
   font-weight: 550;
   line-height: 1.5;
-}
-.setting-row-control svg {
-  flex: none;
 }
 .account-settings-body .search-picker-trigger {
   width: 260px;
@@ -656,7 +596,8 @@
   .account-settings-body {
     padding: 24px 20px 28px;
   }
-  .settings-category > h2 {
+  .settings-category > h2,
+  .settings-page-title {
     font-size: 21px;
     margin-bottom: 20px;
   }
@@ -668,17 +609,6 @@
   .settings-subheading {
     flex-wrap: wrap;
     gap: 6px;
-  }
-}
-@container account-settings (max-width: 560px) {
-  .setting-row {
-    flex-wrap: wrap;
-    gap: 10px 16px;
-  }
-  .setting-row-control:not(:has(> .switch:only-child)) {
-    flex-basis: 100%;
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 @container account-settings (max-width: 400px) {

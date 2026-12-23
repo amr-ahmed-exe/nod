@@ -11,6 +11,7 @@ import { IntegrationCard } from '../components/integration-card';
 import { SearchPicker } from '../components/search-picker';
 import { Tabs } from '../components/tabs';
 import { Tooltip } from '../components/tooltip';
+import { PageHeader } from '../components/page-title';
 import { AppAccountManager } from '../components/app-account-manager';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { connectionUrl, openSignInWindow, readSetup } from '../lib/connection-url';
@@ -173,7 +174,6 @@ export function Apps({
       ),
   );
   const connected = filtered.filter(hasCurrentAccount);
-  const available = filtered.filter((group) => !hasCurrentAccount(group));
   const connectedCount = groups.filter(hasCurrentAccount).length;
   const hasFilters = Boolean(search || selectedCategories.length);
   const lookup = view === 'all' && !filtered.length && search.length >= 3 ? search : '';
@@ -202,22 +202,22 @@ export function Apps({
   }
   useEffect(() => {
     const target = catalogEnd.current;
-    if (view !== 'all' || !target || visibleCount >= available.length) return;
+    if (view !== 'all' || !target || visibleCount >= filtered.length) return;
     if (typeof IntersectionObserver === 'undefined') {
-      setVisibleCount(available.length);
+      setVisibleCount(filtered.length);
       return;
     }
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         observer.disconnect();
-        setVisibleCount((count) => Math.min(count + 24, available.length));
+        setVisibleCount((count) => Math.min(count + 24, filtered.length));
       },
       { rootMargin: '200px' },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [available.length, visibleCount, query, selectedCategories, view, connections]);
+  }, [filtered.length, visibleCount, query, selectedCategories, view, connections]);
   useEffect(() => {
     const url = new URL(window.location.href);
     const outcome = url.searchParams.get('connection');
@@ -640,11 +640,24 @@ export function Apps({
     );
   }
   return (
-    <div className="content-page secondary-page apps-page" ref={page}>
-      <div className="sr-only" role="status" aria-live="polite">
-        {announcement}
-      </div>
-      <header className="page-heading secondary-heading">
+    <div className="apps-route">
+      <PageHeader path="/apps" large>
+        <SearchField
+          className="page-header-search"
+          inputRef={appSearch}
+          type="search"
+          aria-label="Search apps"
+          placeholder="Search apps"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setVisibleCount(24);
+          }}
+          onClear={() => {
+            setQuery('');
+            setVisibleCount(24);
+          }}
+        />
         <Button
           ref={manualMcpTrigger}
           variant="outline"
@@ -654,387 +667,371 @@ export function Apps({
           <Plus size={16} aria-hidden="true" />
           Connect MCP
         </Button>
-      </header>
-      {configuration && <SetupNotice configuration={configuration} />}
-      {connectedApp && (
-        <Notice kind="success" onDismiss={() => setConnectedApp('')}>
-          {connectedApp} connected.
-          <div className="notice-actions">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                captureAnalytics('app_connection_chat_requested');
-                navigate('/');
-              }}
-            >
-              Open chat
-            </Button>
-          </div>
-        </Notice>
-      )}
-      {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
-      {loadError && (
-        <Notice>
-          {loadError}{' '}
-          {!connections && (
-            <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
-              Retry
-            </Button>
-          )}
-        </Notice>
-      )}
-      {!connections ? (
-        loading ? (
-          <Loading label="Checking apps…" />
-        ) : null
-      ) : (
-        <>
-          <Tabs
-            id={tabsId}
-            panelId={`${tabsId}-panel`}
-            className="apps-views"
-            label="App views"
-            value={view}
-            items={[
-              { value: 'all', label: 'All', count: groups.length },
-              { value: 'connected', label: 'Connected', count: connectedCount },
-            ]}
-            onValueChange={(value) => {
-              selectView(value);
-              setVisibleCount(24);
-            }}
-          />
-          <div className="app-catalog-search">
-            <SearchField
-              inputRef={appSearch}
-              type="search"
-              aria-label="Search apps"
-              placeholder="Search apps"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setVisibleCount(24);
-              }}
-              onClear={() => {
-                setQuery('');
-                setVisibleCount(24);
-              }}
-            />
-            <SearchPicker
-              multiple
-              triggerLabel="Categories"
-              icon={<ListFilter size={16} aria-hidden="true" />}
-              className="app-category-trigger"
-              value={selectedCategories}
-              options={categories.map((value) => ({ value, label: categoryLabel(value) }))}
-              labels={{
-                choose: 'Filter by categories',
-                search: 'Search categories',
-                placeholder: 'Search categories',
-                clear: 'Clear category search',
-                list: 'App categories',
-                empty: 'No matching categories.',
-              }}
-              onChange={(values) => {
-                setSelectedCategories(values);
-                setVisibleCount(24);
-              }}
-            />
-          </div>
-          {selectedCategories.length > 0 && (
-            <div className="app-category-filters" aria-label="Selected categories">
-              {selectedCategories.map((name) => (
-                <Button
-                  key={name}
-                  variant="secondary"
-                  size="sm"
-                  className="app-category-chip"
-                  aria-label={`Remove ${categoryLabel(name)} filter`}
-                  onClick={() => toggleCategory(name)}
-                >
-                  <span>{categoryLabel(name)}</span>
-                  <X size={14} aria-hidden="true" />
-                </Button>
-              ))}
-              <Button variant="ghost" size="sm" onClick={clearCategories}>
-                Clear all
+      </PageHeader>
+      <div className="content-page secondary-page apps-page" ref={page}>
+        <div className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </div>
+        {configuration && <SetupNotice configuration={configuration} />}
+        {connectedApp && (
+          <Notice kind="success" onDismiss={() => setConnectedApp('')}>
+            {connectedApp} connected.
+            <div className="notice-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  captureAnalytics('app_connection_chat_requested');
+                  navigate('/');
+                }}
+              >
+                Open chat
               </Button>
             </div>
-          )}
-          <div
-            className="apps-results"
-            role="tabpanel"
-            id={`${tabsId}-panel`}
-            aria-labelledby={`${tabsId}-${view}`}
-            tabIndex={0}
-          >
-            {view === 'all' && catalogError && (
-              <Notice>
-                More apps could not be loaded. {catalogError}{' '}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={catalogLoading || catalogRefreshing}
-                  onClick={() => void refreshCatalog()}
-                >
-                  Retry
-                </Button>
-              </Notice>
+          </Notice>
+        )}
+        {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
+        {loadError && (
+          <Notice>
+            {loadError}{' '}
+            {!connections && (
+              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
+                Retry
+              </Button>
             )}
-            {connected.length > 0 && (
-              <section className="apps-group" aria-label="Connected apps">
-                {view === 'all' && <h2 id="apps-connected">Connected</h2>}
-                {cards(connected)}
-              </section>
-            )}
-            {view === 'all' && available.length > 0 && (
-              <section className="apps-group" aria-labelledby="apps-available">
-                <h2 id="apps-available">More</h2>
-                {cards(available.slice(0, visibleCount), true)}
-                {available.length > visibleCount && (
-                  <div className="app-catalog-end" ref={catalogEnd} aria-hidden="true" />
-                )}
-              </section>
-            )}
-            {view === 'all' && catalogLoading && !available.length && (
-              <Loading label="Loading more apps…" />
-            )}
-            {view === 'all' && !filtered.length && unavailable.length > 0 && (
-              <section className="apps-group" aria-labelledby="apps-unavailable">
-                <h2 id="apps-unavailable">Not available</h2>
-                <div className="app-grid app-catalog-grid">
-                  {unavailable.map((app) => (
-                    <IntegrationCard
-                      key={app.slug}
-                      id={`app-${app.slug}`}
-                      className="app-card app-card-unavailable"
-                      name={app.name}
-                      logo={<ServiceLogo {...app} />}
-                      description={app.description}
-                      detail={app.unsupportedReason}
-                      actions={
-                        <Tooltip content={app.unsupportedReason}>
-                          <span>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="app-connect"
-                              aria-label={`${app.name} is not available`}
-                              disabled
-                            >
-                              Not available
-                            </Button>
-                          </span>
-                        </Tooltip>
-                      }
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-            {empty && (
-              <div className="apps-empty">
-                <h2>
-                  {hasFilters
-                    ? view === 'connected'
-                      ? 'No connected apps found'
-                      : 'No apps found'
-                    : view === 'connected'
-                      ? 'No connected apps yet'
-                      : 'No apps available'}
-                </h2>
-                <p>
-                  {hasFilters
-                    ? 'Try a different search or clear your filters.'
-                    : view === 'connected'
-                      ? 'Connect your first app to use it with Nod.'
-                      : 'Reload the catalog to check for available apps.'}
-                </p>
-                <Button
-                  variant="outline"
-                  disabled={view === 'all' && !hasFilters && catalogRefreshing}
-                  onClick={() => {
-                    if (hasFilters) {
-                      setQuery('');
-                      clearCategories();
-                      appSearch.current?.focus();
-                    } else if (view === 'connected') {
-                      setView('all');
-                      setVisibleCount(24);
-                      document.getElementById(`${tabsId}-all`)?.focus();
-                    } else {
-                      void refreshCatalog();
-                      appSearch.current?.focus();
-                    }
-                  }}
-                >
-                  {hasFilters
-                    ? selectedCategories.length
-                      ? 'Clear filters'
-                      : 'Clear search'
-                    : view === 'connected'
-                      ? 'Browse apps'
-                      : catalogRefreshing
-                        ? 'Reloading…'
-                        : 'Reload apps'}
+          </Notice>
+        )}
+        {!connections ? (
+          loading ? (
+            <Loading label="Checking apps…" />
+          ) : null
+        ) : (
+          <>
+            <div className="apps-toolbar">
+              <Tabs
+                id={tabsId}
+                panelId={`${tabsId}-panel`}
+                className="apps-views"
+                label="App views"
+                value={view}
+                items={[
+                  { value: 'all', label: 'All', count: groups.length },
+                  { value: 'connected', label: 'Connected', count: connectedCount },
+                ]}
+                onValueChange={(value) => {
+                  selectView(value);
+                  setVisibleCount(24);
+                }}
+              />
+              <SearchPicker
+                multiple
+                triggerLabel="Categories"
+                icon={<ListFilter size={16} aria-hidden="true" />}
+                className="app-category-trigger"
+                value={selectedCategories}
+                options={categories.map((value) => ({ value, label: categoryLabel(value) }))}
+                labels={{
+                  choose: 'Filter by categories',
+                  search: 'Search categories',
+                  placeholder: 'Search categories',
+                  clear: 'Clear category search',
+                  list: 'App categories',
+                  empty: 'No matching categories.',
+                }}
+                onChange={(values) => {
+                  setSelectedCategories(values);
+                  setVisibleCount(24);
+                }}
+              />
+            </div>
+            {selectedCategories.length > 0 && (
+              <div className="app-category-filters" aria-label="Selected categories">
+                {selectedCategories.map((name) => (
+                  <Button
+                    key={name}
+                    variant="secondary"
+                    size="sm"
+                    className="app-category-chip"
+                    aria-label={`Remove ${categoryLabel(name)} filter`}
+                    onClick={() => toggleCategory(name)}
+                  >
+                    <span>{categoryLabel(name)}</span>
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                ))}
+                <Button variant="ghost" size="sm" onClick={clearCategories}>
+                  Clear all
                 </Button>
               </div>
             )}
-            {view === 'all' && !catalogLoading && !catalogError && (
-              <IntegrationCard
-                id="app-connection-help"
-                className="app-connection-help"
-                name="Connect another tool"
-                logo={<MessageCircle aria-hidden="true" />}
-                description="Tell Nod what you use and get help setting it up."
-                actions={
+            <div
+              className="apps-results"
+              role="tabpanel"
+              id={`${tabsId}-panel`}
+              aria-labelledby={`${tabsId}-${view}`}
+              tabIndex={0}
+            >
+              {view === 'all' && catalogError && (
+                <Notice>
+                  More apps could not be loaded. {catalogError}{' '}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={catalogLoading || catalogRefreshing}
+                    onClick={() => void refreshCatalog()}
+                  >
+                    Retry
+                  </Button>
+                </Notice>
+              )}
+              {view === 'connected' && connected.length > 0 && cards(connected)}
+              {view === 'all' && filtered.length > 0 && (
+                <>
+                  {cards(filtered.slice(0, visibleCount), true)}
+                  {filtered.length > visibleCount && (
+                    <div className="app-catalog-end" ref={catalogEnd} aria-hidden="true" />
+                  )}
+                </>
+              )}
+              {view === 'all' && catalogLoading && filtered.every(hasCurrentAccount) && (
+                <Loading label="Loading more apps…" />
+              )}
+              {view === 'all' && !filtered.length && unavailable.length > 0 && (
+                <section className="apps-group" aria-labelledby="apps-unavailable">
+                  <h2 id="apps-unavailable">Not available</h2>
+                  <div className="app-grid app-catalog-grid">
+                    {unavailable.map((app) => (
+                      <IntegrationCard
+                        key={app.slug}
+                        id={`app-${app.slug}`}
+                        className="app-card app-card-unavailable"
+                        name={app.name}
+                        logo={<ServiceLogo {...app} />}
+                        description={app.description}
+                        detail={app.unsupportedReason}
+                        actions={
+                          <Tooltip content={app.unsupportedReason}>
+                            <span>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="app-connect"
+                                aria-label={`${app.name} is not available`}
+                                disabled
+                              >
+                                Not available
+                              </Button>
+                            </span>
+                          </Tooltip>
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+              {empty && (
+                <div className="apps-empty">
+                  <h2>
+                    {hasFilters
+                      ? view === 'connected'
+                        ? 'No connected apps found'
+                        : 'No apps found'
+                      : view === 'connected'
+                        ? 'No connected apps yet'
+                        : 'No apps available'}
+                  </h2>
+                  <p>
+                    {hasFilters
+                      ? 'Try a different search or clear your filters.'
+                      : view === 'connected'
+                        ? 'Connect your first app to use it with Nod.'
+                        : 'Reload the catalog to check for available apps.'}
+                  </p>
                   <Button
                     variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      onAsk(
-                        query.trim()
-                          ? `Help me connect ${query.trim()}. Guide me through setting it up.`
-                          : 'Help me connect a tool. Ask me which tool I want to connect, then guide me through setting it up.',
-                      )
-                    }
+                    disabled={view === 'all' && !hasFilters && catalogRefreshing}
+                    onClick={() => {
+                      if (hasFilters) {
+                        setQuery('');
+                        clearCategories();
+                        appSearch.current?.focus();
+                      } else if (view === 'connected') {
+                        setView('all');
+                        setVisibleCount(24);
+                        document.getElementById(`${tabsId}-all`)?.focus();
+                      } else {
+                        void refreshCatalog();
+                        appSearch.current?.focus();
+                      }
+                    }}
                   >
-                    Ask Nod
+                    {hasFilters
+                      ? selectedCategories.length
+                        ? 'Clear filters'
+                        : 'Clear search'
+                      : view === 'connected'
+                        ? 'Browse apps'
+                        : catalogRefreshing
+                          ? 'Reloading…'
+                          : 'Reload apps'}
                   </Button>
-                }
-              />
-            )}
-          </div>
-        </>
-      )}
-      <Dialog
-        open={Boolean(channelChoice)}
-        onOpenChange={(open) => !open && setChannelChoice(null)}
-      >
-        <DialogContent className="app-connect-dialog">
-          <div className="app-connect-heading">
-            <span className="app-connect-logo" aria-hidden="true">
-              <img src="/logos/whatsapp.svg" alt="" width={36} height={36} />
-            </span>
-            <DialogTitle>Chat with Nod on WhatsApp?</DialogTitle>
-            <DialogDescription>
-              To message Nod from your own WhatsApp, link it in Channels. Here you can instead
-              connect a WhatsApp Business account, so Nod can send messages from that business. It
-              needs a Meta Business account.
-            </DialogDescription>
-          </div>
-          <div className="app-connect-actions">
-            <Button
-              variant="outline"
-              onClick={() => {
-                const connection = channelChoice;
-                setChannelChoice(null);
-                if (connection) void connect(connection, 'apps');
-              }}
-            >
-              Connect a Business account
-            </Button>
-            <Button
-              onClick={() => {
-                analyticsForCurrentSession()('app_connect_clicked', {
-                  entry: 'apps',
-                  result: 'channels',
-                });
-                setChannelChoice(null);
-                navigate('/channels?connect=whatsapp');
-              }}
-            >
-              Open Channels
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-      <AppConnectionDialog
-        signIn={signIn}
-        opening={Boolean(busy)}
-        error={signIn?.error}
-        onClose={closeSignIn}
-        onRetry={() => {
-          if (!signIn) return;
-          const { connection, entry, addAccount } = signIn;
-          closeSignIn();
-          void connect(connection, entry, addAccount, signIn.outcome ? undefined : signIn);
-        }}
-        onOpened={() =>
-          setSignIn((current) =>
-            current && current === signIn ? { ...current, opened: true } : current,
-          )
-        }
-        finalFocus={false}
-        onClosed={() => {
-          if (!managed?.accounts.length) restoreAppFocus();
-        }}
-      />
-      <AppAccountManager
-        group={managed}
-        suspended={Boolean(signIn) || Boolean(discoveryId)}
-        busy={locked}
-        titleRef={manageTitle}
-        onDismissError={() => setError('')}
-        onClose={() => setManageService(null)}
-        onConnect={(account, addAccount) => void connect(account, 'manage', addAccount)}
-        onCheck={check}
-        onDisconnect={disconnect}
-        onRename={managed?.service.canRename ? rename : undefined}
-        onRestoreFocus={restoreAppFocus}
-        onKeyboard={() => {
-          manageKeyboard.current = true;
-        }}
-      />
-      {manualMcp && (
-        <ManualMcpDialog
-          onClose={() => {
-            manualMcpAnalytics.current = null;
-            setManualMcp(false);
+                </div>
+              )}
+              {view === 'all' && !catalogLoading && !catalogError && (
+                <IntegrationCard
+                  id="app-connection-help"
+                  className="app-connection-help"
+                  name="Connect another tool"
+                  logo={<MessageCircle aria-hidden="true" />}
+                  description="Tell Nod what you use and get help setting it up."
+                  actions={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        onAsk(
+                          query.trim()
+                            ? `Help me connect ${query.trim()}. Guide me through setting it up.`
+                            : 'Help me connect a tool. Ask me which tool I want to connect, then guide me through setting it up.',
+                        )
+                      }
+                    >
+                      Ask Nod
+                    </Button>
+                  }
+                />
+              )}
+            </div>
+          </>
+        )}
+        <Dialog
+          open={Boolean(channelChoice)}
+          onOpenChange={(open) => !open && setChannelChoice(null)}
+        >
+          <DialogContent className="app-connect-dialog">
+            <div className="app-connect-heading">
+              <span className="app-connect-logo" aria-hidden="true">
+                <img src="/logos/whatsapp.svg" alt="" width={36} height={36} />
+              </span>
+              <DialogTitle>Chat with Nod on WhatsApp?</DialogTitle>
+              <DialogDescription>
+                To message Nod from your own WhatsApp, link it in Channels. Here you can instead
+                connect a WhatsApp Business account, so Nod can send messages from that business. It
+                needs a Meta Business account.
+              </DialogDescription>
+            </div>
+            <div className="app-connect-actions">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const connection = channelChoice;
+                  setChannelChoice(null);
+                  if (connection) void connect(connection, 'apps');
+                }}
+              >
+                Connect a Business account
+              </Button>
+              <Button
+                onClick={() => {
+                  analyticsForCurrentSession()('app_connect_clicked', {
+                    entry: 'apps',
+                    result: 'channels',
+                  });
+                  setChannelChoice(null);
+                  navigate('/channels?connect=whatsapp');
+                }}
+              >
+                Open Channels
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        <AppConnectionDialog
+          signIn={signIn}
+          opening={Boolean(busy)}
+          error={signIn?.error}
+          onClose={closeSignIn}
+          onRetry={() => {
+            if (!signIn) return;
+            const { connection, entry, addAccount } = signIn;
+            closeSignIn();
+            void connect(connection, entry, addAccount, signIn.outcome ? undefined : signIn);
           }}
-          onCreated={(id) => {
-            manualMcpAnalytics.current?.transfer(id);
-            manualMcpAnalytics.current = null;
-            window.history.pushState(null, '', `/apps?connect=${id}`);
-            dialogService.current = '';
-            setDiscoveryId(id);
-            setManualMcp(false);
-          }}
-          returnFocus={() => manualMcpOrigin.current ?? manualMcpTrigger.current}
-        />
-      )}
-      {discoveryId && (
-        <AppDiscoveryDialog
-          key={discoveryId}
-          id={discoveryId}
-          returnFocus={() =>
-            Array.from(
-              page.current?.querySelectorAll<HTMLButtonElement>(
-                '[data-manage-service],[data-connect-service]',
-              ) ?? [],
-            ).find(
-              (button) =>
-                button.dataset.manageService === dialogService.current ||
-                button.dataset.connectService === dialogService.current,
-            ) ??
-            manualMcpOrigin.current ??
-            manualMcpTrigger.current
+          onOpened={() =>
+            setSignIn((current) =>
+              current && current === signIn ? { ...current, opened: true } : current,
+            )
           }
-          onClose={() => {
-            window.history.replaceState(null, '', '/apps');
-            setDiscoveryId(null);
-            void refresh();
-          }}
-          onConnected={(name) => {
-            window.history.replaceState(null, '', '/apps');
-            setDiscoveryId(null);
-            setConnectedApp(name);
-            void refresh();
-            void refreshCatalog();
+          finalFocus={false}
+          onClosed={() => {
+            if (!managed?.accounts.length) restoreAppFocus();
           }}
         />
-      )}
+        <AppAccountManager
+          group={managed}
+          suspended={Boolean(signIn) || Boolean(discoveryId)}
+          busy={locked}
+          titleRef={manageTitle}
+          onDismissError={() => setError('')}
+          onClose={() => setManageService(null)}
+          onConnect={(account, addAccount) => void connect(account, 'manage', addAccount)}
+          onCheck={check}
+          onDisconnect={disconnect}
+          onRename={managed?.service.canRename ? rename : undefined}
+          onRestoreFocus={restoreAppFocus}
+          onKeyboard={() => {
+            manageKeyboard.current = true;
+          }}
+        />
+        {manualMcp && (
+          <ManualMcpDialog
+            onClose={() => {
+              manualMcpAnalytics.current = null;
+              setManualMcp(false);
+            }}
+            onCreated={(id) => {
+              manualMcpAnalytics.current?.transfer(id);
+              manualMcpAnalytics.current = null;
+              window.history.pushState(null, '', `/apps?connect=${id}`);
+              dialogService.current = '';
+              setDiscoveryId(id);
+              setManualMcp(false);
+            }}
+            returnFocus={() => manualMcpOrigin.current ?? manualMcpTrigger.current}
+          />
+        )}
+        {discoveryId && (
+          <AppDiscoveryDialog
+            key={discoveryId}
+            id={discoveryId}
+            returnFocus={() =>
+              Array.from(
+                page.current?.querySelectorAll<HTMLButtonElement>(
+                  '[data-manage-service],[data-connect-service]',
+                ) ?? [],
+              ).find(
+                (button) =>
+                  button.dataset.manageService === dialogService.current ||
+                  button.dataset.connectService === dialogService.current,
+              ) ??
+              manualMcpOrigin.current ??
+              manualMcpTrigger.current
+            }
+            onClose={() => {
+              window.history.replaceState(null, '', '/apps');
+              setDiscoveryId(null);
+              void refresh();
+            }}
+            onConnected={(name) => {
+              window.history.replaceState(null, '', '/apps');
+              setDiscoveryId(null);
+              setConnectedApp(name);
+              void refresh();
+              void refreshCatalog();
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 }

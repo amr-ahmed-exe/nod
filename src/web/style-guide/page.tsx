@@ -36,7 +36,6 @@ import { SearchPicker } from '../components/search-picker';
 import { TimePicker } from '../components/time-picker';
 import { InlineName } from '../components/inline-name';
 import { SettingRow } from '../components/setting-row';
-import { StatementValue } from '../components/statement-value';
 import { ChoiceBadge } from '../components/choice';
 import { TaskMark } from '../components/task-mark';
 import { StatusIcon, statusLabels } from '../components/turn-status';
@@ -147,7 +146,7 @@ const sections = [
   ['tooltips', 'Tooltip'],
   ['menus', 'ActionMenu'],
   ['dialogs', 'Dialog and AlertDialog'],
-  ['popovers', 'Popover and StatementValue'],
+  ['popovers', 'Popover'],
   ['pickers', 'SearchPicker'],
   ['time', 'TimePicker'],
   ['inline-name', 'InlineName'],
@@ -516,7 +515,6 @@ export function StyleGuide() {
   const [cities, setCities] = useState(['europe/berlin', 'asia/tokyo']);
   const [time, setTime] = useState('09:30');
   const [name, setName] = useState('Research helper');
-  const [period, setPeriod] = useState('every morning');
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme === 'light' ? 'light' : 'dark';
@@ -1121,34 +1119,8 @@ export function StyleGuide() {
           </Grid>
         </Section>
 
-        <Section
-          id="popovers"
-          title="Popover and StatementValue"
-          source="ui.tsx · statement-value.tsx"
-        >
+        <Section id="popovers" title="Popover" source="ui.tsx">
           <Grid>
-            <Cell label="StatementValue" wide>
-              <p className="gallery-statement">
-                Check my inbox{' '}
-                <StatementValue text={period} label="When">
-                  {(close) =>
-                    ['every morning', 'every evening', 'on Fridays'].map((choice) => (
-                      <Button
-                        key={choice}
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setPeriod(choice);
-                          close();
-                        }}
-                      >
-                        {choice}
-                      </Button>
-                    ))
-                  }
-                </StatementValue>
-              </p>
-            </Cell>
             <Cell label="PopoverRoot + PopoverPositioner">
               <PopoverRoot>
                 <Popover.Trigger render={<Button variant="outline" size="sm" />}>
@@ -1270,6 +1242,15 @@ export function StyleGuide() {
         <Section id="setting-row" title="SettingRow" source="setting-row.tsx">
           <div className="gallery-stack">
             <SettingRow label="Label only" />
+            <SettingRow
+              compact
+              label="Compact"
+              description="Keeps a small control beside the text."
+            >
+              <Button variant="ghost" size="sm">
+                View
+              </Button>
+            </SettingRow>
             <SettingRow label="Sounds" description="Play a sound when Nod finishes work.">
               <Switch aria-label="Sounds" checked={switchOn} onCheckedChange={setSwitchOn} />
             </SettingRow>
