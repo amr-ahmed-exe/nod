@@ -36,7 +36,7 @@ import {
   useBrowserRegion,
   usesTwelveHourClock,
 } from '../lib/date-format';
-import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import { currentInterfaceLanguage, uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const clocks: Array<{ value: HourCycle; label: string }> = [
   {
@@ -265,7 +265,7 @@ export function GeneralPreferences({
   const theme = normalizeThemePreference(desktop ? native.settings?.theme : account.theme);
   const themeBusy = desktop ? native.busy || !native.settings : account.saving;
   const region = data ? (localeRegion(data.locale) ?? 'auto') : 'auto';
-  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  const names = new Intl.DisplayNames([currentInterfaceLanguage()], { type: 'region' });
   const regionOptions = [
     {
       value: 'auto',
@@ -275,7 +275,7 @@ export function GeneralPreferences({
     ...[...new Set([region, detected, ...regions])]
       .filter((value) => value !== 'auto')
       .map((value) => ({ value, label: names.of(value) ?? value, keywords: value }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'en')),
+      .sort((a, b) => a.label.localeCompare(b.label, currentInterfaceLanguage())),
   ];
   const format = data ? dateFormatFrom(data) : null;
   return (

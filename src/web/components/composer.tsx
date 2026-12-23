@@ -1,3 +1,4 @@
+import { formatNumber } from '../lib/date-format';
 import {
   Suspense,
   forwardRef,
@@ -1202,7 +1203,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   className={`composer-file${item.state === 'failed' ? ' is-failed' : ''}`}
                   key={item.id}
                 >
-                  <Tooltip content={`${item.name} · ${item.size.toLocaleString()} bytes`}>
+                  <Tooltip
+                    content={uiText('composer.file_size', {
+                      name: item.name,
+                      size: formatNumber(item.size),
+                    })}
+                  >
                     <button
                       type="button"
                       className="composer-file-open"

@@ -1,3 +1,4 @@
+import { formatTime } from '../lib/date-format';
 import { useEffect, useRef, useState } from 'react';
 import { modelHealthKey, type ModelHealth as Health } from '../../shared/model-health';
 import { describeModelHealth, describeModelHealthRule } from '../lib/model-health-text';
@@ -14,8 +15,7 @@ import { LoaderCircle, RefreshCw } from './icons';
 import './model-health.css';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const clock = (iso: string) => formatTime(iso);
 
 function sightLabel(choice: ModelChoice | undefined, sight: ModelSight | undefined) {
   const sees = choice?.vision ?? sight?.sees;

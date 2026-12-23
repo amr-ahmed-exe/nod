@@ -20,7 +20,7 @@ import type {
   SignInModelProvider,
 } from '../../../../shared/models';
 import { describeModelFailure } from '../../../lib/model-quota';
-import { modelKeyError } from '../../../../shared/model-keys';
+import { modelKeyError } from '../../../lib/model-keys';
 import {
   modelProviderInfo,
   modelProviderNames,

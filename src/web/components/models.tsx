@@ -37,7 +37,7 @@ import type {
 } from '../../shared/models';
 import { describeModelFailure } from '../lib/model-quota';
 import { describeModelLoad } from '../lib/model-health-text';
-import { modelKeyError } from '../../shared/model-keys';
+import { modelKeyError } from '../lib/model-keys';
 import { ModelFailureInline } from './model-failure';
 import { appPages } from '../../shared/app-links';
 import {
@@ -308,9 +308,9 @@ export function CloudKeyFields({
       <Field label={uiText('common.api_region')} hint={uiText('models.match_the_region_of_your')}>
         <Select
           className="input"
-          options={Object.entries(openAIRegions).map(([region, label]) => ({
+          options={Object.keys(openAIRegions).map((region) => ({
+            label: uiText(`region.${region}`),
             value: region,
-            label,
           }))}
           value={value.region || 'global'}
           disabled={disabled}

@@ -1,3 +1,4 @@
+import { formatNumber } from '../lib/date-format';
 import { useState } from 'react';
 import {
   changedLines,
@@ -80,7 +81,7 @@ export function SkillBody({
       <summary>
         <span className="memory-skill-file-name">
           <FileCode size={14} aria-hidden="true" />
-          <span translate="no">{label}</span> · {text.length.toLocaleString()}
+          <span translate="no">{label}</span> · {formatNumber(text.length)}
           {'\u00a0'}
           {uiText('common.characters')}
         </span>

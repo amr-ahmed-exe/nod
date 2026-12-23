@@ -1522,5 +1522,20 @@
   "health.slow_calm": "بطيء، والمزوّد مش باين عليه مشغول",
   "health.slow": "بطيء",
   "health.fast": "سريع",
-  "health.normal": "عادي"
+  "health.normal": "عادي",
+  "key.paste_complete": "الصق مفتاح API كامل من المزوّد.",
+  "key.no_spaces": "مفتاح API ما ينفعش يبقى فيه مسافات. الصقه تاني.",
+  "key.wrong_provider": "ده شكله مفتاح {name}. اختار {name} أو اكتب مفتاح {provider}.",
+  "region.global": "عالمي",
+  "region.eu": "أوروبا (EEA وسويسرا)",
+  "region.us": "الولايات المتحدة",
+  "region.au": "أستراليا",
+  "region.ca": "كندا",
+  "region.in": "الهند",
+  "region.jp": "اليابان",
+  "region.sg": "سنغافورة",
+  "region.kr": "كوريا الجنوبية",
+  "region.ae": "الإمارات",
+  "region.gb": "المملكة المتحدة",
+  "composer.file_size": "{name} · {size} بايت"
 }

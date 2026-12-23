@@ -1492,5 +1492,20 @@
   "health.slow_calm": "Slow, and the provider does not look busy",
   "health.slow": "Slow",
   "health.fast": "Fast",
-  "health.normal": "Normal"
+  "health.normal": "Normal",
+  "key.paste_complete": "Paste the complete API key from your provider.",
+  "key.no_spaces": "API keys cannot contain spaces or control characters. Paste the key again.",
+  "key.wrong_provider": "This looks like a key for {name}. Choose {name} or enter a key for {provider}.",
+  "region.global": "Global",
+  "region.eu": "Europe (EEA + Switzerland)",
+  "region.us": "United States",
+  "region.au": "Australia",
+  "region.ca": "Canada",
+  "region.in": "India",
+  "region.jp": "Japan",
+  "region.sg": "Singapore",
+  "region.kr": "South Korea",
+  "region.ae": "United Arab Emirates",
+  "region.gb": "United Kingdom",
+  "composer.file_size": "{name} · {size} bytes"
 }
