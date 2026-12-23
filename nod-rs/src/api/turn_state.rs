@@ -222,7 +222,7 @@ fn failure_cause(tool: &str, result: &ToolExecResult) -> String {
     else {
         return String::new();
     };
-    if matches!(tool, "browser" | "sign_in") {
+    if matches!(tool, "browser" | "browser_run" | "sign_in") {
         return crate::runtime::browser_bridge::known_cause(&error)
             .unwrap_or_default()
             .to_string();

@@ -15,6 +15,7 @@ pub mod bots;
 pub mod browser;
 mod browser_files;
 mod browser_handoff;
+mod browser_run;
 mod browser_texts;
 mod card_text;
 pub mod channels;

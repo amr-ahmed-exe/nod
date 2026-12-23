@@ -39,6 +39,14 @@ For your own account data, such as mail, pull requests or a calendar, Nod uses a
 
 Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
+## Several steps at once
+
+When Nod already knows two or more steps, such as opening a few pages and reading them, it can write a short script and run it in one request, so it waits for the model less often. A script holds at most 20 steps and 60 seconds, and **Stop** ends it.
+
+Every step in a script is checked like a single step. A step that needs a card stops the script there: the steps before it stay done, the card shows that one step, and nothing after it runs. In scheduled work those steps are refused.
+
+The script runs on the desktop app's private computer, so a self-hosted server takes one step at a time. See [Browser scripts](/how-it-works/sandbox-and-browser/#browser-scripts).
+
 ## Hand the browser to you
 
 Some steps only you can do: sign in with a passkey, solve a CAPTCHA, or confirm a code sent to your phone or email. Nod never solves or bypasses a CAPTCHA. When it reaches one, it writes a short plain instruction in the chat, and the chat shows Nod's browser right there. You click and type in it as in any browser. Nod's turn pauses while you do, and **Return to Nod** gives the browser back. Nod then takes a snapshot, checks whether the step worked, and carries on. **Cancel** closes the browser without resuming Nod, and you tell Nod what to do next in chat.

@@ -177,7 +177,7 @@ fn grouped(tool: &str, about: &str, read: Option<bool>) -> Option<&'static str> 
         | "local_files_move"
         | "local_files_trash" => "local",
         "workspace_bash" => "command",
-        "browser" | "sign_in" => "browser",
+        "browser" | "browser_run" | "sign_in" => "browser",
         "bots" | "task" => "setting",
         "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
         "jobs" | "agent_send" => "helper",

@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod background;
 pub mod browser_bridge;
+pub mod browser_run;
 pub mod chrome;
 pub mod confined;
 pub mod errors;
@@ -469,6 +470,13 @@ impl RuntimeManager {
             .ok()
             .and_then(|slot| slot.as_ref().map(|files| files.keys().cloned().collect()))
             .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn has_scripted_browser_for_test(&self) -> bool {
+        self.browser_script
+            .lock()
+            .is_ok_and(|script| script.is_some())
     }
 
     #[cfg(test)]
