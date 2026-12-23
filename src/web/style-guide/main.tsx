@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { interfaceReady } from '../lib/chat-language';
 import { initializeFocusVisibility } from '../lib/focus';
 import '../lib/fonts';
 import '../components/dialog.css';
@@ -13,8 +14,10 @@ import '../components/tooltip.css';
 import { StyleGuide } from './page';
 
 initializeFocusVisibility();
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <StyleGuide />
-  </StrictMode>,
+void interfaceReady.then(() =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <StyleGuide />
+    </StrictMode>,
+  ),
 );

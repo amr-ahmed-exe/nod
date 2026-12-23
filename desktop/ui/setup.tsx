@@ -6,6 +6,7 @@ import { Welcome, WelcomeNote } from '../../src/web/pages/onboarding/steps/welco
 import { OnboardingFrame } from '../../src/web/pages/onboarding/frame';
 import { startupMessage, type StartupStage } from '../../src/shared/desktop-startup';
 import { initializeFocusVisibility } from '../../src/web/lib/focus';
+import { interfaceReady } from '../../src/web/lib/chat-language';
 import {
   normalizeThemeName,
   type AccountTheme as ThemeMode,
@@ -639,4 +640,4 @@ function Setup() {
 }
 
 initializeFocusVisibility();
-createRoot(document.getElementById('root')!).render(<Setup />);
+void interfaceReady.then(() => createRoot(document.getElementById('root')!).render(<Setup />));
