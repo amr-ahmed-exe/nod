@@ -567,7 +567,7 @@ fn commands_help_tasks_stop_and_clear_answer_in_the_owners_language() {
             .texts()
             .last()
             .unwrap()
-            .contains("\u{0627}\u{0628}\u{0639}\u{062a}\u{0644}\u{064a}")
+            .contains("\u{0631}\u{0627}\u{0633}\u{0644}\u{0646}\u{064a}")
     );
 }
 

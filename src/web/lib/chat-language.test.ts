@@ -31,8 +31,8 @@ describe('chat language', () => {
     setChatLanguage('ar');
     expect([1, 2, 3, 11, 100].map((count) => chatText('ar', 'live.minutes', { count }))).toEqual([
       'دقيقة',
-      'دقيقتين',
-      '3 دقايق',
+      'دقيقتان',
+      '3 دقائق',
       '11 دقيقة',
       '100 دقيقة',
     ]);
