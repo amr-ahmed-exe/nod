@@ -352,10 +352,8 @@ export function AccountSettings({
                   aria-labelledby={`${id}-memory`}
                   hidden={section !== 'memory'}
                 >
-                  <h2 id={`${id}-memory`} tabIndex={-1}>
-                    Memory
-                  </h2>
                   <Memory
+                    headingId={`${id}-memory`}
                     onDone={() => requestExit(() => onOpenChange(false))}
                     onOpenSource={source}
                     initialView={

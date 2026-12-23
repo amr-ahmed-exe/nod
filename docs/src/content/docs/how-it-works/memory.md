@@ -17,18 +17,18 @@ Nod keeps memory notes in its PostgreSQL database. A note belongs to one bot and
 | `routines`    | Repeated times or habits                               |
 | `lessons`     | Something Nod should do differently next time          |
 
-Notes start **stated** when you add them. A note the background learner saves from your messages starts **tentative** (mentioned once) and becomes **observed** when a second message repeats it.
+Notes start **stated** when you add them. A note the background learner saves from your messages starts **tentative** (shown as **Not sure**) and becomes **observed** when a second message repeats it.
 
 ## What can write a note
 
 Two things write a note:
 
 - You, in **Settings → Memory**.
-- The background learner, a separate memory model call that runs about every 30 minutes. It reads only your own messages that are at least 10 minutes old, up to 40 at a time. It cites each message by number and a verbatim quote, and the server rejects any note whose quote isn't in a cited message, whose text holds a password, code or card number, or that touches a sensitive topic while **Include sensitive details** is off. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and the suggestion titles Nod offered. It can only change notes it saved itself, never a note you wrote or edited.
+- The background learner, a separate memory model call that runs about every 30 minutes. It reads only your own messages that are at least 10 minutes old, up to 40 at a time. It cites each message by number and a verbatim quote, and the server rejects any note whose quote isn't in a cited message, whose text holds a password, code or card number, or that touches a sensitive topic while **Include sensitive topics** is off. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and the suggestion titles Nod offered. It can only change notes it saved itself, never a note you wrote or edited.
 
 The chat model never writes a note. Its tools `memory_find`, `memory_read` and `history_search` only read, and no tool adds, edits, archives or forgets a note.
 
-Each batch is one model call, and the monthly spending limit is checked first. A failed batch is retried three times, then skipped. The watermark and retry count are stored with the memory settings. A scope with **Save new notes** off is skipped.
+Each batch is one model call, and the monthly spending limit is checked first. A failed batch is retried three times, then skipped. The watermark and retry count are stored with the memory settings. A scope with **Save memories from chats** off is skipped.
 
 When the batch fails only because memory is full, Nod checks for room before it asks the model, so a full memory costs no model call. It keeps the watermark and does not count a retry, so no message is skipped, and it tries again on the next run. Every failed run stores its cause and time, and **Settings → Memory** shows the latest one until a run succeeds.
 
@@ -46,10 +46,10 @@ A note stays until you change it, archive it or forget it.
 
 ## Saving and sensitive notes
 
-**Settings → Memory** has **Save new notes** and **Include sensitive details**.
+**Settings → Memory** has **Save memories from chats** and **Include sensitive topics**.
 
-- **Save new notes** is the switch for new notes. Turning it off hides the add form and stops the background learner for that bot. It doesn't delete existing notes.
-- **Include sensitive details** lets you add a note in a sensitive area, such as health, religion, politics, money or relationships. With it off, Nod doesn't offer those areas and keeps a matching note out of the model context.
+- **Save memories from chats** is the switch for new notes. Turning it off hides the add form and stops the background learner for that bot. It doesn't delete existing notes.
+- **Include sensitive topics** lets you add a note in a sensitive area, such as health, religion, politics, money or relationships. With it off, Nod doesn't offer those areas and keeps a matching note out of the model context.
 
 Both settings belong to the selected bot. The main bot can also see a secondary bot's notes when you open that bot's memory, but the secondary bot cannot see the main bot's notes.
 
