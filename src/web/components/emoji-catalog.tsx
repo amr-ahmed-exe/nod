@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import Picker, { Categories, EmojiStyle, Theme } from 'emoji-picker-react';
 import { Flag, Gamepad2, Heart, Leaf, Lightbulb, Plane, Smile, Utensils } from './icons';
 import { currentTheme, isDarkTheme, subscribeTheme } from '../lib/theme';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const EmojiPicker = (Picker as typeof Picker & { default?: typeof Picker }).default ?? Picker;
 const categoryIcons = {
@@ -23,6 +24,7 @@ export default function EmojiCatalog({
   autoFocus?: boolean;
   skinTones?: boolean;
 }) {
+  useInterfaceLanguage();
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'light' as const);
   return (
     <EmojiPicker
@@ -33,17 +35,17 @@ export default function EmojiCatalog({
       categoryIcons={categoryIcons}
       autoFocusSearch={autoFocus}
       skinTonesDisabled={!skinTones}
-      searchPlaceholder="Search emoji"
+      searchPlaceholder={uiText('emoji.search')}
       previewConfig={{ showPreview: false }}
       categories={[
-        { category: Categories.SMILEYS_PEOPLE, name: 'Smileys and people' },
-        { category: Categories.ANIMALS_NATURE, name: 'Animals and nature' },
-        { category: Categories.FOOD_DRINK, name: 'Food and drink' },
-        { category: Categories.TRAVEL_PLACES, name: 'Travel and places' },
-        { category: Categories.ACTIVITIES, name: 'Activities' },
-        { category: Categories.OBJECTS, name: 'Objects' },
-        { category: Categories.SYMBOLS, name: 'Symbols' },
-        { category: Categories.FLAGS, name: 'Flags' },
+        { category: Categories.SMILEYS_PEOPLE, name: uiText('emoji.smileys') },
+        { category: Categories.ANIMALS_NATURE, name: uiText('emoji.animals') },
+        { category: Categories.FOOD_DRINK, name: uiText('emoji.food') },
+        { category: Categories.TRAVEL_PLACES, name: uiText('emoji.travel') },
+        { category: Categories.ACTIVITIES, name: uiText('emoji.activities') },
+        { category: Categories.OBJECTS, name: uiText('emoji.objects') },
+        { category: Categories.SYMBOLS, name: uiText('emoji.symbols') },
+        { category: Categories.FLAGS, name: uiText('emoji.flags') },
       ]}
       onEmojiClick={(selection) => {
         if (!selection.isCustom)

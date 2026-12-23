@@ -2755,5 +2755,14 @@
   "privacy.loading": "جارٍ تحميل إشعار الخصوصية…",
   "privacy.failed": "تعذّر تحميل إشعار الخصوصية.",
   "privacy.none": "لم يُنشر إشعار خصوصية هنا بعد.",
-  "payment.summary": "{amount} لدى {site} بالبطاقة {card}"
+  "payment.summary": "{amount} لدى {site} بالبطاقة {card}",
+  "emoji.search": "البحث عن رمز تعبيري",
+  "emoji.smileys": "الوجوه والأشخاص",
+  "emoji.animals": "الحيوانات والطبيعة",
+  "emoji.food": "الطعام والشراب",
+  "emoji.travel": "السفر والأماكن",
+  "emoji.activities": "الأنشطة",
+  "emoji.objects": "الأشياء",
+  "emoji.symbols": "الرموز",
+  "emoji.flags": "الأعلام"
 }
