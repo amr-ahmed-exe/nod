@@ -12,6 +12,7 @@ import { AppConnectionDialog, type AppSignIn } from './app-connection-dialog';
 import { ServiceLogo } from './service-logo';
 import { usePrivateEntry } from './private-entry';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const AppDiscoveryDialog = lazy(() =>
   import('./app-discovery-dialog').then((m) => ({ default: m.AppDiscoveryDialog })),
@@ -156,6 +157,7 @@ function SetupAction({
   app?: AppSetupStatus['apps'][number];
   onConnect(href: string, trigger: HTMLButtonElement): void;
 }) {
+  useInterfaceLanguage();
   const Icon = icons[setup];
   const entry = usePrivateEntry();
   if (setup === 'app')
@@ -174,13 +176,13 @@ function SetupAction({
           data-setup={setup}
           className="setup-app-action"
           disabled={app?.available === false}
-          aria-label={`${app?.available === false ? 'Expired' : 'Connect'} ${app?.name ?? label.replace(/^Connect\s+/i, '')}`}
+          aria-label={`${app?.available === false ? uiText('common.expired') : uiText('common.connect_2')} ${app?.name ?? label.replace(/^Connect\s+/i, '')}`}
           onClick={(event) => {
             captureAnalytics('setup_link_clicked', { setup });
             onConnect(href, event.currentTarget);
           }}
         >
-          {app?.available === false ? 'Expired' : 'Connect'}
+          {app?.available === false ? uiText('common.expired') : uiText('common.connect_2')}
         </Button>
       </div>
     );
@@ -218,6 +220,7 @@ export function SetupActions({
 }: {
   actions: { href: string; setup: SetupKind; label: string }[];
 }) {
+  useInterfaceLanguage();
   const { completed, apps, complete } = useAppLinks(
     actions.filter((action) => action.setup === 'app').map((action) => action.href),
   );
@@ -240,7 +243,8 @@ export function SetupActions({
     request.current = null;
     completion.current = undefined;
     window.clearTimeout(timer.current);
-    if (signIn?.outcome === 'connected') setAnnouncement(`${signIn.name} connected.`);
+    if (signIn?.outcome === 'connected')
+      setAnnouncement(uiText('common.connected', { name: signIn.name }));
     setSignIn(undefined);
     setDiscoveryHref(null);
     setOpening(false);
@@ -301,8 +305,8 @@ export function SetupActions({
     try {
       if (popup) {
         popup.opener = null;
-        popup.document.title = 'Connect to Nod';
-        popup.document.body.textContent = 'Preparing secure sign-in…';
+        popup.document.title = uiText('chat.connect_to_nod');
+        popup.document.body.textContent = uiText('chat.preparing_secure_sign_in');
       }
     } catch {}
     const previous = apps.get(href);
@@ -336,7 +340,7 @@ export function SetupActions({
         }
         const app = result.apps.get(href);
         if (!app || app.available === false) {
-          fail(app?.error ?? 'This sign-in link is no longer available. Ask Nod to connect again.');
+          fail(app?.error ?? uiText('chat.this_sign_in_link_is'));
           return;
         }
         if (app.pairingConfirmed === true) {
@@ -350,7 +354,7 @@ export function SetupActions({
         if (!current()) return;
       }
       if (Date.now() >= deadline) {
-        fail('The sign-in link expired. Ask Nod to connect again.');
+        fail(uiText('chat.the_sign_in_link_expired'));
         return;
       }
       timer.current = window.setTimeout(() => void check(), 5000);
@@ -367,7 +371,7 @@ export function SetupActions({
       const app = result.apps.get(href);
       if (!app || app.available === false) {
         popup?.close();
-        fail(app?.error ?? 'This sign-in link could not be opened. Ask Nod to connect again.');
+        fail(app?.error ?? uiText('chat.this_sign_in_link_could'));
         return;
       }
       const pairingConfirmed = app.pairingConfirmed === true;
@@ -430,7 +434,7 @@ export function SetupActions({
     } catch {
       popup?.close();
       if (!current()) return;
-      fail('This sign-in link could not be opened. Ask Nod to connect again.');
+      fail(uiText('chat.this_sign_in_link_could'));
     }
   }
   const pending = actions.filter(
@@ -464,7 +468,7 @@ export function SetupActions({
             id={appLink.exec(discoveryHref)![1]}
             onClose={() => setDiscoveryHref(null)}
             onConnected={(name) => {
-              setAnnouncement(`${name} connected.`);
+              setAnnouncement(uiText('common.connected', { name }));
               complete(discoveryHref);
               setDiscoveryHref(null);
             }}

@@ -1,3 +1,4 @@
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 export function TaskMark({
   status,
   size = 19,
@@ -5,6 +6,7 @@ export function TaskMark({
   status: 'working' | 'needs_you' | 'done';
   size?: number;
 }) {
+  useInterfaceLanguage();
   return (
     <svg
       className="task-mark"
@@ -13,7 +15,13 @@ export function TaskMark({
       width={size}
       height={size}
       role="img"
-      aria-label={status === 'needs_you' ? 'Needs you' : status === 'done' ? 'Done' : 'Working'}
+      aria-label={
+        status === 'needs_you'
+          ? uiText('common.needs_you')
+          : status === 'done'
+            ? uiText('common.done')
+            : uiText('common.working')
+      }
     >
       {status === 'needs_you' ? (
         <>

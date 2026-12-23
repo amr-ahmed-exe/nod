@@ -16,20 +16,22 @@ import { Button } from './ui';
 import { modelOf } from './model-targets';
 import { LoaderCircle, RefreshCw } from './icons';
 import './model-health.css';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function sightLabel(choice: ModelChoice | undefined, sight: ModelSight | undefined) {
   const sees = choice?.vision ?? sight?.sees;
-  if (sees === undefined) return 'Images not checked yet';
-  if (!sees) return 'Text only';
+  if (sees === undefined) return uiText('models.images_not_checked_yet');
+  if (!sees) return uiText('common.text_only');
   return choice?.vision === undefined && sight?.how !== 'listed'
-    ? 'Reads images (tested)'
-    : 'Reads images';
+    ? uiText('models.reads_images_tested')
+    : uiText('common.reads_images');
 }
 
 export function ModelHealthSection() {
+  useInterfaceLanguage();
   const models = useModels();
   const [checking, setChecking] = useState('');
   const data = models.data;
@@ -62,9 +64,9 @@ export function ModelHealthSection() {
     setChecking('');
   }
   return (
-    <section className="model-health" aria-label="Model health">
+    <section className="model-health" aria-label={uiText('common.model_health')}>
       <div className="model-section-heading">
-        <h3>Model health</h3>
+        <h3>{uiText('common.model_health')}</h3>
       </div>
       <ul className="model-health-list">
         {rows.map((row, index) => {
@@ -79,7 +81,7 @@ export function ModelHealthSection() {
               <div className="model-health-identity">
                 <strong>{choice?.name ?? row.modelId}</strong>
                 <span>
-                  {index === 0 ? 'Chat model' : `Backup ${index}`}
+                  {index === 0 ? uiText('common.chat_model') : uiText('common.backup', { index })}
                   {connection ? ` · ${modelProviderNames[connection.provider]}` : ''}
                 </span>
                 <span>{sightLabel(choice, data.sight?.[key])}</span>
@@ -100,7 +102,7 @@ export function ModelHealthSection() {
                 variant="ghost"
                 size="sm"
                 disabled={models.busy || Boolean(checking)}
-                aria-label={`Check ${choice?.name ?? row.modelId} now`}
+                aria-label={uiText('models.check_now', { modelId: choice?.name ?? row.modelId })}
                 onClick={() => void check(row)}
               >
                 {checking === key ? (
@@ -108,23 +110,17 @@ export function ModelHealthSection() {
                 ) : (
                   <RefreshCw size={14} aria-hidden="true" />
                 )}
-                {checking === key ? 'Checking…' : 'Check now'}
+                {checking === key ? uiText('common.checking_2') : uiText('common.check_now')}
               </Button>
             </li>
           );
         })}
       </ul>
       {rows.length === 1 && (
-        <p className="model-health-note">
-          No backup model is chosen, so if this one is at capacity Nod can’t move to another. Add
-          one above.
-        </p>
+        <p className="model-health-note">{uiText('models.no_backup_model_is_chosen')}</p>
       )}
       <p className="model-health-note">{describeModelHealthRule(data.healthRule)}</p>
-      <p className="model-health-note">
-        Check now sends one tiny request, and a tiny test picture when Nod doesn’t know yet if the
-        model reads pictures. It only runs when you click it.
-      </p>
+      <p className="model-health-note">{uiText('models.check_now_sends_one_tiny')}</p>
     </section>
   );
 }
