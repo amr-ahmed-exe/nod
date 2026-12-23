@@ -15,7 +15,7 @@ export function ChoiceBadge({
   children?: ReactNode;
 }) {
   return (
-    <span className="choice-card-badge" data-on={on || undefined} aria-hidden="true">
+    <span className="choice-card-badge" dir="ltr" data-on={on || undefined} aria-hidden="true">
       {children ?? (index === undefined ? null : String.fromCharCode(65 + index))}
     </span>
   );

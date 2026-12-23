@@ -1,0 +1,35 @@
+.browser-panel {
+  width: var(--browser-panel-width);
+}
+:is(.chat-route, .bot-chat-route):has(.browser-panel) {
+  --browser-panel-width: clamp(320px, 40vw, 560px);
+}
+:is(.chat-route, .bot-chat-route):has(.browser-panel) > .chat-top {
+  inset-inline-end: calc(var(--browser-panel-width) + 16px);
+}
+.browser-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+.browser-panel-body .live-line-current {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.browser-panel-body .browser-handoff {
+  margin: 0;
+}
+.browser-panel-body .browser-handoff-bar {
+  flex-wrap: wrap;
+}
+.browser-panel-body .browser-handoff-bar > span {
+  order: -1;
+  flex-basis: 100%;
+}
+.browser-panel-body .browser-handoff-actions:last-child {
+  margin-inline-start: auto;
+}

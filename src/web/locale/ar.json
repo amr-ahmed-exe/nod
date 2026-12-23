@@ -82,6 +82,7 @@
   "handoff.return": "إعادة المهمة إلى Nod",
   "handoff.returning": "جارٍ الإعادة…",
   "handoff.larger": "متصفح Nod مفتوح في عرض أكبر.",
+  "handoff.beside": "متصفح Nod مفتوح بجانب المحادثة.",
   "setup.runtime_preparing": "جارٍ تجهيز الكمبيوتر الخاص في الخلفية",
   "setup.runtime_left": {
     "one": "بقيت نحو دقيقة",

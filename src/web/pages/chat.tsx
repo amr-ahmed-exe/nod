@@ -1,4 +1,7 @@
 import { Tooltip } from '../components/tooltip';
+import { HandoffDock } from '../components/handoff-dock';
+import { useBrowserPanel } from '../hooks/use-browser-panel';
+import { usePhone } from '../hooks/use-phone';
 const ResetChat = lazy(() =>
   import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
 );
@@ -24,12 +27,16 @@ import {
   Check,
   CornerUpLeft,
   LoaderCircle,
+  Monitor,
   Play,
   Repeat,
   Route,
 } from '../components/common-icons';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 
+const BrowserPanel = lazy(() =>
+  import('../components/browser-panel').then((m) => ({ default: m.BrowserPanel })),
+);
 const TraceDrawer = lazy(() =>
   import('../components/trace-drawer').then((m) => ({ default: m.TraceDrawer })),
 );
@@ -266,7 +273,9 @@ function Working({
   writing = false,
   quiet = true,
   sentAt,
+  action,
 }: {
+  action?: ReactNode;
   sentAt?: number;
   bot?: Bot;
   items?: Activity[];
@@ -315,6 +324,7 @@ function Working({
             {receipt}
           </span>
         )}
+        {thinking && action}
       </div>
     </div>
   );
@@ -3174,6 +3184,18 @@ export function Chat({
       interfaceLanguage,
     ],
   );
+  const phone = usePhone();
+  const browserPanel = useBrowserPanel({
+    enabled: visible && !phone,
+    threadId,
+    turns: state.turns,
+    activity: connected ? live : [],
+  });
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const handoffDock = useMemo(
+    () => (dock && browserPanel.handoff ? { turnId: browserPanel.handoff, element: dock } : null),
+    [dock, browserPanel.handoff],
+  );
   async function stop() {
     if (stopping) return;
     const captureAnalytics = analyticsForCurrentSession();
@@ -3191,6 +3213,7 @@ export function Chat({
       if (threadRef.current === stoppedThread) setStopping(false);
     }
   }
+  const traceShown = tracing && !browserPanel.open;
   const chatActions = (
     <>
       <ChatTools
@@ -3200,14 +3223,32 @@ export function Chat({
         enabled={visible}
         botId={chat?.id}
       />
-      {turnTraces && (
-        <Tooltip content={tracing ? uiText('common.hide_2') : uiText('common.show_4')}>
+      {browserPanel.available && (
+        <Tooltip content={uiText(browserPanel.open ? 'browser.hide_panel' : 'browser.show_panel')}>
           <Button
             variant="ghost"
             size="icon"
-            aria-label={tracing ? uiText('common.hide_2') : uiText('common.show_4')}
-            aria-pressed={tracing}
-            onClick={() => toggleTrace(!tracing)}
+            aria-label={uiText(browserPanel.open ? 'browser.hide_panel' : 'browser.show_panel')}
+            aria-pressed={browserPanel.open}
+            aria-controls="browser-panel"
+            data-browser-toggle
+            onClick={browserPanel.open ? browserPanel.close : browserPanel.show}
+          >
+            <Monitor size={16} />
+          </Button>
+        </Tooltip>
+      )}
+      {turnTraces && (
+        <Tooltip content={traceShown ? uiText('common.hide_2') : uiText('common.show_4')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={traceShown ? uiText('common.hide_2') : uiText('common.show_4')}
+            aria-pressed={traceShown}
+            onClick={() => {
+              browserPanel.close();
+              toggleTrace(!traceShown);
+            }}
           >
             <Route size={16} />
           </Button>
@@ -3232,10 +3273,29 @@ export function Chat({
         className="chat-page"
         files={files}
         aside={
-          tracing && (
+          browserPanel.open ? (
             <Suspense fallback={null}>
-              <TraceDrawer changed={state.turns} onClose={() => toggleTrace(false)} />
+              <BrowserPanel
+                browser={browserPanel.browser}
+                handoff={Boolean(browserPanel.handoff)}
+                activity={connected ? live.find((item) => !item.background) : undefined}
+                working={working || Boolean(browserPanel.handoff)}
+                stopping={stopping}
+                focus={browserPanel.focus}
+                onDock={setDock}
+                onStop={() => void stop()}
+                onClose={() => {
+                  browserPanel.close();
+                  document.querySelector<HTMLElement>('[data-browser-toggle]')?.focus();
+                }}
+              />
             </Suspense>
+          ) : (
+            tracing && (
+              <Suspense fallback={null}>
+                <TraceDrawer changed={state.turns} onClose={() => toggleTrace(false)} />
+              </Suspense>
+            )
           )
         }
       >
@@ -3352,34 +3412,36 @@ export function Chat({
               aria-live="polite"
               aria-relevant="additions"
             >
-              {[
-                ...persistedMessageElements,
-                ...streamingMessages.map((message, index) => {
-                  const previous =
-                    index === 0 ? visiblePersistedMessages.at(-1) : streamingMessages[index - 1];
-                  return (
-                    <Fragment key={message.streamId ?? message.id}>
-                      {(!previous ||
-                        !isSameDay(previous.createdAt, message.createdAt, dateFormat)) && (
-                        <div className="day-divider">
-                          <span>{formatDayLabel(message.createdAt, dateFormat)}</span>
-                        </div>
-                      )}
-                      <MemoizedMessageRow
-                        key="row"
-                        message={message}
-                        speakerName={chat?.name}
-                        answersDisabled={sending || !state.configuration.llmReady || welcoming}
-                        handoffPaused={spendingPaused}
-                        connectedAppIds={connectedAppIds}
-                        streaming
-                        grouped={messagesAreGrouped(previous, message, dateFormat)}
-                        actionsRef={messageRowActionsRef}
-                      />
-                    </Fragment>
-                  );
-                }),
-              ]}
+              <HandoffDock.Provider value={handoffDock}>
+                {[
+                  ...persistedMessageElements,
+                  ...streamingMessages.map((message, index) => {
+                    const previous =
+                      index === 0 ? visiblePersistedMessages.at(-1) : streamingMessages[index - 1];
+                    return (
+                      <Fragment key={message.streamId ?? message.id}>
+                        {(!previous ||
+                          !isSameDay(previous.createdAt, message.createdAt, dateFormat)) && (
+                          <div className="day-divider">
+                            <span>{formatDayLabel(message.createdAt, dateFormat)}</span>
+                          </div>
+                        )}
+                        <MemoizedMessageRow
+                          key="row"
+                          message={message}
+                          speakerName={chat?.name}
+                          answersDisabled={sending || !state.configuration.llmReady || welcoming}
+                          handoffPaused={spendingPaused}
+                          connectedAppIds={connectedAppIds}
+                          streaming
+                          grouped={messagesAreGrouped(previous, message, dateFormat)}
+                          actionsRef={messageRowActionsRef}
+                        />
+                      </Fragment>
+                    );
+                  }),
+                ]}
+              </HandoffDock.Provider>
               <LivePlanBlock
                 current={chatWork?.plan}
                 waiting={visibleMessages.some(
@@ -3398,6 +3460,20 @@ export function Chat({
                   items={connected ? (holding && finishing ? [finishing, ...live] : live) : []}
                   sending={sending}
                   sentAt={sentAt?.at}
+                  action={
+                    browserPanel.available &&
+                    !browserPanel.open && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="working-browser"
+                        aria-controls="browser-panel"
+                        onClick={browserPanel.show}
+                      >
+                        {uiText('tasks.open_browser')}
+                      </Button>
+                    )
+                  }
                   writing={Boolean(streamEntries.length) && finishing?.doing !== 'tool'}
                   quiet={!streamEntries.length}
                   tasks={openTasks}

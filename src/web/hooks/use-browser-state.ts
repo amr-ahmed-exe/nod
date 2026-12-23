@@ -4,13 +4,18 @@ import { api, errorMessage } from '../lib/api';
 
 type BrowserState = { currentBrowser: CurrentBrowser | null };
 
-export function useBrowserState() {
+export function useBrowserState(enabled = true) {
   const [data, setData] = useState<BrowserState | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      if (document.hidden) {
+        timer = setTimeout(() => void refresh(), 2500);
+        return;
+      }
       try {
         const next = await api<BrowserState>('/api/browser', { signal: controller.signal });
         if (!controller.signal.aborted) {
@@ -31,7 +36,7 @@ export function useBrowserState() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, []);
+  }, [enabled]);
   function browserStopped(browserId: string) {
     setData((current) =>
       current?.currentBrowser?.browserId === browserId
