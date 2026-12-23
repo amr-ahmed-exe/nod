@@ -4094,7 +4094,10 @@ where
     if limited_prompt.is_some() {
         tools.clear();
     }
-    let kept_tools = super::tool_search::kept(store, thread);
+    let mut kept_tools = super::tool_search::kept(store, thread);
+    if super::cli_delegate::asked_for(&plain_prompt) {
+        kept_tools.push(super::cli_delegate::NAME.to_string());
+    }
     let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();

@@ -208,6 +208,7 @@
   "approval.browser.summary": "Nod asks to run one browser step on {page}. Allow once runs this exact action; it does not retry if the page changed.",
   "approval.cli.title": "Delegate a job to {tool}",
   "approval.cli.summary": "The task below is sent to {service}. {tool} works in this folder with its own permissions. Allow once runs it one time and never retries it.",
+  "cli.words": "delegat|opencode|open code|antigravity",
   "cli.working": "{tool} is working on this computer",
   "approval.chrome.open": "Open a page in your signed-in Chrome",
   "approval.chrome.navigate": "Go to a page in your signed-in Chrome",

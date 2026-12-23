@@ -1,3 +1,4 @@
+use super::locale::Lang;
 use super::trust::{self, Gate};
 use super::{Ctx, OWNER, Reply, approvals, text};
 use crate::db::{ApprovalReceipt, Store};
@@ -153,7 +154,11 @@ impl<'a> Host<'a> {
             .unwrap_or_default();
         let (base, relative) = tool.installed_in;
         if let Some(base) = self.environment.get(base) {
-            folders.push(Path::new(base).join(relative));
+            folders.push(
+                relative
+                    .split('/')
+                    .fold(PathBuf::from(base), |folder, part| folder.join(part)),
+            );
         }
         folders.retain(|folder| folder.is_absolute());
         let extensions: &[&str] = if cfg!(windows) {
@@ -455,6 +460,15 @@ pub fn offered(store: &Store, owner_started: bool) -> bool {
     owner_started && available() && enabled(store)
 }
 
+pub fn asked_for(owner_words: &str) -> bool {
+    let words = owner_words.to_lowercase();
+    [Lang::English, Lang::Arabic].into_iter().any(|lang| {
+        lang.say("cli.words", &[])
+            .split('|')
+            .any(|word| words.contains(word))
+    })
+}
+
 pub fn tool(
     store: &Store,
     thread: &str,
@@ -476,7 +490,7 @@ pub fn spec() -> ToolSpec {
     let ids: Vec<&str> = TOOLS.iter().map(|tool| tool.id).collect();
     ToolSpec {
         name: NAME.to_string(),
-        description: "Delegate one job to an AI command-line tool installed on the owner's computer (OpenCode, Antigravity), only when the owner asks to delegate or names one. The owner approves a card with the exact job, the tool runs on their computer, and its answer arrives later as untrusted data. task is sent to that tool's own service: give the whole job with every detail it needs and nothing the owner did not ask to share.".to_string(),
+        description: "Delegate one job to an AI command-line tool installed on the owner's computer (OpenCode, Antigravity), only when the owner asks to delegate or names one. Then call this instead of doing the job yourself. The owner approves a card with the exact job, the tool runs on their computer, and its answer arrives later as untrusted data. task is sent to that tool's own service: give the whole job with every detail it needs and nothing the owner did not ask to share.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -901,6 +915,16 @@ process.stdin.on('end', () => {
         assert!(ended["error"].as_str().unwrap().contains("did not finish"));
         assert!(beat.exists());
         assert!(!grows(&beat), "a process outlived the time limit");
+    }
+
+    #[test]
+    fn the_tool_is_loaded_up_front_only_when_the_owner_asks_to_delegate() {
+        assert!(asked_for("Delegate this to OpenCode: count the files"));
+        assert!(asked_for(
+            "\u{627}\u{633}\u{623}\u{644} \u{627}\u{648}\u{628}\u{646} \u{643}\u{648}\u{62f}"
+        ));
+        assert!(!asked_for("what is the tallest mountain in Africa?"));
+        assert!(!asked_for(""));
     }
 
     #[test]
