@@ -610,3 +610,256 @@ pub(super) fn complete_responses_round<E: FnMut(StreamEvent<'_>)>(
     out.usage.model_ms = began.elapsed().as_millis() as u64;
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chatgpt::fake::{OpenAi, Request};
+
+    fn sse(events: &[Value]) -> String {
+        events
+            .iter()
+            .map(|event| {
+                let kind = event["type"].as_str().unwrap_or_default();
+                format!("event: {kind}\ndata: {event}\n\n")
+            })
+            .collect()
+    }
+
+    fn added(index: u64, item: Value) -> Value {
+        json!({ "type": "response.output_item.added", "output_index": index, "item": item })
+    }
+
+    fn done(index: u64, item: Value) -> Value {
+        json!({ "type": "response.output_item.done", "output_index": index, "item": item })
+    }
+
+    fn delta(kind: &str, index: u64, text: &str) -> Value {
+        json!({ "type": kind, "output_index": index, "delta": text })
+    }
+
+    fn completed(input: u64, output: u64, cached: u64) -> Value {
+        json!({ "type": "response.completed", "response": {
+            "status": "completed",
+            "usage": {
+                "input_tokens": input,
+                "output_tokens": output,
+                "input_tokens_details": { "cached_tokens": cached }
+            }
+        } })
+    }
+
+    fn recorded(request: &Request) -> (u16, String) {
+        let answered = request.body.contains("function_call_output");
+        let events = if answered {
+            vec![
+                added(0, json!({ "type": "message", "id": "msg_2" })),
+                delta("response.output_text.delta", 0, "It is noon."),
+                done(
+                    0,
+                    json!({ "type": "message", "id": "msg_2", "content": [
+                        { "type": "output_text", "text": "It is noon." }
+                    ] }),
+                ),
+                completed(20, 4, 0),
+            ]
+        } else {
+            let reasoning = json!({
+                "type": "reasoning",
+                "id": "rs_1",
+                "summary": [{ "type": "summary_text", "text": "Check the clock." }],
+                "encrypted_content": "sealed"
+            });
+            let call = json!({
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "clock",
+                "arguments": "{\"zone\":\"utc\"}"
+            });
+            vec![
+                json!({ "type": "response.created", "response": { "id": "resp_1" } }),
+                added(
+                    0,
+                    json!({ "type": "reasoning", "id": "rs_1", "summary": [] }),
+                ),
+                delta(
+                    "response.reasoning_summary_text.delta",
+                    0,
+                    "Check the clock.",
+                ),
+                done(0, reasoning),
+                added(1, json!({ "type": "message", "id": "msg_1" })),
+                delta("response.output_text.delta", 1, "Looking. "),
+                done(
+                    1,
+                    json!({ "type": "message", "id": "msg_1", "phase": "commentary", "content": [
+                        { "type": "output_text", "text": "Looking. " }
+                    ] }),
+                ),
+                added(
+                    2,
+                    json!({ "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "clock", "arguments": "" }),
+                ),
+                delta("response.function_call_arguments.delta", 2, "{\"zone\":"),
+                delta("response.function_call_arguments.delta", 2, "\"utc\"}"),
+                done(2, call),
+                completed(100, 30, 40),
+            ]
+        };
+        (200, sse(&events))
+    }
+
+    fn run(
+        openai: &OpenAi,
+        effort: Option<&str>,
+        spent: &mut Vec<RoundUsage>,
+        calls: &mut Vec<String>,
+    ) -> CandidateResult {
+        let token = || Ok("fixture-access-token".to_string());
+        run_openai_tool_loop(
+            "openai",
+            &openai.service.resource,
+            "gpt-6.1-sol",
+            "",
+            Some("thread-1"),
+            Some(&token),
+            &[
+                ("system".to_string(), "Be brief.".to_string()),
+                ("user".to_string(), "What time is it?".to_string()),
+            ],
+            &[ToolSpec {
+                name: "clock".to_string(),
+                description: "Reads the time".to_string(),
+                parameters: json!({ "type": "object", "properties": {} }),
+            }],
+            3,
+            &mut |_| {},
+            &mut |requests: &[ToolCallRequest]| {
+                requests
+                    .iter()
+                    .map(|request| {
+                        calls.push(format!("{} {}", request.name, request.arguments));
+                        ToolExecResult {
+                            content: "12:00".to_string(),
+                            is_error: false,
+                        }
+                    })
+                    .collect()
+            },
+            &|| false,
+            RoundLimits {
+                effort: effort.unwrap_or_default(),
+                window: 0,
+                patience: None,
+                pause: &|_| None,
+                followup: &|_| None,
+                added: NO_TOOLS,
+            },
+            spent,
+        )
+    }
+
+    #[test]
+    fn a_streamed_tool_round_replays_its_items_and_counts_usage() {
+        let openai = OpenAi::start(recorded);
+        let (mut spent, mut calls) = (Vec::new(), Vec::new());
+        let result = run(&openai, Some("medium"), &mut spent, &mut calls)
+            .ok()
+            .unwrap();
+        assert!(result.text.ends_with("It is noon."), "{}", result.text);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].starts_with("clock ") && calls[0].contains("utc"));
+        assert_eq!(spent[0].input, 60);
+        assert_eq!(spent[0].cache_read, 40);
+        assert_eq!(spent[0].output, 30);
+
+        let sent = openai.requests("/v1/responses");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].authorization, "Bearer fixture-access-token");
+        let first: Value = serde_json::from_str(&sent[0].body).unwrap();
+        assert_eq!(first["store"], false);
+        assert_eq!(first["stream"], true);
+        assert_eq!(first["reasoning"]["effort"], "medium");
+        assert_eq!(first["include"][0], "reasoning.encrypted_content");
+        assert_eq!(first["input"][0]["role"], "developer");
+        assert_eq!(first["input"][1]["content"][0]["type"], "input_text");
+        assert_eq!(first["tools"][0]["name"], "clock");
+        for unsupported in ["max_output_tokens", "temperature", "messages"] {
+            assert!(first.get(unsupported).is_none(), "{unsupported}");
+        }
+        let second: Value = serde_json::from_str(&sent[1].body).unwrap();
+        let input = second["input"].as_array().unwrap();
+        let kinds: Vec<&str> = input[2..]
+            .iter()
+            .map(|item| item["type"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "reasoning",
+                "message",
+                "function_call",
+                "function_call_output"
+            ]
+        );
+        assert_eq!(input[2]["encrypted_content"], "sealed");
+        assert!(input[2].get("done").is_none());
+        assert_eq!(input[3]["phase"], "commentary");
+        assert_eq!(input[4]["call_id"], "call_1");
+        assert_eq!(input[5]["call_id"], "call_1");
+        assert_eq!(input[5]["output"], "12:00");
+    }
+
+    #[test]
+    fn a_refused_request_keeps_openai_reason_and_hides_the_token() {
+        let openai = OpenAi::start(|_| {
+            let error = json!({ "error": {
+                "message": "Limit reached for fixture-access-token",
+                "code": "subscription_sharing_usage_limit_exceeded"
+            } });
+            (403, error.to_string())
+        });
+        let error = run(&openai, None, &mut Vec::new(), &mut Vec::new())
+            .err()
+            .unwrap();
+        assert!(error.message.contains("HTTP 403"), "{}", error.message);
+        assert!(
+            error
+                .message
+                .contains("subscription_sharing_usage_limit_exceeded")
+        );
+        assert!(error.message.contains(CHATGPT_USAGE_URL));
+        assert!(!error.message.contains("fixture-access-token"));
+    }
+
+    #[test]
+    fn only_a_completed_response_counts_as_an_answer() {
+        for (events, reason) in [
+            (
+                vec![added(0, json!({ "type": "message", "id": "m" }))],
+                ENDED_EARLY,
+            ),
+            (
+                vec![json!({ "type": "response.failed", "response": { "error": {
+                    "code": "subscription_sharing_usage_unavailable", "message": "Try later."
+                } } })],
+                "subscription_sharing_usage_unavailable: Try later.",
+            ),
+            (
+                vec![json!({ "type": "response.incomplete", "response": {
+                    "status": "incomplete",
+                    "incomplete_details": { "reason": "content_filter" }
+                } })],
+                "Response incomplete: content_filter",
+            ),
+        ] {
+            let body = sse(&events);
+            let openai = OpenAi::start(move |_| (200, body.clone()));
+            let error = run(&openai, None, &mut Vec::new(), &mut Vec::new())
+                .err()
+                .unwrap();
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+    }
+}

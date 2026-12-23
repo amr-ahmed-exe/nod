@@ -622,3 +622,226 @@ pub fn refresh(ctx: &Ctx, id: &str) -> Reply {
     ctx.refresh();
     reply
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chatgpt::fake::{OpenAi, token};
+
+    const TOKEN_PATH: &str = "/api/accounts/oauth/token";
+
+    struct Nod {
+        store: Arc<Store>,
+        live: Arc<Live>,
+        runtime: Arc<crate::runtime::RuntimeManager>,
+    }
+
+    impl Nod {
+        fn new() -> Self {
+            let live = Arc::new(Live::default());
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            store.set_setting(
+                "models",
+                &json!({
+                    "connections": [{
+                        "id": "local",
+                        "provider": "compatible",
+                        "status": "connected",
+                        "models": [{ "id": "m", "efforts": ["off"] }]
+                    }],
+                    "selection": { "connectionId": "local", "modelId": "m", "effort": "off" }
+                }),
+            );
+            Self {
+                store,
+                runtime: crate::runtime::RuntimeManager::new(Arc::clone(&live)),
+                live,
+            }
+        }
+
+        fn call(&self, method: &'static str, path: &str, body: Value) -> Reply {
+            crate::api::account::handle(&Ctx {
+                method,
+                path,
+                query: &HashMap::new(),
+                body_bytes: &[],
+                body,
+                content_type: "application/json",
+                store: &self.store,
+                live: &self.live,
+                runtime: &self.runtime,
+                owner: crate::api::OWNER,
+            })
+            .unwrap()
+        }
+
+        fn sign_in(&self, body: Value) -> (String, url::Url) {
+            let reply = self.call("POST", "/api/models/oauth", body);
+            assert_eq!(reply.status, 200, "{}", reply.body);
+            let url = Url::parse(reply.body["url"].as_str().unwrap()).unwrap();
+            let redirect = url
+                .query_pairs()
+                .find(|(name, _)| name == "redirect_uri")
+                .unwrap()
+                .1
+                .into_owned();
+            (
+                reply.body["attempt"].as_str().unwrap().to_string(),
+                Url::parse(&redirect).unwrap(),
+            )
+        }
+
+        fn status_of(&self, attempt: &str) -> Value {
+            let path = format!("/api/models/oauth/status/{attempt}");
+            self.call("GET", &path, Value::Null).body
+        }
+
+        fn connect(&self) -> String {
+            let (attempt, redirect) = self.sign_in(json!({ "provider": "openai" }));
+            let pasted = format!("{redirect}?state={attempt}&code=c&client_id=fixture-client");
+            let reply = self.call(
+                "POST",
+                "/api/models/oauth/complete",
+                json!({ "url": pasted }),
+            );
+            assert_eq!(reply.status, 200, "{}", reply.body);
+            assert_eq!(self.status_of(&attempt)["status"], "connected");
+            std::net::TcpStream::connect(("127.0.0.1", redirect.port().unwrap())).unwrap_err();
+            self.plan()["id"].as_str().unwrap().to_string()
+        }
+
+        fn plan(&self) -> Value {
+            crate::api::models_state(&self.store)["connections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|connection| is_plan_connection(connection))
+                .cloned()
+                .unwrap_or(Value::Null)
+        }
+
+        fn expire(&self, id: &str) {
+            let mut credential = read_credential(&self.store, id).unwrap();
+            credential.expires = 1;
+            write_credential(&self.store, id, &credential).unwrap();
+        }
+    }
+
+    fn openai(refresh: (u16, &'static str)) -> OpenAi {
+        let openai = OpenAi::start(move |request| {
+            if request.path == "/v1/models" {
+                let models = json!({ "models": [{ "slug": "gpt-6.1-sol" }] });
+                return (200, models.to_string());
+            }
+            if request.form("grant_type") == "refresh_token" {
+                std::thread::sleep(Duration::from_millis(200));
+                return match refresh {
+                    (200, access) => (200, token(access, "rotated-refresh", None)),
+                    (status, body) => (status, body.to_string()),
+                };
+            }
+            (
+                200,
+                token("fixture-access-token", "fixture-refresh", Some("valid")),
+            )
+        });
+        chatgpt::use_service(openai.service.clone());
+        openai
+    }
+
+    #[test]
+    fn a_pasted_callback_connects_the_plan_and_no_token_leaves_the_server() {
+        let _openai = openai((200, "unused"));
+        let nod = Nod::new();
+        let id = nod.connect();
+        let plan = nod.plan();
+        assert_eq!(plan["status"], "connected");
+        assert_eq!(plan["label"], "owner@example.test");
+        assert_eq!(plan["models"][0]["id"], "gpt-6.1-sol");
+        let id_token = crate::chatgpt::fake::fixtures()["valid"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let seen = format!(
+            "{}{}{}",
+            nod.store.setting("models").unwrap(),
+            nod.store.setting(SIGN_INS_SETTING).unwrap(),
+            models_view(&nod.store)
+        );
+        for secret in ["fixture-access-token", "fixture-refresh", id_token.as_str()] {
+            assert!(!seen.contains(secret), "{secret}");
+        }
+        assert_eq!(nod.connect(), id);
+
+        let path = format!("/api/models/connections/{id}");
+        assert_eq!(nod.call("DELETE", &path, Value::Null).status, 200);
+        assert!(read_credential(&nod.store, &id).is_err());
+    }
+
+    #[test]
+    fn two_requests_refresh_an_expired_token_once() {
+        let openai = openai((200, "next-access"));
+        let nod = Nod::new();
+        let id = nod.connect();
+        nod.expire(&id);
+        std::thread::scope(|scope| {
+            let service = openai.service.clone();
+            let other = scope.spawn(|| {
+                chatgpt::use_service(service);
+                access(&nod.store, &id)
+            });
+            assert_eq!(access(&nod.store, &id).unwrap(), "next-access");
+            assert_eq!(other.join().unwrap().unwrap(), "next-access");
+        });
+        let refreshes = openai
+            .requests(TOKEN_PATH)
+            .iter()
+            .filter(|request| request.form("grant_type") == "refresh_token")
+            .count();
+        assert_eq!(refreshes, 1);
+        assert_eq!(
+            read_credential(&nod.store, &id).unwrap().refresh,
+            "rotated-refresh"
+        );
+    }
+
+    #[test]
+    fn a_refused_refresh_marks_the_connection_until_the_owner_signs_in_again() {
+        let openai = openai((401, r#"{"error":"invalid_grant"}"#));
+        let nod = Nod::new();
+        let id = nod.connect();
+        nod.expire(&id);
+        assert!(access(&nod.store, &id).unwrap_err().requires_reconnect);
+        assert_eq!(nod.plan()["status"], "reconnect");
+        assert_eq!(nod.plan()["issue"]["reason"], RECONNECT_CHATGPT);
+        let asked = openai.requests(TOKEN_PATH).len();
+        assert!(access(&nod.store, &id).unwrap_err().requires_reconnect);
+        assert_eq!(openai.requests(TOKEN_PATH).len(), asked);
+        nod.sign_in(json!({ "provider": "openai", "connectionId": id }));
+    }
+
+    #[test]
+    fn a_new_or_canceled_sign_in_closes_the_pending_one() {
+        let _openai = openai((200, "unused"));
+        let nod = Nod::new();
+        let closed = |redirect: &Url| {
+            std::net::TcpStream::connect(("127.0.0.1", redirect.port().unwrap())).is_err()
+        };
+        let (first, first_redirect) = nod.sign_in(json!({ "provider": "openai" }));
+        let (second, second_redirect) = nod.sign_in(json!({ "provider": "openai" }));
+        assert!(closed(&first_redirect));
+        assert_eq!(nod.status_of(&first)["status"], "failed");
+        assert_eq!(nod.status_of(&second)["status"], "waiting");
+        let stale = format!("{first_redirect}?state={first}&code=c&client_id=fixture-client");
+        let reply = nod.call(
+            "POST",
+            "/api/models/oauth/complete",
+            json!({ "url": stale }),
+        );
+        assert_eq!(reply.status, 400);
+        let path = format!("/api/models/oauth/{second}");
+        assert_eq!(nod.call("DELETE", &path, Value::Null).status, 200);
+        assert!(closed(&second_redirect));
+        assert!(nod.plan().is_null());
+    }
+}

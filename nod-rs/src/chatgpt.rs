@@ -36,9 +36,14 @@ pub struct Service {
 
 impl Default for Service {
     fn default() -> Self {
+        let (auth, resource) = if cfg!(test) {
+            ("http://127.0.0.1:9", "http://127.0.0.1:9/v1")
+        } else {
+            (ISSUER, RESOURCE)
+        };
         Self {
-            auth: ISSUER.to_string(),
-            resource: RESOURCE.to_string(),
+            auth: auth.to_string(),
+            resource: resource.to_string(),
             port: CALLBACK_PORT,
             nonce: None,
         }
@@ -872,4 +877,407 @@ pub fn catalog(
         )
     })?;
     Ok(chatgpt_choices(&data))
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::Service;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
+    use tiny_http::{Response, Server, StatusCode};
+
+    pub(crate) fn fixtures() -> Value {
+        serde_json::from_str(include_str!("chatgpt/sign_in_fixtures.json")).unwrap()
+    }
+
+    pub(crate) fn token(access: &str, refresh: &str, id_token: Option<&str>) -> String {
+        let mut body = json!({
+            "access_token": access,
+            "refresh_token": refresh,
+            "expires_in": 3600,
+            "scope": "openid chatgpt.tokens.use.direct"
+        });
+        if let Some(name) = id_token {
+            body["id_token"] = fixtures()[name].clone();
+        }
+        body.to_string()
+    }
+
+    #[derive(Clone)]
+    pub(crate) struct Request {
+        pub path: String,
+        pub authorization: String,
+        pub body: String,
+    }
+
+    impl Request {
+        pub fn form(&self, name: &str) -> String {
+            url::form_urlencoded::parse(self.body.as_bytes())
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default()
+        }
+    }
+
+    pub(crate) struct OpenAi {
+        server: Arc<Server>,
+        seen: Arc<Mutex<Vec<Request>>>,
+        pub service: Service,
+    }
+
+    impl OpenAi {
+        pub fn start(answer: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static) -> Self {
+            let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+            let port = server.server_addr().to_ip().unwrap().port();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let (listening, log) = (Arc::clone(&server), Arc::clone(&seen));
+            std::thread::spawn(move || {
+                for mut request in listening.incoming_requests() {
+                    let mut body = String::new();
+                    let _ = request.as_reader().read_to_string(&mut body);
+                    let held = Request {
+                        path: request.url().to_string(),
+                        authorization: request
+                            .headers()
+                            .iter()
+                            .find(|header| header.field.equiv("Authorization"))
+                            .map(|header| header.value.to_string())
+                            .unwrap_or_default(),
+                        body,
+                    };
+                    log.lock().unwrap().push(held.clone());
+                    let (status, reply) = if held.path == "/.well-known/jwks.json" {
+                        (200, fixtures()["jwks"].to_string())
+                    } else {
+                        answer(&held)
+                    };
+                    let _ = request
+                        .respond(Response::from_string(reply).with_status_code(StatusCode(status)));
+                }
+            });
+            let base = format!("http://127.0.0.1:{port}");
+            Self {
+                server,
+                seen,
+                service: Service {
+                    auth: base.clone(),
+                    resource: format!("{base}/v1"),
+                    port: 0,
+                    nonce: Some("fixture-nonce".to_string()),
+                },
+            }
+        }
+
+        pub fn requests(&self, path: &str) -> Vec<Request> {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| request.path == path)
+                .cloned()
+                .collect()
+        }
+    }
+
+    impl Drop for OpenAi {
+        fn drop(&mut self) {
+            self.server.unblock();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::{OpenAi, token};
+    use super::*;
+    use std::collections::HashMap;
+
+    const TOKEN_PATH: &str = "/api/accounts/oauth/token";
+
+    fn saved() -> ChatGptCredential {
+        ChatGptCredential {
+            access: "fixture-access-token".to_string(),
+            refresh: "fixture-refresh".to_string(),
+            expires: 1,
+            account_id: "fixture-owner".to_string(),
+            client_id: "fixture-client".to_string(),
+            id_token: "fixture-id-token".to_string(),
+            email: Some("owner@example.test".to_string()),
+        }
+    }
+
+    struct Started {
+        flow: SignIn,
+        cancel: Arc<AtomicBool>,
+        query: HashMap<String, String>,
+    }
+
+    impl Started {
+        fn new(service: &Service, previous: Option<&ChatGptCredential>) -> Self {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flow = sign_in(
+                service.clone(),
+                Arc::clone(&cancel),
+                "6f1c2f4e-3b8a-4d2e-9c51-0a7e2b9d4f10",
+                previous,
+            )
+            .unwrap();
+            let url = Url::parse(&flow.url).unwrap();
+            assert_eq!(url.host_str(), Some("auth.openai.com"));
+            assert_eq!(url.path(), "/api/accounts/authorize");
+            let query = url.query_pairs().into_owned().collect();
+            Self {
+                flow,
+                cancel,
+                query,
+            }
+        }
+
+        fn callback(&self, extra: &str) -> String {
+            format!(
+                "{}?state={}{extra}",
+                self.query["redirect_uri"], self.query["state"]
+            )
+        }
+
+        fn outcome(&self) -> Result<ChatGptCredential, ModelAuthError> {
+            self.flow
+                .result
+                .recv_timeout(Duration::from_secs(20))
+                .unwrap()
+        }
+
+        fn closed(&self) -> bool {
+            let url = Url::parse(&self.query["redirect_uri"]).unwrap();
+            TcpStream::connect(("127.0.0.1", url.port().unwrap())).is_err()
+        }
+    }
+
+    fn status_of(address: &str) -> u16 {
+        match ureq::get(address).call() {
+            Ok(response) => response.status(),
+            Err(ureq::Error::Status(status, _)) => status,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn a_sign_in_refuses_other_callbacks_then_finishes_once_and_closes() {
+        let openai =
+            OpenAi::start(|_| (200, token("fresh-access", "fresh-refresh", Some("valid"))));
+        let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = occupied.local_addr().unwrap().port();
+        let started = Started::new(
+            &Service {
+                port: taken,
+                ..openai.service.clone()
+            },
+            None,
+        );
+        assert_eq!(started.query["client_id"], "dynamic_agent_client");
+        assert_eq!(started.query["agent_name_hint"], "Nod");
+        assert_eq!(started.query["code_challenge_method"], "S256");
+        assert_eq!(started.query["resource"], RESOURCE);
+        assert!(started.query["scope"].contains(PLAN_SCOPE));
+        let redirect = Url::parse(&started.query["redirect_uri"]).unwrap();
+        assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+        assert_ne!(redirect.port(), Some(taken));
+
+        let wrong_state = format!("{redirect}?state=wrong&code=c&client_id=fixture-client");
+        assert_eq!(status_of(&wrong_state), 400);
+        let complete = started.flow.completer();
+        let good = started.callback("&code=fixture-code&client_id=fixture-client");
+        for bad in [
+            wrong_state,
+            good.replace("127.0.0.1", "localhost"),
+            good.replace("/auth/callback", "/other"),
+            format!("{good}&state=second"),
+            format!("{good}#fragment"),
+            format!("{good}&code=second"),
+            started.callback("&code=fixture-code"),
+            started.callback("&code=fixture-code&client_id=dynamic_agent_client"),
+            started.callback("&error=access_denied&code=fixture-code"),
+        ] {
+            assert!(complete(&Url::parse(&bad).unwrap()).is_err(), "{bad}");
+        }
+        assert!(openai.requests(TOKEN_PATH).is_empty());
+
+        assert_eq!(status_of(&good), 200);
+        let credential = started.outcome().unwrap();
+        assert_eq!(credential.access, "fresh-access");
+        assert_eq!(credential.account_id, "fixture-owner");
+        assert_eq!(credential.client_id, "fixture-client");
+        assert_eq!(credential.email.as_deref(), Some("owner@example.test"));
+        assert!(complete(&Url::parse(&good).unwrap()).is_err());
+        assert!(started.closed());
+
+        let exchanges = openai.requests(TOKEN_PATH);
+        assert_eq!(exchanges.len(), 1);
+        assert_eq!(exchanges[0].form("grant_type"), "authorization_code");
+        assert_eq!(exchanges[0].form("resource"), RESOURCE);
+        assert_eq!(exchanges[0].form("redirect_uri"), redirect.as_str());
+        assert_eq!(
+            base64url_encode(&Sha256::digest(
+                exchanges[0].form("code_verifier").as_bytes()
+            )),
+            started.query["code_challenge"]
+        );
+    }
+
+    #[test]
+    fn a_pasted_callback_reconnects_only_the_same_account() {
+        for (id_token, expected) in [("valid", None), ("otherAccount", Some("different ChatGPT"))] {
+            let openai = OpenAi::start(move |_| (200, token("a", "r", Some(id_token))));
+            let started = Started::new(&openai.service, Some(&saved()));
+            assert_eq!(started.query["client_id"], "fixture-client");
+            assert_eq!(started.query["id_token_hint"], "fixture-id-token");
+            assert_eq!(started.query["login_hint"], "owner@example.test");
+            assert!(!started.query.contains_key("agent_name_hint"));
+            let complete = started.flow.completer();
+            let other = started.callback("&code=c&client_id=another-client");
+            assert!(complete(&Url::parse(&other).unwrap()).is_err());
+            complete(&Url::parse(&started.callback("&code=c")).unwrap()).unwrap();
+            match (started.outcome(), expected) {
+                (Ok(credential), None) => assert_eq!(credential.client_id, "fixture-client"),
+                (Err(error), Some(reason)) => assert!(error.message.contains(reason)),
+                (outcome, _) => panic!("{outcome:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_rejected_exchange_keeps_its_reason_and_no_token() {
+        let scopeless = json!({
+            "access_token": "scopeless-access",
+            "refresh_token": "scopeless-refresh",
+            "expires_in": 3600,
+            "scope": "openid"
+        })
+        .to_string();
+        let with = |name: &str| token("a", "r", Some(name));
+        for (status, body, reason) in [
+            (200, scopeless, "Allow Nod to use your ChatGPT plan"),
+            (
+                400,
+                r#"{"error":"invalid_grant"}"#.to_string(),
+                "Plus or Pro",
+            ),
+            (429, String::new(), "didn’t finish"),
+            (200, with("wrongNonce"), "didn’t finish"),
+            (200, with("wrongAudience"), "didn’t finish"),
+            (200, with("expired"), "didn’t finish"),
+            (200, token("a", "r", None), "didn’t finish"),
+        ] {
+            let openai = OpenAi::start(move |_| (status, body.clone()));
+            let started = Started::new(&openai.service, None);
+            let good = started.callback("&code=c&client_id=fixture-client");
+            assert_eq!(status_of(&good), 400);
+            let error = started.outcome().unwrap_err();
+            assert!(error.message.contains(reason), "{}", error.message);
+            assert!(!error.message.contains("scopeless"));
+            assert!(started.closed());
+        }
+    }
+
+    #[test]
+    fn canceling_or_declining_closes_the_listener() {
+        let openai = OpenAi::start(|_| (500, String::new()));
+        let canceled = Started::new(&openai.service, None);
+        canceled.cancel.store(true, Ordering::SeqCst);
+        assert!(canceled.outcome().unwrap_err().message.contains("canceled"));
+        assert!(canceled.closed());
+
+        let declined = Started::new(&openai.service, None);
+        assert_eq!(status_of(&declined.callback("&error=access_denied")), 400);
+        assert!(declined.outcome().unwrap_err().message.contains("canceled"));
+        assert!(declined.closed());
+        assert!(openai.requests(TOKEN_PATH).is_empty());
+    }
+
+    #[test]
+    fn refresh_rotates_tokens_and_asks_to_reconnect_only_when_refused() {
+        let openai = OpenAi::start(|_| (200, token("next-access", "next-refresh", None)));
+        let next = refresh(&openai.service, &saved()).unwrap();
+        assert_eq!(next.access, "next-access");
+        assert_eq!(next.refresh, "next-refresh");
+        assert_eq!(next.client_id, "fixture-client");
+        assert_eq!(next.id_token, "fixture-id-token");
+        assert!(next.expires > now_ms());
+        let sent = &openai.requests(TOKEN_PATH)[0];
+        assert_eq!(sent.form("grant_type"), "refresh_token");
+        assert_eq!(sent.form("refresh_token"), "fixture-refresh");
+        assert_eq!(sent.form("client_id"), "fixture-client");
+
+        for (status, reconnect) in [
+            (400, true),
+            (401, true),
+            (403, true),
+            (429, false),
+            (500, false),
+            (503, false),
+        ] {
+            let openai =
+                OpenAi::start(move |_| (status, r#"{"error":"invalid_grant"}"#.to_string()));
+            let error = refresh(&openai.service, &saved()).unwrap_err();
+            assert_eq!(error.requires_reconnect, reconnect, "{status}");
+        }
+        let offline = Service {
+            auth: "http://127.0.0.1:9".to_string(),
+            ..openai.service.clone()
+        };
+        assert!(!refresh(&offline, &saved()).unwrap_err().requires_reconnect);
+        let mut unnamed = saved().to_json();
+        unnamed.as_object_mut().unwrap().remove("clientId");
+        assert!(chatgpt_credential(&unnamed).unwrap_err().requires_reconnect);
+    }
+
+    #[test]
+    fn the_model_list_keeps_listed_models_and_shows_why_it_was_refused() {
+        let openai = OpenAi::start(|_| {
+            let models = json!({ "models": [
+                { "slug": "gpt-6.1-sol", "display_name": "GPT Sol", "visibility": "list" },
+                { "slug": "gpt-6.1-hidden", "visibility": "hide" },
+                { "slug": "text-embedding-3-large", "visibility": "list" }
+            ] });
+            (200, models.to_string())
+        });
+        let models = catalog(&openai.service, &saved()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6.1-sol");
+        assert_eq!(models[0].name, "GPT Sol");
+        assert_eq!(models[0].efforts, ["low", "medium", "high"]);
+        assert_eq!(
+            openai.requests("/v1/models")[0].authorization,
+            "Bearer fixture-access-token"
+        );
+
+        let refusing = OpenAi::start(|_| {
+            let error = json!({ "error": {
+                "message": "This account cannot share its plan. fixture-access-token",
+                "code": "subscription_sharing_user_not_eligible"
+            } });
+            (403, error.to_string())
+        });
+        let error = catalog(&refusing.service, &saved()).unwrap_err();
+        assert!(error.message.contains("HTTP 403"));
+        assert!(
+            error
+                .message
+                .contains("subscription_sharing_user_not_eligible")
+        );
+        assert!(
+            error
+                .message
+                .contains("This account cannot share its plan.")
+        );
+        assert!(!error.message.contains("fixture-access-token"));
+        assert!(!error.requires_reconnect);
+
+        let expired = OpenAi::start(|_| (401, String::new()));
+        assert!(
+            catalog(&expired.service, &saved())
+                .unwrap_err()
+                .requires_reconnect
+        );
+    }
 }
