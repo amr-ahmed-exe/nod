@@ -53,6 +53,9 @@ pub fn hide_console(#[allow(unused_variables)] command: &mut Command) {
 pub struct ProcessTree(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
+unsafe impl Send for ProcessTree {}
+
+#[cfg(windows)]
 impl ProcessTree {
     pub fn around(child: &std::process::Child) -> std::io::Result<Self> {
         use std::os::windows::io::AsRawHandle;

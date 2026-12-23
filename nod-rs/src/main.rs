@@ -14,6 +14,7 @@ mod llm;
 mod model_facts;
 mod model_stream;
 mod multipart;
+mod opencode;
 mod prices;
 mod rate_gate;
 mod realtime_speech;

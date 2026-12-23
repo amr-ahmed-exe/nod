@@ -105,6 +105,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     if method == "POST" && path == "/api/models/endpoints" {
         return Some(model_endpoint(ctx));
     }
+    if method == "POST" && path == "/api/models/opencode" {
+        return Some(opencode_connect(ctx));
+    }
     if method == "PUT" && path == "/api/models/selection" {
         return Some(model_selection(ctx));
     }
@@ -418,6 +421,49 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     Reply::ok(models_view(ctx.store))
 }
 
+fn opencode_choices() -> Result<(Vec<crate::llm::ModelChoiceMeta>, Vec<Value>), String> {
+    Ok(crate::opencode::models()?
+        .into_iter()
+        .map(|(model, keeps_data)| {
+            let mut choice = model_choice_json(&model);
+            if keeps_data {
+                choice["keepsData"] = json!(true);
+            }
+            (model, choice)
+        })
+        .unzip())
+}
+
+fn opencode_connect(ctx: &Ctx) -> Reply {
+    let (models, choices) = match opencode_choices() {
+        Ok(listed) => listed,
+        Err(error) => return Reply::error(502, error),
+    };
+    let mut state = super::models_state(ctx.store);
+    let mut connections = state["connections"].as_array().cloned().unwrap_or_default();
+    let existing = connections
+        .iter()
+        .position(|item| text(item, "provider") == crate::opencode::PROVIDER);
+    let connection_id = existing.map_or_else(uuid, |at| text(&connections[at], "id"));
+    let connection = json!({
+        "id": connection_id,
+        "provider": crate::opencode::PROVIDER,
+        "method": "program",
+        "label": "OpenCode",
+        "status": "connected",
+        "models": choices,
+        "managed": false
+    });
+    match existing {
+        Some(at) => connections[at] = connection,
+        None => connections.push(connection),
+    }
+    state["connections"] = Value::Array(connections);
+    save_connected(ctx, &mut state, &connection_id, &models);
+    ctx.refresh();
+    Reply::ok(models_view(ctx.store))
+}
+
 fn valid_clock_time(value: &str) -> bool {
     let mut parts = value.split(':');
     match (parts.next(), parts.next(), parts.next()) {
@@ -525,6 +571,10 @@ fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
         .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
 }
 
+fn chat_only(state: &Value, selection: &Value) -> Option<String> {
+    crate::opencode::chosen(state, selection).then(|| crate::opencode::ONLY_MAIN.to_string())
+}
+
 fn unknown_choice(state: &Value, selection: &Value) -> Option<String> {
     let connection_id = text(selection, "connectionId");
     let model_id = text(selection, "modelId");
@@ -594,7 +644,7 @@ fn model_routes(ctx: &Ctx) -> Reply {
         state["routes"] = json!({});
     }
     let route = ctx.body.get("route").cloned().unwrap_or(Value::Null);
-    if let Some(reason) = cannot_chat(&state, &route) {
+    if let Some(reason) = cannot_chat(&state, &route).or_else(|| chat_only(&state, &route)) {
         return Reply::error(400, reason);
     }
     state["routes"][lane.as_str()] = route;
@@ -662,7 +712,7 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(reason) = cannot_chat(&state, item) {
+        if let Some(reason) = cannot_chat(&state, item).or_else(|| chat_only(&state, item)) {
             return Reply::error(400, reason);
         }
         if seen.insert(format!("{conn_id}:{model_id}")) {
@@ -700,6 +750,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
     match (ctx.method, action) {
         ("DELETE", None) => {
             super::chatgpt_plan::forget(ctx.store, &id);
+            if text(&connection, "provider") == crate::opencode::PROVIDER {
+                crate::opencode::close();
+            }
             let kept: Vec<Value> = connections
                 .into_iter()
                 .filter(|item| item.get("id").and_then(Value::as_str) != Some(id.as_str()))
@@ -726,6 +779,9 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
             save_models(ctx, &state)
         }
         ("PUT", Some("pricing")) => model_pricing(ctx, state, &connection),
+        ("POST", Some("refresh")) if text(&connection, "provider") == crate::opencode::PROVIDER => {
+            opencode_connect(ctx)
+        }
         ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
             super::claude_plan::refresh(ctx, &id, &connection)
         }

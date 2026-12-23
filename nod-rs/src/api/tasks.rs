@@ -663,7 +663,9 @@ fn available(store: &Store, choice: &Value) -> bool {
     else {
         return false;
     };
-    if text(connection, "status") != "connected" {
+    if text(connection, "status") != "connected"
+        || text(connection, "provider") == crate::opencode::PROVIDER
+    {
         return false;
     }
     let model_id = text(choice, "modelId");

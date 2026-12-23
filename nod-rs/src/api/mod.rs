@@ -93,7 +93,7 @@ mod totp;
 pub mod traces;
 pub mod trust;
 mod turn_pause;
-mod turn_state;
+pub(crate) mod turn_state;
 pub mod usage;
 pub mod vault;
 pub mod vault_key;
@@ -491,6 +491,7 @@ pub fn models_view(store: &Store) -> Value {
     redact_models(&mut state);
     model_check::overlay(&mut state);
     model_health::overlay(store, &mut state);
+    state["openCode"] = json!(crate::opencode::available());
     if let Some(note) = shared_limit_note(store) {
         state["limitNote"] = Value::String(note);
     }

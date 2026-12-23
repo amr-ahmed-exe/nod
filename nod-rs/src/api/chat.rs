@@ -4106,6 +4106,18 @@ where
         super::ego_browser::augment(&mut tools);
         kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
     }
+    let program_chat = (ego_owner
+        && bot_id == bots::MAIN_BOT_ID
+        && super::browser_handoff::in_app_turn(store, turn_id)
+        && !bots::is_room_thread(store, thread))
+    .then_some(crate::opencode::Chat { store, thread });
+    if program_chat.is_some()
+        && super::selected_model_override(store, primary_override).is_some_and(|(connection, _)| {
+            connection["provider"] == json!(crate::opencode::PROVIDER)
+        })
+    {
+        kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
+    }
     let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();
@@ -5209,6 +5221,7 @@ where
             },
             &remind,
             &|| lean.added(),
+            program_chat.as_ref(),
         )
     });
     let outcome = match outcome {
@@ -8428,6 +8441,58 @@ mod tests {
             last.contains("Action 3 (click) and the code after it did not run."),
             "{last}"
         );
+    }
+
+    #[test]
+    fn opencode_browser_steps_wait_on_the_same_card_and_never_run_in_a_schedule() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        let live = Arc::new(Live::default());
+        let (_runtime, acted) = scripted_browser(&live);
+        store
+            .put(
+                "turns",
+                "program-turn",
+                &json!({ "id": "program-turn", "threadId": "program-chat", "status": "running" }),
+            )
+            .unwrap();
+        let message = "tool browser {\"action\":\"click\",\"selector\":\"@e1\"}";
+        let run = |is_schedule_run: bool| {
+            run_agent_with_tools(
+                &store,
+                &live,
+                "program-turn",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                !is_schedule_run,
+                is_schedule_run,
+                message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            )
+        };
+
+        let asked = run(false).unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            asked.outcome.text.contains("approval"),
+            "{}",
+            asked.outcome.text
+        );
+        assert!(acted.lock().unwrap().is_empty());
+        let cards = store.all("approvals");
+        assert_eq!(cards.len(), 1, "{}", asked.outcome.text);
+        assert_eq!(text(&cards[0], "kind"), "browser_click");
+
+        let refused = run(true).err().expect("a schedule never reaches OpenCode");
+        assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
+        assert!(acted.lock().unwrap().is_empty());
     }
 
     #[test]
