@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { interfaceReady } from './chat-language';
 import {
   commandText,
   filterCommands,
@@ -6,6 +7,8 @@ import {
   slashCommands,
   visibleCommands,
 } from './slash-commands';
+
+beforeAll(() => interfaceReady);
 
 const skills = {
   builtInSkills: [

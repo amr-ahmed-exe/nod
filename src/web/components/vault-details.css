@@ -16,7 +16,7 @@
   min-height: 58px;
   padding: 8px 12px;
   border-radius: var(--control-radius);
-  text-align: left;
+  text-align: start;
   white-space: normal;
 }
 .vault-item-icon {
@@ -94,7 +94,7 @@
 .vault-bar-actions {
   display: flex;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .vault-hero {
   display: grid;
@@ -220,7 +220,7 @@
   height: 32px;
 }
 .vault-inset .vault-detail-actions {
-  margin-right: -8px;
+  margin-inline-end: -8px;
 }
 .vault-secret-empty {
   flex: 1;
@@ -255,7 +255,7 @@
   padding: 24px;
 }
 .vault-confirm > h2 {
-  padding-right: 24px;
+  padding-inline-end: 24px;
   font-size: var(--text-body);
 }
 .vault-confirm > p {
@@ -350,7 +350,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
 }
 button.vault-use {
   cursor: pointer;

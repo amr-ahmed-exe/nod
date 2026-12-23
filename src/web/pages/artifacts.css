@@ -23,7 +23,7 @@
   margin-bottom: 24px;
 }
 .artifacts-types {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 .artifacts-toolbar-divider {
   width: 1px;
@@ -128,12 +128,12 @@
 .artifacts-card-open {
   display: grid;
   width: 100%;
-  text-align: left;
+  text-align: start;
 }
 .artifacts-card-menu,
 .artifacts-card-action {
   position: absolute;
-  right: 8px;
+  inset-inline-end: 8px;
   bottom: 10px;
   opacity: 0;
   transition: opacity 120ms var(--ease-enter);
@@ -154,7 +154,8 @@
 .artifacts-card-details {
   display: grid;
   gap: 4px;
-  padding: 12px 48px 12px 12px;
+  padding-block: 12px;
+  padding-inline: 12px 48px;
 }
 .artifacts-card-title {
   overflow: hidden;
@@ -183,8 +184,8 @@
 .artifacts-grid.is-list > li + li::before {
   position: absolute;
   top: 0;
-  right: 0;
-  left: 0;
+  inset-inline-end: 0;
+  inset-inline-start: 0;
   height: 1px;
   background: var(--color-border-secondary);
   content: '';
@@ -206,7 +207,8 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 14px;
-  padding: 14px 56px 14px 8px;
+  padding-block: 14px;
+  padding-inline: 8px 56px;
 }
 .artifacts-grid.is-list .artifacts-card-details {
   gap: 2px;
@@ -214,7 +216,7 @@
 }
 .artifacts-grid.is-list .artifacts-card-menu,
 .artifacts-grid.is-list .artifacts-card-action {
-  right: 12px;
+  inset-inline-end: 12px;
   top: 50%;
   bottom: auto;
   translate: 0 -50%;
@@ -235,7 +237,8 @@
   display: grid;
   gap: 4px;
   margin: 0 0 8px;
-  padding: 0 12px 0 14px;
+  padding-block: 0;
+  padding-inline: 14px 12px;
   color: var(--color-text-secondary);
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
@@ -255,7 +258,7 @@
 .pages-history li > div {
   display: flex;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .pages-history li[aria-current] {
   color: var(--color-text);
@@ -276,7 +279,7 @@
 .artifacts-workspace > .artifact-drawer:not(.is-overlay) {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   box-shadow: var(--shadow-menu);
 }

@@ -6,6 +6,7 @@ import { BotAvatar } from './bot-avatar';
 import { Checkbox } from './check-controls';
 import { Plus } from './common-icons';
 import { Button, DialogContent, DialogDescription, DialogTitle, Field, Input, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function NewRoomDialog({
   bots,
@@ -16,6 +17,7 @@ export function NewRoomDialog({
   onCreated(id: string): void;
   onClose(): void;
 }) {
+  useInterfaceLanguage();
   const [name, setName] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -23,11 +25,8 @@ export function NewRoomDialog({
   if (!bots.length)
     return (
       <DialogContent className="chat-room-dialog">
-        <DialogTitle>New room</DialogTitle>
-        <DialogDescription>
-          A room is one chat where several of your bots answer you, each in its own voice. It needs
-          at least one bot, and you have none yet.
-        </DialogDescription>
+        <DialogTitle>{uiText('common.new_8')}</DialogTitle>
+        <DialogDescription>{uiText('bots.a_room')}</DialogDescription>
         <div className="chat-room-actions">
           <Button
             type="button"
@@ -38,14 +37,14 @@ export function NewRoomDialog({
             }}
           >
             <Plus size={16} aria-hidden="true" />
-            New bot
+            {uiText('common.new_bot')}
           </Button>
         </div>
       </DialogContent>
     );
   return (
     <DialogContent className="chat-room-dialog" aria-describedby={undefined}>
-      <DialogTitle>New room</DialogTitle>
+      <DialogTitle>{uiText('common.new_8')}</DialogTitle>
       <form
         className="chat-room-form"
         onSubmit={(event) => {
@@ -61,7 +60,7 @@ export function NewRoomDialog({
             .finally(() => setBusy(false));
         }}
       >
-        <Field label="Name">
+        <Field label={uiText('common.name')}>
           <Input
             value={name}
             maxLength={160}
@@ -70,7 +69,7 @@ export function NewRoomDialog({
           />
         </Field>
         <fieldset className="chat-room-members">
-          <legend>Bots in this room</legend>
+          <legend>{uiText('bots.bots_in')}</legend>
           {bots.map((bot) => (
             <label key={bot.id} className="chat-room-choice">
               <Checkbox
@@ -87,14 +86,11 @@ export function NewRoomDialog({
             </label>
           ))}
         </fieldset>
-        <p className="field-hint">
-          Each bot answers in its own voice. Only your messages give permission: what one bot writes
-          is never an order for another.
-        </p>
+        <p className="field-hint">{uiText('bots.each')}</p>
         {error && <Notice>{error}</Notice>}
         <div className="chat-room-actions">
           <Button type="submit" size="sm" disabled={busy || !name.trim() || !chosen.length}>
-            {busy ? 'Creating…' : 'Create room'}
+            {busy ? uiText('common.creating') : uiText('common.create_3')}
           </Button>
         </div>
       </form>

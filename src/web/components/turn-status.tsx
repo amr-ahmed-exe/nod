@@ -1,13 +1,26 @@
 import { CircleCheck, CircleDashed, LoaderCircle, MessageCircle, CircleAlert } from './icons';
 import type { TurnStatus } from '../../shared/contracts';
+import { uiText } from '../lib/chat-language';
 
 export const statusLabels: Record<TurnStatus, string> = {
-  queued: 'Queued',
-  running: 'Working',
-  waiting: 'Needs your input',
-  succeeded: 'Done',
-  failed: 'Could not finish',
-  cancelled: 'Stopped',
+  get queued() {
+    return uiText('common.queued');
+  },
+  get running() {
+    return uiText('common.working');
+  },
+  get waiting() {
+    return uiText('work.needs');
+  },
+  get succeeded() {
+    return uiText('common.done');
+  },
+  get failed() {
+    return uiText('work.could');
+  },
+  get cancelled() {
+    return uiText('common.stopped');
+  },
 };
 
 export function StatusIcon({ status }: { status: TurnStatus }) {

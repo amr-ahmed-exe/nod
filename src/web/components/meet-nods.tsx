@@ -5,6 +5,7 @@ import { useClayAvailable } from '../lib/clay-avatar';
 import { ClayAvatar } from './clay-avatar';
 import { CalendarClock, MessageCircle, Users } from './icons';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const avatars: ClayAvatarConfig[] = [
   { character: 'nod', color: 'pink' },
@@ -18,18 +19,30 @@ const avatars: ClayAvatarConfig[] = [
 const features = [
   {
     icon: MessageCircle,
-    title: 'Its own chat and job',
-    text: 'Give each Nod one job and talk to it in its own chat.',
+    get title() {
+      return uiText('bots.its_own');
+    },
+    get text() {
+      return uiText('bots.give');
+    },
   },
   {
     icon: CalendarClock,
-    title: 'Works on its own',
-    text: 'It runs its own tasks and schedules. You see them in its panel.',
+    get title() {
+      return uiText('bots.works');
+    },
+    get text() {
+      return uiText('bots.it_runs');
+    },
   },
   {
     icon: Users,
-    title: 'One shared memory',
-    text: 'Every Nod knows what you’ve told the others, and keeps its own work notes and files.',
+    get title() {
+      return uiText('bots.one');
+    },
+    get text() {
+      return uiText('bots.every');
+    },
   },
 ];
 
@@ -56,6 +69,7 @@ function Parade() {
 }
 
 export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreate(): void }) {
+  useInterfaceLanguage();
   const answered = useRef(false);
   const answer = (choice: 'create' | 'later' | 'close') => {
     if (answered.current) return;
@@ -70,11 +84,9 @@ export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreat
         <Parade />
         <div className="meet-nods-body">
           <div className="meet-nods-head">
-            <span className="meet-nods-new">New</span>
-            <DialogTitle>Meet your Nods</DialogTitle>
-            <DialogDescription>
-              Now every job can have its own Nod, so more gets done without more on your plate.
-            </DialogDescription>
+            <span className="meet-nods-new">{uiText('common.new')}</span>
+            <DialogTitle>{uiText('bots.meet')}</DialogTitle>
+            <DialogDescription>{uiText('bots.now')}</DialogDescription>
           </div>
           <ul className="meet-nods-features">
             {features.map(({ icon: Icon, title, text }) => (
@@ -90,12 +102,12 @@ export default function MeetNods({ onDone, onCreate }: { onDone(): void; onCreat
             ))}
           </ul>
           <div className="meet-nods-actions">
-            <Button onClick={() => answer('create')}>Create a new Nod</Button>
+            <Button onClick={() => answer('create')}>{uiText('bots.create')}</Button>
             <Button variant="ghost" onClick={() => answer('later')}>
-              Maybe later
+              {uiText('common.maybe')}
             </Button>
           </div>
-          <p className="meet-nods-note">The avatars are an early look and will change.</p>
+          <p className="meet-nods-note">{uiText('bots.the')}</p>
         </div>
       </DialogContent>
     </Dialog>

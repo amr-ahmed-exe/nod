@@ -42,6 +42,7 @@ import { captureAnalytics, type AnalyticsProperties } from '../lib/analytics';
 import { errorMessage } from '../lib/api';
 
 import { isSettingsPage, settingsSections } from '../lib/settings-sections';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const Usage = lazy(() =>
   Promise.all([
@@ -78,6 +79,7 @@ export function AccountSettings({
   onReplayOnboarding?(): void;
   onOpenSource?(messageId: string, botId?: string): void;
 }) {
+  useInterfaceLanguage();
   const id = useId();
   const desktop = desktopSettingsAvailable();
   const native = useDesktopSettings(desktop && open);
@@ -124,7 +126,7 @@ export function AccountSettings({
   const requestExit = useCallback(
     (action: () => void) => {
       if (current.current.busy) {
-        setError('Wait for the current change to finish.');
+        setError(uiText('settings.wait'));
         return false;
       }
       if (current.current.drafts.some((draft) => draft.changes.length)) {
@@ -218,7 +220,7 @@ export function AccountSettings({
     if (!active.current) return;
     setSaving(false);
     if (!success || scoped(current.current.drafts).some((draft) => draft.changes.length)) {
-      setError('Some changes still need attention. Your edits are kept.');
+      setError(uiText('settings.some'));
       return;
     }
     setReview(false);
@@ -265,7 +267,7 @@ export function AccountSettings({
           initialFocus={() => document.getElementById(`${id}-${selected.id}`)}
           finalFocus={false}
         >
-          <DialogTitle className="sr-only">Settings</DialogTitle>
+          <DialogTitle className="sr-only">{uiText('common.settings')}</DialogTitle>
           <SettingsNav active={section} onSection={onSection} />
           <div className="settings-main">
             <div className="settings-scroll" ref={content}>
@@ -275,7 +277,7 @@ export function AccountSettings({
                     {native.error}
                     {!native.settings && (
                       <Button variant="ghost" size="sm" onClick={() => void native.refresh()}>
-                        Try again
+                        {uiText('common.try')}
                       </Button>
                     )}
                   </Notice>
@@ -286,18 +288,18 @@ export function AccountSettings({
                   hidden={section !== 'general'}
                 >
                   <h2 id={`${id}-general`} tabIndex={-1}>
-                    General
+                    {uiText('common.general')}
                   </h2>
                   <GeneralPreferences account={account} native={native} desktop={desktop} />
                   {onReplayOnboarding && (
                     <section className="account-region">
-                      <SettingRow label="Onboarding">
+                      <SettingRow label={uiText('common.onboarding')}>
                         <Button
                           variant="secondary"
                           size="sm"
                           onClick={() => requestExit(onReplayOnboarding)}
                         >
-                          Replay onboarding
+                          {uiText('common.replay')}
                         </Button>
                       </SettingRow>
                     </section>
@@ -309,30 +311,30 @@ export function AccountSettings({
                   hidden={section !== 'notifications'}
                 >
                   <h2 id={`${id}-notifications`} tabIndex={-1}>
-                    Notifications
+                    {uiText('common.notifications')}
                   </h2>
                   {desktop ? (
                     <section className="account-region">
                       <SettingRow
-                        label="Notifications"
-                        description="If they don’t appear, check your computer’s notification and Focus settings."
+                        label={uiText('common.notifications')}
+                        description={uiText('settings.if_they')}
                       >
                         <Switch
                           checked={native.settings?.notifications ?? false}
                           disabled={native.busy || !native.settings}
-                          aria-label="Notifications"
+                          aria-label={uiText('common.notifications')}
                           onCheckedChange={(notifications) =>
                             void native.save({ notifications }).catch(() => {})
                           }
                         />
                       </SettingRow>
-                      <SettingRow label="Play a sound">
+                      <SettingRow label={uiText('settings.play_a')}>
                         <Switch
                           checked={native.settings?.notificationSound ?? false}
                           disabled={
                             native.busy || !native.settings || !native.settings.notifications
                           }
-                          aria-label="Play a sound"
+                          aria-label={uiText('settings.play_a')}
                           onCheckedChange={(notificationSound) =>
                             void native.save({ notificationSound }).catch(() => {})
                           }
@@ -350,7 +352,7 @@ export function AccountSettings({
                   hidden={section !== 'models'}
                 >
                   <h2 id={`${id}-models`} tabIndex={-1}>
-                    Models
+                    {uiText('common.models')}
                   </h2>
                   <ModelSettings />
                 </section>
@@ -360,7 +362,7 @@ export function AccountSettings({
                   hidden={section !== 'voice'}
                 >
                   <h2 id={`${id}-voice`} tabIndex={-1}>
-                    Voice & audio
+                    {uiText('settings.voice')}
                   </h2>
                   <VoiceSettings onBusyChange={setVoiceBusy} />
                 </section>
@@ -390,7 +392,7 @@ export function AccountSettings({
                   hidden={section !== 'skills'}
                 >
                   <h2 id={`${id}-skills`} tabIndex={-1}>
-                    Skills
+                    {uiText('common.skills')}
                   </h2>
                   <Memory
                     section="skills"
@@ -404,7 +406,7 @@ export function AccountSettings({
                   hidden={section !== 'computer'}
                 >
                   <h2 id={`${id}-computer`} tabIndex={-1}>
-                    Computer use
+                    {uiText('common.computer')}
                   </h2>
                   <ComputerUseSettings />
                   <ChromeBrowserSettings />
@@ -424,7 +426,7 @@ export function AccountSettings({
                         ) : (
                           <>
                             <h2 id={`${id}-vault`} tabIndex={-1}>
-                              Vault
+                              {uiText('section.vault')}
                             </h2>
                             <Vault hidden={section !== 'vault'} />
                           </>
@@ -439,7 +441,7 @@ export function AccountSettings({
                   hidden={section !== 'privacy'}
                 >
                   <h2 id={`${id}-privacy`} tabIndex={-1}>
-                    Privacy & data
+                    {uiText('settings.privacy')}
                   </h2>
                   <DataSharing
                     className="settings-data-sharing"
@@ -448,13 +450,13 @@ export function AccountSettings({
                   />
                   <section className="account-region">
                     <SettingRow
-                      label="Share usage data"
-                      description="This build sends no usage data, so this switch changes nothing."
+                      label={uiText('settings.share')}
+                      description={uiText('settings.this_2')}
                     >
                       <Switch
                         checked={account.usageData}
                         disabled={account.saving}
-                        aria-label="Share usage data"
+                        aria-label={uiText('settings.share')}
                         onCheckedChange={(usageData) => {
                           setPrivacyError('');
                           void account.onUsageData(usageData).catch((cause) => {
@@ -467,13 +469,13 @@ export function AccountSettings({
                   {account.traces !== undefined && (
                     <section className="account-region">
                       <SettingRow
-                        label="Keep local traces"
-                        description="Developer mode only. Keeps each turn's prompt, tool calls and reply on this computer for 14 days. Nothing is sent anywhere."
+                        label={uiText('settings.keep')}
+                        description={uiText('settings.developer')}
                       >
                         <Switch
                           checked={account.traces}
                           disabled={account.saving}
-                          aria-label="Keep local traces"
+                          aria-label={uiText('settings.keep')}
                           onCheckedChange={(traces) => {
                             setPrivacyError('');
                             void account.onTraces(traces).catch((cause) => {
@@ -489,8 +491,8 @@ export function AccountSettings({
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">
                       <SettingRow
-                        label="Remove all data"
-                        description="Erase the data on this computer and start setup again."
+                        label={uiText('settings.remove')}
+                        description={uiText('settings.erase')}
                       >
                         <Button
                           variant="destructive"
@@ -509,7 +511,7 @@ export function AccountSettings({
                             })
                           }
                         >
-                          Remove all data
+                          {uiText('settings.remove')}
                         </Button>
                       </SettingRow>
                     </section>
@@ -535,18 +537,17 @@ export function AccountSettings({
                         setReview(true);
                       }}
                     >
-                      {footerChanges.length} unsaved{' '}
-                      {footerChanges.length === 1 ? 'change' : 'changes'}
+                      {uiText('settings.unsaved', { count: footerChanges.length })}
                     </Button>
                   )}
                 </div>
                 {footerChanges.length > 0 && (
                   <div className="settings-save-actions">
                     <Button variant="ghost" disabled={busy} onClick={() => discardAll(false)}>
-                      Discard
+                      {uiText('common.discard')}
                     </Button>
                     <Button disabled={busy} onClick={() => void saveAll(false)}>
-                      {saving ? 'Saving…' : 'Save changes'}
+                      {saving ? uiText('common.saving') : uiText('common.save_4')}
                     </Button>
                   </div>
                 )}
@@ -565,21 +566,19 @@ export function AccountSettings({
           >
             <DialogContent className="settings-review-dialog" initialFocus={reviewTitle}>
               <DialogTitle ref={reviewTitle} tabIndex={-1}>
-                {leaving ? 'Save your changes?' : 'Unsaved changes'}
+                {leaving ? uiText('settings.save') : uiText('common.unsaved')}
               </DialogTitle>
               <DialogDescription>
-                {leaving
-                  ? 'Review your edits before leaving Settings.'
-                  : 'These changes haven’t been saved.'}
+                {leaving ? uiText('settings.review') : uiText('settings.these')}
               </DialogDescription>
               <dl className="settings-change-list">
                 {(leaving ? changes : footerChanges).map((change, index) => (
                   <div key={`${change.label}-${index}`}>
                     <dt>{change.label}</dt>
                     <dd>
-                      <span>{change.before || 'Not set'}</span>
+                      <span>{change.before || uiText('common.not_set')}</span>
                       <ArrowUpRight size={14} aria-hidden="true" />
-                      <strong>{change.after || 'Not set'}</strong>
+                      <strong>{change.after || uiText('common.not_set')}</strong>
                     </dd>
                   </div>
                 ))}
@@ -595,13 +594,17 @@ export function AccountSettings({
                     setLeaving(false);
                   }}
                 >
-                  Keep editing
+                  {uiText('common.keep_3')}
                 </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => discardAll(leaving)}>
-                  Discard
+                  {uiText('common.discard')}
                 </Button>
                 <Button disabled={busy} onClick={() => void saveAll(leaving)}>
-                  {saving ? 'Saving…' : leaving ? 'Save and continue' : 'Save changes'}
+                  {saving
+                    ? uiText('common.saving')
+                    : leaving
+                      ? uiText('settings.save_2')
+                      : uiText('common.save_4')}
                 </Button>
               </div>
             </DialogContent>

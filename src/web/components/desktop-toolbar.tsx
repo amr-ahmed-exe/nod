@@ -10,6 +10,7 @@ import {
   toggleMaximizeDesktopWindow,
   type DesktopResizeDirection,
 } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const INTERACTIVE_SELECTOR =
   'button, a, input, textarea, select, [role="button"], [contenteditable="true"], .no-drag';
@@ -43,17 +44,18 @@ function useWindowMaximized() {
 }
 
 function WindowControls() {
+  useInterfaceLanguage();
   const maximized = useWindowMaximized();
 
   if (!desktopWindowControlsAvailable()) return null;
 
   return (
-    <div className="desktop-window-controls" role="group" aria-label="Window controls">
+    <div className="desktop-window-controls" role="group" aria-label={uiText('common.window')}>
       <button
         type="button"
         className="desktop-window-btn"
-        aria-label="Minimize window"
-        title="Minimize"
+        aria-label={uiText('common.minimize_2')}
+        title={uiText('common.minimize')}
         onClick={() => minimizeDesktopWindow()}
       >
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -63,8 +65,8 @@ function WindowControls() {
       <button
         type="button"
         className="desktop-window-btn"
-        aria-label={maximized ? 'Restore window' : 'Maximize window'}
-        title={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? uiText('common.restore_2') : uiText('common.maximize_2')}
+        title={maximized ? uiText('common.restore') : uiText('common.maximize')}
         onClick={() => toggleMaximizeDesktopWindow()}
       >
         {maximized ? (
@@ -104,8 +106,8 @@ function WindowControls() {
       <button
         type="button"
         className="desktop-window-btn is-close"
-        aria-label="Close window"
-        title="Close"
+        aria-label={uiText('common.close_3')}
+        title={uiText('common.close')}
         onClick={() => closeDesktopWindow()}
       >
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">

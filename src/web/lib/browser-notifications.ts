@@ -2,6 +2,7 @@ import type { Message, Preferences } from '../../shared/contracts';
 import { navigate } from './navigation';
 import { desktopSettingsAvailable } from './desktop';
 import { captureAnalytics } from './analytics';
+import { uiText } from './chat-language';
 
 const changed = 'nod:browser-notifications';
 const invalidatedChoices = new Set<string>();
@@ -116,7 +117,7 @@ export async function setBrowserNotifications(
   if (!isCurrent() || desktopSettingsAvailable()) return;
   if (!enabled) return saveChoice(ownerId, 'disabled');
   const status = browserNotificationStatus(ownerId);
-  if (!status.available) throw new Error('Browser notifications are unavailable here.');
+  if (!status.available) throw new Error(uiText('settings.browser'));
   const permission =
     status.permission === 'default'
       ? await window.Notification.requestPermission()
@@ -125,9 +126,7 @@ export async function setBrowserNotifications(
   if (permission !== 'granted') {
     window.dispatchEvent(new Event(changed));
     throw new Error(
-      permission === 'denied'
-        ? 'Allow notifications for this site in your browser settings to enable them.'
-        : 'Notifications remain off. You can enable them when you are ready.',
+      permission === 'denied' ? uiText('settings.allow_2') : uiText('settings.notifications_2'),
     );
   }
   const key = preferenceKey(ownerId);
@@ -137,7 +136,7 @@ export async function setBrowserNotifications(
   try {
     notification = new window.Notification('Nod', {
       silent: true,
-      body: 'Notifications are on.',
+      body: uiText('settings.notifications_3'),
       icon: new URL('/nod-logo.png', window.location.origin).href,
       tag: key,
     });
@@ -145,7 +144,7 @@ export async function setBrowserNotifications(
     if (previous === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, previous === 'enabled' ? 'disabled' : previous);
     window.dispatchEvent(new Event(changed));
-    throw new Error('This browser cannot show notifications here. Use Nod’s desktop app.');
+    throw new Error(uiText('settings.this'));
   }
   notification.onshow = () => {
     if (!isCurrent() || !browserNotificationStatus(ownerId).enabled) notification.close();
@@ -206,7 +205,7 @@ export async function deliverBrowserNotification(
     );
     const notification = new window.Notification('Nod', {
       silent: true,
-      body: 'Nod has a new reply for you.',
+      body: uiText('settings.nod_has'),
       icon: new URL('/nod-logo.png', window.location.origin).href,
       tag: key,
     });

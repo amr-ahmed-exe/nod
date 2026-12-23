@@ -8,6 +8,7 @@ import { ApprovalCard, ApprovalChoiceCard, ApprovalFields } from './action-card'
 import { ChoiceAnswer } from './choice';
 import { AnswerChoices, MessageText } from './message';
 import { Button, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function TaskNeedsYou({
   task,
@@ -20,6 +21,7 @@ export function TaskNeedsYou({
   onAnswered?(): void;
   onStopTask?(): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const [message, setMessage] = useState<Message | null | undefined>(
     active && task.questionMessageId && !task.browserHandoff ? undefined : null,
   );
@@ -218,7 +220,7 @@ export function TaskNeedsYou({
     if (message.approval.fields) {
       const intro = message.approval.cardQuestion ?? message.text;
       return (
-        <div className="task-needs-you">
+        <div className="task-needs-you" dir="auto">
           {intro && (
             <div className="task-preview-question">
               <MessageText text={intro} />
@@ -236,7 +238,7 @@ export function TaskNeedsYou({
     }
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -252,7 +254,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.answerChoicesPending) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -273,7 +275,7 @@ export function TaskNeedsYou({
   if (message?.answerChoices && message.choiceAnswer) {
     const parts = splitQuestion(message.text);
     return (
-      <div className="task-needs-you">
+      <div className="task-needs-you" dir="auto">
         {parts.lead && (
           <div className="task-preview-question">
             <MessageText text={parts.lead} />
@@ -293,7 +295,7 @@ export function TaskNeedsYou({
   const canReply = Boolean(task.questionMessageId) && message !== undefined;
 
   return (
-    <div className="task-needs-you">
+    <div className="task-needs-you" dir="auto">
       {text && (
         <div className="task-preview-question">
           <MessageText text={text} />
@@ -318,12 +320,12 @@ export function TaskNeedsYou({
                 void sendReply();
               }
             }}
-            placeholder={`Reply to ${speaker}…`}
-            aria-label={`Reply to ${speaker}`}
+            placeholder={uiText('work.reply', { speaker })}
+            aria-label={uiText('work.reply_2', { speaker })}
             disabled={sending}
           />
           <Button type="submit" variant="default" size="sm" disabled={sending || !reply.trim()}>
-            {sending ? 'Sending…' : 'Send'}
+            {sending ? uiText('common.sending_2') : uiText('common.send')}
           </Button>
         </form>
       )}

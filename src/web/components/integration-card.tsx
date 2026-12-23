@@ -21,7 +21,7 @@ export function IntegrationCard({
   className?: string;
 }) {
   return (
-    <article className={`integration-card ${className}`} aria-labelledby={id}>
+    <article dir="auto" className={`integration-card ${className}`} aria-labelledby={id}>
       <div className="integration-card-logo">{logo}</div>
       <div className="integration-card-copy">
         <div className="integration-card-heading">

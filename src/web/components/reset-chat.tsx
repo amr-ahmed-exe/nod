@@ -11,8 +11,10 @@ import {
 } from './ui';
 import { Tooltip } from './tooltip';
 import { errorMessage } from '../lib/api';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
+  useInterfaceLanguage();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -30,13 +32,13 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
   }
   return (
     <AlertDialog open={open} onOpenChange={(value) => !busy && setOpen(value)}>
-      <Tooltip content="Reset chat">
+      <Tooltip content={uiText('common.reset_2')}>
         <AlertDialogTrigger
           render={
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Reset chat"
+              aria-label={uiText('common.reset_2')}
               onClick={() => setError('')}
             />
           }
@@ -45,21 +47,18 @@ export function ResetChat({ onReset }: { onReset(): Promise<unknown> }) {
         </AlertDialogTrigger>
       </Tooltip>
       <DialogContent className="delete-plan-dialog">
-        <DialogTitle>Reset chat?</DialogTitle>
+        <DialogTitle>{uiText('common.reset_3')}</DialogTitle>
         <DialogDescription>
-          Starts an empty chat and forgets every memory note and learned skill.
-          <span>
-            Running work stops. Past tasks, files, connected accounts, schedules and settings stay.
-            Dev mode only.
-          </span>
+          {uiText('chat.starts')}
+          <span>{uiText('chat.running')}</span>
         </DialogDescription>
         {error && <Notice kind="error">{error}</Notice>}
         <div className="delete-plan-actions">
           <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
-            Cancel
+            {uiText('common.cancel')}
           </Button>
           <Button variant="destructive" disabled={busy} onClick={() => void reset()}>
-            {busy ? 'Resetting…' : 'Reset chat'}
+            {busy ? uiText('common.resetting') : uiText('common.reset_2')}
           </Button>
         </div>
       </DialogContent>

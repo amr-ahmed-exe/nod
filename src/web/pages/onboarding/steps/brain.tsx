@@ -19,8 +19,8 @@ import type {
   ModelsResponse,
   SignInModelProvider,
 } from '../../../../shared/models';
-import { describeModelFailure } from '../../../../shared/model-quota';
-import { modelKeyError } from '../../../../shared/model-keys';
+import { describeModelFailure } from '../../../lib/model-quota';
+import { modelKeyError } from '../../../lib/model-keys';
 import {
   modelProviderInfo,
   modelProviderNames,

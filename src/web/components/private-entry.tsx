@@ -3,6 +3,7 @@ import { Check, X } from './common-icons';
 import type { VaultListEntry } from '../../shared/contracts';
 import { pageDataCache } from '../lib/page-data-cache';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const VaultItemForm = lazy(() =>
   import('./vault-item-form').then((m) => ({ default: m.VaultItemForm })),
@@ -39,6 +40,7 @@ function privateRequest(href: string) {
 }
 
 function NewPaymentCard({ onClose }: { onClose(): void }) {
+  useInterfaceLanguage();
   const [saved, setSaved] = useState(false);
   return (
     <div className="private-entry-card">
@@ -47,9 +49,9 @@ function NewPaymentCard({ onClose }: { onClose(): void }) {
           <div className="success-mark">
             <Check size={24} />
           </div>
-          <h2>Card saved</h2>
-          <p>Return to chat to continue. Each payment still needs your approval.</p>
-          <Button onClick={onClose}>Back to chat</Button>
+          <h2>{uiText('common.card_3')}</h2>
+          <p>{uiText('vault.return')}</p>
+          <Button onClick={onClose}>{uiText('shell.back_to')}</Button>
         </div>
       ) : (
         <VaultItemForm
@@ -75,6 +77,7 @@ export function PrivateEntryWorkspace({
   active?: boolean;
   children: React.ReactNode;
 }) {
+  useInterfaceLanguage();
   const [entry, setEntry] = useState<Entry | null>(null);
   const [narrow, setNarrow] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
@@ -146,7 +149,7 @@ export function PrivateEntryWorkspace({
             className="private-entry-panel"
             role={narrow ? 'dialog' : undefined}
             aria-modal={narrow || undefined}
-            aria-label={entry.kind === 'card' ? 'New payment card' : 'Private payment'}
+            aria-label={entry.kind === 'card' ? uiText('vault.new') : uiText('common.private_2')}
             tabIndex={-1}
             data-analytics-private
             onKeyDown={(event) => {
@@ -178,7 +181,12 @@ export function PrivateEntryWorkspace({
             }}
           >
             <div className="private-entry-toolbar">
-              <Button variant="ghost" size="icon" aria-label="Close private entry" onClick={close}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={uiText('vault.close')}
+                onClick={close}
+              >
                 <X size={18} aria-hidden="true" />
               </Button>
             </div>

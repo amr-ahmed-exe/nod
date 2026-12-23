@@ -72,7 +72,7 @@
   height: 34px;
   padding: 0 10px;
   border-radius: var(--menu-item-radius);
-  text-align: left;
+  text-align: start;
   font-size: 13px;
 }
 .editor-style-menu button[aria-checked='true'] {
@@ -80,7 +80,7 @@
   color: var(--accent);
 }
 .editor-style-menu button > svg:last-child {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .editor-style-menu[data-keyboard-focus='false'] button:focus-visible {
   outline: none;
@@ -103,7 +103,8 @@
   gap: 8px;
   width: 363px;
   max-width: calc(100vw - 24px);
-  padding: 7px 8px 7px 12px;
+  padding-block: 7px;
+  padding-inline: 12px 8px;
   border-radius: var(--menu-radius);
   background: var(--color-bg-overlay);
   border: 1px solid var(--color-border-secondary);

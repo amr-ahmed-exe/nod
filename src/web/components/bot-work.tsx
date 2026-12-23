@@ -3,13 +3,14 @@ import { ChatBots } from '../lib/bots';
 import { BotAvatar } from './bot-avatar';
 import Markdown from 'react-markdown';
 import type { Schedule, Task } from '../../shared/contracts';
-import { taskHeadline, taskLabels } from '../../shared/task-status';
+import { taskHeadline, taskLabels } from '../lib/task-status';
 import { usePageData } from '../hooks/use-page-data';
 import { useDateFormat } from '../lib/date-format';
 import { newPlanPrompt, scheduleDate, scheduleLabel } from '../lib/schedules';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { CalendarClock, Check, ChevronRight, ListChecks } from './common-icons';
 import { Loading, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export type WorkView =
   | { kind: 'tasks' }
@@ -100,7 +101,10 @@ export function WorkRow({
 export function scheduleWhen(schedule: Schedule, dateFormat: ReturnType<typeof useDateFormat>) {
   const timing = scheduleTiming(schedule, dateFormat);
   return schedule.enabled && schedule.nextRun
-    ? `${timing} · next ${scheduleDate(schedule.nextRun, schedule.timeZone, dateFormat)}`
+    ? uiText('work.next', {
+        timing,
+        date: scheduleDate(schedule.nextRun, schedule.timeZone, dateFormat),
+      })
     : timing;
 }
 
@@ -109,9 +113,9 @@ function scheduleTiming(schedule: Schedule, dateFormat: ReturnType<typeof useDat
     schedule.kind === 'once'
       ? schedule.runAt
         ? scheduleDate(schedule.runAt, schedule.timeZone, dateFormat)
-        : 'One time'
+        : uiText('common.one')
       : scheduleLabel(schedule.cron ?? '', dateFormat);
-  return schedule.enabled ? timing : `Paused · ${timing}`;
+  return schedule.enabled ? timing : uiText('work.paused', { timing });
 }
 
 function EmptyCard({
@@ -158,6 +162,7 @@ export function PanelWork({
   onOpen(view: WorkView): void;
   onAsk(text: string): void;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const schedules = usePageData<Schedule[]>(schedulesPath);
   const work = sortWork(tasks, botId);
@@ -166,16 +171,16 @@ export function PanelWork({
   const more = work.open.length - shown;
   return (
     <>
-      <section className="work-section" aria-label="Tasks">
+      <section className="work-section" aria-label={uiText('common.tasks_2')}>
         <div className="work-section-head">
-          <h3>Tasks</h3>
+          <h3>{uiText('common.tasks_2')}</h3>
           {(work.open.length > 0 || work.done.length > 0) && (
             <button
               type="button"
               className="work-section-link"
               onClick={() => onOpen({ kind: 'tasks' })}
             >
-              See all
+              {uiText('common.see_all')}
             </button>
           )}
         </div>
@@ -195,7 +200,7 @@ export function PanelWork({
             ))}
             {more > 0 && (
               <button type="button" className="work-more" onClick={() => onOpen({ kind: 'tasks' })}>
-                {more} more open
+                {more} {uiText('common.more_4')}
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             )}
@@ -203,32 +208,32 @@ export function PanelWork({
         ) : (
           <EmptyCard
             icon={<ListChecks size={16} />}
-            title={work.done.length ? 'Nothing running' : 'No tasks yet'}
-            text={`Bigger jobs like research or a booking run here while you chat. ${name} asks when it needs you.`}
+            title={work.done.length ? uiText('common.nothing_2') : uiText('work.no_2')}
+            text={uiText('work.bigger', { name })}
           />
         )}
         {work.doneToday.length > 0 && (
           <button type="button" className="work-done" onClick={() => onOpen({ kind: 'tasks' })}>
             <Check size={14} aria-hidden="true" />
-            {work.doneToday.length} done today
+            {work.doneToday.length} {uiText('common.done_2')}
           </button>
         )}
       </section>
-      <section className="work-section" aria-label="Scheduled">
+      <section className="work-section" aria-label={uiText('common.scheduled_2')}>
         <div className="work-section-head">
-          <h3>Scheduled</h3>
+          <h3>{uiText('common.scheduled_2')}</h3>
           <button
             type="button"
             className="work-section-link"
             onClick={() => onOpen({ kind: 'schedules' })}
           >
-            Manage
+            {uiText('common.manage_2')}
           </button>
         </div>
         {schedules.error && !schedules.data ? (
           <Notice kind="error">{schedules.error}</Notice>
         ) : schedules.loading && !schedules.data ? (
-          <Loading label="Loading scheduled tasks…" />
+          <Loading label={uiText('work.loading')} />
         ) : allPlans.length > 0 ? (
           <div className="work-card">
             {allPlans.slice(0, shown).map((item) => (
@@ -245,7 +250,7 @@ export function PanelWork({
                 className="work-more"
                 onClick={() => onOpen({ kind: 'schedules' })}
               >
-                Show all {allPlans.length}
+                {uiText('common.show_8')} {allPlans.length}
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             )}
@@ -253,8 +258,8 @@ export function PanelWork({
         ) : (
           <EmptyCard
             icon={<CalendarClock size={16} />}
-            title="Create your first schedule"
-            text={`${name} can do something for you every day or week.`}
+            title={uiText('work.create')}
+            text={uiText('work.can_do', { name })}
             onClick={() => onAsk(newPlanPrompt)}
           />
         )}

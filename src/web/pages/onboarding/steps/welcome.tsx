@@ -2,7 +2,8 @@ import { useEffect, type CSSProperties } from 'react';
 import { LockKeyhole, MousePointerClick, ShieldCheck, Sparkles } from '../../../components/icons';
 import { NodGlyph } from '../../../components/motion';
 import { Button } from '../../../components/ui';
-import { appPages, projectUrl } from '../../../../shared/app-links';
+import { projectUrl } from '../../../../shared/app-links';
+import { uiText } from '../../../lib/chat-language';
 import { desktopRuntimeAvailable } from '../../../lib/desktop';
 import type { StepProps } from '..';
 import { useOnboardingText } from '../text';
@@ -17,7 +18,9 @@ function differentiators(t: ReturnType<typeof useOnboardingText>, local: boolean
     {
       icon: Sparkles,
       title: t('welcome.proactive_title'),
-      text: t('welcome.proactive_text', { page: appPages['/settings/notifications'] }),
+      text: t('welcome.proactive_text', {
+        page: `${uiText('common.settings')} > ${uiText('section.notifications')}`,
+      }),
     },
     {
       icon: LockKeyhole,

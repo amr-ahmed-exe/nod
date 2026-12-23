@@ -148,7 +148,7 @@
 }
 
 .channel-remove-dialog > h2 {
-  padding-right: 24px;
+  padding-inline-end: 24px;
   font-size: 18px;
 }
 
@@ -188,7 +188,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding-right: 24px;
+  padding-inline-end: 24px;
 }
 
 .channel-wizard-title > img {
@@ -200,13 +200,13 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 24px;
-  padding-right: 24px;
+  padding-inline-end: 24px;
   font-size: var(--text-control);
   font-weight: 500;
 }
 
 .channel-wizard-heading small {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
   font-weight: 400;
@@ -244,7 +244,7 @@
 .channel-requirements {
   display: grid;
   gap: 8px;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   font-size: var(--text-control);
   line-height: 1.5;
   list-style: disc;

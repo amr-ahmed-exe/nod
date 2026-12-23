@@ -49,7 +49,7 @@ import { ServiceLogo } from '../components/service-logo';
 import { FileGlyph } from '../components/attachment-glyph';
 import { SetupProgress } from '../components/setup-progress';
 import { Ellipsis, PenLine, Plus, Search, Settings, Trash2 } from '../components/common-icons';
-import { taskLabels } from '../../shared/task-status';
+import { taskLabels } from '../lib/task-status';
 import themesConfig from '../../shared/themes.json';
 import type { TaskStatus, TurnStatus } from '../../shared/contracts';
 

@@ -7,11 +7,13 @@ import { api, errorMessage } from '../lib/api';
 import { usePageData } from '../hooks/use-page-data';
 import { savePreferences } from '../lib/preferences';
 import type { AccountPreferences } from '../../shared/account';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type KeepOut = { available: boolean; paths: string[] };
 const path = '/api/local-files/keep-out';
 
 export function LocalFilesSettings() {
+  useInterfaceLanguage();
   const { data, update } = usePageData<KeepOut>(path);
   const { data: preferences, error: loadError } =
     usePageData<AccountPreferences>('/api/preferences');
@@ -49,23 +51,20 @@ export function LocalFilesSettings() {
 
   return (
     <section className="account-region">
-      <SettingRow
-        label="Local file access"
-        description="Let Nod work with files in Desktop, Documents and Downloads in work you start. You can also turn this on or off in chat."
-      >
+      <SettingRow label={uiText('computer.local')} description={uiText('computer.let_nod_5')}>
         <Switch
           checked={preferences?.localFilesEnabled ?? false}
           disabled={busy || !preferences}
-          aria-label="Local file access"
+          aria-label={uiText('computer.local')}
           onCheckedChange={(enabled) => void setEnabled(enabled)}
         />
       </SettingRow>
       {!!data.paths.length && (
         <KeepOutList
-          title="Kept out of local files"
-          hint="Nod never opens or changes anything in these folders. Tell Nod to add one; only you can remove it here."
+          title={uiText('computer.kept_2')}
+          hint={uiText('computer.nod_3')}
           items={data.paths}
-          removeLabel={(folder) => `Let Nod into ${folder} again`}
+          removeLabel={(folder) => uiText('computer.let_nod_6', { folder })}
           disabled={busy}
           onRemove={(folder) => void letIn(folder)}
         />

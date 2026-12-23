@@ -130,7 +130,7 @@
   background: none;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
-  text-align: left;
+  text-align: start;
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;

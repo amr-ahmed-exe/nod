@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { scheduleRunLate, type ScheduleRunPresentation } from '../../shared/presentation';
 import { appPages, docsPageUrl } from '../../shared/app-links';
-import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
+import { describeModelFailure, modelFailureAlternative } from '../lib/model-quota';
 import { useAnalyticsView } from '../hooks/use-analytics-view';
 import {
   analyticsForCurrentSession,

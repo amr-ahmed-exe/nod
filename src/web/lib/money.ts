@@ -7,6 +7,6 @@ export function money(value: number) {
     currency: 'USD',
     currencyDisplay: 'narrowSymbol',
     minimumFractionDigits: Number.isInteger(value) && value >= 1 ? 0 : 2,
-  });
+  }).replace('US$', '$');
   return tiny ? `<${amount}` : amount;
 }

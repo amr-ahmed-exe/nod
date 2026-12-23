@@ -6,7 +6,7 @@ import { sessionStore } from '../lib/session';
 import { shareState } from '../lib/share-state';
 import { pageDataCache } from '../lib/page-data-cache';
 import { subscribeAppEvents } from '../lib/app-events';
-import { setChatLanguage } from '../lib/chat-language';
+import { setChatLanguage, uiText } from '../lib/chat-language';
 import { feedbackClient } from '../lib/feedback-client';
 import { recordFeedbackError } from '../lib/feedback-errors';
 
@@ -138,7 +138,7 @@ export function useAppState(accountId?: string) {
         if (active.current && !controller.signal.aborted && version === requestVersion.current)
           setError(
             signal.aborted && signal.reason?.name === 'TimeoutError'
-              ? 'The chat update did not finish within 15 seconds.'
+              ? uiText('chat.the_11')
               : errorMessage(cause),
           );
       } finally {
@@ -160,7 +160,7 @@ export function useAppState(accountId?: string) {
           ...(forget ? { forget } : {}),
         });
         if (typeof result.threadId !== 'string' || !result.threadId)
-          throw new Error('The conversation could not be restarted. Try again.');
+          throw new Error(uiText('chat.the'));
         if (!active.current) return result.threadId;
         advanceThread(result.threadId);
         setError('');
@@ -276,7 +276,7 @@ export function useAppState(accountId?: string) {
           }
         } catch {
           recordFeedbackError('error', 'stream message could not be read');
-          setError('An update could not be read. Refresh the page to reconnect.');
+          setError(uiText('chat.an_2'));
         }
       },
     });

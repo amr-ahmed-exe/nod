@@ -64,7 +64,7 @@
 .attachment-video-more {
   position: absolute;
   bottom: 48px;
-  right: 8px;
+  inset-inline-end: 8px;
   padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-full);

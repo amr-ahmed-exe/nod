@@ -62,7 +62,7 @@
   border-top: 1px solid var(--color-border-secondary);
   font-size: var(--text-control);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
 }
 .usage-history-open > svg {
   color: var(--color-text-tertiary);
@@ -99,7 +99,7 @@
 }
 .usage-limit-value {
   gap: 12px;
-  margin-right: -12px;
+  margin-inline-end: -12px;
   font-weight: 400;
 }
 .usage-limit {
@@ -128,7 +128,7 @@
   margin-top: 24px;
 }
 .usage-limit-actions > .button-ghost {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 .usage-history-heading {
   display: flex;
@@ -137,10 +137,10 @@
   margin-bottom: 28px;
 }
 .usage-history-heading > .button:first-child {
-  margin-left: -10px;
+  margin-inline-start: -10px;
 }
 .usage-history-heading > .button:last-child {
-  margin-right: -12px;
+  margin-inline-end: -12px;
 }
 .usage-history-heading > h2 {
   margin: 0;
@@ -229,9 +229,11 @@
   display: grid;
   justify-items: start;
   gap: 10px;
-  margin: 2px 12px 12px 20px;
-  padding: 4px 0 4px 20px;
-  border-left: 1px solid var(--color-border-secondary);
+  margin-block: 2px 12px;
+  margin-inline: 20px 12px;
+  padding-block: 4px;
+  padding-inline: 20px 0;
+  border-inline-start: 1px solid var(--color-border-secondary);
 }
 .usage-log-rows {
   position: relative;
@@ -243,8 +245,8 @@
 .usage-log-rows li {
   position: absolute;
   top: 0;
-  right: 0;
-  left: 0;
+  inset-inline-end: 0;
+  inset-inline-start: 0;
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) auto;
   gap: 12px;
@@ -280,7 +282,7 @@
   font-style: italic;
 }
 .usage-log li[data-helper='true'] .usage-log-text {
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }
 .usage-log li.is-failed b {
   color: var(--error);
@@ -315,5 +317,5 @@
   height: 26px;
 }
 .usage-log li[data-helper='true'] .workspace-command-line {
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }

@@ -9,13 +9,24 @@ import { FileGlyph } from './attachment-glyph';
 import type { ImagePreview } from './attachment-images';
 import { BotAvatar } from './bot-avatar';
 import { EditorPicker, type PickerEntry } from './editor-picker';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const typeLabels: Record<string, string> = {
-  docs: 'Docs',
-  slides: 'Slides',
-  data: 'Data',
-  images: 'Images',
-  files: 'Files',
+  get docs() {
+    return uiText('common.docs');
+  },
+  get slides() {
+    return uiText('common.slides');
+  },
+  get data() {
+    return uiText('common.data');
+  },
+  get images() {
+    return uiText('common.images');
+  },
+  get files() {
+    return uiText('common.files');
+  },
 };
 const shownFiles = 8;
 
@@ -53,6 +64,7 @@ export function MentionPicker({
   files?: ImagePreview[];
   bots?: boolean;
 }) {
+  useInterfaceLanguage();
   const bots = useContext(ChatBots);
   const [wanted, setWanted] = useState(false);
   const [recent, setRecent] = useState<RecentFile[]>([]);
@@ -69,7 +81,7 @@ export function MentionPicker({
             key: `bot:${bot.id}`,
             label: bot.name,
             hint: bot.job,
-            section: 'Bots',
+            section: uiText('common.bots'),
             icon: <BotAvatar avatar={bot.avatar} name={bot.name} size="sm" paused />,
             bot,
           }))
@@ -81,7 +93,7 @@ export function MentionPicker({
         key: `file:${file.id}`,
         label: file.name,
         hint: file.hint,
-        section: 'Files',
+        section: uiText('common.files'),
         icon: <FileGlyph name={file.name} mimeType={file.mimeType ?? ''} size={20} />,
         file,
       }));
@@ -92,7 +104,7 @@ export function MentionPicker({
       {wanted && <RecentFiles onLoad={setRecent} />}
       <EditorPicker
         editor={editor}
-        label={allowBots ? 'Mention a bot or attach a file' : 'Attach a file'}
+        label={allowBots ? uiText('chat.mention') : uiText('chat.attach_a')}
         onOpen={() => setWanted(true)}
         find={(current) => {
           const { selection } = current.state;

@@ -4,6 +4,7 @@ import type { useVoiceRecorder } from '../hooks/use-voice-recorder';
 import { LoaderCircle, Pause, Play, Trash2, X } from './common-icons';
 import { Tooltip } from './tooltip';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function recordingTime(milliseconds: number) {
   const seconds = Math.floor(milliseconds / 1000);
@@ -46,6 +47,7 @@ function RecordingPreview({
   sending: boolean;
   levels: number[];
 }) {
+  useInterfaceLanguage();
   const audio = useRef<HTMLAudioElement>(null);
   const playButton = useRef<HTMLButtonElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -53,7 +55,10 @@ function RecordingPreview({
   const [failed, setFailed] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(recording.duration / 1000);
-  const timeLabel = `${recordingTime(current * 1000)} of ${recordingTime(Math.ceil(duration) * 1000)}`;
+  const timeLabel = uiText('voice.of', {
+    current: recordingTime(current * 1000),
+    duration: recordingTime(Math.ceil(duration) * 1000),
+  });
   const progress = duration ? Math.min(1, current / duration) : 0;
   useEffect(() => {
     const element = audio.current;
@@ -73,7 +78,7 @@ function RecordingPreview({
     setWaiting(false);
   }
   return (
-    <div className="recording-preview" role="group" aria-label="Preview recording">
+    <div className="recording-preview" role="group" aria-label={uiText('common.preview_2')}>
       <audio
         ref={audio}
         src={recording.url}
@@ -105,7 +110,7 @@ function RecordingPreview({
         ref={playButton}
         type="button"
         className="audio-player-play"
-        aria-label={playing ? 'Pause recording' : 'Play recording'}
+        aria-label={playing ? uiText('common.pause') : uiText('common.play')}
         disabled={sending}
         onClick={() => {
           const element = audio.current;
@@ -161,7 +166,7 @@ function RecordingPreview({
           <RecordingWaveform levels={levels} progress={progress} />
         </RecordingSeek>
       </Suspense>
-      {failed && <p role="alert">Preview unavailable. You can still send this recording.</p>}
+      {failed && <p role="alert">{uiText('voice.preview')}</p>}
     </div>
   );
 }
@@ -181,6 +186,7 @@ export function VoiceRecorder({
   onCancel?(): void;
   onDiscard(): void;
 }) {
+  useInterfaceLanguage();
   const discardButton = useRef<HTMLButtonElement>(null);
   const sampledAt = useRef(-1);
   const [levels, setLevels] = useState<number[]>([]);
@@ -201,7 +207,7 @@ export function VoiceRecorder({
   return (
     <section
       className="voice-recorder voice-recorder-inline"
-      aria-label="Audio message"
+      aria-label={uiText('common.audio')}
       data-analytics-private
     >
       <div className="voice-recorder-bar">
@@ -215,12 +221,16 @@ export function VoiceRecorder({
         ) : phase === 'recording' ? (
           <div className="voice-recorder-input">
             <span className="voice-recorder-dot" aria-hidden="true" />
-            <span className="voice-recorder-time" role="timer" aria-label="Recording duration">
+            <span
+              className="voice-recorder-time"
+              role="timer"
+              aria-label={uiText('common.recording')}
+            >
               {recordingTime(elapsed)}
             </span>
             <Meter.Root
               className="voice-recorder-level"
-              aria-label="Microphone input level"
+              aria-label={uiText('voice.microphone')}
               value={Math.round(level * 100)}
             >
               <RecordingWaveform levels={[...Array<number>(64).fill(0), ...levels].slice(-64)} />
@@ -231,12 +241,12 @@ export function VoiceRecorder({
             <LoaderCircle size={16} className="spin" />
             <span>
               {phase === 'requesting'
-                ? 'Waiting for microphone…'
+                ? uiText('voice.waiting_2')
                 : preparing
-                  ? `Preparing audio messages${progress === undefined ? '…' : ` · ${progress}%`}`
+                  ? `${uiText('voice.preparing_2')}${progress === undefined ? '…' : ` · ${progress}%`}`
                   : sending
-                    ? 'Sending…'
-                    : 'Preparing audio…'}
+                    ? uiText('common.sending')
+                    : uiText('common.preparing_3')}
             </span>
           </div>
         )}
@@ -248,17 +258,17 @@ export function VoiceRecorder({
             size="icon"
             aria-label={
               preparing
-                ? 'Cancel sending'
+                ? uiText('common.cancel_5')
                 : phase === 'requesting'
-                  ? 'Cancel recording'
-                  : 'Discard recording'
+                  ? uiText('common.cancel_2')
+                  : uiText('common.discard_2')
             }
             title={
               preparing
-                ? 'Cancel sending'
+                ? uiText('common.cancel_5')
                 : phase === 'requesting'
-                  ? 'Cancel recording'
-                  : 'Discard recording'
+                  ? uiText('common.cancel_2')
+                  : uiText('common.discard_2')
             }
             onClick={preparing ? onCancel : onDiscard}
             disabled={sending && !preparing}

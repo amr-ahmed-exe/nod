@@ -4,7 +4,7 @@
   z-index: 60;
   width: auto;
   max-width: none;
-  border-left: 0;
+  border-inline-start: 0;
   background: var(--color-bg-page);
 }
 
@@ -116,7 +116,7 @@
 }
 
 .trace-call.is-nested {
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }
 
 .trace-call > button {
@@ -129,7 +129,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -172,7 +172,8 @@
 
 .trace-tools-used {
   gap: 2px;
-  padding: 2px 8px 6px 28px;
+  padding-block: 2px 6px;
+  padding-inline: 28px 8px;
 }
 
 .trace-tools-used li,
@@ -233,14 +234,14 @@
 }
 
 .trace-message > summary .trace-label:last-child {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
 }
 
 .trace-message.is-system,
 .trace-message.is-toolResult {
-  padding-left: 12px;
-  border-left: 2px solid var(--color-border-secondary);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--color-border-secondary);
 }
 
 .trace-text {
@@ -264,9 +265,10 @@
 }
 
 .trace-json .trace-json {
-  margin: 2px 0 4px 5px;
-  padding-left: 12px;
-  border-left: 1px solid var(--color-border-secondary);
+  margin-block: 2px 4px;
+  margin-inline: 5px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--color-border-secondary);
 }
 
 .trace-json-row {

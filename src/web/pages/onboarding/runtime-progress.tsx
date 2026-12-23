@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { chatText, useChatLanguage } from '../../lib/chat-language';
+import { chatText, useInterfaceLanguage } from '../../lib/chat-language';
 import {
   desktopRuntimeAvailable,
   desktopStatus,
@@ -24,7 +24,7 @@ export function runtimeProgress(status: DesktopStatus | undefined) {
 }
 
 export function RuntimeProgress() {
-  const language = useChatLanguage();
+  const language = useInterfaceLanguage();
   const [status, setStatus] = useState<DesktopStatus>();
   const local = desktopRuntimeAvailable();
   useEffect(() => {
@@ -54,12 +54,7 @@ export function RuntimeProgress() {
         .filter(Boolean)
         .join(' · ');
   return (
-    <div
-      className="ob-runtime"
-      role="status"
-      dir={language === 'ar' ? 'rtl' : 'ltr'}
-      data-ready={progress.ready}
-    >
+    <div className="ob-runtime" role="status" data-ready={progress.ready}>
       <span>
         {chatText(language, progress.ready ? 'setup.runtime_ready' : 'setup.runtime_preparing')}
       </span>

@@ -1,4 +1,5 @@
-import { modelProviderNames } from './models.ts';
+import { modelProviderNames } from '../../shared/models';
+import { uiText } from './chat-language';
 
 export interface ModelFailureSummary {
   kind:
@@ -38,31 +39,30 @@ function formatRetryDelay(retryAfterMs?: number) {
           ? Math.ceil(seconds / 3600)
           : Math.ceil(seconds / 86400);
   const unit =
-    seconds < 60 ? 'second' : seconds < 3600 ? 'minute' : seconds < 172800 ? 'hour' : 'day';
-  return `about ${amount} ${unit}${amount === 1 ? '' : 's'}`;
+    seconds < 60 ? 'seconds' : seconds < 3600 ? 'minutes' : seconds < 172800 ? 'hours' : 'days';
+  return uiText(`failure.about_${unit}`, { count: amount });
 }
 
 export function modelFailureAdvice(text: string) {
   const quota = modelQuotaFailure(text);
-  if (quota?.kind === 'credits_depleted')
-    return 'This account is out of credits. Add credits with the provider or choose another connection.';
-  if (quota?.kind === 'zero_quota')
-    return 'This account has no quota for this model. Check its access or choose another model.';
+  if (quota?.kind === 'credits_depleted') return uiText('failure.advice');
+  if (quota?.kind === 'zero_quota') return uiText('failure.advice_2');
   const oversized = text.match(
     /\brequest too large\b.{0,250}?\btokens per minute\s*\(TPM\):\s*Limit\s+(\d{1,9}),\s*Requested\s+(\d{1,9})/is,
   );
   if (oversized && Number(oversized[1]) > 0 && Number(oversized[2]) > Number(oversized[1]))
-    return 'Shorten the conversation or choose a model with a higher tokens-per-minute limit.';
+    return uiText('failure.advice_7');
   if (quota?.kind === 'minute_quota') return minuteQuotaAdvice(quota);
   if (quota?.kind !== 'daily_quota') return '';
   const wait = formatRetryDelay(quota.retryAfterMs);
-  if (!wait) return 'Check this connection’s daily limit or choose another model.';
-  return `The provider's retry delay is ${wait}. Check its daily limit or choose another model.`;
+  if (!wait) return uiText('failure.advice_3');
+  return uiText('failure.advice_4', { wait });
 }
 
 function minuteQuotaAdvice(quota: { limit: string; retryAfterMs?: number }) {
   const wait = formatRetryDelay(quota.retryAfterMs);
-  return `This connection reached its limit of ${quota.limit} per minute.${wait ? ` The provider's retry delay is ${wait}.` : ''} Wait and try again, shorten the conversation, or choose another model.`;
+  const limit = quota.limit;
+  return wait ? uiText('failure.advice_6', { limit, wait }) : uiText('failure.advice_5', { limit });
 }
 
 function cleanFailureDetails(text: string) {
@@ -140,33 +140,32 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     status,
     details,
   };
-  const who = provider ?? 'The model provider';
-  const whose = provider ? `${provider}'s` : "The model provider's";
+  const who = provider ?? uiText('failure.the');
 
   if (quota?.kind === 'credits_depleted') {
     return {
       kind: 'credits_depleted',
-      title: 'Out of credits',
-      sentence: `${who} is out of credits.`,
-      guidance: 'Add credits with the provider, or choose another connection.',
+      title: uiText('failure.credits_3'),
+      sentence: uiText('failure.credits', { who }),
+      guidance: uiText('failure.credits_2'),
       ...base,
     };
   }
   if (isSignIn) {
     return {
       kind: 'sign_in',
-      title: 'Sign-in or key rejected',
-      sentence: `${who} rejected the sign-in or key.`,
-      guidance: 'Reconnect it or update its key.',
+      title: uiText('failure.sign_in_3'),
+      sentence: uiText('failure.sign_in', { who }),
+      guidance: uiText('failure.sign_in_2'),
       ...base,
     };
   }
   if (quota?.kind === 'zero_quota') {
     return {
       kind: 'zero_quota',
-      title: 'No quota for this model',
-      sentence: `${who} has no quota for this model.`,
-      guidance: 'Check its access with the provider, or choose another model.',
+      title: uiText('failure.zero_3'),
+      sentence: uiText('failure.zero', { who }),
+      guidance: uiText('failure.zero_2'),
       ...base,
     };
   }
@@ -174,11 +173,9 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     const wait = formatRetryDelay(quota.retryAfterMs);
     return {
       kind: 'daily_quota',
-      title: 'Daily quota reached',
-      sentence: `${whose} daily limit was reached.`,
-      guidance: wait
-        ? `Try again in ${wait}, or choose another model.`
-        : 'Try again later, or choose another model.',
+      title: uiText('failure.daily_2'),
+      sentence: uiText('failure.daily', { who }),
+      guidance: wait ? uiText('failure.daily_4', { wait }) : uiText('failure.daily_3'),
       ...base,
     };
   }
@@ -186,37 +183,35 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
     const wait = formatRetryDelay(quota.retryAfterMs);
     return {
       kind: 'minute_quota',
-      title: 'Per-minute quota reached',
-      sentence: `${whose} limit of ${quota.limit} per minute was reached.`,
-      guidance: wait
-        ? `Try again in ${wait}, shorten the conversation, or choose another model.`
-        : 'Wait a minute and try again, shorten the conversation, or choose another model.',
+      title: uiText('failure.minute_2'),
+      sentence: uiText('failure.minute', { who, limit: quota.limit }),
+      guidance: wait ? uiText('failure.minute_3', { wait }) : uiText('failure.minute_4'),
       ...base,
     };
   }
   if (isCapacity) {
     return {
       kind: 'at_capacity',
-      title: 'At capacity',
-      sentence: `${who} is at capacity.`,
-      guidance: 'Try again soon, or choose a backup model.',
+      title: uiText('failure.capacity_3'),
+      sentence: uiText('failure.capacity', { who }),
+      guidance: uiText('failure.capacity_2'),
       ...base,
     };
   }
   if (isTpm) {
     return {
       kind: 'tpm_limit',
-      title: 'Tokens-per-minute limit exceeded',
-      sentence: `The request was over ${whose.replace(/^The/, 'the')} tokens-per-minute limit.`,
-      guidance: 'Shorten the conversation, or choose a model with a higher limit.',
+      title: uiText('failure.tpm_3'),
+      sentence: uiText('failure.tpm', { who }),
+      guidance: uiText('failure.tpm_2'),
       ...base,
     };
   }
   return {
     kind: 'rate_limit',
-    title: 'Rate limit reached',
-    sentence: `${whose} rate limit was hit.`,
-    guidance: 'Wait a moment and try again, or choose another model.',
+    title: uiText('failure.rate_3'),
+    sentence: uiText('failure.rate', { who }),
+    guidance: uiText('failure.rate_2'),
     ...base,
   };
 }

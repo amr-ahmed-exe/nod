@@ -122,6 +122,7 @@ function PassCard({
       ref={analyticsRef}
       data-analytics-private
       className="message-presentation presentation-pass"
+      dir="auto"
       aria-label={visual.title}
     >
       <blockquote className="pass-body">{visual.body}</blockquote>
@@ -271,6 +272,7 @@ export function MessagePresentation({
     <section
       ref={root}
       data-analytics-private
+      dir="auto"
       className={`message-presentation presentation-${visual.type}`}
       aria-label={visual.title}
     >

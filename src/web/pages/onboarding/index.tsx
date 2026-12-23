@@ -23,7 +23,6 @@ import { subscribeAppEvents } from '../../lib/app-events';
 import { pageDataCache } from '../../lib/page-data-cache';
 import { analyticsForCurrentSession, captureAnalytics } from '../../lib/analytics';
 import { browserNotificationStatus } from '../../lib/browser-notifications';
-import { setChatLanguage } from '../../lib/chat-language';
 import { clearStored, readStep, writeStep } from './storage';
 import { Welcome } from './steps/welcome';
 import { Brain } from './steps/brain';
@@ -144,7 +143,6 @@ export function Onboarding({
 
   useEffect(() => {
     desktopRendererReady();
-    setChatLanguage(navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en');
   }, []);
 
   useEffect(() => {

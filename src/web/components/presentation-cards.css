@@ -3,7 +3,8 @@
   align-items: flex-start;
   gap: 8px;
   min-height: 44px;
-  padding: 14px var(--card-head-inset, 52px) 2px 16px;
+  padding-block: 14px 2px;
+  padding-inline: 16px var(--card-head-inset, 52px);
 }
 .card-head + .card-band {
   padding-top: 8px;
@@ -21,7 +22,7 @@
 }
 .card-status {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
   max-width: 50%;
   overflow: hidden;
   padding: 2px 9px;
@@ -119,7 +120,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .card-pick-hint {
   margin: 0;
@@ -200,7 +201,7 @@
   border: 1px solid var(--color-border-secondary);
   border-radius: 12px;
   color: inherit;
-  text-align: left;
+  text-align: start;
   text-decoration: none;
 }
 .message-presentation .card-tile > * {
@@ -286,7 +287,7 @@ img:is(.card-thumb[data-logo], .card-contender-image) {
   opacity: 0.5;
 }
 .card-tile-top .card-radio {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .message-presentation a.card-tile:hover {
   border-color: var(--gray-50);
@@ -392,7 +393,7 @@ img:is(.card-thumb[data-logo], .card-contender-image) {
   color: inherit;
   background: transparent;
   font: inherit;
-  text-align: left;
+  text-align: start;
   text-decoration: none;
 }
 .card-items li[data-tall] .card-row {
@@ -484,7 +485,7 @@ a.card-row {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
-  text-align: right;
+  text-align: end;
 }
 .card-value small {
   color: var(--color-text-tertiary);
@@ -505,10 +506,10 @@ a.card-row {
   font-size: var(--text-control);
 }
 .card-items[data-gutter='dot'] .card-detail {
-  padding-left: 19px;
+  padding-inline-start: 19px;
 }
 .card-items[data-gutter='index'] .card-detail {
-  padding-left: 34px;
+  padding-inline-start: 34px;
 }
 .card-open.button {
   justify-self: start;
@@ -529,7 +530,7 @@ a.card-row {
   letter-spacing: -0.01em;
 }
 .card-times sup {
-  margin-left: 1px;
+  margin-inline-start: 1px;
   color: var(--color-text-tertiary);
   font-size: 10px;
   font-weight: 500;
@@ -584,7 +585,7 @@ a.card-row {
   padding-inline: 0;
 }
 .card-items[data-gutter='choice'] li:not(:has(.card-toggle)) .card-row {
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 .card-row-pick {
   display: flex;
@@ -605,7 +606,8 @@ a.card-row {
   place-items: center;
   flex: 0 0 32px;
   height: 32px;
-  margin: 8px 6px 0 0;
+  margin-block: 8px 0;
+  margin-inline: 0 6px;
   padding: 0;
   border: 0;
   border-radius: var(--control-radius);
@@ -617,7 +619,8 @@ a.card-row {
   transform: rotate(180deg);
 }
 .card-items[data-gutter='choice'] .card-detail {
-  padding: 0 0 14px 30px;
+  padding-block: 0 14px;
+  padding-inline: 30px 0;
 }
 .card-stop,
 .card-warning {
@@ -695,10 +698,10 @@ a.card-row {
 }
 .card-map-credit {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   padding: 1px 6px;
-  border-top-left-radius: 6px;
+  border-start-start-radius: 6px;
   background: color-mix(in srgb, var(--color-bg-raised) 80%, transparent);
   color: var(--color-text-tertiary);
   font-size: 10px;
@@ -736,7 +739,7 @@ a.card-row {
 }
 .card-journey li {
   position: relative;
-  padding-left: 90px;
+  padding-inline-start: 90px;
   font-variant-numeric: tabular-nums;
 }
 .card-journey li::before {
@@ -744,7 +747,7 @@ a.card-row {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 75px;
+  inset-inline-start: 75px;
   width: 2px;
   background: var(--gray-50);
 }
@@ -757,7 +760,7 @@ a.card-row {
 .card-journey li[data-kind='stop']::before {
   top: 5px;
   bottom: auto;
-  left: 71px;
+  inset-inline-start: 71px;
   width: 10px;
   height: 10px;
   box-sizing: border-box;
@@ -767,9 +770,9 @@ a.card-row {
 }
 .card-journey li time {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   width: 62px;
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
   font-weight: 500;
 }
@@ -784,7 +787,7 @@ a.card-row {
 }
 .card-journey li[data-kind='wait']::before {
   background: none;
-  border-left: 2px dotted var(--gray-50);
+  border-inline-start: 2px dotted var(--gray-50);
   width: 0;
 }
 .card-journey li[data-kind='wait'] span {
@@ -816,7 +819,7 @@ a.card-row {
 .card-facts dd {
   min-width: 0;
   margin: 0;
-  text-align: right;
+  text-align: end;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -831,7 +834,7 @@ a.card-row {
   font-weight: 500;
 }
 .card-facts > div[data-stacked] dd {
-  text-align: left;
+  text-align: start;
   line-height: 1.5;
   white-space: pre-line;
 }
@@ -1014,7 +1017,7 @@ a.card-row {
 .card-compare :is(th, td) {
   padding: 8px 10px;
   font-weight: 400;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 @container (max-width: 480px) {
@@ -1034,7 +1037,7 @@ a.card-row {
   vertical-align: top;
 }
 .card-compare thead th:last-child {
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 .card-contender {
   position: relative;
@@ -1051,7 +1054,7 @@ a.card-row {
   background: var(--color-bg-subtle);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
 }
 button.card-contender {
   cursor: pointer;
@@ -1083,11 +1086,11 @@ button.card-contender {
   top: 14px;
 }
 .card-contender .card-pick {
-  left: 14px;
+  inset-inline-start: 14px;
   background: color-mix(in srgb, var(--primary) 14%, var(--color-bg-raised));
 }
 .card-contender .card-radio {
-  right: 14px;
+  inset-inline-end: 14px;
   background: var(--color-bg-raised);
 }
 .card-contender .card-radio[data-on] {
@@ -1104,7 +1107,7 @@ button.card-contender {
 }
 .card-contender:not(:has(.card-contender-image)) .card-radio {
   top: 7px;
-  right: 7px;
+  inset-inline-end: 7px;
 }
 .card-contender:not(:has(.card-contender-image)) .card-pick {
   position: static;
@@ -1113,7 +1116,7 @@ button.card-contender {
   margin-bottom: 4px;
 }
 .card-contender:not(:has(.card-contender-image)):has(.card-radio) .card-contender-text {
-  padding-right: 22px;
+  padding-inline-end: 22px;
 }
 .card-contender-image {
   display: block;
@@ -1138,7 +1141,7 @@ button.card-contender {
   opacity: 0.5;
 }
 .card-compare tbody th {
-  padding-left: 0;
+  padding-inline-start: 0;
   color: var(--color-text-tertiary);
 }
 .card-compare tbody tr > * {
@@ -1153,7 +1156,8 @@ button.card-contender {
 }
 .card-best {
   display: inline-block;
-  margin: 0 4px -1px 0;
+  margin-block: 0 -1px;
+  margin-inline: 0 4px;
   color: var(--success);
 }
 .card-barline {

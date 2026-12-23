@@ -7,6 +7,7 @@ import type { Bot } from '../lib/bots';
 import type { ImagePreview } from './attachment-images';
 import { Button, Dialog, DialogContent, DialogTitle, Notice, SearchField } from './ui';
 import { Search } from './common-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export interface SearchItems {
   files: ImagePreview[];
@@ -16,6 +17,7 @@ export interface SearchItems {
 }
 
 export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?: boolean }) {
+  useInterfaceLanguage();
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const desktop = desktopSettingsAvailable();
@@ -104,10 +106,10 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
     return () => window.removeEventListener('keydown', key);
   }, []);
   const field = {
-    'aria-label': mode === 'find' ? 'Search messages' : 'Search commands',
+    'aria-label': mode === 'find' ? uiText('common.search_3') : uiText('common.search_4'),
     autoComplete: 'off',
     spellCheck: false,
-    placeholder: mode === 'find' ? 'Search messages' : 'Go to a page, file, or task',
+    placeholder: mode === 'find' ? uiText('common.search_3') : uiText('chat.go_to_a'),
     maxLength: 200,
   };
   return (
@@ -116,8 +118,8 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Search chat"
-          title="Search chat"
+          aria-label={uiText('common.search_8')}
+          title={uiText('common.search_8')}
           shortcut={desktop ? shortcutLabel('f', mac) : undefined}
           aria-keyshortcuts={desktop ? `${mac ? 'Meta' : 'Control'}+F` : undefined}
           onClick={() => open('find')}
@@ -143,7 +145,9 @@ export function ChatTools({ enabled = true, ...items }: SearchItems & { enabled?
           initialFocus={input}
           finalFocus={false}
         >
-          <DialogTitle>{mode === 'find' ? 'Search chat' : 'Commands'}</DialogTitle>
+          <DialogTitle>
+            {mode === 'find' ? uiText('common.search_8') : uiText('common.commands')}
+          </DialogTitle>
           {failure && <Notice>{failure}</Notice>}
           {!ChatSearch || composing ? (
             <SearchField

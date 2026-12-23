@@ -65,7 +65,7 @@
 .setup-progress-details {
   width: 100%;
   min-width: 0;
-  text-align: left;
+  text-align: start;
   font-size: 12px;
   color: var(--color-text-tertiary);
 }

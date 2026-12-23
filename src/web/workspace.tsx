@@ -48,6 +48,7 @@ import './components/emoji-picker.css';
 import './components/audio-player.css';
 import './components/artifact-drawer.css';
 import './components/chat-room.css';
+import { uiText, useInterfaceLanguage } from './lib/chat-language';
 
 const Chat = lazy(() => import('./pages/chat').then((m) => ({ default: m.Chat })));
 const BotChat = lazy(() => import('./pages/bot-chat').then((m) => ({ default: m.BotChat })));
@@ -147,6 +148,7 @@ export default function WorkspaceView({
   covered = false,
   onReturnToMemory,
 }: WorkspaceProps & { appState: ReturnType<typeof useAppState> }) {
+  const interfaceLanguage = useInterfaceLanguage();
   const { state, streams, error, connected, refresh, resetConversation, persistBotStreams } =
     appState;
   const unread = useChatUnread(session.user!.id, state);
@@ -253,8 +255,11 @@ export default function WorkspaceView({
   );
   const lastMain = state?.messages.findLast((message) => message.text.trim());
   const nodLine = useMemo(
-    () => (lastMain ? `${lastMain.role === 'user' ? 'You: ' : ''}${plainText(lastMain.text)}` : ''),
-    [lastMain?.role, lastMain?.text],
+    () =>
+      lastMain
+        ? `${lastMain.role === 'user' ? uiText('common.you') : ''}${plainText(lastMain.text)}`
+        : '',
+    [lastMain?.role, lastMain?.text, interfaceLanguage],
   );
   const nodWorking = Boolean(
     connected && state?.activity?.some((item) => !item.background && !item.botId),
@@ -368,7 +373,7 @@ export default function WorkspaceView({
         onAsk={(text) => askInChat(text, path === '/' ? undefined : openBot?.id)}
       >
         <a href="#workspace" className="skip-link">
-          Skip to content
+          {uiText('shell.skip_to')}
         </a>
         <Sidebar
           nav={
@@ -442,7 +447,7 @@ export default function WorkspaceView({
                         <div className="initial-loading">
                           <Notice>{error}</Notice>
                           <Button variant="outline" onClick={() => void refresh()}>
-                            Try again
+                            {uiText('common.try')}
                           </Button>
                         </div>
                       ) : (
@@ -506,16 +511,18 @@ export default function WorkspaceView({
                   !(openBotId && (openBot || !state || botRemoved)) &&
                   !sidebarItems.some((item) => item.path === navPath) && (
                     <div className="empty-state">
-                      <h1>This page isn’t here.</h1>
+                      <h1>{uiText('shell.this')}</h1>
                       <Button variant="outline" onClick={() => navigate('/')}>
                         <ArrowLeft size={16} />
-                        Back to chat
+                        {uiText('shell.back_to')}
                       </Button>
                     </div>
                   )}
                 {state && (error || !connected) && (
                   <div className="connection-notice">
-                    <Notice kind={error ? 'error' : 'info'}>{error || 'Reconnecting…'}</Notice>
+                    <Notice kind={error ? 'error' : 'info'}>
+                      {error || uiText('common.reconnecting')}
+                    </Notice>
                   </div>
                 )}
               </main>

@@ -3,6 +3,7 @@ import { choiceAnswerText } from '../../shared/answer-text';
 import type { AnswerChoices as AnswerChoicesValue } from '../../shared/answer-choices';
 import type { Message } from '../../shared/contracts';
 import { PenLine } from './common-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function ChoiceBadge({
   index,
@@ -37,6 +38,7 @@ export function ChoiceAnswer({
   answer: NonNullable<Message['choiceAnswer']>;
   title: ReactNode;
 }) {
+  useInterfaceLanguage();
   return (
     <section className="action-card action-card-settled choice-card" data-analytics-private>
       {title && (
@@ -44,7 +46,7 @@ export function ChoiceAnswer({
           <div className="choice-card-title">{title}</div>
         </div>
       )}
-      <div className="choice-card-list" role="group" aria-label="Your answer">
+      <div className="choice-card-list" role="group" aria-label={uiText('common.your')}>
         {choices.options.map(
           (option, index) =>
             answer.choiceIds.includes(option.id) && (

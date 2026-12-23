@@ -6,6 +6,7 @@ import type { useVoiceRecorder } from '../hooks/use-voice-recorder';
 import { Check, LoaderCircle, Mic } from './common-icons';
 import { Button, keepFocusInside, PopoverPositioner, PopoverRoot } from './ui';
 import { ActionMenuItem, ActionMenuPopup, focusMenuItem, useActionMenu } from './action-menu';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function MicrophonePicker({
   recorder,
@@ -28,6 +29,7 @@ export function MicrophonePicker({
   setupOpen?: boolean;
   onSetupOpenChange?(open: boolean): void;
 }) {
+  useInterfaceLanguage();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const restoreSetupFocus = useRef(true);
@@ -38,10 +40,10 @@ export function MicrophonePicker({
   const microphoneAccess = recorder.microphoneAccess;
   const choices = microphoneAccess
     ? [
-        { id: '', label: 'System default' },
+        { id: '', label: uiText('common.system') },
         ...recorder.microphones.map((device, index) => ({
           id: device.deviceId,
-          label: device.label || `Microphone ${index + 1}`,
+          label: device.label || uiText('common.microphone', { index: index + 1 }),
         })),
       ]
     : [];
@@ -59,9 +61,7 @@ export function MicrophonePicker({
     restoreFocus: () => !currentlyDisabled.current,
     onOpened(popup) {
       focusMenuItem(
-        popup.querySelector<HTMLElement>(
-          '[aria-checked="true"], [aria-label="Allow microphone access"]',
-        ),
+        popup.querySelector<HTMLElement>('[aria-checked="true"], [data-allow-microphone]'),
       );
       if (microphoneAccess && (!recorder.microphoneId || selected)) awaitSelected.current = false;
     },
@@ -127,7 +127,7 @@ export function MicrophonePicker({
       <Menu.Root {...menu.root}>
         <ActionMenuPopup
           menu={menu}
-          label="Microphone"
+          label={uiText('common.microphone_2')}
           className="microphone-picker"
           anchor={anchor}
           side="top"
@@ -136,7 +136,7 @@ export function MicrophonePicker({
           onPointerDownCapture={stopWaiting}
           onWheelCapture={stopWaiting}
         >
-          <p className="microphone-picker-heading">Microphone</p>
+          <p className="microphone-picker-heading">{uiText('common.microphone_2')}</p>
           {choices.map((choice) => (
             <ActionMenuItem
               key={choice.id}
@@ -153,7 +153,8 @@ export function MicrophonePicker({
           ))}
           {!microphoneAccess && (
             <ActionMenuItem
-              aria-label="Allow microphone access"
+              data-allow-microphone
+              aria-label={uiText('voice.allow')}
               aria-disabled={recorder.discovering}
               onClick={() => {
                 awaitSelected.current = true;
@@ -165,7 +166,7 @@ export function MicrophonePicker({
               ) : (
                 <Mic size={14} />
               )}
-              {recorder.discovering ? 'Waiting for permission…' : 'Allow microphone access'}
+              {recorder.discovering ? uiText('voice.waiting') : uiText('voice.allow')}
             </ActionMenuItem>
           )}
           {recorder.microphoneFailure && <p role="alert">{recorder.microphoneFailure}</p>}
@@ -191,7 +192,7 @@ export function MicrophonePicker({
             <Popover.Popup
               className="microphone-setup"
               data-analytics-private
-              aria-label="Audio messages"
+              aria-label={uiText('common.audio_2')}
               initialFocus={() => {
                 restoreSetupFocus.current = true;
                 return true;
@@ -213,11 +214,12 @@ export function MicrophonePicker({
 }
 
 export function VoiceSetup({ error, onRetry }: { error: string; onRetry(): void }) {
+  useInterfaceLanguage();
   return (
     <div className="voice-setup">
       <p role="alert">{error}</p>
       <Button type="button" size="sm" onClick={onRetry}>
-        Try again
+        {uiText('common.try')}
       </Button>
     </div>
   );

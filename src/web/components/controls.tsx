@@ -5,6 +5,7 @@ import { clsx as cn } from 'clsx';
 import { PasswordInput } from './password-input';
 import { Tooltip, type TooltipProps } from './tooltip';
 import { X } from './core-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const buttonVariants = cva('button', {
   variants: {
@@ -150,6 +151,7 @@ export function Notice({
   kind?: 'error' | 'info' | 'success';
   onDismiss?(): void;
 }) {
+  useInterfaceLanguage();
   return (
     <div
       className={cn('notice', `notice-${kind}`, onDismiss && 'notice-dismissible')}
@@ -162,7 +164,7 @@ export function Notice({
           variant="ghost"
           size="icon"
           className="notice-dismiss"
-          aria-label="Dismiss notification"
+          aria-label={uiText('common.dismiss_2')}
           onClick={onDismiss}
         >
           <X size={16} aria-hidden="true" />

@@ -108,7 +108,7 @@
   background: var(--primary);
   transition: width 300ms ease;
 }
-.ob-runtime[dir='rtl'] .ob-runtime-bar > span {
+:root[dir='rtl'] .ob-runtime .ob-runtime-bar > span {
   margin-inline-start: auto;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -289,10 +289,10 @@
   transform: translateX(-50%);
   background: linear-gradient(transparent, var(--color-bg-page) 24px);
 }
-.ob[dir='rtl'] .ob-message-content {
+:root[dir='rtl'] .ob .ob-message-content {
   transform-origin: top right;
 }
-.ob[dir='rtl'] .ob-grow > div > .ob-bubble {
+:root[dir='rtl'] .ob .ob-grow > div > .ob-bubble {
   transform-origin: bottom right;
 }
 .ob-footer-end {

@@ -8,8 +8,10 @@ import {
 } from '../lib/desktop';
 import { errorMessage } from '../lib/api';
 import { analyticsForCurrentSession } from '../lib/analytics';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function useDesktopSettings(enabled = true) {
+  useInterfaceLanguage();
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export function useDesktopSettings(enabled = true) {
     };
   }, [enabled, refresh]);
   async function save(change: DesktopSettingsChange) {
-    if (pending.current) throw new Error('Wait for your settings to finish saving.');
+    if (pending.current) throw new Error(uiText('settings.wait_2'));
     const previous = settings;
     const capture = analyticsForCurrentSession();
     pending.current = true;

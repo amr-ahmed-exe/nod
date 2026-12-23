@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
-import { taskHeadline } from '../../shared/task-status';
+import { taskHeadline } from '../lib/task-status';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { ScheduleDetail, ScheduleRow } from '../pages/schedule';
@@ -19,6 +19,7 @@ import {
 } from './bot-work';
 import { useDateFormat } from '../lib/date-format';
 import { desktopRuntimeAvailable } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -48,6 +49,7 @@ export default function WorkDialog({
   onAsk(text: string): void;
   onClose(): void;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const schedules = usePageData<Schedule[]>(schedulesPath);
   const [finishedOpen, setFinishedOpen] = useState(false);
@@ -61,7 +63,6 @@ export default function WorkDialog({
     onClose();
     onAsk(text);
   };
-  const owner = botId ? `${name}’s` : 'Your';
   const task = view.kind === 'task' ? tasks.find((item) => item.id === view.id) : undefined;
   const schedule =
     view.kind === 'schedule' ? schedules.data?.find((item) => item.id === view.id) : undefined;
@@ -72,7 +73,7 @@ export default function WorkDialog({
         <button
           type="button"
           className="button button-ghost button-icon"
-          aria-label="Back"
+          aria-label={uiText('common.back')}
           onClick={() => onView(back)}
         >
           <ChevronLeft size={16} aria-hidden="true" />
@@ -90,10 +91,16 @@ export default function WorkDialog({
   if (view.kind === 'tasks') {
     body = (
       <>
-        {head(`${owner} tasks`, `${work.open.length} open · ${work.doneToday.length} done today`)}
+        {head(
+          botId ? uiText('work.bot', { name }) : uiText('work.your'),
+          uiText('work.open', {
+            count: work.open.length,
+            count2: work.doneToday.length,
+          }),
+        )}
         <div className="work-dialog-body">
           {work.open.length > 0 && (
-            <Group label="Open">
+            <Group label={uiText('common.open_5')}>
               {work.open.map((item) => (
                 <WorkRow
                   key={item.id}
@@ -111,7 +118,7 @@ export default function WorkDialog({
             </Group>
           )}
           {work.done.length > 0 && (
-            <Group label="Finished">
+            <Group label={uiText('common.finished')}>
               {(finishedOpen ? work.done : work.done.slice(0, 5)).map((item) => (
                 <WorkRow
                   key={item.id}
@@ -131,13 +138,17 @@ export default function WorkDialog({
                   className="work-more"
                   onClick={() => setFinishedOpen(!finishedOpen)}
                 >
-                  {finishedOpen ? 'Show less' : `Show all ${work.done.length}`}
+                  {finishedOpen
+                    ? uiText('common.show_5')
+                    : uiText('work.show', { count: work.done.length })}
                   <ChevronDown size={14} aria-hidden="true" data-open={finishedOpen} />
                 </button>
               )}
             </Group>
           )}
-          {!work.open.length && !work.done.length && <p className="panel-note">No tasks yet.</p>}
+          {!work.open.length && !work.done.length && (
+            <p className="panel-note">{uiText('work.no')}</p>
+          )}
         </div>
       </>
     );
@@ -146,7 +157,9 @@ export default function WorkDialog({
       <>
         {head(
           task.title,
-          botId ? `${name}’s task` : (task.delegation?.name ?? 'Task'),
+          botId
+            ? uiText('common.s_task', { name })
+            : (task.delegation?.name ?? uiText('common.task')),
           <StatusPill task={task} />,
         )}
         <div className="work-dialog-body work-dialog-task">
@@ -155,9 +168,9 @@ export default function WorkDialog({
       </>
     ) : (
       <>
-        {head('Task', 'This task is no longer here.')}
+        {head(uiText('common.task'), uiText('work.this_2'))}
         <div className="work-dialog-body">
-          <p className="panel-note">It may have been removed.</p>
+          <p className="panel-note">{uiText('work.it_may')}</p>
         </div>
       </>
     );
@@ -165,17 +178,15 @@ export default function WorkDialog({
     body = (
       <>
         {head(
-          `${owner} schedules`,
-          desktopRuntimeAvailable()
-            ? 'They run only while your computer is on.'
-            : 'Repeating and one-time runs.',
+          botId ? uiText('work.bot_2', { name }) : uiText('work.your_2'),
+          desktopRuntimeAvailable() ? uiText('work.they') : uiText('work.repeating'),
           <NewPlan onAsk={ask} />,
         )}
         <div className="work-dialog-body">
           {schedules.error && !schedules.data ? (
             <Notice kind="error">{schedules.error}</Notice>
           ) : !schedules.data ? (
-            <Loading label="Loading schedules…" />
+            <Loading label={uiText('common.loading_5')} />
           ) : (
             <>
               {plans.upcoming.length > 0 && (
@@ -194,7 +205,7 @@ export default function WorkDialog({
               {plans.inactive.length > 0 && (
                 <details className="schedule-inactive" open={!plans.upcoming.length}>
                   <summary>
-                    Inactive <span>{plans.inactive.length}</span>
+                    {uiText('common.inactive')} <span>{plans.inactive.length}</span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>
                   <div className="schedule-list">
@@ -227,16 +238,19 @@ export default function WorkDialog({
               schedule={schedule}
               activity={activity}
               onAsk={ask}
-              askLabel={`Ask ${name}`}
+              askLabel={uiText('common.ask', { name })}
             />
           </div>
         </div>
       </>
     ) : (
       <>
-        {head('Schedule', schedules.data ? 'This schedule is no longer here.' : 'Loading…')}
+        {head(
+          uiText('common.schedule'),
+          schedules.data ? uiText('work.this') : uiText('common.loading'),
+        )}
         <div className="work-dialog-body">
-          {!schedules.data && <Loading label="Loading schedule…" />}
+          {!schedules.data && <Loading label={uiText('common.loading_6')} />}
         </div>
       </>
     );

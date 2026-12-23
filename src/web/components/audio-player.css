@@ -101,7 +101,7 @@
 }
 
 .audio-player-time {
-  margin-right: auto;
+  margin-inline-end: auto;
   white-space: nowrap;
 }
 

@@ -309,6 +309,8 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 
 Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **AMOLED**, **Semi-AMOLED** or **Catppuccin Mocha**. **System** follows your computer's light or dark setting. The choice is saved with your preferences.
 
+Menus, buttons and settings open in Arabic on an Arabic device and in English otherwise. To change it, open **Settings → General** and choose **Same as device**, **العربية** or **English** under **Language**. The choice is kept on that device. Chat replies and the cards in a chat keep following the language you write in.
+
 This build has no public page for links to Nod screens, so a screen link in Telegram or WhatsApp doesn't open Nod. Open the named screen in Nod on your computer. Copied card text names the screen, such as `Nod > Usage`, instead of a link.
 
 In the Nod app's chat, you can also ask Nod to create, change, pause, resume or delete a [schedule](/use/schedules/), and to add, change or archive a [bot](/use/bots/). Change other settings, such as the model, quiet hours or the time zone, in **Settings**. Nod can't change settings from a Telegram or WhatsApp message.

@@ -4,7 +4,6 @@ import { onboardingSteps, type OnboardingStep } from '../../../shared/onboarding
 import { NodGlyph } from '../../components/motion';
 import { Button } from '../../components/ui';
 import { RuntimeProgress } from './runtime-progress';
-import { useChatLanguage } from '../../lib/chat-language';
 import { useOnboardingText } from './text';
 
 export function OnboardingFrame({
@@ -22,13 +21,12 @@ export function OnboardingFrame({
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const language = useChatLanguage();
   const t = useOnboardingText();
   const welcome = step === 'welcome';
   const progressSteps = steps.filter((item) => item !== 'welcome');
   const index = progressSteps.findIndex((item) => item === step);
   return (
-    <div className="ob" data-step={step} dir={language === 'ar' ? 'rtl' : 'ltr'} lang={language}>
+    <div className="ob" data-step={step}>
       {!welcome && (
         <header className="ob-header">
           <div className="ob-brand">

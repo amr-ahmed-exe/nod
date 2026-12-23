@@ -17,6 +17,7 @@ import {
 import { ClayAvatar } from './clay-avatar';
 import { Pencil } from './icons';
 import { Button, Dialog, DialogContent, DialogTitle, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function pickRandom<T>(list: readonly T[]): T {
   return list[Math.floor(Math.random() * list.length)]!;
@@ -57,6 +58,7 @@ export function ClayAvatarDialog({
   onOpenChange(open: boolean): void;
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
 }) {
+  useInterfaceLanguage();
   const [draft, setDraft] = useState<ClayAvatarConfig>(() => toClayDraft(avatar, fallbackAvatar));
   const [name, setName] = useState(initialName);
   const finish = useClayFinish();
@@ -86,10 +88,17 @@ export function ClayAvatarDialog({
 
   const trimmedName = name.trim();
   const canSubmit = !busy && (!canEditName || trimmedName.length > 0);
-  const heading = title ?? (mode === 'create' ? 'Style your Nod' : `Edit ${initialName}`);
+  const heading =
+    title ?? (mode === 'create' ? uiText('bots.style') : uiText('common.edit_2', { initialName }));
   const primaryLabel =
     submitLabel ??
-    (busy ? (mode === 'create' ? 'Creating…' : 'Saving…') : mode === 'create' ? 'Create' : 'Save');
+    (busy
+      ? mode === 'create'
+        ? uiText('common.creating')
+        : uiText('common.saving')
+      : mode === 'create'
+        ? uiText('common.create')
+        : uiText('common.save_2'));
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -128,7 +137,7 @@ export function ClayAvatarDialog({
                 ground
                 arrive
                 pokeable
-                title="Click to poke"
+                title={uiText('bots.click')}
               />
               {canEditName ? (
                 <div className="clay-dialog-name-field">
@@ -138,12 +147,12 @@ export function ClayAvatarDialog({
                       className="clay-dialog-name-input"
                       type="text"
                       value={name}
-                      placeholder="Give it a name"
+                      placeholder={uiText('bots.give_it')}
                       spellCheck={false}
                       maxLength={botNameLimit}
                       disabled={busy}
                       autoFocus={mode === 'create'}
-                      aria-label="Name"
+                      aria-label={uiText('common.name')}
                       onChange={(event) => {
                         setName(event.target.value);
                         onClearError?.();
@@ -160,7 +169,7 @@ export function ClayAvatarDialog({
 
             <div className="clay-dialog-options">
               <fieldset className="clay-group">
-                <legend className="sr-only">Color</legend>
+                <legend className="sr-only">{uiText('common.color')}</legend>
                 <div className="clay-swatches">
                   {clayColors.map((entry) => (
                     <label key={entry.id} className="clay-swatch" title={entry.label}>
@@ -180,7 +189,7 @@ export function ClayAvatarDialog({
               </fieldset>
 
               <fieldset className="clay-group">
-                <legend className="sr-only">Character</legend>
+                <legend className="sr-only">{uiText('common.character')}</legend>
                 <div className="clay-tiles">
                   {clayCharacterOptions.map((item) => (
                     <label key={item.id} className="clay-tile" title={item.label}>
@@ -209,11 +218,11 @@ export function ClayAvatarDialog({
               </fieldset>
 
               <fieldset className="clay-group">
-                <legend className="clay-group-label">Style</legend>
+                <legend className="clay-group-label">{uiText('common.style')}</legend>
                 <div
                   className="clay-segmented"
                   role="radiogroup"
-                  aria-label="Style"
+                  aria-label={uiText('common.style')}
                   aria-describedby="clay-style-hint"
                 >
                   {clayFinishes.map((entry) => (
@@ -230,7 +239,7 @@ export function ClayAvatarDialog({
                   ))}
                 </div>
                 <span id="clay-style-hint" className="clay-group-hint">
-                  Applies to every Nod on this computer.
+                  {uiText('bots.applies')}
                 </span>
               </fieldset>
             </div>
@@ -238,7 +247,7 @@ export function ClayAvatarDialog({
 
           <div className="clay-dialog-foot">
             <Button type="button" variant="ghost" disabled={busy} onClick={shuffle}>
-              Shuffle
+              {uiText('common.shuffle')}
             </Button>
             <Button type="submit" disabled={!canSubmit}>
               {primaryLabel}

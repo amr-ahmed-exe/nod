@@ -9,7 +9,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .workspace-command-line code {
@@ -33,7 +33,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--color-text-tertiary);
   white-space: nowrap;
   font-size: 12px;
