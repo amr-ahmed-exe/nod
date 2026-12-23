@@ -39,6 +39,12 @@ export const settingsSections = [
     path: '/settings/computer-use',
   },
   {
+    id: 'devices',
+    label: 'Devices',
+    title: () => uiText('section.devices'),
+    path: '/settings/devices',
+  },
+  {
     id: 'privacy',
     label: 'Privacy & data',
     title: () => uiText('section.privacy'),

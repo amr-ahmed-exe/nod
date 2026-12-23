@@ -1005,7 +1005,7 @@ export function Usage({ hidden = false, titleId }: { hidden?: boolean; titleId?:
           {uiText('section.usage')}
         </h2>
       )}
-      {history && entries.error && <Notice>{entries.error}</Notice>}
+      {history && entries.error && entries.status !== 403 && <Notice>{entries.error}</Notice>}
       {data ? (
         <>
           <div hidden={history}>

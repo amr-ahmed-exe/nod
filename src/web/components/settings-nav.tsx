@@ -11,6 +11,7 @@ import {
   Monitor,
   Settings,
   ShieldCheck,
+  Smartphone,
   Vault,
 } from './common-icons';
 import { usePageData } from '../hooks/use-page-data';
@@ -28,6 +29,7 @@ const sectionIcons = {
   memory: Brain,
   skills: ListChecks,
   computer: Monitor,
+  devices: Smartphone,
   privacy: ShieldCheck,
   usage: Gauge,
   vault: Vault,

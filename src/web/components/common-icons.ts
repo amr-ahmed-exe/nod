@@ -11,6 +11,7 @@ import {
   Presentation as LucidePresentation,
   Repeat as LucideRepeat,
   Route as LucideRoute,
+  Smartphone as LucideSmartphone,
   Users as LucideUsers,
 } from 'lucide-react';
 import * as drawings from './icon-drawings';
@@ -78,6 +79,7 @@ export const FileVideo = lucideIcon(LucideFileVideo);
 export const KeyRound = lucideIcon(LucideKeyRound);
 export const ListOrdered = lucideIcon(LucideListOrdered);
 export const Monitor = lucideIcon(LucideMonitor);
+export const Smartphone = lucideIcon(LucideSmartphone);
 export const Pause = lucideIcon(LucidePause);
 export const Presentation = lucideIcon(LucidePresentation);
 export const Repeat = lucideIcon(LucideRepeat);
