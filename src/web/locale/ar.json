@@ -1,7 +1,13 @@
 {
   "live.waiting_for": "مستني {model}",
   "live.using": "بستخدم {site}",
-  "live.minutes": "{count} دقيقة",
+  "live.minutes": {
+    "one": "دقيقة",
+    "two": "دقيقتين",
+    "few": "{count} دقايق",
+    "many": "{count} دقيقة",
+    "other": "{count} دقيقة"
+  },
   "live.seconds": "{count} ث",
   "live.sent": "الرسالة اتبعتت. مستني الموديل",
   "live.working": "بشتغل…",
@@ -77,7 +83,13 @@
   "handoff.returning": "برجّع…",
   "handoff.larger": "متصفح Nod مفتوح في عرض أكبر.",
   "setup.runtime_preparing": "بنجهّز الكمبيوتر الخاص بك في الخلفية",
-  "setup.runtime_left": "فاضل حوالي {minutes} دقيقة",
+  "setup.runtime_left": {
+    "one": "فاضل حوالي دقيقة",
+    "two": "فاضل حوالي دقيقتين",
+    "few": "فاضل حوالي {count} دقايق",
+    "many": "فاضل حوالي {count} دقيقة",
+    "other": "فاضل حوالي {count} دقيقة"
+  },
   "setup.runtime_ready": "الكمبيوتر الخاص بك جاهز",
   "onboarding.step.welcome": "أهلاً بيك في Nod",
   "onboarding.step.about": "عنك",

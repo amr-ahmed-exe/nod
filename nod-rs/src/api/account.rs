@@ -91,7 +91,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(preferences_update(ctx));
     }
     if method == "GET" && path == "/api/configuration" {
-        return Some(Reply::ok(configuration(ctx.store, ctx.runtime.is_ready())));
+        return Some(Reply::ok(configuration(ctx.store)));
     }
     if method == "GET" && path == "/api/privacy" {
         return Some(Reply::ok(json!({ "content": Value::Null })));

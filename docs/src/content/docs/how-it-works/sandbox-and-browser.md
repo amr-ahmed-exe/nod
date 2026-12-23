@@ -114,6 +114,21 @@ The check is a fixed rule and can be wrong. Mutable scripts, imports and program
 
 Up to 1 MiB of output returns to the model per command. Larger output keeps its first and last 512 KiB and names the complete log in the workspace; the model sees the tail.
 
+## Browser scripts
+
+The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. For each script the server starts a new container from the workspace image and removes it afterwards:
+
+- no network, no mounted folder or volume, a read-only root and no environment from the server;
+- an unprivileged user with no capabilities and `no-new-privileges`;
+- 256 MB of memory, 1 CPU, 64 processes, and a hard stop after 75 seconds;
+- Node with its permission model on (no files, child processes or workers) and code generation from strings off.
+
+The script cannot reach cookies, page sessions, provider keys, the owner key, workspace files or any address. It can only send `page` requests to the server over its standard input and output. The server treats each request as one `browser` call: the same trust check, the same address rules and the same exact-argument card. A card ends the script. The container is not the boundary for what a step does; that check is.
+
+A script holds at most 20 actions and 60 seconds, its output is cut at 40,000 characters and 100 console lines, and **Stop** kills it. A step that fails reports its number, what already ran and whether it may have taken effect. Nod does not retry a step or a script.
+
+The self-hosted server's Docker proxy cannot start such a container, so `browser_run` is not offered there.
+
 ## The browser container
 
 The browser is a separate container. It doesn't share mounts or a network namespace with the workspace. The server drives it through a fixed stdin bridge: it runs `bridge.mjs` inside the browser container over the restricted Docker proxy, sends JSON request frames on stdin, and reads one framed answer on stdout.

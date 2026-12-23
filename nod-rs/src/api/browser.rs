@@ -16,7 +16,7 @@ pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 pub(super) const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
-const SNAPSHOT_CHARS: usize = 40_000;
+pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
 pub const TOOL_ACTIONS: &[&str] = &[
@@ -951,7 +951,7 @@ fn browser_input(args: &Value, action: &str) -> Result<Value, String> {
     Ok(Value::Object(input))
 }
 
-fn page_tool_result(result: Value) -> ToolExecResult {
+pub(super) fn page_tool_result(result: Value) -> ToolExecResult {
     let url = result
         .get("url")
         .and_then(Value::as_str)
@@ -1343,25 +1343,63 @@ pub fn tool(
     attachments: &mut Vec<Value>,
     notes: &mut Vec<String>,
 ) -> ToolExecResult {
+    let mut started = false;
+    match step(
+        live,
+        store,
+        thread,
+        args,
+        owner_prompt,
+        scheduled,
+        ACTION_TIMEOUT,
+        &mut started,
+        attachments,
+        notes,
+    ) {
+        Ok(result) => page_tool_result(result),
+        Err(Unread::Bridge(error)) => bridge_tool_failure(error),
+        Err(Unread::Answered(result)) => result,
+    }
+}
+
+pub(super) enum Unread {
+    Bridge(BridgeError),
+    Answered(ToolExecResult),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step(
+    live: &Live,
+    store: &Store,
+    thread: &str,
+    args: &Value,
+    owner_prompt: &str,
+    scheduled: bool,
+    timeout: Duration,
+    started: &mut bool,
+    attachments: &mut Vec<Value>,
+    notes: &mut Vec<String>,
+) -> Result<Value, Unread> {
+    let answered = |result| Err(Unread::Answered(result));
     let action = args
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !TOOL_ACTIONS.contains(&action) {
-        return tool_failure(format!(
+        return answered(tool_failure(format!(
             "The private browser does not support that action. Use one of: {}.",
             TOOL_ACTIONS.join(", ")
-        ));
+        )));
     }
     let gate = browser_step_gate(scheduled, action);
     if let Gate::Refuse(error) = &gate {
-        return tool_failure(error.clone());
+        return answered(tool_failure(error.clone()));
     }
     let Some(runtime) = live.runtime() else {
-        return tool_failure("The private computer is not ready yet.");
+        return answered(tool_failure("The private computer is not ready yet."));
     };
     if !runtime.wait_until_started(crate::runtime::START_PATIENCE) || !runtime.browser_ready() {
-        return tool_failure("The private browser is not ready yet.");
+        return answered(tool_failure("The private browser is not ready yet."));
     }
     let title = prompt_title(owner_prompt);
 
@@ -1374,30 +1412,42 @@ pub fn tool(
             SCREENSHOT_TIMEOUT,
         ) {
             Ok(value) => value,
-            Err(error) => return bridge_tool_failure(error),
+            Err(error) => return Err(Unread::Bridge(error)),
         };
         let Some(encoded) = result.as_str() else {
-            return tool_failure("The private browser is not showing a page yet.");
+            return answered(tool_failure(
+                "The private browser is not showing a page yet.",
+            ));
         };
         let Some(bytes) = decode_base64(encoded) else {
-            return tool_failure("The private browser screen could not be read.");
+            return answered(tool_failure(
+                "The private browser screen could not be read.",
+            ));
         };
         if bytes.is_empty() || bytes.len() > SCREEN_BYTES {
-            return tool_failure("The private browser screen had an unexpected size.");
+            return answered(tool_failure(
+                "The private browser screen had an unexpected size.",
+            ));
         }
         if !bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
-            return tool_failure("The private browser screen was not a PNG image.");
+            return answered(tool_failure(
+                "The private browser screen was not a PNG image.",
+            ));
         }
         let id = match store.put_blob(&bytes) {
             Ok(id) => id,
             Err(error) => {
-                return tool_failure(format!("The screenshot could not be saved: {error}"));
+                return answered(tool_failure(format!(
+                    "The screenshot could not be saved: {error}"
+                )));
             }
         };
         let suffix = match storage::try_random_hex(4) {
             Ok(suffix) => suffix,
             Err(error) => {
-                return tool_failure(format!("The screenshot could not be saved: {error}"));
+                return answered(tool_failure(format!(
+                    "The screenshot could not be saved: {error}"
+                )));
             }
         };
         let name = format!("browser-{suffix}.png");
@@ -1410,20 +1460,22 @@ pub fn tool(
             "threadId": thread,
         });
         if let Err(error) = store.put("artifacts", &id, &artifact) {
-            return tool_failure(format!("The screenshot could not be saved: {error}"));
+            return answered(tool_failure(format!(
+                "The screenshot could not be saved: {error}"
+            )));
         }
         live.set_browser_state(thread, Some(&title));
         attachments.push(artifact.clone());
         notes.push("Captured the private browser screen".to_string());
-        return ToolExecResult {
+        return answered(ToolExecResult {
             content: json!({ "ok": true, "attachment": artifact }).to_string(),
             is_error: false,
-        };
+        });
     }
 
     let input = match browser_input(args, action) {
         Ok(input) => input,
-        Err(error) => return tool_failure(error),
+        Err(error) => return answered(tool_failure(error)),
     };
     let check = TrustCheckInput {
         owner: crate::api::OWNER.to_string(),
@@ -1442,23 +1494,23 @@ pub fn tool(
             .unwrap_or(false),
     };
     if let Some(reason) = TrustGuard::deny_reason(store, &check) {
-        return tool_failure(reason);
+        return answered(tool_failure(reason));
     }
 
     if gate == Gate::Ask {
         let (input, seen) = match bind_mutation_to_page(store, runtime.as_ref(), thread, input) {
             Ok(bound) => bound,
-            Err(error) => return bridge_tool_failure(error),
+            Err(error) => return Err(Unread::Bridge(error)),
         };
         let page = input
             .get("expectUrl")
             .and_then(Value::as_str)
             .unwrap_or_default();
         if let Some(blocked) = super::job_apply::site_gate(store, live, thread, page) {
-            return blocked;
+            return answered(blocked);
         }
         live.set_browser_state(thread, Some(&title));
-        return request_browser_approval(store, thread, action, input, seen);
+        return answered(request_browser_approval(store, thread, action, input, seen));
     }
 
     let input = match pause_length(&input) {
@@ -1468,21 +1520,22 @@ pub fn tool(
         }
         None => input,
     };
+    *started = true;
     match runtime.browser_request(
         &bots::browser_bot(store, thread),
         thread,
         "act",
         Some(input),
-        ACTION_TIMEOUT,
+        timeout.min(ACTION_TIMEOUT),
     ) {
         Ok(result) => {
             live.set_browser_state(thread, Some(&title));
             if action == "open" {
                 super::browser_handoff::clear_secret_screen(store, thread);
             }
-            page_tool_result(result)
+            Ok(result)
         }
-        Err(error) => bridge_tool_failure(error),
+        Err(error) => Err(Unread::Bridge(error)),
     }
 }
 

@@ -49,7 +49,7 @@ export function RuntimeProgress() {
         progress.percent === undefined ? undefined : `${progress.percent}%`,
         progress.minutes === undefined
           ? undefined
-          : chatText(language, 'setup.runtime_left', { minutes: progress.minutes }),
+          : chatText(language, 'setup.runtime_left', { count: progress.minutes }),
       ]
         .filter(Boolean)
         .join(' · ');

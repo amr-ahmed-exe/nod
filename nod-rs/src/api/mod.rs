@@ -15,6 +15,7 @@ pub mod bots;
 pub mod browser;
 mod browser_files;
 mod browser_handoff;
+mod browser_run;
 mod browser_texts;
 mod card_text;
 pub mod channels;
@@ -591,11 +592,12 @@ pub fn selected_model_override(
     Some((connection, model))
 }
 
-pub fn configuration(store: &Store, runtime_ready: bool) -> Value {
-    configuration_for_bot(store, runtime_ready, None)
+pub fn configuration(store: &Store) -> Value {
+    configuration_for_bot(store, None)
 }
 
-pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<&str>) -> Value {
+pub fn configuration_for_bot(store: &Store, bot_id: Option<&str>) -> Value {
+    let integrations_ready = apps::connection_service_available();
     let (model_ov, backups_ov) = bot_id
         .and_then(|id| bots::get_bot(store, id))
         .map(|bot| bots::bot_model_override(&bot))
@@ -605,7 +607,7 @@ pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<
             "provider": "compatible",
             "model": "Nod Demo",
             "llmReady": false,
-            "integrationsReady": runtime_ready,
+            "integrationsReady": integrations_ready,
             "modelReconnect": false,
             "modelIssue": { "reason": "Choose a model in Settings." },
             "conversationResetEnabled": true
@@ -619,7 +621,7 @@ pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<
         "provider": text(&connection, "provider"),
         "model": text(&model, "name"),
         "llmReady": status == "connected",
-        "integrationsReady": runtime_ready,
+        "integrationsReady": integrations_ready,
         "modelReconnect": status != "connected",
         "conversationResetEnabled": true
     });
