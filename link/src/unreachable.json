@@ -1,0 +1,18 @@
+{
+  "en": {
+    "lang": "en",
+    "dir": "ltr",
+    "title": "Your computer can’t be reached",
+    "again": "Nod tries again every few seconds.",
+    "try": "Try now",
+    "settings": "Connection settings"
+  },
+  "ar": {
+    "lang": "ar",
+    "dir": "rtl",
+    "title": "تعذّر الاتصال بالكمبيوتر",
+    "again": "يعيد Nod المحاولة كل بضع ثوانٍ.",
+    "try": "إعادة المحاولة الآن",
+    "settings": "إعدادات الاتصال"
+  }
+}

@@ -70,6 +70,8 @@ pub struct Live {
     runtime: OnceLock<Weak<RuntimeManager>>,
     browser: Mutex<Option<Value>>,
     revision: Mutex<Option<String>>,
+    #[cfg(feature = "desktop")]
+    phone: OnceLock<Arc<crate::phone::Phone>>,
 }
 
 impl Default for Live {
@@ -88,7 +90,19 @@ impl Live {
             runtime: OnceLock::new(),
             browser: Mutex::new(None),
             revision: Mutex::new(None),
+            #[cfg(feature = "desktop")]
+            phone: OnceLock::new(),
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn set_phone(&self, phone: Arc<crate::phone::Phone>) {
+        let _ = self.phone.set(phone);
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn phone(&self) -> Option<&Arc<crate::phone::Phone>> {
+        self.phone.get()
     }
 
     pub fn set_runtime(&self, runtime: Weak<RuntimeManager>) {
@@ -265,6 +279,10 @@ impl LocalServer {
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
         api::chrome_browser::start_if_enabled(&store, &live);
+        #[cfg(feature = "desktop")]
+        if !is_server {
+            api::devices::attach(&store, &live, port, &auth_token);
+        }
         let runtime = RuntimeManager::new(Arc::clone(&live));
         api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let owner_id = api::OWNER.to_string();
@@ -606,6 +624,17 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
             request,
             400,
             "Text cannot contain a null character (U+0000). Remove it and try again.",
+            cors_origin,
+        );
+        return;
+    }
+    if request_header(&request, "X-Nod-Phone").is_some()
+        && api::devices::widens_computer_access(&path, &body)
+    {
+        send_json_error(
+            request,
+            403,
+            "This can be turned on only on your computer.",
             cors_origin,
         );
         return;

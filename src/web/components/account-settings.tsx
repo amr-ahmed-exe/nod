@@ -21,6 +21,7 @@ import { ComputerUseSettings } from './computer-use-settings';
 import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { CliToolsSettings } from './cli-tools-settings';
 import { EgoBrowserSettings } from './ego-browser-settings';
+import { DevicesSettings } from './devices-settings';
 import { ModelSettings } from './models';
 import { VoiceSettings } from './voice-settings';
 import { Memory, type MemoryNavigationState } from '../pages/memory';
@@ -437,6 +438,16 @@ export function AccountSettings({
                     ))}
                   </Suspense>
                 )}
+                <section
+                  className="settings-category"
+                  aria-labelledby={`${id}-devices`}
+                  hidden={section !== 'devices'}
+                >
+                  <h2 id={`${id}-devices`} tabIndex={-1}>
+                    {uiText('section.devices')}
+                  </h2>
+                  <DevicesSettings shown={section === 'devices'} />
+                </section>
                 <section
                   className="settings-category settings-privacy"
                   aria-labelledby={`${id}-privacy`}

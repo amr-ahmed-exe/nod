@@ -8,6 +8,7 @@ export type AccountTab =
   | 'Memory'
   | 'Skills'
   | 'Computer use'
+  | 'Devices'
   | 'Privacy & data'
   | 'Usage'
   | 'Vault';

@@ -29,6 +29,7 @@ pub mod cli_delegate;
 mod compaction;
 pub mod computer_use;
 mod delegation;
+pub mod devices;
 mod document_format;
 pub mod ego_browser;
 pub mod feedback;
@@ -223,6 +224,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| devices::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| cli_delegate::handle(ctx))
         .or_else(|| ego_browser::handle(ctx))

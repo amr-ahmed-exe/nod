@@ -107,6 +107,7 @@ type AnalyticsEvents = {
       | 'memory'
       | 'skills'
       | 'computer'
+      | 'devices'
       | 'privacy';
   };
   chat_message_sent: {
@@ -322,7 +323,17 @@ const eventProperties: Record<keyof AnalyticsEvents, Record<string, readonly unk
     ],
   },
   settings_viewed: {
-    tab: ['general', 'notifications', 'models', 'voice', 'memory', 'skills', 'computer', 'privacy'],
+    tab: [
+      'general',
+      'notifications',
+      'models',
+      'voice',
+      'memory',
+      'skills',
+      'computer',
+      'devices',
+      'privacy',
+    ],
   },
   chat_message_sent: {
     has_attachments: [true, false],

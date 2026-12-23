@@ -39,6 +39,7 @@ const SECRET_FIELDS: &[(&str, &[&str])] = &[
     (MODELS, &["keyEnc"]),
     (SIGN_INS, &["oauthEnc"]),
     ("settings/composio_proxy_identity", &["seedEnc"]),
+    ("settings/phone", &["keyEnc"]),
     (
         "settings/channel_telegram",
         &["tokenEnc", "webhookSecretEnc"],

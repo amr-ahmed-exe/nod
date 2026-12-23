@@ -15,6 +15,8 @@ mod model_facts;
 mod model_stream;
 mod multipart;
 mod opencode;
+#[cfg(feature = "desktop")]
+mod phone;
 mod prices;
 mod rate_gate;
 mod realtime_speech;

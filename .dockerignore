@@ -27,6 +27,10 @@
 !desktop/scripts/build-ui.mjs
 !scripts/
 !scripts/assemble-rust-web.mjs
+!link/
+!link/Cargo.toml
+!link/src/
+!link/src/**
 !nod-rs/
 !nod-rs/**
 nod-rs/target/

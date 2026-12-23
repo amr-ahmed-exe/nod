@@ -1,0 +1,42 @@
+.devices-pairing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-block: 12px;
+}
+
+.devices-code-image {
+  width: 220px;
+  height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--input-radius);
+  line-height: 0;
+}
+
+.devices-pairing-text {
+  display: grid;
+  flex: 1 1 220px;
+  align-content: start;
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.devices-pairing-text code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.devices-actions,
+.devices-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.devices-add {
+  padding-block: 12px;
+}

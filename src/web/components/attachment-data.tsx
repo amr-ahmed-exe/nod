@@ -1008,9 +1008,9 @@ export default function AttachmentData({
   const frame = useMemo(
     () =>
       kind === 'html' && text !== null
-        ? sandboxedDocument(text, item.page ? escapeForwarder + linkForwarder : escapeForwarder)
+        ? sandboxedDocument(text, escapeForwarder + linkForwarder)
         : null,
-    [kind, text, item.page],
+    [kind, text],
   );
   const openLink = useCallback(
     (href: string) => {
@@ -1166,7 +1166,7 @@ export default function AttachmentData({
         title={item.name}
         scripts={!thumbnail}
         onLeave={() => setLeft(true)}
-        onLink={item.page ? openLink : undefined}
+        onLink={openLink}
       />
     );
   return <PreviewUnavailable item={item} />;

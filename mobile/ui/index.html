@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Nod</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 21 21" aria-hidden="true">
+        <circle cx="9" cy="12" r="7.375" fill="none" stroke="currentColor" stroke-width="3.25" />
+        <circle cx="17" cy="4" r="3.45" fill="#ff91ac" />
+      </svg>
+      <h1 id="title"></h1>
+      <p id="detail" role="status"></p>
+      <p id="reason" dir="ltr" hidden></p>
+      <div id="choose" hidden>
+        <button id="computer" class="primary" type="button" data-text="computer"></button>
+        <button id="own-server" type="button" data-text="server"></button>
+      </div>
+      <form id="pairing" hidden>
+        <button id="scan" class="primary" type="button" data-text="scan" hidden></button>
+        <label for="code" data-text="codeLabel"></label>
+        <textarea
+          id="code"
+          rows="3"
+          dir="ltr"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="nod://pair"
+          required
+        ></textarea>
+        <button class="primary" type="submit" data-text="connect"></button>
+        <button class="back" type="button" data-text="back"></button>
+      </form>
+      <form id="server" hidden novalidate>
+        <label for="address" data-text="addressLabel"></label>
+        <input
+          id="address"
+          type="text"
+          inputmode="url"
+          dir="ltr"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="nod.example.com"
+        />
+        <button class="primary" type="submit" data-text="connect"></button>
+        <button class="back" type="button" data-text="back"></button>
+      </form>
+      <div id="paired" hidden>
+        <p id="where" dir="ltr"></p>
+        <button id="open" class="primary" type="button"></button>
+        <button id="change" type="button" data-text="change"></button>
+        <button id="forget" type="button" data-text="forget"></button>
+      </div>
+    </main>
+    <div id="scanning" hidden>
+      <p data-text="scanHint"></p>
+      <div class="frame"></div>
+      <button id="cancel" type="button" data-text="cancel"></button>
+    </div>
+  </body>
+</html>
