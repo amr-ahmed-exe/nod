@@ -31,6 +31,7 @@ import { Email } from './steps/email';
 import { About } from './steps/about';
 import { Notifications } from './steps/notifications';
 import { OnboardingFrame } from './frame';
+import { useOnboardingText } from './text';
 
 export type StepProps = {
   ownerId: string;
@@ -72,6 +73,7 @@ export function Onboarding({
   onFeedback?(): void;
 }) {
   useBrowserTimeZone();
+  const t = useOnboardingText();
   const desktop = desktopRuntimeAvailable();
   const models = usePageData<ModelsResponse>('/api/models');
   const [position, setPosition] = useState<{
@@ -299,15 +301,11 @@ export function Onboarding({
     retry();
   }
 
-  if (finishing && !completionFailed) return <SetupProgress title="Getting ready…" />;
+  if (finishing && !completionFailed) return <SetupProgress title={t('getting_ready')} />;
 
   if (finishing) {
     return (
-      <SetupProgress
-        title="Setup needs another try."
-        description="Your progress is saved."
-        error={error}
-      >
+      <SetupProgress title={t('finish_failed')} description={t('progress_saved')} error={error}>
         {missing ? (
           <Button
             variant="outline"
@@ -319,11 +317,11 @@ export function Onboarding({
               setPosition({ step: missing, arrived: 'back' });
             }}
           >
-            {missing === 'brain' ? 'Connect an AI provider' : 'Connect Gmail'}
+            {t(missing === 'brain' ? 'step.brain' : 'connect_gmail')}
           </Button>
         ) : (
           <Button variant="outline" onClick={retry}>
-            Try again
+            {t('try_again')}
           </Button>
         )}
       </SetupProgress>
@@ -344,7 +342,7 @@ export function Onboarding({
           onNext={next}
           onBack={() => void go(-1)}
           onSkip={skipped}
-          nextLabel={!desktop && step === steps[steps.length - 1] ? 'Start chatting' : undefined}
+          nextLabel={!desktop && step === steps[steps.length - 1] ? t('start_chatting') : undefined}
         />
       </div>
     </OnboardingFrame>

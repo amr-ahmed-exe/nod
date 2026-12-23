@@ -30,6 +30,7 @@ import { analyticsForCurrentSession } from '../../../lib/analytics';
 import type { StepProps } from '..';
 import { Bubble, Footer, Messages, useReveal } from '../motion';
 import { readStored, writeStored } from '../storage';
+import { useOnboardingText } from '../text';
 
 type Question = 'scope' | 'roles' | 'whoFor' | 'size' | 'jobs';
 type State = {
@@ -38,14 +39,6 @@ type State = {
   profile: OnboardingProfile;
   editing: 'roles' | 'jobs' | null;
   canContinue: boolean;
-};
-
-const prompts: Record<Question, string> = {
-  scope: 'Where would you like my help?',
-  roles: 'What do you do?',
-  whoFor: 'Who is it for?',
-  size: 'How big is your company?',
-  jobs: 'What would you like to take off your plate?',
 };
 
 const fresh: State = {
@@ -85,24 +78,23 @@ function trimmed(profile: OnboardingProfile): OnboardingProfile {
   });
 }
 
-function label(list: readonly { id: string; label: string }[], id?: string) {
-  return list.find((item) => item.id === id)?.label;
-}
+type Translate = ReturnType<typeof useOnboardingText>;
 
-function answer(question: Question, profile: OnboardingProfile) {
-  if (question === 'scope') return label(profileScopes, profile.scope);
+function answer(t: Translate, question: Question, profile: OnboardingProfile) {
+  const label = (group: string, id?: string) => (id ? t(`about.${group}_${id}`) : undefined);
+  if (question === 'scope') return label('scope', profile.scope);
   if (question === 'roles')
     return (
-      [...profile.roles.map((role) => label(profileRoles, role)), profile.roleText]
+      [...profile.roles.map((role) => label('role', role)), profile.roleText]
         .filter(Boolean)
-        .join(', ') || undefined
+        .join(t('about.separator')) || undefined
     );
-  if (question === 'whoFor') return label(profileWhoFor, profile.whoFor);
-  if (question === 'size') return label(profileCompanySizes, profile.companySize);
+  if (question === 'whoFor') return label('who', profile.whoFor);
+  if (question === 'size') return label('size', profile.companySize);
   return (
-    [...profile.jobs.map((job) => label(profileJobs, job)), profile.jobsText]
+    [...profile.jobs.map((job) => label('job', job)), profile.jobsText]
       .filter(Boolean)
-      .join(', ') || undefined
+      .join(t('about.separator')) || undefined
   );
 }
 
@@ -171,11 +163,12 @@ function Other({
   onEnter(): void;
   onAction(): void;
 }) {
+  const t = useOnboardingText();
   if (!open)
     return (
       <button type="button" className="ob-chip" onClick={onOpen}>
         <Pencil size={16} aria-hidden="true" />
-        Something else
+        {t('about.other')}
       </button>
     );
   return (
@@ -183,8 +176,8 @@ function Other({
       <Pencil size={16} aria-hidden="true" />
       <input
         type="text"
-        aria-label="Something else"
-        placeholder="Something else"
+        aria-label={t('about.other')}
+        placeholder={t('about.other')}
         value={value}
         maxLength={profileTextChars}
         autoFocus
@@ -201,7 +194,7 @@ function Other({
       <button
         type="button"
         className="ob-chip-action"
-        aria-label="Clear something else"
+        aria-label={t('about.other_clear')}
         onClick={onAction}
       >
         <X size={16} aria-hidden="true" />
@@ -211,12 +204,13 @@ function Other({
 }
 
 function Reply({ text, onEdit, disabled }: { text: string; onEdit(): void; disabled?: boolean }) {
+  const t = useOnboardingText();
   return (
     <div className="ob-reply">
       <button
         type="button"
         className="ob-reply-edit"
-        aria-label="Edit answer"
+        aria-label={t('about.edit')}
         onClick={onEdit}
         disabled={disabled}
       >
@@ -230,6 +224,7 @@ function Reply({ text, onEdit, disabled }: { text: string; onEdit(): void; disab
 }
 
 export function About({ arrived, quiet, onNext, onBack }: StepProps) {
+  const t = useOnboardingText();
   const [restored] = useState(restore);
   const [state, setState] = useState<State>(() => restored ?? fresh);
   const [typing, setTyping] = useState(false);
@@ -381,7 +376,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
           on={profile.scope === option.id}
           onClick={() => settle('scope', { ...profile, scope: option.id })}
         >
-          {option.label}
+          {t(`about.scope_${option.id}`)}
         </Chip>
       ));
     if (question === 'size')
@@ -391,7 +386,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
           on={profile.companySize === option.id}
           onClick={() => settle('size', { ...profile, companySize: option.id })}
         >
-          {option.label}
+          {t(`about.size_${option.id}`)}
         </Chip>
       ));
     if (question === 'whoFor')
@@ -401,7 +396,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
           on={profile.whoFor === option.id}
           onClick={() => settle('whoFor', { ...profile, whoFor: option.id })}
         >
-          {option.label}
+          {t(`about.who_${option.id}`)}
         </Chip>
       ));
     if (question === 'roles')
@@ -415,7 +410,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
               on={profile.roles.includes(option.id)}
               onClick={() => toggleRole(option.id)}
             >
-              {option.label}
+              {t(`about.role_${option.id}`)}
             </Chip>
           )),
         <Other
@@ -439,7 +434,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
     return [
       ...profileJobs.map((option) => (
         <Chip key={option.id} check on={has(option.id)} onClick={() => toggleJob(option.id)}>
-          {option.label}
+          {t(`about.job_${option.id}`)}
         </Chip>
       )),
       <Other
@@ -477,13 +472,13 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
           ...(first
             ? [
                 <Bubble>
-                  <strong>Tell me a bit about yourself so I can help from day one.</strong>
+                  <strong>{t('about.intro')}</strong>
                 </Bubble>,
               ]
             : []),
           <Bubble>
-            <strong>{prompts[question]}</strong>
-            {(question === 'roles' || question === 'jobs') && ' Pick as many as you like.'}
+            <strong>{t(`about.ask_${question}`)}</strong>
+            {(question === 'roles' || question === 'jobs') && ` ${t('about.pick_many')}`}
           </Bubble>,
         ]}
       />,
@@ -499,7 +494,7 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
     turns.push(
       <Reply
         key={`${question}-answered`}
-        text={answer(question, profile) ?? 'Skipped'}
+        text={answer(t, question, profile) ?? t('about.skipped')}
         onEdit={() => edit(question)}
         disabled={saving}
       />,
@@ -540,9 +535,9 @@ export function About({ arrived, quiet, onNext, onBack }: StepProps) {
               : undefined
             : () => skip(current)
         }
-        skipLabel={current === 'done' ? 'Retry sharing' : 'Not now'}
+        skipLabel={t(current === 'done' ? 'about.retry_sharing' : 'not_now')}
         onNext={ready}
-        nextLabel={canContinue ? 'Continue without retrying' : 'Continue'}
+        nextLabel={t(canContinue ? 'about.continue_anyway' : 'continue')}
         busy={saving}
       />
     </section>

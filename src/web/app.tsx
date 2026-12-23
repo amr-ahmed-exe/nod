@@ -52,13 +52,16 @@ export const loadWorkspace = () =>
         ? import('./pages/bot-chat')
         : undefined,
   ]).then(([view]) => view));
+import { chatLanguageReady } from './lib/chat-language';
 const WorkspaceView = lazy(loadWorkspace);
 const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
 const BrowserWindow = lazy(() =>
   import('./pages/browser').then((m) => ({ default: m.BrowserWindow })),
 );
 const Privacy = lazy(() => import('./pages/privacy').then((m) => ({ default: m.Privacy })));
-const Onboarding = lazy(() => import('./pages/onboarding/entry'));
+const Onboarding = lazy(() =>
+  Promise.all([import('./pages/onboarding/entry'), chatLanguageReady]).then(([m]) => m),
+);
 const AccountSettings = lazy(() => import('./pages/settings'));
 const SurveyCard = lazy(() =>
   Promise.all([import('./components/survey-card'), import('./components/survey-card.css')]).then(

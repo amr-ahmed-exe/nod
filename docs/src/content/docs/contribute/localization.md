@@ -23,9 +23,11 @@ Texts are in one JSON file per language, loaded when Nod is built: `nod-rs/asset
 - Labels that come from deeper layers, such as the live status steps and the schedule stop causes, are keyed `step.` or `fixed.` and matched by their English text with `lang.localize(text)`, so those layers stay unchanged.
 - The English text stays the same as before unless it was unclear.
 
-Do not translate: error text from a service or model, anything inside a tool result, logs, and the app’s own buttons and menus. Keep the provider’s own words in an error and translate only the sentence around it.
+Do not translate: error text from a service or model, anything inside a tool result, logs, and the app’s own buttons and menus, apart from the setup screens. Keep the provider’s own words in an error and translate only the sentence around it.
 
 The web app holds its own small strings the same way in `src/web/locale/en.json` and `ar.json`, read through `src/web/lib/chat-language.ts`. The server sends the chosen language as `language` in the chat state.
+
+The setup screens use the same files, under `onboarding.` keys. There is no chat yet, so they follow the language of the system or browser: Arabic, shown right to left, or English. Text from shared parts, such as the model picker and account dialogs, and errors from a service stay in English.
 
 ## Writing Arabic
 

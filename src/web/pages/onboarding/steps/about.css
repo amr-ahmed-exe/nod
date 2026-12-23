@@ -5,7 +5,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-left: 44px;
+  padding-inline-start: 44px;
 }
 .ob-chip {
   display: inline-flex;
@@ -134,11 +134,11 @@
   opacity: 1;
 }
 .ob-about-error {
-  margin-left: 44px;
+  margin-inline-start: 44px;
 }
 @media (max-width: 640px) {
   .ob-about-error {
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }
 @media (hover: none) {
@@ -148,6 +148,6 @@
 }
 @media (max-width: 640px) {
   .ob-chips {
-    padding-left: 0;
+    padding-inline-start: 0;
   }
 }

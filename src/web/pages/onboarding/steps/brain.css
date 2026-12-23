@@ -153,7 +153,7 @@
   color: var(--color-text);
   font: inherit;
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: none;
 }
@@ -335,7 +335,7 @@
 @media (max-width: 640px) {
   .ob-brain-more-logos {
     flex-basis: 100%;
-    padding-left: 36px;
+    padding-inline-start: 36px;
   }
   .ob-brain-body {
     padding: 16px;
@@ -343,4 +343,8 @@
   .ob-brain-connected > * {
     grid-column: 1 / -1;
   }
+}
+.ob[dir='rtl'] .ob-brain-provider > svg:last-child,
+.ob[dir='rtl'] .ob-brain-back > svg {
+  transform: scaleX(-1);
 }
