@@ -1,4 +1,5 @@
 import { sidebarItems } from '../lib/navigation';
+import './page-title.css';
 
 const subtitles: Record<string, string> = {
   '/tasks': 'Every schedule in one place.',
