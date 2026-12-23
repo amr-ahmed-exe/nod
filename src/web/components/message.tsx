@@ -89,17 +89,19 @@ import { copyContent, selectedText } from '../lib/clipboard';
 import { MessageAgent } from './chat-room';
 import { uiText, useInterfaceLanguage, useChatLanguage } from '../lib/chat-language';
 
-const Choices = lazy(() => {
-  useInterfaceLanguage();
-  return import('./answer-choices').then(
+const Choices = lazy(() =>
+  import('./answer-choices').then(
     (m) => ({ default: m.AnswerChoices }),
     (cause: unknown) => ({
-      default: () => (
-        <Notice kind="error">{uiText('message.could', { cause: errorMessage(cause) })}</Notice>
-      ),
+      default: () => {
+        useInterfaceLanguage();
+        return (
+          <Notice kind="error">{uiText('message.could', { cause: errorMessage(cause) })}</Notice>
+        );
+      },
     }),
-  );
-});
+  ),
+);
 
 export function AnswerChoices(props: AnswerChoicesProps) {
   return (
@@ -109,24 +111,26 @@ export function AnswerChoices(props: AnswerChoicesProps) {
   );
 }
 
-const AttachmentList = lazy(() => {
-  useInterfaceLanguage();
-  return Promise.all([import('./attachment-card'), loadAttachmentStyles()]).then(
+const AttachmentList = lazy(() =>
+  Promise.all([import('./attachment-card'), loadAttachmentStyles()]).then(
     ([module]) => ({ default: module.MessageAttachments }),
     (cause) => ({
-      default: ({ attachments }: Pick<Message, 'attachments'>) => (
-        <div className="message-attachments">
-          <Notice kind="error">{uiText('message.nod_2', { cause: errorMessage(cause) })}</Notice>
-          {messageFiles(attachments).map((item) => (
-            <a key={item.id} href={item.url} download={item.name}>
-              {item.name}
-            </a>
-          ))}
-        </div>
-      ),
+      default: ({ attachments }: Pick<Message, 'attachments'>) => {
+        useInterfaceLanguage();
+        return (
+          <div className="message-attachments">
+            <Notice kind="error">{uiText('message.nod_2', { cause: errorMessage(cause) })}</Notice>
+            {messageFiles(attachments).map((item) => (
+              <a key={item.id} href={item.url} download={item.name}>
+                {item.name}
+              </a>
+            ))}
+          </div>
+        );
+      },
     }),
-  );
-});
+  ),
+);
 function MessageAttachments({ attachments }: Pick<Message, 'attachments'>) {
   return (
     <Suspense fallback={<span aria-busy="true">…</span>}>
