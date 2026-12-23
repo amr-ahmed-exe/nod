@@ -252,6 +252,7 @@
   "approval.bot.archive_preview": "المساعد: {name}",
   "approval.browser.open": "فتح عنوان ويب",
   "approval.browser.click": "الضغط على عنصر في الصفحة",
+  "approval.browser.click_at": "الضغط على موضع في الصفحة",
   "approval.browser.fill": "تعبئة خانة في الصفحة",
   "approval.browser.type": "الكتابة في الصفحة",
   "approval.browser.press": "ضغط مفتاح في الصفحة",

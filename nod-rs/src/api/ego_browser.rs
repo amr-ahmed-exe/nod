@@ -2,6 +2,7 @@ use super::browser::{self, Unread, tool_failure, value_text};
 use super::chrome_redact::{mentions_code, screen, screen_control, screen_page, sign_in_address};
 use super::chrome_tool;
 use super::locale::Lang;
+use super::screen_point::{CHANGED, Shot};
 use super::trust::{self, Gate};
 use super::{Ctx, OWNER, Reply};
 use crate::db::Store;
@@ -16,7 +17,7 @@ use std::time::{Duration, SystemTime};
 
 const PATH: &str = "/api/ego-browser";
 pub const CHOICE: &str = "ego";
-pub const ONLY_ACTIONS: &[&str] = &["click_at", "finish"];
+pub const ONLY_ACTIONS: &[&str] = &["finish"];
 const UNSUPPORTED: &[&str] = &[
     "evaluate", "download", "upload", "check", "uncheck", "back", "forward",
 ];
@@ -30,18 +31,9 @@ const NOT_ON: &str = "The owner's ego lite browser is off or not installed. The 
 const HELD: &str = "The owner has control of the ego lite window, so Nod stopped and did nothing. Tell the owner in one line and end the turn. Nod continues only after they say continue.";
 const OPEN_FIRST: &str =
     "There is no open ego lite page for this job. Call open with a public address first.";
-const CHANGED: &str = "The page changed since Nod looked at it, so nothing was done. Read the page again, then ask again.";
 const SECRET: &str = "This control or page has a password, code or card field. Nod does not use or photograph it. Hand the step to the owner with handoff.";
 const NO_PICTURE: &str = "This page shows a password, code or card, so Nod did not take or keep a picture of it. Use snapshot to read it.";
 const JOB_GONE: &str = "Nod restarted or the job ended since you were asked, so nothing was done. Open the page again and ask again.";
-
-#[derive(Clone)]
-struct Shot {
-    place: Value,
-    width: u32,
-    height: u32,
-    png: Arc<Vec<u8>>,
-}
 
 #[derive(Default)]
 struct Job {
@@ -214,8 +206,7 @@ fn drive(env: &Env, thread: &str, mut fields: Value, resume: bool) -> Result<Val
     if let Some(job) = jobs().get_mut(thread) {
         job.running.retain(|known| !Arc::ptr_eq(known, &flag));
     }
-    let changes = trust::BROWSER_MUTATING_ACTIONS.contains(&action.as_str())
-        || matches!(action.as_str(), "click_at" | "open");
+    let changes = trust::BROWSER_MUTATING_ACTIONS.contains(&action.as_str()) || action == "open";
     let unsure = |text: String| {
         if changes {
             Missed::Uncertain(format!("{text} The step may have run."))
@@ -350,17 +341,6 @@ pub fn request_open(store: &Store, thread: &str, url: &str) -> ToolExecResult {
     }
 }
 
-fn point(args: &Value, key: &str, side: u32) -> Result<f64, String> {
-    args.get(key)
-        .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && *value >= 0.0 && *value < f64::from(side))
-        .ok_or_else(|| {
-            format!(
-                "click_at needs x and y in picture pixels; {key} must be from 0 to below {side}."
-            )
-        })
-}
-
 fn describe(env: &Env, thread: &str, input: &Value, resume: bool) -> Result<Value, Missed> {
     let mut fields = json!({ "action": "describe" });
     for key in ["selector", "targetSelector"] {
@@ -369,39 +349,6 @@ fn describe(env: &Env, thread: &str, input: &Value, resume: bool) -> Result<Valu
         }
     }
     drive(env, thread, fields, resume)
-}
-
-fn same_place(shot: &Value, found: &Value) -> bool {
-    ["url", "w", "h", "sx", "sy"]
-        .iter()
-        .all(|key| shot[*key] == found[*key])
-}
-
-fn marked(png: &[u8], x: f64, y: f64) -> Result<Vec<u8>, String> {
-    let mut picture = image::load_from_memory(png)
-        .map_err(|error| format!("The screenshot could not be read: {error}"))?
-        .to_rgb8();
-    let (width, height) = picture.dimensions();
-    let (center_x, center_y) = (x.round() as i64, y.round() as i64);
-    for dy in -24_i64..=24 {
-        for dx in -24_i64..=24 {
-            let distance = ((dx * dx + dy * dy) as f64).sqrt();
-            let ring = (13.0..=17.0).contains(&distance);
-            let cross = (dx.abs() <= 1 || dy.abs() <= 1) && (5.0..=24.0).contains(&distance);
-            if !ring && !cross {
-                continue;
-            }
-            let (at_x, at_y) = (center_x + dx, center_y + dy);
-            if at_x >= 0 && at_y >= 0 && at_x < i64::from(width) && at_y < i64::from(height) {
-                picture.put_pixel(at_x as u32, at_y as u32, image::Rgb([230, 20, 60]));
-            }
-        }
-    }
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .map_err(|error| format!("The screenshot could not be marked: {error}"))?;
-    Ok(bytes.into_inner())
 }
 
 fn click_at(
@@ -416,16 +363,15 @@ fn click_at(
             "Take a screenshot in this job before click_at.".to_string(),
         ));
     };
-    let x = point(args, "x", shot.width).map_err(Missed::Refused)?;
-    let y = point(args, "y", shot.height).map_err(Missed::Refused)?;
+    let (x, y) = shot.point(args).map_err(Missed::Refused)?;
     let found = describe(env, thread, &json!({}), resume)?;
-    if !same_place(&shot.place, &found) {
+    if !shot.same_place(&found) {
         return Err(Missed::Refused(CHANGED.to_string()));
     }
     let address = allowed_page(env, thread, &value_text(&found, "url")).map_err(Missed::Refused)?;
     let css = shot.place["w"].as_f64().unwrap_or_default() / f64::from(shot.width);
-    let picture = marked(&shot.png, x, y)
-        .and_then(|bytes| browser::save_screenshot(env.store, thread, &bytes, "ego-click"))
+    let (picture, words) = shot
+        .mark(env.store, thread, (x, y), "ego-click")
         .map_err(Missed::Refused)?;
     attachments.push(picture);
     let input = json!({
@@ -433,7 +379,7 @@ fn click_at(
         "browser": CHOICE,
         "x": (x * css).round(),
         "y": (y * css).round(),
-        "picture": format!("{x:.0}, {y:.0} of {} x {} (marked in chat)", shot.width, shot.height),
+        "picture": words,
         "expectUrl": address.as_str(),
         "expect": shot.place,
         "site": site_of(&address),
@@ -853,8 +799,6 @@ pub fn augment(tools: &mut [ToolSpec]) {
         if tool.name != "browser" {
             continue;
         }
-        properties.insert("x".to_string(), json!({ "type": "number", "minimum": 0 }));
-        properties.insert("y".to_string(), json!({ "type": "number", "minimum": 0 }));
         properties.insert("keep".to_string(), json!({ "type": "boolean" }));
         if let Some(actions) = properties
             .get_mut("action")

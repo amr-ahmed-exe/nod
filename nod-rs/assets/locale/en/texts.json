@@ -192,6 +192,7 @@
   "approval.bot.archive_preview": "Bot: {name}",
   "approval.browser.open": "Open a web address",
   "approval.browser.click": "Click a page control",
+  "approval.browser.click_at": "Click a position on the page",
   "approval.browser.fill": "Fill a page field",
   "approval.browser.type": "Type on the page",
   "approval.browser.press": "Press a page key",

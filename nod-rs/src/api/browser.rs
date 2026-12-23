@@ -1,3 +1,5 @@
+use super::chrome_redact::sign_in_address;
+use super::screen_point::{CHANGED, Shot};
 use super::trust::{Gate, TrustCheckInput, TrustGuard, browser_step_gate};
 use super::{Ctx, Reply, bots, text};
 use crate::db::Store;
@@ -9,7 +11,7 @@ use crate::server::Live;
 use crate::util::{parse_iso, url_encode_component};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -19,10 +21,15 @@ const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
+const KEPT_SHOTS: usize = 4;
+const LABELS: &str = "Label [N] in the picture is ref @eN. For something without a label, call click_at with x and y in these picture pixels.";
+const NO_POSITIONS: &str = "Nod does not click positions on a sign-in or handoff page. Read it with snapshot, or give the step to the owner with handoff.";
+static SHOTS: LazyLock<Mutex<HashMap<String, Shot>>> = LazyLock::new(Mutex::default);
 pub const TOOL_ACTIONS: &[&str] = &[
     "open",
     "snapshot",
     "click",
+    "click_at",
     "fill",
     "type",
     "press",
@@ -1003,7 +1010,7 @@ fn sensitive_selector(selector: &str) -> bool {
 
 fn approval_title(action: &str) -> &'static str {
     match action {
-        "click_at" => "approval.ego.click_at",
+        "click_at" => "approval.browser.click_at",
         "open" => "approval.browser.open",
         "click" => "approval.browser.click",
         "fill" => "approval.browser.fill",
@@ -1074,6 +1081,9 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
     {
         lines.push(format!("Page: {url}"));
     }
+    if let Some(position) = seen["picture"].as_str() {
+        lines.push(format!("Position: {position}"));
+    }
     lines.push(format!("Action: {action}"));
     if let Some(url) = input.get("url").and_then(Value::as_str) {
         lines.push(format!("Address: {url}"));
@@ -1093,7 +1103,7 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
         match input.get(key).and_then(Value::as_str) {
             Some(selector) if element.is_empty() => lines.push(format!("{label}: {selector}")),
             Some(selector) => lines.push(format!("{label}: {element} ({selector})")),
-            None if action == "drag" && !element.is_empty() => {
+            None if matches!(action, "drag" | "click_at") && !element.is_empty() => {
                 lines.push(format!("{label}: {element}"));
             }
             None => {}
@@ -1136,6 +1146,114 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
         ));
     }
     lines.join("\n")
+}
+
+fn shots() -> MutexGuard<'static, HashMap<String, Shot>> {
+    SHOTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn private_address(store: &Store, thread: &str, address: &str) -> bool {
+    super::browser_handoff::secret_screen(store, thread) || sign_in_address(address)
+}
+
+fn keep_shot(thread: &str, place: Value, png: Vec<u8>) -> Result<Value, String> {
+    let picture = image::load_from_memory(&png)
+        .map_err(|error| format!("The private browser screen could not be read: {error}"))?;
+    let (width, height) = (picture.width(), picture.height());
+    let mut kept = shots();
+    if kept.len() >= KEPT_SHOTS {
+        kept.clear();
+    }
+    let shot = Shot {
+        place,
+        width,
+        height,
+        png: Arc::new(png),
+    };
+    kept.insert(thread.to_string(), shot);
+    Ok(json!({ "width": width, "height": height }))
+}
+
+type Screen = (Vec<u8>, Option<Value>, Option<String>);
+
+fn screen(
+    runtime: &crate::runtime::RuntimeManager,
+    store: &Store,
+    thread: &str,
+) -> Result<Option<Screen>, Unread> {
+    let bot = bots::browser_bot(store, thread);
+    let take =
+        |input| runtime.browser_request(&bot, thread, "screenshot", input, SCREENSHOT_TIMEOUT);
+    let (value, note) = match take(Some(json!({ "marks": true }))) {
+        Ok(value) => (value, None),
+        Err(error) if error.stopped_before_answering() => (
+            take(None).map_err(Unread::Bridge)?,
+            Some(format!(
+                "No labels or click_at this time: {} Reinstalling the private computer from Setup updates an older private browser.",
+                error.message
+            )),
+        ),
+        Err(error) => return Err(Unread::Bridge(error)),
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let failed = |error: &str| Err(Unread::Answered(tool_failure(error)));
+    let Some(bytes) = value
+        .as_str()
+        .or_else(|| value["image"].as_str())
+        .and_then(decode_base64)
+    else {
+        return failed("The private browser screen could not be read.");
+    };
+    if bytes.is_empty() || bytes.len() > SCREEN_BYTES {
+        return failed("The private browser screen had an unexpected size.");
+    }
+    if !bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return failed("The private browser screen was not a PNG image.");
+    }
+    Ok(Some((bytes, value.get("view").cloned(), note)))
+}
+
+fn aim(
+    runtime: &crate::runtime::RuntimeManager,
+    store: &Store,
+    thread: &str,
+    args: &Value,
+    attachments: &mut Vec<Value>,
+) -> Result<(Value, Value), Unread> {
+    let refused = |error: String| Unread::Answered(tool_failure(error));
+    let Some(shot) = shots().get(thread).cloned() else {
+        return Err(refused(
+            "Take a screenshot of this page before click_at.".to_string(),
+        ));
+    };
+    if private_address(store, thread, &value_text(&shot.place, "url")) {
+        return Err(refused(NO_POSITIONS.to_string()));
+    }
+    let (x, y) = shot.point(args).map_err(refused)?;
+    let input = json!({
+        "action": "click",
+        "x": x / f64::from(shot.width),
+        "y": y / f64::from(shot.height),
+    });
+    if let Some(reason) = deny_reason(store, "click_at", &input) {
+        return Err(refused(reason));
+    }
+    let (mut input, mut seen) =
+        bind_mutation_to_page(store, runtime, thread, input).map_err(Unread::Bridge)?;
+    if !shot.same_place(&seen["view"]) {
+        return Err(refused(CHANGED.to_string()));
+    }
+    let (picture, words) = shot
+        .mark(store, thread, (x, y), "browser-click")
+        .map_err(refused)?;
+    attachments.push(picture);
+    input["action"] = json!("click_at");
+    seen["picture"] = words;
+    Ok((input, seen))
 }
 
 pub(super) fn bind_mutation_to_page(
@@ -1207,7 +1325,7 @@ fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), Bridg
             }
         }
     }
-    let seen = ["controls", "dropTarget", "dialog", "submits"]
+    let seen = ["controls", "dropTarget", "dialog", "submits", "view"]
         .into_iter()
         .filter_map(|key| Some((key.to_string(), page.get(key)?.clone())))
         .collect::<serde_json::Map<_, _>>();
@@ -1286,6 +1404,7 @@ pub(super) fn request_browser_approval(
         let site = value_text(&input, "site");
         let title = match action {
             "open" => lang.say("approval.ego.open", &[("site", &site)]),
+            "click_at" => lang.say("approval.ego.click_at", &[]),
             _ => lang.say(approval_title(action), &[]),
         };
         (title, lang.say("approval.ego.summary", &[("page", page)]))
@@ -1372,6 +1491,11 @@ pub fn execute_approved(
         return super::browser_files::execute_approved(store, runtime, live, action);
     }
     live.set_browser_state(thread, None);
+    let mut input = input;
+    if action_name == "click_at" {
+        input["action"] = json!("click");
+        shots().remove(thread);
+    }
     match runtime.browser_request(
         &bots::browser_bot(store, thread),
         thread,
@@ -1498,36 +1622,15 @@ pub(super) fn step(
     let title = prompt_title(owner_prompt);
 
     if action == "screenshot" {
-        let result = match runtime.browser_request(
-            &bots::browser_bot(store, thread),
-            thread,
-            "screenshot",
-            None,
-            SCREENSHOT_TIMEOUT,
-        ) {
-            Ok(value) => value,
-            Err(error) => return Err(Unread::Bridge(error)),
+        let (bytes, view, note) = match screen(runtime.as_ref(), store, thread) {
+            Ok(Some(screen)) => screen,
+            Ok(None) => {
+                return answered(tool_failure(
+                    "The private browser is not showing a page yet.",
+                ));
+            }
+            Err(unread) => return Err(unread),
         };
-        let Some(encoded) = result.as_str() else {
-            return answered(tool_failure(
-                "The private browser is not showing a page yet.",
-            ));
-        };
-        let Some(bytes) = decode_base64(encoded) else {
-            return answered(tool_failure(
-                "The private browser screen could not be read.",
-            ));
-        };
-        if bytes.is_empty() || bytes.len() > SCREEN_BYTES {
-            return answered(tool_failure(
-                "The private browser screen had an unexpected size.",
-            ));
-        }
-        if !bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
-            return answered(tool_failure(
-                "The private browser screen was not a PNG image.",
-            ));
-        }
         let artifact = match save_screenshot(store, thread, &bytes, "browser") {
             Ok(artifact) => artifact,
             Err(error) => return answered(tool_failure(error)),
@@ -1535,10 +1638,41 @@ pub(super) fn step(
         live.set_browser_state(thread, Some(&title));
         attachments.push(artifact.clone());
         notes.push("Captured the private browser screen".to_string());
+        let mut body = json!({ "ok": true, "attachment": artifact });
+        shots().remove(thread);
+        if let Some(note) = note {
+            body["note"] = json!(note);
+        }
+        if let Some(view) = view {
+            if private_address(store, thread, &value_text(&view, "url")) {
+                body["note"] = json!(NO_POSITIONS);
+            } else {
+                match keep_shot(thread, view, bytes) {
+                    Ok(size) => {
+                        body["picture"] = size;
+                        body["note"] = json!(LABELS);
+                    }
+                    Err(error) => return answered(tool_failure(error)),
+                }
+            }
+        }
         return answered(ToolExecResult {
-            content: json!({ "ok": true, "attachment": artifact }).to_string(),
+            content: body.to_string(),
             is_error: false,
         });
+    }
+
+    if action == "click_at" {
+        let (input, seen) = match aim(runtime.as_ref(), store, thread, args, attachments) {
+            Ok(aimed) => aimed,
+            Err(unread) => return Err(unread),
+        };
+        let page = value_text(&input, "expectUrl");
+        if let Some(blocked) = super::job_apply::site_gate(store, live, thread, &page) {
+            return answered(blocked);
+        }
+        live.set_browser_state(thread, Some(&title));
+        return answered(request_browser_approval(store, thread, action, input, seen));
     }
 
     let input = match browser_input(args, action) {
@@ -2572,6 +2706,106 @@ mod tests {
         ] {
             assert!(bound_to_page(json!({ "action": "click", "selector": "@e5" }), &page).is_err());
         }
+    }
+
+    #[test]
+    fn a_click_by_position_waits_on_its_card_and_only_for_the_page_it_was_aimed_at() {
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let live = Arc::new(Live::new());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        runtime.force_ready_for_test();
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(200, 100)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        let picture = crate::util::base64_encode(picture.get_ref());
+        let scrolled = Arc::new(Mutex::new(0));
+        let older = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dated = Arc::clone(&older);
+        let acted: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let (now, seen) = (Arc::clone(&scrolled), Arc::clone(&acted));
+        runtime.script_browser_for_test(Arc::new(move |method, input, _| {
+            let view = json!({
+                "url": "https://shop.test/", "w": 200, "h": 100, "sx": 0, "sy": *now.lock().unwrap()
+            });
+            Ok(match method {
+                "screenshot" if dated.load(std::sync::atomic::Ordering::SeqCst) => {
+                    if input.get("marks").is_some() {
+                        return Err(BridgeError {
+                            message: "The private browser stopped before it answered.".to_string(),
+                            code: None,
+                            detail: None,
+                            uncertain: true,
+                        });
+                    }
+                    json!(picture)
+                }
+                "screenshot" => json!({ "image": picture, "view": view }),
+                "currentPage" => json!({
+                    "origin": "https://shop.test",
+                    "url": "https://shop.test/",
+                    "target": "a".repeat(64),
+                    "view": view
+                }),
+                _ => {
+                    seen.lock().unwrap().push(input.clone());
+                    json!({ "url": "https://shop.test/", "text": "" })
+                }
+            })
+        }));
+        live.set_runtime(Arc::downgrade(&runtime));
+        let run = |args: Value, scheduled: bool| {
+            tool(
+                &live,
+                &store,
+                "aimed",
+                &args,
+                "",
+                !scheduled,
+                scheduled,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .content
+        };
+        let click = json!({ "action": "click_at", "x": 50, "y": 25 });
+        assert!(run(click.clone(), false).contains("Take a screenshot"));
+        run(json!({ "action": "screenshot" }), false);
+        assert!(run(click.clone(), true).contains("scheduled run"));
+        assert!(
+            run(json!({ "action": "click_at", "x": 200, "y": 1 }), false).contains("below 200")
+        );
+        *scrolled.lock().unwrap() = 40;
+        assert!(run(click.clone(), false).contains(CHANGED));
+        *scrolled.lock().unwrap() = 0;
+        super::super::browser_handoff::mark_secret_screen(&store, "aimed");
+        assert!(run(click.clone(), false).contains(NO_POSITIONS));
+        super::super::browser_handoff::clear_secret_screen(&store, "aimed");
+        assert!(store.all("approvals").is_empty());
+
+        assert!(run(click, false).contains("approval_required"));
+        assert!(acted.lock().unwrap().is_empty());
+        let card = store.all("approvals").remove(0);
+        assert_eq!(value_text(&card, "kind"), "browser_click_at");
+        assert!(value_text(&card, "preview").contains("Position: 50, 25 of 200 x 100"));
+        execute_approved(&store, &runtime, &live, "browser_click_at", &card["action"]).unwrap();
+        let sent = acted.lock().unwrap().remove(0);
+        assert_eq!(
+            (&sent["action"], &sent["x"], &sent["y"]),
+            (&json!("click"), &json!(0.25), &json!(0.25))
+        );
+        assert_eq!(sent["expectTarget"], json!("a".repeat(64)));
+
+        older.store(true, std::sync::atomic::Ordering::SeqCst);
+        let plain = run(json!({ "action": "screenshot" }), false);
+        assert!(
+            plain.contains("attachment") && plain.contains("Reinstalling"),
+            "{plain}"
+        );
+        assert!(
+            run(json!({ "action": "click_at", "x": 1, "y": 1 }), false)
+                .contains("Take a screenshot")
+        );
     }
 
     #[test]

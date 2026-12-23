@@ -228,6 +228,7 @@ pub enum Gate {
 
 pub(super) const BROWSER_MUTATING_ACTIONS: &[&str] = &[
     "click",
+    "click_at",
     "fill",
     "type",
     "press",
@@ -277,10 +278,7 @@ pub fn ego_step_gate(
             "Your ego lite browser works only in work the owner started in chat. A schedule, task, channel or message from another bot cannot use it. Ask the owner in chat.".to_string(),
         );
     }
-    if action == "click_at"
-        || BROWSER_MUTATING_ACTIONS.contains(&action)
-        || (action == "open" && !site_approved)
-    {
+    if BROWSER_MUTATING_ACTIONS.contains(&action) || (action == "open" && !site_approved) {
         return Gate::Ask;
     }
     Gate::Run
