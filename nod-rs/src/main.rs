@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+mod chatgpt;
 mod claude_cli;
 mod database;
 mod db;
@@ -19,6 +20,7 @@ mod realtime_speech;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;
+mod sign_in_page;
 mod speech;
 mod speech_local;
 #[cfg(test)]

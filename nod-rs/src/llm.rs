@@ -10,6 +10,11 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod openai_responses;
+
+pub(crate) use openai_responses::chatgpt_choices;
+use openai_responses::{REPLAY_FIELD, complete_responses_round};
+
 pub const DEMO: &str = "demo";
 const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
 const NOD_TITLE: &str = "nod";
@@ -1948,6 +1953,7 @@ struct ModelCandidate {
     key: String,
     url: String,
     claude: Option<ClaudePlan>,
+    chatgpt: Option<String>,
     effort: String,
     context_window: u64,
 }
@@ -2023,6 +2029,8 @@ fn build_candidate(
     } else {
         None
     };
+    let chatgpt =
+        crate::api::chatgpt_plan::is_plan_connection(connection).then(|| connection_id.to_string());
     let key = {
         let primary = text(connection, "key");
         if primary.trim().is_empty() {
@@ -2034,6 +2042,7 @@ fn build_candidate(
     .trim()
     .to_string();
     if claude.is_none()
+        && chatgpt.is_none()
         && provider != "compatible"
         && provider != "bifrost"
         && provider != "ollama"
@@ -2052,8 +2061,13 @@ fn build_candidate(
         provider,
         sight,
         key,
-        url: text(connection, "url"),
+        url: if chatgpt.is_some() {
+            crate::chatgpt::service().resource
+        } else {
+            text(connection, "url")
+        },
         claude,
+        chatgpt,
         effort: text(selection, "effort"),
         context_window,
     })
@@ -2112,6 +2126,7 @@ fn probe_sight(
             added: NO_TOOLS,
         };
         let result = run_candidate_with_tools(
+            store,
             &forced,
             &history,
             None,
@@ -2256,6 +2271,7 @@ fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
 
 #[allow(clippy::too_many_arguments)]
 fn run_candidate_with_tools<E, H, S>(
+    store: &Store,
     candidate: &ModelCandidate,
     history: &[(String, String)],
     system_prompt: Option<&str>,
@@ -2365,8 +2381,21 @@ where
             spent,
         );
     }
+    let plan_token = candidate.chatgpt.as_ref().map(|connection_id| {
+        move || {
+            crate::api::chatgpt_plan::access(store, connection_id).map_err(|error| {
+                let mut failure = RoundFailure::new(error.message, false, false);
+                if error.requires_reconnect {
+                    failure.kind = Some(Kind::KeyRefused);
+                }
+                failure
+            })
+        }
+    });
     let base = if candidate.provider == "compatible" || candidate.provider == "bifrost" {
         normalize_base(&candidate.url)
+    } else if plan_token.is_some() {
+        candidate.url.clone()
     } else if candidate.provider == "azure" {
         candidate.url.trim_end_matches('/').to_string()
     } else {
@@ -2400,6 +2429,9 @@ where
         &candidate.model_id,
         &candidate.key,
         cache_key.as_deref(),
+        plan_token
+            .as_ref()
+            .map(|token| token as &dyn Fn() -> Result<String, RoundFailure>),
         &full_history,
         tools,
         max_rounds,
@@ -2475,7 +2507,7 @@ fn spent_outcome(
     candidate: &ModelCandidate,
     rounds: &[RoundUsage],
 ) -> CompletionOutcome {
-    let (cost_usd, pricing) = if candidate.claude.is_some() {
+    let (cost_usd, pricing) = if candidate.claude.is_some() || candidate.chatgpt.is_some() {
         (PLAN_COST, "plan")
     } else {
         let catalog = catalog_pricing(connections, &candidate.connection_id, &candidate.model_id);
@@ -2711,6 +2743,7 @@ where
                 results
             };
             run_candidate_with_tools(
+                store,
                 candidate,
                 history,
                 system_prompt,
@@ -3005,6 +3038,7 @@ struct OpenAiRoundOutput {
     cut: bool,
     emitted_delta: bool,
     usage: RoundUsage,
+    items: Vec<Value>,
 }
 
 impl RawToolCall {
@@ -3093,6 +3127,7 @@ struct OpenAiRequest<'a> {
     provider: &'a str,
     effort: Option<&'a str>,
     patience: Option<Duration>,
+    sign_in: Option<&'a dyn Fn() -> Result<String, RoundFailure>>,
 }
 
 impl OpenAiRequest<'_> {
@@ -3242,6 +3277,7 @@ where
         tool_calls,
         emitted_delta,
         usage,
+        items: Vec::new(),
     })
 }
 
@@ -3266,6 +3302,7 @@ fn run_openai_tool_loop<E, H, S>(
     model_id: &str,
     key: &str,
     cache_key: Option<&str>,
+    sign_in: Option<&dyn Fn() -> Result<String, RoundFailure>>,
     history: &[(String, String)],
     tools: &[ToolSpec],
     max_rounds: usize,
@@ -3280,12 +3317,18 @@ where
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
-    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let route = if sign_in.is_some() {
+        "responses"
+    } else {
+        "chat/completions"
+    };
+    let url = format!("{}/{route}", base.trim_end_matches('/'));
     let mut request = OpenAiRequest {
         url: &url,
         model_id,
         key,
         cache_key,
+        sign_in,
         provider,
         effort: Some(limits.effort)
             .filter(|effort| matches!(*effort, "low" | "medium" | "high"))
@@ -3435,11 +3478,15 @@ where
                 })
             })
             .collect();
-        messages.push(json!({
+        let mut reply = json!({
             "role": "assistant",
             "content": if out.text.is_empty() { Value::Null } else { json!(out.text) },
             "tool_calls": tc_json
-        }));
+        });
+        if !out.items.is_empty() {
+            reply[REPLAY_FIELD] = Value::Array(out.items.clone());
+        }
+        messages.push(reply);
 
         ran_tool = true;
         let calls: Vec<Call> = out
@@ -3510,6 +3557,7 @@ where
         provider: "compatible",
         effort: None,
         patience: None,
+        sign_in: None,
     };
     complete_openai_round(&request, &messages, &[], "auto", on_event, &|| false)
         .map(|out| (out.text, out.thinking))
@@ -3549,9 +3597,16 @@ where
         }
         Err(crate::rate_gate::Refusal::TooLong(wait, limit)) => Err(limited_failure(wait, limit)),
         Ok(()) => {
-            let out = complete_openai_round_inner(
-                openai, messages, tools_json, choice, on_event, stopped,
-            );
+            let out = match openai.sign_in {
+                Some(token) => token().and_then(|token| {
+                    complete_responses_round(
+                        openai, &token, messages, tools_json, choice, on_event, stopped,
+                    )
+                }),
+                None => complete_openai_round_inner(
+                    openai, messages, tools_json, choice, on_event, stopped,
+                ),
+            };
             if let Err(failure) = &out
                 && failure.kind == Some(Kind::RateLimited)
             {
@@ -3754,6 +3809,7 @@ where
                     thinking: thinking.trim().to_string(),
                     tool_calls: Vec::new(),
                     usage,
+                    items: Vec::new(),
                 });
             }
         };
@@ -3953,6 +4009,7 @@ where
         thinking: final_thinking,
         tool_calls,
         usage: clocked(usage, first_ms),
+        items: Vec::new(),
     })
 }
 
@@ -6331,6 +6388,7 @@ mod tests {
             provider: "compatible",
             effort,
             patience: None,
+            sign_in: None,
         };
         let sent = request(Some("low")).body(&[], &[], "auto", true);
         assert_eq!(sent["reasoning_effort"], "low");
@@ -6753,6 +6811,7 @@ mod tests {
             &base,
             "anthropic/claude-sonnet-5-5",
             "sk-test",
+            None,
             None,
             &[("user".to_string(), format!("What is this? {marker}"))],
             &[ToolSpec {
