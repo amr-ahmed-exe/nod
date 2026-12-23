@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const PATH: &str = "/api/ego-browser";
 pub const CHOICE: &str = "ego";
@@ -22,6 +22,7 @@ const UNSUPPORTED: &[&str] = &[
 ];
 const PICTURE_WIDTH: u32 = 1280;
 const STEP_LIMIT: Duration = Duration::from_secs(60);
+const IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
 const ELEMENT_CHARS: usize = 300;
 const TITLE_CHARS: usize = 120;
 const PICTURE_BYTES: u64 = 16 * 1024 * 1024;
@@ -50,12 +51,21 @@ struct Job {
     held: bool,
     shot: Option<Shot>,
     running: Vec<Arc<AtomicBool>>,
+    used: Option<SystemTime>,
 }
 
 static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Mutex::default);
 
 fn jobs() -> MutexGuard<'static, HashMap<String, Job>> {
-    JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    let mut all = JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    all.retain(|_, job| {
+        !job.running.is_empty()
+            || job
+                .used
+                .and_then(|used| used.elapsed().ok())
+                .is_some_and(|idle| idle < IDLE_LIMIT)
+    });
+    all
 }
 
 fn with_job<T>(thread: &str, apply: impl FnOnce(&mut Job) -> T) -> T {
@@ -65,6 +75,7 @@ fn with_job<T>(thread: &str, apply: impl FnOnce(&mut Job) -> T) -> T {
         page: "p1".to_string(),
         ..Job::default()
     });
+    job.used = Some(SystemTime::now());
     apply(job)
 }
 

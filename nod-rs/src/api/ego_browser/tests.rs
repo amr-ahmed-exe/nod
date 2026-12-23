@@ -1,7 +1,7 @@
 use super::*;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 const FAKE: &str = r#"
 const fs = require('fs');
@@ -414,6 +414,19 @@ fn the_owner_taking_over_stops_the_job_until_they_say_continue() {
         "{}",
         card.content
     );
+    rig.done();
+}
+
+#[test]
+fn an_idle_job_ends_with_its_approved_site_so_the_next_step_asks_again() {
+    let Some(rig) = Rig::new() else { return };
+    rig.opened();
+    let open = json!({ "action": "open", "url": "https://example.com/" });
+    assert!(!rig.step(open.clone()).content.contains("approval_required"));
+    JOBS.lock().unwrap().get_mut(&rig.thread).unwrap().used =
+        SystemTime::now().checked_sub(IDLE_LIMIT);
+    assert!(!active(&rig.thread));
+    assert!(rig.step(open).content.contains("approval_required"));
     rig.done();
 }
 
