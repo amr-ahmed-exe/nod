@@ -41,8 +41,14 @@ export function Automation({ onSaved }: { onSaved(): void }) {
   useEffect(() => {
     if (data.data && !dirty) setDraft(draftOf(data.data));
   }, [data.data, dirty]);
-  if (data.error) return <Notice>{uiText('jobs.apply_load_failed')}{' '}{data.error}</Notice>;
-  if (!data.data || !draft || !profile.data) return <Loading label={uiText('jobs.apply_loading')} />;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.apply_load_failed')} {data.error}
+      </Notice>
+    );
+  if (!data.data || !draft || !profile.data)
+    return <Loading label={uiText('jobs.apply_loading')} />;
   const view = data.data;
   const edit = (change: Partial<Draft>) => {
     setDraft({ ...draft, ...change });
@@ -51,9 +57,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
   const headline = automationHeadline(view);
   const status = view.status;
   const waitingText =
-    view.waiting === 0
-      ? ''
-      : uiText('jobs.waiting_chats', { count: view.waiting });
+    view.waiting === 0 ? '' : uiText('jobs.waiting_chats', { count: view.waiting });
   const save = async () => {
     const limits = parseApplyLimits(draft);
     if (!limits.ok) {
@@ -98,15 +102,13 @@ export function Automation({ onSaved }: { onSaved(): void }) {
       <p className="muted">{uiText('jobs.apply_intro')}</p>
       <Notice kind={headline.kind}>{headline.text}</Notice>
       {status && (
-        <p className="jobs-meta" data-testid="auto-apply-status">{uiText('jobs.last_check')}{' '}{status.state}
+        <p className="jobs-meta" data-testid="auto-apply-status">
+          {uiText('jobs.last_check')} {status.state}
           {status.reason ? `. ${status.reason}` : ''}
           {status.at ? ` (${formatDateTime(status.at, format)})` : ''}
         </p>
       )}
-      <Field
-        label={uiText('jobs.your_rules')}
-        hint={uiText('jobs.rules_hint')}
-      >
+      <Field label={uiText('jobs.your_rules')} hint={uiText('jobs.rules_hint')}>
         <textarea
           className="input jobs-list-input"
           dir="auto"
@@ -128,7 +130,9 @@ export function Automation({ onSaved }: { onSaved(): void }) {
                   : applyRuleExample,
               })
             }
-          >{uiText('jobs.add_rule')}</Button>
+          >
+            {uiText('jobs.add_rule')}
+          </Button>
         </div>
       )}
       <div className="jobs-switch-row">
@@ -161,7 +165,8 @@ export function Automation({ onSaved }: { onSaved(): void }) {
           />
         </Field>
       </div>
-      <p className="field-hint">{uiText('jobs.changes_note')}{' '}{waitingText}
+      <p className="field-hint">
+        {uiText('jobs.changes_note')} {waitingText}
       </p>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className="jobs-actions">
@@ -178,7 +183,9 @@ export function Automation({ onSaved }: { onSaved(): void }) {
             setDirty(false);
             setMessage(null);
           }}
-        >{uiText('jobs.undo_changes')}</Button>
+        >
+          {uiText('jobs.undo_changes')}
+        </Button>
       </div>
     </form>
   );

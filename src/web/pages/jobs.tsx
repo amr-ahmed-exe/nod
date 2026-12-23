@@ -95,18 +95,30 @@ const placeholderLabels: Record<(typeof jobPlaceholders)[number], string> = {
 };
 
 const greetingFields = [
-  { key: 'morning', get label() {
-    return uiText('jobs.morning');
-  } },
-  { key: 'afternoon', get label() {
-    return uiText('jobs.afternoon');
-  } },
-  { key: 'evening', get label() {
-    return uiText('jobs.evening');
-  } },
-  { key: 'default', get label() {
-    return uiText('jobs.any_time');
-  } },
+  {
+    key: 'morning',
+    get label() {
+      return uiText('jobs.morning');
+    },
+  },
+  {
+    key: 'afternoon',
+    get label() {
+      return uiText('jobs.afternoon');
+    },
+  },
+  {
+    key: 'evening',
+    get label() {
+      return uiText('jobs.evening');
+    },
+  },
+  {
+    key: 'default',
+    get label() {
+      return uiText('jobs.any_time');
+    },
+  },
 ] as const;
 
 function Checklist({ setup }: { setup: JobSetup }) {
@@ -155,14 +167,20 @@ function History<T>({
       active = false;
     };
   }, [path]);
-  if (error) return <Notice>{uiText('jobs.versions_failed')}{' '}{error}</Notice>;
+  if (error)
+    return (
+      <Notice>
+        {uiText('jobs.versions_failed')} {error}
+      </Notice>
+    );
   if (!entries) return <Loading label={uiText('jobs.loading_versions')} />;
   if (!entries.length) return <p className="muted">{uiText('jobs.no_versions')}</p>;
   return (
     <ol className="jobs-history" role="list">
       {entries.map((entry, index) => (
         <li key={entry.id}>
-          <span>{uiText('jobs.version')}{' '}{entry.revision} · {entry.actor === 'owner' ? 'you' : 'Nod'} ·{' '}
+          <span>
+            {uiText('jobs.version')} {entry.revision} · {entry.actor === 'owner' ? 'you' : 'Nod'} ·{' '}
             <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt, format)}</time> ·{' '}
             {describe(entry)}
           </span>
@@ -234,7 +252,11 @@ function CvCard({ cv }: { cv: JobCv }) {
         <h2>{cv.label}</h2>
         {cv.isMain && <span className="jobs-badge jobs-badge-main">{uiText('jobs.main')}</span>}
         <span className="jobs-badge">
-          {cv.converting ? uiText('jobs.converting') : cv.status === 'ready' ? uiText('jobs.ready') : uiText('jobs.not_converted')}
+          {cv.converting
+            ? uiText('jobs.converting')
+            : cv.status === 'ready'
+              ? uiText('jobs.ready')
+              : uiText('jobs.not_converted')}
         </span>
       </div>
       <p className="jobs-meta">
@@ -274,13 +296,16 @@ function CvCard({ cv }: { cv: JobCv }) {
           }}
         >
           {cv.revision !== editing.base && (
-            <Notice kind="info">{uiText('jobs.newer_text')}{' '}
+            <Notice kind="info">
+              {uiText('jobs.newer_text')}{' '}
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 onClick={() => setEditing({ ...editing, base: cv.revision, markdown: cv.markdown })}
-              >{uiText('jobs.load_newer')}</Button>
+              >
+                {uiText('jobs.load_newer')}
+              </Button>
             </Notice>
           )}
           <Field label={uiText('common.name')}>
@@ -302,7 +327,9 @@ function CvCard({ cv }: { cv: JobCv }) {
             <Button type="submit" size="sm" disabled={busy || !editing.label.trim()}>
               {busy ? uiText('common.saving') : uiText('common.save_2')}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>{uiText('common.cancel')}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>
+              {uiText('common.cancel')}
+            </Button>
           </div>
         </form>
       ) : (
@@ -313,17 +340,25 @@ function CvCard({ cv }: { cv: JobCv }) {
               variant="secondary"
               disabled={busy}
               onClick={() => void act(() => post(`/api/jobs/cvs/${cv.id}/main`))}
-            >{uiText('jobs.make_main')}</Button>
+            >
+              {uiText('jobs.make_main')}
+            </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={start}>{uiText('common.edit_5')}</Button>
+          <Button size="sm" variant="ghost" onClick={start}>
+            {uiText('common.edit_5')}
+          </Button>
           <Button
             size="sm"
             variant="ghost"
             aria-expanded={history}
             onClick={() => setHistory(!history)}
-          >{uiText('jobs.history')}</Button>
+          >
+            {uiText('jobs.history')}
+          </Button>
           {cv.status === 'converting' && !cv.converting && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reconvert()}>{uiText('jobs.convert_again')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reconvert()}>
+              {uiText('jobs.convert_again')}
+            </Button>
           )}
           {confirming ? (
             <>
@@ -339,16 +374,20 @@ function CvCard({ cv }: { cv: JobCv }) {
                   )
                 }
               >
-                {confirming === 'archive'
-                  ? uiText('jobs.archive_cv')
-                  : uiText('jobs.delete_cv')}
+                {confirming === 'archive' ? uiText('jobs.archive_cv') : uiText('jobs.delete_cv')}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>{uiText('common.keep_2')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+                {uiText('common.keep_2')}
+              </Button>
             </>
           ) : (
             <>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming('archive')}>{uiText('common.archive')}</Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming('delete')}>{uiText('common.delete')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming('archive')}>
+                {uiText('common.archive')}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming('delete')}>
+                {uiText('common.delete')}
+              </Button>
             </>
           )}
         </div>
@@ -428,7 +467,9 @@ function Cvs() {
       </div>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       {cvs.error ? (
-        <Notice>{uiText('jobs.cvs_failed')}{' '}{cvs.error}</Notice>
+        <Notice>
+          {uiText('jobs.cvs_failed')} {cvs.error}
+        </Notice>
       ) : !cvs.data ? (
         <Loading label={uiText('jobs.loading_cvs')} />
       ) : cvs.data.length ? (
@@ -569,7 +610,12 @@ function Profile() {
   const [history, setHistory] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const [otherLanguage, setOtherLanguage] = useState(false);
-  if (data.error) return <Notice>{uiText('jobs.profile_failed')}{' '}{data.error}</Notice>;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.profile_failed')} {data.error}
+      </Notice>
+    );
   if (!state || !data.data) return <Loading label={uiText('jobs.loading_profile')} />;
   const form = state.value;
   const customLanguage =
@@ -623,8 +669,11 @@ function Profile() {
     >
       <p className="muted">{uiText('jobs.profile_hint')}</p>
       {stale && (
-        <Notice kind="info">{uiText('jobs.profile_changed')}{' '}
-          <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.load_newer')}</Button>
+        <Notice kind="info">
+          {uiText('jobs.profile_changed')}{' '}
+          <Button type="button" size="sm" variant="ghost" onClick={reset}>
+            {uiText('jobs.load_newer')}
+          </Button>
         </Notice>
       )}
       {field('name', uiText('jobs.message_name'))}
@@ -633,9 +682,18 @@ function Profile() {
         area: true,
       })}
       {field('location', uiText('jobs.location'))}
-      {field('targetRoles', uiText('jobs.target_roles'), { hint: uiText('jobs.one_per_line'), area: true })}
-      {field('regions', uiText('common.regions'), { hint: uiText('jobs.one_per_line'), area: true })}
-      {field('languages', uiText('jobs.languages'), { hint: uiText('jobs.one_per_line'), area: true })}
+      {field('targetRoles', uiText('jobs.target_roles'), {
+        hint: uiText('jobs.one_per_line'),
+        area: true,
+      })}
+      {field('regions', uiText('common.regions'), {
+        hint: uiText('jobs.one_per_line'),
+        area: true,
+      })}
+      {field('languages', uiText('jobs.languages'), {
+        hint: uiText('jobs.one_per_line'),
+        area: true,
+      })}
       <Field label={uiText('jobs.message_language')} hint={uiText('jobs.message_language_hint')}>
         {languageSelect(form.languageDefault, customLanguage, [], (tag) => {
           setOtherLanguage(tag === null);
@@ -669,14 +727,18 @@ function Profile() {
         <Button type="submit" size="sm" disabled={saving}>
           {saving ? uiText('common.saving') : uiText('jobs.save_profile')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.undo_changes')}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={reset}>
+          {uiText('jobs.undo_changes')}
+        </Button>
         <Button
           type="button"
           size="sm"
           variant="ghost"
           aria-expanded={history}
           onClick={() => setHistory(!history)}
-        >{uiText('jobs.history')}</Button>
+        >
+          {uiText('jobs.history')}
+        </Button>
       </div>
       {history && (
         <History<{ profile: JobProfile }>
@@ -728,7 +790,12 @@ function Templates() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const areas = useRef<Array<HTMLTextAreaElement | null>>([]);
-  if (data.error) return <Notice>{uiText('jobs.templates_failed')}{' '}{data.error}</Notice>;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.templates_failed')} {data.error}
+      </Notice>
+    );
   if (!state || !data.data) return <Loading label={uiText('jobs.loading_templates')} />;
   const list = state.value;
   const change = (index: number, value: Partial<TemplateDraft>) =>
@@ -768,11 +835,16 @@ function Templates() {
         }
       }}
     >
-      <p className="muted">{uiText('jobs.templates_intro')}{data.data.examples && uiText('jobs.examples')}
+      <p className="muted">
+        {uiText('jobs.templates_intro')}
+        {data.data.examples && uiText('jobs.examples')}
       </p>
       {stale && (
-        <Notice kind="info">{uiText('jobs.templates_changed')}{' '}
-          <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.load_newer')}</Button>
+        <Notice kind="info">
+          {uiText('jobs.templates_changed')}{' '}
+          <Button type="button" size="sm" variant="ghost" onClick={reset}>
+            {uiText('jobs.load_newer')}
+          </Button>
         </Notice>
       )}
       {list.map((entry, index) => {
@@ -839,7 +911,10 @@ function Templates() {
               ))}
             </div>
             {unknown.length > 0 && (
-              <Notice>{uiText('jobs.cannot_fill')}{' '}{unknown.map((name) => `{${name}}`).join(', ')}{uiText('jobs.use_fields_above')}</Notice>
+              <Notice>
+                {uiText('jobs.cannot_fill')} {unknown.map((name) => `{${name}}`).join(', ')}
+                {uiText('jobs.use_fields_above')}
+              </Notice>
             )}
             <div className="jobs-actions">
               <Button
@@ -847,7 +922,9 @@ function Templates() {
                 size="sm"
                 variant="ghost"
                 onClick={() => edit(list.filter((_, position) => position !== index))}
-              >{uiText('common.remove_4')}</Button>
+              >
+                {uiText('common.remove_4')}
+              </Button>
             </div>
           </fieldset>
         );
@@ -862,7 +939,9 @@ function Templates() {
           size="sm"
           variant="ghost"
           onClick={() => edit([...list, { language: '', body: '', greetings: {}, custom: false }])}
-        >{uiText('jobs.add_language')}</Button>
+        >
+          {uiText('jobs.add_language')}
+        </Button>
       </div>
     </form>
   );

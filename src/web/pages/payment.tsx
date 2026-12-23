@@ -26,7 +26,12 @@ function PrivateFormFrame({
   return (
     <Element className={embedded ? 'credential-embedded' : 'credential-page'}>
       {!embedded && (
-        <a href="/" onClick={returnToChat} className="credential-brand" aria-label={uiText('payment.home')}>
+        <a
+          href="/"
+          onClick={returnToChat}
+          className="credential-brand"
+          aria-label={uiText('payment.home')}
+        >
           <BrandMark />
           <span>{uiText('payment.brand')}</span>
         </a>
@@ -52,7 +57,9 @@ function BackToChat({ onClose }: { onClose?(): void }) {
           }}
         />
       }
-    >{uiText('payment.back')}</Button>
+    >
+      {uiText('payment.back')}
+    </Button>
   );
 }
 
@@ -225,7 +232,8 @@ function PaymentForm({ id, embedded, onClose }: PrivateFormProps) {
                 disabled={saving}
               />
             </Field>
-            <Button type="submit" disabled={saving}>{uiText('payment.pay', { amount: request.amount })}
+            <Button type="submit" disabled={saving}>
+              {uiText('payment.pay', { amount: request.amount })}
             </Button>
           </form>
         ) : (

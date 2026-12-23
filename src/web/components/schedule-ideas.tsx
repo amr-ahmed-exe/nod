@@ -8,86 +8,144 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 type Idea = { title: string; when: string; app?: string };
 
 const ideas: Idea[] = [
-  { get title() {
-    return uiText('ideas.plan_week');
-  }, get when() {
-    return uiText('ideas.fridays');
-  } },
-  { get title() {
-    return uiText('ideas.recap_week');
-  }, get when() {
-    return uiText('ideas.fridays');
-  } },
-  { get title() {
-    return uiText('ideas.news_brief');
-  }, get when() {
-    return uiText('common.weekdays');
-  } },
-  { get title() {
-    return uiText('ideas.watch_price');
-  }, get when() {
-    return uiText('common.every_2');
-  } },
-  { get title() {
-    return uiText('ideas.invoices');
-  }, get when() {
-    return uiText('common.every');
-  } },
-  { get title() {
-    return uiText('ideas.competitors');
-  }, get when() {
-    return uiText('common.every_3');
-  } },
-  { get title() {
-    return uiText('ideas.brief_day');
-  }, get when() {
-    return uiText('ideas.weekday_mornings');
-  }, app: 'googlecalendar' },
-  { get title() {
-    return uiText('ideas.brief_tomorrow');
-  }, get when() {
-    return uiText('ideas.every_evening');
-  }, app: 'googlecalendar' },
-  { get title() {
-    return uiText('ideas.week_free_time');
-  }, get when() {
-    return uiText('ideas.mondays');
-  }, app: 'googlecalendar' },
-  { get title() {
-    return uiText('ideas.next_meeting');
-  }, get when() {
-    return uiText('ideas.every_hour');
-  }, app: 'googlecalendar' },
-  { get title() {
-    return uiText('ideas.emails_reply');
-  }, get when() {
-    return uiText('common.weekdays');
-  }, app: 'gmail' },
-  { get title() {
-    return uiText('ideas.summarize_email');
-  }, get when() {
-    return uiText('ideas.every_evening');
-  }, app: 'gmail' },
-  { get title() {
-    return uiText('ideas.slack_threads');
-  }, get when() {
-    return uiText('ideas.every_evening');
-  }, app: 'slack' },
-  { get title() {
-    return uiText('ideas.notion_open');
-  }, get when() {
-    return uiText('ideas.fridays');
-  }, app: 'notion' },
-  { get title() {
-    return uiText('ideas.linear_moved');
-  }, get when() {
-    return uiText('common.weekdays');
-  }, app: 'linear' },
-  { get title() {
-    return uiText('ideas.outlook_reply');
-  }, get when() {
-    return uiText('common.weekdays');
-  }, app: 'outlook' },
+  {
+    get title() {
+      return uiText('ideas.plan_week');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.recap_week');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.news_brief');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.watch_price');
+    },
+    get when() {
+      return uiText('common.every_2');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.invoices');
+    },
+    get when() {
+      return uiText('common.every');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.competitors');
+    },
+    get when() {
+      return uiText('common.every_3');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.brief_day');
+    },
+    get when() {
+      return uiText('ideas.weekday_mornings');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.brief_tomorrow');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.week_free_time');
+    },
+    get when() {
+      return uiText('ideas.mondays');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.next_meeting');
+    },
+    get when() {
+      return uiText('ideas.every_hour');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.emails_reply');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'gmail',
+  },
+  {
+    get title() {
+      return uiText('ideas.summarize_email');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'gmail',
+  },
+  {
+    get title() {
+      return uiText('ideas.slack_threads');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'slack',
+  },
+  {
+    get title() {
+      return uiText('ideas.notion_open');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+    app: 'notion',
+  },
+  {
+    get title() {
+      return uiText('ideas.linear_moved');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'linear',
+  },
+  {
+    get title() {
+      return uiText('ideas.outlook_reply');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'outlook',
+  },
 ];
 const invitations = ['googlecalendar', 'gmail', 'slack', 'notion', 'linear'];
 
@@ -157,7 +215,9 @@ export function ScheduleIdeas({ first, onAsk }: { first: boolean; onAsk(text: st
               <span className="task-title">{idea.title}</span>
               <span className="task-meta">
                 {idea.app && <ServiceLogo slug={idea.app} size={16} />}
-                <span>{app ? uiText('ideas.when_connect', { when: idea.when, name }) : idea.when}</span>
+                <span>
+                  {app ? uiText('ideas.when_connect', { when: idea.when, name }) : idea.when}
+                </span>
               </span>
             </button>
           );

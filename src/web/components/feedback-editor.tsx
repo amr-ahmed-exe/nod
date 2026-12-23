@@ -23,7 +23,7 @@ interface FeedbackEditorProps {
 
 export const FeedbackEditor = forwardRef<FeedbackEditorHandle, FeedbackEditorProps>(
   function FeedbackEditor({ value, onChange, placeholder, disabled, onSubmit, onUpload }, ref) {
-  useInterfaceLanguage();
+    useInterfaceLanguage();
     const [limitReached, setLimitReached] = useState(false);
     const lastValue = useRef(value);
     const actions = useRef({ onChange, onSubmit, onUpload, placeholder, disabled });
@@ -121,7 +121,9 @@ export const FeedbackEditor = forwardRef<FeedbackEditorHandle, FeedbackEditorPro
         <EditorContent editor={editor} />
         <EditorFormatting editor={editor} active={!disabled} />
         {limitReached && (
-          <p className="feedback-length-error" role="alert">{uiText('attach.too_long')}</p>
+          <p className="feedback-length-error" role="alert">
+            {uiText('attach.too_long')}
+          </p>
         )}
       </>
     );

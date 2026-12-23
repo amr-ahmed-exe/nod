@@ -83,7 +83,10 @@ function VenuePhotos({
             <Toggle
               key={`${item.artifactId}-${index}`}
               value={String(index)}
-              aria-label={chatText(language, 'present.photo_number', { value1: index + 1, alt: item.alt })}
+              aria-label={chatText(language, 'present.photo_number', {
+                value1: index + 1,
+                alt: item.alt,
+              })}
             >
               {failed.has(item.artifactId) ? (
                 <span>{index + 1}</span>
@@ -202,7 +205,9 @@ function VenueCard({ venue, action }: { venue: Venue; action?: ReactNode }) {
               )}
               {more && (
                 <Collapsible.Trigger className="booking-more">
-                  {open ? chatText(language, 'present.hide_details') : chatText(language, 'present.see_details')}
+                  {open
+                    ? chatText(language, 'present.hide_details')
+                    : chatText(language, 'present.see_details')}
                   <ChevronDown size={14} aria-hidden="true" />
                 </Collapsible.Trigger>
               )}

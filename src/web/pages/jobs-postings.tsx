@@ -60,27 +60,27 @@ const sourceLabels: Record<JobSourceKind, string> = {
 const switchLabels: Record<JobSwitch, { label: string; hint: string }> = {
   scan: {
     get label() {
-    return uiText('jobs.career_sites');
-  },
+      return uiText('jobs.career_sites');
+    },
     get hint() {
-    return uiText('jobs.career_sites_hint');
-  },
+      return uiText('jobs.career_sites_hint');
+    },
   },
   'scan:full': {
     get label() {
-    return uiText('jobs.weekly_sweep');
-  },
+      return uiText('jobs.weekly_sweep');
+    },
     get hint() {
-    return uiText('jobs.weekly_sweep_hint');
-  },
+      return uiText('jobs.weekly_sweep_hint');
+    },
   },
   email: {
     get label() {
-    return uiText('jobs.job_alerts');
-  },
+      return uiText('jobs.job_alerts');
+    },
     get hint() {
-    return uiText('jobs.job_alerts_hint');
-  },
+      return uiText('jobs.job_alerts_hint');
+    },
   },
 };
 
@@ -137,7 +137,9 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
         {posting.score !== null && (
           <span
             className="jobs-badge jobs-badge-main"
-            title={posting.scoreKind === 'full' ? uiText('jobs.full_score') : uiText('jobs.short_check')}
+            title={
+              posting.scoreKind === 'full' ? uiText('jobs.full_score') : uiText('jobs.short_check')
+            }
           >
             {posting.score.toFixed(1)}
             {posting.scoreKind === 'full' ? uiText('jobs.full_mark') : ''}
@@ -210,7 +212,9 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             onClick={() =>
               window.dispatchEvent(new CustomEvent('nod:open-chat', { detail: { taskId: chat } }))
             }
-          >{uiText('jobs.apply_chat')}</Button>
+          >
+            {uiText('jobs.apply_chat')}
+          </Button>
         )}
         {posting.status !== 'shortlisted' && !applied && (
           <Button
@@ -218,16 +222,24 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             variant="secondary"
             disabled={busy}
             onClick={() => void move('shortlisted')}
-          >{uiText('jobs.shortlist')}</Button>
+          >
+            {uiText('jobs.shortlist')}
+          </Button>
         )}
         {posting.status !== 'skipped' && !applied && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('skipped')}>{uiText('jobs.skip')}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('skipped')}>
+            {uiText('jobs.skip')}
+          </Button>
         )}
         {!applied && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('applied')}>{uiText('jobs.i_applied')}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('applied')}>
+            {uiText('jobs.i_applied')}
+          </Button>
         )}
         {posting.status !== 'new' && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('new')}>{uiText('jobs.back_to_new')}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('new')}>
+            {uiText('jobs.back_to_new')}
+          </Button>
         )}
       </div>
       {error && <Notice>{error}</Notice>}
@@ -305,7 +317,9 @@ export function Postings() {
       </div>
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${status}`}>
         {data.error ? (
-          <Notice>{uiText('jobs.postings_failed')}{' '}{data.error}</Notice>
+          <Notice>
+            {uiText('jobs.postings_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
           <Loading label={uiText('jobs.postings_loading')} />
         ) : data.data.postings.length ? (
@@ -314,14 +328,14 @@ export function Postings() {
               <PostingCard key={posting.id} posting={posting} onChanged={refreshPostings} />
             ))}
             {data.data.postings.length < data.data.total && limit < 500 && !minScore && !source && (
-              <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>{uiText('common.show_6')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
+                {uiText('common.show_6')}
+              </Button>
             )}
           </div>
         ) : (
           <p className="muted">
-            {status === 'new'
-              ? uiText('jobs.no_new_postings')
-              : uiText('jobs.no_postings')}
+            {status === 'new' ? uiText('jobs.no_new_postings') : uiText('jobs.no_postings')}
           </p>
         )}
       </div>
@@ -352,7 +366,12 @@ export function Sources() {
       setBusy('');
     }
   };
-  if (data.error) return <Notice>{uiText('jobs.sources_failed')}{' '}{data.error}</Notice>;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.sources_failed')} {data.error}
+      </Notice>
+    );
   if (!data.data) return <Loading label={uiText('jobs.sources_loading')} />;
   const view = data.data;
   return (
@@ -378,7 +397,9 @@ export function Sources() {
                     {channel.lastError
                       ? uiText('jobs.last_read_failed', { lastError: channel.lastError })
                       : channel.lastReadAt
-                        ? uiText('jobs.read_at', { value1: formatDateTime(channel.lastReadAt, format) })
+                        ? uiText('jobs.read_at', {
+                            value1: formatDateTime(channel.lastReadAt, format),
+                          })
                         : uiText('jobs.not_read')}
                   </span>
                 </div>
@@ -407,11 +428,17 @@ export function Sources() {
                             send(`/api/jobs/sources/telegram/${channel.name}`, 'DELETE'),
                           )
                         }
-                      >{uiText('common.remove_4')}</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setRemoving('')}>{uiText('common.keep_2')}</Button>
+                      >
+                        {uiText('common.remove_4')}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRemoving('')}>
+                        {uiText('common.keep_2')}
+                      </Button>
                     </>
                   ) : (
-                    <Button size="sm" variant="ghost" onClick={() => setRemoving(channel.name)}>{uiText('common.remove_4')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRemoving(channel.name)}>
+                      {uiText('common.remove_4')}
+                    </Button>
                   )}
                 </div>
               </li>
@@ -451,7 +478,10 @@ export function Sources() {
                   {switchLabels[entry.key].hint}
                   {entry.key === 'scan' &&
                     (view.boards.length || view.companies
-                      ? uiText('jobs.boards', { value1: view.boards.join(', ') || uiText('jobs.boards_none'), companies: view.companies })
+                      ? uiText('jobs.boards', {
+                          value1: view.boards.join(', ') || uiText('jobs.boards_none'),
+                          companies: view.companies,
+                        })
                       : uiText('jobs.starts_with_roles'))}
                   {entry.key === 'scan:full' &&
                     entry.lastRunAt &&

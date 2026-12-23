@@ -34,7 +34,12 @@ export function JobMail() {
   const data = usePageData<JobMailView>(mailPath);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (data.error) return <Notice>{uiText('jobs.mail_failed')}{' '}{data.error}</Notice>;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.mail_failed')} {data.error}
+      </Notice>
+    );
   if (!data.data) return <Loading label={uiText('jobs.mail_loading')} />;
   const view = data.data;
   const choose = async (account: string) => {
@@ -64,10 +69,7 @@ export function JobMail() {
       <h2 id="jobs-mail-title">{uiText('jobs.job_mail')}</h2>
       <p className="jobs-meta">{uiText('jobs.mail_intro')}</p>
       {view.accounts.length ? (
-        <Field
-          label={uiText('jobs.gmail_account')}
-          hint={uiText('jobs.gmail_hint')}
-        >
+        <Field label={uiText('jobs.gmail_account')} hint={uiText('jobs.gmail_hint')}>
           <select
             className="input"
             value={view.account?.id ?? ''}
@@ -85,9 +87,7 @@ export function JobMail() {
       ) : (
         <p className="muted">{uiText('jobs.connect_gmail')}</p>
       )}
-      {view.accountGone && (
-        <Notice>{uiText('jobs.account_gone')}</Notice>
-      )}
+      {view.accountGone && <Notice>{uiText('jobs.account_gone')}</Notice>}
       <p className="jobs-meta">
         {view.schedule
           ? uiText(view.schedule.enabled ? 'jobs.schedule_on' : 'jobs.schedule_paused', {
@@ -97,7 +97,8 @@ export function JobMail() {
       </p>
       {run ? (
         <>
-          <p className="jobs-meta">{uiText('jobs.last_run')}{' '}{formatDateTime(run.at, format)}:{' '}
+          <p className="jobs-meta">
+            {uiText('jobs.last_run')} {formatDateTime(run.at, format)}:{' '}
             {run.counts.emails
               ? `${uiText('jobs.mail_emails', { count: run.counts.emails })}${counts.length ? `, ${counts.join(', ')}` : ''}.`
               : uiText('jobs.no_new_mail')}

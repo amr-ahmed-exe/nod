@@ -120,8 +120,7 @@ export function StartupFeedback({
         {context?.recovery && (
           <p role="alert">
             {context.recovery.message}{' '}
-            {context.recovery.canPreserve &&
-              uiText('startup.recovery_warning')}
+            {context.recovery.canPreserve && uiText('startup.recovery_warning')}
           </p>
         )}
         {!receipt && (
@@ -146,7 +145,9 @@ export function StartupFeedback({
                   setIncludeReport(checked);
                   setReview(undefined);
                 }}
-              />{uiText('startup.include_report')}</label>
+              />
+              {uiText('startup.include_report')}
+            </label>
             <p>{uiText('startup.report_contents')}</p>
             {review?.content && (
               <>
@@ -156,9 +157,7 @@ export function StartupFeedback({
             )}
             {review && (
               <p>
-                {review.content
-                  ? uiText('startup.check_both')
-                  : uiText('startup.check_text')}{' '}
+                {review.content ? uiText('startup.check_both') : uiText('startup.check_text')}{' '}
                 <strong>{uiText('startup.send_report')}</strong>{' '}
                 {review.content ? uiText('startup.sends_both') : uiText('startup.sends_text')}
               </p>
@@ -181,7 +180,9 @@ export function StartupFeedback({
         )}
         {error && <p role="alert">{error}</p>}
         <div className="startup-feedback-actions">
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>{uiText('common.close')}</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            {uiText('common.close')}
+          </Button>
           {(!context || context.recovery) && !busy && (
             <Button type="button" onClick={() => void run(loadContext)}>
               {context?.recovery ? uiText('startup.retry_status') : uiText('common.try')}
@@ -197,7 +198,9 @@ export function StartupFeedback({
                   await loadContext();
                 })
               }
-            >{uiText('startup.start_new')}</Button>
+            >
+              {uiText('startup.start_new')}
+            </Button>
           )}
           {receipt?.status === 'partial' && receipt.canRetryAttachments && (
             <Button
@@ -218,7 +221,9 @@ export function StartupFeedback({
                   }
                 })
               }
-            >{uiText('startup.send_again')}</Button>
+            >
+              {uiText('startup.send_again')}
+            </Button>
           )}
           {(receipt?.status === 'unknown' || receipt?.status === 'partial') && (
             <Button
@@ -231,13 +236,13 @@ export function StartupFeedback({
                   if (value?.submissionId === id) {
                     if (active.current) setReceipt(value);
                   } else if (!(await reconcileAttempt(id))) {
-                    throw new Error(
-                      uiText('startup.other_report'),
-                    );
+                    throw new Error(uiText('startup.other_report'));
                   }
                 })
               }
-            >{uiText('common.check_3')}</Button>
+            >
+              {uiText('common.check_3')}
+            </Button>
           )}
           {receipt?.status === 'rejected' && (
             <Button
@@ -247,7 +252,9 @@ export function StartupFeedback({
                 setReceipt(null);
                 setReview(undefined);
               }}
-            >{uiText('startup.edit_report')}</Button>
+            >
+              {uiText('startup.edit_report')}
+            </Button>
           )}
           {(receipt?.status === 'submitted' || receipt?.status === 'partial') && (
             <Button
@@ -258,7 +265,9 @@ export function StartupFeedback({
                 setReview(undefined);
                 setFeedback('');
               }}
-            >{uiText('startup.new_report')}</Button>
+            >
+              {uiText('startup.new_report')}
+            </Button>
           )}
           {!receipt && !review && (
             <Button

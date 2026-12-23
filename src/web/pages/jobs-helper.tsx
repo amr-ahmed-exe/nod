@@ -59,7 +59,10 @@ export function Helper() {
         <p className="jobs-meta">{uiText('jobs.helper_intro')}</p>
         <ol className="jobs-steps">
           <li>{uiText('jobs.install_helper')}</li>
-          <li>{uiText('jobs.select')}{' '}<strong>{uiText('jobs.pair_helper')}</strong>{' '}{uiText('jobs.copies_code')}</li>
+          <li>
+            {uiText('jobs.select')} <strong>{uiText('jobs.pair_helper')}</strong>{' '}
+            {uiText('jobs.copies_code')}
+          </li>
           <li>{uiText('jobs.run_pairing')}</li>
         </ol>
         {waiting ? (
@@ -67,15 +70,22 @@ export function Helper() {
             <p className="jobs-pairing-code" aria-label={uiText('jobs.pairing_code')}>
               {waiting.code}
             </p>
-            <p className="jobs-meta">{uiText('jobs.valid_until')}{' '}
-              <time dateTime={waiting.expiresAt}>{formatDateTime(waiting.expiresAt, format)}</time>{uiText('jobs.once_five')}</p>
+            <p className="jobs-meta">
+              {uiText('jobs.valid_until')}{' '}
+              <time dateTime={waiting.expiresAt}>{formatDateTime(waiting.expiresAt, format)}</time>
+              {uiText('jobs.once_five')}
+            </p>
             <div className="jobs-actions">
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void cancel()}>{uiText('common.cancel')}</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void cancel()}>
+                {uiText('common.cancel')}
+              </Button>
             </div>
           </div>
         ) : (
           <div className="jobs-actions">
-            <Button size="sm" disabled={busy} onClick={() => void pair()}>{uiText('jobs.pair_helper')}</Button>
+            <Button size="sm" disabled={busy} onClick={() => void pair()}>
+              {uiText('jobs.pair_helper')}
+            </Button>
           </div>
         )}
         {message && <Notice kind={message.kind}>{message.text}</Notice>}
@@ -83,7 +93,9 @@ export function Helper() {
       <section className="jobs-company-section" aria-labelledby="jobs-helpers-title">
         <h2 id="jobs-helpers-title">{uiText('jobs.paired_helpers')}</h2>
         {data.error ? (
-          <Notice>{uiText('jobs.paired_failed')}{' '}{data.error}</Notice>
+          <Notice>
+            {uiText('jobs.paired_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
           <Loading label={uiText('jobs.paired_loading')} />
         ) : data.data.helpers.length ? (
@@ -96,11 +108,13 @@ export function Helper() {
                     {helper.extensionId.slice(0, 8)}
                   </span>
                 </div>
-                <p className="jobs-meta">{uiText('jobs.paired')}{' '}
+                <p className="jobs-meta">
+                  {uiText('jobs.paired')}{' '}
                   <time dateTime={helper.pairedAt}>{formatDateTime(helper.pairedAt, format)}</time>{' '}
                   ·{' '}
                   {helper.lastUsedAt ? (
-                    <>{uiText('jobs.last_used')}{' '}
+                    <>
+                      {uiText('jobs.last_used')}{' '}
                       <time dateTime={helper.lastUsedAt}>
                         {formatDateTime(helper.lastUsedAt, format)}
                       </time>
@@ -115,7 +129,9 @@ export function Helper() {
                     variant="ghost"
                     disabled={busy}
                     onClick={() => void revoke(helper.id)}
-                  >{uiText('jobs.revoke')}</Button>
+                  >
+                    {uiText('jobs.revoke')}
+                  </Button>
                 </div>
               </article>
             ))}

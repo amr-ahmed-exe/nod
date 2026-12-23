@@ -15,15 +15,24 @@ import Select from './select';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const authOptions = [
-  { value: 'oauth', get label() {
-    return uiText('apps.browser_sign_in');
-  } },
-  { value: 'bearer', get label() {
-    return uiText('apps.access_token');
-  } },
-  { value: 'x-api-key', get label() {
-    return uiText('common.api_key');
-  } },
+  {
+    value: 'oauth',
+    get label() {
+      return uiText('apps.browser_sign_in');
+    },
+  },
+  {
+    value: 'bearer',
+    get label() {
+      return uiText('apps.access_token');
+    },
+  },
+  {
+    value: 'x-api-key',
+    get label() {
+      return uiText('common.api_key');
+    },
+  },
 ];
 
 export function ManualMcpDialog({

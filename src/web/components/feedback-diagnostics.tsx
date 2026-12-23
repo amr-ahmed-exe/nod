@@ -45,21 +45,23 @@ function Status({ value }: { value: unknown }) {
   const status = typeof value === 'string' || typeof value === 'number' ? String(value) : 'unknown';
   return (
     <span className="feedback-diagnostics-status" data-status={status}>
-      {status === 'succeeded' ? uiText('diagnostics.completed') : label(status, uiText('diagnostics.unknown'))}
+      {status === 'succeeded'
+        ? uiText('diagnostics.completed')
+        : label(status, uiText('diagnostics.unknown'))}
     </span>
   );
 }
 
 function ReportValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
   useInterfaceLanguage();
-  if (value === null || value === undefined) return <span>{uiText('diagnostics.not_recorded')}</span>;
-  if (typeof value === 'boolean') return <span>{value ? uiText('diagnostics.yes') : uiText('diagnostics.no')}</span>;
+  if (value === null || value === undefined)
+    return <span>{uiText('diagnostics.not_recorded')}</span>;
+  if (typeof value === 'boolean')
+    return <span>{value ? uiText('diagnostics.yes') : uiText('diagnostics.no')}</span>;
   if (typeof value !== 'object')
     return <span className="feedback-diagnostics-value">{String(value)}</span>;
   if (depth >= 6)
-    return (
-      <span className="feedback-diagnostics-empty">{uiText('diagnostics.see_full')}</span>
-    );
+    return <span className="feedback-diagnostics-empty">{uiText('diagnostics.see_full')}</span>;
   if (Array.isArray(value))
     return value.length ? (
       <ul className="feedback-diagnostics-values">
@@ -262,7 +264,11 @@ export function FeedbackDiagnostics({
   }
 
   return (
-    <section className="feedback-diagnostics" aria-label={uiText('diagnostics.title')} data-analytics-private>
+    <section
+      className="feedback-diagnostics"
+      aria-label={uiText('diagnostics.title')}
+      data-analytics-private
+    >
       <div className="feedback-diagnostics-heading">
         <label>
           <Checkbox checked={included} disabled={frozen} onCheckedChange={onToggleIncluded} />
@@ -279,7 +285,11 @@ export function FeedbackDiagnostics({
             aria-expanded={!!(preview && data)}
             aria-controls={preview && data ? previewId : undefined}
           >
-            {loading ? uiText('diagnostics.preparing') : preview ? uiText('common.hide') : uiText('diagnostics.review')}
+            {loading
+              ? uiText('diagnostics.preparing')
+              : preview
+                ? uiText('common.hide')
+                : uiText('diagnostics.review')}
             <ChevronDown size={14} aria-hidden="true" />
           </Button>
         )}
@@ -294,14 +304,18 @@ export function FeedbackDiagnostics({
             size="sm"
             disabled={loading || frozen}
             onClick={onRefresh}
-          >{uiText('common.try')}</Button>
+          >
+            {uiText('common.try')}
+          </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             disabled={frozen}
             onClick={onToggleIncluded}
-          >{uiText('diagnostics.continue_without')}</Button>
+          >
+            {uiText('diagnostics.continue_without')}
+          </Button>
         </div>
       )}
       {included && preview && report && (
@@ -349,12 +363,16 @@ export function FeedbackDiagnostics({
                               : label(message.role, uiText('diagnostics.message'))}
                         </strong>
                         <p>
-                          {typeof message.text === 'string' ? message.text : uiText('diagnostics.omitted')}
+                          {typeof message.text === 'string'
+                            ? message.text
+                            : uiText('diagnostics.omitted')}
                         </p>
                       </div>
                     ))}
                     {!messages.length && (
-                      <p className="feedback-diagnostics-empty">{uiText('diagnostics.no_messages')}</p>
+                      <p className="feedback-diagnostics-empty">
+                        {uiText('diagnostics.no_messages')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -366,7 +384,10 @@ export function FeedbackDiagnostics({
                         {turns.map((turn, index) => (
                           <ReportEntry
                             key={index}
-                            title={label(turn.source ?? turn.channel, uiText('diagnostics.request'))}
+                            title={label(
+                              turn.source ?? turn.channel,
+                              uiText('diagnostics.request'),
+                            )}
                             description={turn.error}
                             status={turn.status}
                             entry={turn}
@@ -384,7 +405,10 @@ export function FeedbackDiagnostics({
                               key={index}
                               title={label(
                                 details.tool,
-                                label(details.event, label(entry.event, uiText('diagnostics.app_error'))),
+                                label(
+                                  details.event,
+                                  label(entry.event, uiText('diagnostics.app_error')),
+                                ),
                               )}
                               description={details.message ?? record(details.error)?.message}
                               status={
@@ -408,7 +432,10 @@ export function FeedbackDiagnostics({
                           <ReportEntry
                             key={index}
                             title={label(entry.tool, uiText('diagnostics.agent'))}
-                            description={label(entry.type ?? entry.event, uiText('common.activity'))}
+                            description={label(
+                              entry.type ?? entry.event,
+                              uiText('common.activity'),
+                            )}
                             entry={entry}
                           />
                         ))}
@@ -421,7 +448,10 @@ export function FeedbackDiagnostics({
                           const properties = entry.properties;
                           const context = label(
                             properties.app,
-                            label(properties.area, label(properties.provider, uiText('common.app'))),
+                            label(
+                              properties.area,
+                              label(properties.provider, uiText('common.app')),
+                            ),
                           );
                           const title =
                             entry.event === 'screen'
@@ -450,7 +480,9 @@ export function FeedbackDiagnostics({
                       </section>
                     )}
                     {!turns.length && !logs.length && !execution.length && !activity.length && (
-                      <p className="feedback-diagnostics-empty">{uiText('diagnostics.no_activity')}</p>
+                      <p className="feedback-diagnostics-empty">
+                        {uiText('diagnostics.no_activity')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -462,14 +494,19 @@ export function FeedbackDiagnostics({
                         title={
                           typeof connection.app === 'string'
                             ? integrationMetadata(connection.app).name
-                            : label(connection.provider, label(connection.method, uiText('diagnostics.connection')))
+                            : label(
+                                connection.provider,
+                                label(connection.method, uiText('diagnostics.connection')),
+                              )
                         }
                         status={connection.status}
                         entry={connection}
                       />
                     ))}
                     {!connections.length && (
-                      <p className="feedback-diagnostics-empty">{uiText('diagnostics.no_connections')}</p>
+                      <p className="feedback-diagnostics-empty">
+                        {uiText('diagnostics.no_connections')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -481,7 +518,9 @@ export function FeedbackDiagnostics({
                     <span>{uiText('diagnostics.full')}</span>
                     <ChevronDown size={14} />
                   </summary>
-                  <pre aria-label={uiText('diagnostics.full_label')}>{JSON.stringify(data, null, 2)}</pre>
+                  <pre aria-label={uiText('diagnostics.full_label')}>
+                    {JSON.stringify(data, null, 2)}
+                  </pre>
                 </details>
                 <Button
                   type="button"
@@ -497,7 +536,9 @@ export function FeedbackDiagnostics({
               </div>
             </>
           ) : (
-            <p className="feedback-diagnostics-snapshot" role="alert">{uiText('diagnostics.unsafe')}</p>
+            <p className="feedback-diagnostics-snapshot" role="alert">
+              {uiText('diagnostics.unsafe')}
+            </p>
           )}
         </div>
       )}

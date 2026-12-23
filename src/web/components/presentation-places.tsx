@@ -140,8 +140,12 @@ export function Places({ visual }: { visual: PlacesVisual }) {
           value={[map ? 'map' : 'overview']}
           onValueChange={([value]) => value && setMap(value === 'map')}
         >
-          <Toggle value="overview" render={<Button variant="ghost" size="sm" />}>{chatText(language, 'present.overview')}</Toggle>
-          <Toggle value="map" render={<Button variant="ghost" size="sm" />}>{chatText(language, 'present.map')}</Toggle>
+          <Toggle value="overview" render={<Button variant="ghost" size="sm" />}>
+            {chatText(language, 'present.overview')}
+          </Toggle>
+          <Toggle value="map" render={<Button variant="ghost" size="sm" />}>
+            {chatText(language, 'present.map')}
+          </Toggle>
         </ToggleGroup>
       </div>
       <div className="places-layout">
@@ -181,7 +185,9 @@ export function Places({ visual }: { visual: PlacesVisual }) {
                             type="button"
                             className="place-pin"
                             data-place-id={item.id}
-                            aria-label={chatText(language, 'present.show_name', { name: item.name })}
+                            aria-label={chatText(language, 'present.show_name', {
+                              name: item.name,
+                            })}
                             aria-pressed={item.id === selected}
                             onClick={() => setSelected(item.id)}
                             onKeyDown={(event) => move(event, index)}
@@ -198,7 +204,11 @@ export function Places({ visual }: { visual: PlacesVisual }) {
             </>
           )}
         </div>
-        <ol className="places-list" aria-label={chatText(language, 'present.places')} data-place-options>
+        <ol
+          className="places-list"
+          aria-label={chatText(language, 'present.places')}
+          data-place-options
+        >
           {visual.places.map((item, index) => (
             <li key={item.id}>
               <button
@@ -230,7 +240,12 @@ export function Places({ visual }: { visual: PlacesVisual }) {
               target="_blank"
               rel="noopener noreferrer"
               referrerPolicy="no-referrer"
-            >{chatText(language, 'present.source')}<span className="sr-only">{' '}{chatText(language, 'present.for')}{' '}{place.name}</span>
+            >
+              {chatText(language, 'present.source')}
+              <span className="sr-only">
+                {' '}
+                {chatText(language, 'present.for')} {place.name}
+              </span>
               <ExternalLink size={13} aria-hidden="true" />
             </a>
           )}
@@ -239,7 +254,12 @@ export function Places({ visual }: { visual: PlacesVisual }) {
             target="_blank"
             rel="noopener noreferrer"
             referrerPolicy="no-referrer"
-          >{chatText(language, 'present.open_maps')}<span className="sr-only">{' '}{chatText(language, 'present.for')}{' '}{place.name}</span>
+          >
+            {chatText(language, 'present.open_maps')}
+            <span className="sr-only">
+              {' '}
+              {chatText(language, 'present.for')} {place.name}
+            </span>
             <ExternalLink size={13} aria-hidden="true" />
           </a>
         </div>

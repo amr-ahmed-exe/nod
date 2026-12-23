@@ -35,7 +35,9 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
   }
   return (
     <div className="work-model schedule-agent">
-      <span className="work-model-label" id={`${id}-agent`}>{uiText('schedule.runs_as')}</span>
+      <span className="work-model-label" id={`${id}-agent`}>
+        {uiText('schedule.runs_as')}
+      </span>
       <SearchPicker
         value={schedule.botId ?? ''}
         onChange={(value) => void save(value || null, false)}
@@ -60,7 +62,9 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
             checked={schedule.useBotModel === true}
             disabled={busy}
             onCheckedChange={(checked) => void save(schedule.botId ?? null, checked)}
-          />{uiText('schedule.bot_model')}</label>
+          />
+          {uiText('schedule.bot_model')}
+        </label>
       )}
       {error && <Notice>{error}</Notice>}
     </div>

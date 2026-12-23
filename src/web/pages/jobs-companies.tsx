@@ -304,7 +304,9 @@ function CompanyList({
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${filter}`}>
         {data.data && <p className="jobs-meta jobs-invites">{invitesText(data.data.invites)}</p>}
         {data.error ? (
-          <Notice>{uiText('jobs.companies_failed')}{' '}{data.error}</Notice>
+          <Notice>
+            {uiText('jobs.companies_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
           <Loading label={uiText('jobs.companies_loading')} />
         ) : data.data.companies.length ? (
@@ -313,7 +315,9 @@ function CompanyList({
               <CompanyCard key={company.id} company={company} onOpen={onOpen} />
             ))}
             {data.data.companies.length < data.data.total && limit < 500 && (
-              <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>{uiText('common.show_6')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
+                {uiText('common.show_6')}
+              </Button>
             )}
           </div>
         ) : (
@@ -393,12 +397,15 @@ function DraftBox({
             onChange={(event) => setEditing(event.target.value)}
           />
           <p className="field-hint">
-            {'{greeting}'}{' '}{uiText('jobs.becomes_greeting')}</p>
+            {'{greeting}'} {uiText('jobs.becomes_greeting')}
+          </p>
           <div className="jobs-actions">
             <Button size="sm" disabled={busy || !editing.trim()} onClick={() => void save(editing)}>
               {busy ? uiText('common.saving') : uiText('jobs.save_message')}
             </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>{uiText('common.cancel')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>
+              {uiText('common.cancel')}
+            </Button>
           </div>
         </>
       ) : draft?.text ? (
@@ -407,13 +414,12 @@ function DraftBox({
         </p>
       ) : (
         <p className="muted">
-          {draft?.state === 'missing'
-            ? missingText(draft.missing)
-            : uiText('jobs.referral_here')}
+          {draft?.state === 'missing' ? missingText(draft.missing) : uiText('jobs.referral_here')}
         </p>
       )}
       {draft?.note && editing === null && (
-        <p className="jobs-meta" dir="auto">{uiText('jobs.what_changed')}{' '}{draft.note}
+        <p className="jobs-meta" dir="auto">
+          {uiText('jobs.what_changed')} {draft.note}
         </p>
       )}
       {draft?.reason && editing === null && <p className="jobs-meta">{draft.reason}</p>}
@@ -436,7 +442,9 @@ function DraftBox({
             </Button>
           )}
           {draft?.raw && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(draft.raw)}>{uiText('common.edit_5')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(draft.raw)}>
+              {uiText('common.edit_5')}
+            </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remake()}>
             {draft?.text ? uiText('jobs.remake') : uiText('jobs.make_it')}
@@ -528,13 +536,17 @@ function PersonCard({
           size="sm"
           variant="secondary"
           render={<a href={person.profileUrl} target="_blank" rel="noopener noreferrer" />}
-        >{uiText('jobs.open_profile')}</Button>
+        >
+          {uiText('jobs.open_profile')}
+        </Button>
         {person.messageUrl && (
           <Button
             size="sm"
             variant="secondary"
             render={<a href={person.messageUrl} target="_blank" rel="noopener noreferrer" />}
-          >{uiText('jobs.message')}</Button>
+          >
+            {uiText('jobs.message')}
+          </Button>
         )}
         <label className="jobs-inline-field" htmlFor={statusId}>
           <span>{uiText('common.status')}</span>
@@ -577,13 +589,17 @@ function PersonCard({
                 variant="secondary"
                 disabled={busy}
                 onClick={() => void follow('done')}
-              >{uiText('jobs.followed_up')}</Button>
+              >
+                {uiText('jobs.followed_up')}
+              </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={busy}
                 onClick={() => void follow('dismissed')}
-              >{uiText('common.dismiss')}</Button>
+              >
+                {uiText('common.dismiss')}
+              </Button>
             </div>
           )}
         </div>
@@ -696,14 +712,18 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
   const back = (
     <div>
       <Button size="sm" variant="ghost" onClick={onBack}>
-        <ArrowLeft size={16} aria-hidden="true" />{uiText('jobs.companies')}</Button>
+        <ArrowLeft size={16} aria-hidden="true" />
+        {uiText('jobs.companies')}
+      </Button>
     </div>
   );
   if (data.error)
     return (
       <div className="jobs-panel">
         {back}
-        <Notice>{uiText('jobs.company_failed')}{' '}{data.error}</Notice>
+        <Notice>
+          {uiText('jobs.company_failed')} {data.error}
+        </Notice>
       </div>
     );
   if (!data.data)
@@ -740,13 +760,17 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           {company.careersUrl && /^https?:\/\//i.test(company.careersUrl) && (
             <>
               {' · '}
-              <a href={company.careersUrl} target="_blank" rel="noopener noreferrer">{uiText('jobs.careers_page')}</a>
+              <a href={company.careersUrl} target="_blank" rel="noopener noreferrer">
+                {uiText('jobs.careers_page')}
+              </a>
             </>
           )}
           {company.linkedinUrl && (
             <>
               {' · '}
-              <a href={company.linkedinUrl} target="_blank" rel="noopener noreferrer">{uiText('jobs.linkedin_page')}</a>
+              <a href={company.linkedinUrl} target="_blank" rel="noopener noreferrer">
+                {uiText('jobs.linkedin_page')}
+              </a>
             </>
           )}
         </p>
@@ -772,16 +796,24 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
                   new CustomEvent('nod:open-chat', { detail: { taskId: chat.id } }),
                 )
               }
-            >{uiText('jobs.open_apply_chat')}</Button>
+            >
+              {uiText('jobs.open_apply_chat')}
+            </Button>
           )}
           {ticked && (!chat || chat.state === 'lost') && (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void choose(true)}>{uiText('jobs.start_apply_chat')}</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void choose(true)}>
+              {uiText('jobs.start_apply_chat')}
+            </Button>
           )}
           {company.noLuck.choice === 'auto' && company.noLuck.value && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(false)}>{uiText('jobs.keep_trying')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(false)}>
+              {uiText('jobs.keep_trying')}
+            </Button>
           )}
           {company.noLuck.choice !== 'auto' && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(null)}>{uiText('jobs.let_nod_decide')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(null)}>
+              {uiText('jobs.let_nod_decide')}
+            </Button>
           )}
         </div>
         {message && <Notice kind={message.kind}>{message.text}</Notice>}

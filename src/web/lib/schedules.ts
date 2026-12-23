@@ -43,7 +43,8 @@ export function scheduleExpression(
   const match = /^(\d{2}):(\d{2})$/.exec(time);
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59)
     throw new Error(uiText('schedule.choose_time'));
-  if (frequency === 'weekly' && !/^[0-6]$/.test(day)) throw new Error(uiText('schedule.choose_weekday'));
+  if (frequency === 'weekly' && !/^[0-6]$/.test(day))
+    throw new Error(uiText('schedule.choose_weekday'));
   if (frequency === 'monthly' && !/^([1-9]|[12]\d|3[01])$/.test(day))
     throw new Error(uiText('schedule.choose_monthday'));
   const weekday =
@@ -151,9 +152,7 @@ export function scheduleRunAt(date: string, time: string, timeZone: string) {
     });
   if (matches.length !== 1)
     throw new Error(
-      matches.length
-        ? uiText('schedule.time_twice')
-        : uiText('schedule.time_missing'),
+      matches.length ? uiText('schedule.time_twice') : uiText('schedule.time_missing'),
     );
   return matches[0];
 }

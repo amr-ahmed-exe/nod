@@ -155,14 +155,18 @@ function OnboardingSetup() {
               type="button"
               disabled={busy || !desktop}
               onClick={() => void run(() => desktop!.closeConnectionSettings())}
-            >{uiText('startup.back_to_nod')}</button>
+            >
+              {uiText('startup.back_to_nod')}
+            </button>
             <button
               className="server-entry"
               type="button"
               disabled={busy || !desktop}
               onClick={() => void run(() => desktop!.openConnectionSettings())}
             >
-              {parameters.get('remote') === 'true' ? uiText('startup.change_server') : uiText('startup.connect_server')}
+              {parameters.get('remote') === 'true'
+                ? uiText('startup.change_server')
+                : uiText('startup.connect_server')}
             </button>
           </div>
         }
@@ -274,7 +278,9 @@ function ConnectionSetup() {
             disabled={busy || loading}
             aria-describedby="server-token-help"
           />
-          <p id="server-token-help" className="server-help">{uiText('startup.token_help')}</p>
+          <p id="server-token-help" className="server-help">
+            {uiText('startup.token_help')}
+          </p>
           {error && (
             <p className="server-error" role="alert">
               {error}
@@ -289,9 +295,13 @@ function ConnectionSetup() {
               type="button"
               disabled={busy}
               onClick={() => void desktop?.closeConnectionSettings()}
-            >{uiText('common.back')}</button>
+            >
+              {uiText('common.back')}
+            </button>
             {connected && (
-              <button type="button" disabled={busy || loading} onClick={() => void connect(true)}>{uiText('startup.use_computer')}</button>
+              <button type="button" disabled={busy || loading} onClick={() => void connect(true)}>
+                {uiText('startup.use_computer')}
+              </button>
             )}
           </div>
         </form>
@@ -398,7 +408,9 @@ function Startup() {
                 className="server-entry"
                 type="button"
                 onClick={() => void desktop?.openConnectionSettings()}
-              >{uiText('startup.connect_server')}</button>
+              >
+                {uiText('startup.connect_server')}
+              </button>
               <WelcomeNote />
             </>
           }
@@ -463,8 +475,7 @@ function Startup() {
         ? localUnsupported
           ? uiText('startup.linux_server')
           : uiText('startup.progress_saved')
-        : active.message ||
-          (firstSetup ? uiText('startup.preparing') : uiText('startup.opening'));
+        : active.message || (firstSetup ? uiText('startup.preparing') : uiText('startup.opening'));
 
   const retry = () =>
     run(async () => {
@@ -512,7 +523,9 @@ function Startup() {
             className="server-entry"
             type="button"
             onClick={() => void desktop?.openConnectionSettings()}
-          >{uiText('startup.connect_server')}</button>
+          >
+            {uiText('startup.connect_server')}
+          </button>
         }
         title={setupTitle}
         description={unlocking || error ? description : undefined}
@@ -557,26 +570,34 @@ function Startup() {
                       ),
                     );
                 }}
-              >{uiText('common.report')}</button>
+              >
+                {uiText('common.report')}
+              </button>
             )}
             <button
               type="button"
               disabled={working}
               onClick={() => void run(() => desktop.showStartupLog())}
-            >{uiText('startup.show_log')}</button>
+            >
+              {uiText('startup.show_log')}
+            </button>
             {(failure.needsStorage || runtime?.needsStorage) && (
               <button
                 type="button"
                 disabled={working}
                 onClick={() => void run(() => desktop.chooseComputerDirectory())}
-              >{uiText('common.choose_4')}</button>
+              >
+                {uiText('common.choose_4')}
+              </button>
             )}
             {runtime?.needsComputerReset && (
               <button
                 type="button"
                 disabled={working}
                 onClick={() => void run(() => desktop.resetComputer())}
-              >{uiText('startup.reset_computer')}</button>
+              >
+                {uiText('startup.reset_computer')}
+              </button>
             )}
             {(failure.needsRuntimeArchive || runtime?.needsRuntimeArchive) && (
               <button
@@ -588,7 +609,9 @@ function Startup() {
                     return result?.runtime?.phase === 'ready' ? desktop.prepare() : result;
                   })
                 }
-              >{uiText('startup.runtime_file')}</button>
+              >
+                {uiText('startup.runtime_file')}
+              </button>
             )}
           </div>
         )}

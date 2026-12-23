@@ -132,10 +132,13 @@ export function AppConnectionDialog({
                   render={
                     <a href={signIn.url} target="_blank" rel="noreferrer" onClick={onOpened} />
                   }
-                >{uiText('apps.open_window')}{' '}<ExternalLink size={16} aria-hidden="true" />
+                >
+                  {uiText('apps.open_window')} <ExternalLink size={16} aria-hidden="true" />
                 </Button>
               ) : !outcome && onRetry && !opening ? (
-                <Button variant="outline" onClick={onRetry}>{uiText('common.start')}</Button>
+                <Button variant="outline" onClick={onRetry}>
+                  {uiText('common.start')}
+                </Button>
               ) : null}
             </div>
           </>

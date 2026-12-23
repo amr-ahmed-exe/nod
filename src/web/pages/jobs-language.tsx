@@ -1,4 +1,3 @@
-
 import { currentInterfaceLanguage, uiText } from '../lib/chat-language';
 
 export const languageOptions = [

@@ -208,7 +208,9 @@ function ArtifactCards({
                       onDelete(entry);
                     }}
                   >
-                    <Trash2 size={16} aria-hidden="true" />{uiText('common.delete')}</ActionMenuItem>
+                    <Trash2 size={16} aria-hidden="true" />
+                    {uiText('common.delete')}
+                  </ActionMenuItem>
                 )}
               </ActionMenu>
             </div>
@@ -289,7 +291,11 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
   const files: ImagePreview[] = (opened?.versions ?? []).map(({ version, artifact }, index) => ({
     id: artifact.id,
     url: artifact.url,
-    name: uiText('artifacts.version_name', { title: opened!.entry.title, version, value3: /\.(?:n8n\.json|tar\.gz|[a-z0-9]{1,10})$/i.exec(artifact.name)?.[0] ?? '' }),
+    name: uiText('artifacts.version_name', {
+      title: opened!.entry.title,
+      version,
+      value3: /\.(?:n8n\.json|tar\.gz|[a-z0-9]{1,10})$/i.exec(artifact.name)?.[0] ?? '',
+    }),
     size: artifact.size,
     mimeType: artifact.mimeType,
     version: artifact.version,
@@ -376,7 +382,9 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
                 if (value) setType(value === 'all' ? null : (value as ArtifactType));
               }}
             >
-              <Toggle value="all" className="filter-chip">{uiText('common.all')}</Toggle>
+              <Toggle value="all" className="filter-chip">
+                {uiText('common.all')}
+              </Toggle>
               <span className="filter-chips-divider" aria-hidden="true" />
               {artifactTypes.map((item) => (
                 <Toggle key={item} value={item} className="filter-chip">
@@ -387,7 +395,11 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
             <ActionMenu
               label={uiText('artifacts.sort')}
               trigger={
-                <Button variant="ghost" size="icon" title={uiText('artifacts.sort_by', { value1: sortLabels[sort] })}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={uiText('artifacts.sort_by', { value1: sortLabels[sort] })}
+                >
                   <ListSort size={18} />
                 </Button>
               }
@@ -419,10 +431,20 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
                 writeUiPreference('nod.artifacts-view', value);
               }}
             >
-              <Toggle value="grid" className="artifacts-view" aria-label={uiText('artifacts.grid')} title={uiText('artifacts.grid')}>
+              <Toggle
+                value="grid"
+                className="artifacts-view"
+                aria-label={uiText('artifacts.grid')}
+                title={uiText('artifacts.grid')}
+              >
                 <LayoutGrid size={18} />
               </Toggle>
-              <Toggle value="list" className="artifacts-view" aria-label={uiText('artifacts.list')} title={uiText('artifacts.list')}>
+              <Toggle
+                value="list"
+                className="artifacts-view"
+                aria-label={uiText('artifacts.list')}
+                title={uiText('artifacts.list')}
+              >
                 <List size={18} />
               </Toggle>
             </ToggleGroup>
@@ -431,7 +453,9 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
             {error ? (
               <>
                 <Notice>{uiText('artifacts.load_failed')}</Notice>
-                <Button variant="outline" onClick={() => void refresh()}>{uiText('common.try')}</Button>
+                <Button variant="outline" onClick={() => void refresh()}>
+                  {uiText('common.try')}
+                </Button>
               </>
             ) : !data ? (
               <div role="status">
@@ -440,9 +464,9 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
             ) : !shown.length && search ? (
               <EmptyState icon={Search}>{uiText('artifacts.no_match', { search })}</EmptyState>
             ) : !shown.length && type ? (
-              <EmptyState
-                icon={typeIcons[type]}
-              >{uiText('artifacts.nothing_in_type', { value1: typeLabels[type] })}</EmptyState>
+              <EmptyState icon={typeIcons[type]}>
+                {uiText('artifacts.nothing_in_type', { value1: typeLabels[type] })}
+              </EmptyState>
             ) : !shown.length ? (
               <EmptyState icon={Folder}>{uiText('artifacts.none')}</EmptyState>
             ) : (
@@ -462,7 +486,9 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
                     variant="outline"
                     disabled={loadingOlder}
                     onClick={() => void loadOlder()}
-                  >{uiText('artifacts.show_older')}</Button>
+                  >
+                    {uiText('artifacts.show_older')}
+                  </Button>
                 )}
               </>
             )}
@@ -482,8 +508,12 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
           <p className="field-hint">{uiText('artifacts.delete_body')}</p>
           {deleteError && <Notice>{deleteError}</Notice>}
           <div className="dialog-actions">
-            <Button variant="ghost" disabled={busy} onClick={() => setDeleting(null)}>{uiText('common.cancel')}</Button>
-            <Button variant="destructive" disabled={busy} onClick={() => void remove()}>{uiText('common.delete')}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => setDeleting(null)}>
+              {uiText('common.cancel')}
+            </Button>
+            <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+              {uiText('common.delete')}
+            </Button>
           </div>
         </DialogContent>
       </AlertDialog>
@@ -492,12 +522,18 @@ function Files({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDiv
 }
 
 const views = [
-  { value: '/artifacts', get label() {
-    return uiText('common.files');
-  } },
-  { value: '/pages', get label() {
-    return uiText('artifacts.pages');
-  } },
+  {
+    value: '/artifacts',
+    get label() {
+      return uiText('common.files');
+    },
+  },
+  {
+    value: '/pages',
+    get label() {
+      return uiText('artifacts.pages');
+    },
+  },
 ] as const;
 
 export function Artifacts({

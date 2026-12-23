@@ -42,15 +42,27 @@ import { Button, Dialog, DialogContent, DialogTitle } from './ui';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const categories = [
-  { id: 'bug', get title() {
-    return uiText('feedback.bug');
-  }, icon: Bug },
-  { id: 'feature', get title() {
-    return uiText('feedback.idea');
-  }, icon: Lightbulb },
-  { id: 'other', get title() {
-    return uiText('feedback.other');
-  }, icon: MessageCircle },
+  {
+    id: 'bug',
+    get title() {
+      return uiText('feedback.bug');
+    },
+    icon: Bug,
+  },
+  {
+    id: 'feature',
+    get title() {
+      return uiText('feedback.idea');
+    },
+    icon: Lightbulb,
+  },
+  {
+    id: 'other',
+    get title() {
+      return uiText('feedback.other');
+    },
+    icon: MessageCircle,
+  },
 ] as const;
 
 async function encodeAttachment(file: File): Promise<SubmittedAttachment> {
@@ -234,9 +246,7 @@ function FeedbackDraftDialog({
       }
     } catch {
       if (active.current && storageVersion.current === version)
-        setDraftError(
-          uiText('feedback.draft_unsaved'),
-        );
+        setDraftError(uiText('feedback.draft_unsaved'));
     } finally {
       if (active.current && storageVersion.current === version) setSavingDraft(false);
     }
@@ -383,9 +393,7 @@ function FeedbackDraftDialog({
       .then((snapshot) => {
         if (controller.signal.aborted) return null;
         if (!feedbackReportData(snapshot.content))
-          throw new Error(
-            uiText('feedback.update_for_report'),
-          );
+          throw new Error(uiText('feedback.update_for_report'));
         reportRef.current = snapshot;
         setReport(snapshot);
         return snapshot;
@@ -461,9 +469,7 @@ function FeedbackDraftDialog({
     } catch {
       if (!active.current) return;
       setDraftError(
-        accepted
-          ? uiText('feedback.sent_draft_kept')
-          : uiText('feedback.discard_failed'),
+        accepted ? uiText('feedback.sent_draft_kept') : uiText('feedback.discard_failed'),
       );
     } finally {
       discardingRef.current = false;
@@ -588,8 +594,7 @@ function FeedbackDraftDialog({
       });
       if (!controller.signal.aborted && !discardingRef.current) applyReceipt(result);
     } catch {
-      if (!controller.signal.aborted)
-        setError(uiText('feedback.check_failed'));
+      if (!controller.signal.aborted) setError(uiText('feedback.check_failed'));
     } finally {
       if (sendRequest.current === controller) sendRequest.current = null;
       if (statusRequest.current === controller) statusRequest.current = null;
@@ -752,7 +757,11 @@ function FeedbackDraftDialog({
       onClick={() => void copyReport()}
     >
       <Copy size={16} aria-hidden="true" />
-      {copyStatus === 'copying' ? uiText('feedback.copying') : copyStatus === 'copied' ? uiText('common.copied') : uiText('feedback.copy_report')}
+      {copyStatus === 'copying'
+        ? uiText('feedback.copying')
+        : copyStatus === 'copied'
+          ? uiText('common.copied')
+          : uiText('feedback.copy_report')}
     </Button>
   );
 
@@ -914,7 +923,9 @@ function FeedbackDraftDialog({
               )}
             </div>
             {!hydrated && (
-              <p className="feedback-draft-status" role="status">{uiText('feedback.restoring')}</p>
+              <p className="feedback-draft-status" role="status">
+                {uiText('feedback.restoring')}
+              </p>
             )}
             {draftError && (
               <div className="feedback-send-notice" role="alert">
@@ -950,7 +961,9 @@ function FeedbackDraftDialog({
                     size="sm"
                     disabled={discarding}
                     onClick={() => setConfirmDiscard(false)}
-                  >{uiText('feedback.keep_draft')}</Button>
+                  >
+                    {uiText('feedback.keep_draft')}
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
@@ -976,7 +989,9 @@ function FeedbackDraftDialog({
                     className="feedback-text-action"
                     disabled={!!busy}
                     onClick={() => setContextAttempt((value) => value + 1)}
-                  >{uiText('common.try')}</button>
+                  >
+                    {uiText('common.try')}
+                  </button>
                 )}
               </div>
             )}
@@ -996,7 +1011,9 @@ function FeedbackDraftDialog({
                       : uiText('feedback.check_before'))}
                 </span>
                 {receipt.issueUrl && (
-                  <a href={receipt.issueUrl} target="_blank" rel="noreferrer">{uiText('feedback.view')}</a>
+                  <a href={receipt.issueUrl} target="_blank" rel="noreferrer">
+                    {uiText('feedback.view')}
+                  </a>
                 )}
                 {receipt.status === 'unknown' ? (
                   <button
@@ -1005,7 +1022,9 @@ function FeedbackDraftDialog({
                     disabled={!!busy}
                     onClick={() => void checkStatus()}
                   >
-                    {busy === 'checking' ? uiText('feedback.checking') : uiText('feedback.check_status')}
+                    {busy === 'checking'
+                      ? uiText('feedback.checking')
+                      : uiText('feedback.check_status')}
                   </button>
                 ) : (
                   <>
@@ -1016,7 +1035,9 @@ function FeedbackDraftDialog({
                         disabled={!!busy}
                         onClick={() => void retryAttachments()}
                       >
-                        {busy === 'repairing' ? uiText('feedback.retrying') : uiText('feedback.retry_files')}
+                        {busy === 'repairing'
+                          ? uiText('feedback.retrying')
+                          : uiText('feedback.retry_files')}
                       </button>
                     )}
                     <button
@@ -1024,7 +1045,9 @@ function FeedbackDraftDialog({
                       className="feedback-text-action"
                       disabled={!!busy}
                       onClick={complete}
-                    >{uiText('feedback.finish')}</button>
+                    >
+                      {uiText('feedback.finish')}
+                    </button>
                   </>
                 )}
               </div>
@@ -1044,7 +1067,9 @@ function FeedbackDraftDialog({
                     size="sm"
                     disabled={(!!busy && busy !== 'checking') || discarding}
                     onClick={() => setConfirmDiscard(true)}
-                  >{uiText('feedback.discard_draft')}</Button>
+                  >
+                    {uiText('feedback.discard_draft')}
+                  </Button>
                 )}
               </div>
               <Button

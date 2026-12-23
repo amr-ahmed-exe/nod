@@ -54,7 +54,9 @@ function pagePreview(id: string, name: string, file: PageFile | null): ImagePrev
 function updatedBy(source: PageSource) {
   if (source.kind === 'owner') return uiText('pages.by_you');
   if (source.kind === 'schedule')
-    return source.title ? uiText('pages.by_schedule_named', { title: source.title }) : uiText('pages.by_schedule');
+    return source.title
+      ? uiText('pages.by_schedule_named', { title: source.title })
+      : uiText('pages.by_schedule');
   return uiText('pages.in_chat');
 }
 
@@ -88,8 +90,12 @@ function History({
   if (error && !data)
     return (
       <>
-        <Notice>{uiText('pages.versions_failed')}{' '}{error}</Notice>
-        <Button variant="outline" onClick={() => void refresh()}>{uiText('common.try')}</Button>
+        <Notice>
+          {uiText('pages.versions_failed')} {error}
+        </Notice>
+        <Button variant="outline" onClick={() => void refresh()}>
+          {uiText('common.try')}
+        </Button>
       </>
     );
   if (!data)
@@ -107,7 +113,8 @@ function History({
           const shown = drawer.selectedId === versionKey(page, version.revision);
           return (
             <li key={version.revision} aria-current={shown || undefined}>
-              <span>{uiText('pages.version')}{' '}{version.revision}
+              <span>
+                {uiText('pages.version')} {version.revision}
                 {current && uiText('pages.current')} ·{' '}
                 <time dateTime={version.createdAt}>
                   {formatDateTime(version.createdAt, format)}
@@ -121,7 +128,9 @@ function History({
                   disabled={shown || !version.file}
                   aria-label={uiText('pages.view_version', { revision: version.revision })}
                   onClick={() => onView(version)}
-                >{uiText('common.view')}</Button>
+                >
+                  {uiText('common.view')}
+                </Button>
                 {!current && (
                   <Button
                     size="sm"
@@ -129,7 +138,9 @@ function History({
                     disabled={busy || !version.file}
                     aria-label={uiText('pages.make_current_label', { revision: version.revision })}
                     onClick={() => void restore(version.revision)}
-                  >{uiText('pages.make_current')}</Button>
+                  >
+                    {uiText('pages.make_current')}
+                  </Button>
                 )}
               </div>
             </li>
@@ -187,7 +198,9 @@ function RenamePage({
         </Field>
         {error && <Notice>{error}</Notice>}
         <div className="dialog-actions">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{uiText('common.cancel')}</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+            {uiText('common.cancel')}
+          </Button>
           <Button type="submit" disabled={busy || !title.trim()}>
             {busy ? uiText('common.saving') : uiText('common.save_2')}
           </Button>
@@ -224,12 +237,18 @@ function DeletePage({
   };
   return (
     <>
-      <DialogTitle>{uiText('common.delete')}{' '}{page.title}?</DialogTitle>
+      <DialogTitle>
+        {uiText('common.delete')} {page.title}?
+      </DialogTitle>
       <p className="field-hint">{uiText('pages.delete_body')}</p>
       {error && <Notice>{error}</Notice>}
       <div className="dialog-actions">
-        <Button variant="ghost" disabled={busy} onClick={onClose}>{uiText('common.cancel')}</Button>
-        <Button variant="destructive" disabled={busy} onClick={() => void remove()}>{uiText('common.delete')}</Button>
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
+          {uiText('common.cancel')}
+        </Button>
+        <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+          {uiText('common.delete')}
+        </Button>
       </div>
     </>
   );
@@ -265,14 +284,23 @@ function PageRow({
     }
   };
   const actions = [
-    page.source.kind === 'schedule' && { label: uiText('pages.open_schedules'), run: () => navigate('/tasks') },
+    page.source.kind === 'schedule' && {
+      label: uiText('pages.open_schedules'),
+      run: () => navigate('/tasks'),
+    },
     (page.source.kind === 'chat' || page.source.kind === 'task') && {
       label: uiText('pages.open_chat'),
       run: () => navigate('/'),
     },
-    { label: history ? uiText('pages.hide_history') : uiText('pages.history'), run: () => setHistory(!history) },
+    {
+      label: history ? uiText('pages.hide_history') : uiText('pages.history'),
+      run: () => setHistory(!history),
+    },
     { label: uiText('pages.rename_action'), run: () => setDialog('rename') },
-    { label: page.archivedAt ? uiText('pages.unarchive') : uiText('common.archive'), run: () => void archive() },
+    {
+      label: page.archivedAt ? uiText('pages.unarchive') : uiText('common.archive'),
+      run: () => void archive(),
+    },
     { label: uiText('common.delete'), run: () => setDialog('delete'), destructive: true },
   ].filter((action) => action !== false);
   return (
@@ -294,7 +322,8 @@ function PageRow({
             <span className="artifacts-card-title">{page.title}</span>
             <span className="artifacts-card-meta">
               {page.file ? (
-                <span className="pages-updated">{uiText('pages.updated')}{' '}
+                <span className="pages-updated">
+                  {uiText('pages.updated')}{' '}
                   <time dateTime={page.updatedAt}>{formatDateTime(page.updatedAt, format)}</time>{' '}
                   {updatedBy(page.source)}
                 </span>
@@ -387,7 +416,11 @@ export function Pages({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<
     const { revision, file } = viewing.version;
     return [
       ...current,
-      ...pagePreview(versionKey(page, revision), uiText('pages.version_name', { title: page.title, revision }), file),
+      ...pagePreview(
+        versionKey(page, revision),
+        uiText('pages.version_name', { title: page.title, revision }),
+        file,
+      ),
     ];
   });
   const rows = (listed: PageView[]) => (
@@ -415,8 +448,12 @@ export function Pages({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<
           {tabs}
           {error && (
             <>
-              <Notice>{uiText('pages.load_failed')}{' '}{error}</Notice>
-              <Button variant="outline" onClick={() => void refresh()}>{uiText('common.try')}</Button>
+              <Notice>
+                {uiText('pages.load_failed')} {error}
+              </Notice>
+              <Button variant="outline" onClick={() => void refresh()}>
+                {uiText('common.try')}
+              </Button>
             </>
           )}
           {data && requested && !pages.some((page) => page.id === requested) && (
@@ -452,7 +489,9 @@ export function Pages({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<
                     if (archived.some((page) => page.id === requested)) replaceNavigation('/pages');
                     setExpanded(!showArchived);
                   }}
-                >{uiText('pages.archived')}{archived.length})
+                >
+                  {uiText('pages.archived')}
+                  {archived.length})
                 </Button>
               )}
               {archived.length > 0 && showArchived && rows(archived)}

@@ -560,7 +560,11 @@ export default function ArtifactDrawer({
       )}
       <div className="artifact-drawer-panel">
         <header className="artifact-drawer-header">
-          <Tooltip content={current.presentation ? undefined : uiText('artifacts.drag', { name: current.name })}>
+          <Tooltip
+            content={
+              current.presentation ? undefined : uiText('artifacts.drag', { name: current.name })
+            }
+          >
             <span
               className="artifact-drawer-glyph"
               draggable={!current.presentation}
@@ -599,8 +603,18 @@ export default function ArtifactDrawer({
                 onValueChange={([value]) => value && setMode(value)}
               >
                 {(['preview', 'code'] as const).map((value) => (
-                  <Tooltip content={value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')} key={value}>
-                    <Toggle value={value} aria-label={value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')}>
+                  <Tooltip
+                    content={
+                      value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                    }
+                    key={value}
+                  >
+                    <Toggle
+                      value={value}
+                      aria-label={
+                        value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                      }
+                    >
                       {value === 'preview' ? <Eye size={16} /> : <CodeXml size={16} />}
                     </Toggle>
                   </Tooltip>

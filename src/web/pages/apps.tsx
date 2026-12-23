@@ -598,10 +598,10 @@ export function Apps({
                     className="app-manage"
                     data-manage-service={key}
                     data-pointer-restored={pointerRestoredService === key || undefined}
-                    aria-label={uiText(
-                      issue ? 'apps.manage_label_sign_in' : 'apps.manage_label',
-                      { name: service.name, count: accounts.length },
-                    )}
+                    aria-label={uiText(issue ? 'apps.manage_label_sign_in' : 'apps.manage_label', {
+                      name: service.name,
+                      count: accounts.length,
+                    })}
                     title={[
                       uiText('apps.account_count', { count: accounts.length }),
                       issue && uiText('apps.sign_in_required'),
@@ -640,7 +640,9 @@ export function Apps({
                         : void connect(service, 'apps')
                     }
                   >
-                    {busy === `connect:${service.slug}` ? uiText('common.opening') : uiText('common.connect_2')}
+                    {busy === `connect:${service.slug}`
+                      ? uiText('common.opening')
+                      : uiText('common.connect_2')}
                   </Button>
                 )
               }
@@ -675,7 +677,9 @@ export function Apps({
           size="sm"
           onClick={(event) => openManualMcp(event.currentTarget)}
         >
-          <Plus size={16} aria-hidden="true" />{uiText('apps.connect_mcp')}</Button>
+          <Plus size={16} aria-hidden="true" />
+          {uiText('apps.connect_mcp')}
+        </Button>
       </PageHeader>
       <div className="content-page secondary-page apps-page" ref={page}>
         <div className="sr-only" role="status" aria-live="polite">
@@ -693,7 +697,9 @@ export function Apps({
                   captureAnalytics('app_connection_chat_requested');
                   navigate('/');
                 }}
-              >{uiText('apps.open_chat')}</Button>
+              >
+                {uiText('apps.open_chat')}
+              </Button>
             </div>
           </Notice>
         )}
@@ -702,7 +708,9 @@ export function Apps({
           <Notice>
             {loadError}{' '}
             {!connections && (
-              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>{uiText('common.retry')}</Button>
+              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
+                {uiText('common.retry')}
+              </Button>
             )}
           </Notice>
         )}
@@ -721,7 +729,11 @@ export function Apps({
                 value={view}
                 items={[
                   { value: 'all', label: uiText('common.all'), count: groups.length },
-                  { value: 'connected', label: uiText('common.connected_2'), count: connectedCount },
+                  {
+                    value: 'connected',
+                    label: uiText('common.connected_2'),
+                    count: connectedCount,
+                  },
                 ]}
                 onValueChange={(value) => {
                   selectView(value);
@@ -764,7 +776,9 @@ export function Apps({
                     <X size={14} aria-hidden="true" />
                   </Button>
                 ))}
-                <Button variant="ghost" size="sm" onClick={clearCategories}>{uiText('common.clear_3')}</Button>
+                <Button variant="ghost" size="sm" onClick={clearCategories}>
+                  {uiText('common.clear_3')}
+                </Button>
               </div>
             )}
             <div
@@ -775,13 +789,16 @@ export function Apps({
               tabIndex={0}
             >
               {view === 'all' && catalogError && (
-                <Notice>{uiText('apps.more_failed')}{' '}{catalogError}{' '}
+                <Notice>
+                  {uiText('apps.more_failed')} {catalogError}{' '}
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={catalogLoading || catalogRefreshing}
                     onClick={() => void refreshCatalog()}
-                  >{uiText('common.retry')}</Button>
+                  >
+                    {uiText('common.retry')}
+                  </Button>
                 </Notice>
               )}
               {view === 'connected' && connected.length > 0 && cards(connected)}
@@ -818,7 +835,9 @@ export function Apps({
                                 className="app-connect"
                                 aria-label={uiText('apps.not_available', { name: app.name })}
                                 disabled
-                              >{uiText('common.not')}</Button>
+                              >
+                                {uiText('common.not')}
+                              </Button>
                             </span>
                           </Tooltip>
                         }
@@ -893,7 +912,9 @@ export function Apps({
                             : uiText('apps.ask_connect_any'),
                         )
                       }
-                    >{uiText('apps.ask_nod')}</Button>
+                    >
+                      {uiText('apps.ask_nod')}
+                    </Button>
                   }
                 />
               )}
@@ -920,7 +941,9 @@ export function Apps({
                   setChannelChoice(null);
                   if (connection) void connect(connection, 'apps');
                 }}
-              >{uiText('apps.connect_business')}</Button>
+              >
+                {uiText('apps.connect_business')}
+              </Button>
               <Button
                 onClick={() => {
                   analyticsForCurrentSession()('app_connect_clicked', {
@@ -930,7 +953,9 @@ export function Apps({
                   setChannelChoice(null);
                   navigate('/channels?connect=whatsapp');
                 }}
-              >{uiText('apps.open_channels')}</Button>
+              >
+                {uiText('apps.open_channels')}
+              </Button>
             </div>
           </DialogContent>
         </Dialog>

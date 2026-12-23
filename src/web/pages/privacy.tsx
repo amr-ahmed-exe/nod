@@ -50,7 +50,9 @@ export function Privacy() {
           <BrandMark />
           <span>{uiText('payment.brand')}</span>
         </a>
-        <a className="privacy-back" href="/">{uiText('privacy.back')}</a>
+        <a className="privacy-back" href="/">
+          {uiText('privacy.back')}
+        </a>
       </header>
       <article className="privacy-document">
         <h1>{uiText('privacy.title')}</h1>
@@ -59,7 +61,9 @@ export function Privacy() {
         ) : failed ? (
           <div className="privacy-unavailable">
             <Notice>{uiText('privacy.failed')}</Notice>
-            <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>{uiText('common.try')}</Button>
+            <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+              {uiText('common.try')}
+            </Button>
           </div>
         ) : content ? (
           <div className="privacy-content">

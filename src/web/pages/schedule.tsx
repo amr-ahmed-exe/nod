@@ -36,7 +36,11 @@ export function scheduleAskText(
   date: (value: string) => string,
   label: string,
 ) {
-  return uiText('schedule.ask_adjust', { value1: JSON.stringify(schedule.title), value2: schedule.kind === 'once' && schedule.runAt ? date(schedule.runAt) : label, timeZone: schedule.timeZone });
+  return uiText('schedule.ask_adjust', {
+    value1: JSON.stringify(schedule.title),
+    value2: schedule.kind === 'once' && schedule.runAt ? date(schedule.runAt) : label,
+    timeZone: schedule.timeZone,
+  });
 }
 
 function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: () => void) {
@@ -290,7 +294,9 @@ export function ScheduleRow({
                 aria-label={uiText('schedule.open_question', { title: schedule.title })}
                 onClick={() => focusMessage(questionMessageId)}
               >
-                <MessageCircle size={12} aria-hidden="true" />{uiText('schedule.needs_input')}</button>
+                <MessageCircle size={12} aria-hidden="true" />
+                {uiText('schedule.needs_input')}
+              </button>
             ) : (
               activeStatus && (
                 <span className="task-status" data-status={activeStatus}>
@@ -357,7 +363,8 @@ export function ScheduleRow({
               <ScheduleCost schedule={schedule} />
               <ScheduleAgent schedule={schedule} />
               {schedule.baselineObservation?.status === 'verified' && (
-                <p className="saved-plan-note">{uiText('schedule.baseline')}{' '}{schedule.baselineObservation.value} ·{' '}
+                <p className="saved-plan-note">
+                  {uiText('schedule.baseline')} {schedule.baselineObservation.value} ·{' '}
                   {date(schedule.baselineObservation.checkedAt)}
                 </p>
               )}
@@ -394,7 +401,9 @@ export function ScheduleRow({
                     )
                   }
                 >
-                  <Sparkles size={16} aria-hidden="true" />{uiText('schedule.ask_nod')}</Button>
+                  <Sparkles size={16} aria-hidden="true" />
+                  {uiText('schedule.ask_nod')}
+                </Button>
                 <DeletePlan id={schedule.id} title={schedule.title} />
               </div>
               {showRuns && (
@@ -520,7 +529,8 @@ export function ScheduleDetail({
           )}
         </div>
         {schedule.baselineObservation?.status === 'verified' && (
-          <p className="saved-plan-note">{uiText('schedule.baseline')}{' '}{schedule.baselineObservation.value} ·{' '}
+          <p className="saved-plan-note">
+            {uiText('schedule.baseline')} {schedule.baselineObservation.value} ·{' '}
             {date(schedule.baselineObservation.checkedAt)}
           </p>
         )}
@@ -659,10 +669,15 @@ function ScheduleRunDetail({
         })()}
       {run.observation && (
         <p className="saved-plan-note">
-          {run.observation.status === 'verified' ? run.observation.value : uiText('schedule.source_unavailable')} ·{' '}{uiText('schedule.checked')}{' '}
+          {run.observation.status === 'verified'
+            ? run.observation.value
+            : uiText('schedule.source_unavailable')}{' '}
+          · {uiText('schedule.checked')}{' '}
           <time dateTime={run.observation.checkedAt}>{date(run.observation.checkedAt)}</time> ·{' '}
           {run.observation.summary}{' '}
-          <a href={run.observation.sourceUrl} target="_blank" rel="noopener noreferrer">{uiText('common.source')}</a>
+          <a href={run.observation.sourceUrl} target="_blank" rel="noopener noreferrer">
+            {uiText('common.source')}
+          </a>
         </p>
       )}
       {text.trim() ? (
@@ -673,7 +688,11 @@ function ScheduleRunDetail({
         quietScheduleRun(run) && (
           <>
             <p className="saved-plan-note">{uiText('schedule.checked_nothing_line')}</p>
-            {run.seen && <p className="saved-plan-note">{uiText('schedule.seen_in_run')}{' '}{run.seen}</p>}
+            {run.seen && (
+              <p className="saved-plan-note">
+                {uiText('schedule.seen_in_run')} {run.seen}
+              </p>
+            )}
           </>
         )
       )}
@@ -683,7 +702,9 @@ function ScheduleRunDetail({
           size="sm"
           className="schedule-run-files"
           onClick={() => focusMessage(run.attachmentMessageId!)}
-        >{uiText('schedule.files_in_chat')}</Button>
+        >
+          {uiText('schedule.files_in_chat')}
+        </Button>
       )}
     </section>
   );
@@ -710,10 +731,14 @@ function ScheduleRuns({
     history.runs.find((run) => run.turnId === resultTurnId) ??
     history.runs[0];
   return (
-    <section className="schedule-runs" aria-label={uiText('schedule.runs_for', { title: schedule.title })}>
+    <section
+      className="schedule-runs"
+      aria-label={uiText('schedule.runs_for', { title: schedule.title })}
+    >
       <h3>{uiText('schedule.runs')}</h3>
       {history.error && (
-        <Notice>{uiText('schedule.runs_failed')}{' '}{history.error}{' '}
+        <Notice>
+          {uiText('schedule.runs_failed')} {history.error}{' '}
           <Button
             variant="ghost"
             size="sm"
@@ -725,7 +750,9 @@ function ScheduleRuns({
         </Notice>
       )}
       {!history.data && history.loading && <Loading label={uiText('schedule.runs_loading')} />}
-      {history.data && !history.runs.length && <p className="saved-plan-note">{uiText('schedule.no_runs')}</p>}
+      {history.data && !history.runs.length && (
+        <p className="saved-plan-note">{uiText('schedule.no_runs')}</p>
+      )}
       {selected && (
         <div className="schedule-runs-body">
           <div className="schedule-runs-index">
@@ -749,7 +776,9 @@ function ScheduleRuns({
                 disabled={history.loadingEarlier}
                 onClick={() => void history.loadEarlier()}
               >
-                {history.loadingEarlier ? uiText('common.loading') : uiText('schedule.earlier_runs')}
+                {history.loadingEarlier
+                  ? uiText('common.loading')
+                  : uiText('schedule.earlier_runs')}
               </Button>
             )}
           </div>

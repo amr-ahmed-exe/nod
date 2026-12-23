@@ -101,11 +101,7 @@ export function MicrophoneMenu({
               void recorder.discoverMicrophones();
             }}
           >
-            {recorder.discovering ? (
-              <LoaderCircle size={14} className="spin" />
-            ) : (
-              <Mic size={14} />
-            )}
+            {recorder.discovering ? <LoaderCircle size={14} className="spin" /> : <Mic size={14} />}
             {recorder.discovering ? uiText('voice.waiting') : uiText('voice.allow')}
           </ActionMenuItem>
         )}

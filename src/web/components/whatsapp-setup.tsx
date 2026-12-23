@@ -9,11 +9,14 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export type WhatsAppSetupStep = 'start' | 'link' | 'linked' | 'hello' | 'done' | 'reconnect';
 
-const linking = { get title() {
+const linking = {
+  get title() {
     return uiText('channels.connect_whatsapp');
-  }, get description() {
+  },
+  get description() {
     return uiText('channels.step_link');
-  } };
+  },
+};
 const linked = {
   get title() {
     return uiText('channels.whatsapp_linked');
@@ -29,15 +32,21 @@ export const whatsappSetupHeading: Record<
   start: linking,
   link: linking,
   linked: linking,
-  hello: { get title() {
-    return uiText('channels.whatsapp_linked');
-  }, get description() {
-    return uiText('channels.step_hello');
-  } },
+  hello: {
+    get title() {
+      return uiText('channels.whatsapp_linked');
+    },
+    get description() {
+      return uiText('channels.step_hello');
+    },
+  },
   done: linked,
-  reconnect: { title: 'WhatsApp', get description() {
-    return uiText('channels.keep_nod_running');
-  } },
+  reconnect: {
+    title: 'WhatsApp',
+    get description() {
+      return uiText('channels.keep_nod_running');
+    },
+  },
 };
 
 function Viewfinder({ done, children }: { done: boolean; children: ReactNode }) {
@@ -282,15 +291,21 @@ export function WhatsAppSetup({
     <div className="whatsapp-setup-footer">
       <span>
         {step === 'done' && (
-          <>{uiText('channels.nods_number')}<br />
+          <>
+            {uiText('channels.nods_number')}
+            <br />
             <strong>{accountHandle}</strong> · {accountName}
           </>
         )}
       </span>
       {onDisconnect && (
-        <Button type="button" variant="ghost" disabled={busy || restarting} onClick={onDisconnect}>{uiText('common.disconnect')}</Button>
+        <Button type="button" variant="ghost" disabled={busy || restarting} onClick={onDisconnect}>
+          {uiText('common.disconnect')}
+        </Button>
       )}
-      <Button type="button" onClick={onDone}>{uiText('common.done')}</Button>
+      <Button type="button" onClick={onDone}>
+        {uiText('common.done')}
+      </Button>
     </div>
   );
 
@@ -305,17 +320,24 @@ export function WhatsAppSetup({
           }}
         >
           <p>
-            <strong>{uiText('channels.how_works')}</strong>{' '}{uiText('channels.links_like_web')}{' '}<strong>{uiText('channels.message_yourself')}</strong>{uiText('channels.your_own_chat')}</p>
+            <strong>{uiText('channels.how_works')}</strong> {uiText('channels.links_like_web')}{' '}
+            <strong>{uiText('channels.message_yourself')}</strong>
+            {uiText('channels.your_own_chat')}
+          </p>
           <p>
-            <strong>{uiText('channels.good_to_know')}</strong>{' '}{uiText('channels.no_notification')}</p>
+            <strong>{uiText('channels.good_to_know')}</strong> {uiText('channels.no_notification')}
+          </p>
           <label className="channel-policy whatsapp-consent">
             <Checkbox checked={policy} required disabled={busy} onCheckedChange={setPolicy} />
-            <span>{uiText('channels.risk')}{' '}
+            <span>
+              {uiText('channels.risk')}{' '}
               <a
                 href="https://www.whatsapp.com/legal/terms-of-service"
                 target="_blank"
                 rel="noopener noreferrer"
-              >{uiText('channels.whatsapp_terms')}</a>
+              >
+                {uiText('channels.whatsapp_terms')}
+              </a>
               .
             </span>
           </label>
@@ -325,7 +347,9 @@ export function WhatsAppSetup({
             </Button>
           </div>
           {onCloud && (
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCloud}>{uiText('channels.use_cloud_api')}</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCloud}>
+              {uiText('channels.use_cloud_api')}
+            </Button>
           )}
         </form>
       ) : step === 'link' || step === 'linked' ? (
@@ -341,7 +365,8 @@ export function WhatsAppSetup({
               <span className="whatsapp-step-marker">
                 {step === 'linked' ? <Check size={14} aria-hidden="true" /> : 2}
               </span>
-              <div>{uiText('channels.go_to')}{' '}<strong>{uiText('channels.linked_devices')}</strong>.
+              <div>
+                {uiText('channels.go_to')} <strong>{uiText('channels.linked_devices')}</strong>.
                 <dl className="whatsapp-paths">
                   <dt>iPhone</dt>
                   <dd>{uiText('channels.path_iphone')}</dd>
@@ -354,7 +379,10 @@ export function WhatsAppSetup({
               <span className="whatsapp-step-marker">
                 {step === 'linked' ? <Check size={14} aria-hidden="true" /> : 3}
               </span>
-              <span>{uiText('channels.tap')}{' '}<strong>{uiText('channels.link_device')}</strong>{' '}{uiText('channels.then_scan')}</span>
+              <span>
+                {uiText('channels.tap')} <strong>{uiText('channels.link_device')}</strong>{' '}
+                {uiText('channels.then_scan')}
+              </span>
             </li>
           </ol>
           <section
@@ -377,14 +405,17 @@ export function WhatsAppSetup({
               )}
             </Viewfinder>
             {step === 'linked' ? (
-              <p className="whatsapp-pill" role="status">{uiText('channels.linked_as')}{' '}{accountName}
+              <p className="whatsapp-pill" role="status">
+                {uiText('channels.linked_as')} {accountName}
               </p>
             ) : problem ? (
               <p className="whatsapp-pill" role="status">
                 {problem}
               </p>
             ) : rescan ? (
-              <p className="whatsapp-pill" role="status" data-attention>{uiText('channels.scan_again')}</p>
+              <p className="whatsapp-pill" role="status" data-attention>
+                {uiText('channels.scan_again')}
+              </p>
             ) : (
               <Waiting>
                 {qr && state === 'awaiting_scan'
@@ -410,11 +441,15 @@ export function WhatsAppSetup({
           {step === 'hello' && (
             <div className="whatsapp-number">
               <span>
-                <strong>{uiText('channels.nods_number_colon')}</strong> {accountHandle} · {accountName}
+                <strong>{uiText('channels.nods_number_colon')}</strong> {accountHandle} ·{' '}
+                {accountName}
               </span>
               {onPhone && !pairing && (
-                <span>{uiText('channels.not_your_number')}{' '}
-                  <button type="button" disabled={busy} onClick={() => void pairPhone()}>{uiText('channels.pair_phone')}</button>
+                <span>
+                  {uiText('channels.not_your_number')}{' '}
+                  <button type="button" disabled={busy} onClick={() => void pairPhone()}>
+                    {uiText('channels.pair_phone')}
+                  </button>
                 </span>
               )}
             </div>
@@ -437,7 +472,9 @@ export function WhatsAppSetup({
                   size={128}
                   marginSize={0}
                   level="H"
-                  title={pairing ? uiText('channels.pair_with_nod') : uiText('channels.open_nod_chat')}
+                  title={
+                    pairing ? uiText('channels.pair_with_nod') : uiText('channels.open_nod_chat')
+                  }
                   imageSettings={{ src: '/favicon.svg', height: 32, width: 32, excavate: true }}
                 />
               ) : (
@@ -446,16 +483,23 @@ export function WhatsAppSetup({
             </Viewfinder>
             {step === 'done' ? (
               paired ? (
-                <p>{uiText('channels.replies_from')}{' '}<strong>{accountHandle}</strong>{uiText('channels.like_any_chat')}</p>
+                <p>
+                  {uiText('channels.replies_from')} <strong>{accountHandle}</strong>
+                  {uiText('channels.like_any_chat')}
+                </p>
               ) : (
-                <p>{uiText('channels.all_set')}{' '}<strong>{uiText('channels.message_yourself')}</strong>.
+                <p>
+                  {uiText('channels.all_set')}{' '}
+                  <strong>{uiText('channels.message_yourself')}</strong>.
                 </p>
               )
             ) : (
               <>
                 <ol className="whatsapp-hello-steps">
                   <li>
-                    <span>1</span>{uiText('channels.scan_camera')}</li>
+                    <span>1</span>
+                    {uiText('channels.scan_camera')}
+                  </li>
                   <li>
                     <span>2</span>
                     {pairing ? uiText('channels.send_code') : uiText('channels.open_whatsapp')}
@@ -466,33 +510,50 @@ export function WhatsAppSetup({
                   </li>
                 </ol>
                 {pairingExpired ? (
-                  <p className="whatsapp-pill" role="status">{uiText('channels.code_expired')}</p>
+                  <p className="whatsapp-pill" role="status">
+                    {uiText('channels.code_expired')}
+                  </p>
                 ) : (
                   <Waiting>
-                    {pairing ? uiText('channels.waiting_phone') : uiText('channels.waiting_message')}
+                    {pairing
+                      ? uiText('channels.waiting_phone')
+                      : uiText('channels.waiting_message')}
                   </Waiting>
                 )}
               </>
             )}
           </section>
           {step === 'hello' && pairing ? (
-            <p className="whatsapp-setup-hint">{uiText('channels.scan_with_phone')}<br />
+            <p className="whatsapp-setup-hint">
+              {uiText('channels.scan_with_phone')}
+              <br />
               {pairingExpired && (
                 <>
-                  <button type="button" disabled={busy} onClick={() => void pairPhone()}>{uiText('channels.new_code')}</button>
+                  <button type="button" disabled={busy} onClick={() => void pairPhone()}>
+                    {uiText('channels.new_code')}
+                  </button>
                   {' · '}
                 </>
               )}
-              <button type="button" onClick={() => setPairing(false)}>{uiText('channels.own_number_back')}</button>
+              <button type="button" onClick={() => setPairing(false)}>
+                {uiText('channels.own_number_back')}
+              </button>
             </p>
           ) : (
             chatUrl &&
             (step === 'done' ? (
-              <a className="whatsapp-setup-link" href={chatUrl} target="_blank" rel="noreferrer">{uiText('channels.open_computer')}</a>
+              <a className="whatsapp-setup-link" href={chatUrl} target="_blank" rel="noreferrer">
+                {uiText('channels.open_computer')}
+              </a>
             ) : (
-              <p className="whatsapp-setup-hint">{uiText('channels.also_say_hi')}{' '}<strong>{uiText('channels.message_yourself')}</strong>
-                <br />{uiText('channels.on_phone_or')}{' '}
-                <a href={chatUrl} target="_blank" rel="noreferrer">{uiText('channels.open_computer_lower')}</a>
+              <p className="whatsapp-setup-hint">
+                {uiText('channels.also_say_hi')}{' '}
+                <strong>{uiText('channels.message_yourself')}</strong>
+                <br />
+                {uiText('channels.on_phone_or')}{' '}
+                <a href={chatUrl} target="_blank" rel="noreferrer">
+                  {uiText('channels.open_computer_lower')}
+                </a>
                 .
               </p>
             ))
@@ -514,7 +575,11 @@ export function WhatsAppSetup({
               </div>
             ) : (
               <>
-                {setup?.pairedUser && <p>{uiText('channels.also_from')}{' '}{setup.pairedUser}.</p>}
+                {setup?.pairedUser && (
+                  <p>
+                    {uiText('channels.also_from')} {setup.pairedUser}.
+                  </p>
+                )}
                 {onPhone && (
                   <Button
                     type="button"
@@ -522,7 +587,9 @@ export function WhatsAppSetup({
                     size="sm"
                     disabled={busy}
                     onClick={async () => setPhoneUrl(await onPhone())}
-                  >{uiText('channels.other_phone')}</Button>
+                  >
+                    {uiText('channels.other_phone')}
+                  </Button>
                 )}
               </>
             ))}
@@ -550,7 +617,9 @@ export function WhatsAppSetup({
                 variant="ghost"
                 disabled={busy || restarting}
                 onClick={onDisconnect}
-              >{uiText('common.disconnect')}</Button>
+              >
+                {uiText('common.disconnect')}
+              </Button>
             )}
             {startAgain}
           </div>

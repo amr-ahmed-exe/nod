@@ -63,7 +63,9 @@ export function ConnectApps({
               error={mine ? signInIssue(signIn) || signIn.error : ''}
               actions={
                 linked(slug) ? (
-                  <span className="connect-row-done">{chatText(language, 'present.connected')}</span>
+                  <span className="connect-row-done">
+                    {chatText(language, 'present.connected')}
+                  </span>
                 ) : mine && signIn.pending ? (
                   <SignInActions signIn={signIn} onRestart={() => start(slug)} />
                 ) : (
@@ -74,7 +76,9 @@ export function ConnectApps({
                     disabled={Boolean(signIn.pending)}
                     onClick={() => start(slug)}
                   >
-                    {mine && signIn.error ? chatText(language, 'present.try_again') : chatText(language, 'present.connect')}
+                    {mine && signIn.error
+                      ? chatText(language, 'present.try_again')
+                      : chatText(language, 'present.connect')}
                   </Button>
                 )
               }
@@ -92,12 +96,17 @@ export function ConnectApps({
               void apps.refresh();
               void catalog.refresh();
             }}
-          >{chatText(language, 'present.try_again')}</Button>
+          >
+            {chatText(language, 'present.try_again')}
+          </Button>
         </Notice>
       )}
       {unavailable && (
-        <Notice kind="info">{chatText(language, 'present.see_apps')}{' '}
-          <Button variant="ghost" onClick={() => navigate('/apps')}>{chatText(language, 'present.open_apps')}</Button>
+        <Notice kind="info">
+          {chatText(language, 'present.see_apps')}{' '}
+          <Button variant="ghost" onClick={() => navigate('/apps')}>
+            {chatText(language, 'present.open_apps')}
+          </Button>
         </Notice>
       )}
     </section>

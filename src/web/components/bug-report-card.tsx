@@ -61,9 +61,7 @@ export function BugReportCard({
 
   function applyReceipt(value: FeedbackReceipt) {
     setReceipt(value);
-    setError(
-      value.status === 'rejected' ? value.message || uiText('report.send_failed') : '',
-    );
+    setError(value.status === 'rejected' ? value.message || uiText('report.send_failed') : '');
   }
 
   function prepareReport() {
@@ -87,9 +85,7 @@ export function BugReportCard({
     })
       .then((snapshot) => {
         if (!feedbackReportData(snapshot.content))
-          throw new Error(
-            uiText('feedback.update_for_report'),
-          );
+          throw new Error(uiText('feedback.update_for_report'));
         reportRef.current = snapshot;
         setReport(snapshot);
         return snapshot;
@@ -149,7 +145,9 @@ export function BugReportCard({
         sent?.status === 'unknown' ? (
           <div className="action-card-note" role="status">
             <p className="action-card-note-title">
-              <AlertCircle size={16} aria-hidden="true" />{uiText('report.unconfirmed')}</p>
+              <AlertCircle size={16} aria-hidden="true" />
+              {uiText('report.unconfirmed')}
+            </p>
             {sent.message && <p>{sent.message}</p>}
             <button
               type="button"
@@ -165,12 +163,16 @@ export function BugReportCard({
                   setBusy(false);
                 }
               }}
-            >{uiText('common.check_2')}</button>
+            >
+              {uiText('common.check_2')}
+            </button>
           </div>
         ) : sent?.status === 'partial' ? (
           <div className="action-card-note" role="status">
             <p className="action-card-note-title">
-              <AlertCircle size={16} aria-hidden="true" />{uiText('report.without')}</p>
+              <AlertCircle size={16} aria-hidden="true" />
+              {uiText('report.without')}
+            </p>
             {sent.message && <p>{sent.message}</p>}
             {error && (
               <p className="action-card-error" role="alert">
@@ -183,7 +185,9 @@ export function BugReportCard({
                 href={sent.issueUrl}
                 target="_blank"
                 rel="noreferrer"
-              >{uiText('report.view')}</a>
+              >
+                {uiText('report.view')}
+              </a>
             )}
             {sent.canRetryAttachments && (
               <button
@@ -206,20 +210,26 @@ export function BugReportCard({
                     setBusy(false);
                   }
                 }}
-              >{uiText('report.send_again')}</button>
+              >
+                {uiText('report.send_again')}
+              </button>
             )}
           </div>
         ) : sent ? (
           <div className="action-card-footer">
             <span className="action-card-status" data-state="done" role="status">
-              <Check size={16} aria-hidden="true" />{uiText('report.sent')}</span>
+              <Check size={16} aria-hidden="true" />
+              {uiText('report.sent')}
+            </span>
             {sent.issueUrl && (
               <a
                 className="bug-report-card-link"
                 href={sent.issueUrl}
                 target="_blank"
                 rel="noreferrer"
-              >{uiText('report.view')}</a>
+              >
+                {uiText('report.view')}
+              </a>
             )}
           </div>
         ) : (
@@ -287,7 +297,9 @@ export function BugReportNotice({
       </header>
       <p className="chat-notice-text">{uiText('report.retry_or_report')}</p>
       <div className="chat-notice-actions">
-        <Button type="button" size="sm" variant="secondary" onClick={() => setReporting(true)}>{uiText('report.send')}</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={() => setReporting(true)}>
+          {uiText('report.send')}
+        </Button>
       </div>
       {details.trim() && <NoticeDetails>{details.trim()}</NoticeDetails>}
     </section>

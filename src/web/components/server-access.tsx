@@ -37,10 +37,7 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
           <h1 id="server-access-title">{uiText('access.title')}</h1>
           <p>{uiText('access.description')}</p>
         </header>
-        <Field
-          label={uiText('access.token')}
-          hint={uiText('access.token_hint')}
-        >
+        <Field label={uiText('access.token')} hint={uiText('access.token_hint')}>
           <Input
             type="password"
             autoComplete="current-password"

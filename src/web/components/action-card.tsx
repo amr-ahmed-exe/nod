@@ -269,12 +269,18 @@ export function ApprovalChoiceCard({
               }}
             >
               <ChoiceBadge index={index} />
-              <ChoiceCopy label={stopping && index === 2 ? chatText(language, 'card.stopping') : label} />
+              <ChoiceCopy
+                label={stopping && index === 2 ? chatText(language, 'card.stopping') : label}
+              />
             </button>
           ))}
         </div>
       ) : (
-        <div className="choice-card-list" role="group" aria-label={chatText(language, 'card.your_answer')}>
+        <div
+          className="choice-card-list"
+          role="group"
+          aria-label={chatText(language, 'card.your_answer')}
+        >
           <div className="choice-card-row choice-card-chosen">
             {(ended || state !== 'expired') && <ChoiceBadge index={chosen} on />}
             <ChoiceCopy
@@ -381,14 +387,19 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
 export function CodeRequestCard() {
   const language = useChatLanguage();
   return (
-    <ActionCard label={chatText(language, 'card.code_waiting')} title={chatText(language, 'card.code_title')}>
+    <ActionCard
+      label={chatText(language, 'card.code_waiting')}
+      title={chatText(language, 'card.code_title')}
+    >
       <div className="code-card-slots" aria-hidden="true">
         {Array.from({ length: 3 }, (_, index) => (
           <span key={index} />
         ))}
       </div>
       <p className="code-card-hint">
-        <ArrowDown size={16} aria-hidden="true" />{chatText(language, 'card.code_hint')}</p>
+        <ArrowDown size={16} aria-hidden="true" />
+        {chatText(language, 'card.code_hint')}
+      </p>
     </ActionCard>
   );
 }

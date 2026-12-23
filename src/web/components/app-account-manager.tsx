@@ -338,7 +338,9 @@ export function AppAccountManager({
                   variant="outline"
                   disabled={savingName}
                   onClick={finishRenaming}
-                >{uiText('common.cancel')}</Button>
+                >
+                  {uiText('common.cancel')}
+                </Button>
                 <Button
                   type="submit"
                   disabled={busy || savingName || !name || name === group?.service.name}
@@ -357,7 +359,9 @@ export function AppAccountManager({
                   disabled={busy}
                   onClick={() => setNameDraft(group.service.name)}
                 >
-                  <Pencil size={16} aria-hidden="true" />{uiText('apps.rename')}</Button>
+                  <Pencil size={16} aria-hidden="true" />
+                  {uiText('apps.rename')}
+                </Button>
               )}
               {showAddAccount && (
                 <Button
@@ -369,7 +373,9 @@ export function AppAccountManager({
                     <LoaderCircle size={16} className="spin" aria-hidden="true" />
                   ) : (
                     <Plus size={16} aria-hidden="true" />
-                  )}{uiText('apps.add_account')}</Button>
+                  )}
+                  {uiText('apps.add_account')}
+                </Button>
               )}
             </div>
           )}
@@ -425,7 +431,9 @@ export function AppAccountManager({
               variant="outline"
               disabled={disconnecting}
               onClick={() => setSelected(undefined)}
-            >{uiText('apps.keep_account')}</Button>
+            >
+              {uiText('apps.keep_account')}
+            </Button>
             <Button
               variant="destructive"
               disabled={disconnecting}

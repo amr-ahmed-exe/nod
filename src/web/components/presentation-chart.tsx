@@ -62,7 +62,11 @@ function Reading({
       aria-atomic="true"
     >
       <span className="chart-reading-label">{label}</span>
-      {visual.unit && <span className="chart-reading-unit">{chatText(language, 'present.values_in')}{' '}{visual.unit}</span>}
+      {visual.unit && (
+        <span className="chart-reading-unit">
+          {chatText(language, 'present.values_in')} {visual.unit}
+        </span>
+      )}
       <dl>
         {series.map((item) => {
           const point = item.points.find((point) => point.label === label);
@@ -213,7 +217,10 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
               viewBox={`0 0 ${width} 224`}
               tabIndex={0}
               role="group"
-              aria-label={chatText(language, 'present.chart_summary', { title: visual.title, value2: [visual.xLabel, visual.yLabel].filter(Boolean).join('. ') })}
+              aria-label={chatText(language, 'present.chart_summary', {
+                title: visual.title,
+                value2: [visual.xLabel, visual.yLabel].filter(Boolean).join('. '),
+              })}
               aria-describedby={active ? readingId : undefined}
               onFocus={() => setActive(true)}
               onKeyDown={(event) => {
@@ -312,7 +319,10 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
             </svg>
           </>
         ) : (
-          <div className="chart-bars" aria-label={visual.xLabel || chatText(language, 'present.chart_categories')}>
+          <div
+            className="chart-bars"
+            aria-label={visual.xLabel || chatText(language, 'present.chart_categories')}
+          >
             {labels.map((label, index) => (
               <button
                 type="button"
@@ -433,7 +443,11 @@ function CartesianChart({ visual }: { visual: ChartVisual }) {
                 <th scope="row">{label}</th>
                 {visual.series.map((series) => {
                   const point = series.points.find((point) => point.label === label);
-                  return <td key={series.id}>{point ? exact(point.value) : chatText(language, 'present.not_supplied')}</td>;
+                  return (
+                    <td key={series.id}>
+                      {point ? exact(point.value) : chatText(language, 'present.not_supplied')}
+                    </td>
+                  );
                 })}
               </tr>
             ))}
@@ -489,7 +503,11 @@ function RadialChart({ visual }: { visual: ChartVisual }) {
             className={`presentation-chart chart-radial-plot${current ? ' has-selection' : ''}`}
             viewBox="12 12 216 216"
             role="img"
-            aria-label={chatText(language, 'present.pie_summary', { title: visual.title, value2: exact(Number(total.toPrecision(15))), value3: visual.unit || '' })}
+            aria-label={chatText(language, 'present.pie_summary', {
+              title: visual.title,
+              value2: exact(Number(total.toPrecision(15))),
+              value3: visual.unit || '',
+            })}
           >
             {points.map((point, index) => {
               const start = angle;

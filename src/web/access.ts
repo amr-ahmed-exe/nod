@@ -122,35 +122,37 @@ function showAccess() {
   };
 }
 
-void accessReady.then(() => interfaceReady).finally(() => {
-  let close: (() => void) | undefined;
-  function start() {
-    const state = sessionStore.getSnapshot();
-    if (state.loading) return;
-    if (
-      state.locked &&
-      !desktopSettingsAvailable() &&
-      !/^\/privacy\/?$/.test(location.pathname) &&
-      !import.meta.env.DEV
-    ) {
-      close ??= showAccess();
-      return;
+void accessReady
+  .then(() => interfaceReady)
+  .finally(() => {
+    let close: (() => void) | undefined;
+    function start() {
+      const state = sessionStore.getSnapshot();
+      if (state.loading) return;
+      if (
+        state.locked &&
+        !desktopSettingsAvailable() &&
+        !/^\/privacy\/?$/.test(location.pathname) &&
+        !import.meta.env.DEV
+      ) {
+        close ??= showAccess();
+        return;
+      }
+      stop();
+      close?.();
+      const status = document.createElement('p');
+      status.className = 'access-loading';
+      status.setAttribute('role', 'status');
+      status.textContent = uiText('access.opening');
+      root.replaceChildren(status);
+      void import('./main').catch(() => {
+        const retry = document.createElement('button');
+        retry.className = 'access-loading button button-primary button-default';
+        retry.textContent = uiText('access.load_failed');
+        retry.onclick = () => location.reload();
+        root.replaceChildren(retry);
+      });
     }
-    stop();
-    close?.();
-    const status = document.createElement('p');
-    status.className = 'access-loading';
-    status.setAttribute('role', 'status');
-    status.textContent = uiText('access.opening');
-    root.replaceChildren(status);
-    void import('./main').catch(() => {
-      const retry = document.createElement('button');
-      retry.className = 'access-loading button button-primary button-default';
-      retry.textContent = uiText('access.load_failed');
-      retry.onclick = () => location.reload();
-      root.replaceChildren(retry);
-    });
-  }
-  const stop = sessionStore.subscribe(start);
-  start();
-});
+    const stop = sessionStore.subscribe(start);
+    start();
+  });

@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { interfaceReady } from './chat-language';
 import type { JobAutomationView } from '../../shared/jobs';
 import { automationHeadline, limitsChanged, parseApplyLimits } from './job-automation';
+
+beforeAll(() => interfaceReady);
 
 const view = (change: Partial<JobAutomationView> = {}): JobAutomationView => ({
   rules: '',

@@ -169,8 +169,7 @@ export function clientPlatform(): ClientPlatform {
     if (bridge.protocolVersion !== 1 || !['local', 'remote'].includes(bridge.mode ?? ''))
       throw new Error(uiText('desktop.unsupported'));
     if (bridge.mode === 'remote') return { kind: 'desktop-remote' };
-    if (!bridge.localRuntime)
-      throw new Error(uiText('desktop.setup_update'));
+    if (!bridge.localRuntime) throw new Error(uiText('desktop.setup_update'));
     return { kind: 'desktop-local', runtime: bridge.localRuntime };
   }
   if (typeof bridge.getSettings !== 'function') return { kind: 'browser' };
@@ -405,7 +404,10 @@ const runtimeActions = {
 
 function runtimeAction(name: keyof typeof runtimeActions) {
   const action = localRuntime()[name];
-  if (!action) return Promise.reject(new Error(uiText('desktop.update_to', { action: uiText(runtimeActions[name]) })));
+  if (!action)
+    return Promise.reject(
+      new Error(uiText('desktop.update_to', { action: uiText(runtimeActions[name]) })),
+    );
   return action();
 }
 
@@ -421,8 +423,7 @@ export function desktopFilesAvailable() {
 
 export function desktopFileAction(id: string, action: 'save' | 'open' | 'show') {
   const bridge = (window as DesktopWindow).nodDesktop;
-  if (!bridge?.fileAction)
-    return Promise.reject(new Error(uiText('desktop.files_need_app')));
+  if (!bridge?.fileAction) return Promise.reject(new Error(uiText('desktop.files_need_app')));
   return bridge.fileAction(id, action);
 }
 

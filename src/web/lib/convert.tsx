@@ -10,12 +10,18 @@ export const exportFormats: Partial<
 > = {
   html: { format: 'pdf', label: 'PDF' },
   markdown: { format: 'pdf', label: 'PDF' },
-  csv: { format: 'xlsx', get label() {
-    return uiText('artifacts.excel_file');
-  } },
-  spreadsheet: { format: 'csv', get label() {
-    return uiText('artifacts.csv_file');
-  } },
+  csv: {
+    format: 'xlsx',
+    get label() {
+      return uiText('artifacts.excel_file');
+    },
+  },
+  spreadsheet: {
+    format: 'csv',
+    get label() {
+      return uiText('artifacts.csv_file');
+    },
+  },
 };
 
 export const expandedBytes = 200_000_000;
@@ -74,8 +80,7 @@ export async function exportFile(
   format: ExportFormat,
 ) {
   const tooLarge = (bytes: number) => {
-    if (kind !== 'html' && bytes > textPreviewBytes)
-      throw new Error(uiText('artifacts.too_large'));
+    if (kind !== 'html' && bytes > textPreviewBytes) throw new Error(uiText('artifacts.too_large'));
   };
   tooLarge(size);
   const response = await fetch(url, { credentials: 'same-origin' });

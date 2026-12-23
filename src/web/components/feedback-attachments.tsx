@@ -43,18 +43,30 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 type Bounds = { x: number; y: number; width: number; height: number };
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 const resizeCorners: { corner: Corner; label: string }[] = [
-  { corner: 'nw', get label() {
-    return uiText('attach.top_left');
-  } },
-  { corner: 'ne', get label() {
-    return uiText('attach.top_right');
-  } },
-  { corner: 'sw', get label() {
-    return uiText('attach.bottom_left');
-  } },
-  { corner: 'se', get label() {
-    return uiText('attach.bottom_right');
-  } },
+  {
+    corner: 'nw',
+    get label() {
+      return uiText('attach.top_left');
+    },
+  },
+  {
+    corner: 'ne',
+    get label() {
+      return uiText('attach.top_right');
+    },
+  },
+  {
+    corner: 'sw',
+    get label() {
+      return uiText('attach.bottom_left');
+    },
+  },
+  {
+    corner: 'se',
+    get label() {
+      return uiText('attach.bottom_right');
+    },
+  },
 ];
 
 function commentLayout(
@@ -979,8 +991,7 @@ function AttachmentEditor({
             image: { original: file, marks: marks.current },
           }
         : { id: attachment.id, file };
-      if (mounted.current && !onSave(result))
-        setError(uiText('attach.over_total'));
+      if (mounted.current && !onSave(result)) setError(uiText('attach.over_total'));
     } catch (cause) {
       if (mounted.current)
         setError(cause instanceof Error ? cause.message : uiText('attach.save_failed'));
@@ -1106,9 +1117,21 @@ function AttachmentEditor({
                 [
                   ['move', uiText('attach.move'), <MousePointer2 size={15} aria-hidden="true" />],
                   ['pen', uiText('attach.pen'), <PenLine size={16} aria-hidden="true" />],
-                  ['highlight', uiText('attach.highlight'), <Highlighter size={16} aria-hidden="true" />],
-                  ['redact', uiText('attach.cover'), <Square size={14} fill="currentColor" aria-hidden="true" />],
-                  ['comment', uiText('attach.comment'), <MessageSquare size={15} aria-hidden="true" />],
+                  [
+                    'highlight',
+                    uiText('attach.highlight'),
+                    <Highlighter size={16} aria-hidden="true" />,
+                  ],
+                  [
+                    'redact',
+                    uiText('attach.cover'),
+                    <Square size={14} fill="currentColor" aria-hidden="true" />,
+                  ],
+                  [
+                    'comment',
+                    uiText('attach.comment'),
+                    <MessageSquare size={15} aria-hidden="true" />,
+                  ],
                 ] as const
               ).map(([value, label, icon]) => (
                 <Toggle key={value} value={value} render={<Button variant="ghost" size="sm" />}>
@@ -1155,7 +1178,9 @@ function AttachmentEditor({
               }
               onClick={deleteSelected}
             >
-              <Trash2 size={16} aria-hidden="true" />{uiText('common.delete')}</Button>
+              <Trash2 size={16} aria-hidden="true" />
+              {uiText('common.delete')}
+            </Button>
             <Button
               type="button"
               variant="ghost"
@@ -1163,7 +1188,9 @@ function AttachmentEditor({
               disabled={locked || !!draft || !!movePreview || panning || !historySize}
               onClick={() => navigateHistory()}
             >
-              <Undo2 size={16} aria-hidden="true" />{uiText('common.undo')}</Button>
+              <Undo2 size={16} aria-hidden="true" />
+              {uiText('common.undo')}
+            </Button>
             <Button
               type="button"
               variant="ghost"
@@ -1171,7 +1198,9 @@ function AttachmentEditor({
               disabled={locked || !!draft || !!movePreview || panning || !futureSize}
               onClick={() => navigateHistory(true)}
             >
-              <Redo2 size={16} aria-hidden="true" />{uiText('attach.redo')}</Button>
+              <Redo2 size={16} aria-hidden="true" />
+              {uiText('attach.redo')}
+            </Button>
             <span id={description} className="feedback-image-help">
               {panMode || spaceHeld
                 ? uiText('attach.drag_pan')
@@ -1524,7 +1553,9 @@ function AttachmentEditor({
                     }}
                   >
                     <label htmlFor={`${description}-comment`}>
-                      {draft.index === undefined ? uiText('attach.add_comment') : uiText('attach.edit_comment')}
+                      {draft.index === undefined
+                        ? uiText('attach.add_comment')
+                        : uiText('attach.edit_comment')}
                     </label>
                     <textarea
                       id={`${description}-comment`}
@@ -1566,14 +1597,18 @@ function AttachmentEditor({
                             closeComment();
                             redraw();
                           }}
-                        >{uiText('common.delete')}</Button>
+                        >
+                          {uiText('common.delete')}
+                        </Button>
                       )}
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
                         onClick={() => requestClose('comment')}
-                      >{uiText('common.cancel')}</Button>
+                      >
+                        {uiText('common.cancel')}
+                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -1617,7 +1652,9 @@ function AttachmentEditor({
               >
                 <Minus size={15} aria-hidden="true" />
               </Button>
-              <output aria-label={uiText('attach.zoom_level')}>{Math.round(fitScale * zoom * 100)}%</output>
+              <output aria-label={uiText('attach.zoom_level')}>
+                {Math.round(fitScale * zoom * 100)}%
+              </output>
               <Button
                 type="button"
                 variant="ghost"
@@ -1634,7 +1671,9 @@ function AttachmentEditor({
                 size="sm"
                 disabled={locked || !!draft || !!movePreview || panning}
                 onClick={() => changeZoom(1)}
-              >{uiText('common.fit')}</Button>
+              >
+                {uiText('common.fit')}
+              </Button>
             </div>
             <Button
               type="button"
@@ -1642,7 +1681,9 @@ function AttachmentEditor({
               size="sm"
               disabled={saving}
               onClick={() => requestClose()}
-            >{uiText('common.cancel')}</Button>
+            >
+              {uiText('common.cancel')}
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -1673,7 +1714,9 @@ function AttachmentEditor({
                   : uiText('attach.image_unsaved')}
               </p>
               <div>
-                <Button type="button" variant="ghost" onClick={() => setDiscard(undefined)}>{uiText('common.keep_3')}</Button>
+                <Button type="button" variant="ghost" onClick={() => setDiscard(undefined)}>
+                  {uiText('common.keep_3')}
+                </Button>
                 <Button
                   type="button"
                   variant="destructive"
@@ -1682,7 +1725,9 @@ function AttachmentEditor({
                     else onClose();
                     setDiscard(undefined);
                   }}
-                >{uiText('attach.discard')}</Button>
+                >
+                  {uiText('attach.discard')}
+                </Button>
               </div>
             </DialogContent>
           </AlertDialog>
@@ -1704,7 +1749,9 @@ function Thumbnail({ file, onOpen }: { file: File; onOpen(): void }) {
     >
       {url && <img src={url} alt="" draggable={false} />}
       <span className="feedback-thumbnail-edit">
-        <Pencil size={13} aria-hidden="true" />{uiText('attach.annotate')}</span>
+        <Pencil size={13} aria-hidden="true" />
+        {uiText('attach.annotate')}
+      </span>
     </button>
   );
 }

@@ -47,7 +47,8 @@ export function CardPickSend({
         target="_blank"
         rel="noopener noreferrer"
         referrerPolicy="no-referrer"
-      >{chatText(language, 'present.open_on')}{' '}{hostLabel(link)}
+      >
+        {chatText(language, 'present.open_on')} {hostLabel(link)}
         <ExternalLink size={14} aria-hidden="true" />
       </a>
     ));
@@ -93,7 +94,9 @@ export function CardPickSend({
         {extra}
         {open && pick.multiple && (
           <p className="card-pick-hint" aria-live="polite">
-            {selectedCount ? chatText(language, 'present.selected_count', { selectedCount }) : chatText(language, 'present.pick_more')}
+            {selectedCount
+              ? chatText(language, 'present.selected_count', { selectedCount })
+              : chatText(language, 'present.pick_more')}
           </p>
         )}
         {open && (
@@ -103,7 +106,9 @@ export function CardPickSend({
               className="choice-card-skip"
               aria-disabled={pick.disabled || undefined}
               onClick={skip}
-            >{chatText(language, 'present.dismiss')}</button>
+            >
+              {chatText(language, 'present.dismiss')}
+            </button>
             <button
               type="button"
               className="choice-card-done"
@@ -456,7 +461,11 @@ function List({ visual }: { visual: Visual<'items'> }) {
               type="button"
               className="card-toggle"
               aria-expanded={open === index}
-              aria-label={open === index ? chatText(language, 'present.hide_details') : chatText(language, 'present.show_details')}
+              aria-label={
+                open === index
+                  ? chatText(language, 'present.hide_details')
+                  : chatText(language, 'present.show_details')
+              }
               onClick={() => setOpen(open === index ? null : index)}
             >
               <ChevronDown size={14} aria-hidden="true" />
@@ -519,7 +528,8 @@ function List({ visual }: { visual: Visual<'items'> }) {
                       target="_blank"
                       rel="noopener noreferrer"
                       referrerPolicy="no-referrer"
-                    >{chatText(language, 'present.open_on')}{' '}{hostLabel(link)}
+                    >
+                      {chatText(language, 'present.open_on')} {hostLabel(link)}
                       <ExternalLink size={13} aria-hidden="true" />
                     </a>
                   )}
@@ -546,7 +556,10 @@ function RouteLine({ item, usualDate }: { item: Item; usualDate?: string }) {
   const nextDay = Boolean(route.to.note && route.from.note && route.to.note !== route.from.note);
   const otherDate = route.from.note && route.from.note !== usualDate ? route.from.note : undefined;
   const places = `${route.from.place} → ${route.to.place}`;
-  const via = route.middle && !item.valueSub ? chatText(language, 'present.via', { value1: route.middle.join(', ') }) : undefined;
+  const via =
+    route.middle && !item.valueSub
+      ? chatText(language, 'present.via', { value1: route.middle.join(', ') })
+      : undefined;
   return (
     <>
       <span className="card-title-line">
@@ -793,7 +806,11 @@ function CopyValueButton({ value, label }: { value: string; label: string }) {
       data-copy-state={state === 'idle' ? undefined : state}
       aria-label={statusText}
       title={
-        state === 'copied' ? chatText(language, 'present.copied') : state === 'failed' ? chatText(language, 'present.copy_failed') : chatText(language, 'present.copy_label', { label })
+        state === 'copied'
+          ? chatText(language, 'present.copied')
+          : state === 'failed'
+            ? chatText(language, 'present.copy_failed')
+            : chatText(language, 'present.copy_label', { label })
       }
       onClick={() => copy(value)}
     >
@@ -875,13 +892,19 @@ function FactReference({ reference }: { reference: NonNullable<Visual<'facts'>['
       >
         {state === 'copied' ? (
           <>
-            <Check size={13} aria-hidden="true" />{chatText(language, 'present.copied')}</>
+            <Check size={13} aria-hidden="true" />
+            {chatText(language, 'present.copied')}
+          </>
         ) : state === 'failed' ? (
           <>
-            <Copy size={13} aria-hidden="true" />{chatText(language, 'present.copy_failed')}</>
+            <Copy size={13} aria-hidden="true" />
+            {chatText(language, 'present.copy_failed')}
+          </>
         ) : (
           <>
-            <Copy size={13} aria-hidden="true" />{chatText(language, 'present.copy')}</>
+            <Copy size={13} aria-hidden="true" />
+            {chatText(language, 'present.copy')}
+          </>
         )}
       </button>
     </div>
@@ -899,7 +922,9 @@ export function FactAction({ action }: { action?: Visual<'facts'>['action'] }) {
     return (
       <div className="card-band card-action-bar">
         <a className="button button-outline button-sm card-action-link" href={appPath}>
-          <span className="card-action-label">{action.label ?? chatText(language, 'present.open_page', { pageName })}</span>
+          <span className="card-action-label">
+            {action.label ?? chatText(language, 'present.open_page', { pageName })}
+          </span>
         </a>
       </div>
     );
@@ -914,7 +939,9 @@ export function FactAction({ action }: { action?: Visual<'facts'>['action'] }) {
         rel="noopener noreferrer"
         referrerPolicy="no-referrer"
       >
-        <span className="card-action-label">{action.label ?? chatText(language, 'present.open_host', { host })}</span>
+        <span className="card-action-label">
+          {action.label ?? chatText(language, 'present.open_host', { host })}
+        </span>
         <ExternalLink size={13} aria-hidden="true" />
       </a>
       <span className="card-action-host">{host}</span>
@@ -985,7 +1012,9 @@ export function Compare({ visual }: { visual: Visual<'compare'> }) {
                         </span>
                         {column.sub && <span className="card-sub">{column.sub}</span>}
                       </span>
-                      {winner === index && <span className="card-pick">{chatText(language, 'present.pick')}</span>}
+                      {winner === index && (
+                        <span className="card-pick">{chatText(language, 'present.pick')}</span>
+                      )}
                       {pick && (
                         <span
                           className="card-radio"
@@ -1030,7 +1059,11 @@ export function Compare({ visual }: { visual: Visual<'compare'> }) {
                       >
                         <span className="card-cell">
                           {row.best === index && (
-                            <Check size={12} className="card-best" aria-label={chatText(language, 'present.better')} />
+                            <Check
+                              size={12}
+                              className="card-best"
+                              aria-label={chatText(language, 'present.better')}
+                            />
                           )}
                           {value}
                         </span>
@@ -1098,7 +1131,9 @@ export function Draft({ visual }: { visual: Visual<'draft'> }) {
             target="_blank"
             rel="noopener noreferrer"
             referrerPolicy="no-referrer"
-          >{chatText(language, 'present.open')}{visual.via ? chatText(language, 'present.in_via', { via: visual.via }) : ''}
+          >
+            {chatText(language, 'present.open')}
+            {visual.via ? chatText(language, 'present.in_via', { via: visual.via }) : ''}
             <ExternalLink size={14} aria-hidden="true" />
           </a>
         )}

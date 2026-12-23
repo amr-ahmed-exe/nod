@@ -57,7 +57,12 @@ const closed = (task: Task) => task.status === 'done' || task.status === 'cancel
 function TaskActivity({ id }: { id: string }) {
   useInterfaceLanguage();
   const data = usePageData<TaskDetail>(`/api/tasks/${id}`);
-  if (data.error) return <Notice>{uiText('tasks.activity_failed')}{' '}{data.error}</Notice>;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('tasks.activity_failed')} {data.error}
+      </Notice>
+    );
   const rows: Array<TaskDetail['events'][number] & { count: number }> = [];
   for (const event of data.data?.events ?? []) {
     const last = rows.at(-1);
@@ -88,7 +93,11 @@ function TaskActivity({ id }: { id: string }) {
           ) : (
             <span>
               {event.type === 'tool_failed' && (
-                <CircleAlert size={14} aria-label={uiText('common.failed_2')} className="task-activity-failed" />
+                <CircleAlert
+                  size={14}
+                  aria-label={uiText('common.failed_2')}
+                  className="task-activity-failed"
+                />
               )}
               {event.parentRunId ? uiText('tasks.helper_prefix') : ''}
               {event.summary}
@@ -110,7 +119,9 @@ function TaskCommands({ id }: { id: string }) {
   return (
     <section className="task-commands" aria-label={uiText('tasks.commands')}>
       <p className="task-commands-where">
-        <LockKeyhole size={14} aria-hidden="true" />{uiText('tasks.commands_note')}</p>
+        <LockKeyhole size={14} aria-hidden="true" />
+        {uiText('tasks.commands_note')}
+      </p>
       {data.error ? (
         <Notice>{data.error}</Notice>
       ) : !data.data ? (
@@ -311,7 +322,8 @@ export function TaskCard({
             )}
             <div className="task-preview-actions">
               {task.delegation && task.botId && (
-                <Button variant="ghost" size="sm" render={<a href={botPath(task.botId)} />}>{uiText('common.open')}{' '}{task.delegation.name} →
+                <Button variant="ghost" size="sm" render={<a href={botPath(task.botId)} />}>
+                  {uiText('common.open')} {task.delegation.name} →
                 </Button>
               )}
               {handoffMessage ? (
@@ -323,7 +335,9 @@ export function TaskCard({
                     focusMessage(handoffMessage, task.botId ?? undefined);
                   }}
                 >
-                  <Globe2 size={16} aria-hidden="true" />{uiText('tasks.open_browser')}</Button>
+                  <Globe2 size={16} aria-hidden="true" />
+                  {uiText('tasks.open_browser')}
+                </Button>
               ) : (
                 startMessage && (
                   <Button
@@ -339,7 +353,9 @@ export function TaskCard({
                       );
                     }}
                   >
-                    <MessageSquare size={16} aria-hidden="true" />{uiText('tasks.show_in_chat')}</Button>
+                    <MessageSquare size={16} aria-hidden="true" />
+                    {uiText('tasks.show_in_chat')}
+                  </Button>
                 )
               )}
               <Button
@@ -410,7 +426,8 @@ function LoadError({
 }) {
   useInterfaceLanguage();
   return (
-    <Notice>{uiText('tasks.load_failed')}{' '}{what}. {error}{' '}
+    <Notice>
+      {uiText('tasks.load_failed')} {what}. {error}{' '}
       <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void retry()}>
         {refreshing ? uiText('tasks.retrying') : uiText('common.try')}
       </Button>
@@ -464,7 +481,9 @@ export function Scheduled({
       <PlanToast />
       <header className="page-heading secondary-heading">
         <div className="secondary-heading-actions">
-          <Button variant="ghost" size="sm" onClick={() => onAsk(uiText('tasks.show_rules'))}>{uiText('tasks.rules')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => onAsk(uiText('tasks.show_rules'))}>
+            {uiText('tasks.rules')}
+          </Button>
           {!empty && <NewPlan onAsk={onAsk} />}
         </div>
       </header>
@@ -518,7 +537,8 @@ export function Scheduled({
           )}
           {inactive.length > 0 && (
             <details className="schedule-inactive" ref={inactiveGroup} open={showInactiveByDefault}>
-              <summary>{uiText('common.inactive')}{' '}<span>{inactive.length}</span>
+              <summary>
+                {uiText('common.inactive')} <span>{inactive.length}</span>
                 <ChevronDown size={16} aria-hidden="true" />
               </summary>
               <div className="schedule-list">
@@ -544,7 +564,8 @@ export function Scheduled({
       )}
       {finished.length > 0 && (
         <details className="schedule-inactive">
-          <summary>{uiText('common.finished')}{' '}<span>{finished.length}</span>
+          <summary>
+            {uiText('common.finished')} <span>{finished.length}</span>
             <ChevronDown size={16} aria-hidden="true" />
           </summary>
           <div className="saved-plan-list">

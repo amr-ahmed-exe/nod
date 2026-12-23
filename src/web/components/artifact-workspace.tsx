@@ -182,7 +182,9 @@ export function ArtifactWorkspace({
               ) : (
                 <PreviewLoading />
               )}
-              <Button variant="outline" autoFocus onClick={close}>{uiText('artifacts.close_preview')}</Button>
+              <Button variant="outline" autoFocus onClick={close}>
+                {uiText('artifacts.close_preview')}
+              </Button>
             </div>
           </aside>
         )}

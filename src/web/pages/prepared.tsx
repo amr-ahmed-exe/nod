@@ -13,11 +13,17 @@ export function PreparedWork({ id }: { id: string }) {
   const format = useDateFormat();
   return (
     <div className="content-page secondary-page prepared-work" data-analytics-private>
-      <Button variant="ghost" onClick={() => navigate('/')}>{uiText('pages.back_to_chat')}</Button>
+      <Button variant="ghost" onClick={() => navigate('/')}>
+        {uiText('pages.back_to_chat')}
+      </Button>
       {error ? (
         <>
-          <Notice>{uiText('pages.prepared_failed')}{' '}{error}</Notice>
-          <Button variant="outline" onClick={() => void refresh()}>{uiText('common.try')}</Button>
+          <Notice>
+            {uiText('pages.prepared_failed')} {error}
+          </Notice>
+          <Button variant="outline" onClick={() => void refresh()}>
+            {uiText('common.try')}
+          </Button>
         </>
       ) : !data ? (
         <Loading />
@@ -25,15 +31,14 @@ export function PreparedWork({ id }: { id: string }) {
         <>
           <header className="page-heading prepared-work-heading">
             <h1 className="page-title">{data.title}</h1>
-            <p className="prepared-work-time">{uiText('common.last')}{' '}
+            <p className="prepared-work-time">
+              {uiText('common.last')}{' '}
               <time dateTime={data.updatedAt}>{formatDateTime(data.updatedAt, format)}</time>
             </p>
           </header>
           {(data.state === 'resolved' || data.state === 'dismissed') && (
             <Notice kind="info">
-              {data.state === 'resolved'
-                ? uiText('pages.resolved')
-                : uiText('pages.dismissed')}
+              {data.state === 'resolved' ? uiText('pages.resolved') : uiText('pages.dismissed')}
             </Notice>
           )}
           <section aria-label={uiText('pages.prepared_result')}>

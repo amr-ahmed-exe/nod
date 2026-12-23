@@ -12,8 +12,7 @@ export function parseApplyLimits(
   const whole = (text: string) => (/^\d{1,3}$/.test(text.trim()) ? Number(text.trim()) : null);
   const daily = whole(input.daily);
   const perCompany = whole(input.perCompany);
-  if (daily === null || daily > 20)
-    return { ok: false, error: uiText('jobs.chats_range') };
+  if (daily === null || daily > 20) return { ok: false, error: uiText('jobs.chats_range') };
   if (perCompany === null || perCompany < 1 || perCompany > 10)
     return { ok: false, error: uiText('jobs.company_range') };
   return { ok: true, value: { daily, perCompany } };
@@ -28,9 +27,15 @@ export function automationHeadline(view: JobAutomationView): AutomationHeadline 
       kind: 'info',
       text: uiText('jobs.apply_off'),
     };
-  const source = view.coveredBy === 'schedule' ? uiText('jobs.by_schedule') : uiText('jobs.by_rules');
+  const source =
+    view.coveredBy === 'schedule' ? uiText('jobs.by_schedule') : uiText('jobs.by_rules');
   const left = Math.max(0, view.limits.daily - view.limits.startedToday);
-  const base = uiText('jobs.apply_on', { source, startedToday: view.limits.startedToday, daily: view.limits.daily, left });
+  const base = uiText('jobs.apply_on', {
+    source,
+    startedToday: view.limits.startedToday,
+    daily: view.limits.daily,
+    left,
+  });
   if (view.status?.state === 'waiting')
     return { kind: 'info', text: `${base} ${view.status.reason}` };
   return { kind: 'success', text: base };

@@ -44,15 +44,15 @@ const providers = [
     id: 'telegram' as const,
     name: 'Telegram',
     get description() {
-    return uiText('channels.telegram_about');
-  },
+      return uiText('channels.telegram_about');
+    },
   },
   {
     id: 'whatsapp' as const,
     name: 'WhatsApp',
     get description() {
-    return uiText('channels.whatsapp_about');
-  },
+      return uiText('channels.whatsapp_about');
+    },
   },
 ];
 const channelStatus = {
@@ -92,9 +92,13 @@ function TelegramChat({ url }: { url: string }) {
     <Collapsible.Root className="channel-chat" render={<section aria-labelledby={`${id}-title`} />}>
       <h3 id={`${id}-title`}>{uiText('channels.from_telegram')}</h3>
       <div className="channel-chat-actions">
-        <Button render={<a href={url} target="_blank" rel="noopener noreferrer" />}>{uiText('channels.open_here')}<ExternalLink size={16} aria-hidden="true" />
+        <Button render={<a href={url} target="_blank" rel="noopener noreferrer" />}>
+          {uiText('channels.open_here')}
+          <ExternalLink size={16} aria-hidden="true" />
         </Button>
-        <Collapsible.Trigger render={<Button variant="outline" />}>{uiText('channels.scan_phone')}</Collapsible.Trigger>
+        <Collapsible.Trigger render={<Button variant="outline" />}>
+          {uiText('channels.scan_phone')}
+        </Collapsible.Trigger>
       </div>
       <Collapsible.Panel className="channel-chat-phone">
         <div className="channel-chat-qr" data-analytics-private>
@@ -143,8 +147,11 @@ function ChannelSetupStep({
         <p>{uiText('channels.replies_window')}</p>
         <label className="channel-policy">
           <Checkbox checked={policy} required onCheckedChange={onPolicy} />
-          <span>{uiText('channels.allowed_under')}{' '}
-            <ExternalLinkText href="https://www.whatsapp.com/legal/business-solution-terms">{uiText('channels.current_terms')}</ExternalLinkText>
+          <span>
+            {uiText('channels.allowed_under')}{' '}
+            <ExternalLinkText href="https://www.whatsapp.com/legal/business-solution-terms">
+              {uiText('channels.current_terms')}
+            </ExternalLinkText>
             .
           </span>
         </label>
@@ -153,10 +160,7 @@ function ChannelSetupStep({
   if (step === 1)
     return (
       <>
-        <Field
-          label={uiText('channels.number_id')}
-          hint={uiText('channels.number_id_hint')}
-        >
+        <Field label={uiText('channels.number_id')} hint={uiText('channels.number_id_hint')}>
           <Input
             inputMode="numeric"
             pattern="[0-9]+"
@@ -165,10 +169,7 @@ function ChannelSetupStep({
             {...field('phoneNumberId')}
           />
         </Field>
-        <Field
-          label={uiText('channels.your_number')}
-          hint={uiText('channels.your_number_hint')}
-        >
+        <Field label={uiText('channels.your_number')} hint={uiText('channels.your_number_hint')}>
           <Input
             inputMode="tel"
             pattern="[0-9]{7,15}"
@@ -194,10 +195,7 @@ function ChannelSetupStep({
   return (
     <>
       <p>{uiText('channels.callback_note')}</p>
-      <Field
-        label={uiText('channels.public_callback')}
-        hint={uiText('channels.callback_later')}
-      >
+      <Field label={uiText('channels.public_callback')} hint={uiText('channels.callback_later')}>
         <Input
           type="url"
           pattern="https://.*"
@@ -206,10 +204,7 @@ function ChannelSetupStep({
           {...field('webhookUrl')}
         />
       </Field>
-      <Field
-        label={uiText('channels.verify_token')}
-        hint={uiText('channels.verify_token_hint')}
-      >
+      <Field label={uiText('channels.verify_token')} hint={uiText('channels.verify_token_hint')}>
         <Input
           type="password"
           autoComplete="off"
@@ -284,7 +279,9 @@ function ChannelCard({
       aria-label={uiText('channels.reconnect_name', { name: provider.name })}
       disabled={busy}
       onClick={onReconnect}
-    >{uiText('common.reconnect')}</Button>
+    >
+      {uiText('common.reconnect')}
+    </Button>
   ) : null;
   return (
     <IntegrationCard
@@ -321,12 +318,16 @@ function ChannelCard({
             {reconnect}
             {provider.id === 'telegram' && (needsDelivery || needsPairing) ? (
               <Button variant="outline" size="sm" disabled={busy} onClick={onPair}>
-                {needsDelivery ? uiText('channels.retry_connection') : uiText('channels.finish_setup')}
+                {needsDelivery
+                  ? uiText('channels.retry_connection')
+                  : uiText('channels.finish_setup')}
                 <ArrowRight size={16} />
               </Button>
             ) : needsDelivery ? (
               <Dialog>
-                <DialogTrigger render={<Button variant="outline" size="sm" disabled={busy} />}>{uiText('channels.finish_setup')}<ArrowRight size={16} />
+                <DialogTrigger render={<Button variant="outline" size="sm" disabled={busy} />}>
+                  {uiText('channels.finish_setup')}
+                  <ArrowRight size={16} />
                 </DialogTrigger>
                 <DialogContent>
                   <DialogTitle>
@@ -371,7 +372,9 @@ function ChannelCard({
               data-connect-channel={provider.id}
               disabled={busy}
               onClick={onConnect}
-            >{uiText('common.connect_2')}</Button>
+            >
+              {uiText('common.connect_2')}
+            </Button>
           )
         )
       }
@@ -589,9 +592,7 @@ export function Channels() {
         {data?.error && !data.channels.some((channel) => channel.error === data.error) && (
           <Notice>{data.error}</Notice>
         )}
-        {settings && !settings.ready && (
-          <Notice>{uiText('channels.needs_key_store')}</Notice>
-        )}
+        {settings && !settings.ready && <Notice>{uiText('channels.needs_key_store')}</Notice>}
         {!data || !settings ? (
           loading ? (
             <Loading label={uiText('channels.checking')} />
@@ -637,7 +638,9 @@ export function Channels() {
                 variant="outline"
                 disabled={busy}
                 onClick={() => setRemoving(null)}
-              >{uiText('channels.keep_connected')}</Button>
+              >
+                {uiText('channels.keep_connected')}
+              </Button>
               <Button variant="destructive" disabled={busy} onClick={() => void disconnect()}>
                 {busy ? uiText('channels.disconnecting') : uiText('common.disconnect')}
               </Button>
@@ -697,7 +700,9 @@ export function Channels() {
                       <span className="compact-account-email">{selected.setup.accountHandle}</span>
                     )}
                     <span className="app-account-status">
-                      <CircleCheck size={12} aria-hidden="true" />{uiText('common.connected_2')}</span>
+                      <CircleCheck size={12} aria-hidden="true" />
+                      {uiText('common.connected_2')}
+                    </span>
                   </div>
                   <div className="app-account-actions">
                     <Button
@@ -705,8 +710,12 @@ export function Channels() {
                       size="icon"
                       className="account-disconnect"
                       data-channel-disconnect
-                      aria-label={uiText('channels.disconnect_name', { name: selected?.provider.name ?? '' })}
-                      title={uiText('channels.disconnect_name', { name: selected?.provider.name ?? '' })}
+                      aria-label={uiText('channels.disconnect_name', {
+                        name: selected?.provider.name ?? '',
+                      })}
+                      title={uiText('channels.disconnect_name', {
+                        name: selected?.provider.name ?? '',
+                      })}
                       disabled={busy}
                       onClick={() => confirmDisconnect(editing!)}
                     >
@@ -720,7 +729,9 @@ export function Channels() {
                       <UserRound size={18} />
                     </span>
                     <div className="compact-account-details">
-                      <span className="channel-identity-label">{uiText('channels.allowed_account')}</span>
+                      <span className="channel-identity-label">
+                        {uiText('channels.allowed_account')}
+                      </span>
                       <span className="compact-account-name">
                         {telegramSetup?.pairedUser || uiText('channels.your_telegram')}
                       </span>
@@ -735,14 +746,19 @@ export function Channels() {
                 {editing === 'telegram' &&
                   !telegramSetup?.managed &&
                   (telegramStatus.waiting && pairingUrl ? (
-                    <TelegramLink url={pairingUrl} title={uiText('channels.scan_another')}>{uiText('channels.open_from_account')}{' '}<strong>Start</strong>{uiText('channels.replaces_account')}</TelegramLink>
+                    <TelegramLink url={pairingUrl} title={uiText('channels.scan_another')}>
+                      {uiText('channels.open_from_account')} <strong>Start</strong>
+                      {uiText('channels.replaces_account')}
+                    </TelegramLink>
                   ) : (
                     <Button
                       variant="ghost"
                       size="sm"
                       disabled={busy}
                       onClick={() => void pairingLink('telegram')}
-                    >{uiText('channels.link_another')}</Button>
+                    >
+                      {uiText('channels.link_another')}
+                    </Button>
                   ))}
                 {editing === 'telegram' && telegramUrl ? (
                   <TelegramChat key={telegramUrl} url={telegramUrl} />
@@ -756,7 +772,9 @@ export function Channels() {
                         setStep(0);
                         setPolicy(false);
                       }}
-                    >{uiText('channels.update_connection')}</Button>
+                    >
+                      {uiText('channels.update_connection')}
+                    </Button>
                   </div>
                 ) : null}
               </>
@@ -785,7 +803,9 @@ export function Channels() {
                       size="sm"
                       disabled={busy || resuming}
                       onClick={() => confirmDisconnect('telegram')}
-                    >{uiText('common.disconnect')}</Button>
+                    >
+                      {uiText('common.disconnect')}
+                    </Button>
                   )}
                   {loadError && (
                     <Button
@@ -842,9 +862,7 @@ export function Channels() {
                 </div>
                 <DialogTitle>{whatsappSteps()[step]}</DialogTitle>
                 <DialogDescription>
-                  {step === 0
-                    ? uiText('channels.small_steps')
-                    : uiText('channels.outside_chat')}
+                  {step === 0 ? uiText('channels.small_steps') : uiText('channels.outside_chat')}
                 </DialogDescription>
                 {error && <Notice>{error}</Notice>}
                 <form onSubmit={(event) => void submit(event)}>

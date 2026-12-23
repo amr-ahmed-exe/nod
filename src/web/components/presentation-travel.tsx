@@ -25,7 +25,11 @@ function FlightAirport({
       <strong>{point.time}</strong>
       <span className="flight-airport-code">{point.airport}</span>
       {showDate && point.date && <span className="flight-airport-date">{point.date}</span>}
-      {!compact && point.terminal && <span>{chatText(language, 'present.terminal')}{' '}{point.terminal}</span>}
+      {!compact && point.terminal && (
+        <span>
+          {chatText(language, 'present.terminal')} {point.terminal}
+        </span>
+      )}
       {!compact && point.timeZone && <small>{point.timeZone}</small>}
     </div>
   );
@@ -47,14 +51,20 @@ function JourneyStops({ journey }: { journey: Journey }) {
                 ? segment.arrival.airport
                 : `${segment.arrival.airport} → ${journey.segments[index + 1]!.departure.airport}`,
             duration: segment.connectionAfter.duration,
-            type: segment.connectionAfter.airportChange === 'yes' ? chatText(language, 'present.airport_change') : chatText(language, 'present.connection'),
+            type:
+              segment.connectionAfter.airportChange === 'yes'
+                ? chatText(language, 'present.airport_change')
+                : chatText(language, 'present.connection'),
           },
         ]
       : []),
   ]);
   if (!stops.length) return null;
   return (
-    <ul className="flight-summary-stops" aria-label={chatText(language, 'present.stops', { label: journey.label })}>
+    <ul
+      className="flight-summary-stops"
+      aria-label={chatText(language, 'present.stops', { label: journey.label })}
+    >
       {stops.map((stop, index) => (
         <li key={index}>
           <span>{stop.type}</span>
@@ -88,7 +98,10 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                 return connection
                   ? [
                       connection.airportChange === 'yes'
-                        ? chatText(language, 'present.airport_route', { airport: segment.arrival.airport, airport2: journey.segments[index + 1]!.departure.airport })
+                        ? chatText(language, 'present.airport_route', {
+                            airport: segment.arrival.airport,
+                            airport2: journey.segments[index + 1]!.departure.airport,
+                          })
                         : undefined,
                       connection.selfTransfer === 'yes'
                         ? chatText(language, 'present.self_transfer_short')
@@ -140,10 +153,16 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                   {booked || bookingUnknown ? (
                     <span className="flight-status">
                       {booked && <Check size={12} aria-hidden="true" />}
-                      {booked ? chatText(language, 'present.booked') : chatText(language, 'present.booking_unknown')}
+                      {booked
+                        ? chatText(language, 'present.booked')
+                        : chatText(language, 'present.booking_unknown')}
                     </span>
                   ) : (
-                    flight.recommended && <span className="presentation-tag">{chatText(language, 'present.recommended')}</span>
+                    flight.recommended && (
+                      <span className="presentation-tag">
+                        {chatText(language, 'present.recommended')}
+                      </span>
+                    )
                   )}
                   {flight.price && <span className="flight-price">{flight.price}</span>}
                 </div>
@@ -202,8 +221,12 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
               <div className="flight-actions">
                 <details className="flight-disclosure">
                   <summary className="flight-details-toggle">
-                    <span className="flight-toggle-closed">{chatText(language, 'present.details')}</span>
-                    <span className="flight-toggle-open">{chatText(language, 'present.hide_details')}</span>
+                    <span className="flight-toggle-closed">
+                      {chatText(language, 'present.details')}
+                    </span>
+                    <span className="flight-toggle-open">
+                      {chatText(language, 'present.hide_details')}
+                    </span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>
                   <div className="flight-details">
@@ -261,7 +284,8 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                                   </div>
                                 )}
                                 {segment.operatedBy && (
-                                  <p className="flight-segment-meta">{chatText(language, 'present.operated_by')}{' '}{segment.operatedBy}
+                                  <p className="flight-segment-meta">
+                                    {chatText(language, 'present.operated_by')} {segment.operatedBy}
                                   </p>
                                 )}
                                 {journey.segments.length > 1 ? (
@@ -277,10 +301,17 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                                       if (!point.terminal && !point.timeZone) return null;
                                       return (
                                         <div key={end}>
-                                          <dt>{end === 'departure' ? chatText(language, 'present.departure') : chatText(language, 'present.arrival')}</dt>
+                                          <dt>
+                                            {end === 'departure'
+                                              ? chatText(language, 'present.departure')
+                                              : chatText(language, 'present.arrival')}
+                                          </dt>
                                           <dd>
                                             {point.terminal && (
-                                              <span>{chatText(language, 'present.terminal')}{' '}{point.terminal}</span>
+                                              <span>
+                                                {chatText(language, 'present.terminal')}{' '}
+                                                {point.terminal}
+                                              </span>
                                             )}
                                             {point.timeZone && <span>{point.timeZone}</span>}
                                           </dd>
@@ -296,7 +327,10 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                                 )}
                                 {segment.technicalStops?.map((stop, stopIndex) => (
                                   <div className="flight-stop" key={stopIndex}>
-                                    <strong>{chatText(language, 'present.technical_stop_dot')}{' '}{stop.airport}</strong>
+                                    <strong>
+                                      {chatText(language, 'present.technical_stop_dot')}{' '}
+                                      {stop.airport}
+                                    </strong>
                                     {stop.duration && <span>{stop.duration}</span>}
                                     {stop.details && <p>{stop.details}</p>}
                                   </div>
@@ -305,7 +339,9 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                                   <div
                                     className={`flight-connection${segment.connectionAfter.airportChange === 'yes' || segment.connectionAfter.selfTransfer === 'yes' ? ' has-risk' : ''}`}
                                   >
-                                    <strong>{chatText(language, 'present.connection_dot')}{' '}{segment.arrival.airport}
+                                    <strong>
+                                      {chatText(language, 'present.connection_dot')}{' '}
+                                      {segment.arrival.airport}
                                       {segment.arrival.airport !==
                                         journey.segments[index + 1]!.departure.airport &&
                                         ` → ${journey.segments[index + 1]!.departure.airport}`}
@@ -341,15 +377,24 @@ export function Flights({ visual, action }: { visual: FlightsVisual; action?: Re
                         rel="noopener noreferrer"
                         referrerPolicy="no-referrer"
                       >
-                        {booked ? chatText(language, 'present.view_booking') : chatText(language, 'present.view_flight')}{' '}
+                        {booked
+                          ? chatText(language, 'present.view_booking')
+                          : chatText(language, 'present.view_flight')}{' '}
                         <ExternalLink size={14} aria-hidden="true" />
                       </a>
                     )}
                     {(visual.asOf || visual.sources.length > 0) && (
                       <div className="flight-evidence">
-                        {visual.asOf && <span>{chatText(language, 'present.as_of')}{' '}{visual.asOf}</span>}
+                        {visual.asOf && (
+                          <span>
+                            {chatText(language, 'present.as_of')} {visual.asOf}
+                          </span>
+                        )}
                         {visual.sources.length > 0 && (
-                          <div className="flight-sources" aria-label={chatText(language, 'present.sources')}>
+                          <div
+                            className="flight-sources"
+                            aria-label={chatText(language, 'present.sources')}
+                          >
                             {visual.sources.map((source, index) => (
                               <a
                                 key={index}
@@ -462,7 +507,9 @@ export function Seats({ visual }: { visual: SeatsVisual }) {
             showSection(value === planId ? null : value)
           }
         >
-          <Toggle value={planId} aria-controls={planId}>{chatText(language, 'present.all_sections')}</Toggle>
+          <Toggle value={planId} aria-controls={planId}>
+            {chatText(language, 'present.all_sections')}
+          </Toggle>
           {visual.sections.map((section) => (
             <Toggle key={section.id} value={section.id} aria-controls={planId}>
               <span>{section.name}</span>
@@ -487,7 +534,9 @@ export function Seats({ visual }: { visual: SeatsVisual }) {
         {noted.length > 0 && (
           <span>
             <i className="has-note" />
-            {sharedNote && sharedNote.length <= 60 ? sharedNote : chatText(language, 'present.has_note')}
+            {sharedNote && sharedNote.length <= 60
+              ? sharedNote
+              : chatText(language, 'present.has_note')}
           </span>
         )}
       </div>
@@ -528,7 +577,10 @@ export function Seats({ visual }: { visual: SeatsVisual }) {
                             className="seat-group"
                             key={groupIndex}
                             role="group"
-                            aria-label={chatText(language, 'present.seat_group', { value1: groupIndex + 1, count: row.groups.length })}
+                            aria-label={chatText(language, 'present.seat_group', {
+                              value1: groupIndex + 1,
+                              count: row.groups.length,
+                            })}
                           >
                             {group.map((item, index) => {
                               if (!item)
@@ -588,7 +640,10 @@ export function Seats({ visual }: { visual: SeatsVisual }) {
           <strong className="seat-number">{current.seat.label}</strong>
           <div className="seat-inspector-facts">
             <span className="seat-location">
-              {recommended ? chatText(language, 'present.recommended') : chatText(language, 'present.selected')} · {current.section.name}
+              {recommended
+                ? chatText(language, 'present.recommended')
+                : chatText(language, 'present.selected')}{' '}
+              · {current.section.name}
               {current.section.deck ? ` · ${current.section.deck}` : ''}
             </span>
             <span className={`seat-status is-${current.seat.status}`}>

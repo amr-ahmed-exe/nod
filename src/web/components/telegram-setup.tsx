@@ -27,7 +27,9 @@ export function TelegramLink({
           variant="outline"
           size="sm"
           render={<a data-telegram-primary href={url} target="_blank" rel="noopener noreferrer" />}
-        >{uiText('channels.open_telegram')}<ExternalLink size={14} />
+        >
+          {uiText('channels.open_telegram')}
+          <ExternalLink size={14} />
         </Button>
       </div>
     </div>
@@ -81,12 +83,14 @@ export function TelegramSetup({
         pairingCommand = `/start ${code}`;
     } catch {}
   }
-  const steps = [uiText('channels.create_bot'), uiText('channels.add_token'), uiText('channels.link_account')];
+  const steps = [
+    uiText('channels.create_bot'),
+    uiText('channels.add_token'),
+    uiText('channels.link_account'),
+  ];
   const setupError =
     error ||
-    (unavailable && !state.paired && !setup?.managed
-      ? uiText('channels.setup_key_store')
-      : '');
+    (unavailable && !state.paired && !setup?.managed ? uiText('channels.setup_key_store') : '');
 
   function verify(event: React.FormEvent) {
     event.preventDefault();
@@ -102,9 +106,7 @@ export function TelegramSetup({
   return (
     <div className="telegram-setup">
       {setupError && <Notice>{setupError}</Notice>}
-      {setup?.managed && (
-        <p>{uiText('channels.telegram_managed')}</p>
-      )}
+      {setup?.managed && <p>{uiText('channels.telegram_managed')}</p>}
       {state.paired || setup?.managed ? null : (
         <ol className="telegram-setup-steps">
           {steps.map((title, index) => {
@@ -127,8 +129,14 @@ export function TelegramSetup({
                       <TelegramLink
                         url="https://t.me/BotFather"
                         title={uiText('channels.scan_botfather')}
-                      >{uiText('common.open')}{' '}<strong>@BotFather</strong>{' '}{uiText('channels.or_scan')}</TelegramLink>
-                      <p>{uiText('common.send')}{' '}<code>/newbot</code>{' '}{uiText('channels.follow_botfather')}</p>
+                      >
+                        {uiText('common.open')} <strong>@BotFather</strong>{' '}
+                        {uiText('channels.or_scan')}
+                      </TelegramLink>
+                      <p>
+                        {uiText('common.send')} <code>/newbot</code>{' '}
+                        {uiText('channels.follow_botfather')}
+                      </p>
                       <Button
                         size="sm"
                         data-telegram-token-step
@@ -136,7 +144,9 @@ export function TelegramSetup({
                           setTokenError('');
                           setHasToken(true);
                         }}
-                      >{uiText('channels.have_token')}</Button>
+                      >
+                        {uiText('channels.have_token')}
+                      </Button>
                     </div>
                   )}
                   {active && step === 2 && (
@@ -188,7 +198,9 @@ export function TelegramSetup({
                             setTokenError('');
                             setHasToken(false);
                           }}
-                        >{uiText('common.back')}</Button>
+                        >
+                          {uiText('common.back')}
+                        </Button>
                       </div>
                     </form>
                   )}
@@ -203,17 +215,17 @@ export function TelegramSetup({
                             disabled={disabled}
                             onClick={onNewLink}
                           >
-                            {busy ? uiText('common.connecting') : uiText('channels.retry_connection')}
+                            {busy
+                              ? uiText('common.connecting')
+                              : uiText('channels.retry_connection')}
                           </Button>
                         </>
                       ) : (
                         <>
                           {liveUrl ? (
                             <>
-                              <TelegramLink
-                                url={liveUrl}
-                                title={uiText('channels.scan_pair')}
-                              >{uiText('channels.open_bot_then')}{' '}<strong>Start</strong>.
+                              <TelegramLink url={liveUrl} title={uiText('channels.scan_pair')}>
+                                {uiText('channels.open_bot_then')} <strong>Start</strong>.
                               </TelegramLink>
                               {pairingCommand && (
                                 <div data-analytics-private>
@@ -245,7 +257,9 @@ export function TelegramSetup({
                                 </div>
                               )}
                               <p className="telegram-setup-waiting" role="status">
-                                <LoaderCircle size={14} aria-hidden="true" />{uiText('channels.waiting_start')}</p>
+                                <LoaderCircle size={14} aria-hidden="true" />
+                                {uiText('channels.waiting_start')}
+                              </p>
                               <p>{uiText('channels.link_expires')}</p>
                             </>
                           ) : (
@@ -261,7 +275,9 @@ export function TelegramSetup({
                                 disabled={disabled}
                                 onClick={onNewLink}
                               >
-                                {busy ? uiText('channels.creating_code') : uiText('channels.new_code')}
+                                {busy
+                                  ? uiText('channels.creating_code')
+                                  : uiText('channels.new_code')}
                               </Button>
                             </>
                           )}

@@ -426,12 +426,7 @@ export function AppDiscoveryDialog({
     <>
       <Field
         label={required ? uiText('apps.client_id') : uiText('apps.client_id_optional')}
-        hint={
-          discovery.hints?.clientId ??
-          (required
-            ? undefined
-            : uiText('apps.client_id_hint'))
-        }
+        hint={discovery.hints?.clientId ?? (required ? undefined : uiText('apps.client_id_hint'))}
       >
         <Input
           name="clientId"
@@ -443,7 +438,9 @@ export function AppDiscoveryDialog({
           disabled={saving}
         />
       </Field>
-      <p>{uiText('apps.callback_url')}<br />
+      <p>
+        {uiText('apps.callback_url')}
+        <br />
         <code>{discovery.callbackUrl}</code>
       </p>
     </>
@@ -489,7 +486,8 @@ export function AppDiscoveryDialog({
             <ServiceLogo slug={discovery?.service ?? 'mcp'} />
           </span>
           <div>
-            <DialogTitle ref={title} tabIndex={-1}>{uiText('common.connect_2')}{' '}{discovery?.name ?? 'app'}
+            <DialogTitle ref={title} tabIndex={-1}>
+              {uiText('common.connect_2')} {discovery?.name ?? 'app'}
             </DialogTitle>
             <DialogDescription>
               {oauth
@@ -531,7 +529,9 @@ export function AppDiscoveryDialog({
                         : path.source.url}
                   </span>
                 )}
-                {path.scope && <span>{uiText('apps.requested_access', { scope: path.scope })}</span>}
+                {path.scope && (
+                  <span>{uiText('apps.requested_access', { scope: path.scope })}</span>
+                )}
                 {path.kind === 'http' && path.testPath && (
                   <p>
                     {uiText('apps.read_check', {
@@ -555,7 +555,8 @@ export function AppDiscoveryDialog({
                 size="sm"
                 className="app-discovery-setup"
                 render={<a href={discovery.setupUrl} target="_blank" rel="noopener noreferrer" />}
-              >{uiText('apps.setup_guide')}{' '}<ExternalLink size={16} aria-hidden="true" />
+              >
+                {uiText('apps.setup_guide')} <ExternalLink size={16} aria-hidden="true" />
               </Button>
             )}
           </details>
@@ -564,7 +565,9 @@ export function AppDiscoveryDialog({
           <Notice>
             {error || loadError}
             {loadError && (
-              <Button variant="ghost" onClick={() => setVersion((value) => value + 1)}>{uiText('common.try')}</Button>
+              <Button variant="ghost" onClick={() => setVersion((value) => value + 1)}>
+                {uiText('common.try')}
+              </Button>
             )}
           </Notice>
         )}
@@ -614,14 +617,18 @@ export function AppDiscoveryDialog({
                 </Field>
               </details>
               <Button type="submit" disabled={saving}>
-                {saving ? uiText('common.connecting') : uiText('common.connect', { name: discovery.name })}
+                {saving
+                  ? uiText('common.connecting')
+                  : uiText('common.connect', { name: discovery.name })}
               </Button>
             </form>
           ) : oauth ? (
             <form onSubmit={(event) => void authorize(event)} autoComplete="off">
               {registration}
               <Button type="submit" disabled={saving}>
-                {saving ? uiText('common.opening_4') : uiText('apps.continue_to', { name: discovery.name })}
+                {saving
+                  ? uiText('common.opening_4')
+                  : uiText('apps.continue_to', { name: discovery.name })}
               </Button>
             </form>
           ) : (
