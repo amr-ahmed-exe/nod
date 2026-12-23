@@ -655,7 +655,7 @@ button.message-work:is(:hover, :focus-visible) {
 }
 .chat-page > .chat-bottom.conversation-column {
   max-width: calc(var(--chat-width) + var(--chat-scrollbar-width, 0px));
-  padding-inline-end: calc(var(--chat-inline) + var(--chat-scrollbar-width, 0px));
+  padding-inline: calc(var(--chat-inline) + var(--chat-scrollbar-width, 0px) / 2);
 }
 .chat-jump-actions {
   position: absolute;
