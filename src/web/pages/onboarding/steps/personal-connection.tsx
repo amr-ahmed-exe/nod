@@ -91,6 +91,7 @@ export function PersonalConnection({
     return {
       slug,
       service,
+      blocked: accounts.length > 0 && !service,
       account: accounts.find(ownedAccount),
       reconnect: accounts.find(reconnectable),
       disconnections: accounts.filter((connection) => connection.disconnectPending),
@@ -109,11 +110,7 @@ export function PersonalConnection({
   const canConnect = (slug: PersonalProvider) => {
     const entry = providers.find((item) => item.slug === slug)!;
     return (
-      !entry.disconnections.length &&
-      !recovering &&
-      !loading &&
-      !unavailable &&
-      Boolean(entry.service && entry.service.status !== 'not_configured')
+      !entry.disconnections.length && !recovering && !loading && !unavailable && !entry.blocked
     );
   };
   const confirmed =
@@ -222,7 +219,7 @@ export function PersonalConnection({
       />
       <Rise show={revealed >= 2} className="ob-personal-choices">
         <div className="connect-rows">
-          {providers.map(({ slug, service, account, reconnect, disconnections }) => {
+          {providers.map(({ slug, service, blocked, account, reconnect, disconnections }) => {
             const name =
               kind === 'calendar' && slug === 'outlook' ? 'Outlook Calendar' : providerNames[slug];
             return (
@@ -237,7 +234,7 @@ export function PersonalConnection({
                     <span data-analytics-private>{(account ?? reconnect)?.accountEmail}</span>
                   ),
                   !account && reconnect && connectionIssue(reconnect),
-                  !loading && !service && !unavailable && t('connect.unavailable'),
+                  !loading && blocked && !unavailable && t('connect.unavailable'),
                 ].filter(Boolean)}
                 error={provider === slug ? signInIssue(signIn) || error : ''}
                 actions={

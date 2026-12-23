@@ -209,6 +209,10 @@ fn composio_proxy_origin() -> Option<String> {
     }
 }
 
+pub(super) fn connection_service_available() -> bool {
+    composio_proxy_origin().is_some()
+}
+
 fn validated_proxy_origin(origin: &str) -> Result<String, String> {
     check_public_https_url(origin, false, true)
         .map(|_| origin.to_string())

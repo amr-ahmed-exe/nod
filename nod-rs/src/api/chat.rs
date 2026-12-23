@@ -361,7 +361,7 @@ fn state_for_room(ctx: &Ctx, force_group: bool) -> Reply {
         "pendingAnswerChoiceMessageIds": pending_answer_choices,
         "phoneOffer": phone_offer::pending(ctx.store).unwrap_or(Value::Null),
         "planningTasks": false,
-        "configuration": configuration_for_bot(ctx.store, ctx.runtime.is_ready(), cfg_bot)
+        "configuration": configuration_for_bot(ctx.store, cfg_bot)
     });
     if !cleared.is_empty() {
         body["chatClearedAt"] = json!(cleared);
