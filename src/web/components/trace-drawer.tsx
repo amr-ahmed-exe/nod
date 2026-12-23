@@ -261,7 +261,7 @@ function MessageView({
   useInterfaceLanguage();
   const role =
     message.role === 'toolResult'
-      ? uiText('trace.tool_result', { value1: message.toolName ?? '', value2: message.isError ? ' · error' : '' })
+      ? uiText('trace.tool_result', { value1: message.toolName ?? '', value2: message.isError ? ` · ${uiText('trace.failed')}` : '' })
       : message.role;
   const extra =
     message.role === 'system'

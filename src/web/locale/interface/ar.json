@@ -2967,5 +2967,6 @@
   "report.send": "إرسال التقرير",
   "report.broke_label": "حدث خلل من جهة Nod",
   "report.broke": "حدث خلل من جهة Nod.",
-  "report.retry_or_report": "اطلب مرة أخرى، أو أرسل إلينا تقريرًا لنصلحه."
+  "report.retry_or_report": "اطلب مرة أخرى، أو أرسل إلينا تقريرًا لنصلحه.",
+  "trace.failed": "خطأ"
 }

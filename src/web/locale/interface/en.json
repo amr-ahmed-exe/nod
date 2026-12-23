@@ -2847,5 +2847,6 @@
   "report.send": "Send report",
   "report.broke_label": "Something broke on Nod's side",
   "report.broke": "Something broke on Nod's side.",
-  "report.retry_or_report": "Ask again, or send us a report so we can fix it."
+  "report.retry_or_report": "Ask again, or send us a report so we can fix it.",
+  "trace.failed": "error"
 }
