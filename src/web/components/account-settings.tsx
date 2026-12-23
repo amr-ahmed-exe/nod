@@ -403,13 +403,15 @@ export function AccountSettings({
                         aria-labelledby={`${id}-${page}`}
                         hidden={section !== page}
                       >
-                        <h2 id={`${id}-${page}`} tabIndex={-1}>
-                          {page === 'usage' ? 'Usage' : 'Vault'}
-                        </h2>
                         {page === 'usage' ? (
-                          <Usage hidden={section !== 'usage'} />
+                          <Usage hidden={section !== 'usage'} titleId={`${id}-usage`} />
                         ) : (
-                          <Vault hidden={section !== 'vault'} />
+                          <>
+                            <h2 id={`${id}-vault`} tabIndex={-1}>
+                              Vault
+                            </h2>
+                            <Vault hidden={section !== 'vault'} />
+                          </>
                         )}
                       </section>
                     ))}

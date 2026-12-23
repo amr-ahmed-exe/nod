@@ -57,7 +57,7 @@
     flex-wrap: wrap;
     gap: 10px 16px;
   }
-  .setting-row-control:not(:has(> .switch:only-child)) {
+  .setting-row:not(.setting-row-compact) > .setting-row-control:not(:has(> .switch:only-child)) {
     flex-basis: 100%;
     max-width: none;
     justify-content: flex-start;

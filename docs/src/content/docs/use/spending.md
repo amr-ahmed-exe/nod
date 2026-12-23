@@ -13,7 +13,12 @@ Nod itself doesn't charge you. Your model provider bills you for the requests No
 
 Open **Settings > Usage** (Ctrl+5 on Windows or Linux).
 
-- **The sentence at the top.** With an API model selected, this month's API spending and your monthly limit. Select the total to inspect spending or the limit to change it. With a Claude plan selected, it says your usage comes from that plan.
+- **This month.** With an API model selected, this month's API spending against your monthly limit and a projection for the month. With a Claude plan selected, it says your usage comes from that plan.
+- **Limits.** Your [monthly limit](#set-a-monthly-limit) and the [proactive work limit](#proactive-work-limit).
+- **Spending history.** Select it to see what each request, task and run cost.
+
+**Spending history** has two parts:
+
 - **The list.** Your requests and Nod's runs, browser steps and approvals, grouped by day. Each row shows the request, when it ran, where it came from, such as **Schedule**, **Activity check** or **Task Nod started**, and what it changed.
 - **The log.** Select a row to see everything Nod did for it, step by step: each model call with its model, tokens and, when it has one, its cost; each browser step with its page and outcome; each workspace command with its exit code; the other tools it used and its reply. Model calls keep the model recorded at the time, even if you change your selected model later. Long logs load as you scroll. When the request has a chat message, **Show in chat** opens it.
 
@@ -23,7 +28,7 @@ The on-screen list and opened logs show times in your computer's current time zo
 
 With a Claude plan selected, Usage hides cost amounts, forecasts and monthly limit controls, including amounts on older API requests. Their logs still show the recorded models. With an API model selected, recorded API costs are visible again; plan usage stays labeled separately and its API-price estimate is never shown as a charge. A run that used both shows its recorded API cost, marked **API**.
 
-Scroll down to load earlier activity automatically. Select **Export** to download the full log as a CSV file: one row for every step of every request, with the time to the second in your time zone, the request, where it came from and the cost of each model call. The CSV also has **Command**, **Exit code**, **State** and **Output** columns for recorded workspace commands. Output is limited to the saved tail and can include private file content. Known secrets are removed before the command record is saved. Plan-covered and unpriced model calls leave the cost empty. When Usage shows one task or run, Export downloads only its log.
+In **Spending history**, scroll down to load earlier activity automatically. Select **Export** to download the full log as a CSV file: one row for every step of every request, with the time to the second in your time zone, the request, where it came from and the cost of each model call. The CSV also has **Command**, **Exit code**, **State** and **Output** columns for recorded workspace commands. Output is limited to the saved tail and can include private file content. Known secrets are removed before the command record is saved. Plan-covered and unpriced model calls leave the cost empty. When **Spending history** shows one task or run, Export downloads only its log.
 
 A workspace command opens its saved output when it is still available. Select **Show in chat** on any step to open the message that started it.
 
@@ -31,7 +36,7 @@ To review or change [standing instructions](/trust/approvals/) or [rules](/trust
 
 Chat messages don't include cost or action receipts. Review spending and app actions in **Usage**. On **Scheduled**, an enabled recurring schedule shows its projected monthly cost once there's priced usage to base it on, and its details show its runs and their recorded costs. A new schedule's projection uses your other schedules' recent runs, your recent tasks, your recent requests, or the request that set it up, until it has finished runs of its own. When Nod creates a recurring schedule or changes its timing, its reply states the projection. Plan usage and unpriced runs have no recorded cost amount. If you switch a schedule from a Claude plan to a priced API model, its forecast uses recorded tokens. A run with an unknown supporting charge, such as a review, cannot be used for the forecast.
 
-With an API model selected, select this month's total to see a chart and a forecast, such as "On track for $12.40". It also says how much was background work: source checks, schedules and tasks Nod started, plus work that runs outside any of them, such as email checks, memory upkeep, writing style and task and schedule ideas. Point to or select a day on the chart to see that day’s spend and the total so far. You can also focus the chart and use the arrow keys. Every app action is recorded, reads included.
+With an API model selected, a bar in **Usage** fills toward your monthly limit. Next to the total is a projection for the end of the month, such as "$25.92 projected by 31 Dec". If it is above your limit, it also says around when you would reach it. Below the bar, Usage says how much was background work: source checks, schedules and tasks Nod started, plus work that runs outside any of them, such as email checks, memory upkeep, writing style and task and schedule ideas. Every app action is recorded, reads included.
 
 Model and schedule forecasts reuse the cost of the main model requests when the model and its recorded rates match the current choice. If the rates changed or were never saved, Nod prices those recorded tokens at the current rates, including long-context tiers. Supporting model work, such as reviews or memory updates, contributes its recorded charge or API-price estimate. A model whose catalog lists zero token rates can still have supporting costs.
 
@@ -69,10 +74,10 @@ Nod sets a $200 monthly limit when you finish setup. If you set up Nod before it
 To change it:
 
 1. Select an API model and open **Settings > Usage**.
-2. In the sentence at the top, select **no monthly limit**, or your current limit.
+2. Next to **Monthly limit**, select the amount, or **No limit**.
 3. Enter an amount in US dollars, from $1 up, and select **Save**.
 
-To remove the limit, select it, then **Remove**. Nod can't change the limit from chat.
+To remove the limit, select the amount, then **Remove limit**. Nod can't change the limit from chat.
 
 ## What happens at the limit
 
@@ -105,17 +110,17 @@ Only paid usage with a known price counts toward the limit. See [How each model 
 
 Switching to a Claude plan doesn't remove an existing monthly limit or its recorded API spending. If that limit is already reached, schedules, tasks and background work stay paused, and Nod answers your messages without tools. Select an API model to review the limit in **Usage**.
 
-## Automatic preparation allowance
+## Proactive work limit
 
-Automatic preparation has a separate $5 monthly allowance. It starts off for new profiles. Turn it on in **Settings → Notifications**.
+Proactive work is what Nod does before you ask: it checks your email and apps for changes and prepares useful work. It has its own $5 monthly limit, inside your normal monthly limit. It starts off for new profiles. Turn it on in **Settings → Notifications**.
 
-In **Usage**, select the preparation allowance to change it. You can also say "Set my preparation allowance to $3". The minimum is $1.
+To change it, open **Settings > Usage**, select the amount next to **Proactive work**, enter a new one and select **Save**. You can also say "Set my proactive work limit to $3". The minimum is $1.
 
-The allowance covers email privacy checks, source reviews, the observer, and tasks Nod starts from those changes. Plan usage counts toward preparation only at a known positive API-price estimate. A plan request without a known price does not start. Plan usage does not count toward the normal monthly spending limit. Your chat requests, schedules, and tasks keep their normal limits.
+The limit covers email privacy checks, source reviews, the observer, and tasks Nod starts from those changes. Plan usage counts toward this limit only at a known positive API-price estimate. A plan request without a known price does not start. Plan usage does not count toward the normal monthly spending limit. Your chat requests, schedules, and tasks keep their normal limits.
 
-Nod reserves an estimated maximum before each model request. Parallel requests share the same allowance. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks automatic preparation. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, preparation doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Automatic preparation cannot generate speech.
+Nod reserves an estimated maximum before each model request. Parallel requests share the same limit. A request that cannot fit does not start. Usage shows held funds when the final cost is not yet recorded. An unknown model price blocks proactive work. All-zero prices also block it, because those values can mean that the price is unknown. While a model it would use has no price, proactive work doesn't start, and **Settings → Notifications** names that model. To turn it back on, choose a priced model in **Settings → Models**. Proactive work cannot generate speech.
 
-Conservative bounds can pause preparation before its recorded spending reaches the allowance. Preparation can continue next month, or after you raise the allowance. Your normal monthly limit and task check-ins still apply.
+Conservative bounds can pause proactive work before its recorded spending reaches the limit. It can continue next month, or after you raise the limit. Your normal monthly limit and task check-ins still apply.
 
 ## Task check-ins
 
