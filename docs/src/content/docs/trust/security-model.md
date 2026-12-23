@@ -53,6 +53,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A saved card is never entered in the browser in this build.
 - On Windows, Vault values are encrypted with Windows DPAPI for the current Windows user. On a Linux server with `NOD_VAULT_KEY`, they are sealed with AES-256-GCM, with a new random nonce for each value. Without that key, the database relies on its file ownership and permissions; see [Vault](/trust/vault/#how-vault-stores-secrets).
 - Provider keys never enter the workspace, the browser or a prompt.
+- A ChatGPT sign-in is stored and encrypted the same way. Its page opens in your own browser, so Nod never sees your password, and its tokens never go to the model, the workspace, Nod’s browser, another program, a log or an error. While you sign in, the server listens on `127.0.0.1` only, checks the answer’s state and proof key, and closes when the sign-in finishes, is cancelled or times out. See [Models](/connect/models/).
 
 ### Browser
 
