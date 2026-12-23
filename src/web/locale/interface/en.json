@@ -1683,5 +1683,6 @@
   "usage.paused_2": "Paused until {resets}.",
   "usage.some": "Some work is paused until {resets} because it doesn’t fit what’s left.",
   "usage.held": "{amount} is held for requests without a final cost.",
-  "common.app": "App"
+  "common.app": "App",
+  "vault.for_host": " for {host}"
 }

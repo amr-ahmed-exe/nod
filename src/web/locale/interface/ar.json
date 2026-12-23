@@ -1761,5 +1761,6 @@
   "usage.paused_2": "متوقف لحد {resets}.",
   "usage.some": "في شغل متوقف لحد {resets} عشان الباقي مش مكفّيه.",
   "usage.held": "{amount} محجوزة لطلبات تكلفتها لسه ما اتحسبتش.",
-  "common.app": "التطبيق"
+  "common.app": "التطبيق",
+  "vault.for_host": " بتاع {host}"
 }

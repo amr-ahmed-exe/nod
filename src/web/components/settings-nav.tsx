@@ -53,7 +53,7 @@ export function SettingsNav({
     nav.current
       ?.querySelector('[aria-current]')
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [active]);
+  }, [active, modelsAttention]);
   return (
     <nav ref={nav} className="settings-nav" aria-label={uiText('common.settings_3')}>
       {groups.map((group, index) => (

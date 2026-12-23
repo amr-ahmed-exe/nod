@@ -471,7 +471,7 @@ export function VaultDetails({
   const name = details?.label ?? entry.label;
   const removal = uiText('vault.nod', {
     name,
-    host: host ? ` for ${host}` : '',
+    host: host ? uiText('vault.for_host', { host }) : '',
   });
   const copyButton = (label: string, onClick: () => void) => (
     <Button
