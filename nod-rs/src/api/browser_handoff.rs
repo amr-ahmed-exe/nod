@@ -722,6 +722,7 @@ mod tests {
             "open it",
             true,
             false,
+            &|_| false,
             &mut args,
             &mut notes,
         );

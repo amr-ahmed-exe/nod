@@ -207,6 +207,16 @@ A `wait` takes one condition (text to appear, a URL to match or a page load stat
 
 Changing a page becomes an approval card: `click`, `click_at`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page and exact text, key, script or points, with the control's role and name, the focused control for a key press, the message of a dialog and where a form would be sent. When Nod can't identify the control, it asks for a new snapshot instead of showing a card. **Allow once** runs that one step with those arguments, and only while the page and control still match. If the page, frame or control changed, Nod refuses it and does not retry.
 
+Two steps run without a card in work you start: `hover`, and `click` on a plain link. The same rule serves the `browser` tool, `browser_run` and a direct OpenCode chat, and it doesn't apply to your own Chrome or ego lite. A click runs without a card only when all of this is true:
+
+- the browser itself reports that the link leads to an `http` or `https` address other than the page's own;
+- the link sends no form, and no dialog is open;
+- every named element Nod sees around it is a plain area, such as a region, group or form;
+- neither the link nor what is clicked inside it has an inline click handler, a `download` mark or a framework's method or confirm mark, such as `data-method`, `data-confirm` or `hx-post`;
+- no private data was read in this request. After an earlier request read private data, these steps count toward the [five page links](/trust/approvals/#what-needs-your-words-first).
+
+Buttons, tabs, menus, options, fields, checkboxes, script links and anything Nod can't identify still get a card. The step is bound to the same page and control as a card would be, so a page that changed is refused. Two limits remain. When Nod picks a control by its reference, it sees the control without the areas around it. And a script that a page attaches to a real link without marking it can still act on the click. A private browser from an older version doesn't report where a link leads, so every click gets a card until it is updated.
+
 A scheduled or background run may open pages, read, scroll, wait and take a screenshot. It cannot approve or perform a mutation. A mutation from that run waits for the owner in chat.
 
 ## Vault and secrets

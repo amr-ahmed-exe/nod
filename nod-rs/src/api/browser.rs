@@ -1,6 +1,8 @@
 use super::chrome_redact::sign_in_address;
 use super::screen_point::{CHANGED, Shot};
-use super::trust::{Gate, TrustCheckInput, TrustGuard, browser_step_gate};
+use super::trust::{
+    Gate, TrustCheckInput, TrustGuard, browser_step_gate, browser_step_runs_unasked,
+};
 use super::{Ctx, Reply, bots, text};
 use crate::db::Store;
 use crate::llm::ToolExecResult;
@@ -1055,6 +1057,7 @@ pub(super) fn element_words(controls: &Value) -> String {
                 page_words(&value_text(control, "name"))
             )
         })
+        .take(3)
         .collect::<Vec<_>>()
         .join(" in ")
 }
@@ -1325,10 +1328,17 @@ fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), Bridg
             }
         }
     }
-    let seen = ["controls", "dropTarget", "dialog", "submits", "view"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_string(), page.get(key)?.clone())))
-        .collect::<serde_json::Map<_, _>>();
+    let seen = [
+        "controls",
+        "navigates",
+        "dropTarget",
+        "dialog",
+        "submits",
+        "view",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key.to_string(), page.get(key)?.clone())))
+    .collect::<serde_json::Map<_, _>>();
     Ok((input, Value::Object(seen)))
 }
 
@@ -1541,6 +1551,7 @@ pub fn tool(
     owner_prompt: &str,
     owner_started: bool,
     scheduled: bool,
+    follows_link: &dyn Fn(&str) -> bool,
     attachments: &mut Vec<Value>,
     notes: &mut Vec<String>,
 ) -> ToolExecResult {
@@ -1553,6 +1564,7 @@ pub fn tool(
         owner_prompt,
         owner_started,
         scheduled,
+        follows_link,
         ACTION_TIMEOUT,
         &mut started,
         attachments,
@@ -1578,6 +1590,7 @@ pub(super) fn step(
     owner_prompt: &str,
     owner_started: bool,
     scheduled: bool,
+    follows_link: &dyn Fn(&str) -> bool,
     timeout: Duration,
     started: &mut bool,
     attachments: &mut Vec<Value>,
@@ -1680,7 +1693,7 @@ pub(super) fn step(
         return answered(tool_failure(reason));
     }
 
-    if gate == Gate::Ask {
+    let input = if gate == Gate::Ask {
         let (input, seen) = match bind_mutation_to_page(store, runtime.as_ref(), thread, input) {
             Ok(bound) => bound,
             Err(error) => return Err(Unread::Bridge(error)),
@@ -1693,8 +1706,17 @@ pub(super) fn step(
             return answered(blocked);
         }
         live.set_browser_state(thread, Some(&title));
-        return answered(request_browser_approval(store, thread, action, input, seen));
-    }
+        let unasked = owner_started
+            && !scheduled
+            && browser_step_runs_unasked(action, &seen)
+            && follows_link(input["expectTarget"].as_str().unwrap_or_default());
+        if !unasked {
+            return answered(request_browser_approval(store, thread, action, input, seen));
+        }
+        input
+    } else {
+        input
+    };
 
     let input = match pause_length(&input) {
         Some(pause) => {
@@ -2760,6 +2782,7 @@ mod tests {
                 "",
                 !scheduled,
                 scheduled,
+                &|_| true,
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -2803,6 +2826,68 @@ mod tests {
             run(json!({ "action": "click_at", "x": 1, "y": 1 }), false)
                 .contains("Take a screenshot")
         );
+    }
+
+    #[test]
+    fn a_plain_link_and_hover_run_without_a_card_only_in_work_the_owner_started() {
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let live = Arc::new(Live::new());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        runtime.force_ready_for_test();
+        let acted: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let seen = Arc::clone(&acted);
+        runtime.script_browser_for_test(Arc::new(move |method, input, _| {
+            if method != "currentPage" {
+                seen.lock().unwrap().push(input.clone());
+                return Ok(json!({ "url": "https://example.com/next", "text": "" }));
+            }
+            let selector = value_text(input, "selector");
+            let role = if selector == "@button" {
+                "button"
+            } else {
+                "link"
+            };
+            Ok(json!({
+                "origin": "https://example.com",
+                "url": "https://example.com/",
+                "target": "a".repeat(64),
+                "controls": [{ "role": role, "name": "Next" }],
+                "navigates": selector != "@script"
+            }))
+        }));
+        live.set_runtime(Arc::downgrade(&runtime));
+        let run = |action: &str, selector: &str, owner: bool, scheduled: bool, follows: bool| {
+            tool(
+                &live,
+                &store,
+                "links",
+                &json!({ "action": action, "selector": selector }),
+                "",
+                owner,
+                scheduled,
+                &|_| follows,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .content
+        };
+        for (action, selector) in [("click", "@link"), ("hover", "@button")] {
+            assert!(!run(action, selector, true, false, true).contains("approval_required"));
+            let sent = acted.lock().unwrap().remove(0);
+            assert_eq!(sent["action"], json!(action));
+            assert_eq!(sent["expectTarget"], json!("a".repeat(64)));
+        }
+        for (action, selector, owner, follows) in [
+            ("click", "@button", true, true),
+            ("click", "@script", true, true),
+            ("click", "@link", false, true),
+            ("click", "@link", true, false),
+            ("hover", "@link", true, false),
+        ] {
+            assert!(run(action, selector, owner, false, follows).contains("approval_required"));
+        }
+        assert!(run("click", "@link", true, true, true).contains("scheduled run"));
+        assert!(acted.lock().unwrap().is_empty());
     }
 
     #[test]

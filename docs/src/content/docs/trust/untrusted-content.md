@@ -43,7 +43,7 @@ flowchart TD
 
 Nod doesn't scan outside text for injection phrases. A pattern list misses new wording and flags harmless text. The limits are structural:
 
-- A browser mutation needs the owner's approval for its exact arguments, and a scheduled or background run can't approve one.
+- A browser mutation needs the owner's approval for its exact arguments, and a scheduled or background run can't approve one. The exceptions in work you start are hovering and clicking a plain link to another address, which stop once private data was read.
 - A connected app tool that reads runs directly. One that changes data needs a card bound to its exact arguments, and scheduled or background work can't request one.
 - After a chat has read outside content, an address opens only when you wrote it, a web search returned it or a page it read showed it, and it must match exactly. Injected text can't send Nod to an address it made up or add your data to one. A fetched page shows each link's full address after its text, so a link on the page matches. See the [security model](/trust/security-model/#isolation).
 - A skill isn't saved or changed after the request read outside content, and a workspace file under `attachments/` counts as outside content.
