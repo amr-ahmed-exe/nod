@@ -82,7 +82,7 @@ export function createComposerExtensions(callbacks: {
         return { botId: { default: null }, name: { default: '' } };
       },
       renderHTML({ node }) {
-        return ['span', { class: 'bot-mention' }, `@${node.attrs.name}`];
+        return ['span', { class: 'bot-mention', dir: 'auto' }, `@${node.attrs.name}`];
       },
       renderText({ node }) {
         return `@${node.attrs.name}`;

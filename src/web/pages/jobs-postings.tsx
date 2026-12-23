@@ -391,7 +391,7 @@ export function Sources() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    @{channel.name}
+                    <bdi dir="ltr">@{channel.name}</bdi>
                   </a>
                   <span className="jobs-meta">
                     {channel.lastError

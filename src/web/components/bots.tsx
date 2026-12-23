@@ -380,7 +380,10 @@ export function BotNav({
           />
           <span className="bot-meta">
             <span className="bot-name">Nod</span>
-            <span dir="auto" className={`bot-sub${nodUnread ? ' bot-sub-unread' : ''}`}>
+            <span
+              dir={nodWorking ? undefined : 'auto'}
+              className={`bot-sub${nodUnread ? ' bot-sub-unread' : ''}`}
+            >
               {nodWorking ? (
                 <LiveLine
                   item={activity?.find((item) => !item.botId && !item.background)}
@@ -446,7 +449,7 @@ export function BotNav({
                         <span className="bot-meta">
                           <span className="bot-name">{bot.name}</span>
                           <span
-                            dir="auto"
+                            dir={bot.status === 'working' ? undefined : 'auto'}
                             className={`bot-sub${isUnread ? ' bot-sub-unread' : ''}`}
                           >
                             {bot.status === 'working' ? (

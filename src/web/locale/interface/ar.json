@@ -2313,7 +2313,7 @@
   "jobs.last_read_failed": "فشلت آخر قراءة: {lastError}",
   "jobs.read_at": "قُرئت {value1}",
   "jobs.not_read": "لم تُقرأ بعد",
-  "jobs.read_channel": "قراءة @{name}",
+  "jobs.read_channel": "قراءة ‎@{name}",
   "jobs.no_channels": "لا توجد قنوات بعد. يقترح Nod بعضها عند إعداد بحثك.",
   "jobs.add_channel": "إضافة قناة",
   "jobs.channel_placeholder": "‎@example_jobs",
