@@ -4,9 +4,12 @@ import { parsePasswordCsv, type ImportedLogin } from '../../shared/password-impo
 import { api, errorMessage } from '../lib/api';
 import { formatNumber } from '../lib/date-format';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function logins(count: number) {
-  return count === 1 ? '1 login' : `${formatNumber(count)} logins`;
+  return count === 1
+    ? uiText('common.1_login')
+    : uiText('common.logins_2', { count: formatNumber(count) });
 }
 
 export function VaultImportDialog({
@@ -18,6 +21,7 @@ export function VaultImportDialog({
   onOpenChange(open: boolean): void;
   onImported(): void;
 }) {
+  useInterfaceLanguage();
   const [file, setFile] = useState<{
     name: string;
     logins: ImportedLogin[];
@@ -80,7 +84,7 @@ export function VaultImportDialog({
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="vault-dialog">
-        <DialogTitle>Import passwords</DialogTitle>
+        <DialogTitle>{uiText('common.import_passwords')}</DialogTitle>
         {result ? (
           <>
             <DialogDescription>
@@ -96,7 +100,7 @@ export function VaultImportDialog({
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              . Now delete the exported file. It isn’t encrypted.
+              {uiText('vault.now_delete_the_exported_file')}
             </DialogDescription>
             <form
               onSubmit={(event) => {
@@ -105,15 +109,13 @@ export function VaultImportDialog({
               }}
             >
               <Button type="submit" autoFocus>
-                Done
+                {uiText('common.done')}
               </Button>
             </form>
           </>
         ) : (
           <>
-            <DialogDescription>
-              Export a CSV from Chrome, 1Password or another password manager and choose it here.
-            </DialogDescription>
+            <DialogDescription>{uiText('vault.export_a_csv_from_chrome')}</DialogDescription>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -121,7 +123,7 @@ export function VaultImportDialog({
               }}
             >
               <Button variant="outline" render={<label className="vault-import-file" />}>
-                {file ? file.name : 'Choose file'}
+                {file ? file.name : uiText('common.choose_file')}
                 <input
                   type="file"
                   accept=".csv,text/csv"
@@ -143,7 +145,7 @@ export function VaultImportDialog({
               )}
               {error && <Notice>{error}</Notice>}
               <Button type="submit" disabled={!file?.logins.length || busy}>
-                Import
+                {uiText('common.import')}
               </Button>
             </form>
           </>

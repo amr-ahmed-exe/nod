@@ -19,11 +19,12 @@ import { VaultImportDialog } from '../components/vault-import-dialog';
 import { originLabel } from '../lib/vault-name';
 import { clsx as cn } from 'clsx';
 import { Loading, Notice, SearchField, Toggle, ToggleGroup } from '../components/ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function subtitle(item: VaultListEntry) {
   if (item.kind === 'card')
     return `${item.brand} •••• ${item.last4} · ${formatCardExpiry(item.expiryMonth, item.expiryYear)}`;
-  if (item.unreadable) return 'Can’t be opened';
+  if (item.unreadable) return uiText('vault.cant_be_opened');
   return item.username || originLabel(item.origin);
 }
 
@@ -37,6 +38,7 @@ function requested() {
 }
 
 export function Vault({ hidden = false }: { hidden?: boolean }) {
+  useInterfaceLanguage();
   const {
     data: entries,
     error: loadError,
@@ -202,7 +204,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   const detail = adding ? (
     <VaultSurface
       key={`new-${adding}`}
-      label={adding === 'card' ? 'New payment card' : 'New login'}
+      label={adding === 'card' ? uiText('vault.new_payment_card') : uiText('common.new_login')}
       autoFocus={false}
       onClose={closeAdd}
     >
@@ -250,7 +252,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
         <header className="page-heading secondary-heading">
           <div className="secondary-heading-actions">
             <ActionMenu
-              label="Add to Vault"
+              label={uiText('vault.add_to_vault')}
               open={menu}
               onOpenChange={(next) => {
                 if (next) openingDialog.current = false;
@@ -261,17 +263,17 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               trigger={
                 <button ref={newTrigger} type="button" className="button button-primary button-sm">
                   <Plus size={16} aria-hidden="true" />
-                  Add
+                  {uiText('common.add')}
                 </button>
               }
             >
               <ActionMenuItem onClick={() => start('login')}>
                 <Globe size={16} aria-hidden="true" />
-                Login
+                {uiText('common.login')}
               </ActionMenuItem>
               <ActionMenuItem onClick={() => start('card')}>
                 <CreditCard size={16} aria-hidden="true" />
-                Payment card
+                {uiText('common.payment_card')}
               </ActionMenuItem>
               <ActionMenuItem
                 onClick={() => {
@@ -282,7 +284,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
                 }}
               >
                 <Import size={16} aria-hidden="true" />
-                Import passwords
+                {uiText('common.import_passwords')}
               </ActionMenuItem>
             </ActionMenu>
           </div>
@@ -293,7 +295,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
         {!pageMode && empty && (
           <div className="vault-empty">
             <VaultIcon size={32} aria-hidden="true" />
-            <p>No logins or cards yet. Add one so Nod can sign in or pay when a task needs it.</p>
+            <p>{uiText('vault.no_logins_or_cards_yet')}</p>
           </div>
         )}
         {!pageMode && !empty && (
@@ -302,41 +304,41 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               className="vault-search"
               type="search"
               value={query}
-              placeholder="Search"
-              aria-label="Search logins and cards"
+              placeholder={uiText('common.search_2')}
+              aria-label={uiText('vault.search_logins_and_cards')}
               onChange={(event) => setQuery(event.target.value)}
             />
             <ToggleGroup
               className="filter-chips vault-kinds"
-              aria-label="Show one type"
+              aria-label={uiText('vault.show_one_type')}
               value={[kind ?? 'all']}
               onValueChange={([value]) => {
                 if (value) setKind(value === 'all' ? null : (value as VaultListEntry['kind']));
               }}
             >
               <Toggle value="all" className="filter-chip">
-                All
+                {uiText('common.all')}
               </Toggle>
               <span className="filter-chips-divider" aria-hidden="true" />
               <Toggle value="login" className="filter-chip">
-                Logins
+                {uiText('common.logins')}
               </Toggle>
               <Toggle value="card" className="filter-chip">
-                Payments
+                {uiText('common.payments')}
               </Toggle>
             </ToggleGroup>
             {!entries ? (
-              loading && <Loading label="Opening logins and cards…" />
+              loading && <Loading label={uiText('vault.opening_logins_and_cards')} />
             ) : visible.length ? (
               <div className="vault-items">{visible.map(row)}</div>
             ) : (
               items.length > 0 && (
                 <p className="vault-no-results">
                   {search
-                    ? `No items match “${query.trim()}”.`
+                    ? uiText('vault.no_items_match', { query: query.trim() })
                     : kind === 'card'
-                      ? 'No payment cards yet.'
-                      : 'No logins yet.'}
+                      ? uiText('vault.no_payment_cards_yet')
+                      : uiText('vault.no_logins_yet')}
                 </p>
               )
             )}
