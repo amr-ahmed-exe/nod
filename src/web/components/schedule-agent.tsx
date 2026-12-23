@@ -7,8 +7,10 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { SearchPicker } from './search-picker';
 import { Notice } from './ui';
 import { Checkbox } from './check-controls';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
+  useInterfaceLanguage();
   const bots = useContext(ChatBots);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,7 +36,7 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
   return (
     <div className="work-model schedule-agent">
       <span className="work-model-label" id={`${id}-agent`}>
-        Runs as
+        {uiText('schedule.runs_as')}
       </span>
       <SearchPicker
         value={schedule.botId ?? ''}
@@ -42,16 +44,16 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
         disabled={busy}
         labelledBy={`${id}-agent`}
         options={[
-          { value: '', label: 'No bot' },
+          { value: '', label: uiText('schedule.no_bot') },
           ...bots.map((bot) => ({ value: bot.id, label: bot.name })),
         ]}
         labels={{
-          choose: 'Choose the bot this schedule runs as',
-          search: 'Search bots',
-          placeholder: 'Search bots',
-          clear: 'Clear bot search',
-          list: 'Bots',
-          empty: 'No matching bots',
+          choose: uiText('schedule.choose_bot'),
+          search: uiText('schedule.search_bots'),
+          placeholder: uiText('schedule.search_bots'),
+          clear: uiText('schedule.clear_bot_search'),
+          list: uiText('common.bots'),
+          empty: uiText('schedule.no_bots_match'),
         }}
       />
       {schedule.botId && !schedule.model && (
@@ -61,7 +63,7 @@ export function ScheduleAgent({ schedule }: { schedule: Schedule }) {
             disabled={busy}
             onCheckedChange={(checked) => void save(schedule.botId ?? null, checked)}
           />
-          Use the bot's model
+          {uiText('schedule.bot_model')}
         </label>
       )}
       {error && <Notice>{error}</Notice>}

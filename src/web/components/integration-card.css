@@ -56,6 +56,10 @@
   color: var(--color-text-secondary);
   font-size: 12px;
 }
+.integration-card-heading > h3,
+.integration-card-description {
+  text-align: match-parent;
+}
 .integration-card-actions {
   display: flex;
   align-items: center;

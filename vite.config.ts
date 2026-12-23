@@ -30,12 +30,17 @@ function startupAssets(): Plugin {
       const placeholder = '<template id="access"></template>';
       if (!access.source.includes(placeholder))
         this.error('The sign-in page has no form template.');
-      const { AccessTemplate } = await tsImport('./src/web/components/server-access.tsx', {
-        parentURL: import.meta.url,
-        tsconfig: join(import.meta.dirname, 'tsconfig.json'),
-      });
-      const { prelude } = await prerender(createElement(AccessTemplate));
-      const content = await new Response(prelude).text();
+      const { AccessTemplate, interfaceReady, showInterface } = await tsImport(
+        './src/web/components/server-access.tsx',
+        { parentURL: import.meta.url, tsconfig: join(import.meta.dirname, 'tsconfig.json') },
+      );
+      await interfaceReady;
+      let content = '';
+      for (const language of ['en', 'ar']) {
+        await showInterface(language);
+        const { prelude } = await prerender(createElement(AccessTemplate, { language }));
+        content += await new Response(prelude).text();
+      }
       access.source = access.source
         .replace('/theme-init.js', '/' + this.getFileName(theme))
         .replace(placeholder, () => content);
@@ -200,7 +205,7 @@ export default defineConfig({
             },
             {
               name: 'connections',
-              test: /[\\/](?:web[\\/]lib[\\/](?:model-quota|secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|model-failure|connect-row|action-menu)|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
+              test: /[\\/](?:web[\\/]lib[\\/](?:model-quota|secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|connect-row)|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
             },
             {
               name: 'preferences',

@@ -91,6 +91,7 @@ export function ApprovalFields({
 type Answer = (approved: boolean, label: string) => Promise<boolean | 'unavailable'>;
 
 function useApproval(approval: MessageApproval, disabled: boolean, onAnswer?: Answer) {
+  const language = useChatLanguage();
   const [answered, setAnswered] = useState<ApprovalState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -122,9 +123,9 @@ function useApproval(approval: MessageApproval, disabled: boolean, onAnswer?: An
       )
         message.focus({ preventScroll: true });
       if (!mounted.current) return;
-      if (sent === 'unavailable') setError('This can no longer be answered here.');
+      if (sent === 'unavailable') setError(chatText(language, 'card.gone'));
       else if (sent) setAnswered(approved ? 'working' : 'declined');
-      else setError('Your answer could not be sent. Try again.');
+      else setError(chatText(language, 'card.answer_failed'));
     } catch (cause) {
       if (mounted.current) setError(errorMessage(cause));
     } finally {
@@ -268,12 +269,18 @@ export function ApprovalChoiceCard({
               }}
             >
               <ChoiceBadge index={index} />
-              <ChoiceCopy label={stopping && index === 2 ? 'Stopping…' : label} />
+              <ChoiceCopy
+                label={stopping && index === 2 ? chatText(language, 'card.stopping') : label}
+              />
             </button>
           ))}
         </div>
       ) : (
-        <div className="choice-card-list" role="group" aria-label="Your answer">
+        <div
+          className="choice-card-list"
+          role="group"
+          aria-label={chatText(language, 'card.your_answer')}
+        >
           <div className="choice-card-row choice-card-chosen">
             {(ended || state !== 'expired') && <ChoiceBadge index={chosen} on />}
             <ChoiceCopy
@@ -378,8 +385,12 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
 }
 
 export function CodeRequestCard() {
+  const language = useChatLanguage();
   return (
-    <ActionCard label="Waiting for a security code" title="Card security code">
+    <ActionCard
+      label={chatText(language, 'card.code_waiting')}
+      title={chatText(language, 'card.code_title')}
+    >
       <div className="code-card-slots" aria-hidden="true">
         {Array.from({ length: 3 }, (_, index) => (
           <span key={index} />
@@ -387,7 +398,7 @@ export function CodeRequestCard() {
       </div>
       <p className="code-card-hint">
         <ArrowDown size={16} aria-hidden="true" />
-        Send the 3- or 4-digit code from your card by itself in the message box.
+        {chatText(language, 'card.code_hint')}
       </p>
     </ActionCard>
   );

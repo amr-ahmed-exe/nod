@@ -5,6 +5,7 @@ import { reviewCount, type Presentation } from '../../shared/presentation';
 import { useArtifactDrawer } from './artifact-context';
 import { ArrowUpRight, CalendarClock, ChevronDown, ExternalLink, Maximize2 } from './icons';
 import { Toggle, ToggleGroup } from './ui';
+import { chatText, useChatLanguage } from '../lib/chat-language';
 
 const priceLabel = /price|fare|cost|total|cena|preis|prix|precio|prezzo/i;
 
@@ -31,6 +32,7 @@ function VenuePhotos({
   name: string;
   action?: ReactNode;
 }) {
+  const language = useChatLanguage();
   const drawer = useArtifactDrawer();
   const [active, setActive] = useState(0);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
@@ -41,13 +43,13 @@ function VenuePhotos({
         {failed.has(photo.artifactId) ? (
           <div className="booking-photo-unavailable" role="status">
             <span>{photo.alt}</span>
-            <small>This photo is unavailable.</small>
+            <small>{chatText(language, 'present.photo_unavailable')}</small>
           </div>
         ) : (
           <button
             className="booking-photo"
             type="button"
-            aria-label={`Open photo of ${name}: ${photo.alt}`}
+            aria-label={chatText(language, 'present.open_photo', { name, alt: photo.alt })}
             onClick={(event) =>
               drawer.open(photo.artifactId, {
                 element: event.currentTarget,
@@ -73,7 +75,7 @@ function VenuePhotos({
       {photos.length > 1 && (
         <ToggleGroup
           className="booking-photo-picker"
-          aria-label={`Photos of ${name}`}
+          aria-label={chatText(language, 'present.photos_of', { name })}
           value={[String(active)]}
           onValueChange={([value]) => value && setActive(Number(value))}
         >
@@ -81,7 +83,10 @@ function VenuePhotos({
             <Toggle
               key={`${item.artifactId}-${index}`}
               value={String(index)}
-              aria-label={`Photo ${index + 1}: ${item.alt}`}
+              aria-label={chatText(language, 'present.photo_number', {
+                value1: index + 1,
+                alt: item.alt,
+              })}
             >
               {failed.has(item.artifactId) ? (
                 <span>{index + 1}</span>
@@ -102,6 +107,7 @@ function VenuePhotos({
 }
 
 function VenueCard({ venue, action }: { venue: Venue; action?: ReactNode }) {
+  const language = useChatLanguage();
   const [open, setOpen] = useState(false);
   const hasPhotos = Boolean(venue.photos?.length);
   const first = venue.facts.findIndex((fact) => priceLabel.test(fact.label));
@@ -111,10 +117,10 @@ function VenueCard({ venue, action }: { venue: Venue; action?: ReactNode }) {
   const more = rest.length > 0 || Boolean(venue.notes?.length) || Boolean(venue.rating);
   const host = venue.url ? hostOf(venue.url) : null;
   const labels = {
-    option: 'Not booked',
-    pending: 'Pending confirmation',
-    confirmed: 'Confirmed',
-    cancelled: 'Cancelled',
+    option: chatText(language, 'present.not_booked'),
+    pending: chatText(language, 'present.pending'),
+    confirmed: chatText(language, 'present.confirmed'),
+    cancelled: chatText(language, 'present.cancelled'),
   };
   return (
     <Collapsible.Root
@@ -169,7 +175,7 @@ function VenueCard({ venue, action }: { venue: Venue; action?: ReactNode }) {
             {venue.rating && <Rating rating={venue.rating} />}
             {venue.notes && venue.notes.length > 0 && (
               <div className="booking-notes">
-                <ul aria-label="Booking notes">
+                <ul aria-label={chatText(language, 'present.booking_notes')}>
                   {venue.notes.map((note, index) => (
                     <li key={index}>{note}</li>
                   ))}
@@ -191,15 +197,17 @@ function VenueCard({ venue, action }: { venue: Venue; action?: ReactNode }) {
                 >
                   {venue.status === 'option'
                     ? host
-                      ? `Check on ${host}`
-                      : 'Check on the site'
-                    : 'View booking'}
+                      ? chatText(language, 'present.check_on', { host })
+                      : chatText(language, 'present.check_site')
+                    : chatText(language, 'present.view_booking')}
                   <ArrowUpRight size={16} aria-hidden="true" />
                 </a>
               )}
               {more && (
                 <Collapsible.Trigger className="booking-more">
-                  {open ? 'Hide details' : 'See details'}
+                  {open
+                    ? chatText(language, 'present.hide_details')
+                    : chatText(language, 'present.see_details')}
                   <ChevronDown size={14} aria-hidden="true" />
                 </Collapsible.Trigger>
               )}

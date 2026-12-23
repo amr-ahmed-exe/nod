@@ -42,6 +42,7 @@ import { AudioPlayer, StickerPlayer } from './media-players';
 import { analyticsForCurrentSession, observeAnalyticsView } from '../lib/analytics';
 import { AttachmentVideo } from './attachment-video';
 import { usePresentations } from '../hooks/use-presentations';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const minimumWidth = 360;
 const minimumChat = 360;
@@ -152,6 +153,7 @@ const ArtifactView = memo(function ArtifactView({
   onDetail(detail: string): void;
   onSaved?(artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const [failed, setFailed] = useState(false);
   const fail = useCallback(() => setFailed(true), []);
   const kind = attachmentKind(item.mimeType ?? '', item.name);
@@ -178,7 +180,7 @@ const ArtifactView = memo(function ArtifactView({
         <SharedMessageCard item={item} />
       </div>
     );
-  if (!kind) return <PreviewUnavailable item={item} message="No preview for this file type" />;
+  if (!kind) return <PreviewUnavailable item={item} message={uiText('artifacts.no_preview')} />;
   if (kind === 'sticker')
     return (
       <div className="artifact-stage is-sticker">
@@ -263,7 +265,7 @@ export default function ArtifactDrawer({
   onSaved,
   visible = true,
   fullView = false,
-  besideLabel = 'Show chat',
+  besideLabel = uiText('artifacts.show_chat'),
 }: {
   visible?: boolean;
   fullView?: boolean;
@@ -274,6 +276,7 @@ export default function ArtifactDrawer({
   onClose(): void;
   onSaved?(previousId: string, artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const root = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const [pageWidth, setPageWidth] = useState(0);
@@ -510,7 +513,7 @@ export default function ArtifactDrawer({
       }
       setCopied(true);
     } catch (cause) {
-      setCopyError(`Could not copy. ${errorMessage(cause)} Select the text or download the file.`);
+      setCopyError(uiText('artifacts.copy_failed', { value1: errorMessage(cause) }));
     }
   }
   const meta = current.presentation
@@ -533,7 +536,7 @@ export default function ArtifactDrawer({
           className="artifact-drawer-resize"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize preview"
+          aria-label={uiText('artifacts.resize')}
           aria-valuemin={minimumWidth}
           aria-valuemax={Math.max(minimumWidth, pageWidth - reserve)}
           aria-valuenow={docked}
@@ -557,7 +560,11 @@ export default function ArtifactDrawer({
       )}
       <div className="artifact-drawer-panel">
         <header className="artifact-drawer-header">
-          <Tooltip content={current.presentation ? undefined : `Drag ${current.name}`}>
+          <Tooltip
+            content={
+              current.presentation ? undefined : uiText('artifacts.drag', { name: current.name })
+            }
+          >
             <span
               className="artifact-drawer-glyph"
               draggable={!current.presentation}
@@ -572,7 +579,7 @@ export default function ArtifactDrawer({
                 <Suspense fallback={<span>{current.name}</span>}>
                   <Select
                     className="artifact-drawer-picker"
-                    aria-label="Choose a file"
+                    aria-label={uiText('artifacts.choose_file')}
                     title={current.name}
                     options={items.map((item) => ({ value: item.id, label: item.name }))}
                     value={current.id}
@@ -591,13 +598,23 @@ export default function ArtifactDrawer({
             {modes && (
               <ToggleGroup
                 className="artifact-segmented"
-                aria-label="View"
+                aria-label={uiText('common.view')}
                 value={[mode]}
                 onValueChange={([value]) => value && setMode(value)}
               >
                 {(['preview', 'code'] as const).map((value) => (
-                  <Tooltip content={value === 'preview' ? 'Preview' : 'Code'} key={value}>
-                    <Toggle value={value} aria-label={value === 'preview' ? 'Preview' : 'Code'}>
+                  <Tooltip
+                    content={
+                      value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                    }
+                    key={value}
+                  >
+                    <Toggle
+                      value={value}
+                      aria-label={
+                        value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                      }
+                    >
                       {value === 'preview' ? <Eye size={16} /> : <CodeXml size={16} />}
                     </Toggle>
                   </Tooltip>
@@ -609,8 +626,8 @@ export default function ArtifactDrawer({
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label="Previous file"
-                  title="Previous file"
+                  aria-label={uiText('artifacts.previous_file')}
+                  title={uiText('artifacts.previous_file')}
                   shortcut="←"
                   disabled={index <= 0}
                   onClick={() => move(index - 1)}
@@ -623,8 +640,8 @@ export default function ArtifactDrawer({
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label="Next file"
-                  title="Next file"
+                  aria-label={uiText('artifacts.next_file')}
+                  title={uiText('artifacts.next_file')}
                   shortcut="→"
                   disabled={index >= items.length - 1}
                   onClick={() => move(index + 1)}
@@ -637,8 +654,8 @@ export default function ArtifactDrawer({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label={copied ? 'Copied' : 'Copy contents'}
-                title={copied ? 'Copied' : 'Copy contents'}
+                aria-label={copied ? uiText('common.copied') : uiText('artifacts.copy_contents')}
+                title={copied ? uiText('common.copied') : uiText('artifacts.copy_contents')}
                 onClick={() => void copy()}
               >
                 {copied ? <Check size={16} /> : <Copy size={16} />}
@@ -651,9 +668,9 @@ export default function ArtifactDrawer({
                 variant="ghost"
                 size="icon"
                 className="artifact-drawer-expand"
-                aria-label={expanded ? besideLabel : 'Full width'}
+                aria-label={expanded ? besideLabel : uiText('artifacts.full_width')}
                 aria-pressed={expanded}
-                title={expanded ? besideLabel : 'Full width'}
+                title={expanded ? besideLabel : uiText('artifacts.full_width')}
                 onClick={() => setExpanded((value) => !value)}
               >
                 {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -662,8 +679,8 @@ export default function ArtifactDrawer({
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Close preview"
-              title="Close"
+              aria-label={uiText('artifacts.close_preview')}
+              title={uiText('common.close')}
               shortcut="Esc"
               onClick={close}
             >

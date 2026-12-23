@@ -9,6 +9,7 @@ import { ArtifactDrawerContext } from './artifact-context';
 import { Button } from './ui';
 import type { Artifact } from '../../shared/contracts';
 import type { AttachmentTrigger, ImagePreview } from './attachment-images';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function restoreAttachmentFocus(trigger: AttachmentTrigger | null) {
   if (!trigger?.element.isConnected) return;
@@ -44,6 +45,7 @@ export function ArtifactWorkspace({
   aside?: ReactNode;
   onArtifactSaved?(previousId: string, artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const [state, setState] = useState<{ id: string; source?: 'drafts' } | null>(null);
   const [drafts, setDrafts] = useState<ImagePreview[]>([]);
   const [savedItems, setSavedItems] = useState<
@@ -106,7 +108,7 @@ export function ArtifactWorkspace({
         if (active) setDrawer(() => module.default);
       },
       (cause) => {
-        if (active) setFailure(`Nod could not load the file preview. ${errorMessage(cause)}`);
+        if (active) setFailure(uiText('artifacts.preview_failed', { value1: errorMessage(cause) }));
       },
     );
     return () => {
@@ -181,7 +183,7 @@ export function ArtifactWorkspace({
                 <PreviewLoading />
               )}
               <Button variant="outline" autoFocus onClick={close}>
-                Close preview
+                {uiText('artifacts.close_preview')}
               </Button>
             </div>
           </aside>

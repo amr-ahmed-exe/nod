@@ -1,17 +1,34 @@
 import { formatClockTime, formatDateTime, type DateFormat } from './date-format';
-import {
-  scheduleLabel as sharedScheduleLabel,
-  type ScheduleFrequency,
-} from '../../shared/schedule-timing';
+import { readSchedule, type ScheduleFrequency } from '../../shared/schedule-timing';
+import { currentInterfaceLanguage, uiText } from './chat-language';
 
-export {
-  readSchedule,
-  scheduleWeekDays,
-  type ScheduleFrequency,
-} from '../../shared/schedule-timing';
+export { readSchedule, type ScheduleFrequency } from '../../shared/schedule-timing';
 
-export const newPlanPrompt =
-  'Help me create a schedule. Ask me one question at a time to work out what to do and when.';
+export function weekdayName(day: number) {
+  return new Intl.DateTimeFormat(currentInterfaceLanguage(), {
+    weekday: 'long',
+    timeZone: 'UTC',
+  }).format(Date.UTC(2023, 0, 1 + day));
+}
+
+function joinWords(values: string[]) {
+  const language = currentInterfaceLanguage() === 'ar' ? 'ar' : 'en-GB';
+  return new Intl.ListFormat(language, { type: 'conjunction' }).format(values);
+}
+
+function weekdayLabel(weekday: string) {
+  if (weekday === '*') return uiText('common.every_2');
+  if (weekday === '1-5') return uiText('schedule.every_weekday');
+  if (!/^[0-7](,[0-7])*$/.test(weekday)) return undefined;
+  const values = [...new Set(weekday.split(',').map((value) => Number(value) % 7))].sort(
+    (a, b) => ((a + 6) % 7) - ((b + 6) % 7),
+  );
+  if (values.length === 2 && values.includes(0) && values.includes(6))
+    return uiText('schedule.every_weekend');
+  return uiText('schedule.every_day_named', { days: joinWords(values.map(weekdayName)) });
+}
+
+export const newPlanPrompt = () => uiText('schedule.new_prompt');
 
 export function scheduleExpression(
   frequency: ScheduleFrequency,
@@ -21,14 +38,15 @@ export function scheduleExpression(
 ) {
   if (frequency === 'custom') {
     if (original) return original;
-    throw new Error('Choose how often this schedule repeats.');
+    throw new Error(uiText('schedule.choose_frequency'));
   }
   const match = /^(\d{2}):(\d{2})$/.exec(time);
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59)
-    throw new Error('Choose a valid time.');
-  if (frequency === 'weekly' && !/^[0-6]$/.test(day)) throw new Error('Choose a day of the week.');
+    throw new Error(uiText('schedule.choose_time'));
+  if (frequency === 'weekly' && !/^[0-6]$/.test(day))
+    throw new Error(uiText('schedule.choose_weekday'));
   if (frequency === 'monthly' && !/^([1-9]|[12]\d|3[01])$/.test(day))
-    throw new Error('Choose a day of the month.');
+    throw new Error(uiText('schedule.choose_monthday'));
   const weekday =
     frequency === 'weekly'
       ? day
@@ -41,7 +59,58 @@ export function scheduleExpression(
 }
 
 export function scheduleLabel(cron: string, format?: DateFormat) {
-  return sharedScheduleLabel(cron, (time) => formatClockTime(time, format));
+  const clock = (time: string) => formatClockTime(time, format);
+  const value = readSchedule(cron);
+  if (value.frequency !== 'custom') {
+    const frequency =
+      value.frequency === 'daily'
+        ? uiText('common.every_2')
+        : value.frequency === 'weekdays'
+          ? uiText('schedule.every_weekday')
+          : value.frequency === 'weekends'
+            ? uiText('schedule.every_weekend')
+            : value.frequency === 'monthly'
+              ? uiText(
+                  Number(value.day) > 28 ? 'schedule.monthly_long' : 'schedule.monthly_every',
+                  { day: value.day },
+                )
+              : uiText('schedule.every_day_named', { days: weekdayName(Number(value.day)) });
+    return uiText('schedule.at', { frequency, time: clock(value.time) });
+  }
+  const custom = () => uiText('schedule.custom');
+  const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 5) return custom();
+  const [minute, hour, day, month, weekday] = fields;
+  const days = weekdayLabel(weekday);
+  if (
+    day === '*' &&
+    month === '*' &&
+    days &&
+    /^\d{1,2}$/.test(minute) &&
+    Number(minute) < 60 &&
+    /^\d{1,2}(,\d{1,2})+$/.test(hour) &&
+    hour.split(',').every((value) => Number(value) < 24)
+  ) {
+    const times = [...new Set(hour.split(',').map(Number))]
+      .sort((a, b) => a - b)
+      .map((value) => clock(`${String(value).padStart(2, '0')}:${minute.padStart(2, '0')}`));
+    return uiText('schedule.at', { frequency: days, time: joinWords(times) });
+  }
+  if (day === '*' && month === '*' && weekday === '*') {
+    if (hour === '*') {
+      const interval = minute === '*' ? 1 : Number(/^\*\/(\d{1,2})$/.exec(minute)?.[1]);
+      if (interval > 0 && interval < 60 && 60 % interval === 0)
+        return uiText('schedule.every_minutes', { count: interval });
+      if (/^\d{1,2}$/.test(minute) && Number(minute) < 60)
+        return Number(minute) === 0
+          ? uiText('ideas.every_hour')
+          : uiText('schedule.hourly_at', { minute: minute.padStart(2, '0') });
+    }
+    const interval = Number(/^\*\/(\d{1,2})$/.exec(hour)?.[1]);
+    if (minute === '0' && interval > 0 && interval < 24 && 24 % interval === 0)
+      return uiText('schedule.every_hours', { count: interval });
+  }
+  return custom();
 }
 
 export function scheduleLocalTime(value: string, timeZone: string) {
@@ -64,11 +133,11 @@ export function scheduleLocalTime(value: string, timeZone: string) {
 
 export function scheduleRunAt(date: string, time: string, timeZone: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time))
-    throw new Error('Choose a date and time.');
+    throw new Error(uiText('schedule.choose_date_time'));
   const wallTime = `${date}T${time}:00.000Z`;
   const reference = Date.parse(wallTime);
   if (!Number.isFinite(reference) || new Date(reference).toISOString() !== wallTime)
-    throw new Error('Choose a valid date and time.');
+    throw new Error(uiText('schedule.valid_date_time'));
   const offsets = new Set<number>();
   for (const hours of [-36, 0, 36]) {
     const instant = reference + hours * 3_600_000;
@@ -83,9 +152,7 @@ export function scheduleRunAt(date: string, time: string, timeZone: string) {
     });
   if (matches.length !== 1)
     throw new Error(
-      matches.length
-        ? 'This time occurs twice because the clocks change. Choose another time.'
-        : 'This time does not exist because the clocks change. Choose another time.',
+      matches.length ? uiText('schedule.time_twice') : uiText('schedule.time_missing'),
     );
   return matches[0];
 }
@@ -95,6 +162,6 @@ export function scheduleDate(value: string, timeZone: string, format?: DateForma
     if (!Number.isFinite(Date.parse(value))) throw new Error();
     return formatDateTime(value, format, { timeZone });
   } catch {
-    return 'Time unavailable';
+    return uiText('schedule.time_unavailable');
   }
 }

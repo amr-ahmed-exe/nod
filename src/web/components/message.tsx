@@ -11,7 +11,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import { parseClayAvatar } from '../../shared/clay-avatar';
 import { TaskMark } from './task-mark';
@@ -31,13 +30,13 @@ import type { Activity, Message, Schedule } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { describeModelFailure, modelFailureAlternative } from '../lib/model-quota';
-import { ModelFailureCard, type ModelRecovery } from './model-failure';
+import type { ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
 import { ModelNoteLine, ReceiptLine } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
-import { ActionMenuItem, ActionMenuPopup, focusMenuItem, useActionMenu } from './action-menu';
+import { deferred } from '../lib/deferred';
 import { errorMessage, post } from '../lib/api';
 import {
   analyticsForCurrentSession,
@@ -77,7 +76,6 @@ const BrowserHandoff = lazy(() =>
 import { AudioPlayer } from './media-players';
 import { ChoiceAnswer } from './choice';
 import type { AnswerChoicesProps } from './answer-choices';
-import { ApprovalCard, ApprovalChoiceCard, ApprovalFields, CodeRequestCard } from './action-card';
 import {
   MessageExternalLink,
   MessageLinkTooltip,
@@ -89,7 +87,7 @@ import { CardPickContext, type CardPick } from './card-pick-context';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
 import { MessageAgent } from './chat-room';
-import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import { uiText, useInterfaceLanguage, useChatLanguage } from '../lib/chat-language';
 
 const Choices = lazy(() => {
   useInterfaceLanguage();
@@ -202,6 +200,11 @@ function CopyBlock({ children, table = false }: { children: React.ReactNode; tab
 }
 
 const ReactionPicker = lazy(() => import('./emoji-picker'));
+const messageMenu = deferred(() => import('./message-menu'));
+const actionCards = deferred(() => import('./action-card'));
+const failureCards = deferred(() => import('./model-failure'));
+export const preloadMessageParts = () =>
+  Promise.all([messageMenu.preload(), actionCards.preload(), failureCards.preload()]);
 const analyticsReactions: Record<string, ReactionAnalytics['reaction']> = {
   '👍': 'thumbs_up',
   '❤️': 'heart',
@@ -489,6 +492,7 @@ function FormattedMessage({
   children: ReactNode;
 }) {
   useInterfaceLanguage();
+  useChatLanguage();
   const preview = useMessageLinkPreview();
   const telegramUrl = useTelegramChatUrl(text);
   const raw = useHtmlPlugin(text.includes('<'));
@@ -733,6 +737,9 @@ export const MessageBubble = memo(function MessageBubble({
     !streaming &&
     message.answerChoices &&
     (message.presentation?.type === 'items' || message.presentation?.type === 'compare'),
+  );
+  const Cards = actionCards.useDeferred(Boolean(message.approval || codeRequest), (cause) =>
+    setError(errorMessage(cause)),
   );
   const card =
     message.role !== 'assistant' || streaming
@@ -1043,6 +1050,11 @@ export const MessageBubble = memo(function MessageBubble({
     window.addEventListener('blur', cancelHold);
   }, [cancelHold]);
   const [menuMounted, setMenuMounted] = useState(false);
+  const Menu = messageMenu.useDeferred(menuMounted, (cause) => {
+    setMenuMounted(false);
+    setPanel(null);
+    setError(errorMessage(cause));
+  });
   function openMenu(point?: { x: number; y: number }) {
     cancelHold();
     const body = messageBody.current;
@@ -1056,9 +1068,8 @@ export const MessageBubble = memo(function MessageBubble({
         getComputedStyle(body!).getPropertyValue('--compact-message-actions').trim() === '1',
     });
   }
-  function openReactions(fromMenu: boolean, keyboard: boolean) {
+  function openReactions(fromMenu: boolean, keyboard: boolean, menuBox?: DOMRect) {
     const body = messageBody.current;
-    const menuBox = menu.popup.ref.current?.getBoundingClientRect();
     switchingPanel.current = fromMenu;
     reactionFocus.current = fromMenu ? menuTrigger.current : pickerTrigger.current;
     setPanel({
@@ -1072,16 +1083,6 @@ export const MessageBubble = memo(function MessageBubble({
           : undefined,
     });
   }
-  const menu = useActionMenu({
-    open: panel?.kind === 'menu',
-    onOpenChange(next) {
-      if (!next) setPanel((current) => (current?.kind === 'menu' ? null : current));
-    },
-    control: () => menuTrigger.current,
-    restoreFocus: () => !switchingPanel.current,
-    onOpened: (popup) =>
-      focusMenuItem(popup.querySelector<HTMLElement>('[role^="menuitem"]:not([data-disabled])')),
-  });
   const agentReaction =
     message.role === 'user'
       ? reactionEmoji(message.reactions?.find((item) => item.actor === 'assistant')?.reaction ?? '')
@@ -1183,6 +1184,9 @@ export const MessageBubble = memo(function MessageBubble({
     !run && message.role === 'assistant' && message.streamId?.startsWith('model-failure:')
       ? describeModelFailure(message.text)
       : undefined;
+  const Failure = failureCards.useDeferred(Boolean(modelFailure), (cause) =>
+    setError(errorMessage(cause)),
+  );
   const unexpectedError =
     !run &&
     message.role === 'assistant' &&
@@ -1250,8 +1254,8 @@ export const MessageBubble = memo(function MessageBubble({
             <ScheduleRunTrack run={run} />
           </Suspense>
         )}
-        {modelFailure && (
-          <ModelFailureCard
+        {modelFailure && Failure && (
+          <Failure.ModelFailureCard
             failure={modelFailure}
             alternative={
               modelRecovery?.alternative ? undefined : modelFailureAlternative(message.text)
@@ -1354,15 +1358,19 @@ export const MessageBubble = memo(function MessageBubble({
                 <MessageAttachments attachments={message.attachments} />
               )}
               {card === 'approval' ? (
-                <ApprovalChoiceCard
-                  approval={message.approval!}
-                  disabled={answersDisabled}
-                  onAnswer={onApprove}
-                  onStopTask={onStopTask}
-                  taskStopped={taskStopped}
-                >
-                  {cardTitle}
-                </ApprovalChoiceCard>
+                Cards ? (
+                  <Cards.ApprovalChoiceCard
+                    approval={message.approval!}
+                    disabled={answersDisabled}
+                    onAnswer={onApprove}
+                    onStopTask={onStopTask}
+                    taskStopped={taskStopped}
+                  >
+                    {cardTitle}
+                  </Cards.ApprovalChoiceCard>
+                ) : (
+                  cardTitle
+                )
               ) : card === 'choices' ? (
                 <AnswerChoices
                   key={message.id}
@@ -1654,16 +1662,22 @@ export const MessageBubble = memo(function MessageBubble({
               />
             </CardPickContext.Provider>
           )}
-        {message.role === 'assistant' && !streaming && message.approval?.fields && (
-          <ApprovalCard approval={message.approval} disabled={answersDisabled} onAnswer={onApprove}>
-            <ApprovalFields
+        {message.role === 'assistant' && !streaming && message.approval?.fields && Cards && (
+          <Cards.ApprovalCard
+            approval={message.approval}
+            disabled={answersDisabled}
+            onAnswer={onApprove}
+          >
+            <Cards.ApprovalFields
               fields={message.approval.fields}
               body={message.approval.body}
               bodyCut={message.approval.bodyCut}
             />
-          </ApprovalCard>
+          </Cards.ApprovalCard>
         )}
-        {message.role === 'assistant' && !streaming && codeRequest && <CodeRequestCard />}
+        {message.role === 'assistant' && !streaming && codeRequest && Cards && (
+          <Cards.CodeRequestCard />
+        )}
         {quote &&
           onReply &&
           createPortal(
@@ -1689,51 +1703,24 @@ export const MessageBubble = memo(function MessageBubble({
           </span>
         )}
       </div>
-      {canOpenMenu && menuMounted && (
-        <Menu.Root {...menu.root}>
-          <ActionMenuPopup
-            menu={menu}
-            label={uiText('common.message_5')}
-            className="chat-message-menu"
-            anchor={(panel?.kind === 'menu' && panel.anchor) || menuTrigger}
-            align="start"
-            sideOffset={0}
-          >
-            {onReply && (
-              <ActionMenuItem onClick={() => reply('context_menu')}>
-                <CornerUpLeft size={16} aria-hidden="true" />
-                {uiText('common.reply')}
-              </ActionMenuItem>
-            )}
-            {message.role === 'assistant' && (
-              <ActionMenuItem
-                disabled={reacting}
-                onClick={(event) => openReactions(true, event.detail === 0)}
-              >
-                <SmilePlus size={16} aria-hidden="true" />
-                {uiText('common.react')}
-              </ActionMenuItem>
-            )}
-            {canCopy && (
-              <>
-                <ActionMenuItem onClick={() => void copy('context_menu')}>
-                  {copied ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  {uiText('common.copy')}
-                </ActionMenuItem>
-                {!(panel?.kind === 'menu' && panel.compact) && (
-                  <ActionMenuItem onClick={() => void copy('context_menu', true)}>
-                    <Copy size={16} aria-hidden="true" />
-                    {uiText('common.copy_5')}
-                  </ActionMenuItem>
-                )}
-              </>
-            )}
-          </ActionMenuPopup>
-        </Menu.Root>
+      {canOpenMenu && menuMounted && Menu && (
+        <Menu.MessageMenu
+          open={panel?.kind === 'menu'}
+          compact={panel?.kind === 'menu' && Boolean(panel.compact)}
+          anchor={(panel?.kind === 'menu' && panel.anchor) || menuTrigger}
+          control={() => menuTrigger.current}
+          restoreFocus={() => !switchingPanel.current}
+          onClose={() => setPanel((current) => (current?.kind === 'menu' ? null : current))}
+          onReply={onReply && (() => reply('context_menu'))}
+          onReact={
+            message.role === 'assistant'
+              ? (keyboard, box) => openReactions(true, keyboard, box)
+              : undefined
+          }
+          onCopy={canCopy ? (markdown) => void copy('context_menu', markdown) : undefined}
+          reacting={reacting}
+          copied={Boolean(copied)}
+        />
       )}
     </article>
   );

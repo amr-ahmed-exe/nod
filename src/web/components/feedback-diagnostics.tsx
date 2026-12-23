@@ -6,6 +6,7 @@ import { integrationMetadata } from '../../shared/integrations';
 import { Checkbox } from './check-controls';
 import { Button } from './ui';
 import { Tabs } from './tabs';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type ReportRecord = Record<string, unknown>;
 
@@ -40,23 +41,27 @@ export function feedbackReportData(content: string) {
 }
 
 function Status({ value }: { value: unknown }) {
+  useInterfaceLanguage();
   const status = typeof value === 'string' || typeof value === 'number' ? String(value) : 'unknown';
   return (
     <span className="feedback-diagnostics-status" data-status={status}>
-      {status === 'succeeded' ? 'Completed' : label(status, 'Unknown')}
+      {status === 'succeeded'
+        ? uiText('diagnostics.completed')
+        : label(status, uiText('diagnostics.unknown'))}
     </span>
   );
 }
 
 function ReportValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
-  if (value === null || value === undefined) return <span>Not recorded</span>;
-  if (typeof value === 'boolean') return <span>{value ? 'Yes' : 'No'}</span>;
+  useInterfaceLanguage();
+  if (value === null || value === undefined)
+    return <span>{uiText('diagnostics.not_recorded')}</span>;
+  if (typeof value === 'boolean')
+    return <span>{value ? uiText('diagnostics.yes') : uiText('diagnostics.no')}</span>;
   if (typeof value !== 'object')
     return <span className="feedback-diagnostics-value">{String(value)}</span>;
   if (depth >= 6)
-    return (
-      <span className="feedback-diagnostics-empty">See the full report for nested details.</span>
-    );
+    return <span className="feedback-diagnostics-empty">{uiText('diagnostics.see_full')}</span>;
   if (Array.isArray(value))
     return value.length ? (
       <ul className="feedback-diagnostics-values">
@@ -67,14 +72,14 @@ function ReportValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
         ))}
       </ul>
     ) : (
-      <span>None</span>
+      <span>{uiText('common.none')}</span>
     );
   const fields = Object.entries(value);
   return fields.length ? (
     <dl className="feedback-diagnostics-fields">
       {fields.map(([name, item]) => (
         <div key={name}>
-          <dt>{label(name, 'Detail')}</dt>
+          <dt>{label(name, uiText('diagnostics.detail'))}</dt>
           <dd>
             <ReportValue value={item} depth={depth + 1} />
           </dd>
@@ -82,7 +87,7 @@ function ReportValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
       ))}
     </dl>
   ) : (
-    <span>No details</span>
+    <span>{uiText('diagnostics.no_details')}</span>
   );
 }
 
@@ -149,6 +154,7 @@ function ReportEntry({
   status?: unknown;
   entry: unknown;
 }) {
+  useInterfaceLanguage();
   const details = reportDetails(entry);
   const Container = details.length ? 'details' : 'div';
   const Heading = details.length ? 'summary' : 'div';
@@ -168,12 +174,12 @@ function ReportEntry({
             <section key={name}>
               <h4>
                 {name === 'output' || name === 'result'
-                  ? 'Result'
+                  ? uiText('diagnostics.result')
                   : name === 'prompt'
-                    ? 'Request'
+                    ? uiText('diagnostics.request')
                     : name === 'durationMs'
-                      ? 'Duration'
-                      : label(name, 'Details')}
+                      ? uiText('diagnostics.duration')
+                      : label(name, uiText('common.details'))}
               </h4>
               <ReportValue
                 value={
@@ -191,6 +197,11 @@ function ReportEntry({
 }
 
 const reportTabs = ['Chat', 'Activity', 'Connections'] as const;
+const reportTabKeys = {
+  Chat: 'common.chat',
+  Activity: 'common.activity',
+  Connections: 'common.connections',
+};
 
 export function FeedbackDiagnostics({
   included,
@@ -213,6 +224,7 @@ export function FeedbackDiagnostics({
   onReview(): void;
   onRefresh(): void;
 }) {
+  useInterfaceLanguage();
   const previewId = useId();
   const [tab, setTab] = useState<(typeof reportTabs)[number]>('Chat');
   const data = useMemo(() => (report ? feedbackReportData(report.content) : null), [report]);
@@ -252,11 +264,15 @@ export function FeedbackDiagnostics({
   }
 
   return (
-    <section className="feedback-diagnostics" aria-label="Diagnostic report" data-analytics-private>
+    <section
+      className="feedback-diagnostics"
+      aria-label={uiText('diagnostics.title')}
+      data-analytics-private
+    >
       <div className="feedback-diagnostics-heading">
         <label>
           <Checkbox checked={included} disabled={frozen} onCheckedChange={onToggleIncluded} />
-          <span>Include diagnostic report</span>
+          <span>{uiText('diagnostics.include')}</span>
         </label>
         {included && (
           <Button
@@ -269,12 +285,16 @@ export function FeedbackDiagnostics({
             aria-expanded={!!(preview && data)}
             aria-controls={preview && data ? previewId : undefined}
           >
-            {loading ? 'Preparing…' : preview ? 'Hide' : 'Review'}
+            {loading
+              ? uiText('diagnostics.preparing')
+              : preview
+                ? uiText('common.hide')
+                : uiText('diagnostics.review')}
             <ChevronDown size={14} aria-hidden="true" />
           </Button>
         )}
       </div>
-      <p className="feedback-diagnostics-disclosure">Data is anonymized before sending.</p>
+      <p className="feedback-diagnostics-disclosure">{uiText('diagnostics.anonymized')}</p>
       {included && error && (
         <div className="feedback-diagnostics-error" role="alert">
           <span>{error}</span>
@@ -285,7 +305,7 @@ export function FeedbackDiagnostics({
             disabled={loading || frozen}
             onClick={onRefresh}
           >
-            Try again
+            {uiText('common.try')}
           </Button>
           <Button
             type="button"
@@ -294,7 +314,7 @@ export function FeedbackDiagnostics({
             disabled={frozen}
             onClick={onToggleIncluded}
           >
-            Continue without report
+            {uiText('diagnostics.continue_without')}
           </Button>
         </div>
       )}
@@ -307,16 +327,16 @@ export function FeedbackDiagnostics({
                 panelId={`${previewId}-content`}
                 className="feedback-diagnostics-tabs"
                 variant="underline"
-                label="Report sections"
+                label={uiText('diagnostics.sections')}
                 value={tab}
-                items={reportTabs.map((value) => ({ value, label: value }))}
+                items={reportTabs.map((value) => ({ value, label: uiText(reportTabKeys[value]) }))}
                 onValueChange={setTab}
               />
               {(unavailable || coverage?.redaction === 'unavailable') && (
                 <p className="feedback-diagnostics-snapshot">
                   {coverage?.redaction === 'unavailable'
-                    ? 'Message content and logs were omitted because redaction was unavailable.'
-                    : 'Some diagnostics are unavailable.'}
+                    ? uiText('diagnostics.redaction_off')
+                    : uiText('diagnostics.some_missing')}
                 </p>
               )}
               <div
@@ -337,19 +357,21 @@ export function FeedbackDiagnostics({
                       >
                         <strong>
                           {message.role === 'assistant'
-                            ? 'Nod'
+                            ? uiText('diagnostics.nod')
                             : message.role === 'user'
-                              ? 'You'
-                              : label(message.role, 'Message')}
+                              ? uiText('diagnostics.you')
+                              : label(message.role, uiText('diagnostics.message'))}
                         </strong>
                         <p>
-                          {typeof message.text === 'string' ? message.text : '[content omitted]'}
+                          {typeof message.text === 'string'
+                            ? message.text
+                            : uiText('diagnostics.omitted')}
                         </p>
                       </div>
                     ))}
                     {!messages.length && (
                       <p className="feedback-diagnostics-empty">
-                        No message content in this report.
+                        {uiText('diagnostics.no_messages')}
                       </p>
                     )}
                   </div>
@@ -358,11 +380,14 @@ export function FeedbackDiagnostics({
                   <div className="feedback-diagnostics-groups">
                     {!!turns.length && (
                       <section>
-                        <h3>Requests</h3>
+                        <h3>{uiText('diagnostics.requests')}</h3>
                         {turns.map((turn, index) => (
                           <ReportEntry
                             key={index}
-                            title={label(turn.source ?? turn.channel, 'Request')}
+                            title={label(
+                              turn.source ?? turn.channel,
+                              uiText('diagnostics.request'),
+                            )}
                             description={turn.error}
                             status={turn.status}
                             entry={turn}
@@ -372,7 +397,7 @@ export function FeedbackDiagnostics({
                     )}
                     {!!logs.length && (
                       <section>
-                        <h3>Tools and logs</h3>
+                        <h3>{uiText('diagnostics.tools_logs')}</h3>
                         {logs.map((entry, index) => {
                           const details = record(entry.data) ?? entry;
                           return (
@@ -380,7 +405,10 @@ export function FeedbackDiagnostics({
                               key={index}
                               title={label(
                                 details.tool,
-                                label(details.event, label(entry.event, 'App error')),
+                                label(
+                                  details.event,
+                                  label(entry.event, uiText('diagnostics.app_error')),
+                                ),
                               )}
                               description={details.message ?? record(details.error)?.message}
                               status={
@@ -399,12 +427,15 @@ export function FeedbackDiagnostics({
                     )}
                     {!!execution.length && (
                       <section>
-                        <h3>Agent activity</h3>
+                        <h3>{uiText('diagnostics.agent_activity')}</h3>
                         {execution.map((entry, index) => (
                           <ReportEntry
                             key={index}
-                            title={label(entry.tool, 'Agent')}
-                            description={label(entry.type ?? entry.event, 'Activity')}
+                            title={label(entry.tool, uiText('diagnostics.agent'))}
+                            description={label(
+                              entry.type ?? entry.event,
+                              uiText('common.activity'),
+                            )}
                             entry={entry}
                           />
                         ))}
@@ -412,23 +443,31 @@ export function FeedbackDiagnostics({
                     )}
                     {!!activity.length && (
                       <section>
-                        <h3>App activity</h3>
+                        <h3>{uiText('diagnostics.app_activity')}</h3>
                         {activity.map((entry, index) => {
                           const properties = entry.properties;
                           const context = label(
                             properties.app,
-                            label(properties.area, label(properties.provider, 'App')),
+                            label(
+                              properties.area,
+                              label(properties.provider, uiText('common.app')),
+                            ),
                           );
                           const title =
                             entry.event === 'screen'
-                              ? `Opened ${label(String(properties.screen ?? '').slice(1), 'Chat')}`
+                              ? uiText('diagnostics.opened', {
+                                  value1: label(
+                                    String(properties.screen ?? '').slice(1),
+                                    uiText('common.chat'),
+                                  ),
+                                })
                               : entry.event === 'request_failed'
-                                ? `${context} request failed`
+                                ? uiText('diagnostics.request_failed', { context })
                                 : entry.event === 'ui_error'
-                                  ? `${context} error`
+                                  ? uiText('diagnostics.context_error', { context })
                                   : entry.event === 'service_used'
-                                    ? `${context} action`
-                                    : `${context} connection`;
+                                    ? uiText('diagnostics.context_action', { context })
+                                    : uiText('diagnostics.context_connection', { context });
                           return (
                             <ReportEntry
                               key={index}
@@ -442,7 +481,7 @@ export function FeedbackDiagnostics({
                     )}
                     {!turns.length && !logs.length && !execution.length && !activity.length && (
                       <p className="feedback-diagnostics-empty">
-                        No recent activity in this report.
+                        {uiText('diagnostics.no_activity')}
                       </p>
                     )}
                   </div>
@@ -455,14 +494,19 @@ export function FeedbackDiagnostics({
                         title={
                           typeof connection.app === 'string'
                             ? integrationMetadata(connection.app).name
-                            : label(connection.provider, label(connection.method, 'Connection'))
+                            : label(
+                                connection.provider,
+                                label(connection.method, uiText('diagnostics.connection')),
+                              )
                         }
                         status={connection.status}
                         entry={connection}
                       />
                     ))}
                     {!connections.length && (
-                      <p className="feedback-diagnostics-empty">No connections in this report.</p>
+                      <p className="feedback-diagnostics-empty">
+                        {uiText('diagnostics.no_connections')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -471,27 +515,29 @@ export function FeedbackDiagnostics({
                 <details className="feedback-diagnostics-full">
                   <summary>
                     <Code size={16} />
-                    <span>Full report</span>
+                    <span>{uiText('diagnostics.full')}</span>
                     <ChevronDown size={14} />
                   </summary>
-                  <pre aria-label="Full diagnostic report">{JSON.stringify(data, null, 2)}</pre>
+                  <pre aria-label={uiText('diagnostics.full_label')}>
+                    {JSON.stringify(data, null, 2)}
+                  </pre>
                 </details>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   className="feedback-diagnostics-download"
-                  aria-label="Download report"
-                  title="Download report"
+                  aria-label={uiText('diagnostics.download_label')}
+                  title={uiText('diagnostics.download_label')}
                   onClick={download}
                 >
-                  <Download size={16} /> <span>Download</span>
+                  <Download size={16} /> <span>{uiText('common.download')}</span>
                 </Button>
               </div>
             </>
           ) : (
             <p className="feedback-diagnostics-snapshot" role="alert">
-              This report cannot be shared safely. Refresh it or continue without a report.
+              {uiText('diagnostics.unsafe')}
             </p>
           )}
         </div>

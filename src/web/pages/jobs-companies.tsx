@@ -25,6 +25,7 @@ import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
 import { PostingCard } from './jobs-postings';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
 type Limits = JobCompaniesView['limits'];
@@ -38,110 +39,179 @@ export function refreshCompanies() {
 }
 
 const filterLabels: Record<JobCompanyFilter, string> = {
-  all: 'All',
-  waiting: 'Waiting for an accept',
-  to_ask: 'Accepted, not asked yet',
-  asked: 'Asked, no reply',
-  replied: 'Replied',
-  next_wave: 'Next wave',
-  no_luck: 'No luck',
+  get all() {
+    return uiText('common.all');
+  },
+  get waiting() {
+    return uiText('jobs.waiting_accept');
+  },
+  get to_ask() {
+    return uiText('jobs.to_ask');
+  },
+  get asked() {
+    return uiText('jobs.asked_no_reply');
+  },
+  get replied() {
+    return uiText('jobs.replied');
+  },
+  get next_wave() {
+    return uiText('jobs.next_wave');
+  },
+  get no_luck() {
+    return uiText('jobs.no_luck');
+  },
 };
 const emptyText: Record<JobCompanyFilter, string> = {
-  all: 'No companies yet. They appear with the postings Nod finds and the people you tell Nod you invited.',
-  waiting: 'Nobody you invited is waiting to accept.',
-  to_ask: 'Nobody who accepted is waiting for your referral request.',
-  asked: 'Nobody you asked is waiting to reply.',
-  replied: 'No replies yet, from people you asked or from companies by email.',
-  next_wave: 'No company is ready for its next wave of invites.',
-  no_luck: 'No company counts as no luck.',
+  get all() {
+    return uiText('jobs.empty_all');
+  },
+  get waiting() {
+    return uiText('jobs.empty_waiting');
+  },
+  get to_ask() {
+    return uiText('jobs.empty_to_ask');
+  },
+  get asked() {
+    return uiText('jobs.empty_asked');
+  },
+  get replied() {
+    return uiText('jobs.empty_replied');
+  },
+  get next_wave() {
+    return uiText('jobs.empty_next_wave');
+  },
+  get no_luck() {
+    return uiText('jobs.empty_no_luck');
+  },
 };
 const statusLabels: Record<JobPersonStatus, string> = {
-  invited: 'Invited',
-  accepted: 'Accepted',
-  asked: 'Asked',
-  replied: 'Replied',
-  referred: 'Referred',
-  declined: 'Declined',
+  get invited() {
+    return uiText('jobs.invited');
+  },
+  get accepted() {
+    return uiText('jobs.accepted');
+  },
+  get asked() {
+    return uiText('jobs.asked');
+  },
+  get replied() {
+    return uiText('jobs.replied');
+  },
+  get referred() {
+    return uiText('jobs.referred');
+  },
+  get declined() {
+    return uiText('jobs.declined');
+  },
 };
 
 const draftStateLabels: Record<JobDraft['state'], string> = {
-  filled: 'Template filled in',
-  tailoring: 'Tailoring…',
-  tailored: 'Tailored',
-  failed: 'Not tailored',
-  edited: 'Edited',
-  missing: 'Needs details',
+  get filled() {
+    return uiText('jobs.template_filled');
+  },
+  get tailoring() {
+    return uiText('jobs.tailoring');
+  },
+  get tailored() {
+    return uiText('jobs.tailored');
+  },
+  get failed() {
+    return uiText('jobs.not_tailored');
+  },
+  get edited() {
+    return uiText('jobs.edited');
+  },
+  get missing() {
+    return uiText('jobs.needs_details');
+  },
 };
 
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
+const people = (count: number) => uiText('jobs.people_count', { count });
 
 function waveText(waves: JobWaves, format: ReturnType<typeof useDateFormat>) {
-  const limit = waves.today >= waves.daily ? "today's" : "this week's";
+  const limit = waves.today >= waves.daily ? 'jobs.invite_later' : 'jobs.invite_next_week';
   const invite = (wave: string) =>
     waves.more
-      ? `${wave}: invite ${plural(waves.more, 'more person', 'more people')} today`
-      : `${wave}: ${plural(waves.left, 'more person', 'more people')} to invite once ${limit} invite limit frees up`;
-  if (waves.state === 'open') return invite(`Wave ${waves.wave}`);
-  if (waves.state === 'next') return invite(`Wave ${waves.wave} can start`);
-  if (waves.state === 'stopped') return 'Someone referred you here, so the waves stop.';
-  if (waves.state === 'done') return `All ${waves.max} invited, and everyone had their chance.`;
-  return `Wave ${waves.wave} is full. ${
+      ? uiText('jobs.invite_today', {
+          wave,
+          people: uiText('jobs.more_people', { count: waves.more }),
+        })
+      : uiText(limit, { wave, people: uiText('jobs.more_people', { count: waves.left }) });
+  if (waves.state === 'open') return invite(uiText('jobs.wave', { wave: waves.wave }));
+  if (waves.state === 'next') return invite(uiText('jobs.wave_can_start', { wave: waves.wave }));
+  if (waves.state === 'stopped') return uiText('jobs.waves_stopped');
+  if (waves.state === 'done') return uiText('jobs.waves_done', { max: waves.max });
+  return `${uiText('jobs.wave_full', { wave: waves.wave })} ${
     waves.until
-      ? `The next one opens on ${formatDateTime(waves.until, format)} if nobody helps by then.`
+      ? uiText('jobs.next_wave_on', { date: formatDateTime(waves.until, format) })
       : waves.owed
-        ? `It waits for you: ${plural(waves.owed, 'person', 'people')} accepted or replied.`
-        : 'It waits for the people you invited.'
+        ? uiText('jobs.waits_for_you', { people: people(waves.owed) })
+        : uiText('jobs.waits_for_invited')
   }`;
 }
 
 function invitesText(invites: { today: number; week: number; daily: number; weekly: number }) {
-  const counts = `Invites today: ${invites.today} of ${invites.daily}. This week: ${invites.week} of ${invites.weekly}.`;
+  const counts = uiText('jobs.invites_counts', invites);
   if (invites.today > invites.daily || invites.week > invites.weekly)
-    return `${counts} That's past your ${invites.today > invites.daily ? 'daily' : 'weekly'} limit. Nod still logs every invite you send, but LinkedIn may restrict your account.`;
+    return `${counts} ${uiText(invites.today > invites.daily ? 'jobs.over_daily' : 'jobs.over_weekly')}`;
   return counts;
 }
 
 function peopleText(counts: JobCompany['counts']) {
-  if (!counts.invited) return 'Nobody invited yet';
+  if (!counts.invited) return uiText('jobs.nobody_invited');
   return [
-    `${counts.invited} invited`,
-    `${counts.accepted} accepted`,
-    `${counts.asked} asked`,
-    `${counts.replied} replied`,
-    ...(counts.referred ? [`${counts.referred} referred`] : []),
+    uiText('jobs.count_invited', { count: counts.invited }),
+    uiText('jobs.count_accepted', { count: counts.accepted }),
+    uiText('jobs.count_asked', { count: counts.asked }),
+    uiText('jobs.count_replied', { count: counts.replied }),
+    ...(counts.referred ? [uiText('jobs.count_referred', { count: counts.referred })] : []),
   ].join(' · ');
 }
 
 function postingsText(company: JobCompany) {
-  return company.openPostings ? plural(company.openPostings, 'open posting') : 'No open postings';
+  return company.openPostings
+    ? uiText('jobs.open_postings', { count: company.openPostings })
+    : uiText('jobs.no_open_postings');
 }
 
 const outcomeLabels: Record<JobOutcomeLabel, string> = {
-  interview: 'Interview',
-  rejection: 'Rejected',
-  other: 'Email reply',
+  get interview() {
+    return uiText('jobs.interview');
+  },
+  get rejection() {
+    return uiText('jobs.rejected');
+  },
+  get other() {
+    return uiText('jobs.email_reply');
+  },
 };
 const outcomeWords: Record<JobOutcomeLabel, string> = {
-  interview: 'an interview invite',
-  rejection: 'a rejection',
-  other: 'a reply',
+  get interview() {
+    return uiText('jobs.interview_invite');
+  },
+  get rejection() {
+    return uiText('jobs.rejection');
+  },
+  get other() {
+    return uiText('jobs.a_reply');
+  },
 };
 
 function ReplyBadges({ company }: { company: JobCompany }) {
+  useInterfaceLanguage();
   return (
     <>
       {company.outcome && (
         <span
           className={`jobs-badge${company.outcome.label === 'interview' ? ' jobs-badge-main' : company.outcome.label === 'rejection' ? ' jobs-badge-warning' : ''}`}
-          title="The last email this company sent you"
+          title={uiText('jobs.last_email')}
         >
           {outcomeLabels[company.outcome.label]}
         </span>
       )}
       {company.followUps > 0 && (
         <span className="jobs-badge jobs-badge-warning">
-          {company.followUps === 1 ? 'Follow-up due' : `${company.followUps} follow-ups due`}
+          {uiText('jobs.follow_ups', { count: company.followUps })}
         </span>
       )}
     </>
@@ -149,19 +219,21 @@ function ReplyBadges({ company }: { company: JobCompany }) {
 }
 
 function NoLuckBadge({ company }: { company: JobCompany }) {
+  useInterfaceLanguage();
   if (!company.noLuck.value) return null;
   return (
     <span className="jobs-badge jobs-badge-warning">
       {company.noLuck.by === 'owner'
-        ? 'No luck'
+        ? uiText('jobs.no_luck')
         : company.noLuck.by === 'helper'
-          ? 'No luck · helper'
-          : 'No luck · automatic'}
+          ? uiText('jobs.no_luck_helper')
+          : uiText('jobs.no_luck_auto')}
     </span>
   );
 }
 
 function CompanyCard({ company, onOpen }: { company: JobCompany; onOpen(id: string): void }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   return (
     <article className="saved-plan jobs-company">
@@ -172,7 +244,7 @@ function CompanyCard({ company, onOpen }: { company: JobCompany; onOpen(id: stri
           </button>
         </h2>
         {company.bestScore !== null && (
-          <span className="jobs-badge jobs-badge-main" title="Best score of its open postings">
+          <span className="jobs-badge jobs-badge-main" title={uiText('jobs.best_score')}>
             {company.bestScore.toFixed(1)}
           </span>
         )}
@@ -197,6 +269,7 @@ function CompanyList({
   onFilter(filter: JobCompanyFilter): void;
   onOpen(id: string): void;
 }) {
+  useInterfaceLanguage();
   const tabsId = useId();
   const [limit, setLimit] = useState(100);
   const path = `/api/jobs/companies?${new URLSearchParams({ filter, limit: String(limit) })}`;
@@ -213,7 +286,7 @@ function CompanyList({
         <Tabs
           id={tabsId}
           panelId={`${tabsId}-list`}
-          label="Company filter"
+          label={uiText('jobs.company_filter')}
           size="compact"
           variant="underline"
           value={filter}
@@ -231,9 +304,11 @@ function CompanyList({
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${filter}`}>
         {data.data && <p className="jobs-meta jobs-invites">{invitesText(data.data.invites)}</p>}
         {data.error ? (
-          <Notice>Could not load companies. {data.error}</Notice>
+          <Notice>
+            {uiText('jobs.companies_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
-          <Loading label="Loading companies…" />
+          <Loading label={uiText('jobs.companies_loading')} />
         ) : data.data.companies.length ? (
           <div className="saved-plan-list">
             {data.data.companies.map((company) => (
@@ -241,7 +316,7 @@ function CompanyList({
             ))}
             {data.data.companies.length < data.data.total && limit < 500 && (
               <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
-                Show more
+                {uiText('common.show_6')}
               </Button>
             )}
           </div>
@@ -262,6 +337,7 @@ function DraftBox({
   languages: string[];
   onChanged(): void;
 }) {
+  useInterfaceLanguage();
   const draft = person.draftInfo;
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -307,7 +383,7 @@ function DraftBox({
   return (
     <div className="jobs-draft">
       <div className="jobs-draft-head">
-        <h4>Prepared message</h4>
+        <h4>{uiText('jobs.prepared_message')}</h4>
         {draft && <span className="jobs-badge">{draftStateLabels[draft.state]}</span>}
         {draft?.language && <span className="jobs-meta">{languageName(draft.language)}</span>}
       </div>
@@ -317,18 +393,18 @@ function DraftBox({
             className="input jobs-message"
             dir={textDirection(draft?.language ?? '')}
             value={editing}
-            aria-label="Message"
+            aria-label={uiText('jobs.message')}
             onChange={(event) => setEditing(event.target.value)}
           />
           <p className="field-hint">
-            {'{greeting}'} becomes the greeting for the time of day when Nod shows the message.
+            {'{greeting}'} {uiText('jobs.becomes_greeting')}
           </p>
           <div className="jobs-actions">
             <Button size="sm" disabled={busy || !editing.trim()} onClick={() => void save(editing)}>
-              {busy ? 'Saving…' : 'Save message'}
+              {busy ? uiText('common.saving') : uiText('jobs.save_message')}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>
-              Cancel
+              {uiText('common.cancel')}
             </Button>
           </div>
         </>
@@ -338,14 +414,12 @@ function DraftBox({
         </p>
       ) : (
         <p className="muted">
-          {draft?.state === 'missing'
-            ? missingText(draft.missing)
-            : 'Nod puts the referral message here once it has prepared it.'}
+          {draft?.state === 'missing' ? missingText(draft.missing) : uiText('jobs.referral_here')}
         </p>
       )}
       {draft?.note && editing === null && (
         <p className="jobs-meta" dir="auto">
-          What Nod changed and why: {draft.note}
+          {uiText('jobs.what_changed')} {draft.note}
         </p>
       )}
       {draft?.reason && editing === null && <p className="jobs-meta">{draft.reason}</p>}
@@ -360,24 +434,24 @@ function DraftBox({
                   await copyContent(draft.text);
                   setCopied(true);
                 } catch (cause) {
-                  setError(`Could not copy the message. ${errorMessage(cause)}`);
+                  setError(uiText('jobs.copy_failed', { value1: errorMessage(cause) }));
                 }
               }}
             >
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? uiText('common.copied') : uiText('common.copy')}
             </Button>
           )}
           {draft?.raw && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(draft.raw)}>
-              Edit
+              {uiText('common.edit_5')}
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remake()}>
-            {draft?.text ? 'Remake' : 'Make it'}
+            {draft?.text ? uiText('jobs.remake') : uiText('jobs.make_it')}
           </Button>
           {choices.length > 0 && (
             <label className="jobs-inline-field" htmlFor={languageId}>
-              <span>Language</span>
+              <span>{uiText('jobs.language')}</span>
               <select
                 id={languageId}
                 className="input"
@@ -385,7 +459,7 @@ function DraftBox({
                 disabled={busy}
                 onChange={(event) => void switchLanguage(event.target.value)}
               >
-                <option value="">Automatic</option>
+                <option value="">{uiText('common.automatic')}</option>
                 {choices.map((tag) => (
                   <option key={tag} value={tag}>
                     {languageName(tag)}
@@ -397,7 +471,7 @@ function DraftBox({
         </div>
       )}
       {draft?.state === 'edited' && editing === null && (
-        <p className="field-hint">Remake or a language switch replaces your edits.</p>
+        <p className="field-hint">{uiText('jobs.replaces_edits')}</p>
       )}
       {error && <Notice>{error}</Notice>}
     </div>
@@ -406,8 +480,8 @@ function DraftBox({
 
 function missingText(missing: string[]) {
   return missing.includes('template')
-    ? 'Save a message template on the Templates tab, then select Make it.'
-    : `Nod needs ${missing.map((name) => `{${name}}`).join(', ')} to fill your template. Add it to your profile or the posting, or tell Nod in chat, then select Make it.`;
+    ? uiText('jobs.save_template_first')
+    : uiText('jobs.needs_fields', { fields: missing.map((name) => `{${name}}`).join(', ') });
 }
 
 function PersonCard({
@@ -419,6 +493,7 @@ function PersonCard({
   languages: string[];
   onChanged(): void;
 }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -462,7 +537,7 @@ function PersonCard({
           variant="secondary"
           render={<a href={person.profileUrl} target="_blank" rel="noopener noreferrer" />}
         >
-          Open profile
+          {uiText('jobs.open_profile')}
         </Button>
         {person.messageUrl && (
           <Button
@@ -470,11 +545,11 @@ function PersonCard({
             variant="secondary"
             render={<a href={person.messageUrl} target="_blank" rel="noopener noreferrer" />}
           >
-            Message
+            {uiText('jobs.message')}
           </Button>
         )}
         <label className="jobs-inline-field" htmlFor={statusId}>
-          <span>Status</span>
+          <span>{uiText('common.status')}</span>
           <select
             id={statusId}
             className="input"
@@ -493,14 +568,19 @@ function PersonCard({
       {person.followUp && (
         <div className="jobs-follow-up">
           {person.followUp.state === 'due' && (
-            <span className="jobs-badge jobs-badge-warning">Follow-up due</span>
+            <span className="jobs-badge jobs-badge-warning">{uiText('jobs.follow_up_due')}</span>
           )}
           <span className="jobs-meta">
             {person.followUp.state === 'waiting'
-              ? `Follow up on ${formatDateTime(person.followUp.at, format)} if they haven't replied.`
+              ? uiText('jobs.follow_up_on', { value1: formatDateTime(person.followUp.at, format) })
               : person.followUp.state === 'due'
-                ? 'No reply since you asked. Follow up on LinkedIn in your own words, or ask Nod for a draft in chat.'
-                : `Follow-up ${person.followUp.state === 'done' ? 'done' : 'dismissed'} on ${formatDateTime(person.followUp.at, format)}.`}
+                ? uiText('jobs.no_reply_since')
+                : uiText(
+                    person.followUp.state === 'done'
+                      ? 'jobs.follow_up_done_on'
+                      : 'jobs.follow_up_dismissed_on',
+                    { date: formatDateTime(person.followUp.at, format) },
+                  )}
           </span>
           {(person.followUp.state === 'due' || person.followUp.state === 'waiting') && (
             <div className="jobs-actions">
@@ -510,7 +590,7 @@ function PersonCard({
                 disabled={busy}
                 onClick={() => void follow('done')}
               >
-                Followed up
+                {uiText('jobs.followed_up')}
               </Button>
               <Button
                 size="sm"
@@ -518,7 +598,7 @@ function PersonCard({
                 disabled={busy}
                 onClick={() => void follow('dismissed')}
               >
-                Dismiss
+                {uiText('common.dismiss')}
               </Button>
             </div>
           )}
@@ -533,31 +613,48 @@ function PersonCard({
 }
 
 function noLuckText(company: JobCompany, limits: Limits, format: ReturnType<typeof useDateFormat>) {
-  const since = company.noLuck.since ? formatDateTime(company.noLuck.since, format) : '';
-  const rule = `you invited ${plural(limits.waves.max, 'person', 'people')} there and none of them helped: nobody accepted within ${plural(limits.noAcceptDays, 'day')}, or replied within ${plural(limits.noReplyDays, 'day')} of being asked`;
-  const applies = `opens one chat to apply on the company's own careers site, for at most ${plural(limits.apply.daily, 'company', 'companies')} a day, and asks you before each final Submit while your rule says so`;
+  const date = company.noLuck.since ? formatDateTime(company.noLuck.since, format) : '';
+  const rule = uiText('jobs.rule', {
+    people: people(limits.waves.max),
+    acceptDays: uiText('jobs.days', { count: limits.noAcceptDays }),
+    replyDays: uiText('jobs.days', { count: limits.noReplyDays }),
+  });
+  const applies = uiText('jobs.applies', {
+    companies: uiText('jobs.companies_count', { count: limits.apply.daily }),
+  });
+  const on = date ? uiText('jobs.on_date', { date }) : '';
   if (company.noLuck.choice === 'no_luck' && company.noLuck.by === 'helper')
-    return `Your browser helper reported no luck${since ? ` on ${since}` : ''}. Nod opens an apply chat by itself only while your rules say to; tick No luck, apply here to start one as yourself.`;
-  if (company.noLuck.choice === 'no_luck')
-    return `You marked it no luck${since ? ` on ${since}` : ''}. Nod opens one chat to apply on the company's own careers site.`;
-  if (company.noLuck.choice === 'keep_trying')
-    return "You're keeping this company open, so Nod doesn't count it as no luck or apply there.";
+    return uiText('jobs.helper_no_luck', { since: on });
+  if (company.noLuck.choice === 'no_luck') return uiText('jobs.you_marked_no_luck', { since: on });
+  if (company.noLuck.choice === 'keep_trying') return uiText('jobs.keeping_open');
   if (company.noLuck.value)
-    return `Nod counts it as no luck${since ? ` since ${since}` : ''}: ${rule}. Nod ${applies}.`;
-  return `Nod counts a company as no luck when ${rule}, unless someone referred you. Then Nod ${applies}.`;
+    return uiText('jobs.counts_no_luck', {
+      since: date ? uiText('jobs.since_date', { date }) : '',
+      rule,
+      applies,
+    });
+  return uiText('jobs.counts_rule', { rule, applies });
 }
 
-const progressLabels = { working: 'working', needs_you: 'needs you', done: 'done' } as const;
+const progressLabels = {
+  working: 'jobs.progress_working',
+  needs_you: 'jobs.progress_needs_you',
+  done: 'jobs.progress_done',
+} as const;
 
 function applyChatText(chat: JobCompany['applyChat']) {
   if (!chat) return '';
-  const who = chat.by === 'rule' ? 'started automatically' : 'ticked';
-  if (chat.state === 'starting') return `Apply chat: ${who} · opening`;
-  if (chat.state === 'lost') return `Apply chat: ${who} · no longer there`;
-  return `Apply chat: ${who} · ${progressLabels[chat.progress ?? 'working']}`;
+  const who = uiText(chat.by === 'rule' ? 'jobs.started_automatically' : 'jobs.ticked');
+  if (chat.state === 'starting') return uiText('jobs.chat_opening', { who });
+  if (chat.state === 'lost') return uiText('jobs.chat_lost', { who });
+  return uiText('jobs.apply_chat_state', {
+    who,
+    value2: uiText(progressLabels[chat.progress ?? 'working']),
+  });
 }
 
 function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const path = `/api/jobs/companies/${id}`;
   useEffect(() => {
@@ -589,21 +686,21 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       });
       data.update(() => result.company);
       if (result.apply?.state === 'started')
-        setMessage({ kind: 'info', text: 'Nod opened a chat to apply to this company.' });
+        setMessage({ kind: 'info', text: uiText('jobs.chat_opened') });
       else if (result.apply?.state === 'needs_you')
         setMessage({
           kind: 'info',
-          text: 'The apply chat for this company is waiting for your answer, so your tick wasn’t sent there. Answer the question in that chat first.',
+          text: uiText('jobs.chat_waiting'),
         });
       else if (result.apply?.state === 'resumed')
         setMessage({
           kind: 'info',
-          text: 'Nod passed your tick to the apply chat it had for this company, and goes on there.',
+          text: uiText('jobs.tick_passed'),
         });
       else if (result.apply?.state === 'failed')
         setMessage({
           kind: 'error',
-          text: `The company is marked no luck, but its apply chat didn't start: ${result.apply.error}`,
+          text: uiText('jobs.chat_failed', { error: result.apply.error }),
         });
     } catch (cause) {
       setMessage({ kind: 'error', text: errorMessage(cause) });
@@ -616,7 +713,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
     <div>
       <Button size="sm" variant="ghost" onClick={onBack}>
         <ArrowLeft size={16} aria-hidden="true" />
-        Companies
+        {uiText('jobs.companies')}
       </Button>
     </div>
   );
@@ -624,14 +721,16 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
     return (
       <div className="jobs-panel">
         {back}
-        <Notice>Could not load this company. {data.error}</Notice>
+        <Notice>
+          {uiText('jobs.company_failed')} {data.error}
+        </Notice>
       </div>
     );
   if (!data.data)
     return (
       <div className="jobs-panel">
         {back}
-        <Loading label="Loading company…" />
+        <Loading label={uiText('jobs.company_loading')} />
       </div>
     );
   const company = data.data;
@@ -650,8 +749,10 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
         </div>
         {company.outcome && (
           <p className="jobs-meta">
-            Its last email, on {formatDateTime(company.outcome.at, format)}, was{' '}
-            {outcomeWords[company.outcome.label]}. Read it in your mail app.
+            {uiText('jobs.last_email', {
+              date: formatDateTime(company.outcome.at, format),
+              kind: outcomeWords[company.outcome.label],
+            })}
           </p>
         )}
         <p className="jobs-meta">
@@ -660,7 +761,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
             <>
               {' · '}
               <a href={company.careersUrl} target="_blank" rel="noopener noreferrer">
-                Careers page
+                {uiText('jobs.careers_page')}
               </a>
             </>
           )}
@@ -668,7 +769,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
             <>
               {' · '}
               <a href={company.linkedinUrl} target="_blank" rel="noopener noreferrer">
-                LinkedIn page
+                {uiText('jobs.linkedin_page')}
               </a>
             </>
           )}
@@ -681,7 +782,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
             disabled={busy}
             onCheckedChange={(checked) => void choose(checked)}
           />
-          <span>No luck, apply here</span>
+          <span>{uiText('jobs.no_luck_apply')}</span>
         </label>
         <p className="jobs-meta">{noLuckText(company, company.limits, format)}</p>
         {chat && <p className="jobs-meta">{applyChatText(chat)}</p>}
@@ -696,29 +797,29 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
                 )
               }
             >
-              Open the apply chat
+              {uiText('jobs.open_apply_chat')}
             </Button>
           )}
           {ticked && (!chat || chat.state === 'lost') && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void choose(true)}>
-              Start the apply chat
+              {uiText('jobs.start_apply_chat')}
             </Button>
           )}
           {company.noLuck.choice === 'auto' && company.noLuck.value && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(false)}>
-              Keep trying
+              {uiText('jobs.keep_trying')}
             </Button>
           )}
           {company.noLuck.choice !== 'auto' && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void choose(null)}>
-              Let Nod decide
+              {uiText('jobs.let_nod_decide')}
             </Button>
           )}
         </div>
         {message && <Notice kind={message.kind}>{message.text}</Notice>}
       </section>
       <section className="jobs-company-section" aria-labelledby={`${id}-people`}>
-        <h2 id={`${id}-people`}>People</h2>
+        <h2 id={`${id}-people`}>{uiText('jobs.people')}</h2>
         {company.people.length ? (
           <div className="saved-plan-list">
             {company.people.map((person) => (
@@ -731,14 +832,11 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
             ))}
           </div>
         ) : (
-          <p className="muted">
-            Nobody here yet. When you invite someone at this company on LinkedIn, tell Nod in chat
-            or Telegram, or share their profile with "Sent".
-          </p>
+          <p className="muted">{uiText('jobs.nobody_here')}</p>
         )}
       </section>
       <section className="jobs-company-section" aria-labelledby={`${id}-postings`}>
-        <h2 id={`${id}-postings`}>Postings</h2>
+        <h2 id={`${id}-postings`}>{uiText('jobs.postings')}</h2>
         {company.postings.length ? (
           <div className="saved-plan-list">
             {company.postings.map((posting) => (
@@ -746,7 +844,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
             ))}
           </div>
         ) : (
-          <p className="muted">No postings from this company yet.</p>
+          <p className="muted">{uiText('jobs.no_company_postings')}</p>
         )}
       </section>
     </div>

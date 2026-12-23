@@ -3,7 +3,7 @@ import { Switch } from './check-controls';
 import { SettingRow } from './setting-row';
 import { Notice } from './ui';
 import { api, errorMessage } from '../lib/api';
-import { chatText, useChatLanguage } from '../lib/chat-language';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 import { usePageData } from '../hooks/use-page-data';
 
 type Status = {
@@ -14,12 +14,12 @@ type Status = {
 const path = '/api/cli-tools';
 
 export function CliToolsSettings() {
-  const language = useChatLanguage();
+  useInterfaceLanguage();
   const { data, error: loadError, update } = usePageData<Status>(path);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (!data?.available) return loadError ? <Notice>{loadError}</Notice> : null;
-  const label = chatText(language, 'clitools.label');
+  const label = uiText('clitools.label');
 
   async function save(enabled: boolean) {
     setBusy(true);
@@ -38,8 +38,8 @@ export function CliToolsSettings() {
   }
 
   return (
-    <section className="account-region" dir="auto">
-      <SettingRow label={label} description={chatText(language, 'clitools.description')}>
+    <section className="account-region">
+      <SettingRow label={label} description={uiText('clitools.description')}>
         <Switch
           checked={data.enabled}
           disabled={busy}
@@ -50,9 +50,9 @@ export function CliToolsSettings() {
       {data.enabled &&
         data.tools.map((tool) => (
           <p key={tool.id} className="field-hint">
-            {chatText(language, tool.path ? 'clitools.found' : 'clitools.missing', {
-              name: tool.name,
-            })}
+            {tool.path
+              ? uiText('clitools.found', { name: tool.name })
+              : uiText('clitools.missing', { name: tool.name })}
             {tool.path && (
               <>
                 {' '}

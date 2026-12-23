@@ -119,7 +119,8 @@
   line-height: 1.45;
 }
 .schedule-row-part {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
 }
 .schedule-row-when .task-status {
   padding-block: 1px;
