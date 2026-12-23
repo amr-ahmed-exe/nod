@@ -19,8 +19,8 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 
 ## Who does the work
 
-- The main session is the lead and runs on Opus 5.5 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
-- Workers run on Sonnet 5.5 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
+- The main session is the lead and runs on Opus 5.6 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
+- Workers run on Sonnet 5.6 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
 - The lead does not write code, edit the app or run its tests by hand. When a worker is stuck or its result is wrong, the lead finds out why and sends it back with a clearer instruction.
 - This applies from the first request of every session, without the owner asking. Use another model or effort only when the owner asks for it.
 
