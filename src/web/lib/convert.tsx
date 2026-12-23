@@ -1,6 +1,7 @@
 import type { AttachmentKind } from '../../shared/attachment-kind';
 import { textPreviewBytes } from './attachment-kind';
 import { printDocument } from './print';
+import { uiText } from './chat-language';
 
 export type ExportFormat = 'pdf' | 'xlsx' | 'csv';
 
@@ -9,8 +10,12 @@ export const exportFormats: Partial<
 > = {
   html: { format: 'pdf', label: 'PDF' },
   markdown: { format: 'pdf', label: 'PDF' },
-  csv: { format: 'xlsx', label: 'Excel file' },
-  spreadsheet: { format: 'csv', label: 'CSV file' },
+  csv: { format: 'xlsx', get label() {
+    return uiText('artifacts.excel_file');
+  } },
+  spreadsheet: { format: 'csv', get label() {
+    return uiText('artifacts.csv_file');
+  } },
 };
 
 export const expandedBytes = 200_000_000;
@@ -70,11 +75,11 @@ export async function exportFile(
 ) {
   const tooLarge = (bytes: number) => {
     if (kind !== 'html' && bytes > textPreviewBytes)
-      throw new Error('This file is too large to convert. Files up to 4 MB can be converted.');
+      throw new Error(uiText('artifacts.too_large'));
   };
   tooLarge(size);
   const response = await fetch(url, { credentials: 'same-origin' });
-  if (!response.ok) throw new Error(`The file could not be read (${response.status}).`);
+  if (!response.ok) throw new Error(uiText('artifacts.read_failed', { status: response.status }));
   const data = await response.arrayBuffer();
   tooLarge(data.byteLength);
   const stem = name.replace(/(?:\.n8n\.json|\.tar\.gz|\.[a-z0-9]{1,10})$/i, '') || 'file';
@@ -123,10 +128,10 @@ export async function exportFile(
     );
   }
   if ((await expandedSize(data)) > expandedBytes)
-    throw new Error('This spreadsheet is too large to convert.');
+    throw new Error(uiText('artifacts.sheet_too_large'));
   const workbook = read(data, { type: 'array' });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  if (!sheet) throw new Error('This spreadsheet has no sheets to convert.');
+  if (!sheet) throw new Error(uiText('artifacts.no_sheets'));
   save(new Blob(['﻿', utils.sheet_to_csv(sheet)], { type: 'text/csv' }), `${stem}.csv`);
-  if (workbook.SheetNames.length > 1) return 'Only the first sheet was converted';
+  if (workbook.SheetNames.length > 1) return uiText('artifacts.first_sheet');
 }
