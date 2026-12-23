@@ -260,7 +260,7 @@ export function PanelWork({
             icon={<CalendarClock size={16} />}
             title={uiText('work.create')}
             text={uiText('work.can_do', { name })}
-            onClick={() => onAsk(newPlanPrompt)}
+            onClick={() => onAsk(newPlanPrompt())}
           />
         )}
       </section>

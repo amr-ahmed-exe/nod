@@ -26,6 +26,7 @@ import { Button, Loading, Notice } from '../components/ui';
 import { money } from '../lib/money';
 import { ScheduleCost, ScheduleModel } from '../components/model-choices';
 import { ScheduleAgent } from '../components/schedule-agent';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const focusMessage = (messageId: string) =>
   window.dispatchEvent(new CustomEvent('nod:focus-message', { detail: { messageId } }));
@@ -35,10 +36,11 @@ export function scheduleAskText(
   date: (value: string) => string,
   label: string,
 ) {
-  return `Help me adjust the schedule ${JSON.stringify(schedule.title)}, ${schedule.kind === 'once' && schedule.runAt ? date(schedule.runAt) : label} (${schedule.timeZone}). Ask me what I want to change.`;
+  return uiText('schedule.ask_adjust', { value1: JSON.stringify(schedule.title), value2: schedule.kind === 'once' && schedule.runAt ? date(schedule.runAt) : label, timeZone: schedule.timeZone });
 }
 
 function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: () => void) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -72,12 +74,12 @@ function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: (
   const questionMessageId =
     activeStatus === 'waiting' ? (activeRun?.questionMessageId ?? null) : null;
   const runLabel = starting
-    ? 'Starting…'
+    ? uiText('schedule.starting')
     : activeStatus
       ? statusLabels[activeStatus]
       : pendingRun.current
-        ? 'Try again'
-        : 'Run now';
+        ? uiText('common.try')
+        : uiText('schedule.run_now');
   async function runNow() {
     if (working.current || activeStatus) return;
     working.current = true;
@@ -111,7 +113,7 @@ function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: (
       if (!uncertain) pendingRun.current = null;
       setRunError(
         uncertain
-          ? `Could not confirm that the run started. ${errorMessage(cause)} Select Try again to check or start the same run.`
+          ? uiText('schedule.start_unconfirmed', { value1: errorMessage(cause) })
           : errorMessage(cause),
       );
     } finally {
@@ -153,7 +155,7 @@ function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: (
       if (accountVersion === requestAccountVersion())
         setRunError(
           uncertainScheduleMutation(cause)
-            ? `Could not confirm that this run stopped. ${errorMessage(cause)} Check its status before trying again.`
+            ? uiText('schedule.stop_unconfirmed', { value1: errorMessage(cause) })
             : errorMessage(cause),
         );
     } finally {
@@ -169,17 +171,17 @@ function useScheduleRunner(schedule: Schedule, activity: Activity[], onStart?: (
     ranOnce
       ? statusLabels[schedule.lastRun!.status]
       : !schedule.enabled
-        ? 'Paused'
+        ? uiText('schedule.paused')
         : schedule.kind === 'once'
-          ? 'One time'
+          ? uiText('common.one')
           : null,
     schedule.kind === 'once'
       ? schedule.runAt
         ? date(schedule.runAt)
-        : 'Time unavailable'
+        : uiText('schedule.time_unavailable')
       : scheduleLabel(schedule.cron ?? '', dateFormat),
     schedule.kind === 'recurring' && schedule.enabled && schedule.nextRun
-      ? `next ${date(schedule.nextRun)}`
+      ? uiText('schedule.next', { value1: date(schedule.nextRun) })
       : null,
     schedule.timeZone !== dateFormat.timeZone ? schedule.timeZone : null,
   ].filter(Boolean);
@@ -213,6 +215,7 @@ export function ScheduleRow({
   onAsk(text: string): void;
   onOpen?(): void;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const [showRuns, setShowRuns] = useState(false);
   const [toggled, setOpen] = useState(false);
@@ -284,12 +287,10 @@ export function ScheduleRow({
                 type="button"
                 className="task-status"
                 data-status="needs_you"
-                aria-label={`Open the question for ${schedule.title}`}
+                aria-label={uiText('schedule.open_question', { title: schedule.title })}
                 onClick={() => focusMessage(questionMessageId)}
               >
-                <MessageCircle size={12} aria-hidden="true" />
-                Needs your input
-              </button>
+                <MessageCircle size={12} aria-hidden="true" />{uiText('schedule.needs_input')}</button>
             ) : (
               activeStatus && (
                 <span className="task-status" data-status={activeStatus}>
@@ -313,7 +314,7 @@ export function ScheduleRow({
             change.busy ||
             change.uncertain
           }
-          aria-label={`${runLabel} for ${schedule.title}`}
+          aria-label={uiText('schedule.run_for', { runLabel, title: schedule.title })}
           title={runLabel}
           aria-busy={starting}
           aria-live="polite"
@@ -356,8 +357,7 @@ export function ScheduleRow({
               <ScheduleCost schedule={schedule} />
               <ScheduleAgent schedule={schedule} />
               {schedule.baselineObservation?.status === 'verified' && (
-                <p className="saved-plan-note">
-                  Baseline: {schedule.baselineObservation.value} ·{' '}
+                <p className="saved-plan-note">{uiText('schedule.baseline')}{' '}{schedule.baselineObservation.value} ·{' '}
                   {date(schedule.baselineObservation.checkedAt)}
                 </p>
               )}
@@ -367,7 +367,7 @@ export function ScheduleRow({
                     variant="outline"
                     size="sm"
                     disabled={stopping || starting}
-                    aria-label={`Stop this run for ${schedule.title}`}
+                    aria-label={uiText('schedule.stop_run_for', { title: schedule.title })}
                     aria-busy={stopping}
                     onClick={() => void stopRun()}
                   >
@@ -376,14 +376,14 @@ export function ScheduleRow({
                     ) : (
                       <Square size={16} aria-hidden="true" />
                     )}
-                    {stopping ? 'Stopping…' : 'Stop this run'}
+                    {stopping ? uiText('schedule.stopping') : uiText('schedule.stop_run')}
                   </Button>
                 )}
                 <ScheduleEditor schedule={schedule} change={change} />
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={`Ask Nod about ${schedule.title}`}
+                  aria-label={uiText('schedule.ask_about', { title: schedule.title })}
                   onClick={() =>
                     onAsk(
                       scheduleAskText(
@@ -394,9 +394,7 @@ export function ScheduleRow({
                     )
                   }
                 >
-                  <Sparkles size={16} aria-hidden="true" />
-                  Ask Nod
-                </Button>
+                  <Sparkles size={16} aria-hidden="true" />{uiText('schedule.ask_nod')}</Button>
                 <DeletePlan id={schedule.id} title={schedule.title} />
               </div>
               {showRuns && (
@@ -425,6 +423,7 @@ export function ScheduleDetail({
   onAsk(text: string): void;
   askLabel: string;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const [more, setMore] = useState(false);
   const {
@@ -460,7 +459,7 @@ export function ScheduleDetail({
             ) : (
               <Square size={16} aria-hidden="true" />
             )}
-            {stopping ? 'Stopping…' : 'Stop this run'}
+            {stopping ? uiText('schedule.stopping') : uiText('schedule.stop_run')}
           </Button>
         ) : (
           <Button
@@ -482,7 +481,7 @@ export function ScheduleDetail({
             ) : (
               <Play size={16} aria-hidden="true" />
             )}
-            {questionMessageId ? 'Answer the question' : runLabel}
+            {questionMessageId ? uiText('schedule.answer') : runLabel}
           </Button>
         )}
         <ScheduleEditor schedule={schedule} change={change} />
@@ -508,21 +507,20 @@ export function ScheduleDetail({
       {runError && <Notice>{runError}</Notice>}
       <div className="schedule-detail-card">
         <div className="schedule-detail-row">
-          <span>Model</span>
+          <span>{uiText('common.model')}</span>
           <ScheduleModel schedule={schedule} />
         </div>
         <div className="schedule-detail-what">
-          <span>What it does</span>
+          <span>{uiText('schedule.what_it_does')}</span>
           <p data-clamped={long && !more ? true : undefined}>{schedule.prompt}</p>
           {long && (
             <button type="button" className="schedule-detail-more" onClick={() => setMore(!more)}>
-              {more ? 'Show less' : 'Show more'}
+              {more ? uiText('common.show_5') : uiText('common.show_6')}
             </button>
           )}
         </div>
         {schedule.baselineObservation?.status === 'verified' && (
-          <p className="saved-plan-note">
-            Baseline: {schedule.baselineObservation.value} ·{' '}
+          <p className="saved-plan-note">{uiText('schedule.baseline')}{' '}{schedule.baselineObservation.value} ·{' '}
             {date(schedule.baselineObservation.checkedAt)}
           </p>
         )}
@@ -561,6 +559,7 @@ function ScheduleRunLine({
   detailId: string;
   onSelect(): void;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   return (
     <li>
@@ -588,8 +587,8 @@ function ScheduleRunLine({
                   run.observation?.summary ||
                   (quietScheduleRun(run)
                     ? run.seen
-                      ? `Checked — nothing to send · ${run.seen}`
-                      : 'Checked — nothing to send'
+                      ? uiText('schedule.checked_nothing_seen', { seen: run.seen })
+                      : uiText('schedule.checked_nothing')
                     : '');
           })()}
         </span>
@@ -610,12 +609,13 @@ function ScheduleRunDetail({
   id: string;
   questionMessageId: string | null;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const date = (value: string) => scheduleDate(value, run.timeZone, dateFormat);
   const text = run.messageText || run.messagePreview || '';
   const facts = [
     typeof run.costUsd === 'number'
-      ? `${money(run.costUsd)}${['queued', 'running', 'waiting'].includes(run.status) ? ' so far' : ' recorded cost'}`
+      ? `${money(run.costUsd)}${['queued', 'running', 'waiting'].includes(run.status) ? uiText('schedule.so_far') : uiText('schedule.recorded_cost')}`
       : null,
     run.timeZone !== dateFormat.timeZone ? run.timeZone : null,
   ].filter(Boolean);
@@ -632,7 +632,7 @@ function ScheduleRunDetail({
             type="button"
             className="task-status"
             data-status={run.status}
-            aria-label={`Open the question for ${run.title}`}
+            aria-label={uiText('schedule.open_question', { title: run.title })}
             onClick={() => focusMessage(questionMessageId)}
           >
             <StatusIcon status={run.status} />
@@ -659,13 +659,10 @@ function ScheduleRunDetail({
         })()}
       {run.observation && (
         <p className="saved-plan-note">
-          {run.observation.status === 'verified' ? run.observation.value : 'Source unavailable'} ·{' '}
-          Checked{' '}
+          {run.observation.status === 'verified' ? run.observation.value : uiText('schedule.source_unavailable')} ·{' '}{uiText('schedule.checked')}{' '}
           <time dateTime={run.observation.checkedAt}>{date(run.observation.checkedAt)}</time> ·{' '}
           {run.observation.summary}{' '}
-          <a href={run.observation.sourceUrl} target="_blank" rel="noopener noreferrer">
-            Source
-          </a>
+          <a href={run.observation.sourceUrl} target="_blank" rel="noopener noreferrer">{uiText('common.source')}</a>
         </p>
       )}
       {text.trim() ? (
@@ -675,8 +672,8 @@ function ScheduleRunDetail({
       ) : (
         quietScheduleRun(run) && (
           <>
-            <p className="saved-plan-note">Checked — nothing to send.</p>
-            {run.seen && <p className="saved-plan-note">Seen in this run: {run.seen}</p>}
+            <p className="saved-plan-note">{uiText('schedule.checked_nothing_line')}</p>
+            {run.seen && <p className="saved-plan-note">{uiText('schedule.seen_in_run')}{' '}{run.seen}</p>}
           </>
         )
       )}
@@ -686,9 +683,7 @@ function ScheduleRunDetail({
           size="sm"
           className="schedule-run-files"
           onClick={() => focusMessage(run.attachmentMessageId!)}
-        >
-          Show files in chat
-        </Button>
+        >{uiText('schedule.files_in_chat')}</Button>
       )}
     </section>
   );
@@ -703,6 +698,7 @@ function ScheduleRuns({
   resultTurnId?: string;
   questionMessageId: string | null;
 }) {
+  useInterfaceLanguage();
   const history = useScheduleHistory(schedule.id);
   const [selectedId, setSelectedId] = useState<string>();
   const detailId = useId();
@@ -714,23 +710,22 @@ function ScheduleRuns({
     history.runs.find((run) => run.turnId === resultTurnId) ??
     history.runs[0];
   return (
-    <section className="schedule-runs" aria-label={`Runs for ${schedule.title}`}>
-      <h3>Runs</h3>
+    <section className="schedule-runs" aria-label={uiText('schedule.runs_for', { title: schedule.title })}>
+      <h3>{uiText('schedule.runs')}</h3>
       {history.error && (
-        <Notice>
-          Could not load runs. {history.error}{' '}
+        <Notice>{uiText('schedule.runs_failed')}{' '}{history.error}{' '}
           <Button
             variant="ghost"
             size="sm"
             disabled={history.refreshing}
             onClick={() => void history.refresh()}
           >
-            {history.refreshing ? 'Retrying…' : 'Try again'}
+            {history.refreshing ? uiText('schedule.retrying') : uiText('common.try')}
           </Button>
         </Notice>
       )}
-      {!history.data && history.loading && <Loading label="Loading runs…" />}
-      {history.data && !history.runs.length && <p className="saved-plan-note">No runs yet.</p>}
+      {!history.data && history.loading && <Loading label={uiText('schedule.runs_loading')} />}
+      {history.data && !history.runs.length && <p className="saved-plan-note">{uiText('schedule.no_runs')}</p>}
       {selected && (
         <div className="schedule-runs-body">
           <div className="schedule-runs-index">
@@ -754,7 +749,7 @@ function ScheduleRuns({
                 disabled={history.loadingEarlier}
                 onClick={() => void history.loadEarlier()}
               >
-                {history.loadingEarlier ? 'Loading…' : 'Load earlier runs'}
+                {history.loadingEarlier ? uiText('common.loading') : uiText('schedule.earlier_runs')}
               </Button>
             )}
           </div>
@@ -770,6 +765,7 @@ function ScheduleRuns({
 }
 
 function useScheduleHistory(scheduleId: string) {
+  useInterfaceLanguage();
   const historyPath = `/api/schedule-runs?scheduleId=${encodeURIComponent(scheduleId)}&limit=10`;
   const recent = usePageData<ScheduleHistory>(historyPath);
   const [earlier, setEarlier] = useState<ScheduleHistory | null>(null);
@@ -799,7 +795,7 @@ function useScheduleHistory(scheduleId: string) {
         setEarlier({ runs: [...runs, ...next.runs], nextCursor: next.nextCursor });
     } catch (cause) {
       if (!controller.signal.aborted)
-        setEarlierError(`Could not load earlier runs. ${errorMessage(cause)}`);
+        setEarlierError(uiText('schedule.earlier_failed', { value1: errorMessage(cause) }));
     } finally {
       if (!controller.signal.aborted) setLoadingEarlier(false);
     }

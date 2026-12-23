@@ -1,5 +1,7 @@
 
-import { uiText } from '../lib/chat-language';export const languageOptions = [
+import { currentInterfaceLanguage, uiText } from '../lib/chat-language';
+
+export const languageOptions = [
   'en',
   'ar',
   'ar-EG',
@@ -16,10 +18,10 @@ import { uiText } from '../lib/chat-language';export const languageOptions = [
   'zh',
   'ja',
 ];
-const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 export const languageName = (tag: string) => {
   try {
-    return languageNames.of(tag) ?? tag;
+    const names = new Intl.DisplayNames([currentInterfaceLanguage()], { type: 'language' });
+    return names.of(tag) ?? tag;
   } catch {
     return tag;
   }

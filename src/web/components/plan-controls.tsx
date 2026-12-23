@@ -32,7 +32,7 @@ import {
   scheduleExpression,
   scheduleLocalTime,
   scheduleRunAt,
-  scheduleWeekDays,
+  weekdayName,
   type ScheduleFrequency,
 } from '../lib/schedules';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
@@ -576,7 +576,7 @@ function ScheduleEditorForm({
                 value={draft.day}
                 options={[1, 2, 3, 4, 5, 6, 0].map((day) => ({
                   value: String(day),
-                  label: scheduleWeekDays[day],
+                  label: weekdayName(day),
                 }))}
                 disabled={locked}
                 onChange={(day) => update({ day })}
@@ -839,7 +839,7 @@ function TaskScheduleForm({
                   frequency === 'weekly'
                     ? [1, 2, 3, 4, 5, 6, 0].map((day) => ({
                         value: String(day),
-                        label: scheduleWeekDays[day],
+                        label: weekdayName(day),
                       }))
                     : Array.from({ length: 31 }, (_, index) => ({
                         value: String(index + 1),
@@ -947,7 +947,7 @@ export function ScheduleTask({ taskId, onCreated }: { taskId: string; onCreated?
 export function NewPlan({ onAsk }: { onAsk(text: string): void }) {
   useInterfaceLanguage();
   return (
-    <Button size="sm" onClick={() => onAsk(newPlanPrompt)}>
+    <Button size="sm" onClick={() => onAsk(newPlanPrompt())}>
       <Plus size={16} aria-hidden="true" />
       {uiText('common.new_3')}
     </Button>
