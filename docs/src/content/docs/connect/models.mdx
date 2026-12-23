@@ -109,6 +109,8 @@ Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/toke
 
 ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another free port when `1455` is in use or reserved. It accepts one answer and closes after you finish, cancel, or wait 10 minutes. When connecting to a remote server, the final browser address may not load on your device. Copy that full address into **Callback URL** in Nod and select **Complete sign-in**. The server checks the sign-in and stores the connection; you do not need to expose that port publicly.
 
+This sign-in has not yet been tried with a real ChatGPT account in this build.
+
 Nod renews the sign-in on its own. If OpenAI refuses to renew it, the connection shows **Needs attention**; select **Reconnect** and sign in to the same account.
 
 </TabItem>
