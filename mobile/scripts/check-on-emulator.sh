@@ -65,6 +65,8 @@ wait_for 'Connect to your computer' 45
 shot 1-pairing
 adb shell pm grant "$app" android.permission.CAMERA
 
+tap 'text="Connect to your computer"'
+wait_for 'text="Scan the code"' 10
 tap 'text="Scan the code"'
 wait_for 'text="Cancel"' 10
 no_crash
@@ -140,6 +142,8 @@ wait_for 'Nod GitHub issues' 10
 adb shell pm clear "$app"
 adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
+tap 'text="Connect to your computer"'
+wait_for 'class="android.widget.EditText"' 10
 tap 'class="android.widget.EditText"'
 sleep 2
 adb shell "input text '$(cat "$work/link/code.txt")'"

@@ -174,6 +174,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     clock.removeCallbacks(follow)
+    CookieManager.getInstance().flush()
     super.onPause()
   }
 

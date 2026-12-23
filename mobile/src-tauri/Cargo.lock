@@ -3024,12 +3024,17 @@ dependencies = [
 name = "nod-mobile"
 version = "0.5.0"
 dependencies = [
+ "jni 0.21.1",
  "nod-link",
+ "reqwest",
+ "rustls",
+ "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-opener",
  "tokio",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -1,27 +1,43 @@
+import { texts } from './texts.mjs';
+
 const { invoke } = window.__TAURI__.core;
 const scanner = window.__TAURI__.barcodeScanner;
 const element = (id) => document.getElementById(id);
+const language = navigator.language.startsWith('ar') ? 'ar' : 'en';
+const text = texts[language];
 const pages = {
-  pairing: {
-    title: 'Connect to your computer',
-    detail: 'On your computer, make a Nod pairing code. Then scan it, or paste it here.',
-  },
-  paired: {
-    title: 'This device is paired',
-    detail: 'Open Nod, or disconnect this device.',
-  },
+  choose: { section: 'choose', title: text.chooseTitle, detail: text.chooseDetail },
+  pairing: { section: 'pairing', title: text.computer, detail: text.pairingDetail },
+  server: { section: 'server', title: text.server, detail: text.serverDetail },
+  saved: { section: 'paired', title: text.pairedTitle, detail: text.savedDetail },
+  offline: { section: 'paired', title: text.offlineTitle, detail: text.savedDetail },
 };
+let saved = null;
 
 function show(page) {
-  element('pairing').hidden = page !== 'pairing';
-  element('paired').hidden = page !== 'paired';
-  element('title').textContent = pages[page].title;
+  for (const id of ['choose', 'pairing', 'server', 'paired'])
+    element(id).hidden = id !== pages[page].section;
+  const server = saved?.kind === 'server';
+  element('where').hidden = !server;
+  element('where').textContent = server ? saved.address : '';
+  element('change').hidden = !server;
+  element('open').textContent = page === 'offline' ? text.retry : text.open;
+  element('title').textContent =
+    page === 'saved' && server ? text.connectedTitle : pages[page].title;
   say(pages[page].detail);
 }
 
-function say(text, problem = false) {
-  element('detail').textContent = text;
+function say(message, problem = false, reason = '') {
+  element('detail').textContent = message;
   element('detail').classList.toggle('problem', problem);
+  element('reason').textContent = reason;
+  element('reason').hidden = !reason;
+}
+
+function explain(error) {
+  const known = text.problems[error?.code];
+  if (known) return say(known, true, error.detail);
+  say(error?.detail || error?.message || String(error), true);
 }
 
 async function run(message, action) {
@@ -31,7 +47,7 @@ async function run(message, action) {
   try {
     await action();
   } catch (error) {
-    say(error instanceof Error ? error.message : String(error), true);
+    explain(error);
   } finally {
     for (const button of buttons) button.disabled = false;
   }
@@ -42,7 +58,23 @@ async function pair(code) {
 }
 
 async function openNod() {
-  window.location.replace(await invoke('open'));
+  if (saved?.kind !== 'server') {
+    window.location.replace(await invoke('open'));
+    return;
+  }
+  let address;
+  try {
+    address = await invoke('open');
+  } catch (error) {
+    show('offline');
+    throw error;
+  }
+  visit(address);
+}
+
+function visit(address) {
+  window.history.replaceState(null, '', '?settings');
+  window.location.assign(address);
 }
 
 let cancelled = false;
@@ -58,7 +90,7 @@ async function cancelScan() {
   try {
     await scanner.cancel();
   } catch (error) {
-    say(String(error), true);
+    explain(error);
   }
   scanning(false);
 }
@@ -66,8 +98,7 @@ async function cancelScan() {
 async function scan() {
   let permission = await scanner.checkPermissions();
   if (permission !== 'granted') permission = await scanner.requestPermissions();
-  if (permission !== 'granted')
-    throw new Error('Nod can’t use the camera. Allow it in Android settings, or paste the code.');
+  if (permission !== 'granted') throw new Error(text.camera);
   scanning(true);
   let code;
   try {
@@ -78,37 +109,62 @@ async function scan() {
     scanning(false);
   }
   if (cancelled) {
-    say(pages.pairing.detail);
+    say(text.pairingDetail);
     return;
   }
-  say('Connecting to your computer…');
+  say(text.connecting);
   element('code').value = code;
   await pair(code);
 }
 
+document.documentElement.lang = language;
+document.documentElement.dir = text.dir;
+for (const node of document.querySelectorAll('[data-text]'))
+  node.textContent = text[node.dataset.text];
+
+element('computer').addEventListener('click', () => show('pairing'));
+element('own-server').addEventListener('click', () => show('server'));
+for (const button of document.querySelectorAll('.back'))
+  button.addEventListener('click', () => show(saved ? 'saved' : 'choose'));
 element('pairing').addEventListener('submit', (event) => {
   event.preventDefault();
-  void run('Connecting to your computer…', () => pair(element('code').value));
+  void run(text.connecting, () => pair(element('code').value));
+});
+element('server').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(text.connectingServer, async () => {
+    const address = await invoke('connect', { address: element('address').value });
+    saved = { kind: 'server', address: new URL(address).origin };
+    show('saved');
+    say(text.opening);
+    visit(address);
+  });
 });
 element('scan').hidden = !scanner;
-element('scan').addEventListener('click', () => void run('Point the camera at the code.', scan));
+element('scan').addEventListener('click', () => void run(text.pointCamera, scan));
 element('cancel').addEventListener('click', () => void cancelScan());
-element('open').addEventListener('click', () => void run('Opening Nod…', openNod));
+element('open').addEventListener('click', () => void run(text.opening, openNod));
+element('change').addEventListener('click', () => {
+  element('address').value = saved.address;
+  show('server');
+});
 element('forget').addEventListener(
   'click',
   () =>
-    void run('Disconnecting…', async () => {
+    void run(text.disconnecting, async () => {
       await invoke('forget');
+      saved = null;
       element('code').value = '';
-      show('pairing');
+      element('address').value = '';
+      show('choose');
     }),
 );
 
-void run('Opening Nod…', async () => {
-  const saved = await invoke('saved');
-  show(saved ? 'paired' : 'pairing');
+void run(text.opening, async () => {
+  saved = await invoke('saved');
+  show(saved ? 'saved' : 'choose');
   if (saved && !new URLSearchParams(window.location.search).has('settings')) {
-    say('Opening Nod…');
+    say(text.opening);
     await openNod();
   }
 });

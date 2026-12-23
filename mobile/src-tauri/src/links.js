@@ -1,5 +1,7 @@
 (() => {
-  if (window !== window.top || window.location.hostname !== '127.0.0.1') return;
+  const { protocol, hostname } = window.location;
+  if (window !== window.top || !['http:', 'https:'].includes(protocol)) return;
+  if (hostname === 'tauri.localhost') return;
   const outside = (value) => {
     try {
       const url = new URL(value, window.location.href);
